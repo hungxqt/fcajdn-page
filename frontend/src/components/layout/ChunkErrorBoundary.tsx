@@ -1,6 +1,5 @@
 import { Component, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { useI18n } from '../../i18n/I18nContext';
 import { attemptSingleChunkReload, isChunkLoadError } from '../../lib/lazyRoute';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
@@ -17,16 +16,17 @@ interface ChunkErrorBoundaryState {
 }
 
 function ChunkErrorFallback({ isChunkError }: { isChunkError: boolean }) {
-  const { t } = useI18n();
-  const title = isChunkError ? t('chunkError.chunkTitle') : t('chunkError.errorTitle');
-  const message = isChunkError ? t('chunkError.chunkDesc') : t('chunkError.errorDesc');
+  const title = isChunkError ? 'App updated — reload required' : 'Could not display this view';
+  const message = isChunkError
+    ? 'A newer version of this page was deployed. Reload to load the latest assets.'
+    : 'An unexpected error occurred while loading this page.';
 
   return (
     <Card>
       <Alert tone="destructive" title={title}>
         <p className="m-0">{message}</p>
       </Alert>
-      <div className="flex flex-wrap items-center gap-2 mt-4">
+      <div className="mt-4 flex flex-wrap items-center gap-2">
         <Button
           type="button"
           variant="primary"
@@ -36,11 +36,11 @@ function ChunkErrorFallback({ isChunkError }: { isChunkError: boolean }) {
             }
           }}
         >
-          {t('chunkError.reloadPage')}
+          Reload page
         </Button>
-        <Link to="/events" className="btn btn-secondary">
-          {t('chunkError.backToEvents')}
-        </Link>
+        <Button asChild variant="secondary">
+          <Link to="/events">Back to events</Link>
+        </Button>
       </div>
     </Card>
   );

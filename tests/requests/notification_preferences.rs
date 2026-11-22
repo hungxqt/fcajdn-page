@@ -560,7 +560,7 @@ async fn api112_one_click_form_urlencoded_and_charset_opt_out_idempotency_and_he
             Some("no-store")
         );
 
-        // Re-enable to exercise API-112 cleanly.
+        // Re-enable to exercise API-117 cleanly.
         execute(
             &ctx,
             "UPDATE notification_preferences SET email_enabled = true WHERE user_id = $1",

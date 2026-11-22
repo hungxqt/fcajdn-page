@@ -2717,7 +2717,7 @@ async fn event_published_emits_rfc_8058_headers_and_transactional_omits_them() {
             .expect("unsubscribe token in body")[1];
         assert_eq!(header_token, body_token);
 
-        // Hit the real API-112 endpoint using the extracted path+query.
+        // Hit the real API-117 endpoint using the extracted path+query.
         let path_and_query = format!(
             "/api/v1/notification-preferences/unsubscribe-one-click?token={header_token}"
         );

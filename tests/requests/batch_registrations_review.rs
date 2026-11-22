@@ -1,4 +1,4 @@
-//! Request integration tests for `API-111` transactional batch curated attendee review
+//! Request integration tests for `API-116` transactional batch curated attendee review
 //! and `Q57`/`Q60` stale `pending` filtering + counters.
 
 use axum::http::header;

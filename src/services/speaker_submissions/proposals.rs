@@ -1,4 +1,4 @@
-//! Speaker applicant self-service proposal flows (API-21, API-24, API-25, API-74, API-95).
+//! Speaker applicant self-service proposal flows (API-21, API-24, API-25, API-74, API-100).
 
 use chrono::Utc;
 use loco_rs::app::AppContext;
@@ -494,7 +494,7 @@ pub async fn withdraw_proposal(
     Ok((sub, updated_part, event, snapshot))
 }
 
-/// Resubmit a `revision_requested` speaker proposal (`API-95`: `revision_requested -> pending`).
+/// Resubmit a `revision_requested` speaker proposal (`API-100`: `revision_requested -> pending`).
 /// Allowed right up to `event.starts_at` (even after `speaker_application_closes_at` has closed);
 /// repeating on an already-`pending` revised proposal before `event.starts_at` is an idempotent 200.
 pub async fn resubmit_proposal(

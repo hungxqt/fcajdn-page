@@ -1,4 +1,4 @@
-//! Public speaker portfolio (`API-105`) and public speaker avatar (`API-106`) services.
+//! Public speaker portfolio (`API-110`) and public speaker avatar (`API-111`) services.
 
 use std::collections::HashMap;
 
@@ -35,7 +35,7 @@ fn non_empty_trimmed(raw: Option<&str>) -> Option<String> {
         .map(ToString::to_string)
 }
 
-/// Public speaker portfolio (`API-105`): active account with at least one approved talk
+/// Public speaker portfolio (`API-110`): active account with at least one approved talk
 /// on a `published` or `completed` event.
 ///
 /// Anti-enumeration: malformed UUID, unknown user, suspended/deactivated user, or zero
@@ -184,7 +184,7 @@ pub async fn get_public_portfolio(
     })
 }
 
-/// Public immutable speaker avatar binary (`API-106`).
+/// Public immutable speaker avatar binary (`API-111`).
 ///
 /// Anti-enumeration: malformed UUID, unknown user, inactive user, unknown/inactive avatar,
 /// or zero approved non-draft speaker talks all return `AppError::NotFound`.

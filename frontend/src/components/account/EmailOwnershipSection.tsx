@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { CheckCircle2, MailQuestion } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { useI18n, type MessageKey } from '../../i18n/I18nContext';
 import { requestEmailOwnershipVerification } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
@@ -18,20 +17,20 @@ export interface EmailOwnershipSectionProps {
   onRetryPolicy?: () => void;
 }
 
-function getCombinedPolicySummaryKey(policy: EmailOwnershipPolicyView): MessageKey {
+function getCombinedPolicySummary(policy: EmailOwnershipPolicyView): string {
   const resetReq = policy.require_email_ownership_for_password_reset;
   const eventReq = policy.require_email_ownership_for_event_emails;
 
   if (resetReq && eventReq) {
-    return 'me.account.emailOwnership.combinedBothRequired';
+    return 'Email ownership verification is currently required for both password recovery and event notification emails.';
   }
   if (!resetReq && eventReq) {
-    return 'me.account.emailOwnership.combinedEventOnly';
+    return 'Email ownership verification is still required for event notification emails, but not for password recovery.';
   }
   if (resetReq && !eventReq) {
-    return 'me.account.emailOwnership.combinedResetOnly';
+    return 'Email ownership verification is still required for password recovery, but not for event notification emails.';
   }
-  return 'me.account.emailOwnership.combinedNeitherRequired';
+  return 'Email ownership verification is currently optional for both password recovery and event notification emails. You can still verify your email ownership below at any time.';
 }
 
 export function EmailOwnershipSection({
@@ -41,7 +40,6 @@ export function EmailOwnershipSection({
   onRetryPolicy,
 }: EmailOwnershipSectionProps) {
   const { user } = useAuth();
-  const { t } = useI18n();
   const [currentPassword, setCurrentPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -59,7 +57,7 @@ export function EmailOwnershipSection({
     setErrorMsg(null);
 
     if (!currentPassword) {
-      setFieldErrors({ current_password: t('me.account.currentPasswordRequired') });
+      setFieldErrors({ current_password: 'Enter your current password.' });
       return;
     }
 
@@ -68,7 +66,10 @@ export function EmailOwnershipSection({
     try {
       const res = await requestEmailOwnershipVerification(currentPassword);
       setCurrentPassword('');
-      setSuccessMsg(res.message || t('me.account.emailOwnership.sentFallback'));
+      setSuccessMsg(
+        res.message ||
+          'If the request is valid, email ownership verification instructions will be sent to your registered email address.',
+      );
     } catch (err) {
       setFieldErrors(extractFieldErrors(err));
       setErrorMsg(getFriendlyErrorMessage(err));
@@ -81,11 +82,12 @@ export function EmailOwnershipSection({
     <Card id="email-ownership">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <h2 className="section-title heading-compact">
-            {t('me.account.emailOwnership.title')}
+          <h2 className="section-title mb-0-5!">
+            Email ownership
           </h2>
-          <p className="text-sm text-subtle m-0">
-            {t('me.account.emailOwnership.subtitle', { email: user.email })}
+          <p className="text-sm text-subtle m-0!">
+            Confirm that you directly control the inbox for {user.email}. This status is separate
+            from account verification for sign-in.
           </p>
         </div>
 
@@ -93,12 +95,12 @@ export function EmailOwnershipSection({
           {isProven ? (
             <>
               <CheckCircle2 size={13} aria-hidden="true" />
-              <span>{t('me.account.emailOwnership.badgeProven')}</span>
+              <span>Email ownership verified</span>
             </>
           ) : (
             <>
               <MailQuestion size={13} aria-hidden="true" />
-              <span>{t('me.account.emailOwnership.badgeUnproven')}</span>
+              <span>Email ownership not verified</span>
             </>
           )}
         </Badge>
@@ -107,33 +109,31 @@ export function EmailOwnershipSection({
       {policyError && !policy ? (
         <Alert
           tone="warning"
-          title={t('me.account.emailOwnership.policyLoadTitle')}
+          title="Could not load the applicable policy"
           className="mt-4"
           action={
             onRetryPolicy ? (
               <Button size="sm" variant="secondary" onClick={onRetryPolicy}>
-                {t('common.retry')}
+                Try again
               </Button>
             ) : undefined
           }
         >
-          {t('me.account.emailOwnership.policyLoadBody', { error: policyError })}
+          {policyError} We cannot currently determine whether email ownership verification is
+          required for password recovery or event notification emails.
         </Alert>
       ) : null}
 
       {isProven ? (
         <div className="mt-4 flex flex-col gap-2 text-sm text-muted">
           {ownership.verified_at ? (
-            <span>
-              {t('me.account.emailOwnership.verifiedAt', {
-                time: formatEventDateTime(ownership.verified_at),
-              })}
-            </span>
+            <span>Verified on {formatEventDateTime(ownership.verified_at)}.</span>
           ) : (
-            <span>{t('me.account.emailOwnership.verifiedFallback')}</span>
+            <span>Email ownership verified.</span>
           )}
           <span className="text-xs text-subtle">
-            {t('me.account.emailOwnership.provenFootnote')}
+            You meet the email ownership requirement for password recovery and event notification
+            emails, regardless of the current admin policy.
           </span>
         </div>
       ) : (
@@ -141,29 +141,33 @@ export function EmailOwnershipSection({
           {policy ? (
             <Alert tone="info">
               <div className="flex flex-col gap-2">
-                <div>{t('me.account.emailOwnership.unprovenLead')}</div>
-                <ul className="bullet-list">
+                <div>
+                  Your account is activated for sign-in, but there is no proof that you control
+                  this inbox. Email ownership verification does not prevent standard event
+                  registration actions.
+                </div>
+                <ul className="ui-m-0 ps-7">
                   <li>
-                    <strong>{t('me.account.emailOwnership.policyResetLabel')}</strong>{' '}
+                    <strong>Password recovery by email:</strong>{' '}
                     {policy.require_email_ownership_for_password_reset
-                      ? t('me.account.emailOwnership.policyResetRequired')
-                      : t('me.account.emailOwnership.policyResetOptional')}
+                      ? 'Required — verify your email ownership before you can reset your password by email.'
+                      : 'Optional — the admin currently allows verified accounts to recover passwords by email without email ownership verification.'}
                   </li>
                   <li>
-                    <strong>{t('me.account.emailOwnership.policyEventLabel')}</strong>{' '}
+                    <strong>Event notification emails:</strong>{' '}
                     {policy.require_email_ownership_for_event_emails
-                      ? t('me.account.emailOwnership.policyEventRequired')
-                      : t('me.account.emailOwnership.policyEventOptional')}
+                      ? 'Required — you will not receive event notification emails until you verify your email ownership.'
+                      : 'Optional — verified accounts with notifications enabled can receive event notification emails without email ownership verification.'}
                   </li>
                 </ul>
-                <div>{t(getCombinedPolicySummaryKey(policy))}</div>
+                <div>{getCombinedPolicySummary(policy)}</div>
               </div>
             </Alert>
           ) : !policyError ? (
             <Alert tone="info">
               {policyLoading
-                ? t('me.account.emailOwnership.policyChecking')
-                : t('me.account.emailOwnership.policyDefaultInfo')}
+                ? 'Checking the policy for password recovery and event notification emails...'
+                : 'Your account is activated for sign-in, but there is no proof that you control this inbox. You can still request an email ownership verification link below.'}
             </Alert>
           ) : null}
 
@@ -175,17 +179,17 @@ export function EmailOwnershipSection({
               id="ownership-current-password"
               type="password"
               autoComplete="current-password"
-              label={t('me.account.emailOwnership.passwordLabel')}
+              label="Current password to verify this request"
               required
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
               error={fieldErrors.current_password}
-              hint={t('me.account.emailOwnership.passwordHint')}
+              hint="The verification link will be sent to the account's current email address."
             />
 
             <div className="flex justify-end">
               <Button type="submit" loading={submitting}>
-                {t('me.account.emailOwnership.submitBtn')}
+                Send email ownership verification link
               </Button>
             </div>
           </form>

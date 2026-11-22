@@ -493,7 +493,7 @@ where
     matched_id
 }
 
-/// Output of `API-108` (`POST /api/v1/me/mfa/totp/setup`) with masked `Debug`.
+/// Output of `API-113` (`POST /api/v1/me/mfa/totp/setup`) with masked `Debug`.
 pub struct TotpSetupDetails {
     pub otpauth_uri: String,
     pub secret_base32: String,
@@ -518,7 +518,7 @@ impl fmt::Debug for TotpSetupDetails {
     }
 }
 
-/// Output of `API-109` (`POST /api/v1/me/mfa/totp/enable`) with masked `Debug`.
+/// Output of `API-114` (`POST /api/v1/me/mfa/totp/enable`) with masked `Debug`.
 pub struct TotpEnableResult {
     pub session: LoginResult,
     pub recovery_codes: GeneratedRecoveryCodes,
@@ -534,7 +534,7 @@ impl fmt::Debug for TotpEnableResult {
     }
 }
 
-/// Output of `API-107` (`POST /api/v1/auth/login/mfa`).
+/// Output of `API-112` (`POST /api/v1/auth/login/mfa`).
 #[derive(Debug)]
 pub struct MfaLoginResult {
     pub session: LoginResult,
@@ -717,7 +717,7 @@ async fn verify_second_factor_in_tx(
     Ok(Err(()))
 }
 
-/// `API-108` (`POST /api/v1/me/mfa/totp/setup`): verify current password, generate & encrypt a new
+/// `API-113` (`POST /api/v1/me/mfa/totp/setup`): verify current password, generate & encrypt a new
 /// pending TOTP secret bound to `actor.id`, and return provisioning URI + Base32 key.
 ///
 /// # Errors
@@ -795,7 +795,7 @@ pub async fn setup_totp(
     })
 }
 
-/// `API-109` (`POST /api/v1/me/mfa/totp/enable`): verify initial 6-digit TOTP code against the
+/// `API-114` (`POST /api/v1/me/mfa/totp/enable`): verify initial 6-digit TOTP code against the
 /// pending credential, activate TOTP, record `last_used_step`, mint 8 recovery codes, bump
 /// `token_version + 1`, and issue a fresh JWT session.
 ///
@@ -901,7 +901,7 @@ pub async fn enable_totp(
     })
 }
 
-/// `API-107` (`POST /api/v1/auth/login/mfa`): complete Step-2 login using a 6-digit TOTP code
+/// `API-112` (`POST /api/v1/auth/login/mfa`): complete Step-2 login using a 6-digit TOTP code
 /// (`> last_used_step`) or a single-use recovery code.
 ///
 /// # Errors
@@ -1007,7 +1007,7 @@ pub async fn login_mfa(
     })
 }
 
-/// `API-110` (`POST /api/v1/me/mfa/totp/disable`): require `current_password` plus a TOTP code
+/// `API-115` (`POST /api/v1/me/mfa/totp/disable`): require `current_password` plus a TOTP code
 /// (`> last_used_step`) or recovery code, enforce `V52` `last_mfa_admin_protected`, wipe
 /// ciphertext/nonce in place, revoke unused recovery codes, bump `token_version + 1`, and issue
 /// a fresh session.

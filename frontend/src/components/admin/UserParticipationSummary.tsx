@@ -1,47 +1,70 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { Alert } from '../ui/Alert';
-import { Button } from '../ui/Button';
-import { Badge, Card } from '../ui/Card';
-import { EmptyState, LoadingState } from '../ui/Feedback';
-import { Pagination } from '../ui/Pagination';
-import { useI18n } from '../../i18n/I18nContext';
-import { ApiError, apiFetch } from '../../lib/api';
-import { getFriendlyErrorMessage } from '../../lib/errors';
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { AlertTriangle, CheckCircle2 } from "lucide-react";
+import { AdminMobileCard, AdminTableRegion } from "./AdminPage";
+import { useAdminMobileLayout } from "./useAdminMobileLayout";
+import { Alert } from "../ui/Alert";
+import { Button } from "../ui/Button";
+import { NativeSelect } from "../ui/NativeSelect";
+import { Badge, Card } from "../ui/Card";
+import { EmptyState, LoadingState } from "../ui/Feedback";
+import { Pagination } from "../ui/Pagination";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../ui/shadcn/table";
+import { ApiError, apiFetch } from "../../lib/api";
+import { getFriendlyErrorMessage } from "../../lib/errors";
 import {
   eventStatusLabel,
   formatCheckInMethodLabel,
   formatDateRange,
   formatEventDateTime,
-} from '../../lib/format';
+} from "../../lib/format";
 import type {
   AdminUserDetailView,
   UserAttendanceListResponse,
   UserAttendanceOutcomeFilter,
-} from '../../types/api';
+} from "../../types/api";
 
 export function UserParticipationSummary({
   detail,
 }: {
   detail: AdminUserDetailView;
 }) {
-  const { t } = useI18n();
   return (
     <Card>
-      <h2 className="section-title">{t('admin.users.participationSummary.summaryTitle')}</h2>
-      <div className="grid-3">
-        <div className="stat-card stat-card-compact">
-          <div className="stat-label">{t('admin.users.participationSummary.regLabel')}</div>
-          <div className="stat-value">{detail.registration_count}</div>
+      <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
+        Event participation
+      </h2>
+      <div className="grid grid-cols-1 ui-gap-4 sm:grid-cols-3">
+        <div className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
+          <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
+            Registrations
+          </div>
+          <div className="text-2xl font-semibold text-text-strong tabular-nums">
+            {detail.registration_count}
+          </div>
         </div>
-        <div className="stat-card stat-card-compact">
-          <div className="stat-label">{t('admin.users.participationSummary.pendingLabel')}</div>
-          <div className="stat-value">{detail.pending_application_count ?? 0}</div>
+        <div className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
+          <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
+            Pending applications
+          </div>
+          <div className="text-2xl font-semibold text-text-strong tabular-nums">
+            {detail.pending_application_count ?? 0}
+          </div>
         </div>
-        <div className="stat-card stat-card-compact">
-          <div className="stat-label">{t('admin.users.participationSummary.speakerLabel')}</div>
-          <div className="stat-value">{detail.speaker_submission_count ?? 0}</div>
+        <div className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
+          <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
+            Speaker proposals
+          </div>
+          <div className="text-2xl font-semibold text-text-strong tabular-nums">
+            {detail.speaker_submission_count ?? 0}
+          </div>
         </div>
       </div>
     </Card>
@@ -55,11 +78,12 @@ export function UserAttendanceHistoryCard({
   userId: string;
   detail: AdminUserDetailView;
 }) {
-  const { t } = useI18n();
+  const mobile = useAdminMobileLayout();
   const [attendanceOutcome, setAttendanceOutcome] =
-    useState<UserAttendanceOutcomeFilter>('all');
+    useState<UserAttendanceOutcomeFilter>("all");
   const [attendancePage, setAttendancePage] = useState(1);
-  const [attendanceList, setAttendanceList] = useState<UserAttendanceListResponse | null>(null);
+  const [attendanceList, setAttendanceList] =
+    useState<UserAttendanceListResponse | null>(null);
   const [attendanceLoading, setAttendanceLoading] = useState(false);
   const [attendanceError, setAttendanceError] = useState<string | null>(null);
   const attendanceReqSeqRef = useRef(0);
@@ -85,7 +109,7 @@ export function UserAttendanceHistoryCard({
         if (signal?.aborted || reqId !== attendanceReqSeqRef.current) return;
         setAttendanceList(res);
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
         if (signal?.aborted || reqId !== attendanceReqSeqRef.current) return;
         if (err instanceof ApiError && err.status === 404) {
           setAttendanceList({
@@ -116,69 +140,69 @@ export function UserAttendanceHistoryCard({
 
   return (
     <Card>
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-3">
         <div>
-          <h2 className="section-title mb-1">
-            {t('admin.users.participationSummary.attendanceTitle')}
+          <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
+            Check-in history &amp; attendance
           </h2>
-          <p className="text-xs text-subtle m-0">
-            {t('admin.users.participationSummary.attendanceHint')}
+          <p className="ui-m-0 ui-mt-2 text-xs text-text-subtle">
+            Counts only completed events that ran ticket check-in and where the user
+            held an approved seat and did not cancel before the deadline.
           </p>
         </div>
         {detail.attendance_summary?.last_checked_in_at ? (
-          <span className="text-xs text-muted tabular-nums">
-            {t('admin.users.participationSummary.lastCheckIn')}{' '}
+          <span className="text-xs text-text-muted tabular-nums">
+            Latest check-in:{" "}
             {formatEventDateTime(detail.attendance_summary.last_checked_in_at)}
           </span>
         ) : null}
       </div>
 
-      <div className="grid-3 mt-4">
-        <div className="stat-card stat-card-compact">
-          <div className="stat-label">
-            {t('admin.users.participationSummary.checkedInAttendee')}
+      <div className="ui-mt-4 grid grid-cols-1 ui-gap-4 sm:grid-cols-3">
+        <div className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
+          <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
+            Checked in (attendee)
           </div>
-          <div className="stat-value">
+          <div className="text-2xl font-semibold text-text-strong tabular-nums">
             {detail.attendance_summary?.checked_in_attendee_count ?? 0}
           </div>
         </div>
-        <div className="stat-card stat-card-compact">
-          <div className="stat-label">
-            {t('admin.users.participationSummary.checkedInSpeaker')}
+        <div className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
+          <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
+            Checked in (speaker)
           </div>
-          <div className="stat-value">
+          <div className="text-2xl font-semibold text-text-strong tabular-nums">
             {detail.attendance_summary?.checked_in_speaker_count ?? 0}
           </div>
         </div>
-        <div className="stat-card stat-card-compact">
-          <div className="stat-label">{t('admin.users.participationSummary.noShowLabel')}</div>
-          <div className="stat-value">
-            {detail.attendance_summary?.no_show_count ?? 0} /{' '}
+        <div className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
+          <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
+            No-shows (not canceled)
+          </div>
+          <div className="text-2xl font-semibold text-text-strong tabular-nums">
+            {detail.attendance_summary?.no_show_count ?? 0} /{" "}
             {detail.attendance_summary?.tracked_completed_registered_count ?? 0}
           </div>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 mt-5 mb-3">
-        <select
-          aria-label={t('admin.users.participationSummary.filterOutcomeAria')}
-          className="select select-inline"
+      <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3 py-4">
+        <NativeSelect
+          aria-label="Filter attendance results"
           value={attendanceOutcome}
           onChange={(e) => {
             setAttendanceOutcome(e.target.value as UserAttendanceOutcomeFilter);
             setAttendancePage(1);
           }}
         >
-          <option value="all">{t('common.all')}</option>
-          <option value="checked_in">{t('admin.users.participationSummary.outcomeCheckedIn')}</option>
-          <option value="no_show">{t('admin.users.participationSummary.outcomeNoShow')}</option>
-        </select>
+          <option value="all">All</option>
+          <option value="checked_in">Checked in</option>
+          <option value="no_show">No-show</option>
+        </NativeSelect>
 
         {attendanceList ? (
-          <span className="text-xs text-muted tabular-nums">
-            {t('admin.users.participationSummary.recordCount', {
-              count: attendanceList.meta.total_items,
-            })}
+          <span className="text-xs text-text-muted tabular-nums">
+            {attendanceList.meta.total_items} records
           </span>
         ) : null}
       </div>
@@ -187,81 +211,138 @@ export function UserAttendanceHistoryCard({
         <Alert
           tone="destructive"
           action={
-            <Button size="sm" variant="secondary" onClick={() => void loadAttendance()}>
-              {t('common.retry')}
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void loadAttendance()}
+            >
+              Try again
             </Button>
           }
         >
           {attendanceError}
         </Alert>
       ) : attendanceLoading && !attendanceList ? (
-        <LoadingState label={t('admin.users.participationSummary.loadingAttendance')} />
+        <LoadingState label="Loading check-in history..." />
       ) : !attendanceList || attendanceList.data.length === 0 ? (
         <EmptyState
-          title={t('admin.users.participationSummary.emptyTitleAttendance')}
-          description={t('admin.users.participationSummary.emptyDescAttendance')}
+          title="No check-in history in this section yet"
+          description="Check-ins or no-shows from events that used ticket scanning appear here."
         />
       ) : (
-        <div className="flex flex-col gap-4">
-          <div className="table-wrap" tabIndex={0} role="region" aria-label={t('tables.regions.userAttendance')}>
-            <table className="table table-responsive-cards">
-              <thead>
-                <tr>
-                  <th scope="col">{t('tables.cols.event')}</th>
-                  <th scope="col">{t('tables.cols.role')}</th>
-                  <th scope="col">{t('tables.cols.outcome')}</th>
-                  <th scope="col">{t('tables.cols.checkInTime')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {attendanceList.data.map((row) => {
-                  const methodLabel = formatCheckInMethodLabel(row.check_in_method);
-                  return (
-                    <tr key={row.participation_id}>
-                      <td data-label={t('tables.cols.event')}>
-                        <Link
-                          to={`/admin/events/${row.event.id}`}
-                          className="font-medium link-underline"
-                        >
-                          {row.event.title}
-                        </Link>
-                        <div className="text-xs text-muted tabular-nums mt-1">
-                          {formatDateRange(row.event.starts_at, row.event.ends_at)} ·{' '}
-                          {eventStatusLabel(row.event.status)}
-                        </div>
-                      </td>
-                      <td data-label={t('tables.cols.role')}>
-                        {row.participation_type === 'speaker'
-                          ? t('admin.users.participationSummary.roleSpeaker')
-                          : t('admin.users.participationSummary.roleAttendee')}
-                      </td>
-                      <td data-label={t('tables.cols.outcome')}>
-                        {row.outcome === 'checked_in' ? (
-                          <Badge tone="ink">
-                            <CheckCircle2 size={12} aria-hidden="true" />
-                            <span>{t('admin.users.participationSummary.outcomeCheckedIn')}</span>
-                          </Badge>
-                        ) : (
-                          <Badge tone="outline" className="badge-warning">
-                            <AlertTriangle size={12} aria-hidden="true" />
-                            <span>{t('admin.users.participationSummary.outcomeNoShow')}</span>
-                          </Badge>
-                        )}
-                      </td>
-                      <td data-label={t('tables.cols.checkInTime')} className="text-xs text-muted tabular-nums">
-                        {row.checked_in_at
-                          ? `${formatEventDateTime(row.checked_in_at)}${
-                              methodLabel ? ` · ${methodLabel}` : ''
-                            }`
-                          : t('common.emptyDash')}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <Pagination meta={attendanceList.meta} onPageChange={setAttendancePage} />
+        <div className="ui-flex-col ui-gap-4">
+          {mobile ? (
+            <div className="ui-flex-col ui-gap-4">
+              {attendanceList.data.map((row) => {
+                const methodLabel = formatCheckInMethodLabel(
+                  row.check_in_method,
+                );
+                return (
+                  <AdminMobileCard
+                    key={row.participation_id}
+                    title={
+                      <Link
+                        className="underline underline-offset-4"
+                        to={`/admin/events/${row.event.id}`}
+                      >
+                        {row.event.title}
+                      </Link>
+                    }
+                    subtitle={formatDateRange(
+                      row.event.starts_at,
+                      row.event.ends_at,
+                    )}
+                    status={
+                      <Badge
+                        tone={row.outcome === "checked_in" ? "ink" : "outline"}
+                      >
+                        {row.outcome === "checked_in"
+                          ? "Checked in"
+                          : "No-show"}
+                      </Badge>
+                    }
+                    summary={
+                      row.participation_type === "speaker"
+                        ? "Speaker"
+                        : "Attendee"
+                    }
+                    details={
+                      row.checked_in_at
+                        ? `${formatEventDateTime(row.checked_in_at)}${methodLabel ? ` · ${methodLabel}` : ""}`
+                        : "No check-in time recorded."
+                    }
+                  />
+                );
+              })}
+            </div>
+          ) : null}
+          {!mobile ? (
+            <AdminTableRegion label="Check-in history">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Event</TableHead>
+                    <TableHead>Role</TableHead>
+                    <TableHead>Result</TableHead>
+                    <TableHead>Check-in time</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {attendanceList.data.map((row) => {
+                    const methodLabel = formatCheckInMethodLabel(
+                      row.check_in_method,
+                    );
+                    return (
+                      <TableRow key={row.participation_id}>
+                        <TableCell className="whitespace-normal">
+                          <Link
+                            to={`/admin/events/${row.event.id}`}
+                            className="font-medium underline underline-offset-4"
+                          >
+                            {row.event.title}
+                          </Link>
+                          <div className="pt-1 font-mono text-xs text-text-muted">
+                            {formatDateRange(
+                              row.event.starts_at,
+                              row.event.ends_at,
+                            )}{" "}
+                            · {eventStatusLabel(row.event.status)}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          {row.participation_type === "speaker"
+                            ? "Speaker"
+                            : "Attendee"}
+                        </TableCell>
+                        <TableCell>
+                          {row.outcome === "checked_in" ? (
+                            <Badge tone="ink">
+                              <CheckCircle2 size={12} aria-hidden="true" />
+                              Checked in
+                            </Badge>
+                          ) : (
+                            <Badge tone="outline">
+                              <AlertTriangle size={12} aria-hidden="true" />
+                              No-show
+                            </Badge>
+                          )}
+                        </TableCell>
+                        <TableCell className="whitespace-normal font-mono text-xs text-text-muted">
+                          {row.checked_in_at
+                            ? `${formatEventDateTime(row.checked_in_at)}${methodLabel ? ` · ${methodLabel}` : ""}`
+                            : "—"}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </AdminTableRegion>
+          ) : null}
+          <Pagination
+            meta={attendanceList.meta}
+            onPageChange={setAttendancePage}
+          />
         </div>
       )}
     </Card>

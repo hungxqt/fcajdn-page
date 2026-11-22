@@ -3,15 +3,12 @@ import { Link, useParams } from 'react-router-dom';
 import { AlertCircle, Info, RefreshCw } from 'lucide-react';
 import { EventTicket } from '../../components/tickets/EventTicket';
 import { Button } from '../../components/ui/Button';
-import { LoadingState } from '../../components/ui/Feedback';
 import { useAuth } from '../../context/AuthContext';
-import { useI18n } from '../../i18n/I18nContext';
-import { getCurrentLocale, translate } from '../../i18n/localeStore';
 import { apiFetch, ApiError } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { TicketView } from '../../types/api';
-import '../../components/tickets/tickets.css';
+import { AccountFrame } from '../../components/me/AccountFrame';
 
 type TicketLoadState =
   | { status: 'loading' }
@@ -22,10 +19,13 @@ type TicketLoadState =
 export function MyTicketPage() {
   const { participationId } = useParams<{ participationId: string }>();
   const { user } = useAuth();
-  const { t } = useI18n();
   const userId = user?.id ?? null;
 
   const [state, setState] = useState<TicketLoadState>({ status: 'loading' });
+  useDocumentTitle(
+    state.status === 'ready' ? `Event ticket: ${state.ticket.event.title}` : null,
+    { fallbackTitle: 'Event ticket' },
+  );
   const [revalidating, setRevalidating] = useState(false);
   const activeAbortRef = useRef<AbortController | null>(null);
   const reqSeqRef = useRef(0);
@@ -80,7 +80,7 @@ export function MyTicketPage() {
         if (err instanceof ApiError && err.status === 404) {
           setState({
             status: 'error',
-            message: translate(getCurrentLocale(), 'me.ticketUi.notFoundError'),
+            message: 'This ticket could not be found, or you do not have permission to view it.',
           });
           return;
         }
@@ -149,25 +149,19 @@ export function MyTicketPage() {
     };
   }, [fetchTicket, participationId, userId]);
 
-  const activeTicket =
-    userId && state.status === 'ready' && state.ownerId === userId ? state.ticket : null;
-
-  useDocumentTitle(
-    activeTicket
-      ? t('routes.myTicketWithEvent', { title: activeTicket.event.title })
-      : t('routes.myTicketFallback'),
-  );
-
   // Guard against rendering stale ticket across user changes before effect flushes.
   if (!userId) {
     return null;
   }
 
+  const activeTicket =
+    state.status === 'ready' && state.ownerId === userId ? state.ticket : null;
+
   return (
-    <div className="ticket-page">
-      <div className="ticket-page-nav">
-        <Link to="/me/participations" className="ticket-back-link">
-          {t('me.ticketUi.backLink')}
+    <AccountFrame>
+      <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
+        <Link to="/me" className="ui-flex min-h-7 ui-items-center text-sm font-medium text-text-default outline-none hover:underline focus-visible:shadow-focus">
+          ← Back to my tickets
         </Link>
         {activeTicket ? (
           <Button
@@ -176,52 +170,36 @@ export function MyTicketPage() {
             loading={revalidating}
             onClick={() => void fetchTicket(true)}
           >
-            <RefreshCw size={14} aria-hidden="true" />
-            <span>{t('me.ticketUi.refreshBtn')}</span>
+            <RefreshCw className="size-ext-16" aria-hidden="true" />
+            <span>Refresh status</span>
           </Button>
         ) : null}
       </div>
 
       {state.status === 'loading' && !activeTicket ? (
-        <LoadingState label={t('me.ticketUi.loadingTicket')} />
+        <div className="h-55 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" role="status" aria-label="Loading ticket" />
       ) : state.status === 'not_issued' ? (
-        <div className="ticket-state-card">
-          <div className="ticket-alert-info" role="status">
-            <Info size={18} className="ticket-banner-icon" aria-hidden="true" />
-            <div className="ticket-banner-content">
-              <div className="ticket-banner-title">{t('me.ticketUi.notIssuedTitle')}</div>
-              <div className="ticket-banner-desc">
-                {t('me.ticketUi.notIssuedDesc')}
-              </div>
-            </div>
+        <div className="ui-flex-col [gap:var(--spacing-5)] rounded-md border border-solid border-border-hairline bg-surface-base p-7 shadow-card">
+          <div className="ui-flex ui-gap-3 rounded-md bg-surface-muted p-4 text-text-muted" role="status">
+            <Info className="size-6 shrink-0" aria-hidden="true" />
+            <div><h1 className="m-0 text-lg font-semibold text-text-strong">Ticket not issued</h1><p className="ui-m-0 ui-mt-2 text-sm">Tickets and QR codes are issued only after the organizers approve a registration or speaker proposal.</p></div>
           </div>
-          <div>
-            <Link to="/me/participations" className="btn btn-primary">
-              {t('me.ticketUi.viewMyAppsBtn')}
-            </Link>
-          </div>
+          <Link to="/me/participations" className="ui-flex min-h-ext-48 w-fit ui-items-center rounded-lg border border-solid border-action-primary bg-action-primary px-7 py-2 text-sm font-medium text-text-inverse no-underline outline-none focus-visible:shadow-focus">View my application status</Link>
         </div>
       ) : state.status === 'error' ? (
-        <div className="ticket-state-card">
-          <div className="ticket-alert-error" role="alert">
-            <AlertCircle size={18} className="ticket-banner-icon" aria-hidden="true" />
-            <div className="ticket-banner-content">
-              <div className="ticket-banner-title">{t('me.ticketUi.errorTitle')}</div>
-              <div className="ticket-banner-desc">{state.message}</div>
-            </div>
+        <div className="ui-flex-col [gap:var(--spacing-5)] rounded-md border border-solid border-border-hairline bg-surface-base p-7 shadow-card">
+          <div className="ui-flex ui-gap-3 rounded-md border border-solid border-status-error-ring bg-status-error-surface p-4 text-status-error-text" role="alert">
+            <AlertCircle className="size-6 shrink-0" aria-hidden="true" />
+            <div><h1 className="m-0 text-lg font-semibold">Could not open ticket</h1><p className="ui-m-0 ui-mt-2 text-sm">{state.message}</p></div>
           </div>
-          <div className="ticket-badge-group">
-            <Button variant="outline" onClick={() => void fetchTicket(false)}>
-              {t('me.ticketUi.retryLoadBtn')}
-            </Button>
-            <Link to="/me/participations" className="btn btn-primary">
-              {t('me.ticketUi.backBtn')}
-            </Link>
+          <div className="ui-flex ui-flex-wrap ui-gap-3">
+            <Button variant="outline" onClick={() => void fetchTicket(false)}>Try again</Button>
+            <Button asChild><Link to="/me">Back to my tickets</Link></Button>
           </div>
         </div>
       ) : activeTicket ? (
         <EventTicket ticket={activeTicket} />
       ) : null}
-    </div>
+    </AccountFrame>
   );
 }

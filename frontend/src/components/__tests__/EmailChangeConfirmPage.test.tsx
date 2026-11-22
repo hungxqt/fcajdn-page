@@ -22,11 +22,6 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
     created_at: '2026-11-01T00:00:00Z',
     email_ownership: { status: 'proven', verified_at: '2026-11-01T00:00:00Z' },
     verification: { status: 'verified', method: 'email_link', verified_at: '2026-11-01T00:00:00Z' },
-    pending_email_change: {
-      pending_email: 'new@example.com',
-      requested_at: '2026-11-17T08:00:00Z',
-      expires_at: '2026-11-18T08:00:00Z',
-    },
     avatar_version: '0',
     avatar: null,
     mfa_enabled: false,
@@ -36,6 +31,11 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    pending_email_change: {
+      pending_email: 'new@example.com',
+      requested_at: '2026-11-17T08:00:00Z',
+      expires_at: '2026-11-18T08:00:00Z',
+    },
     ...overrides,
   };
 }
@@ -108,14 +108,14 @@ describe('Finding 8 EmailChangeConfirmPage', () => {
     expect(await screen.findByText('Trần Minh')).toBeInTheDocument();
     expect(screen.getByText('new@example.com')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận đổi email' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm email change' }));
 
-    expect(await screen.findByRole('heading', { name: 'Đổi email thành công' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Email changed' })).toBeInTheDocument();
     expect(confirmCalls).toEqual([
       { url: '/api/v1/me/email-change/confirm', token: 'secret-change-token' },
     ]);
     expect(loadSession()?.accessToken).toBe('rotated-jwt');
-    expect(screen.getByRole('link', { name: 'Quay lại trang tài khoản' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Back to account' })).toHaveAttribute(
       'href',
       '/me',
     );
@@ -146,7 +146,7 @@ describe('Finding 8 EmailChangeConfirmPage', () => {
         </MemoryRouter>
       </AuthProvider>,
     );
-    expect(await screen.findByText(/thiếu mã xác thực/i)).toBeInTheDocument();
+    expect(await screen.findByText(/missing its verification token/i)).toBeInTheDocument();
     unmount();
 
     render(
@@ -159,7 +159,7 @@ describe('Finding 8 EmailChangeConfirmPage', () => {
       </AuthProvider>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận đổi email' }));
-    expect(await screen.findByText(/Liên kết đã hết hạn/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm email change' }));
+    expect(await screen.findByText(/Link has expired/i)).toBeInTheDocument();
   });
 });

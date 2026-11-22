@@ -69,7 +69,7 @@ impl LoginOutcomeResponse {
     }
 }
 
-/// Response of `POST /api/v1/me/mfa/totp/setup` (`API-108`).
+/// Response of `POST /api/v1/me/mfa/totp/setup` (`API-113`).
 ///
 /// Custom `Debug` masks `otpauth_uri`, `secret_base32`, and `manual_entry_key`.
 #[derive(Serialize, Deserialize, TS)]
@@ -113,7 +113,7 @@ impl fmt::Debug for TotpSetupResponse {
     }
 }
 
-/// Response of `POST /api/v1/me/mfa/totp/enable` (`API-109`).
+/// Response of `POST /api/v1/me/mfa/totp/enable` (`API-114`).
 ///
 /// Custom `Debug` masks `access_token` and `recovery_codes`.
 #[derive(Serialize, Deserialize, TS)]

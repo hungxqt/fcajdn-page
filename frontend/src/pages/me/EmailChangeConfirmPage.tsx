@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { useI18n } from '../../i18n/I18nContext';
 import { confirmEmailChange } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
@@ -12,8 +11,8 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 
 export function EmailChangeConfirmPage() {
+  useDocumentTitle('Confirm email change');
   const { user, setUserDirectly } = useAuth();
-  const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Capture query token once on mount, then strip it from URL so it does not leak via Referer/history.
@@ -21,10 +20,6 @@ export function EmailChangeConfirmPage() {
   const [confirming, setConfirming] = useState(false);
   const [confirmedEmail, setConfirmedEmail] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  useDocumentTitle(
-    confirmedEmail ? t('routes.emailChangeSuccess') : t('routes.emailChange'),
-  );
 
   useEffect(() => {
     if (searchParams.has('token')) {
@@ -54,18 +49,17 @@ export function EmailChangeConfirmPage() {
     return (
       <div className="auth-container">
         <Card>
-          <h1 className="page-title page-title-md">
-            {t('me.account.emailChange.confirmSuccessTitle')}
+          <h1 className="ui-m-0 text-2xl font-semibold tracking-heading text-text-strong">
+            Email changed
           </h1>
-          <Alert tone="success" className="mt-4">
-            {t('me.account.emailChange.confirmSuccessPrefix')}{' '}
-            <strong>{confirmedEmail}</strong>
-            {t('me.account.emailChange.confirmSuccessSuffix')}
+          <Alert tone="success" className="ui-mt-4">
+            Your account email has been updated to <strong>{confirmedEmail}</strong>. Your new
+            session is active, and your previous sessions have been revoked.
           </Alert>
-          <div className="mt-5 flex gap-3 flex-wrap">
-            <Link to="/me" className="btn btn-primary">
-              {t('me.account.emailChange.backToAccountBtn')}
-            </Link>
+          <div className="[margin-top:var(--spacing-5)] ui-flex ui-gap-3 ui-flex-wrap">
+            <Button asChild>
+              <Link to="/me">Back to account</Link>
+            </Button>
           </div>
         </Card>
       </div>
@@ -75,36 +69,36 @@ export function EmailChangeConfirmPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title page-title-md">
-          {t('me.account.emailChange.confirmPageTitle')}
+        <h1 className="ui-m-0 text-2xl font-semibold tracking-heading text-text-strong">
+          Confirm email change
         </h1>
 
         {!token ? (
           <>
-            <Alert tone="destructive" className="mt-4">
-              {t('me.account.emailChange.invalidOrMissingToken')}
+            <Alert tone="destructive" className="ui-mt-4">
+              This confirmation link is invalid or is missing its verification token. Create a new
+              request from your account page.
             </Alert>
-            <div className="mt-5">
-              <Link to="/me" className="btn btn-secondary">
-                {t('me.account.emailChange.backToAccountBtn')}
-              </Link>
+            <div className="[margin-top:var(--spacing-5)]">
+              <Button asChild variant="secondary">
+                <Link to="/me">Back to account</Link>
+              </Button>
             </div>
           </>
         ) : (
-          <div className="flex flex-col gap-4 mt-4">
+          <div className="ui-flex-col ui-gap-4 ui-mt-4">
             {user ? (
               <div className="text-sm text-muted">
                 <div>
-                  {t('me.account.emailChange.accountRowPrefix')}{' '}
-                  <strong className="text-primary">{user.name}</strong> ({user.email})
+                  Account: <strong className="text-primary">{user.name}</strong> ({user.email})
                 </div>
                 {user.pending_email_change ? (
-                  <div className="mt-1">
-                    {t('me.account.emailChange.pendingEmailPrefix')}{' '}
+                  <div className="[margin-top:var(--spacing-1)]">
+                    New email:{' '}
                     <strong className="text-primary">
                       {user.pending_email_change.pending_email}
                     </strong>{' '}
-                    • {t('me.account.emailChange.expiresAtPrefix')}{' '}
+                    • Expires:{' '}
                     <span className="tabular-nums">
                       {formatEventDateTime(user.pending_email_change.expires_at)}
                     </span>
@@ -114,18 +108,19 @@ export function EmailChangeConfirmPage() {
             ) : null}
 
             <p className="text-sm text-secondary m-0">
-              {t('me.account.emailChange.confirmPrompt')}
+              Confirm below to finish changing your email address. After confirmation, use the new
+              email address to sign in. Your previous sessions will be refreshed.
             </p>
 
             {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
 
-            <div className="flex items-center gap-3 flex-wrap">
+            <div className="ui-flex ui-items-center ui-gap-3 ui-flex-wrap">
               <Button type="button" loading={confirming} onClick={() => void handleConfirm()}>
-                {t('me.account.emailChange.confirmActionBtn')}
+                Confirm email change
               </Button>
-              <Link to="/me" className="btn btn-secondary">
-                {t('me.account.emailChange.backToAccountBtn')}
-              </Link>
+              <Button asChild variant="secondary">
+                <Link to="/me">Back to account</Link>
+              </Button>
             </div>
           </div>
         )}

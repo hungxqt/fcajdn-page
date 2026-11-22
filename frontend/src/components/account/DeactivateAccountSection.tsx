@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { useI18n } from '../../i18n/I18nContext';
 import { ApiError, deactivateMyAccount } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { Alert } from '../ui/Alert';
@@ -12,7 +11,6 @@ import { Modal } from '../ui/Modal';
 
 export function DeactivateAccountSection() {
   const { user, logout } = useAuth();
-  const { t } = useI18n();
   const navigate = useNavigate();
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -43,10 +41,10 @@ export function DeactivateAccountSection() {
 
     const errs: Record<string, string> = {};
     if (!currentPassword) {
-      errs.current_password = t('me.account.deactivate.currentPasswordRequired');
+      errs.current_password = 'Enter your current password to confirm account deactivation.';
     }
     if (reason.trim().length > 500) {
-      errs.reason = t('me.account.deactivate.reasonMaxError');
+      errs.reason = 'Reason must be no more than 500 characters.';
     }
     setFieldErrors(errs);
     if (Object.keys(errs).length > 0) return;
@@ -79,28 +77,28 @@ export function DeactivateAccountSection() {
     <>
       <Card id="deactivate-account" className="danger-zone-card">
         <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div className="summary-copy-block">
-            <h2 className="section-title mb-0">{t('me.account.deactivate.title')}</h2>
+          <div className="min-w-0">
+            <h2 className="section-title mb-0">Permanently deactivate account</h2>
             <p className="text-sm text-muted mt-2 mb-0">
-              {t('me.account.deactivate.intro')}
+              This action cannot be undone. When you deactivate your account:
             </p>
-            <ul className="text-sm text-muted mt-2 mb-0 bullet-list">
-              <li>{t('me.account.deactivate.bulletSessions')}</li>
-              <li>{t('me.account.deactivate.bulletParticipations')}</li>
-              <li>{t('me.account.deactivate.bulletLastAdmin')}</li>
+            <ul className="text-sm text-muted mt-2 mb-0 ps-7">
+              <li>All current sessions will be revoked, and you will not be able to sign in again.</li>
+              <li>Your upcoming event registrations, waitlist entries, and proposals will be canceled.</li>
+              <li>The last active admin account cannot deactivate itself.</li>
             </ul>
           </div>
           <Button type="button" variant="destructive-outline" onClick={openModal}>
-            {t('me.account.deactivate.openModalBtn')}
+            Deactivate account
           </Button>
         </div>
       </Card>
 
-      <Modal open={modalOpen} title={t('me.account.deactivate.modalTitle')} onClose={closeModal}>
+      <Modal open={modalOpen} title="Confirm permanent account deactivation" onClose={closeModal}>
         <form className="form-stack" onSubmit={handleSubmit} noValidate>
           <Alert tone="destructive">
-            {t('me.account.deactivate.modalWarningPrefix')}{' '}
-            <strong>{user.email}</strong> {t('me.account.deactivate.modalWarningSuffix')}
+            After confirmation, the account <strong>{user.email}</strong> will be permanently
+            deactivated, and your session will end immediately.
           </Alert>
 
           {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
@@ -109,7 +107,7 @@ export function DeactivateAccountSection() {
             id="deactivate-current-password"
             type="password"
             autoComplete="current-password"
-            label={t('me.account.deactivate.currentPasswordLabel')}
+            label="Current password"
             required
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
@@ -118,10 +116,10 @@ export function DeactivateAccountSection() {
 
           <TextareaField
             id="deactivate-reason"
-            label={t('me.account.deactivate.reasonLabel')}
+            label="Reason for deactivation (optional)"
             maxLength={500}
             rows={3}
-            placeholder={t('me.account.deactivate.reasonPlaceholder')}
+            placeholder="For example: I no longer use this email address..."
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             error={fieldErrors.reason}
@@ -135,10 +133,10 @@ export function DeactivateAccountSection() {
               disabled={submitting}
               onClick={closeModal}
             >
-              {t('me.account.deactivate.keepBtn')}
+              Keep account
             </Button>
             <Button type="submit" variant="destructive" loading={submitting}>
-              {t('me.account.deactivate.confirmBtn')}
+              Confirm deactivation
             </Button>
           </div>
         </form>

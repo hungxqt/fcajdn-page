@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { isSafeSameOriginApiUrl } from '../../lib/avatarCache';
+import { cn } from '@/lib/utils';
 
 export type PublicSpeakerAvatarSize = 'sm' | 'md' | 'lg';
 
@@ -7,6 +8,12 @@ const SIZE_PX: Record<PublicSpeakerAvatarSize, number> = {
   sm: 32,
   md: 44,
   lg: 80,
+};
+
+const SIZE_CLASSES: Record<PublicSpeakerAvatarSize, string> = {
+  sm: 'size-8 text-xs',
+  md: 'size-11 text-sm',
+  lg: 'size-20 text-2xl',
 };
 
 function getInitials(name: string): string {
@@ -45,7 +52,10 @@ export function PublicSpeakerAvatar({
 
   return (
     <span
-      className={`speaker-avatar-frame speaker-avatar--${size}`}
+      className={cn(
+        'inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-solid border-border-hairline bg-surface-muted font-semibold text-text-default select-none',
+        SIZE_CLASSES[size],
+      )}
       aria-hidden={alt === '' ? 'true' : undefined}
     >
       {showImage && safeSrc ? (
@@ -56,11 +66,11 @@ export function PublicSpeakerAvatar({
           height={px}
           loading="lazy"
           decoding="async"
-          className="speaker-avatar-img"
+          className="block size-full object-cover"
           onError={() => setFailedSrc(safeSrc)}
         />
       ) : (
-        <span className="speaker-avatar-fallback">{getInitials(name)}</span>
+        <span className="leading-none">{getInitials(name)}</span>
       )}
     </span>
   );

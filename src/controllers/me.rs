@@ -339,7 +339,7 @@ async fn email_ownership_policy(
         .json(EmailOwnershipPolicyView::from_policy(policy))
 }
 
-/// `POST /api/v1/me/email-change` (API-87).
+/// `POST /api/v1/me/email-change` (API-92).
 #[debug_handler]
 async fn request_email_change(
     State(ctx): State<AppContext>,
@@ -373,7 +373,7 @@ async fn request_email_change(
     }
 }
 
-/// `POST /api/v1/me/email-change/confirm` (API-88).
+/// `POST /api/v1/me/email-change/confirm` (API-93).
 #[debug_handler]
 async fn confirm_email_change(
     State(ctx): State<AppContext>,
@@ -392,7 +392,7 @@ async fn confirm_email_change(
         .json(LoginResponse::new(&result))
 }
 
-/// `DELETE /api/v1/me/email-change` (API-89).
+/// `DELETE /api/v1/me/email-change` (API-94).
 #[debug_handler]
 async fn cancel_email_change(
     State(ctx): State<AppContext>,
@@ -410,7 +410,7 @@ async fn cancel_email_change(
         ))
 }
 
-/// `POST /api/v1/me/deactivate` (API-90).
+/// `POST /api/v1/me/deactivate` (API-95).
 #[debug_handler]
 async fn deactivate_account(
     State(ctx): State<AppContext>,
@@ -430,7 +430,7 @@ async fn deactivate_account(
         .json(MessageResponse::new("account_deactivated"))
 }
 
-/// `POST /api/v1/me/mfa/totp/setup` (`API-108`).
+/// `POST /api/v1/me/mfa/totp/setup` (`API-113`).
 #[debug_handler]
 async fn setup_totp(
     State(ctx): State<AppContext>,
@@ -449,7 +449,7 @@ async fn setup_totp(
         .json(TotpSetupResponse::from(details))
 }
 
-/// `POST /api/v1/me/mfa/totp/enable` (`API-109`).
+/// `POST /api/v1/me/mfa/totp/enable` (`API-114`).
 #[debug_handler]
 async fn enable_totp(
     State(ctx): State<AppContext>,
@@ -468,7 +468,7 @@ async fn enable_totp(
         .json(TotpEnableResponse::from_result(result))
 }
 
-/// `POST /api/v1/me/mfa/totp/disable` (`API-110`).
+/// `POST /api/v1/me/mfa/totp/disable` (`API-115`).
 #[debug_handler]
 async fn disable_totp(
     State(ctx): State<AppContext>,

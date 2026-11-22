@@ -1,18 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { Card } from '../../components/ui/Card';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
-import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
-import { useI18n } from '../../i18n/I18nContext';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail } from '../../lib/validation';
 
 export function VerifyEmailPage() {
-  const { t } = useI18n();
-  useDocumentTitle(t('routes.verifyEmail'));
+  useDocumentTitle('Email verification');
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token')?.trim() ?? '';
 
@@ -74,24 +72,24 @@ export function VerifyEmailPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title page-title-md">
-          {t('auth.verifyEmail.title')}
+        <h1 className="page-title text-2xl!">
+          Verify email
         </h1>
 
         {status === 'verifying' ? (
           <Alert tone="info" className="mt-4">
-            {t('auth.verifyEmail.verifying')}
+            Verifying your account activation link...
           </Alert>
         ) : null}
 
         {status === 'verified' ? (
           <>
             <Alert tone="success" className="mt-4">
-              {t('auth.verifyEmail.verifiedSuccess')}
+              Your email has been verified. You can now sign in.
             </Alert>
             <div className="mt-6">
               <Link to="/login" className="btn btn-primary">
-                {t('auth.verifyEmail.loginNow')}
+                Sign in now
               </Link>
             </div>
           </>
@@ -105,25 +103,25 @@ export function VerifyEmailPage() {
 
         {status !== 'verified' && status !== 'verifying' ? (
           <form className="form-stack mt-6" onSubmit={handleResend} noValidate>
-            <p className="text-sm text-muted m-0">
-              {t('auth.verifyEmail.resendPrompt')}
+            <p className="text-sm text-muted m-0!">
+              Did not receive the email, or has the link expired? Enter your registered email to receive a new link.
             </p>
             {resendSent ? (
               <Alert tone="success">
-                {t('auth.verifyEmail.resendSuccess')}
+                If the email exists and is not verified, a new link has been sent.
               </Alert>
             ) : null}
             <TextInput
               id="resend-email"
               type="email"
-              label={t('auth.verifyEmail.emailLabel')}
+              label="Email"
               required
               value={resendEmail}
               onChange={(e) => setResendEmail(e.target.value)}
               error={resendError ?? undefined}
             />
             <Button type="submit" loading={resending}>
-              {t('auth.verifyEmail.resendSubmit')}
+              Resend verification email
             </Button>
           </form>
         ) : null}

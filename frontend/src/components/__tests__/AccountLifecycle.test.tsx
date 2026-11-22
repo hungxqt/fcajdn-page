@@ -69,7 +69,7 @@ describe('Finding 8 Account Lifecycle (EmailChangeSection, DeactivateAccountSect
         currentUser = pendingUser;
         return new Response(
           JSON.stringify({
-            message: 'Đã gửi liên kết xác nhận đổi email.',
+            message: 'Email change confirmation link sent.',
             user: pendingUser,
           }),
           { status: 200 },
@@ -91,20 +91,20 @@ describe('Finding 8 Account Lifecycle (EmailChangeSection, DeactivateAccountSect
       </AuthProvider>,
     );
 
-    const emailInput = await screen.findByLabelText(/Địa chỉ email mới/);
-    const pwInput = screen.getByLabelText(/Mật khẩu hiện tại/);
+    const emailInput = await screen.findByLabelText(/New email address/);
+    const pwInput = screen.getByLabelText(/Current password/);
 
     // Same-as-current validation rejects locally without calling POST
     fireEvent.change(emailInput, { target: { value: 'lan@example.com' } });
     fireEvent.change(pwInput, { target: { value: 'secret123' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi liên kết xác nhận' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send verification link' }));
 
-    expect(await screen.findByText(/Email mới phải khác địa chỉ email hiện tại/)).toBeInTheDocument();
+    expect(await screen.findByText(/New email must be different from your current email/)).toBeInTheDocument();
     expect(requestBodies).toHaveLength(0);
 
     // Valid new email submits and displays pending banner
     fireEvent.change(emailInput, { target: { value: 'lan.new@example.com' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi liên kết xác nhận' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send verification link' }));
 
     expect(await screen.findByText('lan.new@example.com')).toBeInTheDocument();
     expect(requestBodies).toEqual([
@@ -112,7 +112,7 @@ describe('Finding 8 Account Lifecycle (EmailChangeSection, DeactivateAccountSect
     ]);
 
     // Cancel pending email change
-    fireEvent.click(screen.getByRole('button', { name: 'Hủy yêu cầu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel request' }));
     await waitFor(() => {
       expect(cancelled).toBe(true);
     });
@@ -136,7 +136,7 @@ describe('Finding 8 Account Lifecycle (EmailChangeSection, DeactivateAccountSect
             { status: 409 },
           );
         }
-        return new Response(JSON.stringify({ message: 'Tài khoản đã được đóng.' }), { status: 200 });
+        return new Response(JSON.stringify({ message: 'Account deactivated.' }), { status: 200 });
       }
       return new Response('{}', { status: 404 });
     });
@@ -152,23 +152,23 @@ describe('Finding 8 Account Lifecycle (EmailChangeSection, DeactivateAccountSect
       </AuthProvider>,
     );
 
-    const openBtn = await screen.findByRole('button', { name: 'Đóng tài khoản' });
+    const openBtn = await screen.findByRole('button', { name: 'Deactivate account' });
     fireEvent.click(openBtn);
 
-    const modalPw = screen.getByLabelText(/Mật khẩu hiện tại/);
-    const modalReason = screen.getByLabelText(/Lý do đóng tài khoản/);
+    const modalPw = screen.getByLabelText(/Current password/);
+    const modalReason = screen.getByLabelText(/Reason for deactivation/);
     fireEvent.change(modalPw, { target: { value: 'adminpass' } });
     fireEvent.change(modalReason, { target: { value: 'Chuyển công tác' } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận đóng tài khoản' }));
-    expect(await screen.findByText(/Admin hoạt động cuối cùng/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm deactivation' }));
+    expect(await screen.findByText(/last active admin/)).toBeInTheDocument();
     expect(loadSession()?.accessToken).toBe('user-jwt');
 
     // Retry when backend allows deactivation
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận đóng tài khoản' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm deactivation' }));
 
     expect(
-      await screen.findByText(/Tài khoản của bạn đã được đóng\. Các phiên đăng nhập đã bị thu hồi/i),
+      await screen.findByText(/Your account has been deactivated\. Your sessions have been revoked/i),
     ).toBeInTheDocument();
     expect(loadSession()).toBeNull();
   });
@@ -197,11 +197,11 @@ describe('Finding 8 Account Lifecycle (EmailChangeSection, DeactivateAccountSect
     );
 
     fireEvent.change(screen.getByLabelText(/Email/), { target: { value: 'closed@example.com' } });
-    fireEvent.change(screen.getByLabelText(/Mật khẩu/), { target: { value: 'pw123456' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+    fireEvent.change(screen.getByLabelText(/Password/), { target: { value: 'pw123456' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
 
-    expect(await screen.findByText(/Tài khoản đã được đóng và không thể đăng nhập lại/)).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Tài khoản tạm khóa' })).toBeNull();
+    expect(await screen.findByText(/This account has been deactivated and cannot sign in again/)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Account suspended' })).toBeNull();
     unmount();
 
     // AccountSuspendedPage renders closed copy if navigated with deactivated state
@@ -216,6 +216,6 @@ describe('Finding 8 Account Lifecycle (EmailChangeSection, DeactivateAccountSect
         </MemoryRouter>
       </AuthProvider>,
     );
-    expect(screen.getByRole('heading', { name: 'Tài khoản đã được đóng' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Account deactivated' })).toBeInTheDocument();
   });
 });

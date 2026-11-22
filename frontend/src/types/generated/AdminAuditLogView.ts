@@ -3,6 +3,6 @@ import type { AdminAuditActorView } from "./AdminAuditActorView";
 import type { AdminAuditTargetView } from "./AdminAuditTargetView";
 
 /**
- * One row of `GET /api/v1/admin/audit-logs` (`API-97`, Finding 11).
+ * One row of `GET /api/v1/admin/audit-logs` (`API-102`, Finding 11).
  */
 export type AdminAuditLogView = { id: string, action: string, actor: AdminAuditActorView, target: AdminAuditTargetView, metadata: Record<string, unknown>, created_at: string, };

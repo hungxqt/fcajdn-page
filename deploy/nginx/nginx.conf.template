@@ -113,7 +113,7 @@ server {
         proxy_pass http://api_upstream;
     }
 
-    # Verified email-change & self-deactivation password checks (API-87, API-90, SEC-02): zone=auth.
+    # Verified email-change & self-deactivation password checks (API-92, API-95, SEC-02): zone=auth.
     location = /api/v1/me/email-change {
         limit_req zone=auth burst=${PROXY_AUTH_BURST} nodelay;
         error_page 429 = @rate_limited;
@@ -140,7 +140,7 @@ server {
         proxy_pass http://api_upstream;
     }
 
-    # Event banner upload route-scoped limit (API-84): 5 MiB image + 64 KiB multipart overhead.
+    # Event banner upload route-scoped limit (API-89): 5 MiB image + 64 KiB multipart overhead.
     location ~ ^/api/v1/admin/events/[^/]+/banner$ {
         client_max_body_size 5308416;
         proxy_request_buffering on;
@@ -150,7 +150,7 @@ server {
         proxy_pass http://api_upstream;
     }
 
-    # Public speaker avatar binary (`API-106`): omit api-headers.conf so app's own
+    # Public speaker avatar binary (`API-111`): omit api-headers.conf so app's own
     # `Cache-Control: public, max-age=86400, immutable` on 200 OK (and `no-store` on errors) passes through.
     location ~ ^/api/v1/speakers/[^/]+/avatar/[^/]+$ {
         limit_req zone=api burst=${PROXY_API_BURST} nodelay;

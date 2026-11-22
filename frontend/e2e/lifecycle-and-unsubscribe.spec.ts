@@ -52,13 +52,13 @@ test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)',
       await adminPage.locator('#ev-ends-at').fill(formatVietnamDatetimeLocal(endsAt));
       await adminPage.locator('#ev-capacity').fill('1');
       await adminPage.locator('#ev-venue-name').fill('FCAJ Main Hall');
-      await adminPage.getByRole('button', { name: 'Tạo bản nháp sự kiện' }).click();
+      await adminPage.getByRole('button', { name: 'Create event draft' }).click();
 
       await adminPage.waitForURL(/\/admin\/events\/[0-9a-f-]+$/);
       const event1Id = adminPage.url().split('/').pop()!;
-      await adminPage.getByRole('button', { name: 'Công bố' }).click();
-      await adminPage.getByRole('button', { name: 'Xác nhận công bố' }).click();
-      await expect(adminPage.locator('.badge', { hasText: 'Đang mở' }).first()).toBeVisible();
+      await adminPage.getByRole('button', { name: 'Publish' }).click();
+      await adminPage.getByRole('button', { name: 'Confirm publish' }).click();
+      await expect(adminPage.locator('[data-slot="badge"]', { hasText: 'Published' }).first()).toBeVisible();
       await assertCleanPage(adminPage, 'admin-create-publish-event1');
 
       // Step B: User A registers via UI with event_published subscription checked, verifies via Mailpit, logs in, and applies.
@@ -68,64 +68,70 @@ test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)',
       await userAPage.locator('#reg-email').fill(userAEmail);
       await userAPage.locator('#reg-password').fill(E2E_USER_PASSWORD);
       await userAPage
-        .getByLabel('Nhận email thông báo khi có sự kiện mới được công bố')
+        .getByLabel('Receive email notifications when new events are published')
         .check();
-      await userAPage.getByRole('button', { name: 'Đăng ký tài khoản' }).click();
-      await expect(userAPage.getByText('Kiểm tra hộp thư của bạn')).toBeVisible();
+      await userAPage.getByRole('button', { name: 'Register' }).click();
+      await expect(userAPage.getByText('Check your inbox')).toBeVisible();
 
       const userAVerifyMail = await waitForMailpitMessage(request, userAEmail, {
         predicate: (msg) => /\/verify-email\?token=/.test(`${msg.Text}\n${msg.HTML}`),
       });
       await userAPage.goto(extractVerificationPath(userAVerifyMail.message));
-      await expect(userAPage.getByText('Email của bạn đã được xác nhận thành công')).toBeVisible();
+      await expect(
+        userAPage.getByText('Your email has been verified. You can now sign in.'),
+      ).toBeVisible();
 
       await loginViaUi(userAPage, userAEmail, E2E_USER_PASSWORD);
       await userAPage.goto(`/events/${event1Id}`);
-      await userAPage.getByRole('button', { name: 'Đăng ký tham dự' }).click();
+      await userAPage.getByRole('button', { name: 'Register' }).first().click();
       await userAPage
         .locator('#registration-reason')
         .fill('Joining first event to verify registration, QR ticket, and check-in.');
       await userAPage.locator('#registration-apply-form').evaluate((form: HTMLFormElement) => {
         form.requestSubmit();
       });
-      await expect(userAPage.getByText(/Đang chờ duyệt|Đơn của bạn đã được gửi/)).toBeVisible();
+      await expect(
+        userAPage.getByText(/Pending review|Registration submitted/i).first(),
+      ).toBeVisible();
       await assertCleanPage(userAPage, 'user-a-register-verify-apply');
 
       // Step C: Admin approves User A (fills capacity 1/1), then User B registers, verifies, and joins Waitlist.
       await adminPage.goto(`/admin/registrations?event_id=${encodeURIComponent(event1Id)}&status=pending`);
       const userARow = adminPage.locator('tr', { hasText: userAEmail });
       await expect(userARow).toBeVisible();
-      await userARow.getByRole('button', { name: 'Duyệt nhanh' }).click();
-      await expect(adminPage.getByText(/Đã phê duyệt đơn tham dự/)).toBeVisible();
+      await userARow.getByRole('button', { name: 'Quick approve' }).click();
+      await expect(adminPage.getByText(/Approved the attendance application/)).toBeVisible();
 
       const userBEmail = uniqueEmail('e2e-user-b');
       await userBPage.goto('/register');
       await userBPage.locator('#reg-name').fill('E2E Waitlist B');
       await userBPage.locator('#reg-email').fill(userBEmail);
       await userBPage.locator('#reg-password').fill(E2E_USER_PASSWORD);
-      await userBPage.getByRole('button', { name: 'Đăng ký tài khoản' }).click();
-      await expect(userBPage.getByText('Kiểm tra hộp thư của bạn')).toBeVisible();
+      await userBPage.getByRole('button', { name: 'Register' }).click();
+      await expect(userBPage.getByText('Check your inbox')).toBeVisible();
 
       const userBVerifyMail = await waitForMailpitMessage(request, userBEmail, {
         predicate: (msg) => /\/verify-email\?token=/.test(`${msg.Text}\n${msg.HTML}`),
       });
       await userBPage.goto(extractVerificationPath(userBVerifyMail.message));
-      await expect(userBPage.getByText('Email của bạn đã được xác nhận thành công')).toBeVisible();
+      await expect(
+        userBPage.getByText('Your email has been verified. You can now sign in.'),
+      ).toBeVisible();
 
       await loginViaUi(userBPage, userBEmail, E2E_USER_PASSWORD);
       await userBPage.goto(`/events/${event1Id}`);
-      await userBPage.getByRole('button', { name: 'Tham gia danh sách chờ' }).click();
+      await userBPage.getByRole('button', { name: 'Join waitlist' }).first().click();
       await userBPage
         .locator('#registration-reason')
         .fill('Event is full at capacity 1; verifying waitlist flow end-to-end.');
       await userBPage.locator('#registration-apply-form').evaluate((form: HTMLFormElement) => {
         form.requestSubmit();
       });
-      await expect(userBPage.getByText(/Danh sách chờ.*#1|hạng #1/i).first()).toBeVisible();
+      await expect(userBPage.getByText(/waitlist position is 1/i).first()).toBeVisible();
 
       await userBPage.goto('/me/participations');
       await expect(userBPage.getByText(event1Title)).toBeVisible();
-      await expect(userBPage.getByText(/Danh sách chờ.*#1|hạng #1/i).first()).toBeVisible();
+      await expect(userBPage.getByText(/#1 on the waitlist/i).first()).toBeVisible();
 
       await adminPage.goto(`/admin/waitlist?event_id=${encodeURIComponent(event1Id)}`);
       await expect(adminPage.getByText(userBEmail)).toBeVisible();
@@ -134,20 +140,26 @@ test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)',
       // Step D: User A opens QR ticket, Admin checks User A in via manual ticket ID, User A sees attendance recorded.
       await userAPage.goto('/me/participations');
       await expect(userAPage.getByText(event1Title)).toBeVisible();
-      await userAPage.getByRole('link', { name: 'Xem vé' }).first().click();
+      await userAPage.getByRole('link', { name: 'View ticket' }).first().click();
       await userAPage.waitForURL(/\/me\/participations\/[^/]+\/ticket$/);
-      await expect(userAPage.locator('svg.ticket-qr-svg')).toBeVisible();
-      const ticketCode = (await userAPage.locator('code.ticket-id-code').innerText()).trim();
+      await expect(userAPage.getByRole('img', { name: /Ticket QR code/i })).toBeVisible();
+      const ticketCode = (
+        await userAPage.locator('code[aria-label^="Ticket code "]').innerText()
+      ).trim();
       expect(ticketCode.length).toBeGreaterThanOrEqual(20);
 
       await adminPage.goto(`/admin/check-in?event_id=${encodeURIComponent(event1Id)}`);
       await adminPage.locator('#manual-ticket-id').fill(ticketCode);
-      await adminPage.locator('form.checkin-manual-form button[type="submit"]').click();
-      await expect(adminPage.locator('section.checkin-result-success')).toBeVisible();
-      await expect(adminPage.getByText('Check-in thành công')).toBeVisible();
+      await adminPage
+        .locator('form', { has: adminPage.locator('#manual-ticket-id') })
+        .locator('button[type="submit"]')
+        .click();
+      await expect(
+        adminPage.locator('section[role="status"]', { hasText: 'Check-in successful' }),
+      ).toBeVisible();
 
       await userAPage.reload();
-      await expect(userAPage.getByText('Đã ghi nhận tham dự')).toBeVisible();
+      await expect(userAPage.getByText(/Checked in/i).first()).toBeVisible();
       await assertCleanPage(userAPage, 'user-a-ticket-checked-in');
 
       // Step E: Admin publishes a second event -> User A receives event_published with RFC 8058 headers -> unauthenticated POST unsubscribes User A.
@@ -164,12 +176,12 @@ test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)',
       await adminPage.locator('#ev-ends-at').fill(formatVietnamDatetimeLocal(end2));
       await adminPage.locator('#ev-capacity').fill('10');
       await adminPage.locator('#ev-venue-name').fill('FCAJ Hall B');
-      await adminPage.getByRole('button', { name: 'Tạo bản nháp sự kiện' }).click();
+      await adminPage.getByRole('button', { name: 'Create event draft' }).click();
 
       await adminPage.waitForURL(/\/admin\/events\/[0-9a-f-]+$/);
-      await adminPage.getByRole('button', { name: 'Công bố' }).click();
-      await adminPage.getByRole('button', { name: 'Xác nhận công bố' }).click();
-      await expect(adminPage.locator('.badge', { hasText: 'Đang mở' }).first()).toBeVisible();
+      await adminPage.getByRole('button', { name: 'Publish' }).click();
+      await adminPage.getByRole('button', { name: 'Confirm publish' }).click();
+      await expect(adminPage.locator('[data-slot="badge"]', { hasText: 'Published' }).first()).toBeVisible();
 
       const announcementMail = await waitForMailpitMessage(request, userAEmail, {
         timeoutMs: 30_000,
@@ -198,7 +210,9 @@ test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)',
 
       await userAPage.goto('/settings/notifications');
       await expect(
-        userAPage.getByText('Đang tắt — không gửi email quảng bá sự kiện mới.'),
+        userAPage
+          .locator('[data-slot="card"]', { hasText: 'New event notifications' })
+          .getByText('Off', { exact: true }),
       ).toBeVisible();
       await assertCleanPage(userAPage, 'user-a-settings-notifications-after-one-click');
     } finally {

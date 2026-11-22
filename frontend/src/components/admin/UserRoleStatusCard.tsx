@@ -1,9 +1,9 @@
-import { Button } from '../ui/Button';
-import { Card } from '../ui/Card';
-import { TextareaField } from '../ui/FormFields';
-import { Modal } from '../ui/Modal';
-import { useI18n } from '../../i18n/I18nContext';
-import type { AdminUserDetailView, UserRole } from '../../types/api';
+import { Button } from "../ui/Button";
+import { NativeSelect } from "../ui/NativeSelect";
+import { Card } from "../ui/Card";
+import { TextareaField } from "../ui/FormFields";
+import { Modal } from "../ui/Modal";
+import type { AdminUserDetailView, UserRole } from "../../types/api";
 
 export function UserRoleStatusCard({
   detail,
@@ -38,72 +38,77 @@ export function UserRoleStatusCard({
   onConfirmSuspend: () => void;
   onReactivate: () => void;
 }) {
-  const { t } = useI18n();
   return (
     <>
       <Card>
-        <h2 className="section-title">{t('admin.users.roleStatusCard.cardTitle')}</h2>
-        <div className="flex flex-col gap-4">
-          <div className="field">
-            <label className="field-label" htmlFor="detail-user-role">
-              {t('admin.users.roleStatusCard.globalRoleLabel')}
+        <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
+          Role &amp; account status
+        </h2>
+        <div className="ui-flex-col ui-gap-4">
+          <div className="ui-flex-col ui-gap-2">
+            <label
+              className="text-sm font-medium text-text-default"
+              htmlFor="detail-user-role"
+            >
+              Global role
             </label>
-            <select
+            <NativeSelect
               id="detail-user-role"
-              aria-label={t('admin.users.roleStatusCard.roleSelectAria', { name: detail.name })}
-              className="select"
+              aria-label={`Role for ${detail.name}`}
               value={detail.role}
               disabled={isSelf || isDeactivated || roleBusy}
               title={
                 isSelf
-                  ? t('admin.users.roleStatusCard.titleSelf')
+                  ? "You cannot change your own role"
                   : isDeactivated
-                    ? t('admin.users.roleStatusCard.titleDeactivated')
-                    : t('admin.users.roleStatusCard.titleDefault')
+                    ? "You cannot change the role of a deactivated account"
+                    : "Change user role"
               }
               onChange={(e) => onRoleChange(e.target.value as UserRole)}
             >
-              <option value="user">{t('admin.users.roleStatusCard.optUser')}</option>
-              <option value="admin">{t('admin.users.roleStatusCard.optAdmin')}</option>
-            </select>
+              <option value="user">User</option>
+              <option value="admin">Admin</option>
+            </NativeSelect>
             {isSelf ? (
-              <span className="field-hint">{t('admin.users.roleStatusCard.hintSelfRole')}</span>
+              <span className="text-xs text-text-muted">
+                You cannot change your own role.
+              </span>
             ) : isDeactivated ? (
-              <span className="field-hint">
-                {t('admin.users.roleStatusCard.hintDeactivatedRole')}
+              <span className="text-xs text-text-muted">
+                The role of a self-deactivated account cannot be changed.
               </span>
             ) : null}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
             {canChangeStatus ? (
-              detail.status === 'active' ? (
+              detail.status === "active" ? (
                 <Button
                   variant="destructive-outline"
-                  size="sm"
+                  size="lg"
                   disabled={statusBusy}
                   onClick={onOpenSuspend}
                 >
-                  {t('admin.users.roleStatusCard.lockBtn')}
+                  Suspend account
                 </Button>
               ) : (
                 <Button
                   variant="primary"
-                  size="sm"
+                  size="lg"
                   loading={statusBusy}
                   disabled={statusBusy}
                   onClick={onReactivate}
                 >
-                  {t('admin.users.roleStatusCard.unlockBtn')}
+                  Reactivate account
                 </Button>
               )
             ) : (
               <span className="text-xs text-subtle">
                 {isSelf
-                  ? t('admin.users.roleStatusCard.noteSelfStatus')
+                  ? "You cannot suspend your own account."
                   : isDeactivated
-                    ? t('admin.users.roleStatusCard.noteDeactivatedStatus')
-                    : t('admin.users.roleStatusCard.noteOtherAdmin')}
+                    ? "The account was permanently deactivated by its owner and cannot be reactivated."
+                    : "Another admin account cannot be suspended or reactivated from this interface."}
               </span>
             )}
           </div>
@@ -112,7 +117,7 @@ export function UserRoleStatusCard({
 
       <Modal
         open={suspendOpen}
-        title={t('admin.users.roleStatusCard.suspendModalTitleName', { name: detail.name })}
+        title={`Suspend account: ${detail.name}`}
         onClose={() => !statusBusy && onCloseSuspend()}
         footer={
           <>
@@ -121,7 +126,7 @@ export function UserRoleStatusCard({
               disabled={statusBusy}
               onClick={onCloseSuspend}
             >
-              {t('common.cancel')}
+              Cancel
             </Button>
             <Button
               variant="destructive"
@@ -129,16 +134,16 @@ export function UserRoleStatusCard({
               disabled={statusBusy}
               onClick={onConfirmSuspend}
             >
-              {t('admin.users.roleStatusCard.confirmSuspendShort')}
+              Confirm suspension
             </Button>
           </>
         }
       >
         <TextareaField
           id="detail-suspend-reason"
-          label={t('admin.users.roleStatusCard.suspendReasonRequiredLabel')}
+          label="Suspension reason"
           required
-          placeholder={t('admin.users.roleStatusCard.suspendReasonPlaceholderShort')}
+          placeholder="Enter the reason for suspending the account..."
           value={suspendReason}
           error={suspendReasonError ?? undefined}
           onChange={(e) => onSuspendReasonChange(e.target.value)}

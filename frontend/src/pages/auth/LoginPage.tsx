@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Alert } from '../../components/ui/Alert';
-import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
+import { Button } from '../../components/ui/Button';
+import { Alert } from '../../components/ui/Alert';
 import { useAuth } from '../../context/AuthContext';
-import { useI18n } from '../../i18n/I18nContext';
 import { ApiError, apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
@@ -18,8 +17,7 @@ function sanitizeRedirectTarget(raw: unknown): string {
 }
 
 export function LoginPage() {
-  const { t } = useI18n();
-  useDocumentTitle(t('routes.login'));
+  useDocumentTitle('Sign in');
   const { login, completeMfaLogin, deactivatedReason, clearDeactivatedFlag } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -57,7 +55,7 @@ export function LoginPage() {
     const localErrs: Record<string, string> = {};
     const emailErr = validateEmail(email);
     if (emailErr) localErrs.email = emailErr;
-    if (!password) localErrs.password = t('auth.login.passwordRequiredError');
+    if (!password) localErrs.password = 'Enter your password.';
     setFieldErrors(localErrs);
     if (Object.keys(localErrs).length > 0) return;
 
@@ -81,7 +79,7 @@ export function LoginPage() {
       }
       if (err instanceof ApiError && err.code === 'account_deactivated') {
         setFieldErrors({});
-        setErrorMsg(t('auth.login.accountDeactivatedLoginError'));
+        setErrorMsg('This account has been deactivated and cannot sign in again.');
         return;
       }
       if (err instanceof ApiError && err.code === 'email_not_verified') {
@@ -103,10 +101,10 @@ export function LoginPage() {
     const localErrs: Record<string, string> = {};
     if (factorMode === 'totp') {
       if (!/^\d{6}$/.test(trimmed)) {
-        localErrs.code = t('auth.login.totpInvalidError');
+        localErrs.code = 'The verification code must be 6 digits.';
       }
     } else if (!trimmed) {
-      localErrs.recovery_code = t('auth.login.recoveryRequiredError');
+      localErrs.recovery_code = 'Enter a recovery code.';
     }
     setFieldErrors(localErrs);
     if (Object.keys(localErrs).length > 0) return;
@@ -128,7 +126,7 @@ export function LoginPage() {
         setMfaChallenge(null);
         setMfaCode('');
         setFieldErrors({});
-        setErrorMsg(t('auth.login.accountDeactivatedLoginError'));
+        setErrorMsg('This account has been deactivated and cannot sign in again.');
         return;
       }
       if (err instanceof ApiError && err.code === 'invalid_mfa_code') {
@@ -175,73 +173,54 @@ export function LoginPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title page-title-md">
-          {t('auth.login.title')}
-        </h1>
-        <p className="page-subtitle">{t('auth.login.subtitle')}</p>
+        <h1 className="page-title text-2xl!">Sign in</h1>
+        <p className="page-subtitle">Access your FCAJ Da Nang account.</p>
 
         {mfaChallenge ? (
           <form className="form-stack mt-6" onSubmit={handleMfaSubmit} noValidate>
             <h2
               ref={mfaHeadingRef}
               tabIndex={-1}
-              className="section-title m-0 mfa-focus-heading"
+              className="section-title m-0 rounded-sm outline-hidden focus-visible:shadow-focus"
             >
-              {t('auth.login.mfaHeading')}
+              Two-factor authentication (2FA)
             </h2>
-            <p className="text-sm text-muted m-0">
-              {t('auth.login.mfaSubtitlePrefix')} <strong>{email.trim()}</strong>{' '}
-              {t('auth.login.mfaSubtitleSuffix')}
+            <p className="m-0 text-sm text-text-muted">
+              The account <strong>{email.trim()}</strong> requires a second factor to complete
+              sign-in.
             </p>
             {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
 
             {factorMode === 'totp' ? (
-              <div className="field">
-                <label className="field-label" htmlFor="login-mfa-code">
-                  {t('auth.login.totpLabel')} <span aria-hidden="true">*</span>
-                </label>
-                <p id="login-mfa-code-hint" className="field-hint mt-0 mb-1">
-                  {t('auth.login.totpHint')}
-                </p>
-                <input
-                  id="login-mfa-code"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  pattern="[0-9]{6}"
-                  maxLength={6}
-                  required
-                  placeholder={t('auth.login.totpPlaceholder')}
-                  value={mfaCode}
-                  onChange={(e) => {
-                    setMfaCode(e.target.value);
-                    if (fieldErrors.code) {
-                      setFieldErrors((prev) => ({ ...prev, code: '' }));
-                    }
-                  }}
-                  aria-invalid={Boolean(fieldErrors.code) || undefined}
-                  aria-describedby={
-                    fieldErrors.code
-                      ? 'login-mfa-code-hint login-mfa-code-error'
-                      : 'login-mfa-code-hint'
+              <TextInput
+                id="login-mfa-code"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                label="6-digit verification code"
+                required
+                placeholder="123456"
+                hint="Enter the 6-digit code from your authenticator app."
+                value={mfaCode}
+                onChange={(e) => {
+                  setMfaCode(e.target.value);
+                  if (fieldErrors.code) {
+                    setFieldErrors((prev) => ({ ...prev, code: '' }));
                   }
-                  className={`input ${fieldErrors.code ? 'input-error' : ''}`.trim()}
-                />
-                {fieldErrors.code ? (
-                  <span id="login-mfa-code-error" className="field-error" role="alert">
-                    {fieldErrors.code}
-                  </span>
-                ) : null}
-              </div>
+                }}
+                error={fieldErrors.code}
+              />
             ) : (
               <TextInput
                 id="login-mfa-recovery-code"
                 type="text"
                 autoComplete="off"
                 spellCheck={false}
-                label={t('auth.login.recoveryLabel')}
+                label="Single-use recovery code"
                 required
-                placeholder={t('auth.login.recoveryPlaceholder')}
+                placeholder="XXXXX-XXXXX"
                 value={mfaCode}
                 onChange={(e) => {
                   setMfaCode(e.target.value);
@@ -254,7 +233,7 @@ export function LoginPage() {
             )}
 
             <Button type="submit" size="lg" loading={submitting} className="mt-2">
-              {t('auth.login.mfaSubmitButton')}
+              Verify and sign in
             </Button>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -270,9 +249,7 @@ export function LoginPage() {
                   setErrorMsg(null);
                 }}
               >
-                {factorMode === 'totp'
-                  ? t('auth.login.switchToRecovery')
-                  : t('auth.login.switchToTotp')}
+                {factorMode === 'totp' ? 'Use a recovery code instead' : 'Use 6-digit code'}
               </Button>
               <Button
                 type="button"
@@ -286,7 +263,7 @@ export function LoginPage() {
                   setErrorMsg(null);
                 }}
               >
-                {t('auth.login.backToLogin')}
+                Back to sign in
               </Button>
             </div>
           </form>
@@ -294,7 +271,8 @@ export function LoginPage() {
           <form className="form-stack mt-6" onSubmit={handleSubmit} noValidate>
             {showDeactivatedBanner && !errorMsg ? (
               <Alert tone="info">
-                {deactivatedReason || t('auth.login.deactivatedBannerFallback')}
+                {deactivatedReason ||
+                  'Your account has been deactivated. Your sessions have been revoked.'}
               </Alert>
             ) : null}
 
@@ -309,7 +287,7 @@ export function LoginPage() {
                       loading={resending}
                       onClick={handleResendVerification}
                     >
-                      {t('auth.login.resendButton')}
+                      Resend email
                     </Button>
                   ) : undefined
                 }
@@ -320,7 +298,8 @@ export function LoginPage() {
 
             {resendDone ? (
               <Alert tone="success">
-                {t('auth.login.resendSuccessBanner')}
+                If the email exists and is not verified, a new verification link has been sent to
+                your inbox.
               </Alert>
             ) : null}
 
@@ -329,9 +308,9 @@ export function LoginPage() {
               type="email"
               autoComplete="email"
               spellCheck={false}
-              label={t('auth.login.emailLabel')}
+              label="Email"
               required
-              placeholder={t('auth.login.emailPlaceholder')}
+              placeholder="you@example.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               error={fieldErrors.email}
@@ -341,24 +320,30 @@ export function LoginPage() {
               id="login-password"
               type="password"
               autoComplete="current-password"
-              label={t('auth.login.passwordLabel')}
+              label="Password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               error={fieldErrors.password}
             />
 
-            <div className="flex items-center justify-between text-xs flex-wrap gap-2">
-              <Link to="/forgot-password" className="text-muted link-underline">
-                {t('auth.login.forgotPasswordLink')}
+            <div className="flex items-center justify-between text-xs">
+              <Link
+                to="/forgot-password"
+                className="ui-flex min-h-control-lg ui-items-center text-muted underline md:min-h-7"
+              >
+                Forgot password?
               </Link>
-              <Link to="/register" className="text-muted link-underline">
-                {t('auth.login.registerLink')}
+              <Link
+                to="/register"
+                className="ui-flex min-h-control-lg ui-items-center text-muted underline md:min-h-7"
+              >
+                Need an account? Register
               </Link>
             </div>
 
             <Button type="submit" size="lg" loading={submitting} className="mt-2">
-              {t('auth.login.submitButton')}
+              Sign in
             </Button>
           </form>
         )}

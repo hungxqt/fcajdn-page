@@ -4,6 +4,6 @@ import type { AnnouncementDeliveryView } from "./AnnouncementDeliveryView";
 import type { ReviewerView } from "./ReviewerView";
 
 /**
- * Admin announcement item (`API-102`, `API-103`).
+ * Admin announcement item (`API-107`, `API-108`).
  */
 export type AdminAnnouncementView = { id: string, event_id: string, audience: AnnouncementAudience, subject: string, body_markdown: string, email_dispatched: boolean, author: ReviewerView, delivery: AnnouncementDeliveryView | null, created_at: string, };

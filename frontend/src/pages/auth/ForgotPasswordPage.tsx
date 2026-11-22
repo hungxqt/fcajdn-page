@@ -1,18 +1,16 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert } from '../../components/ui/Alert';
-import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
-import { useI18n } from '../../i18n/I18nContext';
+import { Button } from '../../components/ui/Button';
+import { Alert } from '../../components/ui/Alert';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail } from '../../lib/validation';
 
 export function ForgotPasswordPage() {
-  const { t } = useI18n();
-  useDocumentTitle(t('routes.forgotPassword'));
+  useDocumentTitle('Forgot password');
   const [email, setEmail] = useState('');
   const [emailErr, setEmailErr] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -44,21 +42,21 @@ export function ForgotPasswordPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title page-title-md">
-          {t('auth.forgotPassword.title')}
+        <h1 className="page-title text-2xl!">
+          Forgot password
         </h1>
         <p className="page-subtitle">
-          {t('auth.forgotPassword.subtitle')}
+          Enter your email to receive password reset instructions.
         </p>
 
         {submitted ? (
           <>
             <Alert tone="success" className="mt-4">
-              {t('auth.forgotPassword.submittedAlert')}
+              If the email address is valid and exists in our system, a password reset link has been sent to your inbox.
             </Alert>
             <div className="mt-6">
               <Link to="/login" className="btn btn-primary">
-                {t('auth.forgotPassword.backToLoginBtn')}
+                Back to sign in
               </Link>
             </div>
           </>
@@ -68,17 +66,17 @@ export function ForgotPasswordPage() {
             <TextInput
               id="forgot-email"
               type="email"
-              label={t('auth.forgotPassword.emailLabel')}
+              label="Email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               error={emailErr ?? undefined}
             />
             <Button type="submit" loading={submitting}>
-              {t('auth.forgotPassword.submitButton')}
+              Send password reset request
             </Button>
-            <Link to="/login" className="text-xs text-subtle link-underline">
-              {t('auth.forgotPassword.backToLoginBtn')}
+            <Link to="/login" className="ui-flex min-h-control-lg ui-items-center text-xs text-subtle underline md:min-h-7">
+              Back to sign in
             </Link>
           </form>
         )}

@@ -90,7 +90,7 @@ pub enum RateLimitCheck {
     WindowCapExceeded { retry_after_seconds: u64 },
 }
 
-/// Announcement row paired with author metadata (`API-103` / `API-104`).
+/// Announcement row paired with author metadata (`API-108` / `API-109`).
 #[derive(Debug, Clone)]
 pub struct AnnouncementWithAuthor {
     pub announcement: Model,

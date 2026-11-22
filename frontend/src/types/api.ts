@@ -321,6 +321,7 @@ export type AdminAuditAction =
   | 'event.published'
   | 'event.cancelled'
   | 'event.draft_deleted'
+  | 'event.deleted'
   | 'waitlist.promoted'
   | 'policy.email_ownership_updated'
   | string;
@@ -388,6 +389,7 @@ export interface AdminRegistrationsQueryParams {
   queue_category?: QueueCategoryFilter;
   stalled?: boolean;
   stalled_only?: boolean;
+  stale_hours?: number;
   q?: string;
   sort?: AdminRegistrationSort;
   page?: number;
@@ -497,6 +499,7 @@ export interface AdminAuditLogQueryParams {
   page_size?: number;
 }
 
+/** Finding 14: API-103..106 Admin Manual Email Dispatch & Template Test Console. */
 export type AuthManualEmailType =
   | 'verification'
   | 'password_reset'

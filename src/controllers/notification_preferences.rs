@@ -180,7 +180,7 @@ async fn unsubscribe(
     Ok(with_no_store(format::json(UnsubscribeView::new(kind))?))
 }
 
-/// `POST /api/v1/notification-preferences/unsubscribe-one-click` (`API-112`, RFC 8058).
+/// `POST /api/v1/notification-preferences/unsubscribe-one-click` (`API-117`, RFC 8058).
 #[debug_handler]
 async fn unsubscribe_one_click(State(ctx): State<AppContext>, req: Request) -> Result<Response> {
     let token = validate_one_click_body(&ctx, req).await?;

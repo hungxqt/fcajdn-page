@@ -1,7 +1,7 @@
-//! End-to-end HTTP integration tests for Wave 3 Finding 15 (`API-102..104`):
-//! - `POST /api/v1/admin/events/{event_id}/announcements` (`API-102`)
-//! - `GET /api/v1/admin/events/{event_id}/announcements` (`API-103`)
-//! - `GET /api/v1/events/{event_id}/announcements` (`API-104`)
+//! End-to-end HTTP integration tests for Wave 3 Finding 15 (`API-107..109`):
+//! - `POST /api/v1/admin/events/{event_id}/announcements` (`API-107`)
+//! - `GET /api/v1/admin/events/{event_id}/announcements` (`API-108`)
+//! - `GET /api/v1/events/{event_id}/announcements` (`API-109`)
 //! - Audience visibility scoping, outbox + SMTP delivery, `online_url` omission, `429 Retry-After`,
 //!   feature flag disable (`409`), draft delete (`API-33`), `API-47` filtering, and `outbox_events` purge survival.
 
@@ -294,7 +294,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         assert_eq!(b3["email_dispatched"], false);
         assert!(b3["delivery"].is_null());
 
-        // Mark event completed -> API-102 continues working for post-event wrap-up announcements
+        // Mark event completed -> API-107 continues working for post-event wrap-up announcements
         execute(
             &ctx,
             "UPDATE events SET status = 'completed', completed_at = now() WHERE id = $1",
@@ -321,7 +321,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
             assert!(!msg.contains(PRIVATE_ONLINE_URL));
         }
 
-        // 5. Participant visibility (API-104)
+        // 5. Participant visibility (API-109)
         for token in [
             &pending_token,
             &waitlisted_token,
@@ -364,7 +364,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         assert_eq!(spk_items.len(), 3, "spk sees all_confirmed + approved_speakers only");
         assert_eq!(spk_items[1]["subject"], "Lưu ý kỹ thuật dành riêng cho diễn giả");
 
-        // 6. Admin pagination (API-103) + API-47 filter + outbox purge survival
+        // 6. Admin pagination (API-108) + API-47 filter + outbox purge survival
         let p1 = request
             .get(&format!("/api/v1/admin/events/{event_pid}/announcements?page=1&page_size=2"))
             .authorization_bearer(&admin_token)
@@ -405,7 +405,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         assert_eq!(ap_json["data"][0]["delivery"]["sent"], 1);
         assert_eq!(ap_json["data"][1]["delivery"]["sent"], 2);
 
-        // 7. Cancelled event blocks API-102 (409) while keeping historical API-103 & API-104 readable
+        // 7. Cancelled event blocks API-107 (409) while keeping historical API-108 & API-109 readable
         execute(
             &ctx,
             "UPDATE events SET status = 'cancelled', cancelled_at = now(), cancellation_reason = 'Storm' WHERE id = $1",

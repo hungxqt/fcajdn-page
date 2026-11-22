@@ -8,3 +8,10 @@ test-results
 blob-report
 playwright/.cache
 *.local
+
+# visual harness output
+visual/out
+visual/.cache
+visual/.results
+visual/**/_diff
+test-results

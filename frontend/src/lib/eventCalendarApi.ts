@@ -12,9 +12,9 @@ export const CALENDAR_PAGE_SIZE = 100;
 export const MAX_CALENDAR_PAGES = 50;
 export const MAX_CALENDAR_EVENTS = 5000;
 export const CALENDAR_CHANGED_ERROR_MESSAGE =
-  'Danh sách sự kiện đã thay đổi. Vui lòng tải lại.';
+  'The event list changed. Reload and try again.';
 export const CALENDAR_TOO_MANY_EVENTS_ERROR_MESSAGE =
-  'Có quá nhiều sự kiện trong khoảng này. Hãy thêm bộ lọc.';
+  'There are too many events in this range. Add a filter.';
 
 function createAbortError(): DOMException {
   return new DOMException('Aborted', 'AbortError');

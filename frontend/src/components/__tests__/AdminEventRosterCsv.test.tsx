@@ -26,7 +26,7 @@ function makeEvent(): EventView {
     registered_count: 10,
     seats_remaining: 90,
     registration_closes_at: null,
-    registration_window: { is_open: true, closes_at: null, waitlist_available: false },
+    registration_window: { closes_at: null, is_open: true, waitlist_available: false },
     cancellation_deadline: null,
     speaker_application_window: { enabled: true, closes_at: null, is_open: true },
     speaker_materials_closes_at: null,
@@ -73,6 +73,13 @@ function makeDeactivatedUser(): AdminUserDetailView {
     speaker_submission_count: 0,
     pending_application_count: 0,
     verification_audit: null,
+    attendance_summary: {
+      checked_in_attendee_count: 0,
+      checked_in_speaker_count: 0,
+      tracked_completed_registered_count: 0,
+      no_show_count: 0,
+      last_checked_in_at: null,
+    },
     ownership_audit: {
       id: 'aud-1',
       actor_user_id: 'usr-deact-1',
@@ -80,13 +87,6 @@ function makeDeactivatedUser(): AdminUserDetailView {
       source: 'email_change',
       verified_at: '2026-11-12T09:00:00Z',
       reason: null,
-    },
-    attendance_summary: {
-      checked_in_attendee_count: 0,
-      checked_in_speaker_count: 0,
-      tracked_completed_registered_count: 0,
-      no_show_count: 0,
-      last_checked_in_at: null,
     },
   };
 }
@@ -228,13 +228,13 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
       </MemoryRouter>,
     );
 
-    const exportBtn = await screen.findByRole('button', { name: /Xuất CSV khách mời/i });
-    const includeSelect = screen.getByLabelText(/Phạm vi xuất danh sách CSV/i) as HTMLSelectElement;
+    const exportBtn = await screen.findByRole('button', { name: /Export attendees CSV/i });
+    const includeSelect = screen.getByLabelText(/CSV export scope/i) as HTMLSelectElement;
     expect(includeSelect.value).toBe('confirmed');
     expect(container.querySelector('[style]')).toBeNull();
 
     // Also check Finding 11 audit link on AdminEventDetailPage
-    const auditLink = screen.getByRole('link', { name: /Xem nhật ký quản trị/i });
+    const auditLink = screen.getByRole('link', { name: /View audit log/i });
     expect(auditLink).toHaveAttribute(
       'href',
       '/admin/audit-logs?target_type=event&target_id=ev-roster-1',
@@ -276,14 +276,14 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
       </MemoryRouter>,
     );
 
-    const exportBtn = await screen.findByRole('button', { name: /Xuất CSV khách mời/i });
+    const exportBtn = await screen.findByRole('button', { name: /Export attendees CSV/i });
     fireEvent.click(exportBtn);
 
-    expect(await screen.findByText(/Hệ thống tạm thời bận/i)).toBeInTheDocument();
+    expect(await screen.findByText(/The service is temporarily unavailable/i)).toBeInTheDocument();
     expect(createUrlSpy).not.toHaveBeenCalled();
 
     // Finding 6: Attendees ?q= search input (min 2 chars via hasMinSearchTermLength)
-    const searchInput = screen.getByLabelText(/Tìm người tham dự theo tên hoặc email/i);
+    const searchInput = screen.getByLabelText(/Search attendees by name or email/i);
     fireEvent.change(searchInput, { target: { value: 'Minh' } });
 
     await waitFor(
@@ -293,12 +293,12 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
       { timeout: 1500 },
     );
 
-    // Finding 14: Notifications tab -> Gửi email thủ công -> ManualEmailModal pre-filled
-    fireEvent.click(screen.getByRole('tab', { name: /Thông báo email/i }));
-    const sendManualBtn = await screen.findByRole('button', { name: /Gửi email thủ công/i });
+    // Finding 14: Notifications tab -> Send email manually -> ManualEmailModal pre-filled
+    fireEvent.click(screen.getByRole('tab', { name: /Email notifications/i }));
+    const sendManualBtn = await screen.findByRole('button', { name: /Send email manually/i });
     fireEvent.click(sendManualBtn);
 
-    const dialog = await screen.findByRole('dialog', { name: /Gửi & Kiểm thử email thủ công/i });
+    const dialog = await screen.findByRole('dialog', { name: /Send and test emails manually/i });
     expect(dialog).toHaveTextContent('Hội nghị AI & Rust');
   });
 
@@ -346,25 +346,25 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Đã đóng')).toBeInTheDocument();
-    expect(screen.getByText('Tài khoản đã được chủ sở hữu tự đóng vĩnh viễn')).toBeInTheDocument();
-    expect(screen.getByText(/Đổi email đã xác minh \(email_change\)/i)).toBeInTheDocument();
+    expect(await screen.findByText('Deactivated')).toBeInTheDocument();
+    expect(screen.getByText('Account was permanently deactivated by its owner')).toBeInTheDocument();
+    expect(screen.getByText(/Verified email change \(email_change\)/i)).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
 
-    const roleSelect = screen.getByLabelText(`Vai trò của ${targetUser.name}`) as HTMLSelectElement;
+    const roleSelect = screen.getByLabelText(`Role for ${targetUser.name}`) as HTMLSelectElement;
     expect(roleSelect.disabled).toBe(true);
-    expect(screen.queryByRole('button', { name: /Khóa tài khoản/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Mở khóa tài khoản/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Xác minh tài khoản/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Suspend account/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Reactivate account/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Verify account/i })).toBeNull();
 
-    const auditLink = screen.getByRole('link', { name: /Xem nhật ký quản trị/i });
+    const auditLink = screen.getByRole('link', { name: /View audit log/i });
     expect(auditLink).toHaveAttribute(
       'href',
       `/admin/audit-logs?target_type=user&target_id=${targetUser.id}`,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Gửi email thủ công/i }));
-    const dialog = await screen.findByRole('dialog', { name: /Gửi & Kiểm thử email thủ công/i });
+    fireEvent.click(screen.getByRole('button', { name: /Send email manually/i }));
+    const dialog = await screen.findByRole('dialog', { name: /Send and test emails manually/i });
     expect(dialog).toHaveTextContent('Trần Minh Đã Đóng');
   });
 });

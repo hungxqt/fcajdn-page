@@ -1,6 +1,6 @@
 //! Request & security integration tests for Wave 3 Finding 19:
-//! RFC 6238 TOTP MFA, recovery codes, two-step login (`API-04`/`API-107`),
-//! self-enrollment (`API-108..110`), up-front `SEC-02` lockout, `RequireAdmin` gate,
+//! RFC 6238 TOTP MFA, recovery codes, two-step login (`API-04`/`API-112`),
+//! self-enrollment (`API-113..115`), up-front `SEC-02` lockout, `RequireAdmin` gate,
 //! and `V52` `require_mfa_for_admins` / `last_mfa_admin_protected`.
 
 use std::sync::Arc;
@@ -309,7 +309,7 @@ async fn two_step_login_concurrency_recovery_codes_lockout_and_session_hygiene()
         let _ = active_tok;
 
         // Clear `last_login_at` from the pre-MFA setup login so we verify Step 1 preserves NULL
-        // and Step 2 (`API-107`) sets it upon issuing the access token.
+        // and Step 2 (`API-112`) sets it upon issuing the access token.
         ctx.db
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -570,7 +570,7 @@ async fn upfront_locked_until_blocks_api_107_to_110_without_argon2() {
 
         reset_argon2_call_counts();
 
-        // API-107 with valid challenge + valid next TOTP -> 401 invalid_credentials, 0 Argon2, challenge wiped, step untouched.
+        // API-112 with valid challenge + valid next TOTP -> 401 invalid_credentials, 0 Argon2, challenge wiped, step untouched.
         let valid_next_a = totp_code_for_step(&secret_a, step_a + 1).unwrap();
         let r107 = request
             .post("/api/v1/auth/login/mfa")
@@ -586,7 +586,7 @@ async fn upfront_locked_until_blocks_api_107_to_110_without_argon2() {
             .unwrap();
         assert_eq!(cred_a.last_used_step, Some(step_a));
 
-        // API-110 with valid JWT + valid current_password + valid recovery code -> 401 invalid_credentials, 0 Argon2, code NOT consumed.
+        // API-115 with valid JWT + valid current_password + valid recovery code -> 401 invalid_credentials, 0 Argon2, code NOT consumed.
         let r110 = request
             .post("/api/v1/me/mfa/totp/disable")
             .authorization_bearer(&tok_a)
@@ -600,7 +600,7 @@ async fn upfront_locked_until_blocks_api_107_to_110_without_argon2() {
         assert_eq!(argon2_call_counts(), (0, 0));
         assert!(reload(&ctx, ua.id).await.mfa_enabled_at.is_some());
 
-        // API-108 with valid JWT + valid current_password -> 401 invalid_credentials, 0 Argon2.
+        // API-113 with valid JWT + valid current_password -> 401 invalid_credentials, 0 Argon2.
         let r108 = request
             .post("/api/v1/me/mfa/totp/setup")
             .authorization_bearer(&tok_b)
@@ -610,7 +610,7 @@ async fn upfront_locked_until_blocks_api_107_to_110_without_argon2() {
         assert_eq!(json_body(&r108.text())["error"], "invalid_credentials");
         assert_eq!(argon2_call_counts(), (0, 0));
 
-        // API-109 with valid JWT + valid pending TOTP code -> 401 invalid_credentials, 0 Argon2, still pending.
+        // API-114 with valid JWT + valid pending TOTP code -> 401 invalid_credentials, 0 Argon2, still pending.
         let valid_b = totp_code_for_step(&secret_b, db_unix_step(&ctx).await).unwrap();
         let r109 = request
             .post("/api/v1/me/mfa/totp/enable")

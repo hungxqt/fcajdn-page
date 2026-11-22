@@ -1,19 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2, RotateCw } from 'lucide-react';
-import { Alert } from '../../components/ui/Alert';
-import { Button } from '../../components/ui/Button';
-import { Badge, Card } from '../../components/ui/Card';
-import { LoadingState } from '../../components/ui/Feedback';
-import { getAdminOpsHealth } from '../../lib/api';
-import { getFriendlyErrorMessage } from '../../lib/errors';
-import { formatEventDateTime } from '../../lib/format';
-import { useDocumentTitle } from '../../lib/useDocumentTitle';
-import { useI18n, type MessageKey } from '../../i18n/I18nContext';
-import { translate } from '../../i18n/localeStore';
-import type { Locale } from '../../i18n/types';
-import { vi } from '../../i18n/vi';
-import type { AdminOpsHealthView } from '../../types/api';
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { AlertTriangle, CheckCircle2, RotateCw } from "lucide-react";
+import { Alert } from "../../components/ui/Alert";
+import { buttonVariants, Button } from "../../components/ui/Button";
+import { Badge, Card } from "../../components/ui/Card";
+import { LoadingState } from "../../components/ui/Feedback";
+import { getAdminOpsHealth } from "../../lib/api";
+import { getFriendlyErrorMessage } from "../../lib/errors";
+import { formatEventDateTime } from "../../lib/format";
+import { useDocumentTitle } from "../../lib/useDocumentTitle";
+import type { AdminOpsHealthView } from "../../types/api";
 
 interface BreachMeta {
   title: string;
@@ -22,67 +18,212 @@ interface BreachMeta {
   linkLabel: string;
 }
 
-const BREACH_LINKS: Record<string, string> = {
-  outbox_failed_gt_0: '/admin/notifications',
-  outbox_oldest_unfinished_age_gt_threshold: '/admin/notifications',
-  outbox_expired_leases_5m_gt_0: '/admin/notifications',
-  email_failed_1h_gt_5pct: '/admin/notifications?status=failed',
-  email_pending_stale_1h_gt_0: '/admin/notifications?status=pending',
-  email_expired_leases_5m_gt_0: '/admin/notifications?status=sending',
-  queue_backlog_5m_gt_0: '/admin/notifications',
-  queue_failed_1h_gt_0: '/admin/notifications?status=failed',
-  queue_table_missing: '/admin/events',
-  registration_counter_drift_gt_0: '/admin/events',
-  approved_speaker_count_drift_gt_0: '/admin/review',
-  published_without_outbox_gt_0: '/admin/events',
-  attendee_without_application_gt_0: '/admin/registrations',
-  attendee_decision_mismatch_gt_0: '/admin/registrations',
-  attendee_self_review_gt_0: '/admin/audit-logs',
-  active_participation_duplicates_gt_0: '/admin/registrations',
-  waitlisted_with_active_conflict_gt_0: '/admin/waitlist',
-  waitlisted_without_application_gt_0: '/admin/waitlist',
-  orphan_requested_fallbacks_gt_0: '/admin/review',
-  activated_fallback_mismatch_gt_0: '/admin/registrations',
-  submission_files_stale_pending_gt_0: '/admin/review',
-  submission_files_unpurged_24h_gt_0: '/admin/review',
-  avatars_stale_pending_gt_0: '/admin/users',
-  avatars_retired_unpurged_24h_gt_0: '/admin/users',
-  event_banners_stale_pending_gt_0: '/admin/events',
-  event_banners_retired_unpurged_24h_gt_0: '/admin/events',
+const BREACH_METADATA: Record<string, BreachMeta> = {
+  outbox_failed_gt_0: {
+    title: "Outbox has failed records",
+    description:
+      "One or more outbox events could not be delivered to the email queue.",
+    linkTo: "/admin/notifications",
+    linkLabel: "Check email monitoring",
+  },
+  outbox_oldest_unfinished_age_gt_threshold: {
+    title: "Outbox processing is unusually slow",
+    description:
+      "Some outbox events have not finished within the wait threshold.",
+    linkTo: "/admin/notifications",
+    linkLabel: "View email log",
+  },
+  outbox_expired_leases_5m_gt_0: {
+    title: "Outbox worker lease expired",
+    description:
+      "The outbox worker may have stopped partway through in the last 5 minutes.",
+    linkTo: "/admin/notifications",
+    linkLabel: "View email monitoring",
+  },
+  email_failed_1h_gt_5pct: {
+    title: "Email failure rate is above 5% (1h)",
+    description:
+      "Check the SMTP configuration and the failed email list to resend.",
+    linkTo: "/admin/notifications?status=failed",
+    linkLabel: "View failed emails",
+  },
+  email_pending_stale_1h_gt_0: {
+    title: "Emails have been pending for over 1 hour",
+    description:
+      "The email queue has records stuck in pending for more than 1 hour.",
+    linkTo: "/admin/notifications?status=pending",
+    linkLabel: "View pending emails",
+  },
+  email_expired_leases_5m_gt_0: {
+    title: "Email sending worker lease expired",
+    description:
+      "An email sending task with an expired lease was found in the last 5 minutes.",
+    linkTo: "/admin/notifications?status=sending",
+    linkLabel: "View emails being sent",
+  },
+  queue_backlog_5m_gt_0: {
+    title: "Background queue backlog over 5 minutes",
+    description:
+      "Background tasks in pg_loco_queue have been waiting more than 5 minutes.",
+    linkTo: "/admin/notifications",
+    linkLabel: "Check queue",
+  },
+  queue_failed_1h_gt_0: {
+    title: "Background queue has failed tasks (1h)",
+    description: "Background jobs failed in the past hour.",
+    linkTo: "/admin/notifications?status=failed",
+    linkLabel: "Check failed emails",
+  },
+  queue_table_missing: {
+    title: "Queue table pg_loco_queue is missing",
+    description: "The background queue table could not be found or read.",
+    linkTo: "/admin/events",
+    linkLabel: "Back to events",
+  },
+  registration_counter_drift_gt_0: {
+    title: "Attendee counter mismatch (registered_count)",
+    description:
+      "registered_count on the event does not match the number of confirmed records.",
+    linkTo: "/admin/events",
+    linkLabel: "Check event",
+  },
+  approved_speaker_count_drift_gt_0: {
+    title: "Speaker counter mismatch (approved_speaker_count)",
+    description:
+      "approved_speaker_count on the event does not match the number of approved speakers.",
+    linkTo: "/admin/review",
+    linkLabel: "Check speakers",
+  },
+  published_without_outbox_gt_0: {
+    title: "Published event missing notification outbox",
+    description:
+      "A published event has no matching event.published outbox event.",
+    linkTo: "/admin/events",
+    linkLabel: "Check event",
+  },
+  attendee_without_application_gt_0: {
+    title: "Attendee missing registration application record",
+    description:
+      "An attendance record is missing its attendee_applications row.",
+    linkTo: "/admin/registrations",
+    linkLabel: "Open attendee queue",
+  },
+  attendee_decision_mismatch_gt_0: {
+    title: "Attendance status does not match approval decision",
+    description:
+      "event_participations status does not match the review outcome.",
+    linkTo: "/admin/registrations",
+    linkLabel: "Open attendee queue",
+  },
+  attendee_self_review_gt_0: {
+    title: "Self-approved attendance application detected",
+    description: "A record has a reviewer who is the same as the applicant.",
+    linkTo: "/admin/audit-logs",
+    linkLabel: "View audit log",
+  },
+  active_participation_duplicates_gt_0: {
+    title: "Duplicate active participation",
+    description:
+      "A user has more than one active participation record for the same event.",
+    linkTo: "/admin/registrations",
+    linkLabel: "Check registrations",
+  },
+  waitlisted_with_active_conflict_gt_0: {
+    title: "Waitlist conflicts with an active record",
+    description:
+      "A waitlisted record overlaps with another active record for the same user and event.",
+    linkTo: "/admin/waitlist",
+    linkLabel: "Open waitlist",
+  },
+  waitlisted_without_application_gt_0: {
+    title: "Waitlist missing application or timestamp",
+    description:
+      "A waitlisted row is missing attendee_applications or waitlisted_at.",
+    linkTo: "/admin/waitlist",
+    linkLabel: "Open waitlist",
+  },
+  orphan_requested_fallbacks_gt_0: {
+    title: "Stuck attendee fallback (orphan fallback)",
+    description:
+      "A fallback request is still in requested status although the speaker proposal has ended.",
+    linkTo: "/admin/review",
+    linkLabel: "Check speaker proposals",
+  },
+  activated_fallback_mismatch_gt_0: {
+    title: "Activated fallback link mismatch",
+    description:
+      "An activated fallback record is missing its matching attendee_applications link.",
+    linkTo: "/admin/registrations",
+    linkLabel: "Check registrations",
+  },
+  submission_files_stale_pending_gt_0: {
+    title: "Overdue pending slide file not cleaned up",
+    description:
+      "A slide file in pending status is past the upload deadline plus grace period.",
+    linkTo: "/admin/review",
+    linkLabel: "Check proposals",
+  },
+  submission_files_unpurged_24h_gt_0: {
+    title: "Revoked slide file not removed from storage (>24h)",
+    description:
+      "A slide file expired or deleted over 24 hours ago has not been physically removed from S3.",
+    linkTo: "/admin/review",
+    linkLabel: "Check proposals",
+  },
+  avatars_stale_pending_gt_0: {
+    title: "Overdue pending profile photo not cleaned up",
+    description:
+      "A pending profile photo upload session has not been marked as expired.",
+    linkTo: "/admin/users",
+    linkLabel: "Manage users",
+  },
+  avatars_retired_unpurged_24h_gt_0: {
+    title: "Old profile photo not removed from storage (>24h)",
+    description:
+      "A profile photo that was replaced over 24 hours ago has not been removed from S3.",
+    linkTo: "/admin/users",
+    linkLabel: "Manage users",
+  },
+  event_banners_stale_pending_gt_0: {
+    title: "Overdue pending event cover image not cleaned up",
+    description: "A pending event cover image upload session has not been cleaned up.",
+    linkTo: "/admin/events",
+    linkLabel: "Manage events",
+  },
+  event_banners_retired_unpurged_24h_gt_0: {
+    title: "Old event cover image not removed from storage (>24h)",
+    description:
+      "An event cover image that was replaced or removed over 24 hours ago has not been removed from S3.",
+    linkTo: "/admin/events",
+    linkLabel: "Manage events",
+  },
 };
 
-function describeBreach(code: string, locale: Locale): BreachMeta {
-  if (Object.prototype.hasOwnProperty.call(vi.admin.health.breaches, code) && BREACH_LINKS[code]) {
-    return {
-      title: translate(locale, `admin.health.breaches.${code}.title`),
-      description: translate(locale, `admin.health.breaches.${code}.description`),
-      linkTo: BREACH_LINKS[code],
-      linkLabel: translate(locale, `admin.health.breaches.${code}.linkLabel`),
-    };
+function describeBreach(code: string): BreachMeta {
+  if (BREACH_METADATA[code]) {
+    return BREACH_METADATA[code];
   }
   return {
-    title: translate(locale, 'admin.health.defaultBreachTitle', { code }),
-    description: translate(locale, 'admin.health.defaultBreachDesc'),
-    linkTo: '/admin/notifications',
-    linkLabel: translate(locale, 'admin.health.defaultBreachLink'),
+    title: `Alert threshold: ${code}`,
+    description:
+      "An operational metric exceeded the allowed threshold. Check the system logs.",
+    linkTo: "/admin/notifications",
+    linkLabel: "Check details",
   };
 }
 
-function formatAgeSeconds(secs: number, t: (key: MessageKey, params?: Record<string, string | number>) => string): string {
-  if (!Number.isFinite(secs) || secs <= 0) return t('admin.health.age.zeroSeconds');
-  if (secs < 60) return t('admin.health.age.seconds', { n: Math.round(secs) });
+function formatAgeSeconds(secs: number): string {
+  if (!Number.isFinite(secs) || secs <= 0) return "0 sec";
+  if (secs < 60) return `${Math.round(secs)} sec`;
   const mins = Math.floor(secs / 60);
-  if (mins < 60) return t('admin.health.age.minutes', { n: mins });
+  if (mins < 60) return `${mins} min`;
   const hours = Math.floor(mins / 60);
   const remMins = mins % 60;
-  return remMins > 0
-    ? t('admin.health.age.hoursMinutes', { h: hours, m: remMins })
-    : t('admin.health.age.hours', { h: hours });
+  return remMins > 0 ? `${hours} hr ${remMins} min` : `${hours} hr`;
 }
 
 export function AdminHealthPage() {
-  const { locale, t } = useI18n();
-  useDocumentTitle(t('routes.adminHealth'));
+  useDocumentTitle("System health");
   const [data, setData] = useState<AdminOpsHealthView | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -91,49 +232,54 @@ export function AdminHealthPage() {
   const reqSeqRef = useRef(0);
   const activeControllerRef = useRef<AbortController | null>(null);
 
-  const loadHealth = useCallback(async (externalSignal?: AbortSignal, isManualRefresh = false) => {
-    activeControllerRef.current?.abort();
-    const controller = new AbortController();
-    activeControllerRef.current = controller;
+  const loadHealth = useCallback(
+    async (externalSignal?: AbortSignal, isManualRefresh = false) => {
+      activeControllerRef.current?.abort();
+      const controller = new AbortController();
+      activeControllerRef.current = controller;
 
-    const onExternalAbort = () => controller.abort();
-    externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+      const onExternalAbort = () => controller.abort();
+      externalSignal?.addEventListener("abort", onExternalAbort, {
+        once: true,
+      });
 
-    const reqId = ++reqSeqRef.current;
+      const reqId = ++reqSeqRef.current;
 
-    try {
-      await Promise.resolve();
-      if (controller.signal.aborted || reqId !== reqSeqRef.current) return;
+      try {
+        await Promise.resolve();
+        if (controller.signal.aborted || reqId !== reqSeqRef.current) return;
 
-      if (isManualRefresh) {
-        setRefreshing(true);
-      } else {
-        setLoading(true);
-      }
-      setErrorMsg(null);
+        if (isManualRefresh) {
+          setRefreshing(true);
+        } else {
+          setLoading(true);
+        }
+        setErrorMsg(null);
 
-      const res = await getAdminOpsHealth(controller.signal);
-      if (controller.signal.aborted || reqId !== reqSeqRef.current) {
-        return;
+        const res = await getAdminOpsHealth(controller.signal);
+        if (controller.signal.aborted || reqId !== reqSeqRef.current) {
+          return;
+        }
+        setData(res);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (controller.signal.aborted || reqId !== reqSeqRef.current) {
+          return;
+        }
+        setErrorMsg(getFriendlyErrorMessage(err));
+      } finally {
+        externalSignal?.removeEventListener("abort", onExternalAbort);
+        if (!controller.signal.aborted && reqId === reqSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+        if (activeControllerRef.current === controller) {
+          activeControllerRef.current = null;
+        }
       }
-      setData(res);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      if (controller.signal.aborted || reqId !== reqSeqRef.current) {
-        return;
-      }
-      setErrorMsg(getFriendlyErrorMessage(err));
-    } finally {
-      externalSignal?.removeEventListener('abort', onExternalAbort);
-      if (!controller.signal.aborted && reqId === reqSeqRef.current) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-      if (activeControllerRef.current === controller) {
-        activeControllerRef.current = null;
-      }
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -148,36 +294,45 @@ export function AdminHealthPage() {
   }, [loadHealth]);
 
   if (loading && !data) {
-    return <LoadingState label={t('admin.health.loading')} />;
+    return <LoadingState label="Checking system status..." />;
   }
 
   if (!data) {
     return (
-      <div className="flex flex-col gap-5">
-        <div className="page-header mb-0">
+      <div className="ui-flex-col ui-gap-6 min-w-0">
+        <div className="grid min-w-0 grid-cols-1 ui-gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
           <div>
-            <h1 className="page-title">{t('admin.health.pageTitle')}</h1>
-            <p className="page-subtitle">{t('admin.health.headerSubtitleError')}</p>
+            <h1 className="ui-m-0 text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-5xl">
+              System status
+            </h1>
+            <p className="ui-m-0 ui-mt-2 max-w-3xl text-base text-text-muted">
+              Monitor queues, email outbox, storage cleanup, and data integrity in
+              real time.
+            </p>
           </div>
           <Button
             variant="outline"
-            size="sm"
+            size="lg"
             onClick={() => void loadHealth(undefined, true)}
           >
             <RotateCw size={14} aria-hidden="true" />
-            {t('admin.health.refreshShortBtn')}
+            Refresh
           </Button>
         </div>
         <Alert
           tone="destructive"
-          title={t('admin.health.loadErrorTitle')}
+          title="Could not load system status"
           action={
-            <Button size="sm" variant="secondary" onClick={() => void loadHealth(undefined, true)}>
-              {t('common.retry')}
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void loadHealth(undefined, true)}
+            >
+              Try again
             </Button>
           }
         >
-          {errorMsg ?? t('admin.health.loadErrorFallback')}
+          {errorMsg ?? "Could not connect to the server."}
         </Alert>
       </div>
     );
@@ -185,115 +340,125 @@ export function AdminHealthPage() {
 
   const hardInvariants: Array<{ key: string; label: string; value: number }> = [
     {
-      key: 'registration_counter_drift',
-      label: t('admin.health.invariantsSection.labels.registration_counter_drift'),
+      key: "registration_counter_drift",
+      label: "registered_count counter in sync",
       value: data.invariants.registration_counter_drift,
     },
     {
-      key: 'approved_speaker_count_drift',
-      label: t('admin.health.invariantsSection.labels.approved_speaker_count_drift'),
+      key: "approved_speaker_count_drift",
+      label: "approved_speaker_count counter in sync",
       value: data.invariants.approved_speaker_count_drift,
     },
     {
-      key: 'published_without_outbox',
-      label: t('admin.health.invariantsSection.labels.published_without_outbox'),
+      key: "published_without_outbox",
+      label: "Published events have a matching outbox event",
       value: data.invariants.published_without_outbox,
     },
     {
-      key: 'attendee_without_application',
-      label: t('admin.health.invariantsSection.labels.attendee_without_application'),
+      key: "attendee_without_application",
+      label: "Attendees have an attendee_applications record",
       value: data.invariants.attendee_without_application,
     },
     {
-      key: 'attendee_decision_mismatch',
-      label: t('admin.health.invariantsSection.labels.attendee_decision_mismatch'),
+      key: "attendee_decision_mismatch",
+      label: "Attendance status matches approval decision",
       value: data.invariants.attendee_decision_mismatch,
     },
     {
-      key: 'attendee_self_review',
-      label: t('admin.health.invariantsSection.labels.attendee_self_review'),
+      key: "attendee_self_review",
+      label: "No self-approved attendance applications",
       value: data.invariants.attendee_self_review,
     },
     {
-      key: 'active_participation_duplicates',
-      label: t('admin.health.invariantsSection.labels.active_participation_duplicates'),
+      key: "active_participation_duplicates",
+      label: "One active participation per event",
       value: data.invariants.active_participation_duplicates,
     },
     {
-      key: 'waitlisted_with_active_conflict',
-      label: t('admin.health.invariantsSection.labels.waitlisted_with_active_conflict'),
+      key: "waitlisted_with_active_conflict",
+      label: "Waitlist has no conflicts with active records",
       value: data.invariants.waitlisted_with_active_conflict,
     },
     {
-      key: 'waitlisted_without_application',
-      label: t('admin.health.invariantsSection.labels.waitlisted_without_application'),
+      key: "waitlisted_without_application",
+      label: "Waitlist has complete records and timestamps",
       value: data.invariants.waitlisted_without_application,
     },
     {
-      key: 'orphan_requested_fallbacks',
-      label: t('admin.health.invariantsSection.labels.orphan_requested_fallbacks'),
+      key: "orphan_requested_fallbacks",
+      label: "No stuck requested fallbacks",
       value: data.invariants.orphan_requested_fallbacks,
     },
     {
-      key: 'activated_fallback_mismatch',
-      label: t('admin.health.invariantsSection.labels.activated_fallback_mismatch'),
+      key: "activated_fallback_mismatch",
+      label: "Activated fallback links are valid",
       value: data.invariants.activated_fallback_mismatch,
     },
   ];
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="page-header mb-0">
+    <div className="ui-flex-col ui-gap-6 min-w-0">
+      <div className="grid min-w-0 grid-cols-1 ui-gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
         <div>
-          <h1 className="page-title">{t('admin.health.pageTitle')}</h1>
-          <p className="page-subtitle tabular-nums">
-            {t('admin.health.lastCheckedPrefix')}{' '}
-            <strong>{formatEventDateTime(data.generated_at, locale)}</strong>
+          <h1 className="ui-m-0 text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-5xl">
+            System status
+          </h1>
+          <p className="ui-m-0 ui-mt-2 max-w-3xl text-base text-text-muted tabular-nums">
+            Last checked:{" "}
+            <strong>{formatEventDateTime(data.generated_at)}</strong>
           </p>
         </div>
         <Button
           variant="outline"
-          size="sm"
+          size="lg"
           loading={refreshing}
           disabled={refreshing}
           onClick={() => void loadHealth(undefined, true)}
         >
           <RotateCw size={14} aria-hidden="true" />
-          {t('admin.health.refreshShortBtn')}
+          Refresh
         </Button>
       </div>
 
       {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
 
       <Alert
-        tone={data.healthy ? 'success' : 'destructive'}
+        tone={data.healthy ? "success" : "destructive"}
         title={
           data.healthy
-            ? t('admin.health.healthyTitle')
-            : t('admin.health.degradedTitle', { count: data.breaches.length })
+            ? "System is operating normally"
+            : `System is degraded (${data.breaches.length} alert thresholds)`
         }
       >
-        {data.healthy ? t('admin.health.healthyDesc') : t('admin.health.degradedDesc')}
+        {data.healthy
+          ? "All queue, email delivery, storage cleanup, and data integrity thresholds are within limits."
+          : "Some metrics exceed their thresholds and need an admin to check and resolve them."}
       </Alert>
 
       {data.breaches.length > 0 ? (
-        <div className="flex flex-col gap-3">
+        <div className="ui-flex-col ui-gap-3">
           {data.breaches.map((breachCode) => {
-            const meta = describeBreach(breachCode, locale);
+            const meta = describeBreach(breachCode);
             return (
               <Alert
                 key={breachCode}
                 tone="destructive"
                 title={meta.title}
                 action={
-                  <Link to={meta.linkTo} className="btn btn-outline btn-sm">
+                  <Link
+                    to={meta.linkTo}
+                    className={buttonVariants({
+                      variant: "outline",
+                      size: "sm",
+                    })}
+                  >
                     {meta.linkLabel}
                   </Link>
                 }
               >
                 <div>{meta.description}</div>
-                <div className="text-xs font-mono mt-1">
-                  {t('admin.health.breachCodeLabel', { code: breachCode })}
+                <div className="ui-mt-2 font-mono text-xs">
+                  Alert code: {breachCode}
                 </div>
               </Alert>
             );
@@ -304,153 +469,191 @@ export function AdminHealthPage() {
       {data.invariants.waitlist_promotion_stall > 0 ? (
         <Alert
           tone="warning"
-          title={t('admin.health.advisoryTitle', {
-            count: data.invariants.waitlist_promotion_stall,
-          })}
+          title={`Advisory: ${data.invariants.waitlist_promotion_stall} ${data.invariants.waitlist_promotion_stall === 1 ? 'event has' : 'events have'} a waitlist promotion backlog`}
           action={
-            <Link to="/admin/waitlist" className="btn btn-outline btn-sm">
-              {t('admin.health.advisoryBtn')}
+            <Link
+              to="/admin/waitlist"
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
+              Open waitlist
             </Link>
           }
         >
-          {t('admin.health.advisoryDesc')}
+          Advisory metric: a published event has open review slots while
+          waitlisted applicants are still waiting. This alert does not mark the
+          system as failing.
         </Alert>
       ) : null}
 
-      <div className="grid-2">
+      <div className="grid grid-cols-1 ui-gap-6 xl:grid-cols-2">
         <Card>
-          <h2 className="section-title">{t('admin.health.cards.outboxTitle')}</h2>
-          <div className="capacity-ledger-box tabular-nums">
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.pending')}</span>
+          <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
+            Event outbox
+          </h2>
+          <div className="ui-flex-col ui-gap-3 tabular-nums">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Pending</span>
               <strong>{data.outbox.pending}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.processing')}</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Processing</span>
               <strong>{data.outbox.processing}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.failed')}</span>
-              <strong className={data.outbox.failed > 0 ? 'text-destructive' : undefined}>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Failed</span>
+              <strong
+                className={
+                  data.outbox.failed > 0 ? "text-status-error-text" : undefined
+                }
+              >
                 {data.outbox.failed}
               </strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.oldestUnfinished')}</span>
-              <strong>{formatAgeSeconds(data.outbox.oldest_unfinished_age_secs, t)}</strong>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Oldest unfinished record</span>
+              <strong>
+                {formatAgeSeconds(data.outbox.oldest_unfinished_age_secs)}
+              </strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.expiredLeases5m')}</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Lease expired (5 min)</span>
               <strong>{data.outbox.expired_leases_5m}</strong>
             </div>
           </div>
         </Card>
 
         <Card>
-          <h2 className="section-title">{t('admin.health.cards.emailTitle')}</h2>
-          <div className="capacity-ledger-box tabular-nums">
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.pending')}</span>
+          <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
+            Email delivery
+          </h2>
+          <div className="ui-flex-col ui-gap-3 tabular-nums">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Pending</span>
               <strong>{data.email_notifications.pending}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.sending')}</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Sending</span>
               <strong>{data.email_notifications.sending}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.sent1h')}</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Sent (past hour)</span>
               <strong>{data.email_notifications.sent_1h}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.failed1h')}</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Failed (past hour)</span>
               <strong
-                className={data.email_notifications.failed_1h > 0 ? 'text-destructive' : undefined}
+                className={
+                  data.email_notifications.failed_1h > 0
+                    ? "text-status-error-text"
+                    : undefined
+                }
               >
                 {data.email_notifications.failed_1h}
               </strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.pendingStale1h')}</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Pending over 1 hour</span>
               <strong>{data.email_notifications.pending_stale_1h}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.expiredLeases5m')}</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Lease expired (5 min)</span>
               <strong>{data.email_notifications.expired_leases_5m}</strong>
             </div>
           </div>
         </Card>
 
         <Card>
-          <h2 className="section-title">{t('admin.health.cards.queueTitle')}</h2>
-          <div className="capacity-ledger-box tabular-nums">
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.queued')}</span>
+          <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
+            Background queue
+          </h2>
+          <div className="ui-flex-col ui-gap-3 tabular-nums">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Queued</span>
               <strong>{data.queue.queued}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.backlog5m')}</span>
-              <strong className={data.queue.backlog_5m > 0 ? 'text-destructive' : undefined}>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Backlog over 5 minutes</span>
+              <strong
+                className={
+                  data.queue.backlog_5m > 0
+                    ? "text-status-error-text"
+                    : undefined
+                }
+              >
                 {data.queue.backlog_5m}
               </strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.failed1h')}</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Failed (past hour)</span>
               <strong>{data.queue.failed_1h}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.failedTotal')}</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Total failed</span>
               <strong>{data.queue.failed_total}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.queueTableStatus')}</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Queue table status</span>
               <strong>
-                {data.queue.table_missing
-                  ? t('admin.health.cards.queueTableMissing')
-                  : t('admin.health.cards.queueTableReady')}
+                {data.queue.table_missing ? "Table missing" : "Ready"}
               </strong>
             </div>
           </div>
         </Card>
 
         <Card>
-          <h2 className="section-title">{t('admin.health.cards.storageTitle')}</h2>
-          <div className="capacity-ledger-box tabular-nums">
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.pendingApps')}</span>
+          <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
+            Pending review &amp; S3 storage
+          </h2>
+          <div className="ui-flex-col ui-gap-3 tabular-nums">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">
+                Attendee applications pending review
+              </span>
               <strong>{data.invariants.pending_application_count}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.oldestPendingApp')}</span>
-              <strong>{formatAgeSeconds(data.invariants.pending_oldest_age_secs, t)}</strong>
-            </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.slidesStalePending')}</span>
-              <strong>{data.storage_cleanup.submission_files_stale_pending}</strong>
-            </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.slidesUnpurged')}</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Longest-waiting application</span>
               <strong>
-                {data.storage_cleanup.submission_files_unpurged_1h} /{' '}
+                {formatAgeSeconds(data.invariants.pending_oldest_age_secs)}
+              </strong>
+            </div>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Overdue pending slides</span>
+              <strong>
+                {data.storage_cleanup.submission_files_stale_pending}
+              </strong>
+            </div>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">
+                Slides not removed from S3 (1h / 24h)
+              </span>
+              <strong>
+                {data.storage_cleanup.submission_files_unpurged_1h} /{" "}
                 {data.storage_cleanup.submission_files_unpurged_24h}
               </strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.avatarsStalePending')}</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Overdue pending profile photos</span>
               <strong>{data.storage_cleanup.avatars_stale_pending}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">{t('admin.health.cards.avatarsUnpurged')}</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">
+                Old profile photos not removed from S3 (1h / 24h)
+              </span>
               <strong>
-                {data.storage_cleanup.avatars_retired_unpurged_1h} /{' '}
+                {data.storage_cleanup.avatars_retired_unpurged_1h} /{" "}
                 {data.storage_cleanup.avatars_retired_unpurged_24h}
               </strong>
             </div>
             {data.storage_cleanup.event_banners_stale_pending !== undefined ||
-            data.storage_cleanup.event_banners_retired_unpurged_24h !== undefined ? (
-              <div className="capacity-metric-row">
-                <span className="text-muted">{t('admin.health.cards.bannersPendingOrUnpurged')}</span>
+            data.storage_cleanup.event_banners_retired_unpurged_24h !==
+              undefined ? (
+              <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                <span className="text-text-muted">
+                  Banners pending / not removed (24h)
+                </span>
                 <strong>
-                  {data.storage_cleanup.event_banners_stale_pending ?? 0} /{' '}
+                  {data.storage_cleanup.event_banners_stale_pending ?? 0} /{" "}
                   {data.storage_cleanup.event_banners_retired_unpurged_24h ?? 0}
                 </strong>
               </div>
@@ -460,39 +663,44 @@ export function AdminHealthPage() {
       </div>
 
       <Card>
-        <h2 className="section-title">{t('admin.health.invariantsSection.title')}</h2>
-        <div className="invariant-grid tabular-nums">
+        <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
+          Data integrity checks (invariants)
+        </h2>
+        <div className="ui-flex-col ui-gap-3 tabular-nums">
           {hardInvariants.map((item) => (
-            <div key={item.key} className="invariant-row">
-              <span className="text-sm font-medium">{item.label}</span>
+            <div
+              key={item.key}
+              className="ui-flex ui-items-center ui-justify-between ui-gap-4 rounded-md bg-surface-muted px-4 py-3"
+            >
+              <span className="text-sm font-medium text-text-default">
+                {item.label}
+              </span>
               {item.value === 0 ? (
-                <Badge tone="ink">
+                <Badge tone="outline">
                   <CheckCircle2 size={12} aria-hidden="true" />
-                  {t('admin.health.invariantsSection.passBadge')}
+                  OK
                 </Badge>
               ) : (
                 <Badge tone="destructive">
                   <AlertTriangle size={12} aria-hidden="true" />
-                  {t('admin.health.invariantsSection.driftBadge', { value: item.value })}
+                  Mismatch: {item.value}
                 </Badge>
               )}
             </div>
           ))}
-          <div className="invariant-row">
-            <span className="text-sm font-medium">
-              {t('admin.health.invariantsSection.waitlistStallAdvisory')}
+          <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 rounded-md bg-surface-muted px-4 py-3">
+            <span className="text-sm font-medium text-text-default">
+              Waitlist auto-promotion backlog (advisory)
             </span>
             {data.invariants.waitlist_promotion_stall === 0 ? (
-              <Badge tone="ink">
+              <Badge tone="outline">
                 <CheckCircle2 size={12} aria-hidden="true" />
-                {t('admin.health.invariantsSection.passBadge')}
+                OK
               </Badge>
             ) : (
               <Badge tone="outline" className="badge-warning">
                 <AlertTriangle size={12} aria-hidden="true" />
-                {t('admin.health.invariantsSection.warnBadge', {
-                  value: data.invariants.waitlist_promotion_stall,
-                })}
+                Alert: {data.invariants.waitlist_promotion_stall}
               </Badge>
             )}
           </div>

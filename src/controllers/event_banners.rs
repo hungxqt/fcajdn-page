@@ -1,4 +1,4 @@
-//! Event cover banner endpoints (`API-84`, `API-85`, `API-86`; Finding 7).
+//! Event cover banner endpoints (`API-89`, `API-90`, `API-91`; Finding 7).
 
 use axum::{
     body::Bytes,
@@ -183,7 +183,7 @@ fn json_with_etag_no_store<T: serde::Serialize>(value: &T, etag: &str) -> Result
     Ok(response)
 }
 
-/// `PUT /api/v1/admin/events/{event_id}/banner` (API-84).
+/// `PUT /api/v1/admin/events/{event_id}/banner` (API-89).
 #[debug_handler]
 async fn upload(
     State(ctx): State<AppContext>,
@@ -233,7 +233,7 @@ async fn upload(
     json_with_etag_no_store(&view, &result.etag)
 }
 
-/// `DELETE /api/v1/admin/events/{event_id}/banner` (API-85).
+/// `DELETE /api/v1/admin/events/{event_id}/banner` (API-90).
 #[debug_handler]
 async fn remove(
     State(ctx): State<AppContext>,
@@ -273,7 +273,7 @@ async fn remove(
     json_with_etag_no_store(&view, &result.etag)
 }
 
-/// `GET /api/v1/events/{event_id}/banner/{banner_id}` (API-86).
+/// `GET /api/v1/events/{event_id}/banner/{banner_id}` (API-91).
 #[debug_handler]
 async fn show(
     State(ctx): State<AppContext>,

@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Star } from 'lucide-react';
-import { useI18n } from '../../i18n/I18nContext';
-import { getCurrentLocale, translate } from '../../i18n/localeStore';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
@@ -24,7 +22,7 @@ import '../../styles/feedback.css';
 export const EVENT_FEEDBACK_COMMENT_MAX = 2000;
 export const SESSION_FEEDBACK_COMMENT_MAX = 1000;
 export const SESSION_FEEDBACK_PRIVACY_NOTICE =
-  'Nhận xét cho từng bài nói được gửi ẩn danh tới diễn giả và hiển thị cho Ban tổ chức.';
+  'Comments on each session are sent anonymously to the speaker and are visible to organizers.';
 
 interface SessionDraftState {
   rating: number | null;
@@ -36,7 +34,6 @@ interface SessionDraftState {
 }
 
 function formatUnavailableNotice(
-  locale: 'vi' | 'en',
   reason: string | null,
   closesAt: string | null,
 ): string {
@@ -44,24 +41,20 @@ function formatUnavailableNotice(
     case 'window_closed':
     case 'feedback_window_closed':
       return closesAt
-        ? translate(locale, 'me.feedbackUi.unavailWindowClosedAt', {
-            time: formatEventDateTime(closesAt),
-          })
-        : translate(locale, 'me.feedbackUi.unavailWindowClosed');
+        ? `The deadline to submit and edit feedback passed at ${formatEventDateTime(closesAt)}. You can still review the feedback you submitted.`
+        : 'The deadline to submit and edit feedback has passed. You can still review the feedback you submitted.';
     case 'attendance_required_for_feedback':
-      return translate(locale, 'me.feedbackUi.unavailAttendanceRequired');
+      return 'This event requires check-in to submit feedback.';
     case 'event_not_ended':
-      return translate(locale, 'me.feedbackUi.unavailEventNotEnded');
+      return 'Feedback opens as soon as the event ends.';
     case 'event_cancelled':
-      return translate(locale, 'me.feedbackUi.unavailEventCancelled');
+      return 'This event was canceled, so feedback is not accepted.';
     case 'feedback_ineligible':
-      return translate(locale, 'me.feedbackUi.unavailIneligible');
+      return 'Only attendees with a confirmed spot can submit feedback for this event.';
     default:
       return closesAt
-        ? translate(locale, 'me.feedbackUi.unavailDefaultAt', {
-            time: formatEventDateTime(closesAt),
-          })
-        : translate(locale, 'me.feedbackUi.unavailDefault');
+        ? `Feedback submission and editing is closed (deadline: ${formatEventDateTime(closesAt)}).`
+        : 'You cannot submit or edit feedback for this event right now.';
   }
 }
 
@@ -76,7 +69,6 @@ export function EventFeedbackPanel({
   programItems,
   currentUserId,
 }: EventFeedbackPanelProps) {
-  const { locale, t } = useI18n();
   const [state, setState] = useState<MyEventFeedbackStateView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -215,20 +207,16 @@ export function EventFeedbackPanel({
     setOverallSuccess(null);
 
     if (overallRating === null || overallRating < 1 || overallRating > 5) {
-      setOverallRatingError(translate(getCurrentLocale(), 'me.feedbackUi.ratingRequired'));
+      setOverallRatingError('Select a rating from 1 to 5 stars.');
       return;
     }
     if (overallComment.includes('\0')) {
-      setOverallCommentError(translate(getCurrentLocale(), 'me.feedbackUi.commentInvalidChars'));
+      setOverallCommentError('Comment contains invalid characters.');
       return;
     }
     const trimmed = overallComment.trim();
     if (countChars(trimmed) > EVENT_FEEDBACK_COMMENT_MAX) {
-      setOverallCommentError(
-        translate(getCurrentLocale(), 'me.feedbackUi.eventCommentMaxError', {
-          max: EVENT_FEEDBACK_COMMENT_MAX,
-        }),
-      );
+      setOverallCommentError(`Event comment must be no more than ${EVENT_FEEDBACK_COMMENT_MAX} characters.`);
       return;
     }
 
@@ -250,9 +238,7 @@ export function EventFeedbackPanel({
       setOverallRating(saved.overall_rating);
       setOverallComment(saved.comment ?? '');
       setOverallSuccess(
-        wasUpdate
-          ? translate(getCurrentLocale(), 'me.feedbackUi.eventFeedbackUpdated')
-          : translate(getCurrentLocale(), 'me.feedbackUi.eventFeedbackSubmitted'),
+        wasUpdate ? 'Your event feedback was updated.' : 'Thank you for submitting your event feedback.',
       );
     } catch (err) {
       const fields = extractFieldErrors(err);
@@ -285,23 +271,17 @@ export function EventFeedbackPanel({
     });
 
     if (draft.rating === null || draft.rating < 1 || draft.rating > 5) {
-      patchSessionDraft(subId, {
-        ratingError: translate(getCurrentLocale(), 'me.feedbackUi.ratingRequired'),
-      });
+      patchSessionDraft(subId, { ratingError: 'Select a rating from 1 to 5 stars.' });
       return;
     }
     if (draft.comment.includes('\0')) {
-      patchSessionDraft(subId, {
-        commentError: translate(getCurrentLocale(), 'me.feedbackUi.commentInvalidChars'),
-      });
+      patchSessionDraft(subId, { commentError: 'Comment contains invalid characters.' });
       return;
     }
     const trimmed = draft.comment.trim();
     if (countChars(trimmed) > SESSION_FEEDBACK_COMMENT_MAX) {
       patchSessionDraft(subId, {
-        commentError: translate(getCurrentLocale(), 'me.feedbackUi.sessionCommentMaxError', {
-          max: SESSION_FEEDBACK_COMMENT_MAX,
-        }),
+        commentError: `Session comment must be no more than ${SESSION_FEEDBACK_COMMENT_MAX} characters.`,
       });
       return;
     }
@@ -343,8 +323,8 @@ export function EventFeedbackPanel({
         commentError: null,
         submitError: null,
         submitSuccess: wasUpdate
-          ? translate(getCurrentLocale(), 'me.feedbackUi.sessionFeedbackUpdated')
-          : translate(getCurrentLocale(), 'me.feedbackUi.sessionFeedbackSubmitted'),
+          ? 'Session feedback updated.'
+          : 'Session feedback submitted.',
       });
     } catch (err) {
       const fields = extractFieldErrors(err);
@@ -372,7 +352,7 @@ export function EventFeedbackPanel({
   if (loading && !state) {
     return (
       <Card id="feedback">
-        <LoadingState label={t('me.feedbackUi.loadingForm')} />
+        <LoadingState label="Loading feedback form…" />
       </Card>
     );
   }
@@ -382,14 +362,14 @@ export function EventFeedbackPanel({
       <Card id="feedback">
         <Alert
           tone="destructive"
-          title={t('me.feedbackUi.loadErrorTitle')}
+          title="Could not load feedback"
           action={
             <Button size="sm" variant="secondary" onClick={() => void loadMyFeedback()}>
-              {t('common.retry')}
+              Try again
             </Button>
           }
         >
-          {loadError || t('me.feedbackUi.loadErrorFallback')}
+          {loadError || 'Could not load the event feedback status.'}
         </Alert>
       </Card>
     );
@@ -401,28 +381,29 @@ export function EventFeedbackPanel({
     <Card id="feedback">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="section-title mb-1">{t('me.feedbackUi.panelTitle')}</h2>
+          <h2 className="section-title mb-1">Event &amp; session feedback</h2>
           <p className="text-sm text-subtle m-0">
-            {t('me.feedbackUi.panelSubtitle')}
+            Share your feedback to help organizers and speakers improve future
+            sessions.
           </p>
         </div>
         {state.can_submit ? (
           <Badge tone="outline" className="tabular-nums">
-            {t('me.feedbackUi.deadlineBadge', { time: formatEventDateTime(state.closes_at) })}
+            Feedback deadline: {formatEventDateTime(state.closes_at)}
           </Badge>
         ) : (
-          <Badge tone="neutral">{t('me.feedbackUi.viewOnlyBadge')}</Badge>
+          <Badge tone="neutral">View only</Badge>
         )}
       </div>
 
       {!state.can_submit ? (
         <Alert tone="info" className="mt-4">
-          {formatUnavailableNotice(locale, state.unavailable_reason, state.closes_at)}
+          {formatUnavailableNotice(state.unavailable_reason, state.closes_at)}
         </Alert>
       ) : null}
 
       <div className="mt-5">
-        <h3 className="card-subtitle">{t('me.feedbackUi.overallSectionTitle')}</h3>
+        <h3 className="card-subtitle">Overall event feedback</h3>
 
         {overallSuccess ? (
           <Alert tone="success" className="mb-3">
@@ -438,7 +419,7 @@ export function EventFeedbackPanel({
         {state.can_submit ? (
           <form className="form-stack" onSubmit={handleSubmitOverall} noValidate>
             <StarRatingInput
-              legend={t('me.feedbackUi.overallLegend')}
+              legend="Overall satisfaction with the event"
               name={`overall-rating-${eventId}`}
               value={overallRating}
               disabled={submittingEvent}
@@ -451,17 +432,14 @@ export function EventFeedbackPanel({
 
             <TextareaField
               id={`event-feedback-comment-${eventId}`}
-              label={t('me.feedbackUi.overallCommentLabel')}
+              label="Event comment (optional)"
               rows={3}
               maxLength={EVENT_FEEDBACK_COMMENT_MAX}
-              placeholder={t('me.feedbackUi.overallCommentPlaceholder')}
+              placeholder="Organization, agenda content, networking space…"
               value={overallComment}
               disabled={submittingEvent}
               error={overallCommentError ?? undefined}
-              hint={t('me.feedbackUi.commentHint', {
-                max: EVENT_FEEDBACK_COMMENT_MAX,
-                count: trimmedOverallCount,
-              })}
+              hint={`Optional · no more than ${EVENT_FEEDBACK_COMMENT_MAX} characters (${trimmedOverallCount}/${EVENT_FEEDBACK_COMMENT_MAX}).`}
               onChange={(e) => {
                 setOverallComment(e.target.value);
                 if (overallCommentError) setOverallCommentError(null);
@@ -475,9 +453,7 @@ export function EventFeedbackPanel({
                 loading={submittingEvent}
                 disabled={submittingEvent}
               >
-                {state.event_feedback
-                  ? t('me.feedbackUi.updateFeedbackBtn')
-                  : t('me.feedbackUi.submitFeedbackBtn')}
+                {state.event_feedback ? 'Update feedback' : 'Submit feedback'}
               </Button>
             </div>
           </form>
@@ -486,33 +462,29 @@ export function EventFeedbackPanel({
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <Badge tone="ink" className="tabular-nums">
                 <Star size={12} aria-hidden="true" />
-                <span>
-                  {t('me.feedbackUi.ratedBadge', { rating: state.event_feedback.overall_rating })}
-                </span>
+                <span>Rated: {state.event_feedback.overall_rating}/5 stars</span>
               </Badge>
               <span className="text-xs text-subtle tabular-nums">
-                {t('me.feedbackUi.updatedAt', {
-                  time: formatEventDateTime(state.event_feedback.updated_at),
-                })}
+                Updated at {formatEventDateTime(state.event_feedback.updated_at)}
               </span>
             </div>
             {state.event_feedback.comment ? (
               <p className="feedback-comment-text">{state.event_feedback.comment}</p>
             ) : (
-              <p className="text-xs text-subtle m-0">{t('me.feedbackUi.noTextComment')}</p>
+              <p className="text-xs text-subtle m-0">No written comment.</p>
             )}
           </div>
         ) : (
           <p className="text-sm text-subtle m-0">
-            {t('me.feedbackUi.noOverallSubmitted')}
+            You have not submitted overall feedback for this event.
           </p>
         )}
       </div>
 
       {sessions.length > 0 ? (
         <div className="mt-6 pt-2 border-top-hairline">
-          <h3 className="card-subtitle mb-1">{t('me.feedbackUi.sessionsSectionTitle')}</h3>
-          <p className="text-xs text-subtle m-0 mb-3">{t('me.feedbackUi.privacyNotice')}</p>
+          <h3 className="card-subtitle mb-1">Session feedback</h3>
+          <p className="text-xs text-subtle m-0 mb-3">{SESSION_FEEDBACK_PRIVACY_NOTICE}</p>
 
           <div className="flex flex-col gap-3">
             {sessions.map((item) => {
@@ -528,22 +500,20 @@ export function EventFeedbackPanel({
                     <div>
                       <div className="font-semibold">{item.topic_title}</div>
                       <div className="text-xs text-muted mt-1">
-                        {t('me.feedbackUi.speakerPrefix', { name: item.speaker.name })}
+                        Speaker: {item.speaker.name}
                       </div>
                     </div>
                     {saved ? (
                       <Badge tone="ink" className="tabular-nums">
                         <Star size={12} aria-hidden="true" />
-                        <span>
-                          {t('me.feedbackUi.sessionRatedBadge', { rating: saved.rating })}
-                        </span>
+                        <span>Rated {saved.rating}/5 stars</span>
                       </Badge>
                     ) : null}
                   </div>
 
                   {isOwnSession ? (
                     <p className="text-xs text-subtle m-0">
-                      {t('me.feedbackUi.ownSessionNote')}
+                      You are the speaker for this session, so you cannot rate it.
                     </p>
                   ) : state.can_submit ? (
                     <form
@@ -559,7 +529,7 @@ export function EventFeedbackPanel({
                       ) : null}
 
                       <StarRatingInput
-                        legend={t('me.feedbackUi.sessionLegend', { title: item.topic_title })}
+                        legend={`Session rating: ${item.topic_title}`}
                         name={`session-rating-${item.submission_id}`}
                         value={draft.rating}
                         disabled={isSubmittingSession}
@@ -574,17 +544,14 @@ export function EventFeedbackPanel({
 
                       <TextareaField
                         id={`session-feedback-comment-${item.submission_id}`}
-                        label={t('me.feedbackUi.sessionCommentLabel', { title: item.topic_title })}
+                        label={`Comment on session "${item.topic_title}" (optional)`}
                         rows={2}
                         maxLength={SESSION_FEEDBACK_COMMENT_MAX}
-                        placeholder={t('me.feedbackUi.sessionCommentPlaceholder')}
+                        placeholder="Helpful points or constructive suggestions for the speaker…"
                         value={draft.comment}
                         disabled={isSubmittingSession}
                         error={draft.commentError ?? undefined}
-                        hint={t('me.feedbackUi.commentHint', {
-                          max: SESSION_FEEDBACK_COMMENT_MAX,
-                          count: trimmedSessionChars,
-                        })}
+                        hint={`Optional · no more than ${SESSION_FEEDBACK_COMMENT_MAX} characters (${trimmedSessionChars}/${SESSION_FEEDBACK_COMMENT_MAX}).`}
                         onChange={(e) =>
                           patchSessionDraft(item.submission_id, {
                             comment: e.target.value,
@@ -601,9 +568,7 @@ export function EventFeedbackPanel({
                           loading={isSubmittingSession}
                           disabled={isSubmittingSession}
                         >
-                          {saved
-                            ? t('me.feedbackUi.updateSessionBtn')
-                            : t('me.feedbackUi.submitSessionBtn')}
+                          {saved ? 'Update session rating' : 'Submit session rating'}
                         </Button>
                       </div>
                     </form>
@@ -612,12 +577,12 @@ export function EventFeedbackPanel({
                       {saved.comment ? (
                         <p className="feedback-comment-text">{saved.comment}</p>
                       ) : (
-                        <p className="text-xs text-subtle m-0">{t('me.feedbackUi.noTextComment')}</p>
+                        <p className="text-xs text-subtle m-0">No written comment.</p>
                       )}
                     </div>
                   ) : (
                     <p className="text-xs text-subtle m-0">
-                      {t('me.feedbackUi.noSessionSubmitted')}
+                      No feedback submitted for this session yet.
                     </p>
                   )}
                 </div>

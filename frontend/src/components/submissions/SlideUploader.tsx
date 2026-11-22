@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, FileText, Trash2, UploadCloud, XCircle } from 'lucide-react';
-import { useI18n } from '../../i18n/I18nContext';
-import { getCurrentLocale, translate } from '../../i18n/localeStore';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
 import { Badge, Card } from '../ui/Card';
 import { Modal } from '../ui/Modal';
+import { Input } from '../ui/Input';
+import { Label } from '../ui/Label';
 import { ApiError } from '../../lib/api';
 import { formatEventDateTime, formatFileSize } from '../../lib/format';
 import { getFriendlyErrorMessage } from '../../lib/errors';
@@ -36,19 +36,14 @@ function isTransientVerifyError(err: unknown): boolean {
 }
 
 function formatSlideErrorMessage(err: unknown, phase: 'init' | 'put' | 'verify'): string {
-  const locale = getCurrentLocale();
   if (err instanceof ApiError) {
     if (err.status === 500 || err.code === 'internal_server_error') {
-      const base = translate(locale, 'me.submissions.uploader.errorServer500');
-      return err.requestId
-        ? translate(locale, 'me.submissions.uploader.errorServer500WithReq', {
-            base,
-            reqId: err.requestId,
-          })
-        : base;
+      const base =
+        'The service could not process the file. Try again later or contact an admin with the request ID.';
+      return err.requestId ? `${base} (Request ID: ${err.requestId})` : base;
     }
     if (phase === 'verify' && (err.status === 503 || err.code === 'service_unavailable')) {
-      return translate(locale, 'me.submissions.uploader.errorVerify503');
+      return 'The uploaded file could not be confirmed. Try again in a few minutes.';
     }
   }
   return getFriendlyErrorMessage(err);
@@ -71,7 +66,6 @@ export function SlideUploader({
   materialsClosesAt?: string | null;
   onChanged: () => Promise<void> | void;
 }) {
-  const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const xhrRef = useRef<XMLHttpRequest | null>(null);
 
@@ -189,16 +183,19 @@ export function SlideUploader({
 
       xhr.onload = () => {
         xhrRef.current = null;
-        const locale = getCurrentLocale();
         if (xhr.status >= 200 && xhr.status < 300) {
           setProgress(100);
           resolve();
         } else if (xhr.status === 403) {
-          reject(new Error(translate(locale, 'me.submissions.uploader.xhr403')));
+          reject(
+            new Error(
+              'The object storage upload session expired or was denied (HTTP 403). Upload the file again.',
+            ),
+          );
         } else {
           reject(
             new Error(
-              translate(locale, 'me.submissions.uploader.xhrHttpFail', { status: xhr.status }),
+              `The object storage upload failed (HTTP ${xhr.status}). Upload the file again.`,
             ),
           );
         }
@@ -206,12 +203,12 @@ export function SlideUploader({
 
       xhr.onerror = () => {
         xhrRef.current = null;
-        reject(new Error(translate(getCurrentLocale(), 'me.submissions.uploader.xhrNetwork')));
+        reject(new Error('Could not upload the file directly to object storage due to a network or CORS error.'));
       };
 
       xhr.ontimeout = () => {
         xhrRef.current = null;
-        reject(new Error(translate(getCurrentLocale(), 'me.submissions.uploader.xhrTimeout')));
+        reject(new Error('The object storage upload timed out. Try again.'));
       };
 
       xhr.onabort = () => {
@@ -269,7 +266,7 @@ export function SlideUploader({
       setFailureKind(null);
       setRetryCountdown(0);
       clearInputValue();
-      setSuccessMsg(translate(getCurrentLocale(), 'me.submissions.uploader.uploadSuccess'));
+      setSuccessMsg('Slides uploaded and verified.');
       await onChanged();
     } catch (err) {
       setProgress(0);
@@ -278,7 +275,7 @@ export function SlideUploader({
         setFailureKind(null);
         setRetryCountdown(0);
         setStage(selectedFile ? 'selected' : 'idle');
-        setErrorMsg(translate(getCurrentLocale(), 'me.submissions.uploader.uploadAborted'));
+        setErrorMsg('You canceled the upload.');
         return;
       }
 
@@ -312,7 +309,7 @@ export function SlideUploader({
       setSelectedFile(null);
       setFailureKind(null);
       clearInputValue();
-      setSuccessMsg(translate(getCurrentLocale(), 'me.submissions.uploader.verifySuccess'));
+      setSuccessMsg('Slide file verified.');
       await onChanged();
     } catch (err) {
       if (isTransientVerifyError(err)) {
@@ -341,7 +338,7 @@ export function SlideUploader({
       const res = await getOwnSubmissionFileDownloadUrl(submissionId, activeFile.id);
       const url = extractPresignedDownloadUrl(res);
       if (!url) {
-        throw new Error(translate(getCurrentLocale(), 'me.submissions.uploader.noDownloadUrl'));
+        throw new Error('The server did not return a download link.');
       }
       setDownloadUrl(url);
       window.open(url, '_blank', 'noopener,noreferrer');
@@ -366,7 +363,7 @@ export function SlideUploader({
       if (stage === 'error') {
         setStage(selectedFile ? 'selected' : 'idle');
       }
-      setSuccessMsg(translate(getCurrentLocale(), 'me.submissions.uploader.deletedSuccess'));
+      setSuccessMsg('Slide file deleted.');
       await onChanged();
     } catch (err) {
       setConfirmDeleteOpen(false);
@@ -378,30 +375,26 @@ export function SlideUploader({
 
   const disabledReason =
     eventStatus === 'completed' && submissionStatus === 'pending'
-      ? t('me.submissions.uploader.disabledCompletedPending')
+      ? 'The event ended before the proposal was reviewed, so slide upload and deletion are closed. The current file can still be downloaded while it is retained.'
       : eventStatus === 'completed'
-        ? t('me.submissions.uploader.disabledCompleted')
+        ? 'The event has ended, so slides cannot be uploaded or deleted. The current file can still be downloaded.'
         : eventStatus === 'cancelled'
-          ? t('me.submissions.uploader.disabledCancelled')
-          : t('me.submissions.uploader.disabledDefault');
+          ? 'The event was canceled, so slides cannot be uploaded or deleted. The current file is retained only for download during the retention period.'
+          : 'Slides cannot currently be uploaded or edited for this proposal. The proposal may be rejected or withdrawn, the event may not be open, or the materials deadline may have passed.';
 
   return (
     <Card>
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <h3 className="section-title mb-1">
-            {t('me.submissions.uploader.title')}
+            Presentation materials &amp; slides
           </h3>
           <p className="text-sm text-subtle m-0">
-            {t('me.submissions.uploader.subtitle')}
+            Supports .pdf and .pptx files up to 25 MB. These materials are visible only to you and the organizers.
           </p>
         </div>
         {materialsClosesAt ? (
-          <Badge tone="outline">
-            {t('me.submissions.uploader.deadlineBadge', {
-              time: formatEventDateTime(materialsClosesAt),
-            })}
-          </Badge>
+          <Badge tone="outline">Slides due: {formatEventDateTime(materialsClosesAt)}</Badge>
         ) : null}
       </div>
 
@@ -418,12 +411,10 @@ export function SlideUploader({
                   disabled={retryCountdown > 0}
                   onClick={handleRetryVerify}
                 >
-                  {retryCountdown > 0
-                    ? t('me.submissions.uploader.reverifyCountdown', { seconds: retryCountdown })
-                    : t('me.submissions.uploader.reverifyBtn')}
+                  {retryCountdown > 0 ? `Verify again (${retryCountdown}s)` : 'Verify again'}
                 </Button>
                 <Button size="sm" variant="secondary" onClick={handleClearSelection}>
-                  {t('me.submissions.uploader.chooseOtherFileBtn')}
+                  Choose another file
                 </Button>
               </div>
             ) : canRetryFreshUpload ? (
@@ -434,12 +425,10 @@ export function SlideUploader({
                   disabled={retryCountdown > 0}
                   onClick={handleUpload}
                 >
-                  {retryCountdown > 0
-                    ? t('me.submissions.uploader.retryCountdown', { seconds: retryCountdown })
-                    : t('common.retry')}
+                  {retryCountdown > 0 ? `Try again (${retryCountdown}s)` : 'Try again'}
                 </Button>
                 <Button size="sm" variant="secondary" onClick={handleClearSelection}>
-                  {t('me.submissions.uploader.chooseOtherFileBtn')}
+                  Choose another file
                 </Button>
               </div>
             ) : undefined
@@ -448,7 +437,7 @@ export function SlideUploader({
           <div>{errorMsg}</div>
           {retryCountdown > 0 ? (
             <div className="text-xs mt-1 tabular-nums">
-              {t('me.submissions.uploader.waitSeconds', { seconds: retryCountdown })}
+              Wait {retryCountdown} seconds before trying again.
             </div>
           ) : null}
         </Alert>
@@ -470,14 +459,8 @@ export function SlideUploader({
                 <div className="text-xs text-subtle mt-1 tabular-nums">
                   {activeFile.file_kind.toUpperCase()}
                   {activeFile.size_bytes != null ? ` · ${formatFileSize(activeFile.size_bytes)}` : ''}
-                  {activeFile.completed_at
-                    ? t('me.submissions.uploader.completedAtMeta', {
-                        time: formatEventDateTime(activeFile.completed_at),
-                      })
-                    : ''}
-                  {activeFile.status
-                    ? t('me.submissions.uploader.statusMeta', { status: activeFile.status })
-                    : ''}
+                  {activeFile.completed_at ? ` · Completed ${formatEventDateTime(activeFile.completed_at)}` : ''}
+                  {activeFile.status ? ` · Status: ${activeFile.status}` : ''}
                 </div>
               </div>
             </div>
@@ -490,7 +473,7 @@ export function SlideUploader({
                 onClick={handleDownload}
               >
                 <Download size={14} />
-                {t('common.download')}
+                Download
               </Button>
 
               {canManageFiles ? (
@@ -501,7 +484,7 @@ export function SlideUploader({
                   onClick={() => setConfirmDeleteOpen(true)}
                 >
                   <Trash2 size={14} />
-                  {t('me.submissions.uploader.deleteSlideBtn')}
+                  Delete slides
                 </Button>
               ) : null}
             </div>
@@ -509,14 +492,14 @@ export function SlideUploader({
 
           {downloadUrl ? (
             <div className="mt-3 text-xs text-muted">
-              {t('me.submissions.uploader.directLinkPrefix')}{' '}
+              Temporary direct download link:{' '}
               <a
                 href={downloadUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="link-underline font-medium"
               >
-                {t('me.submissions.uploader.openSlideLink')}
+                Open slide file
               </a>
             </div>
           ) : null}
@@ -524,40 +507,36 @@ export function SlideUploader({
       ) : (
         <div className="mt-4 text-sm text-subtle">
           {eventStatus === 'completed' || eventStatus === 'cancelled'
-            ? t('me.submissions.uploader.emptyArchived')
-            : t('me.submissions.uploader.emptyNone')}
+            ? 'No slide file is available. It was not uploaded or has been removed under the retention policy.'
+            : 'No slides have been uploaded for this proposal.'}
         </div>
       )}
 
       {canManageFiles ? (
         <div className="mt-5">
-          <label htmlFor="slide-file-input" className="field-label inline-block mb-1">
-            {activeFile
-              ? t('me.submissions.uploader.replaceInputLabel')
-              : t('me.submissions.uploader.uploadInputLabel')}
-          </label>
+          <Label htmlFor="slide-file-input" className="mb-1 inline-block">
+            {activeFile ? 'Replace with a new slide file' : 'Upload slides'}
+          </Label>
           <div className="flex items-center gap-3 flex-wrap">
-            <input
+            <Input
               ref={inputRef}
               id="slide-file-input"
               type="file"
               accept=".pdf,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation"
               disabled={isBusy}
               onChange={(e) => handleFileSelect(e.target.files)}
-              className="input file-input-compact"
+              className="file-input-compact"
             />
 
             {!isBusy ? (
               <Button onClick={handleUpload} disabled={!selectedFile || retryCountdown > 0}>
                 <UploadCloud size={15} />
-                {activeFile
-                  ? t('me.submissions.uploader.uploadReplaceBtn')
-                  : t('me.submissions.uploader.uploadBtn')}
+                {activeFile ? 'Upload & replace' : 'Upload slides'}
               </Button>
             ) : (
               <Button variant="destructive-outline" onClick={handleCancelUpload} disabled={stage !== 'uploading'}>
                 <XCircle size={15} />
-                {t('me.submissions.uploader.cancelUploadBtn')}
+                Cancel upload
               </Button>
             )}
           </div>
@@ -565,17 +544,17 @@ export function SlideUploader({
           {selectedFile ? (
             <div className="flex items-center gap-2 text-xs text-subtle mt-2 tabular-nums flex-wrap">
               <span>
-                {t('me.submissions.uploader.selectedPrefix')}{' '}
-                <strong>{selectedFile.name}</strong> ({formatFileSize(selectedFile.size)})
+                Selected: <strong>{selectedFile.name}</strong> ({formatFileSize(selectedFile.size)})
               </span>
               {!isBusy ? (
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="sm"
                   onClick={handleClearSelection}
-                  className="text-xs text-subtle btn-link-inline"
                 >
-                  {t('me.submissions.uploader.clearSelectionBtn')}
-                </button>
+                  Clear selection
+                </Button>
               ) : null}
             </div>
           ) : null}
@@ -585,10 +564,10 @@ export function SlideUploader({
               <div className="flex items-center justify-between text-xs text-muted mb-1 tabular-nums">
                 <span>
                   {stage === 'initializing'
-                    ? t('me.submissions.uploader.stageInitializing')
+                    ? 'Starting upload session...'
                     : stage === 'uploading'
-                      ? t('me.submissions.uploader.stageUploading')
-                      : t('me.submissions.uploader.stageVerifying')}
+                      ? 'Uploading directly to object storage...'
+                      : 'Verifying file with the server...'}
                 </span>
                 <span>{progress}%</span>
               </div>
@@ -604,23 +583,21 @@ export function SlideUploader({
 
       <Modal
         open={confirmDeleteOpen}
-        title={t('me.submissions.uploader.deleteModalTitle')}
+        title="Confirm slide deletion"
         onClose={() => !deleting && setConfirmDeleteOpen(false)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setConfirmDeleteOpen(false)} disabled={deleting}>
-              {t('me.submissions.uploader.keepFileBtn')}
+              Keep file
             </Button>
             <Button variant="destructive" loading={deleting} onClick={handleDelete}>
-              {t('me.submissions.uploader.deleteSlideBtn')}
+              Delete slides
             </Button>
           </>
         }
       >
         <p className="text-muted m-0">
-          {t('me.submissions.uploader.deleteModalBodyPrefix')}{' '}
-          <strong>{activeFile?.original_filename}</strong>
-          {t('me.submissions.uploader.deleteModalBodySuffix')}
+          Are you sure you want to delete <strong>{activeFile?.original_filename}</strong>? You can upload a new file while the presentation materials window is open.
         </p>
       </Modal>
     </Card>

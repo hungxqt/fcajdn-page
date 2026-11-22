@@ -1,22 +1,22 @@
-import { Suspense, useEffect, type ReactNode } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Suspense, useEffect } from 'react';
+import { Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
-import { ThemeProvider } from './context/ThemeContext';
-import { I18nProvider, useI18n } from './i18n/I18nContext';
 import { AppShell } from './components/layout/AppShell';
-import { ChunkErrorBoundary } from './components/layout/ChunkErrorBoundary';
 import { GuestOnly, RequireAdmin, RequireAuth } from './components/layout/Guards';
-import { LoadingState } from './components/ui/Feedback';
+import { RouteErrorBoundary } from './components/layout/RouteErrorBoundary';
+import { Toaster } from './components/ui/shadcn/sonner';
+import { TooltipProvider } from './components/ui/shadcn/tooltip';
 import { clearChunkReloadMarker, lazyNamed } from './lib/lazyRoute';
 
-// Eager public discovery & core auth routes (instant first paint)
-import { EventsDiscoveryPage } from './pages/public/EventsDiscoveryPage';
-import { EventDetailPage } from './pages/public/EventDetailPage';
-import { LoginPage } from './pages/auth/LoginPage';
-import { RegisterPage } from './pages/auth/RegisterPage';
-import { NotFoundPage } from './pages/NotFoundPage';
-
-// Lazy-loaded secondary public, auth-token, participant, and all admin routes
+const HomePage = lazyNamed(() => import('./pages/public/HomePage'), 'HomePage');
+const EventsDiscoveryPage = lazyNamed(
+  () => import('./pages/public/EventsDiscoveryPage'),
+  'EventsDiscoveryPage',
+);
+const EventDetailPage = lazyNamed(
+  () => import('./pages/public/EventDetailPage'),
+  'EventDetailPage',
+);
 const SpeakerPortfolioPage = lazyNamed(
   () => import('./pages/public/SpeakerPortfolioPage'),
   'SpeakerPortfolioPage',
@@ -25,6 +25,8 @@ const UnsubscribePage = lazyNamed(
   () => import('./pages/public/UnsubscribePage'),
   'UnsubscribePage',
 );
+const LoginPage = lazyNamed(() => import('./pages/auth/LoginPage'), 'LoginPage');
+const RegisterPage = lazyNamed(() => import('./pages/auth/RegisterPage'), 'RegisterPage');
 const VerifyEmailPage = lazyNamed(
   () => import('./pages/auth/VerifyEmailPage'),
   'VerifyEmailPage',
@@ -41,7 +43,6 @@ const AccountSuspendedPage = lazyNamed(
   () => import('./pages/auth/AccountSuspendedPage'),
   'AccountSuspendedPage',
 );
-
 const AccountPage = lazyNamed(() => import('./pages/me/AccountPage'), 'AccountPage');
 const ApplyToSpeakPage = lazyNamed(
   () => import('./pages/me/ApplyToSpeakPage'),
@@ -64,7 +65,6 @@ const MySubmissionDetailPage = lazyNamed(
   'MySubmissionDetailPage',
 );
 const MyTicketPage = lazyNamed(() => import('./pages/me/MyTicketPage'), 'MyTicketPage');
-
 const AdminEventsPage = lazyNamed(
   () => import('./pages/admin/AdminEventsPage'),
   'AdminEventsPage',
@@ -125,6 +125,16 @@ const AdminAuditLogsPage = lazyNamed(
   () => import('./pages/admin/AdminAuditLogsPage'),
   'AdminAuditLogsPage',
 );
+const NotFoundPage = lazyNamed(() => import('./pages/NotFoundPage'), 'NotFoundPage');
+
+function RouteFallback() {
+  return (
+    <div className="route-loading-fallback" role="status" aria-live="polite">
+      <span className="route-loading-indicator" aria-hidden="true" />
+      <span>Loading page…</span>
+    </div>
+  );
+}
 
 function ClearChunkReloadOnMount({ pathname }: { pathname: string }) {
   useEffect(() => {
@@ -133,16 +143,16 @@ function ClearChunkReloadOnMount({ pathname }: { pathname: string }) {
   return null;
 }
 
-function RouteSuspense({ children }: { children: ReactNode }) {
+function RouteGroup() {
   const location = useLocation();
-  const { t } = useI18n();
+
   return (
-    <ChunkErrorBoundary resetKey={location.pathname}>
-      <Suspense fallback={<LoadingState label={t('meta.routeSuspenseLoading')} />}>
+    <RouteErrorBoundary resetKey={location.key}>
+      <Suspense fallback={<RouteFallback />}>
         <ClearChunkReloadOnMount pathname={location.pathname} />
-        {children}
+        <Outlet />
       </Suspense>
-    </ChunkErrorBoundary>
+    </RouteErrorBoundary>
   );
 }
 
@@ -150,328 +160,246 @@ export function AppRoutes() {
   return (
     <AppShell>
       <Routes>
-        <Route path="/" element={<Navigate to="/events" replace />} />
-        <Route path="/events" element={<EventsDiscoveryPage />} />
-        <Route path="/events/:eventId" element={<EventDetailPage />} />
-        <Route
-          path="/speakers/:speakerId"
-          element={
-            <RouteSuspense>
-              <SpeakerPortfolioPage />
-            </RouteSuspense>
-          }
-        />
+        <Route element={<RouteGroup />}>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/events" element={<EventsDiscoveryPage />} />
+          <Route path="/events/:eventId" element={<EventDetailPage />} />
+          <Route path="/speakers/:speakerId" element={<SpeakerPortfolioPage />} />
+          <Route path="/unsubscribe" element={<UnsubscribePage />} />
+        </Route>
 
-        <Route
-          path="/login"
-          element={
-            <GuestOnly>
-              <LoginPage />
-            </GuestOnly>
-          }
-        />
-        <Route
-          path="/register"
-          element={
-            <GuestOnly>
-              <RegisterPage />
-            </GuestOnly>
-          }
-        />
-        <Route
-          path="/verify-email"
-          element={
-            <RouteSuspense>
-              <VerifyEmailPage />
-            </RouteSuspense>
-          }
-        />
-        <Route
-          path="/forgot-password"
-          element={
-            <RouteSuspense>
-              <ForgotPasswordPage />
-            </RouteSuspense>
-          }
-        />
-        <Route
-          path="/reset-password"
-          element={
-            <RouteSuspense>
-              <ResetPasswordPage />
-            </RouteSuspense>
-          }
-        />
-        <Route
-          path="/unsubscribe"
-          element={
-            <RouteSuspense>
-              <UnsubscribePage />
-            </RouteSuspense>
-          }
-        />
-        <Route
-          path="/account-suspended"
-          element={
-            <RouteSuspense>
-              <AccountSuspendedPage />
-            </RouteSuspense>
-          }
-        />
+        <Route element={<RouteGroup />}>
+          <Route
+            path="/login"
+            element={
+              <GuestOnly>
+                <LoginPage />
+              </GuestOnly>
+            }
+          />
+          <Route
+            path="/register"
+            element={
+              <GuestOnly>
+                <RegisterPage />
+              </GuestOnly>
+            }
+          />
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/account-suspended" element={<AccountSuspendedPage />} />
+        </Route>
 
-        <Route
-          path="/me"
-          element={
-            <RequireAuth>
-              <RouteSuspense>
+        <Route element={<RouteGroup />}>
+          <Route
+            path="/me"
+            element={
+              <RequireAuth>
                 <AccountPage />
-              </RouteSuspense>
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="/me/email-ownership"
-          element={
-            <RequireAuth>
-              <RouteSuspense>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/me/email-ownership"
+            element={
+              <RequireAuth>
                 <EmailOwnershipConfirmPage />
-              </RouteSuspense>
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="/me/email-change"
-          element={
-            <RequireAuth>
-              <RouteSuspense>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/me/email-change"
+            element={
+              <RequireAuth>
                 <EmailChangeConfirmPage />
-              </RouteSuspense>
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="/settings/notifications"
-          element={
-            <RequireAuth>
-              <RouteSuspense>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/settings/notifications"
+            element={
+              <RequireAuth>
                 <AccountPage />
-              </RouteSuspense>
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="/events/:eventId/apply"
-          element={
-            <RequireAuth>
-              <RouteSuspense>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/events/:eventId/apply"
+            element={
+              <RequireAuth>
                 <ApplyToSpeakPage />
-              </RouteSuspense>
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="/me/participations"
-          element={
-            <RequireAuth>
-              <RouteSuspense>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/me/participations"
+            element={
+              <RequireAuth>
                 <MyParticipationsPage defaultTab="registrations" />
-              </RouteSuspense>
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="/me/registrations"
-          element={
-            <RequireAuth>
-              <RouteSuspense>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/me/registrations"
+            element={
+              <RequireAuth>
                 <MyParticipationsPage defaultTab="registrations" />
-              </RouteSuspense>
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="/me/participations/:participationId/ticket"
-          element={
-            <RequireAuth>
-              <RouteSuspense>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/me/participations/:participationId/ticket"
+            element={
+              <RequireAuth>
                 <MyTicketPage />
-              </RouteSuspense>
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="/me/submissions/:submissionId"
-          element={
-            <RequireAuth>
-              <RouteSuspense>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/me/submissions/:submissionId"
+            element={
+              <RequireAuth>
                 <MySubmissionDetailPage />
-              </RouteSuspense>
-            </RequireAuth>
-          }
-        />
+              </RequireAuth>
+            }
+          />
+        </Route>
 
-        <Route
-          path="/admin/check-in"
-          element={
-            <RequireAdmin>
-              <RouteSuspense>
+        <Route element={<RouteGroup />}>
+          <Route
+            path="/admin/check-in"
+            element={
+              <RequireAdmin>
                 <AdminCheckInPage />
-              </RouteSuspense>
-            </RequireAdmin>
-          }
-        />
-        <Route
-          path="/admin/events"
-          element={
-            <RequireAdmin>
-              <RouteSuspense>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/events"
+            element={
+              <RequireAdmin>
                 <AdminEventsPage />
-              </RouteSuspense>
-            </RequireAdmin>
-          }
-        />
-        <Route
-          path="/admin/events/new"
-          element={
-            <RequireAdmin>
-              <RouteSuspense>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/events/new"
+            element={
+              <RequireAdmin>
                 <AdminEventFormPage mode="create" />
-              </RouteSuspense>
-            </RequireAdmin>
-          }
-        />
-        <Route
-          path="/admin/events/:eventId"
-          element={
-            <RequireAdmin>
-              <RouteSuspense>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/events/:eventId"
+            element={
+              <RequireAdmin>
                 <AdminEventDetailPage />
-              </RouteSuspense>
-            </RequireAdmin>
-          }
-        />
-        <Route
-          path="/admin/events/:eventId/edit"
-          element={
-            <RequireAdmin>
-              <RouteSuspense>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/events/:eventId/edit"
+            element={
+              <RequireAdmin>
                 <AdminEventFormPage mode="edit" />
-              </RouteSuspense>
-            </RequireAdmin>
-          }
-        />
-        <Route
-          path="/admin/registrations"
-          element={
-            <RequireAdmin>
-              <RouteSuspense>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/registrations"
+            element={
+              <RequireAdmin>
                 <AdminRegistrationsQueuePage />
-              </RouteSuspense>
-            </RequireAdmin>
-          }
-        />
-        <Route
-          path="/admin/waitlist"
-          element={
-            <RequireAdmin>
-              <RouteSuspense>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/waitlist"
+            element={
+              <RequireAdmin>
                 <AdminWaitlistPage />
-              </RouteSuspense>
-            </RequireAdmin>
-          }
-        />
-        <Route
-          path="/admin/registrations/:registrationId"
-          element={
-            <RequireAdmin>
-              <RouteSuspense>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/registrations/:registrationId"
+            element={
+              <RequireAdmin>
                 <AdminRegistrationDetailPage />
-              </RouteSuspense>
-            </RequireAdmin>
-          }
-        />
-        <Route
-          path="/admin/review"
-          element={
-            <RequireAdmin>
-              <RouteSuspense>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/review"
+            element={
+              <RequireAdmin>
                 <AdminReviewQueuePage />
-              </RouteSuspense>
-            </RequireAdmin>
-          }
-        />
-        <Route
-          path="/admin/submissions/:submissionId"
-          element={
-            <RequireAdmin>
-              <RouteSuspense>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/submissions/:submissionId"
+            element={
+              <RequireAdmin>
                 <AdminSubmissionDetailPage />
-              </RouteSuspense>
-            </RequireAdmin>
-          }
-        />
-        <Route
-          path="/admin/users"
-          element={
-            <RequireAdmin>
-              <RouteSuspense>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/users"
+            element={
+              <RequireAdmin>
                 <AdminUsersPage />
-              </RouteSuspense>
-            </RequireAdmin>
-          }
-        />
-        <Route
-          path="/admin/users/:userId"
-          element={
-            <RequireAdmin>
-              <RouteSuspense>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/users/:userId"
+            element={
+              <RequireAdmin>
                 <AdminUserDetailPage />
-              </RouteSuspense>
-            </RequireAdmin>
-          }
-        />
-        <Route
-          path="/admin/notifications"
-          element={
-            <RequireAdmin>
-              <RouteSuspense>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/notifications"
+            element={
+              <RequireAdmin>
                 <AdminNotificationsPage />
-              </RouteSuspense>
-            </RequireAdmin>
-          }
-        />
-        <Route
-          path="/admin/settings"
-          element={
-            <RequireAdmin>
-              <RouteSuspense>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/settings"
+            element={
+              <RequireAdmin>
                 <AdminSettingsPage />
-              </RouteSuspense>
-            </RequireAdmin>
-          }
-        />
-        <Route
-          path="/admin/health"
-          element={
-            <RequireAdmin>
-              <RouteSuspense>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/health"
+            element={
+              <RequireAdmin>
                 <AdminHealthPage />
-              </RouteSuspense>
-            </RequireAdmin>
-          }
-        />
-        <Route
-          path="/admin/audit-logs"
-          element={
-            <RequireAdmin>
-              <RouteSuspense>
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="/admin/audit-logs"
+            element={
+              <RequireAdmin>
                 <AdminAuditLogsPage />
-              </RouteSuspense>
-            </RequireAdmin>
-          }
-        />
+              </RequireAdmin>
+            }
+          />
+        </Route>
 
-        <Route path="*" element={<NotFoundPage />} />
+        <Route element={<RouteGroup />}>
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
       </Routes>
     </AppShell>
   );
@@ -479,12 +407,11 @@ export function AppRoutes() {
 
 export default function App() {
   return (
-    <I18nProvider>
-      <ThemeProvider>
-        <AuthProvider>
-          <AppRoutes />
-        </AuthProvider>
-      </ThemeProvider>
-    </I18nProvider>
+    <TooltipProvider>
+      <AuthProvider>
+        <AppRoutes />
+        <Toaster position="bottom-right" />
+      </AuthProvider>
+    </TooltipProvider>
   );
 }

@@ -4,7 +4,6 @@ import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { TextareaField } from '../ui/FormFields';
 import { Modal } from '../ui/Modal';
-import { useI18n } from '../../i18n/I18nContext';
 import { ApiError, batchReviewAdminRegistrations } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { countChars } from '../../lib/validation';
@@ -40,7 +39,6 @@ function BatchReviewModalInner({
   onSuccess,
   onConflictRefresh,
 }: Omit<BatchReviewModalProps, 'open'>) {
-  const { t } = useI18n();
   const [reviewNote, setReviewNote] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -64,7 +62,7 @@ function BatchReviewModalInner({
     setNoteError(null);
 
     if (reviewNote.includes('\0')) {
-      setNoteError(t('admin.batchReview.errInvalidChars'));
+      setNoteError('Review note contains an invalid character.');
       document.getElementById('batch-review-note')?.focus();
       return;
     }
@@ -72,12 +70,12 @@ function BatchReviewModalInner({
     const trimmed = reviewNote.trim();
     const len = countChars(trimmed);
     if (!isApprove && len === 0) {
-      setNoteError(t('admin.batchReview.errRejectNoteRange'));
+      setNoteError('Enter a rejection reason (1 to 1,000 characters).');
       document.getElementById('batch-review-note')?.focus();
       return;
     }
     if (len > REVIEW_NOTE_MAX) {
-      setNoteError(t('admin.batchReview.errNoteTooLong', { max: REVIEW_NOTE_MAX }));
+      setNoteError(`Review note must be no more than ${REVIEW_NOTE_MAX} characters.`);
       document.getElementById('batch-review-note')?.focus();
       return;
     }
@@ -109,14 +107,14 @@ function BatchReviewModalInner({
       open
       title={
         isApprove
-          ? t('admin.batchReview.approveTitle', { count: totalSelected })
-          : t('admin.batchReview.rejectTitle', { count: totalSelected })
+          ? `Batch approve (${totalSelected} applications)`
+          : `Batch reject (${totalSelected} applications)`
       }
       onClose={() => !submitting && onClose()}
       footer={
         <>
           <Button variant="secondary" disabled={submitting} onClick={onClose}>
-            {t('common.cancel')}
+            Cancel
           </Button>
           <Button
             type="submit"
@@ -125,49 +123,43 @@ function BatchReviewModalInner({
             loading={submitting}
           >
             {isApprove ? <Check size={14} aria-hidden="true" /> : <X size={14} aria-hidden="true" />}
-            {isApprove
-              ? t('admin.batchReview.confirmApproveCount', { count: totalSelected })
-              : t('admin.batchReview.confirmRejectCount', { count: totalSelected })}
+            {isApprove ? `Confirm approve (${totalSelected})` : `Confirm reject (${totalSelected})`}
           </Button>
         </>
       }
     >
-      <form id="batch-review-form" className="form-stack" onSubmit={handleSubmit} noValidate>
+      <form id="batch-review-form" className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleSubmit} noValidate>
         {submitError ? <Alert tone="destructive">{submitError}</Alert> : null}
 
-        <div className="batch-review-summary">
-          <div className="text-sm">
-            <strong>{t('admin.batchReview.eventLabel')}</strong> {eventTitle}
+        <div className="ui-flex ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
+          <div className="text-sm text-text-strong">
+            <strong>Event:</strong> {eventTitle}
           </div>
-          <div className="text-sm text-muted">
-            {t('admin.batchReview.selectedLabel')}{' '}
-            <strong className="tabular-nums">{totalSelected}</strong>
+          <div className="text-sm text-text-muted">
+            Selected applications: <strong className="tabular-nums text-text-strong">{totalSelected}</strong>
             {extraSlotSelectedCount > 0 ? (
               <span>
                 {' '}
-                ({t('admin.batchReview.splitBefore')}{' '}
-                <strong className="tabular-nums">{generalNeeded}</strong>{' '}
-                {t('admin.batchReview.splitMiddle')}{' '}
-                <strong className="tabular-nums">{extraSlotSelectedCount}</strong>{' '}
-                {t('admin.batchReview.splitAfter')})
+                (<strong className="tabular-nums text-text-strong">{generalNeeded}</strong> general capacity +{' '}
+                <strong className="tabular-nums text-text-strong">{extraSlotSelectedCount}</strong> targeted extra slot)
               </span>
             ) : null}
           </div>
 
           {isApprove && hasCapacityInfo ? (
             <>
-              <div className="text-xs text-muted tabular-nums">
-                {t('admin.batchReview.projectedLabel')} {generalRegisteredCount} + {generalNeeded} ={' '}
-                <strong>
+              <div className="text-xs text-text-muted tabular-nums">
+                Projected general capacity: {generalRegisteredCount} + {generalNeeded} ={' '}
+                <strong className="text-text-strong">
                   {projectedGeneral} / {capacity}
                 </strong>{' '}
-                {t('admin.batchReview.remainingAfter', { remaining: remainingAfter })}
+                ({remainingAfter} remaining after approval)
               </div>
               <progress
-                className={overCapacity ? 'batch-capacity-meter is-over' : 'batch-capacity-meter'}
+                className={overCapacity ? 'progress-native is-over' : 'progress-native'}
                 max={capacity}
                 value={Math.min(projectedGeneral, capacity)}
-                aria-label={t('admin.batchReview.meterAria')}
+                aria-label="Projected general capacity usage"
               />
             </>
           ) : null}
@@ -175,25 +167,20 @@ function BatchReviewModalInner({
 
         {isApprove && overCapacity ? (
           <Alert tone="warning">
-            {t('admin.batchReview.overCapAlert', {
-              needed: generalNeeded,
-              open: Math.max(0, capacity - generalRegisteredCount),
-            })}
+            Selecting {generalNeeded} general applications exceeds the {Math.max(0, capacity - generalRegisteredCount)} remaining general seats. Only applications with targeted extra slots can exceed general capacity.
           </Alert>
         ) : null}
 
         {!isApprove ? (
-          <Alert tone="info">{t('admin.batchReview.rejectFifoInfo')}</Alert>
+          <Alert tone="info">
+            Rejecting pending applications does not hold general capacity; any eligible waitlisted applicants may advance under FIFO rules.
+          </Alert>
         ) : null}
 
         <TextareaField
           id="batch-review-note"
           name="review_note"
-          label={
-            isApprove
-              ? t('admin.batchReview.approveNoteLabel')
-              : t('admin.batchReview.rejectNoteLabel')
-          }
+          label={isApprove ? 'Approval note (optional)' : 'Rejection reason (required)'}
           required={!isApprove}
           maxLength={REVIEW_NOTE_MAX}
           autoFocus={!isApprove}
@@ -208,8 +195,8 @@ function BatchReviewModalInner({
           error={noteError ?? undefined}
           hint={
             isApprove
-              ? t('admin.batchReview.approveNoteHint')
-              : t('admin.batchReview.rejectNoteHint')
+              ? 'Optional note applied to every approved registration in this batch.'
+              : 'Required (1 to 1,000 characters). Applied to every rejected registration in this batch.'
           }
         />
       </form>

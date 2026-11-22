@@ -23,7 +23,9 @@ mod storage_driver;
 mod upload;
 mod validation;
 
-pub use cleanup::{run_active_integrity_audit, run_cleanup, CleanupSummary};
+pub use cleanup::{
+    purge_deleted_event_objects, run_active_integrity_audit, run_cleanup, CleanupSummary,
+};
 pub use download::{
     presign_download_for_admin, presign_download_for_author, presign_shared_program_slide,
     verify_active_file_object_integrity, DownloadUrlResult,

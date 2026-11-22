@@ -36,57 +36,57 @@ describe('useDocumentTitle & frontend/index.html defaults', () => {
     cleanup();
   });
 
-  it('formats Vietnamese page titles, strips control chars, and truncates >120 chars cleanly', () => {
-    expect(formatDocumentTitle('Khám phá sự kiện')).toBe('Khám phá sự kiện — FCAJ Sharing');
+  it('formats page titles, strips control chars, and truncates >120 chars cleanly', () => {
+    expect(formatDocumentTitle('Browse events')).toBe('Browse events — FCAJ Da Nang');
     expect(formatDocumentTitle(null)).toBe(DEFAULT_DOCUMENT_TITLE);
     expect(formatDocumentTitle('   \n\t  ')).toBe(DEFAULT_DOCUMENT_TITLE);
-    expect(formatDocumentTitle('Sự\u0000 kiện\r\n\tđặc biệt\u001b')).toBe(
-      'Sự kiện đặc biệt — FCAJ Sharing',
+    expect(formatDocumentTitle('Special\u0000\r\n\t Event\u001b')).toBe(
+      'Special Event — FCAJ Da Nang',
     );
 
-    const longVietnamese = 'Sự kiện chia sẻ kỹ thuật chuyên sâu tiếng Việt '.repeat(5).trim();
-    const formatted = formatDocumentTitle(longVietnamese);
-    const segment = formatted.replace(/ — FCAJ Sharing$/, '');
+    const longTitle = 'Distributed systems architecture workshop '.repeat(5).trim();
+    const formatted = formatDocumentTitle(longTitle);
+    const segment = formatted.replace(/ — FCAJ Da Nang$/, '');
     expect(Array.from(segment).length).toBeLessThanOrEqual(MAX_DOCUMENT_TITLE_SEGMENT_CHARS);
     expect(segment.endsWith('…')).toBe(true);
-    expect(formatted.endsWith(' — FCAJ Sharing')).toBe(true);
+    expect(formatted.endsWith(' — FCAJ Da Nang')).toBe(true);
   });
 
   it('preserves initial server-injected <title> while loading on cold load, then updates cleanly', () => {
-    document.title = 'Rust & PostgreSQL Summit — FCAJ Sharing';
+    document.title = 'Rust & PostgreSQL Summit — FCAJ Da Nang';
 
     const { rerender } = render(
-      <TitleHarness title={null} preserveInitial fallbackTitle="Chi tiết sự kiện" />,
+      <TitleHarness title={null} preserveInitial fallbackTitle="Event" />,
     );
-    expect(document.title).toBe('Rust & PostgreSQL Summit — FCAJ Sharing');
+    expect(document.title).toBe('Rust & PostgreSQL Summit — FCAJ Da Nang');
 
     rerender(
       <TitleHarness
         title="Rust & PostgreSQL Summit"
         preserveInitial
-        fallbackTitle="Chi tiết sự kiện"
+        fallbackTitle="Event"
       />,
     );
-    expect(document.title).toBe('Rust & PostgreSQL Summit — FCAJ Sharing');
+    expect(document.title).toBe('Rust & PostgreSQL Summit — FCAJ Da Nang');
   });
 
   it('overwrites stale prior-route title immediately on SPA transition even while loading', () => {
-    const view = render(<TitleHarness title="Khám phá sự kiện" />);
-    expect(document.title).toBe('Khám phá sự kiện — FCAJ Sharing');
+    const view = render(<TitleHarness title="Browse events" />);
+    expect(document.title).toBe('Browse events — FCAJ Da Nang');
 
     view.rerender(
-      <TitleHarness title={null} preserveInitial fallbackTitle="Chi tiết sự kiện" />,
+      <TitleHarness title={null} preserveInitial fallbackTitle="Event" />,
     );
-    expect(document.title).toBe('Chi tiết sự kiện — FCAJ Sharing');
+    expect(document.title).toBe('Event — FCAJ Da Nang');
 
     view.rerender(
       <TitleHarness
-        title="[Đã hủy] Workshop Docker"
+        title="[Canceled] Docker Workshop"
         preserveInitial
-        fallbackTitle="Chi tiết sự kiện"
+        fallbackTitle="Event"
       />,
     );
-    expect(document.title).toBe('[Đã hủy] Workshop Docker — FCAJ Sharing');
+    expect(document.title).toBe('[Canceled] Docker Workshop — FCAJ Da Nang');
   });
 
   it('keeps single <title> and required default SEO/OpenGraph/Twitter tags in frontend/index.html without inline script/style', () => {
@@ -94,8 +94,9 @@ describe('useDocumentTitle & frontend/index.html defaults', () => {
 
     expect(html).toContain('<!-- fcaj-seo:start -->');
     expect(html).toContain('<!-- fcaj-seo:end -->');
-    expect(html).toContain('<title>FCAJ Sharing — Cộng đồng chia sẻ kỹ thuật</title>');
-    expect(html).toContain('<meta name="description"');
+    expect(html).toContain('<title>FCAJ Da Nang</title>');
+    expect(html).toContain('<meta');
+    expect(html).toContain('name="description"');
     expect(html).toContain('property="og:title"');
     expect(html).toContain('property="og:description"');
     expect(html).toContain('name="twitter:card"');

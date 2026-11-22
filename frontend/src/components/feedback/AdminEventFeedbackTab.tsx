@@ -6,7 +6,7 @@ import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
 import { EmptyState, LoadingState } from '../ui/Feedback';
 import { Pagination } from '../ui/Pagination';
-import { useI18n } from '../../i18n/I18nContext';
+import { NativeSelect } from '../ui/NativeSelect';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
@@ -27,7 +27,6 @@ export interface AdminEventFeedbackTabProps {
 }
 
 export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedbackTabProps) {
-  const { t } = useI18n();
   const [summary, setSummary] = useState<AdminEventFeedbackSummaryView | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [summaryError, setSummaryError] = useState<string | null>(null);
@@ -137,8 +136,8 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
     return (
       <Card>
         <EmptyState
-          title={t('admin.feedbackTab.draftTitle')}
-          description={t('admin.feedbackTab.draftDesc')}
+          title="Event is a draft"
+          description="Statistics and feedback will be available after the event is published and completed."
         />
       </Card>
     );
@@ -152,16 +151,16 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
   return (
     <div className="flex flex-col gap-4">
       <Card>
-        <h2 className="section-title">{t('admin.feedbackTab.overviewHeading')}</h2>
+        <h2 className="section-title">Event feedback overview</h2>
 
         {summaryLoading && !summary ? (
-          <LoadingState label={t('admin.feedbackTab.loading')} />
+          <LoadingState label="Loading feedback statistics…" />
         ) : summaryError ? (
           <Alert
             tone="destructive"
             action={
               <Button size="sm" variant="secondary" onClick={() => void loadSummary()}>
-                {t('common.retry')}
+                Try again
               </Button>
             }
           >
@@ -171,53 +170,47 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
           <div className="flex flex-col gap-5">
             <div className="grid-3">
               <div className="stat-card stat-card-compact">
-                <div className="stat-label">{t('admin.feedbackTab.responseRateLabel')}</div>
+                <div className="stat-label">Response rate</div>
                 <div className="stat-value">
                   {summary.overall.rating_count} / {summary.registered_attendee_count}
                 </div>
                 {responseRatePercent !== null ? (
                   <div className="text-xs text-subtle mt-1 tabular-nums">
-                    {t('admin.feedbackTab.responseRateSub', { pct: responseRatePercent })}
+                    {responseRatePercent}% of confirmed attendees
                   </div>
                 ) : null}
               </div>
 
               <div className="stat-card stat-card-compact">
-                <div className="stat-label">{t('admin.feedbackTab.avgLabel')}</div>
+                <div className="stat-label">Average event rating</div>
                 <div className="stat-value">
                   {summary.overall.average_rating !== null
                     ? `${summary.overall.average_rating.toFixed(2)} / 5`
-                    : t('common.emptyDash')}
+                    : '—'}
                 </div>
               </div>
 
               <div className="stat-card stat-card-compact">
-                <div className="stat-label">{t('admin.feedbackTab.approvedSessionsLabel')}</div>
+                <div className="stat-label">Approved sessions</div>
                 <div className="stat-value">{summary.sessions.length}</div>
               </div>
             </div>
 
             <div>
               <div className="text-xs font-semibold text-subtle uppercase mb-3">
-                {t('admin.feedbackTab.distHeading')}
+                Overall rating distribution (1–5 stars)
               </div>
               <div className="feedback-dist-list">
                 {STAR_ROWS.map((starKey) => {
                   const count = summary.overall.distribution?.[starKey] ?? 0;
                   return (
                     <div key={starKey} className="feedback-dist-row">
-                      <span className="feedback-dist-label tabular-nums">
-                        {t('admin.feedbackTab.starLevel', { stars: starKey })}
-                      </span>
+                      <span className="feedback-dist-label tabular-nums">{starKey}-star</span>
                       <progress
                         className="feedback-progress"
                         value={count}
                         max={Math.max(summary.overall.rating_count, 1)}
-                        aria-label={t('admin.feedbackTab.distAria', {
-                          stars: starKey,
-                          count,
-                          total: summary.overall.rating_count,
-                        })}
+                        aria-label={`Rating distribution, ${starKey} stars: ${count} of ${summary.overall.rating_count}`}
                       />
                       <span className="feedback-dist-count tabular-nums">{count}</span>
                     </div>
@@ -229,28 +222,28 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
             {summary.sessions.length > 0 ? (
               <div>
                 <div className="text-xs font-semibold text-subtle uppercase mb-3">
-                  {t('admin.feedbackTab.sessionsHeading')}
+                  Statistics by session
                 </div>
-                <div className="table-wrap" tabIndex={0} role="region" aria-label={t('tables.regions.feedbackSessions')}>
-                  <table className="table table-responsive-cards">
+                <div className="table-wrap">
+                  <table className="table">
                     <thead>
                       <tr>
-                        <th scope="col">{t('tables.cols.session')}</th>
-                        <th scope="col">{t('tables.cols.speaker')}</th>
-                        <th scope="col">{t('tables.cols.ratingCount')}</th>
-                        <th scope="col">{t('tables.cols.avgRating')}</th>
+                        <th>Session</th>
+                        <th>Speaker</th>
+                        <th>Ratings</th>
+                        <th>Average rating</th>
                       </tr>
                     </thead>
                     <tbody>
                       {summary.sessions.map((s) => (
                         <tr key={s.submission_id}>
-                          <td data-label={t('tables.cols.session')} className="font-medium">{s.topic_title}</td>
-                          <td data-label={t('tables.cols.speaker')}>{s.speaker_name}</td>
-                          <td data-label={t('tables.cols.ratingCount')} className="tabular-nums">{s.rating_count}</td>
-                          <td data-label={t('tables.cols.avgRating')} className="tabular-nums">
+                          <td className="font-medium">{s.topic_title}</td>
+                          <td>{s.speaker_name}</td>
+                          <td className="tabular-nums">{s.rating_count}</td>
+                          <td className="tabular-nums">
                             {s.average_rating !== null
                               ? `${s.average_rating.toFixed(2)} / 5`
-                              : t('admin.feedbackTab.noRatingYet')}
+                              : 'No ratings yet'}
                           </td>
                         </tr>
                       ))}
@@ -266,9 +259,9 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
       <Card compact>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label={t('admin.feedbackTab.scopeAria')}
-              className="select select-inline"
+            <NativeSelect
+              aria-label="Feedback scope"
+              className="w-auto"
               value={scope}
               onChange={(e) => {
                 const nextScope = e.target.value as AdminFeedbackScope;
@@ -279,50 +272,50 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
                 setPage(1);
               }}
             >
-              <option value="event">{t('admin.feedbackTab.eventType')}</option>
-              <option value="sessions">{t('admin.feedbackTab.scopeSessions')}</option>
-            </select>
+              <option value="event">Overall event feedback</option>
+              <option value="sessions">Session feedback</option>
+            </NativeSelect>
 
             {scope === 'sessions' ? (
-              <select
-                aria-label={t('admin.feedbackTab.sessionAria')}
-                className="select select-inline"
+              <NativeSelect
+                aria-label="Filter by session"
+                className="w-auto"
                 value={selectedSubmissionId}
                 onChange={(e) => {
                   setSelectedSubmissionId(e.target.value);
                   setPage(1);
                 }}
               >
-                <option value="">{t('admin.feedbackTab.allSessions')}</option>
+                <option value="">All sessions</option>
                 {summary?.sessions.map((s) => (
                   <option key={s.submission_id} value={s.submission_id}>
                     {s.topic_title} — {s.speaker_name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             ) : null}
 
-            <select
-              aria-label={t('admin.feedbackTab.ratingAria')}
-              className="select select-inline"
+            <NativeSelect
+              aria-label="Filter by star rating"
+              className="w-auto"
               value={selectedRating}
               onChange={(e) => {
                 setSelectedRating(e.target.value);
                 setPage(1);
               }}
             >
-              <option value="">{t('common.all')}</option>
-              <option value="5">{t('admin.feedbackTab.starLevel', { stars: 5 })}</option>
-              <option value="4">{t('admin.feedbackTab.starLevel', { stars: 4 })}</option>
-              <option value="3">{t('admin.feedbackTab.starLevel', { stars: 3 })}</option>
-              <option value="2">{t('admin.feedbackTab.starLevel', { stars: 2 })}</option>
-              <option value="1">{t('admin.feedbackTab.starLevel', { stars: 1 })}</option>
-            </select>
+              <option value="">All</option>
+              <option value="5">5 stars</option>
+              <option value="4">4 stars</option>
+              <option value="3">3 stars</option>
+              <option value="2">2 stars</option>
+              <option value="1">1 star</option>
+            </NativeSelect>
           </div>
 
           {feedbackList ? (
             <span className="text-xs text-muted tabular-nums">
-              {t('admin.feedbackTab.feedbackCount', { count: feedbackList.meta.total_items })}
+              {feedbackList.meta.total_items} feedback entries
             </span>
           ) : null}
         </div>
@@ -333,36 +326,36 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
           tone="destructive"
           action={
             <Button size="sm" variant="secondary" onClick={() => void loadFeedbackList()}>
-              {t('common.retry')}
+              Try again
             </Button>
           }
         >
           {listError}
         </Alert>
       ) : listLoading && !feedbackList ? (
-        <LoadingState label={t('admin.feedbackTab.loadingList')} />
+        <LoadingState label="Loading feedback…" />
       ) : !feedbackList || feedbackList.data.length === 0 ? (
         <EmptyState
-          title={t('admin.feedbackTab.emptyListTitle')}
-          description={t('admin.feedbackTab.emptyListDesc')}
+          title="No feedback yet"
+          description="Try changing the scope, session, or star filter."
         />
       ) : (
         <>
-          <div className="table-wrap" tabIndex={0} role="region" aria-label={t('tables.regions.feedbackList')}>
-            <table className="table table-responsive-cards">
+          <div className="table-wrap">
+            <table className="table">
               <thead>
                 <tr>
-                  <th scope="col">{t('tables.cols.attendee')}</th>
-                  {scope === 'sessions' ? <th scope="col">{t('tables.cols.session')}</th> : null}
-                  <th scope="col">{t('tables.cols.rating')}</th>
-                  <th scope="col">{t('tables.cols.comment')}</th>
-                  <th scope="col">{t('tables.cols.time')}</th>
+                  <th>Attendee</th>
+                  {scope === 'sessions' ? <th>Session</th> : null}
+                  <th>Rating</th>
+                  <th>Comment</th>
+                  <th>Time</th>
                 </tr>
               </thead>
               <tbody>
                 {feedbackList.data.map((item) => (
                   <tr key={item.id}>
-                    <td data-label={t('tables.cols.attendee')}>
+                    <td>
                       <Link
                         to={`/admin/users/${encodeURIComponent(item.attendee.id)}`}
                         className="font-medium link-underline"
@@ -371,31 +364,31 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
                       </Link>
                     </td>
                     {scope === 'sessions' ? (
-                      <td data-label={t('tables.cols.session')}>
+                      <td>
                         {item.submission ? (
                           <div>
                             <div className="font-medium">{item.submission.topic_title}</div>
                             <div className="text-xs text-muted">{item.submission.speaker_name}</div>
                           </div>
                         ) : (
-                          t('common.emptyDash')
+                          '—'
                         )}
                       </td>
                     ) : null}
-                    <td data-label={t('tables.cols.rating')}>
+                    <td>
                       <Badge tone="ink" className="tabular-nums">
                         <Star size={12} aria-hidden="true" />
-                        <span>{t('admin.feedbackTab.ratingStarCell', { rating: item.rating })}</span>
+                        <span>{item.rating}/5 stars</span>
                       </Badge>
                     </td>
-                    <td data-label={t('tables.cols.comment')} className="pre-wrap-break">
+                    <td className="pre-wrap-break">
                       {item.comment ? (
                         item.comment
                       ) : (
-                        <span className="text-subtle">{t('admin.feedbackTab.noCommentCell')}</span>
+                        <span className="text-subtle">No comment</span>
                       )}
                     </td>
-                    <td data-label={t('tables.cols.time')} className="text-xs text-muted tabular-nums">
+                    <td className="text-xs text-muted tabular-nums">
                       {formatEventDateTime(item.updated_at || item.created_at)}
                     </td>
                   </tr>

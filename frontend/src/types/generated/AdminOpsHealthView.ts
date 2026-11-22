@@ -6,6 +6,6 @@ import type { AdminOpsQueueHealthView } from "./AdminOpsQueueHealthView";
 import type { AdminOpsStorageCleanupHealthView } from "./AdminOpsStorageCleanupHealthView";
 
 /**
- * `GET /api/v1/admin/ops/health` response (`API-96`, Finding 11).
+ * `GET /api/v1/admin/ops/health` response (`API-101`, Finding 11).
  */
 export type AdminOpsHealthView = { healthy: boolean, generated_at: string, breaches: Array<string>, outbox: AdminOpsOutboxHealthView, email_notifications: AdminOpsEmailHealthView, queue: AdminOpsQueueHealthView, invariants: AdminOpsInvariantsHealthView, storage_cleanup: AdminOpsStorageCleanupHealthView, };

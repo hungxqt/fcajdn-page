@@ -1,18 +1,16 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Alert } from '../../components/ui/Alert';
-import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
-import { useI18n } from '../../i18n/I18nContext';
+import { Button } from '../../components/ui/Button';
+import { Alert } from '../../components/ui/Alert';
 import { apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validatePassword } from '../../lib/validation';
 
 export function ResetPasswordPage() {
-  const { t } = useI18n();
-  useDocumentTitle(t('routes.resetPassword'));
+  useDocumentTitle('Reset password');
   const [searchParams] = useSearchParams();
   const tokenFromUrl = searchParams.get('token')?.trim() ?? '';
 
@@ -28,10 +26,10 @@ export function ResetPasswordPage() {
     e.preventDefault();
     setErrorMsg(null);
     const errs: Record<string, string> = {};
-    if (!token.trim()) errs.token = t('auth.resetPassword.missingToken');
+    if (!token.trim()) errs.token = 'Password reset token is required.';
     const pwErr = validatePassword(password);
     if (pwErr) errs.password = pwErr;
-    if (password !== confirmPassword) errs.confirmPassword = t('auth.resetPassword.confirmMismatch');
+    if (password !== confirmPassword) errs.confirmPassword = 'Passwords do not match.';
     setFieldErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
@@ -54,18 +52,18 @@ export function ResetPasswordPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title page-title-md">
-          {t('auth.resetPassword.title')}
+        <h1 className="page-title text-2xl!">
+          Reset password
         </h1>
 
         {done ? (
           <>
             <Alert tone="success" className="mt-4">
-              {t('auth.resetPassword.doneAlert')}
+              Your password has been updated. Sign in again with your new password.
             </Alert>
             <div className="mt-6">
               <Link to="/login" className="btn btn-primary">
-                {t('auth.resetPassword.goToLogin')}
+                Go to sign in
               </Link>
             </div>
           </>
@@ -76,7 +74,7 @@ export function ResetPasswordPage() {
             {!tokenFromUrl ? (
               <TextInput
                 id="reset-token"
-                label={t('auth.resetPassword.tokenLabel')}
+                label="Password reset token"
                 required
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
@@ -88,19 +86,19 @@ export function ResetPasswordPage() {
               id="reset-password"
               type="password"
               autoComplete="new-password"
-              label={t('auth.resetPassword.newPasswordLabel')}
+              label="New password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               error={fieldErrors.password}
-              hint={t('auth.resetPassword.newPasswordHint')}
+              hint="At least 12 characters."
             />
 
             <TextInput
               id="reset-confirm-password"
               type="password"
               autoComplete="new-password"
-              label={t('auth.resetPassword.confirmPasswordLabel')}
+              label="Confirm new password"
               required
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
@@ -108,7 +106,7 @@ export function ResetPasswordPage() {
             />
 
             <Button type="submit" loading={submitting}>
-              {t('auth.resetPassword.submitButton')}
+              Update password
             </Button>
           </form>
         )}

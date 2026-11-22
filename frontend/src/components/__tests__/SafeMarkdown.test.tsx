@@ -9,7 +9,7 @@ function StatefulMarkdownEditor() {
   return (
     <MarkdownEditorField
       id="md-desc"
-      label="Mô tả"
+      label="Description"
       value={value}
       maxLength={20000}
       onChange={setValue}
@@ -119,7 +119,7 @@ describe('SafeMarkdown component (XSS & CSP invariants)', () => {
     expect(screen.queryByRole('link', { name: 'Bad Image' })).toBeNull();
 
     // Safe Markdown image syntax becomes an explicit text link without auto-fetching <img>
-    const imageFallbackLink = screen.getByRole('link', { name: 'Xem hình: Tracking Pixel' });
+    const imageFallbackLink = screen.getByRole('link', { name: 'View image: Tracking Pixel' });
     expect(imageFallbackLink).toHaveAttribute('href', 'https://evil.example/pixel.png');
     expect(container.querySelector('img')).toBeNull();
   });
@@ -129,28 +129,28 @@ describe('SafeMarkdown component (XSS & CSP invariants)', () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it('supports accessible Soạn thảo / Xem trước tabs with keyboard navigation and SafeMarkdown preview', () => {
+  it('supports accessible Write / Preview tabs with keyboard navigation and SafeMarkdown preview', () => {
     const { container } = render(<StatefulMarkdownEditor />);
 
-    const writeTab = screen.getByRole('tab', { name: 'Soạn thảo' });
-    const previewTab = screen.getByRole('tab', { name: 'Xem trước' });
+    const writeTab = screen.getByRole('tab', { name: 'Write' });
+    const previewTab = screen.getByRole('tab', { name: 'Preview' });
 
     expect(writeTab).toHaveAttribute('aria-selected', 'true');
     expect(previewTab).toHaveAttribute('aria-selected', 'false');
-    expect(screen.getByLabelText('Mô tả')).toBeVisible();
+    expect(screen.getByLabelText('Description')).toBeVisible();
 
     // Switch via ArrowRight key (selection follows focus)
     fireEvent.keyDown(writeTab, { key: 'ArrowRight' });
     expect(previewTab).toHaveAttribute('aria-selected', 'true');
     expect(writeTab).toHaveAttribute('aria-selected', 'false');
-    const previewPanel = screen.getByRole('tabpanel', { name: 'Xem trước' });
+    const previewPanel = screen.getByRole('tabpanel', { name: 'Preview' });
     expect(within(previewPanel).getByRole('heading', { level: 3, name: 'Tiêu đề' })).toBeVisible();
     expect(container.querySelector('script')).toBeNull();
     expect(within(previewPanel).getByText(/<script>alert\(1\)<\/script>/)).toBeInTheDocument();
 
-    // Switch back via clicking Soạn thảo
+    // Switch back via clicking Write
     fireEvent.click(writeTab);
     expect(writeTab).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByLabelText('Mô tả')).toBeVisible();
+    expect(screen.getByLabelText('Description')).toBeVisible();
   });
 });

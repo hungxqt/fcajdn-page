@@ -6,7 +6,6 @@ import {
   DEFAULT_DOCUMENT_TITLE,
   resetDocumentTitleTrackerForTest,
 } from './lib/useDocumentTitle';
-import { setCurrentLocale } from './i18n/localeStore';
 import { clearSession, saveSession } from './lib/storage';
 
 const PUBLIC_EVENT = {
@@ -415,7 +414,6 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
 
   beforeEach(() => {
     window.localStorage.clear();
-    setCurrentLocale('vi');
     clearSession();
     resetDocumentTitleTrackerForTest();
     document.title = DEFAULT_DOCUMENT_TITLE;
@@ -429,26 +427,26 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     cleanup();
     clearSession();
     window.localStorage.clear();
-    setCurrentLocale('vi');
     vi.restoreAllMocks();
   });
 
   const publicCases: Array<[string, string]> = [
-    ['/events', 'Khám phá sự kiện — FCAJ Sharing'],
-    ['/events?view=calendar', 'Lịch sự kiện — FCAJ Sharing'],
-    ['/events/ev-pub-1', 'Workshop Rust Cơ Bản — FCAJ Sharing'],
-    ['/events/ev-canc-1', '[Đã hủy] Hội thảo Tạm Hoãn — FCAJ Sharing'],
-    ['/events/ev-missing', 'Không tìm thấy sự kiện — FCAJ Sharing'],
-    ['/speakers/spk-1', 'Diễn giả: Lê Minh Khôi — FCAJ Sharing'],
-    ['/speakers/spk-missing', 'Không tìm thấy diễn giả — FCAJ Sharing'],
-    ['/login', 'Đăng nhập — FCAJ Sharing'],
-    ['/register', 'Đăng ký tài khoản — FCAJ Sharing'],
-    ['/verify-email', 'Xác nhận email — FCAJ Sharing'],
-    ['/forgot-password', 'Quên mật khẩu — FCAJ Sharing'],
-    ['/reset-password?token=secret-reset-token-123', 'Đặt lại mật khẩu — FCAJ Sharing'],
-    ['/unsubscribe?token=secret-unsub-token-456', 'Hủy nhận email thông báo — FCAJ Sharing'],
-    ['/account-suspended', 'Tài khoản tạm khóa — FCAJ Sharing'],
-    ['/definitely-not-a-route', 'Không tìm thấy trang — FCAJ Sharing'],
+    ['/', 'FCAJ Da Nang'],
+    ['/events', 'Browse events — FCAJ Da Nang'],
+    ['/events?view=calendar', 'Event calendar — FCAJ Da Nang'],
+    ['/events/ev-pub-1', 'Workshop Rust Cơ Bản — FCAJ Da Nang'],
+    ['/events/ev-canc-1', '[Canceled] Hội thảo Tạm Hoãn — FCAJ Da Nang'],
+    ['/events/ev-missing', 'Event not found — FCAJ Da Nang'],
+    ['/speakers/spk-1', 'Speaker: Lê Minh Khôi — FCAJ Da Nang'],
+    ['/speakers/spk-missing', 'Speaker not found — FCAJ Da Nang'],
+    ['/login', 'Sign in — FCAJ Da Nang'],
+    ['/register', 'Sign up — FCAJ Da Nang'],
+    ['/verify-email', 'Email verification — FCAJ Da Nang'],
+    ['/forgot-password', 'Forgot password — FCAJ Da Nang'],
+    ['/reset-password?token=secret-reset-token-123', 'Reset password — FCAJ Da Nang'],
+    ['/unsubscribe?token=secret-unsub-token-456', 'Unsubscribe from notifications — FCAJ Da Nang'],
+    ['/account-suspended', 'Account suspended — FCAJ Da Nang'],
+    ['/definitely-not-a-route', 'Page not found — FCAJ Da Nang'],
   ];
 
   it.each(publicCases)('public/auth route %s sets document.title = %s without leaking tokens', async (path, expectedTitle) => {
@@ -468,15 +466,15 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
   });
 
   const memberCases: Array<[string, string]> = [
-    ['/me', 'Tài khoản của tôi — FCAJ Sharing'],
-    ['/settings/notifications', 'Cài đặt thông báo — FCAJ Sharing'],
-    ['/me/email-ownership', 'Xác minh quyền sở hữu hộp thư — FCAJ Sharing'],
-    ['/me/email-change', 'Xác nhận đổi địa chỉ email — FCAJ Sharing'],
-    ['/events/ev-pub-1/apply', 'Đăng ký diễn giả: Workshop Rust Cơ Bản — FCAJ Sharing'],
-    ['/me/participations', 'Tham gia của tôi — FCAJ Sharing'],
-    ['/me/participations?tab=submissions', 'Đề xuất diễn giả của tôi — FCAJ Sharing'],
-    ['/me/participations/part-1/ticket', 'Vé tham dự: Community Rust & React Sharing — FCAJ Sharing'],
-    ['/me/submissions/sub-1', 'Loco Framework Patterns — Đề xuất của tôi — FCAJ Sharing'],
+    ['/me', 'My tickets — FCAJ Da Nang'],
+    ['/settings/notifications', 'Account settings — FCAJ Da Nang'],
+    ['/me/email-ownership', 'Verify email ownership — FCAJ Da Nang'],
+    ['/me/email-change', 'Confirm email change — FCAJ Da Nang'],
+    ['/events/ev-pub-1/apply', 'Apply to speak: Workshop Rust Cơ Bản — FCAJ Da Nang'],
+    ['/me/participations', 'My participations — FCAJ Da Nang'],
+    ['/me/participations?tab=submissions', 'My speaker submissions — FCAJ Da Nang'],
+    ['/me/participations/part-1/ticket', 'Event ticket: Community Rust & React Sharing — FCAJ Da Nang'],
+    ['/me/submissions/sub-1', 'Loco Framework Patterns — My submission — FCAJ Da Nang'],
   ];
 
   it.each(memberCases)('authenticated member route %s sets document.title = %s without leaking PII/tickets', async (path, expectedTitle) => {
@@ -498,22 +496,22 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
   });
 
   const adminCases: Array<[string, string]> = [
-    ['/admin/events', 'Quản trị sự kiện — FCAJ Sharing'],
-    ['/admin/events/new', 'Tạo sự kiện mới — FCAJ Sharing'],
-    ['/admin/events/ev-admin-1', 'Quản trị: Workshop Kiến Trúc Loco — FCAJ Sharing'],
-    ['/admin/events/ev-admin-1/edit', 'Chỉnh sửa: Workshop Kiến Trúc Loco — FCAJ Sharing'],
-    ['/admin/check-in', 'Điểm danh sự kiện (Check-in) — FCAJ Sharing'],
-    ['/admin/registrations', 'Duyệt đăng ký tham dự — FCAJ Sharing'],
-    ['/admin/registrations/reg-1', 'Đơn tham dự: Trần Thảo Vy — FCAJ Sharing'],
-    ['/admin/waitlist', 'Quản lý danh sách chờ — FCAJ Sharing'],
-    ['/admin/review', 'Hàng chờ duyệt diễn giả — FCAJ Sharing'],
-    ['/admin/submissions/sub-admin-1', 'Duyệt diễn giả: Loco Framework Patterns — FCAJ Sharing'],
-    ['/admin/users', 'Quản lý người dùng — FCAJ Sharing'],
-    ['/admin/users/user-target-1', 'Người dùng: Nguyễn Minh Quân — FCAJ Sharing'],
-    ['/admin/notifications', 'Thông báo email — FCAJ Sharing'],
-    ['/admin/settings', 'Cài đặt hệ thống — FCAJ Sharing'],
-    ['/admin/health', 'Sức khỏe hệ thống — FCAJ Sharing'],
-    ['/admin/audit-logs', 'Nhật ký quản trị — FCAJ Sharing'],
+    ['/admin/events', 'Manage events — FCAJ Da Nang'],
+    ['/admin/events/new', 'Create event — FCAJ Da Nang'],
+    ['/admin/events/ev-admin-1', 'Manage: Workshop Kiến Trúc Loco — FCAJ Da Nang'],
+    ['/admin/events/ev-admin-1/edit', 'Edit: Workshop Kiến Trúc Loco — FCAJ Da Nang'],
+    ['/admin/check-in', 'Event check-in — FCAJ Da Nang'],
+    ['/admin/registrations', 'Attendee review queue — FCAJ Da Nang'],
+    ['/admin/registrations/reg-1', 'Application: Trần Thảo Vy — FCAJ Da Nang'],
+    ['/admin/waitlist', 'Waitlist management — FCAJ Da Nang'],
+    ['/admin/review', 'Speaker review queue — FCAJ Da Nang'],
+    ['/admin/submissions/sub-admin-1', 'Review speaker: Loco Framework Patterns — FCAJ Da Nang'],
+    ['/admin/users', 'Manage users — FCAJ Da Nang'],
+    ['/admin/users/user-target-1', 'User: Nguyễn Minh Quân — FCAJ Da Nang'],
+    ['/admin/notifications', 'Email notifications — FCAJ Da Nang'],
+    ['/admin/settings', 'Settings — FCAJ Da Nang'],
+    ['/admin/health', 'System health — FCAJ Da Nang'],
+    ['/admin/audit-logs', 'Admin audit logs — FCAJ Da Nang'],
   ];
 
   it.each(adminCases)('admin route %s sets document.title = %s without leaking PII/emails', async (path, expectedTitle) => {
@@ -534,7 +532,7 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
   });
 
   it('preserves SSR event title while initial EventDetailPage fetch is pending, then updates on SPA navigation', async () => {
-    const serverRenderedTitle = 'Sự kiện Đã Render Từ Server — FCAJ Sharing';
+    const serverRenderedTitle = 'Server Rendered Event — FCAJ Da Nang';
     document.title = serverRenderedTitle;
     resetDocumentTitleTrackerForTest();
 
@@ -573,7 +571,7 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     });
 
     await waitFor(() => {
-      expect(document.title).toBe('Workshop Rust Cơ Bản — FCAJ Sharing');
+      expect(document.title).toBe('Workshop Rust Cơ Bản — FCAJ Da Nang');
     });
 
     // Unmount and navigate to another route on the same SPA lifecycle (no resetDocumentTitleTrackerForTest):
@@ -585,12 +583,12 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     );
 
     await waitFor(() => {
-      expect(document.title).toBe('Khám phá sự kiện — FCAJ Sharing');
+      expect(document.title).toBe('Browse events — FCAJ Da Nang');
     });
   });
 
-  it('sets EN document.title across public and admin routes when locale is switched to en', async () => {
-    setCurrentLocale('en');
+  it('maintains English document lang attribute across public and admin routes', async () => {
+    document.documentElement.setAttribute('lang', 'en');
     installFetchMock('guest');
 
     const guestView = render(
@@ -600,7 +598,7 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     );
 
     await waitFor(() => {
-      expect(document.title).toBe('Explore events — FCAJ Sharing');
+      expect(document.title).toBe('Browse events — FCAJ Da Nang');
     });
     expect(document.documentElement.getAttribute('lang')).toBe('en');
     guestView.unmount();
@@ -616,7 +614,8 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     );
 
     await waitFor(() => {
-      expect(document.title).toBe('System settings — FCAJ Sharing');
+      expect(document.title).toBe('Settings — FCAJ Da Nang');
     });
+    expect(document.documentElement.getAttribute('lang')).toBe('en');
   });
 });

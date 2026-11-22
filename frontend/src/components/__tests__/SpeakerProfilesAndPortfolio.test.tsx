@@ -129,11 +129,11 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
       <SpeakerProfileCard user={BASE_USER} onUserUpdated={onUserUpdated} />,
     );
 
-    const headlineInput = screen.getByLabelText('Chức danh / Tiêu đề giới thiệu') as HTMLInputElement;
-    const bioInput = screen.getByLabelText('Tiểu sử diễn giả mặc định (Bio)') as HTMLTextAreaElement;
-    const githubInput = screen.getByLabelText('Liên kết GitHub') as HTMLInputElement;
-    const linkedinInput = screen.getByLabelText('Liên kết LinkedIn') as HTMLInputElement;
-    const websiteInput = screen.getByLabelText('Trang web cá nhân') as HTMLInputElement;
+    const headlineInput = screen.getByLabelText('Headline') as HTMLInputElement;
+    const bioInput = screen.getByLabelText('Default speaker bio') as HTMLTextAreaElement;
+    const githubInput = screen.getByLabelText('GitHub URL') as HTMLInputElement;
+    const linkedinInput = screen.getByLabelText('LinkedIn URL') as HTMLInputElement;
+    const websiteInput = screen.getByLabelText('Personal website') as HTMLInputElement;
 
     expect(headlineInput.value).toBe('Principal Systems Engineer');
     expect(bioInput.value).toBe('Distributed systems & Rust contributor.');
@@ -143,10 +143,10 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
 
     // Client-side http:// block without calling network
     fireEvent.change(githubInput, { target: { value: 'http://github.com/insecure' } });
-    fireEvent.click(screen.getByRole('button', { name: /Lưu hồ sơ diễn giả/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Save speaker profile/i }));
     await waitFor(() => {
       expect(
-        screen.getByText('Liên kết GitHub phải là URL hợp lệ bắt đầu bằng https://.'),
+        screen.getByText('GitHub URL must be a valid URL starting with https://.'),
       ).toBeInTheDocument();
     });
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -154,19 +154,19 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
     // Server-side 422 field error surface
     fireEvent.change(githubInput, { target: { value: 'https://github.com/minh-rust' } });
     fireEvent.change(websiteInput, { target: { value: 'https://rejected-by-server.example' } });
-    fireEvent.click(screen.getByRole('button', { name: /Lưu hồ sơ diễn giả/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Save speaker profile/i }));
     await waitFor(() => {
-      expect(screen.getByText('Liên kết phải sử dụng giao thức https://.')).toBeInTheDocument();
+      expect(screen.getByText('Links must use https://.')).toBeInTheDocument();
     });
 
     // Save updated values + clear LinkedIn & Website to null
     fireEvent.change(headlineInput, { target: { value: 'Staff Rust Engineer' } });
     fireEvent.change(linkedinInput, { target: { value: '   ' } });
     fireEvent.change(websiteInput, { target: { value: '' } });
-    fireEvent.click(screen.getByRole('button', { name: /Lưu hồ sơ diễn giả/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Save speaker profile/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('Đã lưu hồ sơ diễn giả mặc định.')).toBeInTheDocument();
+      expect(screen.getByText('Speaker profile updated.')).toBeInTheDocument();
     });
     expect(onUserUpdated).toHaveBeenCalledTimes(1);
     const updatedUserArg = onUserUpdated.mock.calls[0][0] as UserView;
@@ -256,21 +256,26 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
       </MemoryRouter>,
     );
 
-    const bioField = (await screen.findByLabelText(/Giới thiệu diễn giả \(Bio\)/i)) as HTMLTextAreaElement;
-    expect(bioField.value).toBe('Distributed systems & Rust contributor.');
-    expect(
-      screen.getByText(/Đã điền sẵn từ hồ sơ diễn giả mặc định của bạn/i),
-    ).toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText(/Tiêu đề chủ đề/i), {
+    // Step 1: Topic content
+    const topicInput = (await screen.findByLabelText(/Topic title/i)) as HTMLInputElement;
+    fireEvent.change(topicInput, {
       target: { value: 'Lock-free Queues in Rust' },
     });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+
+    // Step 2: Speaker profile prefill + save as default checkbox
+    const bioField = (await screen.findByLabelText(/^Speaker bio/i)) as HTMLTextAreaElement;
+    expect(bioField.value).toBe('Distributed systems & Rust contributor.');
+    expect(
+      screen.getByText(/Pre-filled from your default speaker profile/i),
+    ).toBeInTheDocument();
+
     fireEvent.change(bioField, {
       target: { value: 'Updated bio saved from proposal form.' },
     });
 
     const saveDefaultCheckbox = screen.getByRole('checkbox', {
-      name: /Lưu tiểu sử này làm tiểu sử diễn giả mặc định/i,
+      name: /Save this bio as my default speaker bio for future events/i,
     });
     fireEvent.click(saveDefaultCheckbox);
 
@@ -278,8 +283,16 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
     expect(formEl).not.toBeNull();
     expect(formEl?.querySelectorAll('[style]')).toHaveLength(0);
 
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+
+    // Step 3: Confirm & submit
+    const consentCheckbox = await screen.findByRole('checkbox', {
+      name: /I confirm that this information is accurate/i,
+    });
+    fireEvent.click(consentCheckbox);
+
     const meCountBeforeSubmit = meFetchCount;
-    fireEvent.click(screen.getByRole('button', { name: /Gửi đề xuất/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Submit a talk/i }));
 
     await waitFor(() => {
       expect(captured.body).not.toBeNull();
@@ -487,7 +500,7 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
     expect(screen.getByText('Building PostgreSQL extensions.')).toBeInTheDocument();
     expect(screen.getByText('MVCC Internals')).toBeInTheDocument();
     expect(screen.getByText('PGDay Vietnam')).toBeInTheDocument();
-    expect(screen.getByText('Postgres')).toBeInTheDocument();
+    expect(screen.getByText('#Postgres')).toBeInTheDocument();
     expect(screen.getByText('mvcc-slides.pdf')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'GitHub' })).toHaveAttribute(
       'href',
@@ -496,7 +509,7 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
     expect(screen.queryByRole('link', { name: 'Website' })).not.toBeInTheDocument();
     expect(container.querySelectorAll('[style]')).toHaveLength(0);
 
-    fireEvent.click(screen.getByRole('button', { name: /Tải slide/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Download slides/i }));
     await waitFor(() => {
       expect(windowOpenSpy).toHaveBeenCalledWith(
         'https://minio.local/mvcc-slides.pdf?sig=ok',
@@ -513,10 +526,10 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
       </MemoryRouter>,
     );
     expect(
-      await within(notFoundView.container).findByText('Không tìm thấy hồ sơ diễn giả'),
+      await within(notFoundView.container).findByText('Speaker profile not found'),
     ).toBeInTheDocument();
     expect(
-      within(notFoundView.container).getByRole('link', { name: /Xem danh sách sự kiện/i }),
+      within(notFoundView.container).getByRole('link', { name: /Browse events/i }),
     ).toHaveAttribute('href', '/events');
     expect(notFoundView.container.querySelectorAll('[style]')).toHaveLength(0);
   });
@@ -591,7 +604,7 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
       'https://www.linkedin.com/in/applicant',
     );
     expect(screen.queryByRole('link', { name: 'Website' })).not.toBeInTheDocument();
-    const applicantBlock = screen.getByText('Ứng viên diễn giả').parentElement!;
+    const applicantBlock = screen.getByText('Speaker applicant').parentElement!;
     expect(applicantBlock.querySelectorAll('[style]')).toHaveLength(0);
   });
 });

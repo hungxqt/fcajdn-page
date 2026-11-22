@@ -2,7 +2,7 @@
 import type { UserView } from "./UserView";
 
 /**
- * Response of `POST /api/v1/me/mfa/totp/enable` (`API-109`).
+ * Response of `POST /api/v1/me/mfa/totp/enable` (`API-114`).
  *
  * Custom `Debug` masks `access_token` and `recovery_codes`.
  */

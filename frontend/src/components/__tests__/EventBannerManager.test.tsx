@@ -37,7 +37,7 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     registered_count: 10,
     seats_remaining: 90,
     registration_closes_at: null,
-    registration_window: { is_open: true, closes_at: null, waitlist_available: false },
+    registration_window: { closes_at: null, is_open: true, waitlist_available: false },
     cancellation_deadline: null,
     speaker_application_window: {
       enabled: true,
@@ -55,6 +55,25 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-17T08:00:00Z',
     viewer: { participation: null, can_manage: true, can_join_waitlist: false },
+    ...overrides,
+  };
+}
+
+function makeAdminEvent(overrides: Partial<AdminEventView> = {}): AdminEventView {
+  return {
+    ...makeEvent(),
+    venue_capacity_limit: null,
+    general_registered_count: 10,
+    extra_registered_count: 0,
+    total_registered_count: 10,
+    allocated_extra_count: 0,
+    active_allocated_extra_count: 0,
+    effective_capacity: 100,
+    eligible_general_pending_count: 0,
+    stalled_pending_count: 0,
+    stale_pending_count: 0,
+    pending_application_count: 0,
+    waitlisted_count: 0,
     ...overrides,
   };
 }
@@ -84,17 +103,17 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
     const onUpdated = vi.fn();
     render(<EventBannerManager event={makeEvent({ banner: null, banner_version: '0' })} onEventUpdated={onUpdated} />);
 
-    const input = screen.getByLabelText('Chọn tệp ảnh bìa') as HTMLInputElement;
+    const input = screen.getByLabelText('Choose cover image file') as HTMLInputElement;
 
     const svgFile = new File(['<svg></svg>'], 'bad.svg', { type: 'image/svg+xml' });
     fireEvent.change(input, { target: { files: [svgFile] } });
-    expect(await screen.findByText(/Chỉ chấp nhận tệp ảnh JPEG, PNG hoặc WebP/)).toBeInTheDocument();
+    expect(await screen.findByText(/Only JPEG, PNG, or WebP image files are accepted/)).toBeInTheDocument();
 
     const oversized = new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'huge.png', {
       type: 'image/png',
     });
     fireEvent.change(input, { target: { files: [oversized] } });
-    expect(await screen.findByText(/vượt quá dung lượng tối đa 5 MiB/)).toBeInTheDocument();
+    expect(await screen.findByText(/exceeds the 5 MiB maximum size/)).toBeInTheDocument();
 
     const closeSpy = vi.fn();
     globalThis.createImageBitmap = vi.fn(async () => ({
@@ -105,9 +124,9 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
 
     const tiny = new File([new Uint8Array(1024)], 'tiny.webp', { type: 'image/webp' });
     fireEvent.change(input, { target: { files: [tiny] } });
-    expect(await screen.findByText(/tối thiểu là 320×180 pixel/)).toBeInTheDocument();
+    expect(await screen.findByText(/at least 320×180 pixels/)).toBeInTheDocument();
     expect(closeSpy).toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: 'Tải ảnh bìa lên' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Upload cover image' })).toBeNull();
   });
 
   it('uploads valid banner with If-Match and Upload-Attempt-ID, reusing Attempt-ID across retries', async () => {
@@ -136,21 +155,10 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
           { status: 503 },
         );
       }
-      const nextEvent: AdminEventView = {
-        ...makeEvent({ banner_version: '3', banner: makeBanner({ id: 'ban-new', width: 1600, height: 900 }) }),
-        venue_capacity_limit: null,
-        general_registered_count: 10,
-        extra_registered_count: 0,
-        total_registered_count: 10,
-        allocated_extra_count: 0,
-        active_allocated_extra_count: 0,
-        effective_capacity: 100,
-        eligible_general_pending_count: 0,
-        stalled_pending_count: 0,
-        stale_pending_count: 0,
-        pending_application_count: 0,
-        waitlisted_count: 0,
-      };
+      const nextEvent: AdminEventView = makeAdminEvent({
+        banner_version: '3',
+        banner: makeBanner({ id: 'ban-new', width: 1600, height: 900 }),
+      });
       return new Response(JSON.stringify(nextEvent), { status: 200 });
     });
 
@@ -162,17 +170,17 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
       />,
     );
 
-    const input = screen.getByLabelText('Chọn tệp ảnh bìa') as HTMLInputElement;
+    const input = screen.getByLabelText('Choose cover image file') as HTMLInputElement;
     const validFile = new File([new Uint8Array(4096)], 'banner.jpg', { type: 'image/jpeg' });
     fireEvent.change(input, { target: { files: [validFile] } });
 
-    const uploadBtn = await screen.findByRole('button', { name: 'Tải ảnh bìa lên' });
+    const uploadBtn = await screen.findByRole('button', { name: 'Upload cover image' });
     fireEvent.click(uploadBtn);
 
-    expect(await screen.findByText(/Hệ thống tạm thời bận/)).toBeInTheDocument();
+    expect(await screen.findByText(/The service is temporarily unavailable/)).toBeInTheDocument();
 
     // Retry the same upload; Upload-Attempt-ID must match the failed attempt
-    fireEvent.click(screen.getByRole('button', { name: 'Tải ảnh bìa lên' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Upload cover image' }));
 
     await waitFor(() => {
       expect(onUpdated).toHaveBeenCalledTimes(1);
@@ -186,40 +194,18 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
     });
     expect(recordedCalls[0]?.attemptId).toBeTruthy();
     expect(recordedCalls[1]?.attemptId).toBe(recordedCalls[0]?.attemptId);
-    expect(await screen.findByText(/Đã cập nhật ảnh bìa sự kiện thành công/)).toBeInTheDocument();
+    expect(await screen.findByText(/Event cover image updated/)).toBeInTheDocument();
   });
 
   it('handles 412 version conflict with refresh action and deletes banner with If-Match', async () => {
-    const refreshedEvent: AdminEventView = {
-      ...makeEvent({ banner_version: '5', banner: makeBanner({ id: 'ban-5' }) }),
-      venue_capacity_limit: null,
-      general_registered_count: 10,
-      extra_registered_count: 0,
-      total_registered_count: 10,
-      allocated_extra_count: 0,
-      active_allocated_extra_count: 0,
-      effective_capacity: 100,
-      eligible_general_pending_count: 0,
-      stalled_pending_count: 0,
-      stale_pending_count: 0,
-      pending_application_count: 0,
-      waitlisted_count: 0,
-    };
-    const deletedEvent: AdminEventView = {
-      ...makeEvent({ banner_version: '6', banner: null }),
-      venue_capacity_limit: null,
-      general_registered_count: 10,
-      extra_registered_count: 0,
-      total_registered_count: 10,
-      allocated_extra_count: 0,
-      active_allocated_extra_count: 0,
-      effective_capacity: 100,
-      eligible_general_pending_count: 0,
-      stalled_pending_count: 0,
-      stale_pending_count: 0,
-      pending_application_count: 0,
-      waitlisted_count: 0,
-    };
+    const refreshedEvent: AdminEventView = makeAdminEvent({
+      banner_version: '5',
+      banner: makeBanner({ id: 'ban-5' }),
+    });
+    const deletedEvent: AdminEventView = makeAdminEvent({
+      banner_version: '6',
+      banner: null,
+    });
 
     const requests: { url: string; method: string; ifMatch: string | null }[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -246,16 +232,16 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
     const onUpdated = vi.fn();
     const { rerender } = render(<EventBannerManager event={makeEvent()} onEventUpdated={onUpdated} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Xóa ảnh bìa' }));
-    expect(await screen.findByText(/Ảnh bìa sự kiện vừa được cập nhật ở nơi khác/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete cover image' }));
+    expect(await screen.findByText(/The event cover was updated elsewhere/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Làm mới phiên bản' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh version' }));
     await waitFor(() => {
       expect(onUpdated).toHaveBeenCalledWith(refreshedEvent);
     });
 
     rerender(<EventBannerManager event={refreshedEvent} onEventUpdated={onUpdated} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Xóa ảnh bìa' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete cover image' }));
 
     await waitFor(() => {
       expect(onUpdated).toHaveBeenCalledWith(deletedEvent);
@@ -281,7 +267,7 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
       />,
     );
 
-    const draftImg = await screen.findByRole('img', { name: 'Ảnh bìa sự kiện Draft Conf' });
+    const draftImg = await screen.findByRole('img', { name: 'Cover image for Draft Conf' });
     expect(draftImg).toHaveAttribute('src', 'blob:mock-banner-url');
     expect(draftImg).toHaveAttribute('width', '1200');
     expect(draftImg).toHaveAttribute('height', '675');
@@ -307,7 +293,7 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
         eventStatus="published"
       />,
     );
-    const pubImg = screen.getByRole('img', { name: 'Ảnh bìa sự kiện Public Conf' });
+    const pubImg = screen.getByRole('img', { name: 'Cover image for Public Conf' });
     expect(pubImg).toHaveAttribute('src', '/api/v1/events/ev-1/banner/ban-1');
     expect(pubImg).toHaveAttribute('loading', 'lazy');
     expect(fetchSpy).not.toHaveBeenCalled();

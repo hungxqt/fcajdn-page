@@ -1,14 +1,32 @@
-import { type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
-import { Copy, Edit3, Globe, QrCode, Sliders, Trash2, XCircle } from 'lucide-react';
-import { Alert } from '../ui/Alert';
-import { Button } from '../ui/Button';
-import { Badge, Card } from '../ui/Card';
-import { LoadingState } from '../ui/Feedback';
-import { TextInput, TextareaField } from '../ui/FormFields';
-import { Modal } from '../ui/Modal';
-import { Pagination } from '../ui/Pagination';
-import { useI18n } from '../../i18n/I18nContext';
+import { type FormEvent } from "react";
+import { Link } from "react-router-dom";
+import {
+  Copy,
+  Edit3,
+  Globe,
+  QrCode,
+  Sliders,
+  Trash2,
+  XCircle,
+} from "lucide-react";
+import { AdminMobileCard, AdminTableRegion } from "./AdminPage";
+import { useAdminMobileLayout } from "./useAdminMobileLayout";
+import { Alert } from "../ui/Alert";
+import { buttonVariants, Button } from "../ui/Button";
+import { Badge, Card } from "../ui/Card";
+import { LoadingState } from "../ui/Feedback";
+import { TextInput, TextareaField } from "../ui/FormFields";
+import { Modal } from "../ui/Modal";
+import { NativeSelect } from "../ui/NativeSelect";
+import { Pagination } from "../ui/Pagination";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../ui/shadcn/table";
 import {
   capacityAuditSourceLabel,
   eventStatusBadgeTone,
@@ -21,7 +39,7 @@ import {
   formatPendingAge,
   registrationStatusBadgeTone,
   registrationStatusLabel,
-} from '../../lib/format';
+} from "../../lib/format";
 import type {
   AdminEventCapacityView,
   AdminEventView,
@@ -31,7 +49,7 @@ import type {
   ExtraSlotStatusFilter,
   ListResponse,
   UserView,
-} from '../../types/api';
+} from "../../types/api";
 
 export function AdminEventHeaderStats({
   event,
@@ -93,7 +111,7 @@ export function AdminEventHeaderStats({
   revokeReason: string;
   revokeError: string | null;
   revoking: boolean;
-  onOpenClone: () => void;
+  onOpenClone: (trigger: HTMLButtonElement) => void;
   onOpenPublish: () => void;
   onOpenDelete: () => void;
   onOpenCancel: () => void;
@@ -110,159 +128,187 @@ export function AdminEventHeaderStats({
   onRevokeReasonChange: (val: string) => void;
   onSubmitRevoke: (e: FormEvent) => void;
 }) {
-  const { t } = useI18n();
+  const mobile = useAdminMobileLayout();
   const eventStartedByClock = new Date(event.starts_at).getTime() <= nowMs;
   const isCapacityWriteLocked =
-    event.status === 'completed' ||
-    event.status === 'cancelled' ||
+    event.status === "completed" ||
+    event.status === "cancelled" ||
     (capacityBreakdown
       ? capacityBreakdown.is_expired
-      : event.status === 'published' && eventStartedByClock);
+      : event.status === "published" && eventStartedByClock);
 
   const capacityLockReason =
-    event.status === 'completed'
-      ? t('admin.events.stats.capLockCompleted')
-      : event.status === 'cancelled'
-        ? t('admin.events.stats.capLockCancelled')
+    event.status === "completed"
+      ? "Event has ended. Capacity cannot be adjusted."
+      : event.status === "cancelled"
+        ? "Event was canceled. Capacity cannot be adjusted."
         : isCapacityWriteLocked
-          ? t('admin.events.stats.capLockStarted')
+          ? "Event has started. General capacity cannot be adjusted."
           : null;
 
   const oldestPendingAgeLabel = formatPendingAge(
     capacityBreakdown?.oldest_pending_age_seconds ?? null,
   );
-  const pendingCount =
-    attendeeSummary?.pending ??
-    ('pending_application_count' in event ? event.pending_application_count : 0);
-  const waitlistedCount =
-    attendeeSummary?.waitlisted ??
-    ('waitlisted_count' in event ? event.waitlisted_count : 0);
 
   return (
     <>
       <Card>
-        <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-4">
           <div>
             <Badge tone={eventStatusBadgeTone(event.status)}>
               {eventStatusLabel(event.status)}
             </Badge>
-            <h1 className="page-title mt-3">{event.title}</h1>
-            <div className="text-sm text-muted mt-2 tabular-nums">
-              {formatDateRange(event.starts_at, event.ends_at)} ·{' '}
+            <h1 className="ui-m-0 pt-3 break-words text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-5xl">
+              {event.title}
+            </h1>
+            <div className="ui-mt-2 text-sm text-text-muted tabular-nums">
+              {formatDateRange(event.starts_at, event.ends_at)} ·{" "}
               {formatLocationLabel(event.location)}
             </div>
             {event.location.online_url ? (
-              <div className="text-xs text-subtle mt-1">
-                {t('admin.events.stats.onlineUrlLabel', { url: event.location.online_url })}
+              <div className="pt-1 text-xs text-text-subtle">
+                Online URL: {event.location.online_url}
               </div>
             ) : null}
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
             <Link
               to={`/admin/check-in?event_id=${encodeURIComponent(event.id)}`}
-              className="btn btn-secondary btn-sm"
+              className={buttonVariants({ variant: "secondary", size: "sm" })}
             >
               <QrCode size={14} aria-hidden="true" />
-              {t('admin.events.stats.checkInShortBtn')}
+              Check-in
             </Link>
-            <Button variant="outline" size="sm" onClick={onOpenClone}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={(event) => onOpenClone(event.currentTarget)}
+            >
               <Copy size={14} aria-hidden="true" />
-              {t('admin.events.stats.cloneBtn')}
+              Duplicate event
             </Button>
-            {event.status === 'draft' || event.status === 'published' ? (
-              <Link to={`/admin/events/${event.id}/edit`} className="btn btn-outline btn-sm">
+            {event.status === "draft" || event.status === "published" ? (
+              <Link
+                to={`/admin/events/${event.id}/edit`}
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
                 <Edit3 size={14} />
-                {t('admin.events.stats.editBtn')}
+                Edit
               </Link>
             ) : null}
-            {event.status === 'draft' ? (
-              <>
-                <Button size="sm" onClick={onOpenPublish}>
-                  <Globe size={14} />
-                  {t('admin.events.stats.publishShortBtn')}
-                </Button>
-                <Button
-                  variant="destructive-outline"
-                  size="sm"
-                  onClick={onOpenDelete}
-                >
-                  <Trash2 size={14} />
-                  {t('admin.events.stats.deleteDraftBtn')}
-                </Button>
-              </>
+            {event.status === "draft" ? (
+              <Button size="lg" onClick={onOpenPublish}>
+                <Globe size={14} aria-hidden="true" />
+                Publish
+              </Button>
             ) : null}
-            {event.status === 'published' ? (
+            {event.status === "published" ? (
               <Button
                 variant="destructive-outline"
                 size="sm"
                 onClick={onOpenCancel}
               >
-                <XCircle size={14} />
-                {t('admin.events.stats.cancelBtn')}
+                <XCircle size={14} aria-hidden="true" />
+                Cancel event
               </Button>
             ) : null}
+            <Button
+              variant="destructive-outline"
+              size="sm"
+              onClick={onOpenDelete}
+            >
+              <Trash2 size={14} aria-hidden="true" />
+              Remove event
+            </Button>
           </div>
         </div>
 
-        <div className="mt-5 stats-auto-grid">
-          <div className="stat-card">
-            <div className="stat-label">{t('admin.events.stats.pendingTitle')}</div>
-            <div className="stat-value">{pendingCount}</div>
+        <div className="ui-mt-6 grid grid-cols-2 ui-gap-4 lg:grid-cols-4">
+          <div className="ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 last:col-span-2 lg:last:col-span-1">
+            <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
+              Pending applications
+            </div>
+            <div className="whitespace-nowrap text-2xl font-semibold text-text-strong tabular-nums">
+              {attendeeSummary?.pending ??
+                ("pending_application_count" in event
+                  ? event.pending_application_count
+                  : 0)}
+            </div>
             <Link
               to={`/admin/registrations?event_id=${encodeURIComponent(event.id)}`}
-              className="text-xs link-underline mt-1 inline-block"
+              className="inline-block pt-1 text-xs underline underline-offset-4"
             >
-              {t('admin.events.stats.openQueueLink')}
+              Open review queue
             </Link>
           </div>
-          <div className="stat-card">
-            <div className="stat-label">{t('admin.events.stats.waitlistTitle')}</div>
-            <div className="stat-value">{waitlistedCount}</div>
+          <div className="ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 last:col-span-2 lg:last:col-span-1">
+            <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
+              Waitlist
+            </div>
+            <div className="whitespace-nowrap text-2xl font-semibold text-text-strong tabular-nums">
+              {attendeeSummary?.waitlisted ??
+                ("waitlisted_count" in event ? event.waitlisted_count : 0)}
+            </div>
             <Link
               to={`/admin/waitlist?event_id=${encodeURIComponent(event.id)}`}
-              className="text-xs link-underline mt-1 inline-block"
+              className="inline-block pt-1 text-xs underline underline-offset-4"
             >
-              {t('admin.events.stats.manageWaitlistLink')}
+              Manage waitlist
             </Link>
           </div>
-          <div className="stat-card">
-            <div className="stat-label">{t('admin.events.stats.confirmedStatLabel')}</div>
-            <div className="stat-value">
+          <div className="ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 last:col-span-2 lg:last:col-span-1">
+            <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
+              Confirmed
+            </div>
+            <div className="whitespace-nowrap text-2xl font-semibold text-text-strong tabular-nums">
               {event.registered_count} / {event.capacity}
             </div>
           </div>
-          <div className="stat-card">
-            <div className="stat-label">{t('admin.events.stats.seatsRemainingStatLabel')}</div>
-            <div className="stat-value">{event.seats_remaining}</div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-label">{t('admin.events.stats.approvedSpeakersLabel')}</div>
-            <div className="stat-value">
-              {event.approved_speaker_count}
-              {event.max_speakers ? ` / ${event.max_speakers}` : ''}
+          <div className="ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 last:col-span-2 lg:last:col-span-1">
+            <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
+              Seats left
+            </div>
+            <div className="whitespace-nowrap text-2xl font-semibold text-text-strong tabular-nums">
+              {event.seats_remaining}
             </div>
           </div>
-          <div className="stat-card">
-            <div className="stat-label">{t('admin.events.stats.speakerWindowLabel')}</div>
-            <div className="stat-value stat-value-sm">
+          <div className="ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 last:col-span-2 lg:last:col-span-1">
+            <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
+              Approved speakers
+            </div>
+            <div className="whitespace-nowrap text-2xl font-semibold text-text-strong tabular-nums">
+              {event.approved_speaker_count}
+              {event.max_speakers ? ` / ${event.max_speakers}` : ""}
+            </div>
+          </div>
+          <div className="ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 last:col-span-2 lg:last:col-span-1">
+            <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
+              Speaker submissions
+            </div>
+            <div className="text-lg font-semibold text-text-strong tabular-nums">
               {event.speaker_application_window.enabled
                 ? event.speaker_application_window.is_open
-                  ? t('admin.events.stats.windowOpen')
-                  : t('admin.events.stats.windowClosed')
-                : t('admin.events.stats.windowOff')}
+                  ? "Open"
+                  : "Closed"
+                : "Off"}
             </div>
           </div>
         </div>
       </Card>
 
       <Card>
-        <div className="flex items-start justify-between gap-4 flex-wrap mb-4">
+        <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-4 ui-mb-4">
           <div>
-            <h2 className="section-title mb-1">{t('admin.events.stats.capSectionHeading')}</h2>
-            <p className="text-xs text-subtle m-0">{t('admin.events.stats.capSectionSubtitle')}</p>
+            <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
+              Manage capacity &amp; targeted extra slots
+            </h2>
+            <p className="text-xs text-subtle m-0">
+              General capacity (public) and targeted extra slots are tracked
+              independently in two separate ledgers.
+            </p>
           </div>
-          <div className="flex flex-col items-end gap-1">
+          <div className="ui-flex-col ui-items-end ui-gap-1">
             <Button
               size="sm"
               variant="outline"
@@ -270,180 +316,216 @@ export function AdminEventHeaderStats({
               onClick={onOpenAdjustModal}
             >
               <Sliders size={14} aria-hidden="true" />
-              {t('admin.events.stats.adjustCapBtn')}
+              Adjust capacity
             </Button>
             {capacityLockReason ? (
-              <span className="text-xs text-subtle">{capacityLockReason}</span>
+              <span className="text-xs text-text-subtle">
+                {capacityLockReason}
+              </span>
             ) : null}
           </div>
         </div>
 
-        {capacityError ? <Alert tone="destructive" className="mb-3">{capacityError}</Alert> : null}
+        {capacityError ? (
+          <Alert tone="destructive" className="pb-3">
+            {capacityError}
+          </Alert>
+        ) : null}
 
         {capacityBreakdown ? (
-          <div className="flex flex-col gap-4">
-            <div className="capacity-ledger-grid">
-              <div className="capacity-ledger-box tabular-nums">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="card-subtitle-inline">{t('admin.events.stats.generalBoxHeading')}</h3>
+          <div className="ui-flex-col ui-gap-4">
+            <div className="grid grid-cols-1 ui-gap-6 xl:grid-cols-2">
+              <div className="ui-flex-col ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 tabular-nums">
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-2">
+                  <h3 className="card-subtitle-inline">
+                    General capacity (public)
+                  </h3>
                   {capacityBreakdown.stalled_pending_count > 0 ? (
                     <Badge tone="destructive">
-                      {t('admin.events.stats.stalledCountBadge', {
-                        count: capacityBreakdown.stalled_pending_count,
-                      })}
+                      {capacityBreakdown.stalled_pending_count} expired applications
                     </Badge>
                   ) : null}
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">{t('admin.events.stats.baseCapLabel')}</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Base capacity
+                  </span>
                   <strong>{capacityBreakdown.base_capacity}</strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">{t('admin.events.stats.venueLimitLabel')}</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Venue capacity limit
+                  </span>
                   <strong>
                     {capacityBreakdown.venue_capacity_limit !== null
                       ? capacityBreakdown.venue_capacity_limit
-                      : t('admin.events.stats.venueLimitSystem', {
-                          limit: capacityBreakdown.effective_venue_limit,
-                        })}
+                      : `System (${capacityBreakdown.effective_venue_limit})`}
                   </strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">{t('admin.events.stats.generalConfirmedLabel')}</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Confirmed general seats
+                  </span>
                   <strong>
-                    {t('admin.events.stats.generalConfirmedValue', {
-                      registered: capacityBreakdown.general_registered_count,
-                      base: capacityBreakdown.base_capacity,
-                    })}
+                    {capacityBreakdown.general_registered_count} /{" "}
+                    {capacityBreakdown.base_capacity} general seats
                   </strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">{t('admin.events.stats.generalOpenSeatsLabel')}</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">General seats left</span>
                   <strong>{capacityBreakdown.general_seats_remaining}</strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">{t('admin.events.stats.eligiblePendingLabel')}</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Eligible general applications pending review
+                  </span>
                   <span>
-                    <strong>{capacityBreakdown.eligible_general_pending_count}</strong>{' '}
-                    {t('admin.events.stats.openReviewSlotsParen', {
-                      count: capacityBreakdown.open_general_review_slots,
-                    })}
+                    <strong>
+                      {capacityBreakdown.eligible_general_pending_count}
+                    </strong>{" "}
+                    ({capacityBreakdown.open_general_review_slots} open review
+                    slots)
                   </span>
                 </div>
                 {capacityBreakdown.over_staged_general_pending_count > 0 ? (
-                  <div className="capacity-metric-row">
-                    <span className="text-destructive">{t('admin.events.stats.overStagedLabel')}</span>
+                  <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                    <span className="text-destructive">
+                      Pending applications beyond open slots
+                    </span>
                     <strong className="text-destructive">
                       {capacityBreakdown.over_staged_general_pending_count}
                     </strong>
                   </div>
                 ) : null}
-                <div className="capacity-metric-row">
-                  <span className="text-muted">{t('admin.events.stats.eligibleWaitlistLabel')}</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Eligible waitlisted applicants
+                  </span>
                   <span>
-                    <strong>{capacityBreakdown.eligible_waitlist_count}</strong>{' '}
+                    <strong>{capacityBreakdown.eligible_waitlist_count}</strong>{" "}
                     <Link
                       to={`/admin/waitlist?event_id=${encodeURIComponent(event.id)}`}
-                      className="text-xs link-underline"
+                      className="ui-flex min-h-7 ui-items-center text-xs underline underline-offset-4"
                     >
-                      {t('admin.events.stats.viewWaitlistLink')}
+                      (View waitlist)
                     </Link>
                   </span>
                 </div>
                 {!capacityBreakdown.is_expired && oldestPendingAgeLabel ? (
-                  <div className="capacity-metric-row">
-                    <span className="text-muted">
-                      {t('admin.events.stats.oldestPendingLabel', {
-                        hours: capacityBreakdown.pending_review_threshold_hours,
-                      })}
+                  <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                    <span className="text-text-muted">
+                      Longest-waiting application age (threshold{" "}
+                      {capacityBreakdown.pending_review_threshold_hours}
+                      h)
                     </span>
                     <strong>{oldestPendingAgeLabel}</strong>
                   </div>
                 ) : null}
               </div>
 
-              <div className="capacity-ledger-box tabular-nums">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="card-subtitle-inline">{t('admin.events.stats.extraBoxHeading')}</h3>
+              <div className="ui-flex-col ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 tabular-nums">
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-2">
+                  <h3 className="card-subtitle-inline">
+                    Targeted extra slots &amp; summary
+                  </h3>
                   {capacityBreakdown.is_expired ? (
-                    <Badge tone="outline">{t('admin.events.stats.lockedAllocBadge')}</Badge>
+                    <Badge tone="outline">New allocations locked</Badge>
                   ) : null}
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">{t('admin.events.stats.activeAllocLabel')}</span>
-                  <strong>{capacityBreakdown.active_allocated_extra_count}</strong>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Open for review (Active allocated)
+                  </span>
+                  <strong>
+                    {capacityBreakdown.active_allocated_extra_count}
+                  </strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">{t('admin.events.stats.consumedAllocLabel')}</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Confirmed / used (Consumed)
+                  </span>
                   <strong>{capacityBreakdown.consumed_extra_count}</strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">{t('admin.events.stats.expiredAllocLabel')}</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Expired unused (Expired)
+                  </span>
                   <strong>{capacityBreakdown.expired_extra_count}</strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">{t('admin.events.stats.releasedAllocLabel')}</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Revoked / released (Released)
+                  </span>
                   <strong>{capacityBreakdown.released_extra_count}</strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">{t('admin.events.stats.effectiveCapLabel')}</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Total effective capacity
+                  </span>
                   <strong>{capacityBreakdown.effective_capacity}</strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">{t('admin.events.stats.totalConfirmedAttendeesLabel')}</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Total confirmed attendees
+                  </span>
                   <strong>{capacityBreakdown.total_registered_count}</strong>
                 </div>
               </div>
             </div>
 
-            {capacityBreakdown.is_expired && capacityBreakdown.expired_extra_count > 0 ? (
+            {capacityBreakdown.is_expired &&
+            capacityBreakdown.expired_extra_count > 0 ? (
               <Alert tone="info">
-                {t('admin.events.stats.expiredExtraBefore', {
-                  count: capacityBreakdown.expired_extra_count,
-                })}
-                <strong>{t('admin.events.stats.expiredExtraStrong')}</strong>
-                {t('admin.events.stats.expiredExtraAfter')}
+                Extra slot allocations that were never approved (
+                {capacityBreakdown.expired_extra_count}) are under{" "}
+                <strong>Expired unused</strong> and do not count toward total
+                effective capacity.
               </Alert>
             ) : null}
 
             {capacityBreakdown.recent_audits.length > 0 ? (
               <div>
-                <h3 className="card-subtitle">{t('admin.events.stats.recentAuditsHeading')}</h3>
-                <ul className="audit-trail-list">
+                <h3 className="card-subtitle">
+                  Recent capacity adjustment log
+                </h3>
+                <ul className="ui-flex-col ui-gap-3">
                   {capacityBreakdown.recent_audits.map((audit) => (
-                    <li key={audit.id} className="audit-trail-item tabular-nums">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <li
+                      key={audit.id}
+                      className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4 tabular-nums"
+                    >
+                      <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
                         <span>
-                          <strong>{audit.actor.name}</strong> ·{' '}
+                          <strong>{audit.actor.name}</strong> ·{" "}
                           <Badge tone="outline">
                             {capacityAuditSourceLabel(audit.source_endpoint)}
-                          </Badge>{' '}
-                          · {t('admin.events.stats.auditCapChange')}{' '}
-                          <strong>{audit.previous_capacity}</strong> →{' '}
-                          <strong>{audit.new_capacity}</strong>
-                          {audit.previous_venue_limit !== audit.new_venue_limit ? (
+                          </Badge>{" "}
+                          · Capacity: <strong>{audit.previous_capacity}</strong>{" "}
+                          → <strong>{audit.new_capacity}</strong>
+                          {audit.previous_venue_limit !==
+                          audit.new_venue_limit ? (
                             <>
-                              {' '}
-                              · {t('admin.events.stats.auditVenueChange')}{' '}
+                              {" "}
+                              · Venue limit:{" "}
                               <strong>
-                                {audit.previous_venue_limit ?? t('admin.events.stats.unlimited')}
-                              </strong>{' '}
-                              →{' '}
+                                {audit.previous_venue_limit ?? "No limit"}
+                              </strong>{" "}
+                              →{" "}
                               <strong>
-                                {audit.new_venue_limit ?? t('admin.events.stats.unlimited')}
+                                {audit.new_venue_limit ?? "No limit"}
                               </strong>
                             </>
                           ) : null}
                           {audit.auto_promoted_count > 0
-                            ? t('admin.events.stats.auditAutoPromoted', {
-                                count: audit.auto_promoted_count,
-                              })
-                            : ''}
+                            ? ` · Auto-moved ${audit.auto_promoted_count} applications to review`
+                            : ""}
                         </span>
-                        <span className="text-subtle">{formatEventDateTime(audit.created_at)}</span>
+                        <span className="text-text-subtle">
+                          {formatEventDateTime(audit.created_at)}
+                        </span>
                       </div>
                       <div className="text-secondary pre-wrap-break">
-                        {t('admin.events.stats.auditReasonLabel', { reason: audit.reason })}
+                        Reason: {audit.reason}
                       </div>
                     </li>
                   ))}
@@ -453,173 +535,260 @@ export function AdminEventHeaderStats({
           </div>
         ) : null}
 
-        <hr className="divider" />
+        <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
 
-        <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
-          <h3 className="card-subtitle-inline">{t('admin.events.stats.extraListHeading')}</h3>
-          <div className="flex items-center gap-2 flex-wrap">
-            <select
-              aria-label={t('admin.events.stats.extraFilterAria')}
-              className="select select-inline"
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3 pb-3">
+          <h3 className="card-subtitle-inline">
+            Targeted extra slot allocations
+          </h3>
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+            <NativeSelect
+              aria-label="Filter by extra slot status"
               value={extraSlotFilter}
               onChange={(e) =>
                 onExtraSlotFilterChange(e.target.value as ExtraSlotStatusFilter)
               }
             >
-              <option value="all">{t('common.all')}</option>
-              <option value="active">{t('admin.events.stats.optActive')}</option>
-              <option value="consumed">{t('admin.events.stats.optConsumed')}</option>
-              <option value="expired">{t('admin.events.stats.optExpired')}</option>
-              <option value="revoked">{t('admin.events.stats.optRevoked')}</option>
-              <option value="released_rejected">{t('admin.events.stats.optRelRejected')}</option>
-              <option value="released_withdrawn">{t('admin.events.stats.optRelWithdrawn')}</option>
-              <option value="released_cancelled">{t('admin.events.stats.optRelCancelled')}</option>
-              <option value="voided_event_cancelled">{t('admin.events.stats.optVoidedCancelled')}</option>
-            </select>
-            {event.status === 'published' && !isCapacityWriteLocked ? (
+              <option value="all">All</option>
+              <option value="active">Active</option>
+              <option value="consumed">Used</option>
+              <option value="expired">Expired</option>
+              <option value="revoked">Revoked</option>
+              <option value="released_rejected">Released (rejected)</option>
+              <option value="released_withdrawn">
+                Released (withdrawn)
+              </option>
+              <option value="released_cancelled">
+                Released (registration canceled)
+              </option>
+              <option value="voided_event_cancelled">
+                Voided (event canceled)
+              </option>
+            </NativeSelect>
+            {event.status === "published" && !isCapacityWriteLocked ? (
               <Link
                 to={`/admin/waitlist?event_id=${encodeURIComponent(event.id)}`}
-                className="btn btn-secondary btn-sm"
+                className={buttonVariants({ variant: "secondary", size: "sm" })}
               >
-                {t('admin.events.stats.grantFromWaitlistLink')}
+                Allocate from waitlist
               </Link>
             ) : null}
           </div>
         </div>
 
         {extraSlotsError ? (
-          <Alert tone="destructive" className="mb-3">
+          <Alert tone="destructive" className="pb-3">
             {extraSlotsError}
           </Alert>
         ) : null}
 
         {extraSlotsLoading && !extraSlots ? (
-          <LoadingState label={t('admin.events.stats.loadingExtraSlots')} />
+          <LoadingState label="Loading extra slot allocations..." />
         ) : !extraSlots || extraSlots.data.length === 0 ? (
-          <p className="text-sm text-muted m-0">{t('admin.events.stats.emptyExtraSlots')}</p>
+          <p className="ui-m-0 text-sm text-text-muted">
+            No targeted extra slot allocations in this section yet.
+          </p>
         ) : (
-          <div className="flex flex-col gap-3">
-            <div className="table-wrap" tabIndex={0} role="region" aria-label={t('tables.regions.eventExtraSlots')}>
-              <table className="table table-responsive-cards" aria-label={t('tables.regions.eventExtraSlots')}>
-                <thead>
-                  <tr>
-                    <th scope="col">{t('tables.cols.applicant')}</th>
-                    <th scope="col">{t('tables.cols.slotStatus')}</th>
-                    <th scope="col">{t('tables.cols.applicationStatus')}</th>
-                    <th scope="col">{t('tables.cols.grantAndAudit')}</th>
-                    <th scope="col">{t('tables.cols.actions')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {extraSlots.data.map((alloc) => {
-                    const allocKey = alloc.id || alloc.registration_id;
-                    const isSelf = Boolean(user && alloc.beneficiary.id === user.id);
-                    const canRevoke =
-                      alloc.effective_status === 'allocated' &&
-                      event.status === 'published' &&
-                      !isCapacityWriteLocked &&
-                      !isSelf;
-                    const revokeDisabledNote = isSelf
-                      ? t('admin.events.stats.revokeSelfDisabled')
-                      : alloc.status === 'allocated' &&
-                          (alloc.effective_status === 'expired' || isCapacityWriteLocked)
-                        ? t('admin.events.stats.revokeExpiredDisabled')
-                        : alloc.effective_status === 'consumed'
-                          ? t('admin.events.stats.revokeConsumedDisabled')
-                          : null;
-
-                    return (
-                      <tr key={allocKey}>
-                        <td data-label={t('tables.cols.applicant')}>
-                          <div className="font-medium">{alloc.beneficiary.name}</div>
-                          <div className="text-xs text-muted">{alloc.beneficiary.email}</div>
-                          <Link
-                            to={`/admin/registrations/${encodeURIComponent(alloc.registration_id)}`}
-                            className="text-xs link-underline mt-1 inline-block"
-                          >
-                            {t('admin.events.stats.viewAppLink')}
-                          </Link>
-                        </td>
-                        <td data-label={t('tables.cols.slotStatus')}>
-                          <Badge tone={extraSlotStatusBadgeTone(alloc.effective_status)}>
-                            {extraSlotStatusLabel(alloc.effective_status)}
-                          </Badge>
-                          {alloc.original_fifo_position ? (
-                            <div className="text-xs text-subtle mt-1 tabular-nums">
-                              {t('admin.events.stats.origWaitlistPos', {
-                                pos: alloc.original_fifo_position,
-                              })}
-                            </div>
-                          ) : null}
-                        </td>
-                        <td data-label={t('tables.cols.applicationStatus')}>
-                          <Badge tone={registrationStatusBadgeTone(alloc.participation_status)}>
-                            {registrationStatusLabel(
-                              alloc.participation_status,
-                              alloc.participation_status,
-                            )}
-                          </Badge>
-                        </td>
-                        <td data-label={t('tables.cols.grantAndAudit')} className="text-xs text-muted cell-max-280">
+          <div className="ui-flex-col ui-gap-4">
+            {mobile ? (
+              <div className="ui-flex-col ui-gap-4">
+                {extraSlots.data.map((alloc) => {
+                  const key = alloc.id || alloc.registration_id;
+                  const isSelf = Boolean(
+                    user && alloc.beneficiary.id === user.id,
+                  );
+                  const canRevoke =
+                    alloc.effective_status === "allocated" &&
+                    event.status === "published" &&
+                    !isCapacityWriteLocked &&
+                    !isSelf;
+                  return (
+                    <AdminMobileCard
+                      key={key}
+                      title={alloc.beneficiary.name}
+                      subtitle={alloc.beneficiary.email}
+                      status={
+                        <Badge
+                          tone={extraSlotStatusBadgeTone(
+                            alloc.effective_status,
+                          )}
+                        >
+                          {extraSlotStatusLabel(alloc.effective_status)}
+                        </Badge>
+                      }
+                      summary={
+                        <span>
+                          Application:{" "}
+                          {registrationStatusLabel(
+                            alloc.participation_status,
+                            alloc.participation_status,
+                          )}
+                        </span>
+                      }
+                      details={
+                        <div className="ui-flex-col ui-gap-2">
                           <div>
-                            <strong>{t('admin.events.stats.grantedByPrefix')}</strong>{' '}
-                            {alloc.granted_by.name} ({formatEventDateTime(alloc.created_at)})
+                            <strong>Allocated by:</strong> {alloc.granted_by.name}
                           </div>
-                          <div className="mt-1 pre-wrap-break">
-                            <strong>{t('admin.events.stats.grantReasonPrefix')}</strong>{' '}
-                            {alloc.grant_reason}
+                          <div>
+                            <strong>Reason:</strong> {alloc.grant_reason}
                           </div>
-                          {alloc.fifo_override && alloc.fifo_override_reason ? (
-                            <div className="mt-1 pre-wrap-break">
-                              <strong>{t('admin.events.stats.fifoOverrideColon')}</strong>{' '}
-                              {alloc.fifo_override_reason}
+                          {alloc.original_fifo_position ? (
+                            <div>
+                              Original waitlist position: #{alloc.original_fifo_position}
                             </div>
                           ) : null}
-                          {alloc.revoked_by && alloc.revoked_reason ? (
-                            <div className="mt-1 text-destructive pre-wrap-break">
-                              <strong>
-                                {t('admin.events.stats.revokedByPrefix', {
-                                  name: alloc.revoked_by.name,
-                                })}
-                              </strong>{' '}
-                              {alloc.revoked_reason}
-                            </div>
+                        </div>
+                      }
+                      actions={
+                        <>
+                          <Button asChild variant="outline" size="lg">
+                            <Link
+                              to={`/admin/registrations/${encodeURIComponent(alloc.registration_id)}`}
+                            >
+                              View application
+                            </Link>
+                          </Button>
+                          {alloc.status === "allocated" ||
+                          alloc.effective_status === "allocated" ? (
+                            <Button
+                              size="lg"
+                              variant="destructive-outline"
+                              disabled={!canRevoke}
+                              onClick={() => onOpenRevokeModal(alloc)}
+                            >
+                              Revoke slot
+                            </Button>
                           ) : null}
-                        </td>
-                        <td data-label={t('tables.cols.actions')}>
-                          <div className="flex flex-col gap-1">
-                            {alloc.status === 'allocated' ||
-                            alloc.effective_status === 'allocated' ? (
+                        </>
+                      }
+                    />
+                  );
+                })}
+              </div>
+            ) : null}
+            {!mobile ? (
+              <AdminTableRegion label="Targeted extra slot allocations table">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Applicant</TableHead>
+                      <TableHead>Slot status</TableHead>
+                      <TableHead>Application status</TableHead>
+                      <TableHead>Allocation &amp; audit info</TableHead>
+                      <TableHead>Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {extraSlots.data.map((alloc) => {
+                      const key = alloc.id || alloc.registration_id;
+                      const isSelf = Boolean(
+                        user && alloc.beneficiary.id === user.id,
+                      );
+                      const canRevoke =
+                        alloc.effective_status === "allocated" &&
+                        event.status === "published" &&
+                        !isCapacityWriteLocked &&
+                        !isSelf;
+                      return (
+                        <TableRow key={key}>
+                          <TableCell className="whitespace-normal">
+                            <div className="font-medium">
+                              {alloc.beneficiary.name}
+                            </div>
+                            <div className="text-xs text-text-muted">
+                              {alloc.beneficiary.email}
+                            </div>
+                            <Link
+                              to={`/admin/registrations/${encodeURIComponent(alloc.registration_id)}`}
+                              className="text-xs underline underline-offset-4"
+                            >
+                              View application
+                            </Link>
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              tone={extraSlotStatusBadgeTone(
+                                alloc.effective_status,
+                              )}
+                            >
+                              {extraSlotStatusLabel(alloc.effective_status)}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              tone={registrationStatusBadgeTone(
+                                alloc.participation_status,
+                              )}
+                            >
+                              {registrationStatusLabel(
+                                alloc.participation_status,
+                                alloc.participation_status,
+                              )}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="whitespace-normal text-xs text-text-muted">
+                            <div>
+                              <strong>Allocated by:</strong> {alloc.granted_by.name}{" "}
+                              ({formatEventDateTime(alloc.created_at)})
+                            </div>
+                            <div className="pt-1">
+                              <strong>Allocation reason:</strong> {alloc.grant_reason}
+                            </div>
+                            {alloc.original_fifo_position ? (
+                              <div className="pt-1">
+                                Original waitlist position: #{alloc.original_fifo_position}
+                              </div>
+                            ) : null}
+                            {alloc.fifo_override &&
+                            alloc.fifo_override_reason ? (
+                              <div className="pt-1">
+                                <strong>FIFO skip reason:</strong>{" "}
+                                {alloc.fifo_override_reason}
+                              </div>
+                            ) : null}
+                            {alloc.revoked_by && alloc.revoked_reason ? (
+                              <div className="pt-1 text-status-error-text">
+                                <strong>
+                                  Revoked by {alloc.revoked_by.name}:
+                                </strong>{" "}
+                                {alloc.revoked_reason}
+                              </div>
+                            ) : null}
+                          </TableCell>
+                          <TableCell>
+                            {alloc.status === "allocated" ||
+                            alloc.effective_status === "allocated" ? (
                               <Button
                                 size="sm"
                                 variant="destructive-outline"
                                 disabled={!canRevoke}
                                 onClick={() => onOpenRevokeModal(alloc)}
                               >
-                                {t('admin.events.stats.revokeSlotBtn')}
+                                Revoke slot
                               </Button>
                             ) : (
-                              <span className="text-xs text-subtle">{t('common.emptyDash')}</span>
+                              "—"
                             )}
-                            {revokeDisabledNote ? (
-                              <span className="text-xs text-subtle">{revokeDisabledNote}</span>
-                            ) : null}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <Pagination meta={extraSlots.meta} onPageChange={onExtraSlotsPageChange} />
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </AdminTableRegion>
+            ) : null}
+            <Pagination
+              meta={extraSlots.meta}
+              onPageChange={onExtraSlotsPageChange}
+            />
           </div>
         )}
       </Card>
 
       <Modal
         open={adjustOpen}
-        title={t('admin.events.stats.adjustModalTitle')}
+        title="Adjust general capacity"
         onClose={() => !adjustSubmitting && onCloseAdjustModal()}
         footer={
           <>
@@ -628,14 +797,14 @@ export function AdminEventHeaderStats({
               onClick={onCloseAdjustModal}
               disabled={adjustSubmitting}
             >
-              {t('common.cancel')}
+              Cancel
             </Button>
             <Button
               type="submit"
               form="adjust-capacity-form"
               loading={adjustSubmitting}
             >
-              {t('admin.events.stats.adjustSaveBtn')}
+              Save capacity adjustment
             </Button>
           </>
         }
@@ -646,23 +815,27 @@ export function AdminEventHeaderStats({
           onSubmit={onSubmitAdjustCapacity}
           noValidate
         >
-          {adjustFormError ? <Alert tone="destructive">{adjustFormError}</Alert> : null}
-          <Alert tone="info">{t('admin.events.stats.adjustInfoAlert')}</Alert>
+          {adjustFormError ? (
+            <Alert tone="destructive">{adjustFormError}</Alert>
+          ) : null}
+          <Alert tone="info">
+            Increasing general capacity on a published event automatically moves up to the same
+            number of waitlisted applicants to pending review (an admin still gives final
+            approval). All targeted extra slots stay independent.
+          </Alert>
           <TextInput
             id="adjust-base-capacity"
             type="number"
             min={1}
             max={100000}
-            label={t('admin.events.stats.adjustCapLabel')}
+            label="New general capacity (base capacity)"
             required
             value={adjustCapacityInput}
             onChange={(e) => onAdjustCapacityInputChange(e.target.value)}
             error={adjustFieldErrors.capacity || undefined}
             hint={
               capacityBreakdown
-                ? t('admin.events.stats.adjustCapHint', {
-                    count: capacityBreakdown.general_registered_count,
-                  })
+                ? `Currently confirmed general seats: ${capacityBreakdown.general_registered_count}.`
                 : undefined
             }
           />
@@ -671,30 +844,30 @@ export function AdminEventHeaderStats({
             type="number"
             min={1}
             max={100000}
-            label={t('admin.events.stats.venueLimitFieldLabel')}
-            placeholder={t('admin.events.stats.venueLimitPlaceholder')}
+            label="Venue capacity limit (optional)"
+            placeholder="Leave blank for no separate limit"
             value={adjustVenueLimitInput}
             onChange={(e) => onAdjustVenueLimitInputChange(e.target.value)}
             error={adjustFieldErrors.venue_capacity_limit || undefined}
-            hint={t('admin.events.stats.venueLimitHint')}
+            hint="Physical limit for total general capacity plus targeted extra slots."
           />
           <TextareaField
             id="adjust-capacity-reason"
-            label={t('admin.events.stats.adjustReasonLabel')}
+            label="Reason for capacity adjustment"
             required
             rows={3}
-            placeholder={t('admin.events.stats.adjustReasonPlaceholder')}
+            placeholder="e.g. Added 20 seats on the left side of Hall A..."
             value={adjustReasonInput}
             onChange={(e) => onAdjustReasonInputChange(e.target.value)}
             error={adjustFieldErrors.reason || undefined}
-            hint={t('admin.events.stats.adjustReasonHint')}
+            hint="Required, 1 to 500 characters, saved to the audit log."
           />
         </form>
       </Modal>
 
       <Modal
         open={revokeTarget !== null}
-        title={t('admin.events.stats.revokeModalTitle')}
+        title="Revoke targeted extra slot"
         onClose={() => !revoking && onCloseRevokeModal()}
         footer={
           <>
@@ -703,7 +876,7 @@ export function AdminEventHeaderStats({
               onClick={onCloseRevokeModal}
               disabled={revoking}
             >
-              {t('common.cancel')}
+              Cancel
             </Button>
             <Button
               type="submit"
@@ -711,7 +884,7 @@ export function AdminEventHeaderStats({
               variant="destructive"
               loading={revoking}
             >
-              {t('admin.events.stats.revokeModalConfirmBtn')}
+              Confirm revoke slot
             </Button>
           </>
         }
@@ -723,20 +896,21 @@ export function AdminEventHeaderStats({
           noValidate
         >
           <Alert tone="warning">
-            {t('admin.events.stats.revokeAlertBefore')}
-            <strong>{revokeTarget?.beneficiary.name}</strong>
-            {t('admin.events.stats.revokeAlertAfter')}
+            Revoking the extra slot for{" "}
+            <strong>{revokeTarget?.beneficiary.name}</strong> returns the application to the general review
+            queue by its original submission time without freeing more
+            public seats.
           </Alert>
           <TextareaField
             id="revoke-extra-slot-reason"
-            label={t('admin.events.stats.revokeFieldLabel')}
+            label="Reason for revoking extra slot"
             required
             rows={3}
-            placeholder={t('admin.events.stats.revokeFieldPlaceholder')}
+            placeholder="Enter the reason for revoking (1 to 500 characters)..."
             value={revokeReason}
             onChange={(e) => onRevokeReasonChange(e.target.value)}
             error={revokeError ?? undefined}
-            hint={t('admin.events.stats.revokeFieldHint')}
+            hint="Required, 1 to 500 characters."
           />
         </form>
       </Modal>

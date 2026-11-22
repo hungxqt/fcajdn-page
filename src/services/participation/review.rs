@@ -881,7 +881,7 @@ fn validate_batch_review_args(
     }
 }
 
-/// Transactional batch approve/reject for curated pending attendee applications (`API-111`).
+/// Transactional batch approve/reject for curated pending attendee applications (`API-116`).
 ///
 /// Global lock order (`design 5.13.2`):
 /// 1. `events` (`FOR UPDATE`)
@@ -1453,7 +1453,7 @@ pub async fn batch_review_in_tx(
     Ok(outcome)
 }
 
-/// Execute `API-111` batch review with commit + post-commit outbox dispatch + non-PII structured log.
+/// Execute `API-116` batch review with commit + post-commit outbox dispatch + non-PII structured log.
 pub async fn batch_review(
     ctx: &AppContext,
     admin: &Actor,

@@ -14,7 +14,7 @@ import {
 } from './helpers';
 
 test.describe('Mobile 375x812 viewport zero horizontal overflow', () => {
-  test('public, auth, member ticket, mobile drawer dialog, and admin routes fit 375x812 without overflow', async ({
+  test('public, auth, member ticket, mobile sheet drawer, and admin routes fit 375x812 without overflow', async ({
     browser,
     request,
   }) => {
@@ -50,22 +50,21 @@ test.describe('Mobile 375x812 viewport zero horizontal overflow', () => {
       await expect(publicPage.locator('main')).toBeVisible();
       if (route === '/events?view=calendar') {
         await expect(
-          publicPage.getByRole('region', { name: /Lịch sự kiện|Event calendar/i }),
+          publicPage.getByRole('region', { name: /Event calendar/i }),
         ).toBeVisible();
       }
       await assertNoHorizontalOverflow(publicPage, route);
       await assertCleanPage(publicPage, route);
     }
 
-    // Open mobile <dialog> drawer and verify zero overflow & toggles inside drawer
+    // Open mobile navigation Sheet drawer and verify zero overflow & English lang
     await publicPage.goto('/events');
-    await publicPage.locator('button.mobile-menu-trigger').click();
-    const drawer = publicPage.locator('dialog.drawer-dialog[open]');
+    await publicPage.getByRole('button', { name: 'Open navigation menu' }).click();
+    const drawer = publicPage.getByRole('dialog');
     await expect(drawer).toBeVisible();
     await assertNoHorizontalOverflow(publicPage, 'mobile-drawer-open');
-    await drawer.getByRole('button', { name: 'English' }).click();
     await expect(publicPage.locator('html')).toHaveAttribute('lang', 'en');
-    await drawer.getByRole('button', { name: /Close|Đóng/i }).click();
+    await drawer.getByRole('button', { name: 'Close panel' }).click();
     await expect(drawer).toBeHidden();
     await assertCleanPage(publicPage, 'mobile-drawer-close');
     await publicCtx.close();
@@ -80,7 +79,7 @@ test.describe('Mobile 375x812 viewport zero horizontal overflow', () => {
       await memberPage.goto(route);
       await expect(memberPage.locator('main')).toBeVisible();
       if (route.endsWith('/ticket')) {
-        await expect(memberPage.locator('svg.ticket-qr-svg')).toBeVisible();
+        await expect(memberPage.getByRole('img', { name: /Ticket QR code/i })).toBeVisible();
       }
       await assertNoHorizontalOverflow(memberPage, route);
       await assertCleanPage(memberPage, route);

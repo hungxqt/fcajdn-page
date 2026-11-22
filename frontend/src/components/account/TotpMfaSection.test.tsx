@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { RequireAdmin } from '../layout/Guards';
 import { AuthProvider } from '../../context/AuthContext';
@@ -157,67 +157,69 @@ describe('Finding 19 Admin TOTP MFA, Two-Step Login, Recovery Codes & Admin Poli
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Chưa bật 2FA')).toBeInTheDocument();
+    expect(await screen.findByText('Not enabled')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Mật khẩu hiện tại để bắt đầu thiết lập/), {
+    fireEvent.change(screen.getByLabelText(/Current password/), {
       target: { value: 'SecretPass123!' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo mã thiết lập 2FA' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start 2FA setup' }));
 
     expect(await screen.findByText('JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP')).toBeInTheDocument();
-    const otpInput = screen.getByLabelText(/Mã xác thực 6 chữ số/) as HTMLInputElement;
+    const otpInput = screen.getByLabelText(/6-digit verification code/) as HTMLInputElement;
     expect(otpInput.getAttribute('autocomplete')).toBe('one-time-code');
     expect(otpInput.getAttribute('inputmode')).toBe('numeric');
 
     // Wrong 6-digit TOTP does NOT wipe the user's active session.
     fireEvent.change(otpInput, { target: { value: '000000' } });
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận & Bật 2FA/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Verify & enable 2FA/ }));
     expect(
-      await screen.findByText('Mã xác thực hai yếu tố hoặc mã khôi phục không đúng.'),
+      await screen.findByText('The verification or recovery code is incorrect.'),
     ).toBeInTheDocument();
     expect(loadSession()?.accessToken).toBe('jwt-initial');
 
     // Valid code rotates JWT, shows 8 recovery codes once, requires ack checkbox.
-    fireEvent.change(screen.getByLabelText(/Mã xác thực 6 chữ số/), {
+    fireEvent.change(screen.getByLabelText(/6-digit verification code/), {
       target: { value: '482910' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận & Bật 2FA/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Verify & enable 2FA/ }));
 
     expect(await screen.findByText('K7M4P-9R2WT')).toBeInTheDocument();
     expect(loadSession()?.accessToken).toBe('jwt-after-enable');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Sao chép tất cả' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy all' }));
     await waitFor(() => expect(writeTextSpy).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tải tệp .txt' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download .txt' }));
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:recovery-codes');
 
-    fireEvent.click(screen.getByRole('button', { name: 'In mã' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Print codes' }));
     expect(printSpy).toHaveBeenCalledTimes(1);
 
-    const finishBtn = screen.getByRole('button', { name: 'Hoàn tất' });
+    const finishBtn = screen.getByRole('button', { name: 'Done' });
     expect(finishBtn).toBeDisabled();
-    fireEvent.click(screen.getByLabelText(/Tôi đã lưu 8 mã khôi phục này ở nơi an toàn/));
+    fireEvent.click(screen.getByLabelText(/I have saved these recovery codes somewhere safe\./));
     expect(finishBtn).toBeEnabled();
     fireEvent.click(finishBtn);
 
     // Low recovery code warning alert rendered (<= 2 codes remaining).
-    expect(await screen.findByText('Đã bật 2FA')).toBeInTheDocument();
-    expect(screen.getByText(/Sắp hết mã khôi phục/)).toBeInTheDocument();
+    expect(await screen.findByText('Enabled')).toBeInTheDocument();
+    expect(screen.getByText(/Running low on recovery codes/)).toBeInTheDocument();
 
     // Disable 2FA via recovery code modal.
-    fireEvent.click(screen.getByRole('button', { name: 'Tắt xác thực 2 yếu tố' }));
-    fireEvent.change(screen.getByLabelText(/Mật khẩu hiện tại/), {
+    fireEvent.click(screen.getByRole('button', { name: 'Disable 2FA' }));
+    fireEvent.change(screen.getByLabelText(/Current password/), {
       target: { value: 'SecretPass123!' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Dùng mã khôi phục thay thế' }));
-    fireEvent.change(screen.getByLabelText(/Mã khôi phục một lần/), {
+    fireEvent.click(screen.getByRole('button', { name: 'Use a recovery code instead' }));
+    fireEvent.change(screen.getByLabelText(/Single-use recovery code/), {
       target: { value: 'K7M4P-9R2WT' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận tắt 2FA' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Disable 2FA' }),
+    );
 
-    expect(await screen.findByText('Chưa bật 2FA')).toBeInTheDocument();
+    expect(await screen.findByText('Not enabled')).toBeInTheDocument();
     expect(loadSession()?.accessToken).toBe('jwt-after-disable');
   });
 
@@ -273,30 +275,30 @@ describe('Finding 19 Admin TOTP MFA, Two-Step Login, Recovery Codes & Admin Poli
     );
 
     fireEvent.change(screen.getByLabelText(/Email/), { target: { value: 'admin@example.com' } });
-    fireEvent.change(screen.getByLabelText(/Mật khẩu/), { target: { value: 'SecretPass123!' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+    fireEvent.change(screen.getByLabelText(/Password/), { target: { value: 'SecretPass123!' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
 
-    const mfaHeading = await screen.findByRole('heading', { name: 'Xác thực hai yếu tố (2FA)' });
+    const mfaHeading = await screen.findByRole('heading', { name: 'Two-factor authentication (2FA)' });
     expect(mfaHeading).toHaveAttribute('tabindex', '-1');
 
-    const codeInput = screen.getByLabelText(/Mã xác thực 6 chữ số/) as HTMLInputElement;
+    const codeInput = screen.getByLabelText(/6-digit verification code/) as HTMLInputElement;
     expect(codeInput.getAttribute('autocomplete')).toBe('one-time-code');
     expect(codeInput.getAttribute('inputmode')).toBe('numeric');
 
     // Wrong TOTP stays on Step 2 and clears input.
     fireEvent.change(codeInput, { target: { value: '111111' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Xác minh và đăng nhập' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Verify and sign in' }));
     expect(
-      await screen.findByText('Mã xác thực hai yếu tố hoặc mã khôi phục không đúng.'),
+      await screen.findByText('The verification or recovery code is incorrect.'),
     ).toBeInTheDocument();
-    expect((screen.getByLabelText(/Mã xác thực 6 chữ số/) as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText(/6-digit verification code/) as HTMLInputElement).value).toBe('');
 
     // Switch to recovery code and complete login.
-    fireEvent.click(screen.getByRole('button', { name: 'Dùng mã khôi phục thay thế' }));
-    fireEvent.change(screen.getByLabelText(/Mã khôi phục một lần/), {
+    fireEvent.click(screen.getByRole('button', { name: 'Use a recovery code instead' }));
+    fireEvent.change(screen.getByLabelText(/Single-use recovery code/), {
       target: { value: 'K7M4P-9R2WT' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Xác minh và đăng nhập' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Verify and sign in' }));
 
     expect(await screen.findByText('Events Landing')).toBeInTheDocument();
     expect(loadSession()?.accessToken).toBe('jwt-mfa-login');
@@ -370,22 +372,22 @@ describe('Finding 19 Admin TOTP MFA, Two-Step Login, Recovery Codes & Admin Poli
     );
 
     const mfaSwitch = await screen.findByRole('switch', {
-      name: 'Bắt buộc xác thực hai yếu tố (2FA) cho Quản trị viên',
+      name: /Require two-factor authentication \(2FA\) for admins/i,
     });
     expect(mfaSwitch).toHaveAttribute('aria-checked', 'false');
 
     fireEvent.click(mfaSwitch);
-    const setupLink = await screen.findByRole('link', { name: 'Thiết lập 2FA ngay' });
-    expect(setupLink).toHaveAttribute('href', '/me#mfa-security');
+    const setupLink = await screen.findByRole('link', { name: 'Set up 2FA now' });
+    expect(setupLink).toHaveAttribute('href', '/settings/notifications#mfa-security');
 
     callerHasMfa = true;
     fireEvent.click(mfaSwitch);
     expect(
-      await screen.findByText(/Đã cập nhật "Bắt buộc xác thực hai yếu tố \(2FA\) cho Quản trị viên" thành Đang bật/),
+      await screen.findByText(/Updated "Require two-factor authentication \(2FA\) for admins" to On/),
     ).toBeInTheDocument();
     settingsRender.unmount();
 
-    // RequireAdmin blocks an unenrolled admin when policy requires MFA and offers /me#mfa-security CTA.
+    // RequireAdmin blocks an unenrolled admin when policy requires MFA and offers /settings/notifications#mfa-security CTA.
     callerHasMfa = false;
     render(
       <MemoryRouter initialEntries={['/admin/settings']}>
@@ -405,11 +407,11 @@ describe('Finding 19 Admin TOTP MFA, Two-Step Login, Recovery Codes & Admin Poli
     );
 
     expect(
-      await screen.findByText(/Bắt buộc bật xác thực hai yếu tố \(2FA\)/),
+      await screen.findByText(/Two-factor authentication \(2FA\) required/),
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Thiết lập 2FA ngay' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Set up 2FA now' })).toHaveAttribute(
       'href',
-      '/me#mfa-security',
+      '/settings/notifications#mfa-security',
     );
     expect(screen.queryByText('Admin Protected Content')).toBeNull();
   });

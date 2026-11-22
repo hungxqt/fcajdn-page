@@ -164,7 +164,7 @@ impl EmailOwnershipPolicyView {
 
 const DEFAULT_EMAIL_VERIFICATION_TTL_HOURS: i64 = 24;
 
-/// Pending verified email-change challenge surfaced to the signed-in owner (API-08, API-87).
+/// Pending verified email-change challenge surfaced to the signed-in owner (API-08, API-92).
 /// Never exposes `email_change_token_hash`, `email_change_generation`, or `email_change_request_tv`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct PendingEmailChangeView {
@@ -220,7 +220,7 @@ pub struct UserView {
     pub website_url: Option<String>,
 }
 
-/// Response of `POST /api/v1/me/email-change` (`API-87`).
+/// Response of `POST /api/v1/me/email-change` (`API-92`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct EmailChangeRequestResponse {
     pub message: String,
@@ -273,7 +273,7 @@ impl UserView {
     }
 
     /// Attach the remaining unused single-use recovery code count (populated on `API-08`,
-    /// `API-107`, and `API-109`).
+    /// `API-112`, and `API-114`).
     #[must_use]
     pub const fn with_mfa_recovery_codes_remaining(mut self, remaining: u32) -> Self {
         self.mfa_recovery_codes_remaining = Some(remaining);

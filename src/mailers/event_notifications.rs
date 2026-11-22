@@ -241,7 +241,7 @@ pub struct SpeakerSubmissionReviewedMail<'a> {
     pub submission_pid: Uuid,
 }
 
-/// Transactional "speaker submission revoked" email (Wave 2 Finding 10, `API-93`).
+/// Transactional "speaker submission revoked" email (Wave 2 Finding 10, `API-98`).
 /// Never includes `review_note`, `notes_to_admin`, `online_url`, or unsubscribe links.
 #[derive(Debug)]
 pub struct SpeakerSubmissionRevokedMail<'a> {
@@ -253,7 +253,7 @@ pub struct SpeakerSubmissionRevokedMail<'a> {
     pub submission_pid: Uuid,
 }
 
-/// Transactional "speaker submission revision requested" email (Wave 2 Finding 10, `API-94`).
+/// Transactional "speaker submission revision requested" email (Wave 2 Finding 10, `API-99`).
 /// Never includes `review_note`, `notes_to_admin`, `online_url`, or unsubscribe links.
 #[derive(Debug)]
 pub struct SpeakerSubmissionRevisionRequestedMail<'a> {
@@ -682,7 +682,7 @@ impl EventNotificationMailer {
         )
     }
 
-    /// Render the transactional `speaker_submission_revoked` mail (Wave 2 Finding 10, `API-93`).
+    /// Render the transactional `speaker_submission_revoked` mail (Wave 2 Finding 10, `API-98`).
     ///
     /// # Errors
     /// `AppError::Internal` when a template fails to render.
@@ -710,7 +710,7 @@ impl EventNotificationMailer {
     }
 
     /// Render the transactional `speaker_submission_revision_requested` mail
-    /// (Wave 2 Finding 10, `API-94`).
+    /// (Wave 2 Finding 10, `API-99`).
     ///
     /// # Errors
     /// `AppError::Internal` when a template fails to render.

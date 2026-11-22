@@ -1,13 +1,30 @@
-import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Check, Clock, Download, Search, X } from 'lucide-react';
-import { Alert } from '../ui/Alert';
-import { Button } from '../ui/Button';
-import { Badge, Card } from '../ui/Card';
-import { EmptyState, LoadingState } from '../ui/Feedback';
-import { Pagination } from '../ui/Pagination';
-import { BatchReviewModal } from './BatchReviewModal';
-import { useI18n } from '../../i18n/I18nContext';
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { Check, Clock, Download, X } from "lucide-react";
+import { useAdminMobileLayout } from "./useAdminMobileLayout";
+import {
+  AdminFilterBar,
+  AdminFilterField,
+  AdminMobileCard,
+  AdminTableRegion,
+} from "./AdminPage";
+import { BatchReviewModal } from "./BatchReviewModal";
+import { Alert } from "../ui/Alert";
+import { Button } from "../ui/Button";
+import { Badge } from "../ui/Card";
+import { Checkbox } from "../ui/Checkbox";
+import { EmptyState, LoadingState } from "../ui/Feedback";
+import { Input } from "../ui/Input";
+import { NativeSelect } from "../ui/NativeSelect";
+import { Pagination } from "../ui/Pagination";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../ui/shadcn/table";
 import {
   capacitySourceLabel,
   computeEffectiveRegistrationStatus,
@@ -15,15 +32,14 @@ import {
   formatEventDateTime,
   registrationStatusBadgeTone,
   registrationStatusLabel,
-} from '../../lib/format';
+} from "../../lib/format";
 import type {
   AttendeeListResponse,
-  AttendeeView,
   BatchReviewDecision,
   BatchReviewRegistrationsView,
   EventView,
   RegistrationStatus,
-} from '../../types/api';
+} from "../../types/api";
 
 const MAX_BATCH_REVIEW = 50;
 
@@ -32,7 +48,8 @@ export function AdminEventAttendeesTab({
   attendees,
   attendeesLoading,
   attendeeStatus,
-  attendeeStaleOnly = false,
+  attendeeStaleOnly,
+  stalePendingCount,
   attendeeSearchInput,
   attendeeSort,
   csvInclude,
@@ -41,7 +58,6 @@ export function AdminEventAttendeesTab({
   onSearchInputChange,
   onStatusChange,
   onToggleStaleOnly,
-  onFilterStalePending,
   onSortChange,
   onCsvIncludeChange,
   onExportRosterCsv,
@@ -52,67 +68,59 @@ export function AdminEventAttendeesTab({
   attendees: AttendeeListResponse | null;
   attendeesLoading: boolean;
   attendeeStatus: RegistrationStatus;
-  attendeeStaleOnly?: boolean;
+  attendeeStaleOnly: boolean;
+  stalePendingCount: number;
   attendeeSearchInput: string;
-  attendeeSort: '-applied_at' | 'applied_at';
-  csvInclude: 'confirmed' | 'all';
+  attendeeSort: "-applied_at" | "applied_at";
+  csvInclude: "confirmed" | "all";
   exportingCsv: boolean;
-  generalRegisteredCount?: number;
+  generalRegisteredCount: number;
   onSearchInputChange: (val: string) => void;
   onStatusChange: (status: RegistrationStatus) => void;
-  onToggleStaleOnly?: () => void;
-  onFilterStalePending?: () => void;
-  onSortChange: (sort: '-applied_at' | 'applied_at') => void;
-  onCsvIncludeChange: (include: 'confirmed' | 'all') => void;
+  onToggleStaleOnly: () => void;
+  onSortChange: (sort: "-applied_at" | "applied_at") => void;
+  onCsvIncludeChange: (include: "confirmed" | "all") => void;
   onExportRosterCsv: () => void;
   onPageChange: (page: number) => void;
-  onBatchRefresh?: () => Promise<void> | void;
+  onBatchRefresh: () => Promise<void>;
 }) {
-  const { t } = useI18n();
+  const mobile = useAdminMobileLayout();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [batchDecision, setBatchDecision] = useState<BatchReviewDecision | null>(null);
-  const [batchFeedback, setBatchFeedback] = useState<string | null>(null);
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
+  const [batchSuccessMsg, setBatchSuccessMsg] = useState<string | null>(null);
 
-  const stalePendingCount = attendees?.summary?.stale_pending_count ?? 0;
-  const showSelection = attendeeStatus === 'pending';
-  const staleFilterActive = attendeeStatus === 'pending' && attendeeStaleOnly;
-
+  const showSelection = attendeeStatus === "pending";
   const selectableRows = useMemo(
     () =>
       showSelection
         ? (attendees?.data ?? []).filter(
             (row) =>
-              row.status === 'pending' &&
-              row.review?.approve_blocked_reason !== 'own_application',
+              row.status === "pending" &&
+              row.review?.approve_blocked_reason !== "own_application",
           )
         : [],
     [attendees?.data, showSelection],
   );
-
   const selectableById = useMemo(
     () => new Map(selectableRows.map((row) => [row.id, row])),
     [selectableRows],
   );
-
   const effectiveSelectedIds = useMemo(
     () => (showSelection ? selectedIds.filter((id) => selectableById.has(id)) : []),
     [selectedIds, selectableById, showSelection],
   );
-
   const selectedRows = useMemo(
     () =>
       effectiveSelectedIds
         .map((id) => selectableById.get(id))
-        .filter((row): row is AttendeeView => Boolean(row)),
+        .filter((row): row is AttendeeListResponse["data"][number] => Boolean(row)),
     [effectiveSelectedIds, selectableById],
   );
-
   const extraSlotSelectedCount = selectedRows.filter(
-    (row) => row.capacity_source === 'targeted_extra',
+    (row) => row.capacity_source === "targeted_extra",
   ).length;
   const generalSelectedCount = selectedRows.length - extraSlotSelectedCount;
-
   const allVisibleSelected =
     selectableRows.length > 0 &&
     selectableRows.every((row) => effectiveSelectedIds.includes(row.id));
@@ -122,22 +130,25 @@ export function AdminEventAttendeesTab({
     setSelectionNotice(null);
   };
 
-  const toggleRow = (id: string) => {
-    if (effectiveSelectedIds.includes(id)) {
-      setSelectedIds(effectiveSelectedIds.filter((item) => item !== id));
+  const setRowSelected = (id: string, checked: boolean) => {
+    setBatchSuccessMsg(null);
+    if (!checked) {
+      setSelectedIds((prev) => prev.filter((item) => item !== id));
       setSelectionNotice(null);
       return;
     }
+    if (effectiveSelectedIds.includes(id)) return;
     if (effectiveSelectedIds.length >= MAX_BATCH_REVIEW) {
-      setSelectionNotice(t('admin.events.attendeesTab.maxBatchNotice', { max: MAX_BATCH_REVIEW }));
+      setSelectionNotice(`Each batch review supports at most ${MAX_BATCH_REVIEW} applications.`);
       return;
     }
     setSelectedIds([...effectiveSelectedIds, id]);
     setSelectionNotice(null);
   };
 
-  const toggleSelectAllVisible = () => {
-    if (allVisibleSelected) {
+  const handleSelectAll = (checked: boolean) => {
+    setBatchSuccessMsg(null);
+    if (!checked || allVisibleSelected) {
       setSelectedIds([]);
       setSelectionNotice(null);
       return;
@@ -145,9 +156,7 @@ export function AdminEventAttendeesTab({
     const nextIds = selectableRows.slice(0, MAX_BATCH_REVIEW).map((row) => row.id);
     setSelectedIds(nextIds);
     if (selectableRows.length > MAX_BATCH_REVIEW) {
-      setSelectionNotice(
-        t('admin.events.attendeesTab.selectMaxNotice', { max: MAX_BATCH_REVIEW }),
-      );
+      setSelectionNotice(`Selected up to ${MAX_BATCH_REVIEW} applications for this batch.`);
     } else {
       setSelectionNotice(null);
     }
@@ -156,377 +165,379 @@ export function AdminEventAttendeesTab({
   const handleBatchSuccess = async (res: BatchReviewRegistrationsView) => {
     setBatchDecision(null);
     clearSelection();
-    if (res.decision === 'approve') {
+    if (res.decision === "approve") {
       const alreadyNote =
         res.already_target_count > 0
-          ? t('admin.events.attendeesTab.alreadyApprovedNote', {
-              count: res.already_target_count,
-            })
-          : '';
-      setBatchFeedback(
-        t('admin.events.attendeesTab.batchApprovedMsg', {
-          count: res.approved_count,
-          total: res.processed_count,
-          alreadyNote,
-        }),
+          ? ` (${res.already_target_count} already approved)`
+          : "";
+      setBatchSuccessMsg(
+        `Batch approved ${res.approved_count}/${res.processed_count} applications${alreadyNote}.`,
       );
     } else {
       const alreadyNote =
         res.already_target_count > 0
-          ? t('admin.events.attendeesTab.alreadyRejectedNote', {
-              count: res.already_target_count,
-            })
-          : '';
+          ? ` (${res.already_target_count} already rejected)`
+          : "";
       const promotedNote =
         res.waitlist_promoted_count > 0
-          ? t('admin.events.attendeesTab.waitlistPromotedNote', {
-              count: res.waitlist_promoted_count,
-            })
-          : '';
-      setBatchFeedback(
-        t('admin.events.attendeesTab.batchRejectedMsg', {
-          count: res.rejected_count,
-          total: res.processed_count,
-          alreadyNote,
-          promotedNote,
-        }),
+          ? `; auto-promoted ${res.waitlist_promoted_count} from waitlist`
+          : "";
+      setBatchSuccessMsg(
+        `Batch rejected ${res.rejected_count}/${res.processed_count} applications${alreadyNote}${promotedNote}.`,
       );
     }
-    await onBatchRefresh?.();
+    await onBatchRefresh();
   };
 
+  const effective = (row: AttendeeListResponse["data"][number]) =>
+    computeEffectiveRegistrationStatus(
+      row.status,
+      event.status,
+      event.starts_at,
+      row.effective_status,
+    );
+
   return (
-    <div className="flex flex-col gap-4">
-      {stalePendingCount > 0 ? (
-        <Alert
-          tone="warning"
-          title={t('admin.events.attendeesTab.staleAlertTitle')}
-          action={
-            !staleFilterActive ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  clearSelection();
-                  if (onFilterStalePending) {
-                    onFilterStalePending();
-                  } else {
-                    onStatusChange('pending');
-                  }
-                }}
-              >
-                {t('admin.events.attendeesTab.filterOver48hBtn')}
-              </Button>
-            ) : undefined
-          }
+    <div className="ui-flex-col ui-gap-4">
+      <AdminFilterBar>
+        <AdminFilterField
+          label="Search attendees"
+          htmlFor="event-attendee-search"
+          className="md:col-span-2"
         >
-          {t('admin.events.attendeesTab.staleBodyBefore')}
-          <strong className="tabular-nums">{stalePendingCount}</strong>
-          {t('admin.events.attendeesTab.staleBodyAfter')}
-        </Alert>
-      ) : null}
-
-      {batchFeedback ? <Alert tone="success">{batchFeedback}</Alert> : null}
-      {selectionNotice ? <Alert tone="info">{selectionNotice}</Alert> : null}
-
-      <Card compact>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="search-field-wrap">
-              <Search size={15} className="search-field-icon" aria-hidden="true" />
-              <input
-                type="search"
-                aria-label={t('admin.events.attendeesTab.searchAria')}
-                className="input input-with-search-icon"
-                placeholder={t('admin.events.attendeesTab.searchPlaceholder')}
-                value={attendeeSearchInput}
-                onChange={(e) => {
-                  clearSelection();
-                  onSearchInputChange(e.target.value);
-                }}
-              />
-            </div>
-
-            <select
-              aria-label={t('admin.events.attendeesTab.filterStatusAria')}
-              className="select select-inline"
-              value={attendeeStatus}
-              onChange={(e) => {
-                clearSelection();
-                onStatusChange(e.target.value as RegistrationStatus);
-              }}
-            >
-              {attendees?.summary?.waitlisted !== undefined ? (
-                <option value="waitlisted">
-                  {t('admin.events.attendeesTab.optWaitlistedCount', {
-                    count: attendees.summary.waitlisted,
-                  })}
-                </option>
-              ) : null}
-              <option value="pending">
-                {t('admin.events.attendeesTab.optPending')}
-                {attendees?.summary ? ` (${attendees.summary.pending})` : ''}
+          <Input
+            id="event-attendee-search"
+            aria-label="Search attendees by name or email"
+            type="search"
+            placeholder="Name or email"
+            value={attendeeSearchInput}
+            onChange={(e) => {
+              clearSelection();
+              onSearchInputChange(e.target.value);
+            }}
+          />
+        </AdminFilterField>
+        <AdminFilterField label="Status" htmlFor="event-attendee-status">
+          <NativeSelect
+            id="event-attendee-status"
+            value={attendeeStatus}
+            onChange={(e) => {
+              clearSelection();
+              onStatusChange(e.target.value as RegistrationStatus);
+            }}
+          >
+            {attendees?.summary?.waitlisted !== undefined ? (
+              <option value="waitlisted">
+                Waitlisted ({attendees.summary.waitlisted})
               </option>
-              <option value="registered">
-                {t('admin.events.attendeesTab.optRegistered')}
-                {attendees?.summary ? ` (${attendees.summary.registered})` : ''}
-              </option>
-              <option value="rejected">
-                {t('admin.events.attendeesTab.optRejected')}
-                {attendees?.summary ? ` (${attendees.summary.rejected})` : ''}
-              </option>
-              <option value="cancelled">
-                {t('admin.events.attendeesTab.optCancelled')}
-                {attendees?.summary ? ` (${attendees.summary.cancelled})` : ''}
-              </option>
-            </select>
-
-            <select
-              aria-label={t('admin.events.attendeesTab.sortAria')}
-              className="select select-inline"
-              value={attendeeSort}
-              onChange={(e) => {
-                clearSelection();
-                onSortChange(e.target.value as '-applied_at' | 'applied_at');
-              }}
-            >
-              <option value="-applied_at">{t('admin.events.attendeesTab.sortNewest')}</option>
-              <option value="applied_at">{t('admin.events.attendeesTab.sortOldest')}</option>
-            </select>
-
-            {onToggleStaleOnly ? (
-              <button
-                type="button"
-                className="filter-chip"
-                aria-pressed={staleFilterActive}
-                onClick={() => {
-                  clearSelection();
-                  onToggleStaleOnly();
-                }}
-              >
-                <Clock size={14} aria-hidden="true" />
-                <span>
-                  {t('admin.events.attendeesTab.staleChipLabel')}
-                  {stalePendingCount > 0 ? ` (${stalePendingCount})` : ''}
-                </span>
-              </button>
             ) : null}
-
-            {attendees?.summary ? (
-              <Badge tone="neutral" className="tabular-nums">
-                {t('admin.events.attendeesTab.checkedInSummary', {
-                  checked: attendees.summary.checked_in ?? 0,
-                  registered: attendees.summary.registered,
-                })}
-              </Badge>
-            ) : null}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label={t('admin.events.attendeesTab.csvScopeAria')}
-              className="select select-inline"
-              value={csvInclude}
-              onChange={(e) => onCsvIncludeChange(e.target.value as 'confirmed' | 'all')}
-            >
-              <option value="confirmed">{t('admin.events.attendeesTab.csvConfirmed')}</option>
-              <option value="all">{t('admin.events.attendeesTab.csvAll')}</option>
-            </select>
+            <option value="pending">
+              Pending review
+              {attendees?.summary ? ` (${attendees.summary.pending})` : ""}
+            </option>
+            <option value="registered">
+              Approved
+              {attendees?.summary ? ` (${attendees.summary.registered})` : ""}
+            </option>
+            <option value="rejected">
+              Rejected
+              {attendees?.summary ? ` (${attendees.summary.rejected})` : ""}
+            </option>
+            <option value="cancelled">
+              Canceled
+              {attendees?.summary ? ` (${attendees.summary.cancelled})` : ""}
+            </option>
+          </NativeSelect>
+        </AdminFilterField>
+        <AdminFilterField label="Sort by" htmlFor="event-attendee-sort">
+          <NativeSelect
+            id="event-attendee-sort"
+            value={attendeeSort}
+            onChange={(e) => {
+              clearSelection();
+              onSortChange(e.target.value as "-applied_at" | "applied_at");
+            }}
+          >
+            <option value="-applied_at">Newest first</option>
+            <option value="applied_at">Oldest first</option>
+          </NativeSelect>
+        </AdminFilterField>
+        <AdminFilterField label="CSV scope" htmlFor="event-attendee-csv">
+          <NativeSelect
+            id="event-attendee-csv"
+            aria-label="CSV export scope"
+            value={csvInclude}
+            onChange={(e) =>
+              onCsvIncludeChange(e.target.value as "confirmed" | "all")
+            }
+          >
+            <option value="confirmed">Confirmed</option>
+            <option value="all">All statuses</option>
+          </NativeSelect>
+        </AdminFilterField>
+        <div className="ui-flex ui-flex-wrap ui-items-end ui-gap-2 md:col-span-2 xl:col-span-3">
+          {showSelection ? (
             <Button
-              variant="outline"
-              size="sm"
-              loading={exportingCsv}
-              onClick={onExportRosterCsv}
+              variant={attendeeStaleOnly ? "primary" : "outline"}
+              size="lg"
+              aria-pressed={attendeeStaleOnly}
+              onClick={() => {
+                clearSelection();
+                onToggleStaleOnly();
+              }}
             >
-              <Download size={14} aria-hidden="true" />
-              {t('admin.events.attendeesTab.exportCsvBtn')}
+              <Clock size={14} aria-hidden="true" />
+              Pending &gt; 48h{stalePendingCount > 0 ? ` (${stalePendingCount})` : ""}
             </Button>
+          ) : null}
+          <Button
+            variant="outline"
+            size="lg"
+            loading={exportingCsv}
+            onClick={onExportRosterCsv}
+          >
+            <Download size={14} aria-hidden="true" />
+            Export attendees CSV
+          </Button>
+          <Button asChild variant="secondary" size="lg">
             <Link
               to={`/admin/registrations?event_id=${encodeURIComponent(event.id)}`}
-              className="btn btn-outline btn-sm"
             >
-              {t('admin.events.attendeesTab.openQueueLink')}
+              Open review queue
             </Link>
-          </div>
+          </Button>
+          {attendees?.summary ? (
+            <Badge tone="neutral">
+              Checked in: {attendees.summary.checked_in ?? 0} /{" "}
+              {attendees.summary.registered} approved
+            </Badge>
+          ) : null}
         </div>
-      </Card>
+      </AdminFilterBar>
+
+      {batchSuccessMsg ? <Alert tone="success">{batchSuccessMsg}</Alert> : null}
+      {selectionNotice ? <Alert tone="info">{selectionNotice}</Alert> : null}
 
       {attendeesLoading && !attendees ? (
-        <LoadingState label={t('admin.events.attendeesTab.loading')} />
+        <LoadingState label="Loading attendees..." />
       ) : !attendees || attendees.data.length === 0 ? (
-        <EmptyState title={t('admin.events.attendeesTab.emptyTitle')} />
+        <EmptyState title="No attendees yet." />
       ) : (
         <>
-          <div className="table-wrap" tabIndex={0} role="region" aria-label={t('tables.regions.eventAttendees')}>
-            <table className="table table-responsive-cards">
-              <thead>
-                <tr>
-                  {showSelection ? (
-                    <th scope="col" className="table-checkbox-col">
-                      <input
-                        type="checkbox"
-                        className="table-checkbox"
-                        aria-label={t('admin.events.attendeesTab.selectAllAria')}
-                        checked={allVisibleSelected}
-                        disabled={selectableRows.length === 0}
-                        onChange={toggleSelectAllVisible}
-                      />
-                    </th>
-                  ) : null}
-                  <th scope="col">{t('tables.cols.fullName')}</th>
-                  <th scope="col">{t('tables.cols.email')}</th>
-                  <th scope="col">{t('tables.cols.status')}</th>
-                  <th scope="col">{t('tables.cols.checkIn')}</th>
-                  <th scope="col">{t('tables.cols.reason')}</th>
-                  <th scope="col">{t('tables.cols.time')}</th>
-                  <th scope="col">{t('tables.cols.actions')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {attendees.data.map((row) => {
-                  const effectiveStatus = computeEffectiveRegistrationStatus(
-                    row.status,
-                    event.status,
-                    event.starts_at,
-                    row.effective_status,
-                  );
-                  const sourceBadge =
-                    row.capacity_source === 'targeted_extra'
-                      ? capacitySourceLabel(row.capacity_source)
-                      : null;
-                  const reasonText = row.application?.reason?.trim();
-                  const reasonChars = reasonText ? Array.from(reasonText) : [];
-                  const previewReason =
-                    reasonChars.length > 90
-                      ? `${reasonChars.slice(0, 90).join('')}…`
-                      : reasonText;
-                  const isOwnApplication =
-                    row.review?.approve_blocked_reason === 'own_application';
-                  const isSelected = effectiveSelectedIds.includes(row.id);
-
-                  return (
-                    <tr key={row.id}>
-                      {showSelection ? (
-                        <td data-label={t('tables.cols.select')} className="table-checkbox-col">
-                          <input
-                            type="checkbox"
-                            className="table-checkbox"
-                            aria-label={t('admin.events.attendeesTab.selectRowAria', {
-                              name: row.attendee.name,
-                            })}
-                            checked={isSelected}
-                            disabled={row.status !== 'pending' || isOwnApplication}
-                            title={
-                              isOwnApplication
-                                ? t('admin.events.attendeesTab.ownAppTitle')
-                                : undefined
-                            }
-                            onChange={() => toggleRow(row.id)}
-                          />
-                        </td>
-                      ) : null}
-                      <td data-label={t('tables.cols.fullName')} className="font-medium">{row.attendee.name}</td>
-                      <td data-label={t('tables.cols.email')}>{row.attendee.email ?? t('common.emptyDash')}</td>
-                      <td data-label={t('tables.cols.status')}>
-                        <div className="flex items-center gap-1 flex-wrap">
-                          <Badge tone={registrationStatusBadgeTone(effectiveStatus)}>
-                            {registrationStatusLabel(effectiveStatus, row.status)}
-                          </Badge>
-                          {sourceBadge ? <Badge tone="outline">{sourceBadge}</Badge> : null}
-                        </div>
-                      </td>
-                      <td data-label={t('tables.cols.checkIn')}>
-                        {row.checked_in_at ? (
-                          <Badge tone="ink" className="tabular-nums">
-                            {formatCheckInRosterStatus(row.checked_in_at, row.check_in_method)}
-                          </Badge>
-                        ) : (
-                          <span className="text-xs text-muted">
-                            {t('admin.events.attendeesTab.checkInPending')}
-                          </span>
-                        )}
-                      </td>
-                      <td data-label={t('tables.cols.reason')} className="text-xs text-muted cell-max-260">
-                        {previewReason || t('admin.events.attendeesTab.legacyDirectReg')}
-                      </td>
-                      <td data-label={t('tables.cols.time')} className="tabular-nums text-xs text-muted">
-                        {row.applied_at ? (
-                          <div>
-                            {t('admin.events.attendeesTab.appliedAtPrefix')}
-                            {formatEventDateTime(row.applied_at)}
-                          </div>
+          {mobile ? (
+            <div className="ui-flex-col ui-gap-4">
+              {showSelection ? (
+                <div className="ui-flex ui-items-center ui-justify-between rounded-md border border-solid border-border-hairline bg-surface-muted px-4 py-3">
+                  <label className="ui-flex ui-items-center ui-gap-2 text-sm font-medium text-text-strong">
+                    <Checkbox
+                      className="ui-touch-target"
+                      aria-label="Select all visible applications"
+                      checked={allVisibleSelected}
+                      disabled={selectableRows.length === 0}
+                      onCheckedChange={(checked) => handleSelectAll(checked === true)}
+                    />
+                    Select all visible ({selectableRows.length})
+                  </label>
+                </div>
+              ) : null}
+              {attendees.data.map((row) => {
+                const status = effective(row);
+                const reason = row.application?.reason?.trim();
+                const isOwnApplication =
+                  row.review?.approve_blocked_reason === "own_application";
+                const isSelected = effectiveSelectedIds.includes(row.id);
+                return (
+                  <AdminMobileCard
+                    key={row.id}
+                    title={row.attendee.name}
+                    subtitle={row.attendee.email ?? "—"}
+                    status={
+                      <Badge tone={registrationStatusBadgeTone(status)}>
+                        {registrationStatusLabel(status, row.status)}
+                      </Badge>
+                    }
+                    summary={
+                      row.checked_in_at
+                        ? formatCheckInRosterStatus(
+                            row.checked_in_at,
+                            row.check_in_method,
+                          )
+                        : "Not checked in"
+                    }
+                    details={
+                      <div className="ui-flex-col ui-gap-2">
+                        {showSelection ? (
+                          <label className="ui-flex ui-items-center ui-gap-2 text-sm font-medium text-text-strong">
+                            <Checkbox
+                              className="ui-touch-target"
+                              aria-label={`Select application from ${row.attendee.name}`}
+                              checked={isSelected}
+                              disabled={row.status !== "pending" || isOwnApplication}
+                              onCheckedChange={(checked) =>
+                                setRowSelected(row.id, checked === true)
+                              }
+                            />
+                            {isOwnApplication
+                              ? "Cannot batch-review own application"
+                              : "Select for batch review"}
+                          </label>
                         ) : null}
-                        {row.registered_at ? (
-                          <div>
-                            {t('admin.events.attendeesTab.approvedAtPrefix')}
-                            {formatEventDateTime(row.registered_at)}
-                          </div>
-                        ) : (
-                          <div>
-                            {t('admin.events.attendeesTab.approvedAtPrefix')}
-                            {t('common.emptyDash')}
-                          </div>
-                        )}
-                      </td>
-                      <td data-label={t('tables.cols.actions')}>
-                        <Link
-                          to={`/admin/registrations/${row.id}`}
-                          className="btn btn-outline btn-sm"
-                        >
-                          {t('admin.events.attendeesTab.detailBtn')}
+                        <div>
+                          {reason || "Direct registration (earlier version)"}
+                        </div>
+                        <div className="font-mono">
+                          {row.applied_at
+                            ? `Submitted: ${formatEventDateTime(row.applied_at)}`
+                            : "Submitted: —"}
+                        </div>
+                        {row.capacity_source === "targeted_extra" ? (
+                          <Badge tone="outline">
+                            {capacitySourceLabel(row.capacity_source)}
+                          </Badge>
+                        ) : null}
+                      </div>
+                    }
+                    actions={
+                      <Button asChild variant="outline" size="lg">
+                        <Link to={`/admin/registrations/${row.id}`}>
+                          Details
                         </Link>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </Button>
+                    }
+                  />
+                );
+              })}
+            </div>
+          ) : null}
+          {!mobile ? (
+            <AdminTableRegion label="Attendee list">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    {showSelection ? (
+                      <TableHead className="w-12">
+                        <Checkbox
+                          className="ui-touch-target"
+                          aria-label="Select all visible applications"
+                          checked={allVisibleSelected}
+                          disabled={selectableRows.length === 0}
+                          onCheckedChange={(checked) => handleSelectAll(checked === true)}
+                        />
+                      </TableHead>
+                    ) : null}
+                    <TableHead>Name</TableHead>
+                    <TableHead>Email</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Check-in</TableHead>
+                    <TableHead>Reason for attending</TableHead>
+                    <TableHead>Time</TableHead>
+                    <TableHead>Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {attendees.data.map((row) => {
+                    const status = effective(row);
+                    const reason = row.application?.reason?.trim();
+                    const isOwnApplication =
+                      row.review?.approve_blocked_reason === "own_application";
+                    const isSelected = effectiveSelectedIds.includes(row.id);
+                    return (
+                      <TableRow key={row.id}>
+                        {showSelection ? (
+                          <TableCell>
+                            <Checkbox
+                              className="ui-touch-target"
+                              aria-label={`Select application from ${row.attendee.name}`}
+                              checked={isSelected}
+                              disabled={row.status !== "pending" || isOwnApplication}
+                              title={
+                                isOwnApplication
+                                  ? "You cannot approve or reject your own application"
+                                  : undefined
+                              }
+                              onCheckedChange={(checked) =>
+                                setRowSelected(row.id, checked === true)
+                              }
+                            />
+                          </TableCell>
+                        ) : null}
+                        <TableCell className="whitespace-normal font-medium">
+                          {row.attendee.name}
+                        </TableCell>
+                        <TableCell className="whitespace-normal">
+                          {row.attendee.email ?? "—"}
+                        </TableCell>
+                        <TableCell>
+                          <Badge tone={registrationStatusBadgeTone(status)}>
+                            {registrationStatusLabel(status, row.status)}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="whitespace-normal">
+                          {row.checked_in_at
+                            ? formatCheckInRosterStatus(
+                                row.checked_in_at,
+                                row.check_in_method,
+                              )
+                            : "Not checked in"}
+                        </TableCell>
+                        <TableCell className="whitespace-normal text-xs text-text-muted">
+                          {reason || "Direct registration (earlier version)"}
+                        </TableCell>
+                        <TableCell className="whitespace-normal font-mono text-xs text-text-muted">
+                          {row.applied_at
+                            ? formatEventDateTime(row.applied_at)
+                            : "—"}
+                        </TableCell>
+                        <TableCell>
+                          <Button asChild variant="outline" size="sm">
+                            <Link to={`/admin/registrations/${row.id}`}>
+                              Details
+                            </Link>
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </AdminTableRegion>
+          ) : null}
 
           {showSelection && effectiveSelectedIds.length > 0 ? (
             <div
-              className="batch-selection-bar"
+              className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-muted p-4"
               role="region"
-              aria-label={t('admin.events.attendeesTab.batchBarAria')}
+              aria-label="Batch review actions"
             >
-              <div className="batch-selection-summary">
-                <strong>
-                  {t('admin.events.attendeesTab.batchSelectedBefore')}
-                  <span className="tabular-nums">{effectiveSelectedIds.length}</span>
-                  {t('admin.events.attendeesTab.batchSelectedAfter')}
-                </strong>
+              <div className="text-sm text-text-strong">
+                Selected <strong className="tabular-nums">{effectiveSelectedIds.length}</strong>{" "}
+                {effectiveSelectedIds.length === 1 ? "application" : "applications"}
                 {extraSlotSelectedCount > 0 ? (
-                  <span className="text-muted">
-                    {t('admin.events.attendeesTab.batchSplitSummary', {
-                      general: generalSelectedCount,
-                      extra: extraSlotSelectedCount,
-                    })}
+                  <span className="text-text-muted">
+                    {" "}
+                    · {generalSelectedCount} general + {extraSlotSelectedCount} extra slot
                   </span>
                 ) : null}
               </div>
-              <div className="batch-selection-actions">
+              <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
                 <Button
                   size="sm"
                   variant="primary"
-                  onClick={() => setBatchDecision('approve')}
+                  onClick={() => setBatchDecision("approve")}
                 >
                   <Check size={14} aria-hidden="true" />
-                  {t('admin.events.attendeesTab.approveSelectedBtn', {
-                    count: effectiveSelectedIds.length,
-                  })}
+                  Approve selected ({effectiveSelectedIds.length})
                 </Button>
                 <Button
                   size="sm"
                   variant="destructive"
-                  onClick={() => setBatchDecision('reject')}
+                  onClick={() => setBatchDecision("reject")}
                 >
                   <X size={14} aria-hidden="true" />
-                  {t('admin.events.attendeesTab.rejectSelectedBtn', {
-                    count: effectiveSelectedIds.length,
-                  })}
+                  Reject selected ({effectiveSelectedIds.length})
                 </Button>
                 <Button size="sm" variant="secondary" onClick={clearSelection}>
-                  {t('admin.events.attendeesTab.clearSelectionBtn')}
+                  Clear selection
                 </Button>
               </div>
             </div>
@@ -544,24 +555,20 @@ export function AdminEventAttendeesTab({
 
       <BatchReviewModal
         open={batchDecision !== null}
-        decision={batchDecision ?? 'approve'}
+        decision={batchDecision ?? "approve"}
         eventId={event.id}
         eventTitle={event.title}
         registrationIds={effectiveSelectedIds}
         generalSelectedCount={generalSelectedCount}
         extraSlotSelectedCount={extraSlotSelectedCount}
-        capacity={attendees?.summary?.capacity ?? event.capacity}
-        generalRegisteredCount={
-          generalRegisteredCount ??
-          attendees?.summary?.general_registered ??
-          event.registered_count
-        }
+        capacity={event.capacity}
+        generalRegisteredCount={generalRegisteredCount}
         onClose={() => setBatchDecision(null)}
         onSuccess={(res) => {
           void handleBatchSuccess(res);
         }}
         onConflictRefresh={() => {
-          void onBatchRefresh?.();
+          void onBatchRefresh();
         }}
       />
     </div>

@@ -1,4 +1,4 @@
-//! Public speaker portfolio DTOs (`API-105`, Wave 3 Finding 18).
+//! Public speaker portfolio DTOs (`API-110`, Wave 3 Finding 18).
 //! Never includes PII (`email`, numeric IDs, private review/admin notes, or attendance counts).
 
 use serde::Serialize;

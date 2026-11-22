@@ -1,5 +1,5 @@
 //! Event cover banner lifecycle, precondition fencing, S3 storage mediation, and retrieval
-//! (`API-84`, `API-85`, `API-86`; Finding 7, design `2026-11-17-event-banners-and-safe-markdown.md`).
+//! (`API-89`, `API-90`, `API-91`; Finding 7, design `2026-11-17-event-banners-and-safe-markdown.md`).
 //!
 //! Global lock order (§3.3 / SYSTEM_DESIGN §5.6):
 //! 1. `events FOR UPDATE`
@@ -129,7 +129,7 @@ pub fn banner_etag(version: i64) -> String {
     format!("\"banner-{version}\"")
 }
 
-/// Parse mandatory `If-Match` precondition header for event banner mutations (`API-84`, `API-85`).
+/// Parse mandatory `If-Match` precondition header for event banner mutations (`API-89`, `API-90`).
 ///
 /// Requires a single strong ETag strictly matching `"banner-<N>"` where `<N>` is a canonical
 /// non-negative decimal integer (`0` or non-zero without leading zeroes) fitting in `i64`.
@@ -165,7 +165,7 @@ pub fn parse_if_match_header(headers: &HeaderMap) -> Result<i64, EventBannerErro
         .ok_or(EventBannerError::InvalidIfMatch)
 }
 
-/// Parse mandatory `Upload-Attempt-ID` header requiring a canonical hyphenated UUID v4 (`API-84`).
+/// Parse mandatory `Upload-Attempt-ID` header requiring a canonical hyphenated UUID v4 (`API-89`).
 pub fn parse_upload_attempt_id_header(headers: &HeaderMap) -> Result<Uuid, EventBannerError> {
     let mut values = headers.get_all("upload-attempt-id").iter();
     let Some(first) = values.next() else {
@@ -521,7 +521,7 @@ pub struct UploadResult {
     pub etag: String,
 }
 
-/// Handle `PUT /api/v1/admin/events/{event_id}/banner` (`API-84`, Finding 7 §3.2 & §3.3).
+/// Handle `PUT /api/v1/admin/events/{event_id}/banner` (`API-89`, Finding 7 §3.2 & §3.3).
 pub async fn upload_banner(
     ctx: &AppContext,
     actor: &Actor,
@@ -1049,7 +1049,7 @@ pub struct RemoveResult {
     pub changed: bool,
 }
 
-/// Handle `DELETE /api/v1/admin/events/{event_id}/banner` (`API-85`, Finding 7 §3.2 & §3.3).
+/// Handle `DELETE /api/v1/admin/events/{event_id}/banner` (`API-90`, Finding 7 §3.2 & §3.3).
 pub async fn remove_banner(
     ctx: &AppContext,
     actor: &Actor,
@@ -1132,7 +1132,7 @@ pub struct DownloadResult {
     pub etag: String,
 }
 
-/// Handle `GET /api/v1/events/{event_id}/banner/{banner_id}` (`API-86`, Finding 7 §3.2).
+/// Handle `GET /api/v1/events/{event_id}/banner/{banner_id}` (`API-91`, Finding 7 §3.2).
 ///
 /// - For `published`, `completed`, and `cancelled` events: public access allowed (`is_public = true`,
 ///   `Cache-Control: public, max-age=86400, immutable`).

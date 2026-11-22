@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { useI18n } from '../../i18n/I18nContext';
-import { getCurrentLocale, translate } from '../../i18n/localeStore';
 import {
   abandonAvatarUpload,
   ApiError,
@@ -63,7 +61,6 @@ export interface UseAvatarUploadReconcilerResult {
 /** Manages avatar file selection, chunked upload state, 412 conflict recovery, and attempt reconciliation. */
 export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
   const { user, refreshUser, setUserDirectly } = useAuth();
-  const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
   const inFlightAttemptRef = useRef<{ attemptId: string; baseVersion: string } | null>(null);
@@ -158,7 +155,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
             if (!mountedRef.current) return 'pending_reconcile';
             setUnresolvedAttemptId(attemptId);
             setPhase('needs_reconciliation');
-            setErrorMsg(translate(getCurrentLocale(), 'me.avatar.reconcileSyncError'));
+            setErrorMsg('Could not sync account status. Select Check again.');
             return 'pending_reconcile';
           }
           try {
@@ -191,8 +188,8 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           setCanImmediateRetry(false);
           setSuccessMsg(
             options?.fromCancel
-              ? translate(getCurrentLocale(), 'me.avatar.reconcileCommittedCancel')
-              : translate(getCurrentLocale(), 'me.avatar.reconcileCommittedPrev'),
+              ? 'The profile photo finished saving before cancellation.'
+              : 'The profile photo from the previous upload was saved.',
           );
           return 'committed';
         }
@@ -205,8 +202,8 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           setCanImmediateRetry(Boolean(selectedFile));
           setInfoMsg(
             options?.fromCancel
-              ? translate(getCurrentLocale(), 'me.avatar.reconcileRetiredCancel')
-              : translate(getCurrentLocale(), 'me.avatar.reconcileRetiredPrev'),
+              ? 'Photo upload canceled.'
+              : 'The previous photo upload has ended. You can choose or save a new photo.',
           );
           return 'resolved';
         }
@@ -227,8 +224,8 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           setCanImmediateRetry(Boolean(selectedFile));
           setInfoMsg(
             options?.fromCancel
-              ? translate(getCurrentLocale(), 'me.avatar.reconcileRetiredCancel')
-              : translate(getCurrentLocale(), 'me.avatar.reconcileCleanedPrev'),
+              ? 'Photo upload canceled.'
+              : 'The incomplete photo upload was cleared. You can upload a new photo.',
           );
           return 'resolved';
         } catch (abandonErr) {
@@ -242,7 +239,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
               resetLocalSelection();
               setPhase('idle');
               setCanImmediateRetry(false);
-              setSuccessMsg(translate(getCurrentLocale(), 'me.avatar.reconcileAlreadyCommitted'));
+              setSuccessMsg('Profile photo saved.');
               return 'committed';
             }
             if (abandonErr.status === 412 || abandonErr.code === 'avatar_version_conflict') {
@@ -251,7 +248,9 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
               }
               setUnresolvedAttemptId(attemptId);
               setPhase('needs_reconciliation');
-              setErrorMsg(translate(getCurrentLocale(), 'me.avatar.reconcileVersionConflict'));
+              setErrorMsg(
+                'Could not sync the profile photo version after two checks. Select Check again.',
+              );
               return 'pending_reconcile';
             }
           }
@@ -386,7 +385,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           setUnresolvedAttemptId(null);
           applyStatusSnapshot(abandonRes);
           setPhase('idle');
-          setInfoMsg(translate(getCurrentLocale(), 'me.avatar.abortCancelled'));
+          setInfoMsg('Photo upload canceled.');
         } catch (abandonErr) {
           if (!mountedRef.current) return;
           if (abandonErr instanceof ApiError) {
@@ -397,7 +396,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
               if (!mountedRef.current) return;
               resetLocalSelection();
               setPhase('idle');
-              setSuccessMsg(translate(getCurrentLocale(), 'me.avatar.abortCommitted'));
+              setSuccessMsg('The photo finished saving before cancellation.');
               return;
             }
             if (abandonErr.status === 412 || abandonErr.code === 'avatar_version_conflict') {
@@ -422,7 +421,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
       resetLocalSelection();
       setPhase('idle');
       setProgress(0);
-      setSuccessMsg(translate(getCurrentLocale(), 'me.avatar.uploadSuccess'));
+      setSuccessMsg('Profile photo updated.');
       return;
     }
 
@@ -463,7 +462,9 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
       if (!mountedRef.current) return;
       setPhase('conflict_412');
       setProgress(0);
-      setErrorMsg(translate(getCurrentLocale(), 'me.avatar.conflict412Save'));
+      setErrorMsg(
+        'The profile photo was changed elsewhere. We loaded the latest version. Review it and select Save photo again if you still want to replace it.',
+      );
       return;
     }
 
@@ -477,7 +478,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
       setPhase('idle');
       setProgress(0);
       setOtherPendingAttempt(outcome.pendingUpload);
-      setErrorMsg(translate(getCurrentLocale(), 'me.avatar.inProgressOther'));
+      setErrorMsg('A photo upload from another session or tab is still incomplete.');
       return;
     }
 
@@ -533,7 +534,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
       if (!mountedRef.current) return;
       applyStatusSnapshot(res);
       setOtherPendingAttempt(null);
-      setInfoMsg(translate(getCurrentLocale(), 'me.avatar.abandonOtherDone'));
+      setInfoMsg('Pending photo upload canceled. You can try saving the photo again now.');
     } catch (err) {
       if (!mountedRef.current) return;
       if (err instanceof ApiError) {
@@ -541,14 +542,16 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           await refreshUser();
           if (!mountedRef.current) return;
           setOtherPendingAttempt(null);
-          setInfoMsg(translate(getCurrentLocale(), 'me.avatar.abandonOtherCommitted'));
+          setInfoMsg('The pending photo upload was already saved.');
           return;
         }
         if (err.status === 412 || err.code === 'avatar_version_conflict') {
           await refreshUser();
           if (!mountedRef.current) return;
           setOtherPendingAttempt(null);
-          setErrorMsg(translate(getCurrentLocale(), 'me.avatar.abandonOtherVersionConflict'));
+          setErrorMsg(
+            'The profile photo changed. We synced the latest version. Try again.',
+          );
           return;
         }
       }
@@ -574,7 +577,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
       setUserDirectly(updated);
       resetLocalSelection();
       setPhase('idle');
-      setSuccessMsg(translate(getCurrentLocale(), 'me.avatar.removedSuccess'));
+      setSuccessMsg('Profile photo deleted.');
     } catch (err) {
       if (!mountedRef.current) return;
       if (err instanceof ApiError && (err.status === 412 || err.code === 'avatar_version_conflict')) {
@@ -582,11 +585,13 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
         if (!mountedRef.current) return;
         if (latest && !latest.avatar) {
           setPhase('idle');
-          setInfoMsg(translate(getCurrentLocale(), 'me.avatar.alreadyRemovedInfo'));
+          setInfoMsg('The profile photo was already removed.');
           return;
         }
         setPhase('conflict_412');
-        setErrorMsg(translate(getCurrentLocale(), 'me.avatar.conflict412Remove'));
+        setErrorMsg(
+          'The profile photo was changed in another session. Review the current photo and confirm again if you still want to delete it.',
+        );
         return;
       }
       setPhase('idle');
@@ -596,15 +601,15 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
 
   const statusText =
     phase === 'uploading'
-      ? t('me.avatar.statusUploading', { progress })
+      ? `Uploading photo (${progress}%)...`
       : phase === 'processing'
-        ? t('me.avatar.statusProcessing')
+        ? 'Processing photo...'
         : phase === 'reconciling'
-          ? t('me.avatar.statusReconciling')
+          ? 'Checking photo upload status...'
           : phase === 'cancelling'
-            ? t('me.avatar.statusCancelling')
+            ? 'Canceling photo upload...'
             : phase === 'removing'
-              ? t('me.avatar.statusRemoving')
+              ? 'Deleting profile photo...'
               : null;
 
   const describedByIds = ['avatar-file-hint'];

@@ -148,16 +148,16 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
       </MemoryRouter>,
     );
 
-    const sidebar = await screen.findByRole('complementary', { name: /Điều hướng quản trị/i });
-    expect(within(sidebar).getByRole('link', { name: /Sức khỏe hệ thống/i })).toHaveAttribute(
+    const sidebar = await screen.findByRole('complementary', { name: /Admin navigation/i });
+    expect(within(sidebar).getByRole('link', { name: /System status/i })).toHaveAttribute(
       'href',
       '/admin/health',
     );
-    expect(within(sidebar).getByRole('link', { name: /Nhật ký quản trị/i })).toHaveAttribute(
+    expect(within(sidebar).getByRole('link', { name: /Audit log/i })).toHaveAttribute(
       'href',
       '/admin/audit-logs',
     );
-    expect(await screen.findByText('Hệ thống hoạt động bình thường')).toBeInTheDocument();
+    expect(await screen.findByText('System is operating normally')).toBeInTheDocument();
     adminView.unmount();
 
     // Non-admin blocked on /admin/health and /admin/audit-logs
@@ -188,7 +188,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
         </AuthProvider>
       </MemoryRouter>,
     );
-    expect(await screen.findByText(/Không có quyền truy cập/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Access denied/i)).toBeInTheDocument();
     blockedHealth.unmount();
 
     render(
@@ -198,7 +198,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
         </AuthProvider>
       </MemoryRouter>,
     );
-    expect(await screen.findByText(/Không có quyền truy cập/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Access denied/i)).toBeInTheDocument();
   });
 
   it('renders healthy, degraded breaches, advisory stall, invariant checkmarks, and race-safe manual refresh on AdminHealthPage', async () => {
@@ -246,19 +246,19 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Hệ thống hoạt động bình thường')).toBeInTheDocument();
-    expect(screen.getAllByText('Đạt').length).toBeGreaterThanOrEqual(11);
+    expect(await screen.findByText('System is operating normally')).toBeInTheDocument();
+    expect(screen.getAllByText('OK').length).toBeGreaterThanOrEqual(11);
 
-    fireEvent.click(screen.getByRole('button', { name: /Làm mới/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Refresh/i }));
 
     expect(
-      await screen.findByText(/Hệ thống đang ở trạng thái suy giảm \(2 ngưỡng cảnh báo\)/i),
+      await screen.findByText(/System is degraded \(2 alert thresholds\)/i),
     ).toBeInTheDocument();
-    expect(screen.getByText('Outbox có bản ghi thất bại')).toBeInTheDocument();
-    expect(screen.getByText('Dự phòng tham dự bị treo (orphan fallback)')).toBeInTheDocument();
-    expect(screen.getByText('Lệch: 2')).toBeInTheDocument();
+    expect(screen.getByText('Outbox has failed records')).toBeInTheDocument();
+    expect(screen.getByText('Stuck attendee fallback (orphan fallback)')).toBeInTheDocument();
+    expect(screen.getByText('Mismatch: 2')).toBeInTheDocument();
     expect(
-      screen.getByText(/Cảnh báo tham khảo: 1 sự kiện có tồn đọng chuyển danh sách chờ/i),
+      screen.getByText(/Advisory: 1 event has a waitlist promotion backlog/i),
     ).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
   });
@@ -285,6 +285,22 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
         metadata: { title: 'Sự kiện nháp đã xóa' },
         created_at: '2026-11-17T15:00:00Z',
       }),
+      makeAuditLog({
+        id: '018f0000-0000-7000-8000-000000000101',
+        action: 'event.deleted',
+        actor: {
+          id: '11111111-1111-4111-8111-111111111111',
+          name: 'Quản trị viên A',
+        },
+        target: {
+          type: 'event',
+          id: '66666666-6666-4666-8666-666666666666',
+          display_name: 'Published Summit',
+          exists: false,
+        },
+        metadata: { title: 'Published Summit', previous_status: 'published' },
+        created_at: '2026-11-17T16:00:00Z',
+      }),
     ];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -294,7 +310,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
         return new Response(
           JSON.stringify({
             data: logs,
-            meta: { page: 1, page_size: 25, total_pages: 1, total_items: 2 },
+            meta: { page: 1, page_size: 25, total_pages: 1, total_items: 3 },
           }),
           { status: 200 },
         );
@@ -319,7 +335,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     );
 
     expect(await screen.findByText('Nguyễn Văn B — Rust Meetup')).toBeInTheDocument();
-    expect(screen.getByText('Bỏ qua FIFO')).toBeInTheDocument();
+    expect(screen.getByText('Skip FIFO')).toBeInTheDocument();
 
     // Live registration target is linked
     const liveLink = screen.getByRole('link', { name: 'Nguyễn Văn B — Rust Meetup' });
@@ -328,31 +344,36 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
       '/admin/registrations/22222222-2222-4222-8222-222222222222',
     );
 
-    // Deleted draft event target is plain text (not linked) with badge
+    // Deleted draft and removed published event targets are plain text (not linked) with badges
     expect(screen.queryByRole('link', { name: 'Sự kiện nháp đã xóa' })).toBeNull();
     expect(screen.getAllByText('Sự kiện nháp đã xóa').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText('Bản nháp đã xóa')).toBeInTheDocument();
+    expect(screen.getByText('Draft deleted')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Published Summit' })).toBeNull();
+    expect(screen.getAllByText('Published Summit').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Event removed').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('Removed')).toBeInTheDocument();
+    expect(screen.getByText('Published')).toBeInTheDocument();
 
     // Sync filters with URL
-    fireEvent.change(screen.getByLabelText('Lọc hành động'), {
+    fireEvent.change(screen.getByLabelText('Filter by action'), {
       target: { value: 'waitlist.promoted' },
     });
-    fireEvent.change(screen.getByLabelText('Lọc loại đối tượng'), {
+    fireEvent.change(screen.getByLabelText('Filter by target type'), {
       target: { value: 'registration' },
     });
-    fireEvent.change(screen.getByLabelText('Lọc mã quản trị viên'), {
+    fireEvent.change(screen.getByLabelText('Filter by admin ID'), {
       target: { value: '11111111-1111-4111-8111-111111111111' },
     });
-    fireEvent.change(screen.getByLabelText('Lọc mã đối tượng'), {
+    fireEvent.change(screen.getByLabelText('Filter by target ID'), {
       target: { value: '22222222-2222-4222-8222-222222222222' },
     });
-    fireEvent.change(screen.getByLabelText('Từ thời điểm'), {
+    fireEvent.change(screen.getByLabelText('From'), {
       target: { value: '2026-11-17T08:00' },
     });
-    fireEvent.change(screen.getByLabelText('Đến thời điểm'), {
+    fireEvent.change(screen.getByLabelText('To'), {
       target: { value: '2026-11-17T18:00' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Áp dụng bộ lọc/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Apply filters/i }));
 
     await waitFor(() => {
       const last = requestedUrls[requestedUrls.length - 1];
@@ -369,7 +390,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     expect(locSearch).toContain('target_type=registration');
 
     // Clear filters
-    fireEvent.click(screen.getByRole('button', { name: /Xóa bộ lọc/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Clear filters/i }));
     await waitFor(() => {
       expect(screen.getByTestId('location-search').textContent).toBe('');
     });

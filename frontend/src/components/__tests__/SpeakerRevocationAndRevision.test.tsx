@@ -62,7 +62,7 @@ function makeAdminSub(
       intent_status: 'requested',
       effective_status: 'requested',
       outcome_reason: null,
-      requested_at: '2026-11-10T09:00:00Z',
+      requested_at: null,
       resolved_at: null,
       activated_registration_id: null,
       activated_participation_status: null,
@@ -93,17 +93,6 @@ function makeOwnerSub(overrides: Partial<SpeakerSubmissionView> = {}): SpeakerSu
     status: 'revision_requested',
     effective_status: 'revision_requested',
     review_note: 'Vui lòng bổ sung phần benchmark thực tế.',
-    attendee_fallback: {
-      requested: false,
-      reason: null,
-      intent_status: null,
-      effective_status: null,
-      outcome_reason: null,
-      requested_at: null,
-      resolved_at: null,
-      activated_registration_id: null,
-      activated_participation_status: null,
-    },
     can_edit: true,
     can_manage_files: true,
     file: null,
@@ -117,6 +106,17 @@ function makeOwnerSub(overrides: Partial<SpeakerSubmissionView> = {}): SpeakerSu
     submitted_at: '2026-11-10T09:00:00Z',
     reviewed_at: '2026-11-11T09:00:00Z',
     updated_at: '2026-11-11T09:00:00Z',
+    attendee_fallback: {
+      requested: false,
+      reason: null,
+      intent_status: null,
+      effective_status: null,
+      outcome_reason: null,
+      requested_at: null,
+      resolved_at: null,
+      activated_registration_id: null,
+      activated_participation_status: null,
+    },
     ...overrides,
   };
 }
@@ -131,7 +131,7 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
     clearSession();
   });
 
-  it('supports API-94 request-changes on AdminSubmissionDetailPage, reviewing revision_requested, and SafeMarkdown rendering', async () => {
+  it('supports API-99 request-changes on AdminSubmissionDetailPage, reviewing revision_requested, and SafeMarkdown rendering', async () => {
     saveSession('admin-jwt', 3600);
     let currentSub = makeAdminSub({ status: 'pending', effective_status: 'pending' });
     const requestBodies: Record<string, unknown>[] = [];
@@ -237,26 +237,26 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
     expect(screen.getByText(/<script>alert\(1\)<\/script>/)).toBeInTheDocument();
 
     // Validation requires non-empty review_note for request-changes
-    fireEvent.click(screen.getByRole('button', { name: /Yêu cầu chỉnh sửa/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Request changes/i }));
     expect(
-      screen.getByText(/Vui lòng nhập nội dung yêu cầu chỉnh sửa/i),
+      screen.getByText(/Enter the requested changes/i),
     ).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Nội dung yêu cầu chỉnh sửa/i), {
+    fireEvent.change(screen.getByLabelText(/Requested changes/i), {
       target: { value: 'Cần bổ sung sơ đồ kiến trúc và benchmark.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Yêu cầu chỉnh sửa/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Request changes/i }));
 
     await waitFor(() => {
       expect(requestBodies).toEqual([
         { review_note: 'Cần bổ sung sơ đồ kiến trúc và benchmark.' },
       ]);
-      expect(screen.getAllByText('Cần chỉnh sửa').length).toBeGreaterThanOrEqual(2);
+      expect(screen.getAllByText('Changes requested').length).toBeGreaterThanOrEqual(2);
     });
 
     // While in revision_requested, Approve and Reject cards remain available to non-author Admin
-    expect(screen.queryByRole('button', { name: /Yêu cầu chỉnh sửa/i })).not.toBeInTheDocument();
-    const approveBtn = screen.getByRole('button', { name: /Phê duyệt diễn giả/i });
+    expect(screen.queryByRole('button', { name: /Request changes/i })).not.toBeInTheDocument();
+    const approveBtn = screen.getByRole('button', { name: /Approve speaker/i });
     expect(approveBtn).toBeEnabled();
     fireEvent.click(approveBtn);
 
@@ -266,11 +266,11 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
         expect.objectContaining({ method: 'POST' }),
       );
     });
-    expect(await screen.findByRole('button', { name: /Thu hồi bài trình bày/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Revoke talk/i })).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
   });
 
-  it('opens "Thu hồi bài trình bày" modal (API-93) for approved submissions and blocks self-revocation', async () => {
+  it('opens "Revoke talk" modal (API-98) for approved submissions and blocks self-revocation', async () => {
     saveSession('admin-jwt', 3600);
     let currentAdminId = 'admin-other';
     let currentSub = makeAdminSub({
@@ -353,15 +353,15 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Thu hồi bài trình bày')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Thu hồi bài trình bày/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /hồ sơ diễn giả của bạn/i })).toHaveAttribute(
+    expect(await screen.findByText('Revoke talk')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Revoke talk/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /your speaker profile/i })).toHaveAttribute(
       'href',
       '/me/submissions/sub-1',
     );
     selfView.unmount();
 
-    // 2. Non-author Admin opens modal and revokes via API-93
+    // 2. Non-author Admin opens modal and revokes via API-98
     currentAdminId = 'admin-other';
     render(
       <MemoryRouter initialEntries={['/admin/submissions/sub-1']}>
@@ -376,28 +376,28 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
       </MemoryRouter>,
     );
 
-    const revokeTrigger = await screen.findByRole('button', { name: /Thu hồi bài trình bày/i });
+    const revokeTrigger = await screen.findByRole('button', { name: /Revoke talk/i });
     fireEvent.click(revokeTrigger);
 
     const dialog = await screen.findByRole('dialog');
     const confirmBtn = within(dialog).getByRole('button', {
-      name: /Xác nhận thu hồi bài trình bày/i,
+      name: /Confirm revoke talk/i,
     });
     fireEvent.click(confirmBtn);
-    expect(within(dialog).getByText(/Vui lòng nhập lý do thu hồi bài trình bày/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Enter a reason for revoking the talk/i)).toBeInTheDocument();
 
-    fireEvent.change(within(dialog).getByLabelText(/Lý do thu hồi bài trình bày/i), {
+    fireEvent.change(within(dialog).getByLabelText(/Reason for revoking talk/i), {
       target: { value: 'Diễn giả bận công tác đột xuất.' },
     });
     fireEvent.click(confirmBtn);
 
     await waitFor(() => {
       expect(revokeBodies).toEqual([{ review_note: 'Diễn giả bận công tác đột xuất.' }]);
-      expect(screen.getAllByText('Đã thu hồi').length).toBeGreaterThanOrEqual(2);
+      expect(screen.getAllByText('Revoked').length).toBeGreaterThanOrEqual(2);
     });
   });
 
-  it('renders revision_requested alert + edit + API-95 resubmit and revoked alert + ticket link on MySubmissionDetailPage and MyParticipationsPage', async () => {
+  it('renders revision_requested alert + edit + API-100 resubmit and revoked alert + ticket link on MySubmissionDetailPage and MyParticipationsPage', async () => {
     saveSession('speaker-jwt', 3600);
     let mySub = makeOwnerSub({ status: 'revision_requested', effective_status: 'revision_requested' });
     let resubmitCalls = 0;
@@ -479,22 +479,22 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
     );
 
     expect(
-      await screen.findByText('Ban tổ chức yêu cầu chỉnh sửa đề xuất'),
+      await screen.findByText('Organizers requested changes'),
     ).toBeInTheDocument();
     expect(screen.getByText('Vui lòng bổ sung phần benchmark thực tế.')).toBeInTheDocument();
     // SafeMarkdown renders heading and strips raw <img>
     expect(screen.getByRole('heading', { level: 3, name: 'Tóm tắt' })).toBeInTheDocument();
     expect(revView.container.querySelector('img')).toBeNull();
-    expect(screen.getByRole('button', { name: /Chỉnh sửa đề xuất/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Edit proposal/i })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Gửi duyệt lại/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Resubmit$/i }));
     await waitFor(() => {
       expect(resubmitCalls).toBe(1);
     });
-    expect(await screen.findByText(/Đã gửi duyệt lại đề xuất diễn giả/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Speaker proposal resubmitted for review/i)).toBeInTheDocument();
     revView.unmount();
 
-    // 2. MySubmissionDetailPage in revoked state keeps "Xem vé" link visible
+    // 2. MySubmissionDetailPage in revoked state keeps "View ticket" link visible
     mySub = makeOwnerSub({
       status: 'revoked',
       effective_status: 'revoked',
@@ -513,10 +513,10 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
     );
 
     expect(
-      await screen.findByText('Bài trình bày đã bị Ban tổ chức thu hồi'),
+      await screen.findByText('Talk revoked by organizers'),
     ).toBeInTheDocument();
     expect(screen.getByText('Bài trình bày đã được thay thế.')).toBeInTheDocument();
-    const ticketLink = screen.getByRole('link', { name: /Xem vé/i });
+    const ticketLink = screen.getByRole('link', { name: /View ticket/i });
     expect(ticketLink).toHaveAttribute('href', '/me/participations/part-spk-1/ticket');
     revokedView.unmount();
 
@@ -532,12 +532,12 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
     );
 
     expect(await screen.findByText('Revoked Talk')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Xem vé/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /View ticket/i })).toHaveAttribute(
       'href',
       '/me/participations/part-spk-revoked/ticket',
     );
 
-    const statusSelect = screen.getByLabelText('Lọc trạng thái đề xuất') as HTMLSelectElement;
+    const statusSelect = screen.getByLabelText('Filter proposal status') as HTMLSelectElement;
     const optionValues = Array.from(statusSelect.options).map((o) => o.value);
     expect(optionValues).toContain('revision_requested');
     expect(optionValues).toContain('revoked');

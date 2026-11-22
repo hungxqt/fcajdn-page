@@ -1400,7 +1400,7 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
         drop(parity_db);
         parity_guard.cleanup_now().await;
 
-        // Forward-only invariant: all 37 versions recorded in `seaql_migrations`, none modified or duplicated.
+        // Forward-only invariant: all 39 versions recorded in `seaql_migrations`, none modified or duplicated.
         let expected_versions = [
             "m20220101_000001_users",
             "m20261201_000001_extend_users",
@@ -1435,10 +1435,12 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
             "m20261118_150000_add_etag_to_speaker_submission_files",
             "m20261119_000001_add_email_change_and_account_deactivation",
             "m20261119_000001_speaker_revocation_and_revision_controls",
+            "m20261120_000001_enable_full_event_removal",
             "m20261903_000001_add_event_announcements",
             "m20261904_000001_add_user_speaker_profile_fields",
             "m20261905_000001_add_user_totp_mfa",
             "m20261906_000001_add_smtp_rate_limits",
+            "m20261907_000001_hard_delete_event_announcements",
         ];
         let applied_versions: Vec<String> = query_all(
             &db,
@@ -1675,8 +1677,176 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
             tx.rollback().await.unwrap();
         }
 
+        assert!(
+            query_scalar_bool(
+                &db,
+                &format!(
+                    "SELECT has_function_privilege('{runtime_role}', 'public.f_hard_delete_event(bigint)', 'EXECUTE')"
+                ),
+            )
+            .await,
+            "app_runtime must have EXECUTE privilege on public.f_hard_delete_event(bigint)"
+        );
+        assert!(
+            !query_scalar_bool(
+                &db,
+                "SELECT has_function_privilege('public', 'public.f_hard_delete_event(bigint)', 'EXECUTE')",
+            )
+            .await,
+            "PUBLIC must NOT have EXECUTE privilege on public.f_hard_delete_event(bigint)"
+        );
+
+        let fn_admin_id = query_scalar_i64(
+            &db,
+            "INSERT INTO users (pid, email, password, api_key, name, role, status, email_verified_at) \
+             VALUES (gen_random_uuid(), 'tc-mig-12-adm@mig.test', 'x', gen_random_uuid()::text, 'Adm', 'admin', 'active', now()) \
+             RETURNING id",
+        )
+        .await;
+        let fn_att_id = query_scalar_i64(
+            &db,
+            "INSERT INTO users (pid, email, password, api_key, name, role, status, email_verified_at) \
+             VALUES (gen_random_uuid(), 'tc-mig-12-att@mig.test', 'x', gen_random_uuid()::text, 'Att', 'user', 'active', now()) \
+             RETURNING id",
+        )
+        .await;
+        db.execute_unprepared(&crate::support::event_insert_sql(
+            fn_admin_id,
+            &[
+                ("status", "'completed'"),
+                ("published_at", "now() - interval '3 days'"),
+                ("completed_at", "now() - interval '1 day'"),
+                ("starts_at", "now() - interval '2 days'"),
+                ("ends_at", "now() - interval '2 days' + interval '2 hours'"),
+                ("registered_count", "1"),
+                ("general_registered_count", "1"),
+            ],
+        ))
+        .await
+        .unwrap();
+        let fn_event_id = query_scalar_i64(&db, "SELECT id FROM events ORDER BY id DESC LIMIT 1").await;
+        let fn_event_pid = query_scalar_string(
+            &db,
+            &format!("SELECT pid::text FROM events WHERE id = {fn_event_id}"),
+        )
+        .await;
+        let fn_part_id = query_scalar_i64(
+            &db,
+            &format!(
+                "INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, registered_at, capacity_source) \
+                 VALUES (gen_random_uuid(), {fn_event_id}, {fn_att_id}, 'attendee', 'registered', now() - interval '2 days', 'general') \
+                 RETURNING id"
+            ),
+        )
+        .await;
+        let fn_ann_id = query_scalar_i64(
+            &db,
+            &format!(
+                "INSERT INTO event_announcements (pid, event_id, author_user_id, audience, subject, body_markdown) \
+                 VALUES (gen_random_uuid(), {fn_event_id}, {fn_admin_id}, 'all_confirmed', 'Event announcement', 'Doors open 30 minutes before start.') \
+                 RETURNING id"
+            ),
+        )
+        .await;
+        db.execute_unprepared(&format!(
+            "INSERT INTO attendee_applications (pid, participation_id, reason) \
+             VALUES (gen_random_uuid(), {fn_part_id}, 'Valid application reason text'); \
+             INSERT INTO event_feedbacks (pid, event_id, participation_id, user_id, overall_rating, comment) \
+             VALUES (gen_random_uuid(), {fn_event_id}, {fn_part_id}, {fn_att_id}, 5, 'Great'); \
+             INSERT INTO event_capacity_audits \
+               (pid, event_id, event_pid, actor_id, source_endpoint, previous_capacity, new_capacity, \
+                general_registered_count_snapshot, extra_registered_count_snapshot, allocated_extra_count_snapshot, \
+                auto_promoted_count, reason) \
+             VALUES (gen_random_uuid(), {fn_event_id}, '{fn_event_pid}'::uuid, {fn_admin_id}, 'event_update', 10, 20, 1, 0, 0, 0, 'Expand room'); \
+             INSERT INTO outbox_events (event_type, aggregate_type, aggregate_id, dedupe_key, fanout_upper_bound) \
+             VALUES ('event.published', 'event', {fn_event_id}, 'tc-mig-12:' || {fn_event_id}::text, 10), \
+                    ('event.announcement', 'event_announcement', {fn_ann_id}, 'tc-mig-12-ann:' || {fn_ann_id}::text, 1); \
+             INSERT INTO email_notifications (pid, notification_type, user_id, event_id, recipient_email, dedupe_key) \
+             VALUES (gen_random_uuid(), 'event_published', {fn_att_id}, {fn_event_id}, 'tc-mig-12-att@mig.test', 'tc-mig-12-email:' || {fn_event_id}::text);"
+        ))
+        .await
+        .unwrap();
+
+        {
+            let tx = db.begin().await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL ROLE {runtime_role};"))
+                .await
+                .unwrap();
+            tx.execute_unprepared(&format!(
+                "SELECT * FROM public.f_hard_delete_event({fn_event_id});"
+            ))
+            .await
+            .expect("app_runtime must be able to execute public.f_hard_delete_event");
+            tx.commit().await.unwrap();
+        }
+        assert_eq!(
+            query_scalar_i64(
+                &db,
+                &format!("SELECT count(*)::bigint FROM events WHERE id = {fn_event_id}")
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            query_scalar_i64(
+                &db,
+                &format!("SELECT count(*)::bigint FROM event_announcements WHERE event_id = {fn_event_id}")
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            query_scalar_i64(
+                &db,
+                &format!("SELECT count(*)::bigint FROM outbox_events WHERE aggregate_type = 'event_announcement' AND aggregate_id = {fn_ann_id}")
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            query_scalar_i64(
+                &db,
+                &format!("SELECT count(*)::bigint FROM event_participations WHERE event_id = {fn_event_id}")
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            query_scalar_i64(
+                &db,
+                &format!("SELECT count(*)::bigint FROM event_feedbacks WHERE event_id = {fn_event_id}")
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            query_scalar_i64(
+                &db,
+                &format!("SELECT count(*)::bigint FROM outbox_events WHERE aggregate_type = 'event' AND aggregate_id = {fn_event_id}")
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            query_scalar_i64(
+                &db,
+                &format!("SELECT count(*)::bigint FROM email_notifications WHERE event_id = {fn_event_id}")
+            )
+            .await,
+            0
+        );
+        assert!(
+            query_scalar_bool(
+                &db,
+                &format!("SELECT event_id IS NULL FROM event_capacity_audits WHERE event_pid = '{fn_event_pid}'::uuid")
+            )
+            .await,
+            "event_capacity_audits must survive deletion with event_id = NULL"
+        );
+
         db.execute_unprepared(&format!(
             "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM {runtime_role}; \
+             REVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public FROM {runtime_role}; \
              REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM {runtime_role}; \
              REVOKE USAGE ON SCHEMA public FROM {runtime_role};"
         ))

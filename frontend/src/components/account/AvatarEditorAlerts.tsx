@@ -1,5 +1,4 @@
 import { RefreshCw } from 'lucide-react';
-import { useI18n } from '../../i18n/I18nContext';
 import { formatEventDateTime } from '../../lib/format';
 import type { AvatarUploadErrorPayload } from '../../types/api';
 import { Alert } from '../ui/Alert';
@@ -42,8 +41,6 @@ export function AvatarEditorAlerts({
   onAbandonOtherPending,
   onRetryUpload,
 }: AvatarEditorAlertsProps) {
-  const { t } = useI18n();
-
   return (
     <>
       {errorMsg ? (
@@ -54,7 +51,7 @@ export function AvatarEditorAlerts({
             phase === 'needs_reconciliation' && unresolvedAttemptId ? (
               <Button size="sm" variant="outline" onClick={() => onReconcile(unresolvedAttemptId)}>
                 <RefreshCw size={14} aria-hidden="true" />
-                {t('me.avatar.reconcileBtn')}
+                Check again
               </Button>
             ) : otherPendingAttempt ? (
               <Button
@@ -63,7 +60,7 @@ export function AvatarEditorAlerts({
                 loading={cancellingOther}
                 onClick={onAbandonOtherPending}
               >
-                {t('me.avatar.abandonOtherBtn')}
+                Cancel pending upload
               </Button>
             ) : canImmediateRetry && selectedFile ? (
               <Button
@@ -72,7 +69,7 @@ export function AvatarEditorAlerts({
                 disabled={isBusy || blockedByReconciliation || retryCountdown > 0}
                 onClick={onRetryUpload}
               >
-                {t('me.avatar.retryNowBtn')}
+                Try again now
               </Button>
             ) : undefined
           }
@@ -80,14 +77,12 @@ export function AvatarEditorAlerts({
           <div id="avatar-editor-error">{errorMsg}</div>
           {otherPendingAttempt?.upload_expires_at ? (
             <div className="text-xs mt-1">
-              {t('me.avatar.expiresAt', {
-                time: formatEventDateTime(otherPendingAttempt.upload_expires_at),
-              })}
+              Pending upload expires at: {formatEventDateTime(otherPendingAttempt.upload_expires_at)}
             </div>
           ) : null}
           {retryCountdown > 0 ? (
             <div className="text-xs mt-1 tabular-nums">
-              {t('me.avatar.waitSeconds', { seconds: retryCountdown })}
+              Wait {retryCountdown} seconds before trying again.
             </div>
           ) : null}
         </Alert>

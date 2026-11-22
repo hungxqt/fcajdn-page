@@ -1,4 +1,4 @@
-//! JSON view types for organizer event announcements (`API-102..104`).
+//! JSON view types for organizer event announcements (`API-107..109`).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -10,7 +10,7 @@ use crate::{
     views::{common::rfc3339, speaker_submissions::ReviewerView},
 };
 
-/// Per-announcement email delivery breakdown (`API-102` / `API-103`).
+/// Per-announcement email delivery breakdown (`API-107` / `API-108`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, TS)]
 pub struct AnnouncementDeliveryView {
     #[ts(type = "number")]
@@ -40,7 +40,7 @@ impl From<StatusCounts> for AnnouncementDeliveryView {
     }
 }
 
-/// Admin announcement item (`API-102`, `API-103`).
+/// Admin announcement item (`API-107`, `API-108`).
 #[derive(Debug, Clone, Serialize, TS)]
 pub struct AdminAnnouncementView {
     pub id: Uuid,
@@ -84,7 +84,7 @@ impl AdminAnnouncementView {
     }
 }
 
-/// Participant-visible announcement item (`API-104`).
+/// Participant-visible announcement item (`API-109`).
 /// Omits admin-only delivery metrics and author user ID/email.
 #[derive(Debug, Clone, Serialize, TS)]
 pub struct ParticipantAnnouncementView {

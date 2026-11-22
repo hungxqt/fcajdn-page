@@ -1,7 +1,7 @@
 import { Button } from '../ui/Button';
 import { TextareaField } from '../ui/FormFields';
 import { Modal } from '../ui/Modal';
-import { useI18n } from '../../i18n/I18nContext';
+import { RemoveEventModal } from './RemoveEventModal';
 import type { EventView } from '../../types/api';
 
 export function AdminEventLifecycleModals({
@@ -11,6 +11,7 @@ export function AdminEventLifecycleModals({
   cancelOpen,
   cancelReason,
   deleteOpen,
+  deleteError,
   onClosePublish,
   onConfirmPublish,
   onCloseCancel,
@@ -25,6 +26,7 @@ export function AdminEventLifecycleModals({
   cancelOpen: boolean;
   cancelReason: string;
   deleteOpen: boolean;
+  deleteError?: string | null;
   onClosePublish: () => void;
   onConfirmPublish: () => void;
   onCloseCancel: () => void;
@@ -33,77 +35,62 @@ export function AdminEventLifecycleModals({
   onCloseDelete: () => void;
   onConfirmDelete: () => void;
 }) {
-  const { t } = useI18n();
   return (
     <>
       <Modal
         open={publishOpen}
-        title={t('admin.events.lifecycle.publishTitle')}
+        title="Publish event"
         onClose={() => !busyAction && onClosePublish()}
         footer={
           <>
             <Button variant="secondary" onClick={onClosePublish} disabled={busyAction}>
-              {t('common.cancel')}
+              Cancel
             </Button>
             <Button loading={busyAction} onClick={onConfirmPublish}>
-              {t('admin.events.lifecycle.publishConfirm')}
+              Confirm publish
             </Button>
           </>
         }
       >
         <p className="text-muted m-0">
-          {t('admin.events.lifecycle.publishBodyBefore')}
-          <strong>{event.title}</strong>
-          {t('admin.events.lifecycle.publishBodyAfter')}
+          After you publish <strong>{event.title}</strong>, the event becomes public and the system
+          sends notification emails to users who subscribed for updates.
         </p>
       </Modal>
 
       <Modal
         open={cancelOpen}
-        title={t('admin.events.lifecycle.cancelTitle')}
+        title="Cancel event"
         onClose={() => !busyAction && onCloseCancel()}
         footer={
           <>
             <Button variant="secondary" onClick={onCloseCancel} disabled={busyAction}>
-              {t('admin.events.lifecycle.cancelBack')}
+              Back
             </Button>
             <Button variant="destructive" loading={busyAction} onClick={onConfirmCancel}>
-              {t('admin.events.lifecycle.cancelConfirm')}
+              Confirm cancellation
             </Button>
           </>
         }
       >
         <TextareaField
           id="cancel-event-reason"
-          label={t('admin.events.lifecycle.cancelReasonLabel')}
+          label="Cancellation reason"
           required
-          placeholder={t('admin.events.lifecycle.cancelReasonPlaceholder')}
+          placeholder="Enter a reason to show to attendees and speakers..."
           value={cancelReason}
           onChange={(e) => onCancelReasonChange(e.target.value)}
         />
       </Modal>
 
-      <Modal
+      <RemoveEventModal
         open={deleteOpen}
-        title={t('admin.events.lifecycle.deleteTitle')}
-        onClose={() => !busyAction && onCloseDelete()}
-        footer={
-          <>
-            <Button variant="secondary" onClick={onCloseDelete} disabled={busyAction}>
-              {t('admin.events.lifecycle.deleteKeep')}
-            </Button>
-            <Button variant="destructive" loading={busyAction} onClick={onConfirmDelete}>
-              {t('admin.events.lifecycle.deleteConfirm')}
-            </Button>
-          </>
-        }
-      >
-        <p className="text-muted m-0">
-          {t('admin.events.lifecycle.deleteBodyBefore')}
-          <strong>{event.title}</strong>
-          {t('admin.events.lifecycle.deleteBodyAfter')}
-        </p>
-      </Modal>
+        event={event}
+        busy={busyAction}
+        error={deleteError}
+        onClose={onCloseDelete}
+        onConfirm={onConfirmDelete}
+      />
     </>
   );
 }

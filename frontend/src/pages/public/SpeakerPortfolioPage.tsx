@@ -7,7 +7,6 @@ import { Button } from '../../components/ui/Button';
 import { Badge, Card } from '../../components/ui/Card';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
 import { SafeMarkdown } from '../../components/ui/SafeMarkdown';
-import { useI18n } from '../../i18n/I18nContext';
 import { ApiError, getSpeakerPortfolio } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import {
@@ -23,7 +22,6 @@ import type { SpeakerPortfolioView } from '../../types/api';
 
 export function SpeakerPortfolioPage() {
   const { speakerId } = useParams<{ speakerId: string }>();
-  const { t } = useI18n();
 
   const [portfolio, setPortfolio] = useState<SpeakerPortfolioView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -33,13 +31,13 @@ export function SpeakerPortfolioPage() {
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
   const pageTitle = portfolio
-    ? t('routes.speakerProfilePrefix', { name: portfolio.speaker.name })
+    ? `Speaker: ${portfolio.speaker.name}`
     : notFound
-      ? t('routes.speakerNotFound')
+      ? 'Speaker not found'
       : loadError
-        ? t('routes.speakerProfileFallback')
+        ? 'Speaker portfolio'
         : null;
-  useDocumentTitle(pageTitle, { fallbackTitle: t('routes.speakerProfileFallback') });
+  useDocumentTitle(pageTitle, { fallbackTitle: 'Speaker portfolio' });
 
   useEffect(() => {
     if (!speakerId) return;
@@ -86,22 +84,22 @@ export function SpeakerPortfolioPage() {
 
   if (loading) {
     return (
-      <div className="page-narrow-860">
-        <LoadingState label={t('pub.speakerPortfolio.loading')} />
+      <div className="mx-auto w-full max-w-(--layout-reading-max)">
+        <LoadingState label="Loading speaker portfolio…" />
       </div>
     );
   }
 
   if (notFound) {
     return (
-      <div className="page-narrow-860 flex flex-col gap-4">
+      <div className="mx-auto flex w-full max-w-(--layout-reading-max) flex-col gap-4">
         <EmptyState
-          title={t('pub.speakerPortfolio.notFoundTitle')}
-          description={t('pub.speakerPortfolio.notFoundDesc')}
+          title="Speaker profile not found"
+          description="This speaker account does not exist or has no approved public talks yet."
           action={
-            <Link to="/events" className="btn btn-primary">
-              {t('pub.speakerPortfolio.viewEventsBtn')}
-            </Link>
+            <Button asChild>
+              <Link to="/events">Browse events</Link>
+            </Button>
           }
         />
       </div>
@@ -110,12 +108,12 @@ export function SpeakerPortfolioPage() {
 
   if (loadError || !portfolio) {
     return (
-      <div className="page-narrow-860 flex flex-col gap-4">
-        <Alert tone="destructive">{loadError ?? t('pub.speakerPortfolio.loadErrorFallback')}</Alert>
+      <div className="mx-auto flex w-full max-w-(--layout-reading-max) flex-col gap-4">
+        <Alert tone="destructive">{loadError ?? 'Could not load speaker portfolio.'}</Alert>
         <div>
-          <Link to="/events" className="btn btn-secondary btn-sm">
-            {t('pub.speakerPortfolio.backToEventsBtn')}
-          </Link>
+          <Button asChild variant="secondary" size="sm">
+            <Link to="/events">Back to events</Link>
+          </Button>
         </div>
       </div>
     );
@@ -129,21 +127,21 @@ export function SpeakerPortfolioPage() {
   ].filter((link): link is { key: string; label: string; href: string } => Boolean(link.href));
 
   return (
-    <div className="page-narrow-860 flex flex-col gap-6">
+    <div className="mx-auto flex w-full max-w-(--layout-reading-max) flex-col gap-6">
       <div>
-        <Link to="/events" className="text-sm text-subtle link-underline">
-          {t('pub.speakerPortfolio.backToEventsLink')}
+        <Link to="/events" className="text-sm text-text-subtle underline underline-offset-4 hover:text-text-strong">
+          &larr; Back to events
         </Link>
       </div>
 
       <Card>
-        <div className="speaker-portfolio-hero">
+        <div className="flex flex-wrap items-start gap-5">
           <PublicSpeakerAvatar name={speaker.name} avatarUrl={speaker.avatar_url} size="lg" />
-          <div className="flex-1">
-            <div className="flex items-center gap-2 flex-wrap">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
               <Badge tone="neutral">
                 <Mic size={12} aria-hidden="true" />
-                {t('pub.speakerPortfolio.speakerBadgeCount', { count: total_talks })}
+                {total_talks} {total_talks === 1 ? 'public talk' : 'public talks'}
               </Badge>
             </div>
             <h1 className="page-title mt-2">{speaker.name}</h1>
@@ -152,16 +150,16 @@ export function SpeakerPortfolioPage() {
             ) : null}
 
             {socialLinks.length > 0 ? (
-              <div className="speaker-links-row mt-3">
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 {socialLinks.map((link) => (
                   <a
                     key={link.key}
                     href={link.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="speaker-link-pill"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-solid border-border-hairline bg-surface-base px-2.5 py-1 text-xs font-medium text-text-strong no-underline hover:border-border-strong hover:underline"
                   >
-                    {link.label}
+                    <span>{link.label}</span>
                     <ExternalLink size={12} aria-hidden="true" />
                   </a>
                 ))}
@@ -172,8 +170,8 @@ export function SpeakerPortfolioPage() {
 
         {speaker.bio ? (
           <div className="mt-5">
-            <h2 className="section-title">{t('pub.speakerPortfolio.bioHeading')}</h2>
-            <p className="pre-line m-0 text-sm text-secondary">{speaker.bio}</p>
+            <h2 className="section-title">Bio</h2>
+            <p className="m-0 whitespace-pre-line text-sm text-text-muted">{speaker.bio}</p>
           </div>
         ) : null}
       </Card>
@@ -182,7 +180,7 @@ export function SpeakerPortfolioPage() {
 
       <section aria-labelledby="speaker-talks-heading" className="flex flex-col gap-4">
         <h2 id="speaker-talks-heading" className="section-title m-0">
-          {t('pub.speakerPortfolio.talksHeading', { count: total_talks })}
+          Public sessions ({total_talks})
         </h2>
 
         {talks.map((talk) => {
@@ -194,30 +192,28 @@ export function SpeakerPortfolioPage() {
           const slide = talk.shared_slide;
           return (
             <Card key={talk.submission_id}>
-              <div className="flex items-start justify-between gap-3 flex-wrap">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={talk.event.status === 'completed' ? 'neutral' : 'ink'}>
-                      {talk.event.status === 'completed'
-                        ? t('pub.speakerPortfolio.statusCompleted')
-                        : t('pub.speakerPortfolio.statusPublished')}
+                      {talk.event.status === 'completed' ? 'Completed' : 'Published'}
                     </Badge>
                     <Badge tone="outline">{locationTypeLabel(talk.event.location_type)}</Badge>
                     {talk.estimated_duration_minutes ? (
                       <Badge tone="outline" className="tabular-nums">
                         <Clock size={12} aria-hidden="true" />
-                        {t('pub.speakerPortfolio.durationMinutes', {
-                          minutes: talk.estimated_duration_minutes,
-                        })}
+                        {talk.estimated_duration_minutes} min
                       </Badge>
                     ) : null}
                   </div>
-                  <h3 className="program-item-title mt-2">{talk.topic_title}</h3>
-                  <div className="text-sm text-subtle mt-1">
-                    {t('pub.speakerPortfolio.eventLabel')}{' '}
+                  <h3 className="mt-2 m-0 text-lg font-semibold text-text-strong">
+                    {talk.topic_title}
+                  </h3>
+                  <div className="mt-1 text-sm text-text-subtle">
+                    Event:{' '}
                     <Link
                       to={`/events/${encodeURIComponent(talk.event.id)}`}
-                      className="link-underline font-medium"
+                      className="font-medium text-text-strong underline underline-offset-4"
                     >
                       {talk.event.title}
                     </Link>{' '}
@@ -226,7 +222,7 @@ export function SpeakerPortfolioPage() {
                 </div>
               </div>
 
-              <div className="speaker-portfolio-meta mt-3">
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 {slotLabel ? (
                   <Badge tone="neutral" className="tabular-nums">
                     <Calendar size={12} aria-hidden="true" />
@@ -254,21 +250,21 @@ export function SpeakerPortfolioPage() {
               ) : null}
 
               {talk.tags.length > 0 ? (
-                <div className="tag-list mt-3">
+                <div className="mt-3 flex flex-wrap gap-2">
                   {talk.tags.map((tag) => (
-                    <span key={tag} className="badge badge-outline">
-                      {tag}
-                    </span>
+                    <Badge key={tag} tone="outline">
+                      #{tag}
+                    </Badge>
                   ))}
                 </div>
               ) : null}
 
               {slide ? (
-                <div className="program-slide-row mt-4">
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-sm border border-solid border-border-hairline bg-surface-subtle px-3 py-2">
                   <div className="flex items-center gap-2 text-sm">
                     <FileText size={15} aria-hidden="true" />
                     <span className="font-medium">{slide.original_filename}</span>
-                    <span className="text-xs text-subtle tabular-nums">
+                    <span className="text-xs text-text-subtle tabular-nums">
                       ({slide.file_kind.toUpperCase()} · {formatFileSize(slide.size_bytes)})
                     </span>
                   </div>
@@ -281,14 +277,14 @@ export function SpeakerPortfolioPage() {
                       onClick={() => handleDownloadSlide(talk.event.id, talk.submission_id)}
                     >
                       <Download size={14} aria-hidden="true" />
-                      {t('pub.speakerPortfolio.downloadSlideBtn')}
+                      Download slides
                     </Button>
                   ) : (
                     <Link
                       to={`/events/${encodeURIComponent(talk.event.id)}`}
-                      className="text-xs text-subtle link-underline"
+                      className="text-xs text-text-subtle underline underline-offset-4"
                     >
-                      {t('pub.speakerPortfolio.viewEventForSlide')}
+                      View event for slide access
                     </Link>
                   )}
                 </div>

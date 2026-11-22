@@ -1,83 +1,20 @@
 import { Mic, Ticket } from 'lucide-react';
-import { useI18n } from '../../i18n/I18nContext';
-import { Alert } from '../ui/Alert';
-import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { Button } from '../ui/Button';
+import { Alert } from '../ui/Alert';
+import { Card } from '../ui/Card';
 
-export function ParticipationModal({
-  open,
-  eventTitle,
-  canAttend,
-  canSpeak,
-  registering,
-  onClose,
-  onRegisterAttendee,
-  onGoApplySpeaker,
-}: {
-  open: boolean;
-  eventTitle: string;
-  canAttend: boolean;
-  canSpeak: boolean;
-  registering: boolean;
-  onClose: () => void;
-  onRegisterAttendee: () => void;
-  onGoApplySpeaker: () => void;
+export function ParticipationModal({ open, eventTitle, canAttend, canSpeak, registering, onClose, onRegisterAttendee, onGoApplySpeaker }: {
+  open: boolean; eventTitle: string; canAttend: boolean; canSpeak: boolean; registering: boolean;
+  onClose: () => void; onRegisterAttendee: () => void; onGoApplySpeaker: () => void;
 }) {
-  const { t } = useI18n();
   return (
-    <Modal
-      open={open}
-      title={t('pub.modals.roleTitle')}
-      onClose={() => !registering && onClose()}
-      footer={
-        <Button variant="secondary" onClick={onClose} disabled={registering}>
-          {t('common.close')}
-        </Button>
-      }
-    >
-      <p className="text-muted m-0 mb-3">
-        {t('pub.modals.roleIntroPrefix')} <strong>{eventTitle}</strong>{' '}
-        {t('pub.modals.roleIntroSuffix')}
-      </p>
-
-      <Alert tone="info" className="mb-4">
-        {t('pub.modals.roleTip')}
-      </Alert>
-
-      <div className="flex flex-col gap-3">
-        {canAttend ? (
-          <div className="card card-compact flex items-center justify-between gap-3 flex-wrap">
-            <div>
-              <div className="font-semibold flex items-center gap-2">
-                <Ticket size={16} aria-hidden="true" />
-                {t('pub.modals.attendeeTitle')}
-              </div>
-              <div className="text-xs text-subtle mt-1">
-                {t('pub.modals.attendeeDesc')}
-              </div>
-            </div>
-            <Button onClick={onRegisterAttendee} loading={registering}>
-              {t('pub.modals.attendeeCta')}
-            </Button>
-          </div>
-        ) : null}
-
-        {canSpeak ? (
-          <div className="card card-compact flex items-center justify-between gap-3 flex-wrap">
-            <div>
-              <div className="font-semibold flex items-center gap-2">
-                <Mic size={16} aria-hidden="true" />
-                {t('pub.modals.speakerTitle')}
-              </div>
-              <div className="text-xs text-subtle mt-1">
-                {t('pub.modals.speakerDesc')}
-              </div>
-            </div>
-            <Button variant="outline" onClick={onGoApplySpeaker} disabled={registering}>
-              {t('pub.modals.speakerCta')}
-            </Button>
-          </div>
-        ) : null}
+    <Modal open={open} title="Choose a participation role" onClose={() => !registering && onClose()} footer={<Button variant="secondary" onClick={onClose} disabled={registering}>Close</Button>}>
+      <div className="ui-flex ui-flex-col ui-gap-4">
+        <p className="ui-m-0 text-text-muted"><strong className="text-text-strong">{eventTitle}</strong> allows one role per account.</p>
+        <Alert tone="info">To become a speaker, submit a talk first.</Alert>
+        {canAttend ? <Card compact className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-4"><div className="min-w-0"><p className="ui-m-0 ui-flex ui-items-center ui-gap-2 font-semibold"><Ticket className="size-ext-16" aria-hidden="true" />Attendee</p><p className="ui-mt-2 ui-m-0 text-sm text-text-muted">Tell the organizers why you want to attend.</p></div><Button onClick={onRegisterAttendee} loading={registering}>Register</Button></Card> : null}
+        {canSpeak ? <Card compact className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-4"><div className="min-w-0"><p className="ui-m-0 ui-flex ui-items-center ui-gap-2 font-semibold"><Mic className="size-ext-16" aria-hidden="true" />Speaker</p><p className="ui-mt-2 ui-m-0 text-sm text-text-muted">Submit your talk in the three-step form.</p></div><Button variant="outline" onClick={onGoApplySpeaker} disabled={registering}>Submit a talk</Button></Card> : null}
       </div>
     </Modal>
   );

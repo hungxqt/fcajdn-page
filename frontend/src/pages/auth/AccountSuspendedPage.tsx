@@ -1,12 +1,10 @@
 import { Link, useLocation } from 'react-router-dom';
-import { Alert } from '../../components/ui/Alert';
 import { Card } from '../../components/ui/Card';
+import { Alert } from '../../components/ui/Alert';
 import { useAuth } from '../../context/AuthContext';
-import { useI18n } from '../../i18n/I18nContext';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
 export function AccountSuspendedPage() {
-  const { t } = useI18n();
   const { suspendedReason, deactivatedReason, clearSuspendedFlag, clearDeactivatedFlag } =
     useAuth();
   const location = useLocation();
@@ -20,7 +18,7 @@ export function AccountSuspendedPage() {
     deactivatedReason || navState?.accountDeactivated || navState?.status === 'deactivated',
   );
 
-  useDocumentTitle(isDeactivated ? t('routes.accountDeactivated') : t('routes.accountSuspended'));
+  useDocumentTitle(isDeactivated ? 'Account deactivated' : 'Account suspended');
 
   const handleClearFlags = () => {
     clearSuspendedFlag();
@@ -30,23 +28,28 @@ export function AccountSuspendedPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title page-title-md">
-          {isDeactivated ? t('auth.suspended.deactivatedTitle') : t('auth.suspended.suspendedTitle')}
+        <h1 className="page-title text-2xl!">
+          {isDeactivated ? 'Account deactivated' : 'Account suspended'}
         </h1>
         <Alert tone="destructive" className="mt-4">
           {isDeactivated
-            ? deactivatedReason || navState?.reason || t('auth.suspended.deactivatedFallbackAlert')
-            : suspendedReason || t('auth.suspended.suspendedFallbackAlert')}
+            ? deactivatedReason ||
+              navState?.reason ||
+              'This account has been permanently deactivated and cannot sign in or perform any actions.'
+            : suspendedReason ||
+              'Your account is currently suspended and cannot sign in or perform any actions.'}
         </Alert>
         <p className="text-sm text-muted mt-4">
-          {isDeactivated ? t('auth.suspended.deactivatedHelp') : t('auth.suspended.suspendedHelp')}
+          {isDeactivated
+            ? 'Account deactivation is permanent and cannot be reversed. You can still view public events or sign in with another account.'
+            : 'If you think this is a mistake, contact the platform admin for help restoring access.'}
         </p>
-        <div className="flex items-center gap-2 mt-6 flex-wrap">
+        <div className="flex items-center gap-2 mt-6">
           <Link to="/events" className="btn btn-primary" onClick={handleClearFlags}>
-            {t('auth.suspended.viewEventsBtn')}
+            View public events
           </Link>
           <Link to="/login" className="btn btn-secondary" onClick={handleClearFlags}>
-            {t('auth.suspended.tryAnotherAccountBtn')}
+            Try another account
           </Link>
         </div>
       </Card>

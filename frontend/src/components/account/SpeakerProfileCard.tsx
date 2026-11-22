@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from 'react';
-import { useI18n } from '../../i18n/I18nContext';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -29,7 +28,6 @@ export interface SpeakerProfileCardProps {
 }
 
 export function SpeakerProfileCard({ user, onUserUpdated }: SpeakerProfileCardProps) {
-  const { t } = useI18n();
   const [headline, setHeadline] = useState(() => user?.headline ?? '');
   const [defaultBio, setDefaultBio] = useState(() => user?.default_speaker_bio ?? '');
   const [githubUrl, setGithubUrl] = useState(() => user?.github_url ?? '');
@@ -49,11 +47,11 @@ export function SpeakerProfileCard({ user, onUserUpdated }: SpeakerProfileCardPr
       case 'default_speaker_bio':
         return validateSpeakerBio(value);
       case 'github_url':
-        return validateHttpsProfileUrl(value, t('me.speakerProfile.githubLabel'));
+        return validateHttpsProfileUrl(value, 'GitHub URL');
       case 'linkedin_url':
-        return validateHttpsProfileUrl(value, t('me.speakerProfile.linkedinLabel'));
+        return validateHttpsProfileUrl(value, 'LinkedIn URL');
       case 'website_url':
-        return validateHttpsProfileUrl(value, t('me.speakerProfile.websiteValidationLabel'));
+        return validateHttpsProfileUrl(value, 'Personal website');
     }
   };
 
@@ -135,14 +133,14 @@ export function SpeakerProfileCard({ user, onUserUpdated }: SpeakerProfileCardPr
       setLinkedinUrl(updated.linkedin_url ?? '');
       setWebsiteUrl(updated.website_url ?? '');
       onUserUpdated(updated);
-      setSuccessMsg(t('me.speakerProfile.savedSuccess'));
+      setSuccessMsg('Speaker profile updated.');
     } catch (apiErr) {
       const extracted = extractFieldErrors(apiErr);
       setServerErrors(extracted);
       if (Object.keys(extracted).length === 0) {
         setFormError(getFriendlyErrorMessage(apiErr));
       } else {
-        setFormError(t('me.speakerProfile.checkFieldsError'));
+        setFormError('Review the highlighted fields below.');
       }
     } finally {
       setSaving(false);
@@ -159,11 +157,12 @@ export function SpeakerProfileCard({ user, onUserUpdated }: SpeakerProfileCardPr
 
   return (
     <Card id="speaker-profile">
-      <h2 id="speaker-profile-heading" className="section-title">
-        {t('me.speakerProfile.title')}
-      </h2>
-      <p className="text-sm text-subtle mt-1 mb-4">
-        {t('me.speakerProfile.description')}
+      <h3 id="speaker-profile-heading" className="section-title">
+        Default speaker profile
+      </h3>
+      <p className="mt-1 mb-4 text-sm text-text-subtle">
+        Used to pre-fill future speaker proposals and displayed on your public speaker portfolio once
+        a talk is approved.
       </p>
 
       <form
@@ -177,21 +176,21 @@ export function SpeakerProfileCard({ user, onUserUpdated }: SpeakerProfileCardPr
 
         <TextInput
           id="speaker-headline"
-          label={t('me.speakerProfile.headlineLabel')}
-          placeholder={t('me.speakerProfile.headlinePlaceholder')}
+          label="Headline"
+          placeholder="Staff Software Engineer · Rust & Distributed Systems"
           value={headline}
           maxLength={HEADLINE_MAX_LENGTH}
           onChange={(e) => handleFieldChange('headline', e.target.value, setHeadline)}
           onBlur={() => handleFieldBlur('headline', headline)}
           error={mergedErrors.headline}
-          hint={t('me.speakerProfile.maxCharsHint', { max: HEADLINE_MAX_LENGTH })}
+          hint={`Up to ${HEADLINE_MAX_LENGTH} characters.`}
         />
 
         <div>
           <TextareaField
             id="speaker-default-bio"
-            label={t('me.speakerProfile.bioLabel')}
-            placeholder={t('me.speakerProfile.bioPlaceholder')}
+            label="Default speaker bio"
+            placeholder="Share your background, topics you enjoy speaking about, or past talks..."
             value={defaultBio}
             rows={4}
             onChange={(e) =>
@@ -199,61 +198,61 @@ export function SpeakerProfileCard({ user, onUserUpdated }: SpeakerProfileCardPr
             }
             onBlur={() => handleFieldBlur('default_speaker_bio', defaultBio)}
             error={mergedErrors.default_speaker_bio}
-            hint={t('me.speakerProfile.maxCharsHint', { max: SPEAKER_BIO_MAX_LENGTH })}
+            hint={`Up to ${SPEAKER_BIO_MAX_LENGTH} characters.`}
           />
-          <div className="speaker-char-counter tabular-nums">
+          <div className="mt-1 text-end text-xs tabular-nums text-text-subtle">
             {countChars(defaultBio)} / {SPEAKER_BIO_MAX_LENGTH}
           </div>
         </div>
 
         <TextInput
           id="speaker-github-url"
-          label={t('me.speakerProfile.githubLabel')}
+          label="GitHub URL"
           type="url"
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
-          placeholder={t('me.speakerProfile.githubPlaceholder')}
+          placeholder="https://github.com/your-handle"
           value={githubUrl}
           onChange={(e) => handleFieldChange('github_url', e.target.value, setGithubUrl)}
           onBlur={() => handleFieldBlur('github_url', githubUrl)}
           error={mergedErrors.github_url}
-          hint={t('me.speakerProfile.httpsHint')}
+          hint="Must begin with https://."
         />
 
         <TextInput
           id="speaker-linkedin-url"
-          label={t('me.speakerProfile.linkedinLabel')}
+          label="LinkedIn URL"
           type="url"
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
-          placeholder={t('me.speakerProfile.linkedinPlaceholder')}
+          placeholder="https://www.linkedin.com/in/your-handle"
           value={linkedinUrl}
           onChange={(e) => handleFieldChange('linkedin_url', e.target.value, setLinkedinUrl)}
           onBlur={() => handleFieldBlur('linkedin_url', linkedinUrl)}
           error={mergedErrors.linkedin_url}
-          hint={t('me.speakerProfile.httpsHint')}
+          hint="Must begin with https://."
         />
 
         <TextInput
           id="speaker-website-url"
-          label={t('me.speakerProfile.websiteLabel')}
+          label="Personal website"
           type="url"
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
-          placeholder={t('me.speakerProfile.websitePlaceholder')}
+          placeholder="https://example.com"
           value={websiteUrl}
           onChange={(e) => handleFieldChange('website_url', e.target.value, setWebsiteUrl)}
           onBlur={() => handleFieldBlur('website_url', websiteUrl)}
           error={mergedErrors.website_url}
-          hint={t('me.speakerProfile.httpsHint')}
+          hint="Must begin with https://."
         />
 
         <div className="flex justify-end">
           <Button type="submit" loading={saving}>
-            {t('me.speakerProfile.saveBtn')}
+            Save speaker profile
           </Button>
         </div>
       </form>

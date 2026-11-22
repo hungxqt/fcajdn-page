@@ -216,8 +216,8 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
     expect(screen.getByText('421 Service not available')).toBeInTheDocument();
 
     const failedRow = screen.getByText('u***@example.com').closest('tr')!;
-    // 2026-11-18T09:30:00Z in Asia/Ho_Chi_Minh is 18/11/2026, 16:30 (failed_at, not created_at 08:00)
-    expect(within(failedRow).getByText('18/11/2026, 16:30')).toBeInTheDocument();
+    // 2026-11-18T09:30:00Z in Asia/Ho_Chi_Minh is 11/18/2026, 04:30 PM (failed_at, not created_at)
+    expect(within(failedRow).getByText('11/18/2026, 04:30 PM')).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
   });
 
@@ -251,8 +251,8 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('4 chờ duyệt')).toBeInTheDocument();
-    expect(screen.getByText('7 danh sách chờ')).toBeInTheDocument();
+    expect(await screen.findByText('4 pending review')).toBeInTheDocument();
+    expect(screen.getByText('7 waitlisted')).toBeInTheDocument();
   });
 
   it('fixes AdminEventDetailPage waitlist stat card, filter option, null-safe attendee email, and submissions fallback badges', async () => {
@@ -397,19 +397,19 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
     expect(within(row).getByText('—')).toBeInTheDocument();
 
     // Stat card for waitlist + link
-    expect(screen.getByText('Danh sách chờ')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Quản lý danh sách chờ' })).toHaveAttribute(
+    expect(screen.getByText('Waitlist')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Manage waitlist' })).toHaveAttribute(
       'href',
       '/admin/waitlist?event_id=ev-det-1',
     );
-    const statusFilter = screen.getByLabelText('Lọc trạng thái người tham dự') as HTMLSelectElement;
+    const statusFilter = screen.getByLabelText('Status') as HTMLSelectElement;
     expect(statusFilter.querySelector('option[value="waitlisted"]')?.textContent).toBe(
-      'Danh sách chờ (9)',
+      'Waitlisted (9)',
     );
 
     // Submissions tab shows attendee_fallback badge
-    fireEvent.click(screen.getByRole('tab', { name: /Đề xuất diễn giả/i }));
-    expect(await screen.findByText('Đã đăng ký dự phòng tham dự')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /Speaker proposals/i }));
+    expect(await screen.findByText('Fallback requested')).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
   });
 
@@ -483,7 +483,7 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
     );
 
     expect(await screen.findByText('Zero-Drift Contracts')).toBeInTheDocument();
-    expect(screen.getByText('Đã tạo đơn tham dự dự phòng')).toBeInTheDocument();
+    expect(screen.getByText('Fallback registration created')).toBeInTheDocument();
   });
 
   it('blocks waitlisted attendees on ApplyToSpeakPage with leave-waitlist guidance before form entry', async () => {
@@ -553,12 +553,12 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
     );
 
     expect(
-      await screen.findByText(/Bạn đang nằm trong danh sách chờ tham dự cho sự kiện này/i),
+      await screen.findByText(/You are on the waitlist for this event/i),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('link', { name: 'Quay lại sự kiện để rời danh sách chờ' }),
+      screen.getByRole('link', { name: 'Return to event to leave waitlist' }),
     ).toHaveAttribute('href', '/events/ev-wl');
-    expect(screen.queryByLabelText(/Tiêu đề chủ đề/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Topic title/i)).not.toBeInTheDocument();
   });
 
   it('guards lazy /admin/events for guests & non-admins and resolves Suspense for authenticated admins', async () => {
@@ -571,7 +571,7 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
         <App />
       </MemoryRouter>,
     );
-    expect(await screen.findByRole('heading', { name: /Đăng nhập/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Sign in/i })).toBeInTheDocument();
     guestView.unmount();
     vi.restoreAllMocks();
 
@@ -609,7 +609,7 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
         <App />
       </MemoryRouter>,
     );
-    expect(await screen.findByText('Không có quyền truy cập')).toBeInTheDocument();
+    expect(await screen.findByText('Access denied')).toBeInTheDocument();
     memberView.unmount();
     clearSession();
     vi.restoreAllMocks();
@@ -698,9 +698,9 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
       </MemoryRouter>,
     );
     expect(reloadSpy).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('Không thể tải trang')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Tải lại trang' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Quay lại Sự kiện' })).toHaveAttribute('href', '/events');
+    expect(screen.getByText('App updated — reload required')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reload page' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to events' })).toHaveAttribute('href', '/events');
     expect(container.querySelector('[style]')).toBeNull();
 
     // 3. Changing resetKey clears boundary error state cleanly

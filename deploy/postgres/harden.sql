@@ -44,6 +44,10 @@ REVOKE DELETE ON smtp_rate_limits FROM app_runtime;
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;
 
+-- Controlled single-event hard removal function (runs as app_owner while keeping direct child DELETE revoked).
+REVOKE ALL ON FUNCTION public.f_hard_delete_event(bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.f_hard_delete_event(bigint) TO app_runtime;
+
 -- Backup & monitoring read access to existing loco_queue objects for app_owner (review-a m11).
 -- A no-op when db-grants runs as app_owner (the compose `db-grants` service and restore.sh both do):
 -- on a fresh database the roles.sql default privileges already cover it, and restore.sh grants

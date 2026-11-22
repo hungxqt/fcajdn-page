@@ -2,6 +2,6 @@
 import type { UserView } from "./UserView";
 
 /**
- * Response of `POST /api/v1/me/email-change` (`API-87`).
+ * Response of `POST /api/v1/me/email-change` (`API-92`).
  */
 export type EmailChangeRequestResponse = { message: string, user: UserView, };

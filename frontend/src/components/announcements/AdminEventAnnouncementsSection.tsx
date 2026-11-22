@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Bell, ExternalLink, Mail, Send } from 'lucide-react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
+import { Checkbox } from '../ui/Checkbox';
+import { TextInput } from '../ui/FormFields';
 import { MarkdownEditorField } from '../ui/MarkdownEditorField';
 import { Modal } from '../ui/Modal';
 import { Pagination } from '../ui/Pagination';
 import { SafeMarkdown } from '../ui/SafeMarkdown';
-import { useI18n } from '../../i18n/I18nContext';
-import { getCurrentLocale, translate } from '../../i18n/localeStore';
 import {
   ApiError,
   createAdminEventAnnouncement,
@@ -24,10 +24,26 @@ import type {
   PageMeta,
 } from '../../types/api';
 
-const AUDIENCE_OPTION_VALUES: readonly AnnouncementAudience[] = [
-  'all_confirmed',
-  'confirmed_attendees',
-  'approved_speakers',
+const AUDIENCE_OPTION_META: ReadonlyArray<{
+  value: AnnouncementAudience;
+  label: string;
+  hint: string;
+}> = [
+  {
+    value: 'all_confirmed',
+    label: 'All confirmed participants',
+    hint: 'Registered attendees and approved speakers.',
+  },
+  {
+    value: 'confirmed_attendees',
+    label: 'Confirmed attendees only',
+    hint: 'Only participants with registered attendee status.',
+  },
+  {
+    value: 'approved_speakers',
+    label: 'Approved speakers only',
+    hint: 'Only speakers whose talks are approved.',
+  },
 ];
 
 const SUBJECT_MIN = 3;
@@ -61,10 +77,7 @@ function validateSubjectText(raw: string): string | undefined {
   const trimmed = raw.trim();
   const len = Array.from(trimmed).length;
   if (len < SUBJECT_MIN || len > SUBJECT_MAX) {
-    return translate(getCurrentLocale(), 'admin.announcements.errSubjectRange', {
-      min: SUBJECT_MIN,
-      max: SUBJECT_MAX,
-    });
+    return `Subject must be between ${SUBJECT_MIN} and ${SUBJECT_MAX} characters.`;
   }
   return undefined;
 }
@@ -73,20 +86,14 @@ function validateBodyText(raw: string): string | undefined {
   const trimmed = raw.trim();
   const len = Array.from(trimmed).length;
   if (len < BODY_MIN || len > BODY_MAX) {
-    const loc = getCurrentLocale();
-    return translate(loc, 'admin.announcements.errBodyMarkdownRange', {
-      min: BODY_MIN,
-      max: BODY_MAX.toLocaleString(loc === 'en' ? 'en-US' : 'vi-VN'),
-    });
+    return `Message body must be between ${BODY_MIN} and ${BODY_MAX.toLocaleString('en-US')} characters.`;
   }
   return undefined;
 }
 
 export function AdminEventAnnouncementsSection({ event }: { event: EventView }) {
-  const { t } = useI18n();
   const subjectInputId = useId();
   const bodyInputId = useId();
-  const subjectRef = useRef<HTMLInputElement | null>(null);
 
   const [items, setItems] = useState<AdminAnnouncementView[]>([]);
   const [meta, setMeta] = useState<PageMeta>({
@@ -168,7 +175,7 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
 
     const subjErr = validateSubjectText(subject);
     if (subjErr) {
-      subjectRef.current?.focus();
+      document.getElementById(subjectInputId)?.focus();
       return;
     }
     const mdErr = validateBodyText(bodyMarkdown);
@@ -197,8 +204,8 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
       setSubmitAttempted(false);
       setSubmitSuccess(
         created.email_dispatched
-          ? t('admin.announcements.sentEmailSuccess')
-          : t('admin.announcements.sentInAppSuccess'),
+          ? 'Announcement published and notification emails queued.'
+          : 'Announcement published in the event feed (in-app only).',
       );
       if (page !== 1) {
         setPage(1);
@@ -226,80 +233,80 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
   return (
     <div className="flex flex-col gap-5">
       <Card>
-        <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="section-title m-0">{t('admin.announcements.sectionTitle')}</h2>
-            <p className="text-sm text-muted mt-1">{t('admin.announcements.sectionSubtitle')}</p>
+            <h2 className="section-title m-0">Event announcements</h2>
+            <p className="mt-1 text-sm text-text-muted">
+              Send targeted updates to confirmed attendees or approved speakers.
+            </p>
           </div>
           <Badge tone="neutral">
             <Bell size={13} aria-hidden="true" />
-            {t('admin.announcements.sentBadge', { count: meta.total_items })}
+            {meta.total_items} {meta.total_items === 1 ? 'sent' : 'sent'}
           </Badge>
         </div>
 
         {!canPublish ? (
           <div className="mt-4">
-            <Alert tone="info" title={t('admin.announcements.cannotPublishTitle')}>
+            <Alert tone="info" title="Announcements unavailable">
               {event.status === 'cancelled'
-                ? t('admin.announcements.cannotPublishCancelled')
-                : t('admin.announcements.cannotPublishDraft')}
+                ? 'Announcements cannot be published for a canceled event.'
+                : 'Publish this event first before sending announcements.'}
             </Alert>
           </div>
         ) : (
           <form className="form-stack mt-5" onSubmit={handleOpenConfirm} noValidate>
             {submitSuccess ? (
-              <Alert tone="success" title={t('admin.announcements.publishSuccessTitle')}>
+              <Alert tone="success" title="Announcement published">
                 {submitSuccess}
               </Alert>
             ) : null}
 
             {cooldownSeconds > 0 ? (
-              <Alert tone="warning" title={t('admin.announcements.cooldownTitle')}>
-                {t('admin.announcements.cooldownBefore')}
-                <strong className="tabular-nums">{cooldownSeconds}</strong>
-                {t('admin.announcements.cooldownAfter')}
+              <Alert tone="warning" title="Cooldown active">
+                Wait <strong className="tabular-nums">{cooldownSeconds}</strong> seconds before
+                sending another announcement for this event.
               </Alert>
             ) : null}
 
             {submitError ? (
-              <Alert tone="destructive" title={t('admin.announcements.submitErrorTitle')}>
+              <Alert tone="destructive" title="Could not publish announcement">
                 {submitError}
               </Alert>
             ) : null}
 
-            <Alert tone="warning" title={t('admin.announcements.securityTitle')}>
-              {t('admin.announcements.securityBefore')}
-              <code>online_url</code>
-              {t('admin.announcements.securityAfter')}
+            <Alert tone="warning" title="Security reminder">
+              Announcements omit <code>online_url</code> automatically when fanned out — include
+              only information safe for the selected segment.
             </Alert>
 
-            <fieldset className="announcement-fieldset">
-              <legend className="field-label">
-                {t('admin.announcements.audienceLegend')} <span aria-hidden="true">*</span>
+            <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+              <legend className="text-sm font-medium text-text-strong">
+                Target audience <span aria-hidden="true">*</span>
               </legend>
-              <div className="announcement-radio-grid">
-                {AUDIENCE_OPTION_VALUES.map((optValue) => {
-                  const count = audienceRecipientCount(event, optValue);
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                {AUDIENCE_OPTION_META.map((opt) => {
+                  const count = audienceRecipientCount(event, opt.value);
                   return (
-                    <label key={optValue} className="announcement-radio-option">
+                    <label
+                      key={opt.value}
+                      className="flex cursor-pointer items-start gap-3 rounded-md border border-solid border-border-hairline bg-surface-base p-3.5 hover:border-border-strong hover:bg-surface-subtle has-[input:checked]:border-action-primary has-[input:checked]:bg-surface-subtle"
+                    >
                       <input
                         type="radio"
                         name="announcement-audience"
-                        value={optValue}
-                        checked={audience === optValue}
-                        onChange={() => setAudience(optValue)}
+                        value={opt.value}
+                        checked={audience === opt.value}
+                        onChange={() => setAudience(opt.value)}
                         disabled={submitting}
+                        className="mt-1 size-4 shrink-0 accent-action-primary"
                       />
                       <div className="flex flex-col gap-1">
-                        <span className="text-sm font-medium">
-                          {t(`admin.announcements.audiencesFull.${optValue}.label`)}{' '}
-                          <span className="text-xs text-subtle tabular-nums">
-                            {t('admin.announcements.audienceCountSuffix', { count })}
-                          </span>
+                        <span className="text-sm font-medium text-text-strong">
+                          {opt.label}{' '}
+                          <span className="text-xs text-text-subtle tabular-nums">({count})</span>
                         </span>
-                        <span className="text-xs text-muted">
-                          {t(`admin.announcements.audiencesFull.${optValue}.hint`)}
-                        </span>
+                        <span className="text-xs text-text-muted">{opt.hint}</span>
                       </div>
                     </label>
                   );
@@ -307,65 +314,43 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
               </div>
             </fieldset>
 
-            <div className="field">
-              <label className="field-label" htmlFor={subjectInputId}>
-                {t('admin.announcements.subjectLabel')} <span aria-hidden="true">*</span>
-              </label>
-              <input
-                ref={subjectRef}
-                id={subjectInputId}
-                name="subject"
-                type="text"
-                required
-                minLength={SUBJECT_MIN}
-                maxLength={SUBJECT_MAX}
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                onBlur={() => setSubjectTouched(true)}
-                placeholder={t('admin.announcements.subjectPlaceholder')}
-                aria-invalid={Boolean(subjectError)}
-                aria-describedby={
-                  subjectError ? `${subjectInputId}-error` : `${subjectInputId}-hint`
-                }
-                className={`input ${subjectError ? 'input-error' : ''}`.trim()}
-                disabled={submitting}
-              />
-              {subjectError ? (
-                <span id={`${subjectInputId}-error`} className="field-error" role="alert">
-                  {subjectError}
-                </span>
-              ) : (
-                <span id={`${subjectInputId}-hint`} className="field-hint tabular-nums">
-                  {t('admin.announcements.subjectHintFull', {
-                    count: subjectCharCount,
-                    max: SUBJECT_MAX,
-                    min: SUBJECT_MIN,
-                  })}
-                </span>
-              )}
-            </div>
+            <TextInput
+              id={subjectInputId}
+              name="subject"
+              type="text"
+              label="Subject"
+              required
+              minLength={SUBJECT_MIN}
+              maxLength={SUBJECT_MAX}
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
+              onBlur={() => setSubjectTouched(true)}
+              placeholder="Important room or check-in update"
+              error={subjectError}
+              hint={`${subjectCharCount}/${SUBJECT_MAX} characters (${SUBJECT_MIN} minimum).`}
+              disabled={submitting}
+            />
 
             <MarkdownEditorField
               id={bodyInputId}
-              label={t('admin.announcements.bodyMarkdownLabel')}
+              label="Message body"
               value={bodyMarkdown}
               onChange={setBodyMarkdown}
               error={bodyError}
               required
               maxLength={BODY_MAX}
               rows={6}
-              placeholder={t('admin.announcements.bodyMarkdownPlaceholder')}
-              hint={t('admin.announcements.bodyMarkdownHintFull')}
+              placeholder="Write the announcement using Markdown..."
+              hint="Supports basic Markdown formatting (**bold**, *italic*, lists, and https:// links)."
             />
 
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
+            <label className="flex cursor-pointer items-center gap-2 text-sm text-text-default">
+              <Checkbox
                 checked={sendEmail}
-                onChange={(e) => setSendEmail(e.target.checked)}
+                onCheckedChange={(checked) => setSendEmail(checked === true)}
                 disabled={submitting}
               />
-              <span>{t('admin.announcements.sendEmailCheckbox')}</span>
+              <span>Also send email notification to eligible recipients in this segment</span>
             </label>
 
             <div className="flex items-center justify-end gap-2">
@@ -376,8 +361,8 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
               >
                 <Send size={15} aria-hidden="true" />
                 {cooldownSeconds > 0
-                  ? t('admin.announcements.cooldownBtn', { seconds: cooldownSeconds })
-                  : t('admin.announcements.sendBtn')}
+                  ? `Wait ${cooldownSeconds}s`
+                  : 'Review & send announcement'}
               </Button>
             </div>
           </form>
@@ -385,16 +370,18 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
       </Card>
 
       <Card>
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <h3 className="section-title m-0">{t('admin.announcements.historyTitle')}</h3>
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs text-subtle tabular-nums">
-              {t('admin.announcements.historyTotal', { count: meta.total_items })}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="section-title m-0">Sent announcements</h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-text-subtle tabular-nums">
+              {meta.total_items} total
             </span>
-            <Link to={announcementEmailLogsHref} className="btn btn-outline btn-sm">
-              <ExternalLink size={13} aria-hidden="true" />
-              {t('admin.announcements.emailLogsLink')}
-            </Link>
+            <Button asChild variant="outline" size="sm">
+              <Link to={announcementEmailLogsHref}>
+                <ExternalLink size={13} aria-hidden="true" />
+                Email delivery logs
+              </Link>
+            </Button>
           </div>
         </div>
 
@@ -405,20 +392,25 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
         ) : null}
 
         {loading ? (
-          <p className="text-sm text-muted mt-4">{t('admin.announcements.historyLoading')}</p>
+          <p className="mt-4 text-sm text-text-muted">Loading announcements…</p>
         ) : items.length === 0 ? (
-          <p className="text-sm text-muted mt-4">{t('admin.announcements.emptyHistoryText')}</p>
+          <p className="mt-4 text-sm text-text-muted">
+            No announcements have been sent for this event yet.
+          </p>
         ) : (
-          <div className="announcement-card-list mt-4">
+          <div className="mt-4 flex flex-col gap-4">
             {items.map((item) => (
-              <article key={item.id} className="feedback-session-card">
-                <div className="announcement-card-header">
+              <article
+                key={item.id}
+                className="flex flex-col gap-3 rounded-md border border-solid border-border-hairline bg-surface-subtle p-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="flex flex-col gap-1">
-                    <h4 className="m-0 text-base font-semibold">{item.subject}</h4>
-                    <div className="announcement-meta-row">
-                      <span>
-                        {t('admin.announcements.senderPrefix', { name: item.author.name })}
-                      </span>
+                    <h4 className="m-0 text-base font-semibold text-text-strong">
+                      {item.subject}
+                    </h4>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-text-subtle">
+                      <span>By {item.author.name}</span>
                       <span aria-hidden="true">·</span>
                       <span>{formatEventDateTime(item.created_at)}</span>
                     </div>
@@ -428,40 +420,24 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
 
                 <SafeMarkdown content={item.body_markdown} />
 
-                <div className="announcement-delivery-row">
-                  <Mail size={14} aria-hidden="true" className="text-subtle" />
+                <div className="flex flex-wrap items-center gap-2 border-t border-solid border-border-hairline pt-3">
+                  <Mail size={14} aria-hidden="true" className="text-text-subtle" />
                   {item.email_dispatched && item.delivery ? (
                     <>
+                      <Badge tone="neutral">Total: {item.delivery.total}</Badge>
+                      <Badge tone="ink">Sent: {item.delivery.sent}</Badge>
                       <Badge tone="neutral">
-                        {t('admin.announcements.deliveryTotal', { count: item.delivery.total })}
-                      </Badge>
-                      <Badge tone="ink">
-                        {t('admin.announcements.deliverySent', { count: item.delivery.sent })}
-                      </Badge>
-                      <Badge tone="neutral">
-                        {t('admin.announcements.deliveryProcessing', {
-                          count: item.delivery.pending + item.delivery.sending,
-                        })}
+                        Pending: {item.delivery.pending + item.delivery.sending}
                       </Badge>
                       {item.delivery.failed > 0 ? (
-                        <Badge tone="destructive">
-                          {t('admin.announcements.deliveryFailed', {
-                            count: item.delivery.failed,
-                          })}
-                        </Badge>
+                        <Badge tone="destructive">Failed: {item.delivery.failed}</Badge>
                       ) : null}
                       {item.delivery.skipped > 0 ? (
-                        <Badge tone="outline">
-                          {t('admin.announcements.deliverySkipped', {
-                            count: item.delivery.skipped,
-                          })}
-                        </Badge>
+                        <Badge tone="outline">Skipped: {item.delivery.skipped}</Badge>
                       ) : null}
                     </>
                   ) : (
-                    <span className="text-xs text-subtle">
-                      {t('admin.announcements.inAppOnlyBadge')}
-                    </span>
+                    <span className="text-xs text-text-subtle">In-app only (no email sent)</span>
                   )}
                 </div>
               </article>
@@ -474,7 +450,7 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
 
       <Modal
         open={confirmOpen}
-        title={t('admin.announcements.confirmModalTitle')}
+        title="Confirm announcement"
         onClose={() => {
           if (!submitting) setConfirmOpen(false);
         }}
@@ -486,41 +462,40 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
               disabled={submitting}
               onClick={() => setConfirmOpen(false)}
             >
-              {t('common.back')}
+              Back
             </Button>
             <Button
               variant="primary"
               loading={submitting}
               onClick={() => void handleConfirmSend()}
             >
-              {t('admin.announcements.confirmModalSubmit')}
+              Publish announcement
             </Button>
           </>
         }
       >
         <div className="flex flex-col gap-3 text-sm">
-          <p className="m-0">{t('admin.announcements.confirmModalWarning')}</p>
+          <p className="m-0">
+            Published announcements cannot be edited or deleted once sent. Verify the audience and
+            subject below:
+          </p>
           {selectedRecipientCount === 0 ? (
-            <Alert tone="warning" title={t('admin.announcements.confirmZeroTitle')}>
-              {t('admin.announcements.confirmZeroBody')}
+            <Alert tone="warning" title="No current recipients">
+              This segment currently has 0 recipients. It will still appear in the event feed for
+              anyone eligible later.
             </Alert>
           ) : null}
-          <div className="audit-meta-box">
-            <ul className="audit-meta-list">
+          <div className="rounded-sm border border-solid border-border-hairline bg-surface-subtle p-3">
+            <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
               <li>
-                <strong>{t('admin.announcements.confirmSummaryAudience')}</strong>{' '}
-                {announcementAudienceLabel(audience)} (
-                <span className="tabular-nums">{selectedRecipientCount}</span>{' '}
-                {t('admin.announcements.confirmSummaryCountSuffix')})
+                <strong>Audience:</strong> {announcementAudienceLabel(audience)} (
+                <span className="tabular-nums">{selectedRecipientCount}</span> current)
               </li>
               <li>
-                <strong>{t('admin.announcements.confirmSummarySubject')}</strong> {subject.trim()}
+                <strong>Subject:</strong> {subject.trim()}
               </li>
               <li>
-                <strong>{t('admin.announcements.confirmSummaryChannel')}</strong>{' '}
-                {sendEmail
-                  ? t('admin.announcements.channelBoth')
-                  : t('admin.announcements.channelInApp')}
+                <strong>Channel:</strong> {sendEmail ? 'Event feed + Email' : 'Event feed only'}
               </li>
             </ul>
           </div>

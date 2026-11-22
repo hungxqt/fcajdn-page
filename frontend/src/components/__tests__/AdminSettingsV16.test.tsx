@@ -31,9 +31,9 @@ function makeAdminUser(): UserView {
       method: 'email_link',
       verified_at: '2026-11-01T02:05:00Z',
     },
-    pending_email_change: null,
     avatar_version: '0',
     avatar: null,
+    pending_email_change: null,
     mfa_enabled: false,
     mfa_enabled_at: null,
     headline: null,
@@ -59,9 +59,9 @@ function makeUnprovenMember(overrides: Partial<UserView> = {}): UserView {
       method: 'admin_manual',
       verified_at: '2026-11-10T03:00:00Z',
     },
-    pending_email_change: null,
     avatar_version: '0',
     avatar: null,
+    pending_email_change: null,
     mfa_enabled: false,
     mfa_enabled_at: null,
     headline: null,
@@ -96,7 +96,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
     vi.restoreAllMocks();
   });
 
-  it('adds Cài đặt hệ thống link to admin sidebar and enforces RequireAdmin on /admin/settings', async () => {
+  it('adds Settings link to admin sidebar and enforces RequireAdmin on /admin/settings', async () => {
     saveSession('admin-jwt', 3600);
     const adminMe = makeAdminUser();
     const initialSettings = makeAdminSettings();
@@ -120,12 +120,12 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
       </MemoryRouter>,
     );
 
-    const sidebar = await screen.findByRole('complementary', { name: /Điều hướng quản trị/i });
-    const settingsLink = within(sidebar).getByRole('link', { name: /Cài đặt hệ thống/i });
+    const sidebar = await screen.findByRole('complementary', { name: /Admin navigation/i });
+    const settingsLink = within(sidebar).getByRole('link', { name: /^Settings$/i });
     expect(settingsLink).toHaveAttribute('href', '/admin/settings');
     expect(
       await screen.findByRole('switch', {
-        name: 'Yêu cầu xác minh email khi khôi phục mật khẩu',
+        name: 'Require email verification for password recovery',
       }),
     ).toHaveAttribute('aria-checked', 'true');
     adminRender.unmount();
@@ -149,7 +149,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText(/Không có quyền truy cập/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Access denied/i)).toBeInTheDocument();
   });
 
   it('shows load error without fake defaults on GET failure and recovers on retry', async () => {
@@ -197,18 +197,18 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText(/Không tải được cài đặt hệ thống/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Could not load settings/i)).toBeInTheDocument();
     // Never renders fake default switches while failed!
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
 
     const resetSwitch = await screen.findByRole('switch', {
-      name: 'Yêu cầu xác minh email khi khôi phục mật khẩu',
+      name: 'Require email verification for password recovery',
     });
     expect(resetSwitch).toHaveAttribute('aria-checked', 'false');
     expect(
-      screen.getByRole('switch', { name: 'Yêu cầu xác minh email để nhận thông báo sự kiện' }),
+      screen.getByRole('switch', { name: 'Require email verification to receive event notifications' }),
     ).toHaveAttribute('aria-checked', 'true');
   });
 
@@ -275,10 +275,10 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
     );
 
     const resetSwitch = await screen.findByRole('switch', {
-      name: 'Yêu cầu xác minh email khi khôi phục mật khẩu',
+      name: 'Require email verification for password recovery',
     });
     const eventSwitch = screen.getByRole('switch', {
-      name: 'Yêu cầu xác minh email để nhận thông báo sự kiện',
+      name: 'Require email verification to receive event notifications',
     });
 
     // Native <button type="button" role="switch"> semantics & descriptions
@@ -292,7 +292,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
 
     // Explicit security consequence text when password reset requirement is disabled
     expect(
-      screen.getByText(/bất kỳ ai kiểm soát địa chỉ email đã đăng ký đều có thể đặt lại mật khẩu tài khoản đó/i),
+      screen.getByText(/anyone who controls a registered email address can reset the password of that account/i),
     ).toBeInTheDocument();
 
     // Focus and trigger first toggle -> enters saving state, prevents duplicate submit, no optimistic flip
@@ -307,7 +307,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
     expect(resetSwitch).toBeDisabled();
     expect(resetSwitch).toHaveAttribute('aria-busy', 'true');
     expect(eventSwitch).toBeDisabled();
-    expect(screen.getByText('Đang lưu...')).toBeInTheDocument();
+    expect(screen.getByText('Saving...')).toBeInTheDocument();
     // Persisted aria-checked remains true until 200 OK
     expect(resetSwitch).toHaveAttribute('aria-checked', 'true');
 
@@ -345,8 +345,8 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
     });
     expect(resetSwitch).not.toBeDisabled();
     expect(eventSwitch).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByText(/Lịch sử thay đổi gần đây/i)).toBeInTheDocument();
-    expect(screen.getByText(/Cập nhật gần nhất:/i)).toBeInTheDocument();
+    expect(screen.getByText(/Recent changes/i)).toBeInTheDocument();
+    expect(screen.getByText(/Last updated:/i)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/Asia\/Ho_Chi_Minh|\bUTC\b|GMT\+7|\bICT\b/);
 
     // Toggle second switch independently -> sends ONLY require_email_ownership_for_event_emails
@@ -400,19 +400,19 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
     );
 
     const resetSwitch = await screen.findByRole('switch', {
-      name: 'Yêu cầu xác minh email khi khôi phục mật khẩu',
+      name: 'Require email verification for password recovery',
     });
     const eventSwitch = screen.getByRole('switch', {
-      name: 'Yêu cầu xác minh email để nhận thông báo sự kiện',
+      name: 'Require email verification to receive event notifications',
     });
 
     fireEvent.click(resetSwitch);
 
     const errorAlert = await screen.findByRole('alert');
-    expect(errorAlert).toHaveTextContent(/Không thể lưu cài đặt/i);
+    expect(errorAlert).toHaveTextContent(/Could not save settings/i);
     expect(resetSwitch).toHaveAttribute('aria-checked', 'true');
     expect(eventSwitch).toHaveAttribute('aria-checked', 'false');
-    expect(screen.queryByText(/Đã cập nhật/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Updated ".+" to/i)).not.toBeInTheDocument();
   });
 
   it('reconciles AdminUserDetailPage manual verification notice with live policy and links to /admin/settings', async () => {
@@ -428,7 +428,6 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
       created_at: '2026-11-10T02:00:00Z',
       status_reason: null,
       status_changed_at: null,
-      deactivated_at: null,
       last_login_at: null,
       email_verified_at: '2026-11-10T03:00:00Z',
       email_ownership: { status: 'unproven', verified_at: null },
@@ -437,9 +436,10 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
         method: 'admin_manual',
         verified_at: '2026-11-10T03:00:00Z',
       },
-      pending_email_change: null,
       avatar_version: '0',
       avatar: null,
+      deactivated_at: null,
+      pending_email_change: null,
       mfa_enabled: false,
       mfa_enabled_at: null,
       headline: null,
@@ -496,13 +496,13 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
     expect(await screen.findByText('Phạm Thủ Công')).toBeInTheDocument();
     await waitFor(() => {
       expect(
-        screen.getByText(/đặt lại mật khẩu qua email đang tắt yêu cầu chứng minh hộp thư/i),
+        screen.getByText(/password reset by email currently does not require email ownership verification/i),
       ).toBeInTheDocument();
     });
     expect(
-      screen.getByText(/email thông báo sự kiện đang yêu cầu chứng minh hộp thư/i),
+      screen.getByText(/event notification emails currently require email ownership verification/i),
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Cài đặt hệ thống' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
       'href',
       '/admin/settings',
     );
@@ -522,9 +522,9 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
         require_mfa_for_admins: false,
       },
       expectedSummary:
-        /Hiện tại cả khôi phục mật khẩu qua email và nhận email thông báo sự kiện đều yêu cầu chứng minh sở hữu hộp thư/i,
+        /Email ownership verification is currently required for both password recovery and event notification emails/i,
       expectedNotificationNote:
-        /chính sách hiện tại đang yêu cầu chứng minh sở hữu hộp thư cho email thông báo sự kiện/i,
+        /The current policy requires verified email ownership for event notifications/i,
     },
     {
       label: 'OFF / ON',
@@ -534,9 +534,9 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
         require_mfa_for_admins: false,
       },
       expectedSummary:
-        /email thông báo sự kiện vẫn yêu cầu chứng minh sở hữu hộp thư, trong khi khôi phục mật khẩu qua email không bắt buộc/i,
+        /Email ownership verification is still required for event notification emails, but not for password recovery/i,
       expectedNotificationNote:
-        /chính sách hiện tại đang yêu cầu chứng minh sở hữu hộp thư cho email thông báo sự kiện/i,
+        /The current policy requires verified email ownership for event notifications/i,
     },
     {
       label: 'ON / OFF',
@@ -546,9 +546,9 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
         require_mfa_for_admins: false,
       },
       expectedSummary:
-        /khôi phục mật khẩu qua email vẫn yêu cầu chứng minh sở hữu hộp thư, trong khi email thông báo sự kiện không bắt buộc/i,
+        /Email ownership verification is still required for password recovery, but not for event notification emails/i,
       expectedNotificationNote:
-        /Quản trị viên hiện cho phép gửi email thông báo sự kiện ngay cả khi chưa chứng minh quyền sở hữu hộp thư/i,
+        /Admins currently allow event notification email without verified email ownership/i,
     },
     {
       label: 'OFF / OFF',
@@ -558,9 +558,9 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
         require_mfa_for_admins: false,
       },
       expectedSummary:
-        /cả hai tính năng \(khôi phục mật khẩu qua email và email thông báo sự kiện\) đều không bắt buộc chứng minh sở hữu hộp thư/i,
+        /Email ownership verification is currently optional for both password recovery and event notification emails/i,
       expectedNotificationNote:
-        /Quản trị viên hiện cho phép gửi email thông báo sự kiện ngay cả khi chưa chứng minh quyền sở hữu hộp thư/i,
+        /Admins currently allow event notification email without verified email ownership/i,
     },
   ])(
     'renders AccountPage EmailOwnershipSection & #notifications accurately for $label and preserves voluntary verification controls',
@@ -588,7 +588,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
       });
 
       render(
-        <MemoryRouter initialEntries={['/me']}>
+        <MemoryRouter initialEntries={['/settings/notifications']}>
           <AuthProvider>
             <AccountPage />
           </AuthProvider>
@@ -597,12 +597,12 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
 
       expect(await screen.findByText(expectedSummary)).toBeInTheDocument();
       expect(screen.getByText(expectedNotificationNote)).toBeInTheDocument();
-      expect(screen.getAllByText('Chưa chứng minh sở hữu hộp thư').length).toBeGreaterThanOrEqual(
+      expect(screen.getAllByText('Email ownership not verified').length).toBeGreaterThanOrEqual(
         1,
       );
       // Voluntary verification form stays visible & enabled in ALL 4 combinations (including OFF/OFF)
-      const pwInput = screen.getByLabelText(/Mật khẩu hiện tại để xác thực yêu cầu/i);
-      const submitBtn = screen.getByRole('button', { name: /Gửi liên kết xác minh hộp thư/i });
+      const pwInput = screen.getByLabelText(/Current password to verify this request/i);
+      const submitBtn = screen.getByRole('button', { name: /Send email ownership verification link/i });
       expect(pwInput).toBeEnabled();
       expect(submitBtn).toBeEnabled();
     },
@@ -644,23 +644,23 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
     });
 
     render(
-      <MemoryRouter initialEntries={['/me']}>
+      <MemoryRouter initialEntries={['/settings/notifications']}>
         <AuthProvider>
           <AccountPage />
         </AuthProvider>
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText(/Không tải được chính sách áp dụng/i)).toBeInTheDocument();
-    expect(screen.queryByText(/không bắt buộc chứng minh sở hữu hộp thư/i)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Gửi liên kết xác minh hộp thư/i })).toBeEnabled();
+    expect(await screen.findByText(/Could not load the applicable policy/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Email ownership verification is currently optional/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Send email ownership verification link/i })).toBeEnabled();
 
-    const retryButtons = screen.getAllByRole('button', { name: 'Thử lại' });
+    const retryButtons = screen.getAllByRole('button', { name: 'Try again' });
     fireEvent.click(retryButtons[0]);
 
     expect(
       await screen.findByText(
-        /Hiện tại cả khôi phục mật khẩu qua email và nhận email thông báo sự kiện đều yêu cầu chứng minh sở hữu hộp thư/i,
+        /Email ownership verification is currently required for both password recovery and event notification emails/i,
       ),
     ).toBeInTheDocument();
   });
@@ -674,6 +674,6 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
         body: [{ code: 'at_least_one_setting_required', message: 'Provide at least one setting' }],
       },
     });
-    expect(getFriendlyErrorMessage(err)).toBe('Vui lòng chọn ít nhất một cài đặt để cập nhật.');
+    expect(getFriendlyErrorMessage(err)).toBe('Select at least one setting to update.');
   });
 });

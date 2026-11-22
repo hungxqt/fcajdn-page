@@ -29,7 +29,7 @@ function makeEvent(status: EventStatus = 'draft'): EventView {
     registered_count: 15,
     seats_remaining: 65,
     registration_closes_at: null,
-    registration_window: { is_open: true, closes_at: null, waitlist_available: false },
+    registration_window: { closes_at: null, is_open: true, waitlist_available: false },
     cancellation_deadline: null,
     speaker_application_window: {
       enabled: true,
@@ -205,19 +205,19 @@ describe('AdminEventDetailPage characterization suite', () => {
     expect(container.querySelector('[style]')).toBeNull();
 
     // Switch to submissions tab
-    fireEvent.click(screen.getByRole('tab', { name: /Đề xuất diễn giả/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Speaker proposals/i }));
     expect(await screen.findByText('Scaling Rust Web Apps')).toBeInTheDocument();
 
     // Switch to notifications tab (draft summary fallback)
-    fireEvent.click(screen.getByRole('tab', { name: /Thông báo email/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Email notifications/i }));
     expect(
-      await screen.findByText(/Chưa có thống kê gửi email \(sự kiện ở trạng thái bản nháp\)/i),
+      await screen.findByText(/No email delivery stats yet \(event is a draft\)/i),
     ).toBeInTheDocument();
 
-    // Test delete draft modal first
-    fireEvent.click(screen.getByRole('button', { name: /Xóa nháp/i }));
+    // Test remove event modal on draft first
+    fireEvent.click(screen.getByRole('button', { name: /Remove event/i }));
     const deleteDialog = await screen.findByRole('dialog');
-    fireEvent.click(within(deleteDialog).getByRole('button', { name: 'Xóa vĩnh viễn' }));
+    fireEvent.click(within(deleteDialog).getByRole('button', { name: 'Remove permanently' }));
     await waitFor(() => {
       expect(deleteCalls).toBe(1);
     });
@@ -232,14 +232,14 @@ describe('AdminEventDetailPage characterization suite', () => {
         </Routes>
       </MemoryRouter>,
     );
-    fireEvent.click(await screen.findByRole('button', { name: /Công bố/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Publish/i }));
     const publishDialog = await screen.findByRole('dialog');
-    fireEvent.click(within(publishDialog).getByRole('button', { name: 'Xác nhận công bố' }));
+    fireEvent.click(within(publishDialog).getByRole('button', { name: 'Confirm publish' }));
     await waitFor(() => {
       expect(publishCalls).toBe(1);
     });
     expect(
-      await screen.findByText(/Đã công bố sự kiện và đưa thông báo vào hàng đợi gửi email/i),
+      await screen.findByText(/Event published and notification emails queued/i),
     ).toBeInTheDocument();
   });
 
@@ -291,17 +291,80 @@ describe('AdminEventDetailPage characterization suite', () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: /Hủy sự kiện/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Cancel event/i }));
     const dialog = await screen.findByRole('dialog');
 
-    fireEvent.change(within(dialog).getByLabelText(/Lý do hủy sự kiện/i), {
+    fireEvent.change(within(dialog).getByLabelText(/Cancellation reason/i), {
       target: { value: 'Địa điểm bảo trì khẩn cấp' },
     });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận hủy sự kiện' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm cancellation' }));
 
     await waitFor(() => {
       expect(cancelBodies).toEqual([{ reason: 'Địa điểm bảo trì khẩn cấp' }]);
     });
-    expect(await screen.findByText('Sự kiện đã được hủy.')).toBeInTheDocument();
+    expect(await screen.findByText('Event canceled.')).toBeInTheDocument();
+  });
+
+  it('allows removing a published event after confirmation and redirects to /admin/events', async () => {
+    const ev = makeEvent('published');
+    let deleteCalls = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith(`/api/v1/events/${ev.id}`) && (!init?.method || init.method === 'GET')) {
+        return jsonResponse(ev);
+      }
+      if (url.endsWith(`/api/v1/admin/events/${ev.id}`) && init?.method === 'DELETE') {
+        deleteCalls += 1;
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url.includes('/capacity')) {
+        return jsonResponse({ error: 'not_found' }, 404);
+      }
+      if (url.includes('/notification-summary')) {
+        return jsonResponse({
+          event_id: ev.id,
+          outbox_status: 'processed',
+          outbox_attempts: 1,
+          fanout_cursor: null,
+          fanout_upper_bound: null,
+          recipients_created: 5,
+          total: 5,
+          pending: 0,
+          sending: 0,
+          sent: 5,
+          failed: 0,
+          skipped: 0,
+        });
+      }
+      return jsonResponse({
+        data: [],
+        meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 },
+      });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/events/ev-admin-1']}>
+        <Routes>
+          <Route path="/admin/events/:eventId" element={<AdminEventDetailPage />} />
+          <Route path="/admin/events" element={<PathEcho />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('button', { name: /Cancel event/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Remove event/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('button', { name: 'Keep event' })).toHaveFocus();
+    expect(within(dialog).getByText(/15 confirmed attendees/i)).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/does not send cancellation emails to attendees/i),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove permanently' }));
+    await waitFor(() => {
+      expect(deleteCalls).toBe(1);
+    });
+    expect(await screen.findByTestId('path-echo')).toHaveTextContent('/admin/events');
   });
 });

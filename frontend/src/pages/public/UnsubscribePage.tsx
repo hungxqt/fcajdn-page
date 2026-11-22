@@ -1,16 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Alert } from '../../components/ui/Alert';
 import { Card } from '../../components/ui/Card';
-import { useI18n } from '../../i18n/I18nContext';
+import { Alert } from '../../components/ui/Alert';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { UnsubscribeResponse } from '../../types/api';
 
 export function UnsubscribePage() {
-  const { t } = useI18n();
-  useDocumentTitle(t('routes.unsubscribe'));
+  useDocumentTitle('Unsubscribe from notifications');
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token')?.trim() ?? '';
 
@@ -19,7 +17,7 @@ export function UnsubscribePage() {
   );
   const [result, setResult] = useState<UnsubscribeResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(
-    token ? null : t('pub.unsubscribe.missingToken'),
+    token ? null : 'The email unsubscribe link is missing its verification code.',
   );
 
   useEffect(() => {
@@ -49,20 +47,19 @@ export function UnsubscribePage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title page-title-md">
-          {t('pub.unsubscribe.title')}
+        <h1 className="page-title text-2xl!">
+          Unsubscribe from notification emails
         </h1>
 
         {status === 'loading' ? (
           <Alert tone="info" className="mt-4">
-            {t('pub.unsubscribe.processing')}
+            Processing your unsubscribe request…
           </Alert>
         ) : null}
 
         {status === 'success' ? (
           <Alert tone="success" className="mt-4">
-            {t('pub.unsubscribe.successPrefix')} <strong>{result?.type ?? 'event_published'}</strong>
-            {t('pub.unsubscribe.successSuffix')}
+            You have unsubscribed from <strong>{result?.type ?? 'event_published'}</strong> notification emails. You can turn them back on at any time in account settings.
           </Alert>
         ) : null}
 
@@ -72,12 +69,12 @@ export function UnsubscribePage() {
           </Alert>
         ) : null}
 
-        <div className="flex items-center gap-2 mt-6 flex-wrap">
+        <div className="flex items-center gap-2 mt-6">
           <Link to="/events" className="btn btn-primary">
-            {t('pub.unsubscribe.viewEventsBtn')}
+            Browse events
           </Link>
           <Link to="/settings/notifications" className="btn btn-secondary">
-            {t('pub.unsubscribe.managePrefsBtn')}
+            Manage notification settings
           </Link>
         </div>
       </Card>

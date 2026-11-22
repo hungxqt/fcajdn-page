@@ -8,7 +8,7 @@ running the Docker Compose stack from `deploy/docker-compose.prod.yml`.
 
 | # | Rule |
 |---|------|
-| G1 | Every push to `main` and every PR runs CI (fmt, clippy, tests, frontend lint/test/build, audit). |
+| G1 | Every push to `main` runs the full CI (fmt, clippy, full test suite, frontend lint/test/build, audit, image scan). PRs targeting `main` run the full applicable test suite; PRs to other branches run Rust unit tests only (§3.1). |
 | G2 | **Build + deploy happen only when backend or frontend source changed** since the last successful deploy (§3). Docs, tests, CI and deploy-script-only pushes never build or deploy. |
 | G3 | Nothing deploys unless CI for that exact commit is green. |
 | G4 | No long-lived cloud credentials in GitHub; no SSH keys in CI; no inbound SSH needed on the host. |
@@ -44,7 +44,7 @@ flowchart LR
 
 | Stage | Where | What | AWS identity |
 |-------|-------|------|--------------|
-| **CI** (`ci.yaml`) | GitHub runner | fmt, clippy, `cargo test` with Postgres/Mailpit/MinIO services, frontend lint/test/build (`npm ci --ignore-scripts`), `cargo audit`/`cargo deny`, and `container-security` Trivy image scan; third-party `uses:` pinned to 40-char SHAs with `persist-credentials: false` (plus Dependabot) | none |
+| **CI** (`ci.yaml`) | GitHub runner | `changes` (classifies a PR's files, §3.1), then fmt, clippy, library unit tests on non-main PRs or the full `Test` job (`cargo test --workspace`) with Postgres/Mailpit/MinIO on main PRs and pushes, frontend lint/test/build (`npm ci --ignore-scripts`), `cargo audit`/`cargo deny`, and `container-security` Trivy image scan on main PRs and pushes; third-party `uses:` pinned to 40-char SHAs with `persist-credentials: false` (plus Dependabot) | none |
 | **plan** | GitHub runner | resolve target commit (must be on `main`), read last deployed SHA from SSM Parameter Store, run `deploy/ci/deploy-paths.sh` | `fcaj-dn-gha-build` (OIDC, `ref:refs/heads/main`) |
 | **build** | GitHub runner | `docker buildx` the existing multi-stage `Dockerfile` for `linux/amd64`, push `…/fcaj-dn/event-platform:<sha12>`; skipped if the tag already exists (re-runs, rollbacks) | `fcaj-dn-gha-build` |
 | **deploy** | GitHub runner → EC2 | tar `deploy/` runtime files → S3, `ssm send-command` → host runs `deploy/ci/ec2-apply.sh` as `ec2-user`; full host log streamed back from S3 | `fcaj-dn-gha-deploy` (OIDC, `environment:production` only) |
@@ -70,6 +70,31 @@ silently drop a change.
 
 Build manifests, the Dockerfile and `config/production.yaml` count as backend/frontend source because
 they change the shipped image. The list lives in one place: `deploy/ci/deploy-paths.sh`.
+
+### 3.1 CI path filtering (pull requests only)
+
+`ci.yaml` starts with a `changes` job. On a pull request it lists the PR's files through the GitHub API
+and runs `deploy/ci/ci-paths.sh`, which turns three job groups on or off. The jobs then use
+`needs: changes` and `if: needs.changes.outputs.<group> == 'true'`. A job skipped this way is reported
+as skipped, which counts as passed for required status checks (unlike a workflow-level `paths:` filter,
+which would leave required checks pending forever).
+
+| Group | Jobs | Runs when the PR changes |
+|---|---|---|
+| `rust` | Format, Clippy, Unit tests or Test (full suite), Dependency audit | `src/**`, `migration/**`, `tests/**`, `tests_e2e/**`, `examples/**`, `config/**`, Cargo manifests/lock, `rust-toolchain.toml`, `.cargo/**`, `deny.toml`; the deploy files the Rust tests read (`deploy/postgres/**`, `deploy/nginx/**`, `deploy/monitoring/**`, `deploy/docker-compose.prod.yml`, `deploy/.env.prod.example`); and the frontend build-contract files the Rust e2e tests read (`frontend/index.html`, `package.json`, `tsconfig*.json`, `vite.config.ts`) |
+| `frontend` | Frontend lint, test, build | anything under `frontend/**` |
+| `image` | Container security scan (Docker build + Trivy), on PRs targeting `main` and pushes to `main` | what ends up in the production image: the same list as the deploy decision in §3 (kept identical by `deploy/ci/test-ci-paths.sh`), plus `.trivyignore.yaml` |
+
+PRs to integration and other non-main branches run `cargo test --workspace --lib` without database or object-storage services. This keeps quick feedback on Rust unit tests while deferring the 314-test `tests_e2e` target and the 660-test database-backed `tests/mod.rs` suite until a PR targets `main` or CI runs on `main`. PRs targeting `main` run the complete workspace suite with Postgres, Mailpit and MinIO. The production image build and Trivy scan are also deferred to main-targeting PRs and pushes to `main`; the production merge/deploy gate therefore retains both checks.
+
+Rules that keep this safe:
+- **Every push to `main` runs all groups**, so G3 (deploy only a commit whose CI is green) never depends on a skipped job.
+- **Fail closed**: an empty or unreadable file list, 3000 or more files, or any path that is not classified runs everything. Only docs, agent notes, `deploy/` tooling CI does not exercise, and `deploy.yml` can leave groups off.
+- Editing `.github/workflows/ci.yaml` or the classifier itself runs everything.
+- The classifier has a self-test (`deploy/ci/test-ci-paths.sh`) that runs in the `changes` job on every PR, including a parity check against `deploy/ci/deploy-paths.sh`.
+- Dependency audit only runs on Rust changes in a PR; new advisories on untouched dependencies are still caught by the next push to `main`.
+
+Typical effect: a frontend-only change runs Frontend; a backend Rust PR to an integration branch runs Format, Clippy, Unit tests and Dependency audit; a PR to `main` runs the full applicable suite and image scan. Docs-only PRs run no build jobs.
 
 Additional guards in `plan`:
 - target older than the deployed commit (a later run already shipped it) → skip;

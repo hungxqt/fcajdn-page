@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { AccountFrame } from '../../components/me/AccountFrame';
+import { StatusPill } from '../../components/ui/StatusPill';
+import { MeOverview } from '../../components/me/MeOverview';
 import { AvatarEditor } from '../../components/account/AvatarEditor';
 import { DeactivateAccountSection } from '../../components/account/DeactivateAccountSection';
 import { EmailChangeSection } from '../../components/account/EmailChangeSection';
 import { EmailOwnershipSection } from '../../components/account/EmailOwnershipSection';
 import { SpeakerProfileCard } from '../../components/account/SpeakerProfileCard';
 import { TotpMfaSection } from '../../components/account/TotpMfaSection';
-import { Badge, Card } from '../../components/ui/Card';
+import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
@@ -14,7 +17,6 @@ import { Modal } from '../../components/ui/Modal';
 import { LoadingState } from '../../components/ui/Feedback';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { useAuth } from '../../context/AuthContext';
-import { useI18n } from '../../i18n/I18nContext';
 import { apiFetch, getMyEmailOwnershipPolicy } from '../../lib/api';
 import { saveSession } from '../../lib/storage';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
@@ -29,21 +31,18 @@ import type {
   UserView,
 } from '../../types/api';
 
-export function AccountPage() {
+function AccountSettingsPage() {
   const { user, setUserDirectly, logoutAll } = useAuth();
-  const { t } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
 
-  useDocumentTitle(
-    location.pathname === '/settings/notifications'
-      ? t('routes.notificationSettings')
-      : t('routes.account'),
-  );
+  useDocumentTitle('Account settings');
 
   useEffect(() => {
     if (location.hash === '#mfa-security') {
       document.getElementById('mfa-security')?.scrollIntoView?.({ behavior: 'smooth' });
+    } else if (location.hash === '#speaker-profile') {
+      document.getElementById('speaker-profile')?.scrollIntoView?.({ behavior: 'smooth' });
     }
   }, [location.hash]);
 
@@ -151,7 +150,7 @@ export function AccountPage() {
         body: { name: name.trim() },
       });
       setUserDirectly(updated);
-      setNameMsg(t('me.account.displayNameSaved'));
+      setNameMsg('Display name updated.');
     } catch (apiErr) {
       setNameError(getFriendlyErrorMessage(apiErr));
     } finally {
@@ -164,7 +163,7 @@ export function AccountPage() {
     setPwMsg(null);
     setPwError(null);
     const errs: Record<string, string> = {};
-    if (!currentPassword) errs.current_password = t('me.account.currentPasswordRequired');
+    if (!currentPassword) errs.current_password = 'Enter your current password.';
     const newPwErr = validatePassword(newPassword);
     if (newPwErr) errs.new_password = newPwErr;
     setPwFieldErrors(errs);
@@ -180,7 +179,7 @@ export function AccountPage() {
       setUserDirectly(res.user);
       setCurrentPassword('');
       setNewPassword('');
-      setPwMsg(t('me.account.passwordChangedSuccess'));
+      setPwMsg('Password changed. Your previous sessions have been revoked.');
     } catch (apiErr) {
       setPwFieldErrors(extractFieldErrors(apiErr));
       setPwError(getFriendlyErrorMessage(apiErr));
@@ -202,7 +201,7 @@ export function AccountPage() {
         },
       );
       setPrefs(res.data);
-      setPrefsMsg(t('me.account.notificationsSaved'));
+      setPrefsMsg('Email notification preferences saved.');
     } catch (err) {
       setPrefsError(getFriendlyErrorMessage(err));
     } finally {
@@ -220,64 +219,72 @@ export function AccountPage() {
 
   const isAccountVerified =
     user.verification?.status === 'verified' || user.email_verified;
-  const verificationMethodLabel =
-    user.verification?.method === 'admin_manual'
-      ? t('me.account.verifyAdminManual')
-      : user.verification?.method === 'email_link'
-        ? t('me.account.verifyEmailLink')
-        : null;
   const isOwnershipProven = user.email_ownership?.status === 'proven';
 
   return (
-    <div className="flex flex-col gap-6 page-container-820">
-      <div className="page-header mb-0">
-        <div>
-          <h1 className="page-title">{t('me.account.pageTitle')}</h1>
-          <p className="page-subtitle">{t('me.account.pageSubtitle')}</p>
-        </div>
-      </div>
+    <AccountFrame showNavigation={false}>
+      <div className="ui-flex ui-flex-col ui-gap-6">
+      <header>
+        <h1 className="ui-m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">Profile</h1>
+      </header>
 
-      <Card>
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-3">
-            <UserAvatar
-              avatar={user.avatar ?? null}
-              name={user.name}
-              userId={user.id}
-              size={40}
-              decorative
-            />
-            <div>
-              <div className="font-semibold text-base-strong">
-                {user.name}
-              </div>
-              <div className="text-sm text-muted mt-1">{user.email}</div>
+      <div className="grid grid-cols-1 ui-gap-6 lg:grid-cols-12">
+      <aside className="account-summary lg:col-span-4" aria-label="Account summary">
+        <Card>
+          <div className="ui-flex ui-flex-col ui-items-center ui-gap-3 text-center">
+            <UserAvatar avatar={user.avatar ?? null} name={user.name} userId={user.id} size={96} decorative />
+            <div className="min-w-0">
+              <div className="text-xl font-semibold leading-heading tracking-heading text-text-strong break-words">{user.name}</div>
+              <div className="text-sm text-text-muted break-words">{user.email}</div>
             </div>
+            <div className="ui-flex ui-flex-wrap ui-justify-center ui-gap-2">
+              <StatusPill tone={user.role === 'admin' ? 'info' : 'done'}>{user.role === 'admin' ? 'Admin' : 'Member'}</StatusPill>
+              <StatusPill tone={isAccountVerified ? 'success' : 'warning'}>{isAccountVerified ? 'Verified' : 'Not verified'}</StatusPill>
+              <StatusPill tone={isOwnershipProven ? 'success' : 'warning'}>{isOwnershipProven ? 'Email confirmed' : 'Email not confirmed'}</StatusPill>
+            </div>
+            <div className="text-xs text-text-muted tabular-nums">Joined {formatEventDateTime(user.created_at)}</div>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <Badge tone={user.role === 'admin' ? 'ink' : 'neutral'}>
-              {user.role === 'admin' ? t('me.account.roleAdmin') : t('me.account.roleMember')}
-            </Badge>
-            <Badge tone={isAccountVerified ? 'outline' : 'neutral'}>
-              {isAccountVerified
-                ? verificationMethodLabel
-                  ? t('me.account.verifiedWithMethod', { method: verificationMethodLabel })
-                  : t('me.account.verified')
-                : t('me.account.unverified')}
-            </Badge>
-            <Badge tone={isOwnershipProven ? 'ink' : 'neutral'}>
-              {isOwnershipProven
-                ? t('me.account.ownershipProvenBadge')
-                : t('me.account.ownershipUnprovenBadge')}
-            </Badge>
-          </div>
-        </div>
-        <div className="text-xs text-subtle mt-3">
-          {t('me.account.joinedAt', { time: formatEventDateTime(user.created_at) })}
-        </div>
-      </Card>
+        </Card>
+        <nav aria-label="Profile sections" className="account-summary-links">
+          <a href="#profile-details">Profile details</a>
+          <a href="#email-settings">Email</a>
+          <a href="#notifications">Notifications</a>
+          <a href="#security">Security</a>
+        </nav>
+      </aside>
 
+      <div className="ui-flex ui-flex-col ui-gap-6 min-w-0 lg:col-span-8">
+      <section id="profile-details" aria-labelledby="profile-details-title" className="account-group">
+        <h2 id="profile-details-title" className="account-group-title">Profile details</h2>
+      <Card>
+        <h3 className="section-title">Display name</h3>
+        <form className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleSaveName} noValidate>
+          {nameMsg ? <Alert tone="success">{nameMsg}</Alert> : null}
+          <TextInput
+            id="profile-name"
+            label="Full name"
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            error={nameError ?? undefined}
+          />
+          <div className="ui-flex ui-justify-end">
+            <Button type="submit" loading={nameSaving}>
+              Save changes
+            </Button>
+          </div>
+        </form>
+      </Card>
       <AvatarEditor />
+      <SpeakerProfileCard
+        key={user?.id ?? 'anon'}
+        user={user}
+        onUserUpdated={setUserDirectly}
+      />
+      </section>
+
+      <section id="email-settings" aria-labelledby="email-settings-title" className="account-group">
+        <h2 id="email-settings-title" className="account-group-title">Email</h2>
 
       <EmailOwnershipSection
         policy={policy}
@@ -286,96 +293,77 @@ export function AccountPage() {
         onRetryPolicy={() => void loadPolicy()}
       />
 
-      <TotpMfaSection />
-
       <EmailChangeSection />
+      </section>
 
+
+      <section id="notifications" aria-labelledby="notifications-title" className="account-group">
+        <h2 id="notifications-title" className="account-group-title">Notifications</h2>
       <Card>
-        <h2 className="section-title">{t('me.account.displayNameTitle')}</h2>
-        <form className="form-stack" onSubmit={handleSaveName} noValidate>
-          {nameMsg ? <Alert tone="success">{nameMsg}</Alert> : null}
-          <TextInput
-            id="profile-name"
-            label={t('me.account.displayNameLabel')}
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            error={nameError ?? undefined}
-          />
-          <div className="flex justify-end">
-            <Button type="submit" loading={nameSaving}>
-              {t('me.account.saveChanges')}
-            </Button>
-          </div>
-        </form>
-      </Card>
-
-      <SpeakerProfileCard
-        key={user?.id ?? 'anon'}
-        user={user}
-        onUserUpdated={setUserDirectly}
-      />
-
-      <Card id="notifications">
-        <h2 className="section-title">{t('me.account.notificationsTitle')}</h2>
         {!isOwnershipProven ? (
           policyError && !policy ? (
             <Alert
               tone="warning"
-              className="mb-4"
+              className="ui-mb-4"
               action={
                 <Button size="sm" variant="secondary" onClick={() => void loadPolicy()}>
-                  {t('common.retry')}
+                  Try again
                 </Button>
               }
             >
-              {t('me.account.notificationsPolicyLoadWarning', { error: policyError })}
+              Could not load the email ownership policy ({policyError}). If email ownership is
+              required for event email, event notifications will not be sent until you verify your
+              email ownership.
             </Alert>
           ) : policy ? (
             policy.require_email_ownership_for_event_emails ? (
-              <Alert tone="info" className="mb-4">
-                {t('me.account.notificationsPolicyRequired')}
+              <Alert tone="info" className="ui-mb-4">
+                Your email ownership is not verified. The current policy requires verified email
+                ownership for event notifications. Your preference will be saved, but event email
+                will not be sent until you verify email ownership. Your account must also be active
+                and verified.
               </Alert>
             ) : (
-              <Alert tone="info" className="mb-4">
-                {t('me.account.notificationsPolicyOptional')}
+              <Alert tone="info" className="ui-mb-4">
+                Admins currently allow event notification email without verified email ownership.
+                Your account must be active and verified, and event notifications must be enabled
+                below.
               </Alert>
             )
           ) : null
         ) : null}
         {prefsError ? (
-          <Alert tone="destructive" className="mb-4">
+          <Alert tone="destructive" className="ui-mb-4">
             {prefsError}
           </Alert>
         ) : null}
         {prefsMsg ? (
-          <Alert tone="success" className="mb-4">
+          <Alert tone="success" className="ui-mb-4">
             {prefsMsg}
           </Alert>
         ) : null}
         {prefsLoading ? (
-          <LoadingState label={t('me.account.notificationsLoading')} />
+          <LoadingState label="Loading notification settings..." />
         ) : prefs.length === 0 ? (
-          <p className="text-sm text-subtle m-0">
-            {t('me.account.notificationsEmpty')}
+          <p className="text-sm text-subtle ui-m-0">
+            No notification preferences are available.
           </p>
         ) : (
-          <div className="flex flex-col gap-3">
+          <div className="ui-flex-col ui-gap-3">
             {prefs.map((pref) => (
-              <div
+              <Card
+                compact
                 key={pref.type}
-                className="card card-compact flex items-center justify-between gap-3 flex-wrap"
+                className="ui-flex ui-items-center ui-justify-between ui-gap-3 ui-flex-wrap"
               >
                 <div>
                   <div className="font-medium">
                     {pref.type === 'event_published'
-                      ? t('me.account.prefEventPublishedLabel')
+                      ? 'New event notifications'
                       : pref.type}
                   </div>
                   <div className="text-xs text-subtle mt-1">
-                    {pref.email_enabled
-                      ? t('me.account.prefEnabledDesc')
-                      : t('me.account.prefDisabledDesc')}
+                    {pref.email_enabled ? 'On: email me when a new event is published' : 'Off'}
                   </div>
                 </div>
                 <Button
@@ -384,19 +372,22 @@ export function AccountPage() {
                   disabled={prefsSaving}
                   onClick={() => handleTogglePreference(pref.type, !pref.email_enabled)}
                 >
-                  {pref.email_enabled
-                    ? t('me.account.prefTurnOff')
-                    : t('me.account.prefTurnOn')}
+                  {pref.email_enabled ? 'Turn off' : 'Turn on'}
                 </Button>
-              </div>
+              </Card>
             ))}
           </div>
         )}
       </Card>
 
+      </section>
+
+      <section id="security" aria-labelledby="security-title" className="account-group">
+        <h2 id="security-title" className="account-group-title">Security</h2>
+      <TotpMfaSection />
       <Card>
-        <h2 className="section-title">{t('me.account.passwordTitle')}</h2>
-        <form className="form-stack" onSubmit={handleChangePassword} noValidate>
+        <h3 className="section-title">Change password</h3>
+        <form className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleChangePassword} noValidate>
           {pwMsg ? <Alert tone="success">{pwMsg}</Alert> : null}
           {pwError ? <Alert tone="destructive">{pwError}</Alert> : null}
 
@@ -404,7 +395,7 @@ export function AccountPage() {
             id="current-password"
             type="password"
             autoComplete="current-password"
-            label={t('me.account.currentPasswordLabel')}
+            label="Current password"
             required
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
@@ -415,43 +406,46 @@ export function AccountPage() {
             id="new-password"
             type="password"
             autoComplete="new-password"
-            label={t('me.account.newPasswordLabel')}
+            label="New password"
             required
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             error={pwFieldErrors.new_password}
-            hint={t('me.account.newPasswordHint')}
+            hint="At least 12 characters."
           />
 
-          <div className="flex justify-end">
+          <div className="ui-flex ui-justify-end">
             <Button type="submit" loading={pwSaving}>
-              {t('me.account.updatePasswordBtn')}
+              Update password
             </Button>
           </div>
         </form>
       </Card>
 
       <Card>
-        <div className="flex items-center justify-between gap-4 flex-wrap">
+        <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 ui-flex-wrap">
           <div>
-            <h2 className="section-title heading-compact">
-              {t('me.account.sessionsTitle')}
-            </h2>
-            <p className="text-sm text-muted m-0">
-              {t('me.account.sessionsDesc')}
+            <h3 className="section-title [margin-bottom:var(--spacing-0-5)]">
+              Signed-in devices
+            </h3>
+            <p className="text-sm text-muted ui-m-0">
+              Revoke every active access token on all other devices.
             </p>
           </div>
           <Button variant="destructive-outline" onClick={() => setLogoutAllOpen(true)}>
-            {t('me.account.logoutAllBtn')}
+            Sign out all devices
           </Button>
         </div>
       </Card>
 
       <DeactivateAccountSection />
+      </section>
+      </div>
+      </div>
 
       <Modal
         open={logoutAllOpen}
-        title={t('me.account.logoutAllModalTitle')}
+        title="Sign out of all devices"
         onClose={() => !loggingOutAll && setLogoutAllOpen(false)}
         footer={
           <>
@@ -460,18 +454,25 @@ export function AccountPage() {
               onClick={() => setLogoutAllOpen(false)}
               disabled={loggingOutAll}
             >
-              {t('common.cancel')}
+              Cancel
             </Button>
             <Button variant="destructive" loading={loggingOutAll} onClick={handleLogoutAll}>
-              {t('me.account.logoutAllConfirmBtn')}
+              Confirm sign out
             </Button>
           </>
         }
       >
-        <p className="text-muted m-0">
-          {t('me.account.logoutAllBody')}
+        <p className="text-muted ui-m-0">
+          All current sign-in tokens will be invalidated immediately, and you will need to sign in again.
         </p>
       </Modal>
-    </div>
+      </div>
+    </AccountFrame>
   );
+}
+
+export function AccountPage() {
+  const { pathname } = useLocation();
+  useDocumentTitle(pathname === '/me' ? 'My tickets' : 'Account settings');
+  return pathname === '/me' ? <MeOverview /> : <AccountSettingsPage />;
 }

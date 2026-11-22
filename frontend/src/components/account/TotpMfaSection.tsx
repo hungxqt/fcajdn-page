@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Copy, Download, Printer, ShieldCheck, ShieldOff } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { useI18n } from '../../i18n/I18nContext';
 import { ApiError, disableTotpMfa, enableTotpMfa, setupTotpMfa } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
@@ -11,12 +10,12 @@ import type { TotpSetupResponse } from '../../types/api';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
+import { Checkbox } from '../ui/Checkbox';
 import { TextInput } from '../ui/FormFields';
 import { Modal } from '../ui/Modal';
 
 export function TotpMfaSection() {
   const { user, setUserDirectly } = useAuth();
-  const { t } = useI18n();
 
   const [setupPassword, setSetupPassword] = useState('');
   const [setupBusy, setSetupBusy] = useState(false);
@@ -74,7 +73,7 @@ export function TotpMfaSection() {
     setErrorMsg(null);
     setSuccessMsg(null);
     if (!setupPassword) {
-      setFieldErrors({ current_password: t('me.mfa.setupPasswordRequired') });
+      setFieldErrors({ current_password: 'Enter your current password to set up 2FA.' });
       return;
     }
     setFieldErrors({});
@@ -103,7 +102,7 @@ export function TotpMfaSection() {
     setSuccessMsg(null);
     const cleaned = verifyCode.trim();
     if (!/^\d{6}$/.test(cleaned)) {
-      setFieldErrors({ code: t('me.mfa.totpInvalidError') });
+      setFieldErrors({ code: 'The verification code must be 6 digits.' });
       return;
     }
     setFieldErrors({});
@@ -155,9 +154,9 @@ export function TotpMfaSection() {
   const handleDownloadRecoveryCodes = () => {
     if (!recoveryCodes) return;
     const content = [
-      t('me.mfa.recoveryFileHeader'),
-      t('me.mfa.recoveryFileAccount', { email: user.email }),
-      t('me.mfa.recoveryFileWarning'),
+      'FCAJ Da Nang - Two-factor authentication recovery codes',
+      `Account: ${user.email}`,
+      'Each recovery code can only be used once. Store these somewhere safe.',
       '',
       ...recoveryCodes,
       '',
@@ -166,7 +165,7 @@ export function TotpMfaSection() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'eventhub-recovery-codes.txt';
+    link.download = 'fcaj-recovery-codes.txt';
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -176,7 +175,7 @@ export function TotpMfaSection() {
   const closeRecoveryModal = () => {
     if (!recoveryAck) return;
     setRecoveryCodes(null);
-    setSuccessMsg(t('me.mfa.enableSuccessMsg'));
+    setSuccessMsg('Two-factor authentication has been enabled. Save your recovery codes safely.');
   };
 
   const openDisableModal = () => {
@@ -198,15 +197,15 @@ export function TotpMfaSection() {
     setDisableError(null);
     const errs: Record<string, string> = {};
     if (!disablePassword) {
-      errs.current_password = t('me.mfa.disablePasswordRequired');
+      errs.current_password = 'Enter your current password to disable 2FA.';
     }
     const trimmedFactor = disableFactor.trim();
     if (disableMode === 'totp') {
       if (!/^\d{6}$/.test(trimmedFactor)) {
-        errs.code = t('me.mfa.totpInvalidError');
+        errs.code = 'The verification code must be 6 digits.';
       }
     } else if (!trimmedFactor) {
-      errs.recovery_code = t('me.mfa.disableRecoveryRequired');
+      errs.recovery_code = 'Enter a recovery code.';
     }
     setDisableFieldErrors(errs);
     if (Object.keys(errs).length > 0) return;
@@ -223,7 +222,7 @@ export function TotpMfaSection() {
       setDisableOpen(false);
       setDisablePassword('');
       setDisableFactor('');
-      setSuccessMsg(t('me.mfa.disableSuccessMsg'));
+      setSuccessMsg('Two-factor authentication has been disabled.');
     } catch (err) {
       const mapped = extractFieldErrors(err);
       if (err instanceof ApiError && err.code === 'invalid_mfa_code') {
@@ -241,28 +240,28 @@ export function TotpMfaSection() {
       <Card id="mfa-security">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="section-title m-0">{t('me.mfa.title')}</h2>
+            <h3 className="section-title m-0">Two-factor authentication (2FA)</h3>
             <Badge tone={isMfaEnabled ? 'ink' : 'neutral'}>
               {isMfaEnabled ? (
                 <>
-                  <ShieldCheck size={13} aria-hidden="true" /> {t('me.mfa.enabledBadge')}
+                  <ShieldCheck size={13} aria-hidden="true" /> Enabled
                 </>
               ) : (
                 <>
-                  <ShieldOff size={13} aria-hidden="true" /> {t('me.mfa.disabledBadge')}
+                  <ShieldOff size={13} aria-hidden="true" /> Not enabled
                 </>
               )}
             </Badge>
           </div>
           {isMfaEnabled ? (
             <Button type="button" variant="destructive-outline" onClick={openDisableModal}>
-              {t('me.mfa.disableBtn')}
+              Disable 2FA
             </Button>
           ) : null}
         </div>
 
-        <p className="text-sm text-muted mt-2 mb-4">
-          {t('me.mfa.description')}
+        <p className="mt-2 mb-4 text-sm text-text-muted">
+          Protect your account with an authenticator app (TOTP) and single-use recovery codes.
         </p>
 
         {errorMsg ? (
@@ -278,29 +277,30 @@ export function TotpMfaSection() {
 
         {isMfaEnabled ? (
           <div className="flex flex-col gap-3">
-            <dl className="kv-list">
-              <div className="kv-row">
-                <dt>{t('me.mfa.statusTerm')}</dt>
-                <dd>{t('me.mfa.statusValue')}</dd>
+            <dl className="m-0 flex flex-col divide-y divide-border-hairline rounded-md border border-solid border-border-hairline bg-surface-subtle text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+                <dt className="font-medium text-text-muted">Authenticator app</dt>
+                <dd className="m-0 font-medium text-text-strong">Active (RFC 6238 TOTP)</dd>
               </div>
               {user.mfa_enabled_at ? (
-                <div className="kv-row">
-                  <dt>{t('me.mfa.enabledAtTerm')}</dt>
-                  <dd className="tabular-nums">{formatEventDateTime(user.mfa_enabled_at)}</dd>
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+                  <dt className="font-medium text-text-muted">Enabled at</dt>
+                  <dd className="m-0 tabular-nums text-text-strong">
+                    {formatEventDateTime(user.mfa_enabled_at)}
+                  </dd>
                 </div>
               ) : null}
               {typeof remainingCodes === 'number' ? (
-                <div className="kv-row">
-                  <dt>{t('me.mfa.remainingCodesTerm')}</dt>
-                  <dd className="tabular-nums">
-                    {t('me.mfa.remainingCodesValue', { count: remainingCodes })}
-                  </dd>
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+                  <dt className="font-medium text-text-muted">Remaining recovery codes</dt>
+                  <dd className="m-0 tabular-nums text-text-strong">{remainingCodes} / 8</dd>
                 </div>
               ) : null}
             </dl>
             {typeof remainingCodes === 'number' && remainingCodes <= 2 ? (
-              <Alert tone="warning" title={t('me.mfa.lowCodesTitle')}>
-                {t('me.mfa.lowCodesBody', { count: remainingCodes })}
+              <Alert tone="warning" title="Running low on recovery codes">
+                You have {remainingCodes} unused recovery codes left. Disable and re-enable 2FA if
+                you want to generate a new set.
               </Alert>
             ) : null}
           </div>
@@ -310,9 +310,9 @@ export function TotpMfaSection() {
               id="mfa-setup-password"
               type="password"
               autoComplete="current-password"
-              label={t('me.mfa.setupPasswordLabel')}
+              label="Current password"
               required
-              placeholder={t('me.mfa.setupPasswordPlaceholder')}
+              placeholder="Enter current password to begin setup"
               value={setupPassword}
               onChange={(e) => {
                 setSetupPassword(e.target.value);
@@ -324,21 +324,21 @@ export function TotpMfaSection() {
             />
             <div>
               <Button type="submit" loading={setupBusy}>
-                {t('me.mfa.startSetupBtn')}
+                Start 2FA setup
               </Button>
             </div>
           </form>
         ) : (
           <div className="flex flex-col gap-4">
-            <h3
+            <h4
               ref={verifyHeadingRef}
               tabIndex={-1}
-              className="section-title m-0 mfa-focus-heading"
+              className="section-title m-0 rounded-sm outline-hidden focus-visible:shadow-focus"
             >
-              {t('me.mfa.scanQrHeading')}
-            </h3>
-            <div className="mfa-setup-grid">
-              <div className="mfa-qr-frame">
+              Scan QR code and verify
+            </h4>
+            <div className="grid grid-cols-1 items-start gap-5 sm:grid-cols-[auto_minmax(0,1fr)]">
+              <div className="inline-flex rounded-md border border-solid border-border-hairline bg-white p-3">
                 <QRCodeSVG
                   value={setupData.otpauth_uri}
                   size={200}
@@ -346,66 +346,48 @@ export function TotpMfaSection() {
                   marginSize={4}
                   bgColor="#FFFFFF"
                   fgColor="#000000"
-                  title={t('me.mfa.qrTitle')}
-                  className="mfa-qr-svg"
+                  title="TOTP 2FA QR code"
+                  className="block"
                 />
               </div>
               <div className="flex flex-col gap-3">
-                <p className="text-sm text-muted m-0">
-                  {t('me.mfa.scanInstructions', {
-                    issuer: setupData.issuer,
-                    account: setupData.account_name,
-                  })}
+                <p className="m-0 text-sm text-text-muted">
+                  Scan this QR code with Google Authenticator, 1Password, or Bitwarden ({setupData.issuer} / {setupData.account_name}), or enter the setup key manually:
                 </p>
-                <div className="mfa-secret-box">
-                  <code className="mfa-secret-code">{setupData.manual_entry_key}</code>
+                <div className="flex flex-wrap items-center gap-2 rounded-sm border border-solid border-border-hairline bg-surface-subtle px-3 py-2">
+                  <code className="font-mono text-xs tracking-wider break-all text-text-strong">
+                    {setupData.manual_entry_key}
+                  </code>
                   <Button type="button" variant="secondary" size="sm" onClick={() => void handleCopySecret()}>
                     <Copy size={14} aria-hidden="true" />
-                    {secretCopied ? t('common.copied') : t('me.mfa.copySecretBtn')}
+                    {secretCopied ? 'Copied' : 'Copy key'}
                   </Button>
                 </div>
 
                 <form className="form-stack" onSubmit={handleConfirmEnable} noValidate>
-                  <div className="field">
-                    <label className="field-label" htmlFor="enable-totp-code">
-                      {t('me.mfa.totpLabel')} <span aria-hidden="true">*</span>
-                    </label>
-                    <p id="enable-totp-code-hint" className="field-hint mt-0 mb-1">
-                      {t('me.mfa.totpHint')}
-                    </p>
-                    <input
-                      id="enable-totp-code"
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      pattern="[0-9]{6}"
-                      maxLength={6}
-                      required
-                      placeholder="123456"
-                      value={verifyCode}
-                      onChange={(e) => {
-                        setVerifyCode(e.target.value);
-                        if (fieldErrors.code) {
-                          setFieldErrors((prev) => ({ ...prev, code: '' }));
-                        }
-                      }}
-                      aria-invalid={Boolean(fieldErrors.code) || undefined}
-                      aria-describedby={
-                        fieldErrors.code
-                          ? 'enable-totp-code-hint enable-totp-code-error'
-                          : 'enable-totp-code-hint'
+                  <TextInput
+                    id="enable-totp-code"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    label="6-digit verification code"
+                    required
+                    placeholder="123456"
+                    hint="Enter the 6-digit code shown in your authenticator app."
+                    value={verifyCode}
+                    onChange={(e) => {
+                      setVerifyCode(e.target.value);
+                      if (fieldErrors.code) {
+                        setFieldErrors((prev) => ({ ...prev, code: '' }));
                       }
-                      className={`input ${fieldErrors.code ? 'input-error' : ''}`.trim()}
-                    />
-                    {fieldErrors.code ? (
-                      <span id="enable-totp-code-error" className="field-error" role="alert">
-                        {fieldErrors.code}
-                      </span>
-                    ) : null}
-                  </div>
+                    }}
+                    error={fieldErrors.code}
+                  />
                   <div className="flex flex-wrap gap-2">
                     <Button type="submit" loading={enableBusy}>
-                      {t('me.mfa.enableSubmitBtn')}
+                      Verify &amp; enable 2FA
                     </Button>
                     <Button
                       type="button"
@@ -417,7 +399,7 @@ export function TotpMfaSection() {
                         setFieldErrors({});
                       }}
                     >
-                      {t('me.mfa.cancelSetupBtn')}
+                      Cancel
                     </Button>
                   </div>
                 </form>
@@ -429,29 +411,33 @@ export function TotpMfaSection() {
 
       <Modal
         open={Boolean(recoveryCodes)}
-        title={t('me.mfa.recoveryModalTitle')}
+        title="Save your single-use recovery codes"
         onClose={closeRecoveryModal}
         size="lg"
         footer={
           <Button type="button" disabled={!recoveryAck} onClick={closeRecoveryModal}>
-            {t('me.mfa.recoveryFinishBtn')}
+            Done
           </Button>
         }
       >
         <div className="mfa-print-sheet flex flex-col gap-4">
-          <h3
+          <h4
             ref={recoveryHeadingRef}
             tabIndex={-1}
-            className="section-title m-0 mfa-focus-heading"
+            className="section-title m-0 rounded-sm outline-hidden focus-visible:shadow-focus"
           >
-            {t('me.mfa.recoveryHeading')}
-          </h3>
+            Your 8 single-use recovery codes
+          </h4>
           <Alert tone="warning">
-            {t('me.mfa.recoveryWarning')}
+            Store these codes in a password manager or safe place. You will not be able to view them
+            again after closing this dialog.
           </Alert>
-          <ul className="mfa-recovery-grid">
+          <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0 sm:grid-cols-2">
             {(recoveryCodes ?? []).map((code) => (
-              <li key={code} className="mfa-recovery-item">
+              <li
+                key={code}
+                className="rounded-sm border border-solid border-border-hairline bg-surface-subtle px-3 py-2 text-center font-mono text-sm font-semibold tracking-wider text-text-strong"
+              >
                 {code}
               </li>
             ))}
@@ -459,43 +445,42 @@ export function TotpMfaSection() {
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="secondary" onClick={() => void handleCopyRecoveryCodes()}>
               <Copy size={14} aria-hidden="true" />
-              {codesCopied ? t('me.mfa.copiedAllBtn') : t('me.mfa.copyAllBtn')}
+              {codesCopied ? 'Copied all' : 'Copy all'}
             </Button>
             <Button type="button" variant="secondary" onClick={handleDownloadRecoveryCodes}>
               <Download size={14} aria-hidden="true" />
-              {t('me.mfa.downloadTxtBtn')}
+              Download .txt
             </Button>
             <Button type="button" variant="secondary" onClick={() => window.print()}>
               <Printer size={14} aria-hidden="true" />
-              {t('me.mfa.printCodesBtn')}
+              Print codes
             </Button>
           </div>
-          <label className="mfa-ack-label">
-            <input
-              type="checkbox"
+          <label className="flex cursor-pointer items-start gap-2 text-sm text-text-default">
+            <Checkbox
               checked={recoveryAck}
-              onChange={(e) => setRecoveryAck(e.target.checked)}
+              onCheckedChange={(checked) => setRecoveryAck(checked === true)}
             />
-            <span>{t('me.mfa.recoveryAckLabel')}</span>
+            <span>I have saved these recovery codes somewhere safe.</span>
           </label>
         </div>
       </Modal>
 
-      <Modal open={disableOpen} title={t('me.mfa.disableModalTitle')} onClose={closeDisableModal}>
+      <Modal open={disableOpen} title="Disable two-factor authentication" onClose={closeDisableModal}>
         <form className="form-stack" onSubmit={handleConfirmDisable} noValidate>
-          <h3
+          <h4
             ref={disableHeadingRef}
             tabIndex={-1}
-            className="text-sm font-medium m-0 mfa-focus-heading"
+            className="m-0 rounded-sm text-sm font-medium text-text-strong outline-hidden focus-visible:shadow-focus"
           >
-            {t('me.mfa.disableHeading')}
-          </h3>
+            Confirm your password and second factor
+          </h4>
           {disableError ? <Alert tone="destructive">{disableError}</Alert> : null}
           <TextInput
             id="disable-totp-password"
             type="password"
             autoComplete="current-password"
-            label={t('me.mfa.disablePasswordLabel')}
+            label="Current password"
             required
             value={disablePassword}
             onChange={(e) => {
@@ -508,50 +493,33 @@ export function TotpMfaSection() {
           />
 
           {disableMode === 'totp' ? (
-            <div className="field">
-              <label className="field-label" htmlFor="disable-totp-code">
-                {t('me.mfa.totpLabel')} <span aria-hidden="true">*</span>
-              </label>
-              <p id="disable-totp-code-hint" className="field-hint mt-0 mb-1">
-                {t('me.mfa.disableTotpHint')}
-              </p>
-              <input
-                id="disable-totp-code"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                pattern="[0-9]{6}"
-                maxLength={6}
-                required
-                placeholder="123456"
-                value={disableFactor}
-                onChange={(e) => {
-                  setDisableFactor(e.target.value);
-                  if (disableFieldErrors.code) {
-                    setDisableFieldErrors((prev) => ({ ...prev, code: '' }));
-                  }
-                }}
-                aria-invalid={Boolean(disableFieldErrors.code) || undefined}
-                aria-describedby={
-                  disableFieldErrors.code
-                    ? 'disable-totp-code-hint disable-totp-code-error'
-                    : 'disable-totp-code-hint'
+            <TextInput
+              id="disable-totp-code"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]{6}"
+              maxLength={6}
+              label="6-digit verification code"
+              required
+              placeholder="123456"
+              hint="Enter the current 6-digit code from your authenticator app."
+              value={disableFactor}
+              onChange={(e) => {
+                setDisableFactor(e.target.value);
+                if (disableFieldErrors.code) {
+                  setDisableFieldErrors((prev) => ({ ...prev, code: '' }));
                 }
-                className={`input ${disableFieldErrors.code ? 'input-error' : ''}`.trim()}
-              />
-              {disableFieldErrors.code ? (
-                <span id="disable-totp-code-error" className="field-error" role="alert">
-                  {disableFieldErrors.code}
-                </span>
-              ) : null}
-            </div>
+              }}
+              error={disableFieldErrors.code}
+            />
           ) : (
             <TextInput
               id="disable-recovery-code"
               type="text"
               autoComplete="off"
               spellCheck={false}
-              label={t('me.mfa.disableRecoveryLabel')}
+              label="Single-use recovery code"
               required
               placeholder="XXXXX-XXXXX"
               value={disableFactor}
@@ -578,16 +546,14 @@ export function TotpMfaSection() {
                 setDisableError(null);
               }}
             >
-              {disableMode === 'totp'
-                ? t('me.mfa.useRecoveryInstead')
-                : t('me.mfa.useTotpInstead')}
+              {disableMode === 'totp' ? 'Use a recovery code instead' : 'Use 6-digit code instead'}
             </Button>
             <div className="flex gap-2">
               <Button type="button" variant="secondary" disabled={disableBusy} onClick={closeDisableModal}>
-                {t('common.cancel')}
+                Cancel
               </Button>
               <Button type="submit" variant="destructive" loading={disableBusy}>
-                {t('me.mfa.confirmDisableBtn')}
+                Disable 2FA
               </Button>
             </div>
           </div>

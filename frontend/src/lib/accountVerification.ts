@@ -1,14 +1,9 @@
 import { countChars } from './validation';
-import { getCurrentLocale, translate } from '../i18n/localeStore';
 import type { AccountVerificationMethod, AdminUserView } from '../types/api';
 
 export const VERIFY_REASON_MAX = 1000;
 export const VERIFY_ACCOUNT_NOTICE =
-  'Admin xác minh tài khoản; không chứng minh sở hữu hộp thư; không duyệt đăng ký sự kiện.';
-
-export function getVerifyAccountNotice(): string {
-  return translate(getCurrentLocale(), 'accountVerification.shortNotice');
-}
+  'Admin verification confirms the account only. It does not prove email ownership or approve event registration.';
 
 export function isAccountVerified(
   user: Pick<AdminUserView, 'email_verified'> & Partial<Pick<AdminUserView, 'verification'>>,
@@ -32,38 +27,35 @@ export function formatVerificationMethodLabel(
   method: AccountVerificationMethod | string | null | undefined,
   verified: boolean,
 ): string {
-  const loc = getCurrentLocale();
-  if (!verified) return translate(loc, 'accountVerification.methodUnverified');
-  if (method === 'email_link') return translate(loc, 'accountVerification.methodEmailLink');
-  if (method === 'admin_manual') return translate(loc, 'accountVerification.methodAdminManual');
-  if (method == null) return translate(loc, 'accountVerification.methodUnknown');
+  if (!verified) return 'Not verified';
+  if (method === 'email_link') return 'Via email link';
+  if (method === 'admin_manual') return 'Manually by admin';
+  if (method == null) return 'Unknown (legacy data)';
   return method;
 }
 
 export function formatAuditSourceLabel(source: string): string {
-  const loc = getCurrentLocale();
   switch (source) {
     case 'verify_email':
-      return translate(loc, 'accountVerification.auditSources.verify_email');
+      return 'Initial email verification (verify_email)';
     case 'establish_email_ownership':
-      return translate(loc, 'accountVerification.auditSources.establish_email_ownership');
+      return 'Email ownership verification (establish_email_ownership)';
     case 'email_change':
-      return translate(loc, 'accountVerification.auditSources.email_change');
+      return 'Verified email change (email_change)';
     case 'admin_manual':
-      return translate(loc, 'accountVerification.auditSources.admin_manual');
+      return 'Manual admin verification (admin_manual)';
     default:
       return source;
   }
 }
 
 export function validateVerifyReason(reason: string): string | null {
-  const loc = getCurrentLocale();
   if (reason.includes('\0')) {
-    return translate(loc, 'accountVerification.invalidChars');
+    return 'The reason contains an invalid character.';
   }
   const len = countChars(reason.trim());
   if (len > VERIFY_REASON_MAX) {
-    return translate(loc, 'accountVerification.reasonMaxError', { max: VERIFY_REASON_MAX });
+    return `The verification reason must be no more than ${VERIFY_REASON_MAX} characters.`;
   }
   return null;
 }

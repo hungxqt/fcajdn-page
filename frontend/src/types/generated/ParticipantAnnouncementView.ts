@@ -2,7 +2,7 @@
 import type { AnnouncementAudience } from "./AnnouncementAudience";
 
 /**
- * Participant-visible announcement item (`API-104`).
+ * Participant-visible announcement item (`API-109`).
  * Omits admin-only delivery metrics and author user ID/email.
  */
 export type ParticipantAnnouncementView = { id: string, event_id: string, audience: AnnouncementAudience, subject: string, body_markdown: string, author_name: string, created_at: string, };

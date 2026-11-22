@@ -1,5 +1,5 @@
 //! Admin manual email preview, `[THỬ NGHIỆM]` test-send, operational dispatch, and row resend
-//! (`API-98..101`, Finding 14, design `2026-11-18-admin-manual-email-dispatch.md`).
+//! (`API-103..106`, Finding 14, design `2026-11-18-admin-manual-email-dispatch.md`).
 
 use std::{
     collections::HashMap,
@@ -521,7 +521,7 @@ fn build_preview_email(
     }
 }
 
-/// `POST /api/v1/admin/emails/preview` (`API-98`, Finding 14 §3.1).
+/// `POST /api/v1/admin/emails/preview` (`API-103`, Finding 14 §3.1).
 pub async fn preview_template(
     ctx: &AppContext,
     email_type: &str,
@@ -581,7 +581,7 @@ async fn check_admin_test_rate_limit(
     Ok(())
 }
 
-/// `POST /api/v1/admin/emails/send-test` (`API-99`, Finding 14 §3.2).
+/// `POST /api/v1/admin/emails/send-test` (`API-104`, Finding 14 §3.2).
 pub async fn send_test_email(
     ctx: &AppContext,
     admin_user_id: i64,
@@ -601,7 +601,7 @@ pub async fn send_test_email(
     .await
 }
 
-/// Full `API-99` handler supporting optional `event_id` and `recipient_name`.
+/// Full `API-104` handler supporting optional `event_id` and `recipient_name`.
 pub async fn send_test_email_with_options(
     ctx: &AppContext,
     admin_user_id: i64,
@@ -716,7 +716,7 @@ pub async fn send_test_email_with_options(
     }))
 }
 
-/// `POST /api/v1/admin/emails/dispatch` (`API-100`, Finding 14 §3.3).
+/// `POST /api/v1/admin/emails/dispatch` (`API-105`, Finding 14 §3.3).
 pub async fn dispatch_operational(
     ctx: &AppContext,
     email_type: &str,
@@ -727,7 +727,7 @@ pub async fn dispatch_operational(
     dispatch_operational_with_submission(ctx, email_type, scope, user_id, event_id, None).await
 }
 
-/// Full `API-100` operational dispatch supporting optional `submission_id` disambiguator.
+/// Full `API-105` operational dispatch supporting optional `submission_id` disambiguator.
 pub async fn dispatch_operational_with_submission(
     ctx: &AppContext,
     email_type: &str,
@@ -1787,7 +1787,7 @@ async fn validate_existing_row_eligibility(
     Ok(())
 }
 
-/// `POST /api/v1/admin/email-notifications/{notification_id}/resend` (`API-101`, Finding 14 §3.4).
+/// `POST /api/v1/admin/email-notifications/{notification_id}/resend` (`API-106`, Finding 14 §3.4).
 pub async fn resend_notification(
     ctx: &AppContext,
     notification_id: Uuid,

@@ -253,9 +253,9 @@ describe('Batch Attendee Review (API-111) & Stale Pending Controls (Q57/Q60)', (
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Cảnh báo tồn đọng phê duyệt')).toBeInTheDocument();
+    expect(await screen.findByText('Pending approval backlog')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Lọc đơn > 48h/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Filter > 48h/i }));
 
     await waitFor(() => {
       expect(
@@ -266,19 +266,19 @@ describe('Batch Attendee Review (API-111) & Stale Pending Controls (Q57/Q60)', (
     });
 
     const ownCheckbox = await screen.findByRole('checkbox', {
-      name: 'Chọn đơn của Admin Tự Đăng Ký',
+      name: 'Select application from Admin Tự Đăng Ký',
     });
     expect(ownCheckbox).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn tất cả đơn đang hiển thị' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible applications' }));
 
-    expect(await screen.findByText(/Duyệt đã chọn \(2\)/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Duyệt đã chọn \(2\)/i }));
+    expect(await screen.findByText(/Approve selected \(2\)/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Approve selected \(2\)/i }));
 
-    expect(await screen.findByText('Duyệt hàng loạt (2 đơn)')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận duyệt 2 đơn/i }));
+    expect(await screen.findByText('Batch approve (2 applications)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Confirm approve \(2\)/i }));
 
-    expect(await screen.findByText(/Đã duyệt hàng loạt 2\/2 đơn/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Batch approved 2\/2 applications/i)).toBeInTheDocument();
   });
 
   it('guards against mixed-event batch selection and submits single-event batch reject on AdminRegistrationsQueuePage', async () => {
@@ -406,9 +406,9 @@ describe('Batch Attendee Review (API-111) & Stale Pending Controls (Q57/Q60)', (
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Cảnh báo tồn đọng phê duyệt')).toBeInTheDocument();
+    expect(await screen.findByText('Pending approval backlog')).toBeInTheDocument();
 
-    const staleChip = screen.getByRole('button', { name: /Chờ duyệt > 48h/i });
+    const staleChip = screen.getByRole('button', { name: /Pending > 48h/i });
     expect(staleChip).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(staleChip);
 
@@ -418,30 +418,30 @@ describe('Batch Attendee Review (API-111) & Stale Pending Controls (Q57/Q60)', (
     expect(staleChip).toHaveAttribute('aria-pressed', 'true');
 
     // Select both rows from different events -> batch buttons must be disabled with explanation
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn đơn của Lê Minh Tuấn' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn đơn của Phạm Thu Hà' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select application from Lê Minh Tuấn' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select application from Phạm Thu Hà' }));
 
     expect(
-      await screen.findByText(/Các đơn đang chọn thuộc 2 sự kiện khác nhau/i),
+      await screen.findByText(/Selected applications belong to 2 different events/i),
     ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Từ chối đã chọn \(2\)/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Reject selected \(2\)/i })).toBeDisabled();
 
     // Unselect Beta event row so only Alpha event is selected
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn đơn của Phạm Thu Hà' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select application from Phạm Thu Hà' }));
 
-    const rejectBtn = screen.getByRole('button', { name: /Từ chối đã chọn \(1\)/i });
+    const rejectBtn = screen.getByRole('button', { name: /Reject selected \(1\)/i });
     expect(rejectBtn).not.toBeDisabled();
     fireEvent.click(rejectBtn);
 
-    expect(await screen.findByText('Từ chối hàng loạt (1 đơn)')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/Lý do từ chối chung/i), {
-      target: { value: 'Hết thời hạn xác nhận hồ sơ chờ duyệt quá 48 giờ.' },
+    expect(await screen.findByText('Batch reject (1 applications)')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Rejection reason/i), {
+      target: { value: 'Exceeded 48-hour confirmation window for pending review.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận từ chối 1 đơn/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm reject \(1\)/i }));
 
     expect(
       await screen.findByText(
-        /Đã từ chối hàng loạt 1\/1 đơn; đã tự động đôn 1 người từ danh sách chờ/i,
+        /Batch rejected 1\/1 applications; auto-promoted 1 from waitlist/i,
       ),
     ).toBeInTheDocument();
   });

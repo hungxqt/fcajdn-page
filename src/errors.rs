@@ -27,7 +27,7 @@ pub enum AppError {
     Unauthorized,
     /// 401 `invalid_credentials`.
     InvalidCredentials,
-    /// 401 `invalid_mfa_code` (`API-107`, `API-109`, `API-110`).
+    /// 401 `invalid_mfa_code` (`API-112`, `API-114`, `API-115`).
     InvalidMfaCode,
     /// 403 `email_not_verified`.
     EmailNotVerified,
@@ -35,7 +35,7 @@ pub enum AppError {
     AccountSuspended,
     /// 403 `account_deactivated`.
     AccountDeactivated,
-    /// 403 `test_recipient_restricted` (`API-99`).
+    /// 403 `test_recipient_restricted` (`API-104`).
     TestRecipientRestricted,
     /// 403 `admin_mfa_enrollment_required` (`RequireAdmin` when `require_mfa_for_admins == true`).
     AdminMfaEnrollmentRequired,
@@ -73,7 +73,7 @@ pub enum AppError {
     ApplicationNotPending,
     /// 409 `applicant_not_active`.
     ApplicantNotActive,
-    /// 409 `applicant_not_active` on `API-111` batch review.
+    /// 409 `applicant_not_active` on `API-116` batch review.
     BatchApplicantNotActive { registration_ids: Vec<Uuid> },
     /// 409 `capacity_below_registrations`.
     CapacityBelowRegistrations,
@@ -106,7 +106,7 @@ pub enum AppError {
         general_registered_count: i32,
         can_grant_extra_slot: bool,
     },
-    /// 409 `event_full` on `API-111` batch review.
+    /// 409 `event_full` on `API-116` batch review.
     BatchEventFull {
         capacity: i32,
         registered_count: i32,
@@ -137,7 +137,7 @@ pub enum AppError {
     CancellationWindowClosed,
     /// 409 `invalid_state_transition`. `from`/`to` become `errors`.
     InvalidStateTransition { from: String, to: String },
-    /// 409 `invalid_state_transition` on `API-111` batch review.
+    /// 409 `invalid_state_transition` on `API-116` batch review.
     BatchInvalidStateTransition {
         to: &'static str,
         conflicts: Vec<BatchStateConflict>,
@@ -172,9 +172,9 @@ pub enum AppError {
     UploadNotPending,
     /// 409 `last_admin_protected`.
     LastAdminProtected,
-    /// 409 `cannot_deactivate_last_admin` (`API-90`, `V52`).
+    /// 409 `cannot_deactivate_last_admin` (`API-95`, `V52`).
     CannotDeactivateLastAdmin,
-    /// 409 `email_already_exists` (`API-87`, `API-88`).
+    /// 409 `email_already_exists` (`API-92`, `API-93`).
     EmailAlreadyExists,
     /// 409 `avatar_upload_in_progress`. `errors.upload = { attempt_id, upload_expires_at }`.
     AvatarUploadInProgress {
@@ -257,49 +257,49 @@ pub enum AppError {
     ExtraSlotNotRevocable { current_status: String },
     /// 409 `file_integrity_mismatch` (`V26`, `API-27`, `API-29`, `API-42`, `API-75`).
     FileIntegrityMismatch,
-    /// 409 `user_not_active` (`API-100`, `API-101`).
+    /// 409 `user_not_active` (`API-105`, `API-106`).
     UserNotActive,
-    /// 409 `already_verified` (`API-100`, `API-101`).
+    /// 409 `already_verified` (`API-105`, `API-106`).
     AlreadyVerified,
-    /// 409 `user_email_not_verified` (`API-100`, `API-101`).
+    /// 409 `user_email_not_verified` (`API-105`, `API-106`).
     UserEmailNotVerified,
-    /// 409 `email_ownership_already_proven` (`API-100`, `API-101`).
+    /// 409 `email_ownership_already_proven` (`API-105`, `API-106`).
     EmailOwnershipAlreadyProven,
-    /// 409 `email_ownership_unproven` (`API-100`, `API-101`).
+    /// 409 `email_ownership_unproven` (`API-105`, `API-106`).
     EmailOwnershipUnproven,
-    /// 409 `recipient_opted_out` (`API-100`, `API-101`).
+    /// 409 `recipient_opted_out` (`API-105`, `API-106`).
     RecipientOptedOut,
-    /// 409 `event_status_mismatch` (`API-100`, `API-101`).
+    /// 409 `event_status_mismatch` (`API-105`, `API-106`).
     EventStatusMismatch,
-    /// 409 `event_already_started` (`API-100`, `API-101`).
+    /// 409 `event_already_started` (`API-105`, `API-106`).
     EventAlreadyStarted,
-    /// 409 `participation_not_found` (`API-100`, `API-101`).
+    /// 409 `participation_not_found` (`API-105`, `API-106`).
     ParticipationNotFound,
-    /// 409 `participation_status_mismatch` (`API-100`, `API-101`).
+    /// 409 `participation_status_mismatch` (`API-105`, `API-106`).
     ParticipationStatusMismatch,
-    /// 409 `fallback_not_unavailable` (`API-100`, `API-101`).
+    /// 409 `fallback_not_unavailable` (`API-105`, `API-106`).
     FallbackNotUnavailable,
-    /// 409 `email_already_in_flight` (`API-100`, `API-101`).
+    /// 409 `email_already_in_flight` (`API-105`, `API-106`).
     EmailAlreadyInFlight,
-    /// 409 `outbox_already_in_flight` (`API-100`).
+    /// 409 `outbox_already_in_flight` (`API-105`).
     OutboxAlreadyInFlight,
-    /// 409 `mfa_already_enabled` (`API-108`, `API-109`).
+    /// 409 `mfa_already_enabled` (`API-113`, `API-114`).
     MfaAlreadyEnabled,
-    /// 409 `mfa_not_enabled` (`API-110`).
+    /// 409 `mfa_not_enabled` (`API-115`).
     MfaNotEnabled,
-    /// 409 `mfa_setup_required` (`API-109`).
+    /// 409 `mfa_setup_required` (`API-114`).
     MfaSetupRequired,
-    /// 409 `mfa_setup_expired` (`API-109`).
+    /// 409 `mfa_setup_expired` (`API-114`).
     MfaSetupExpired,
     /// 409 `caller_mfa_required_first` (`API-63`).
     CallerMfaRequiredFirst,
-    /// 409 `last_mfa_admin_protected` (`API-110`, `API-49`).
+    /// 409 `last_mfa_admin_protected` (`API-115`, `API-49`).
     LastMfaAdminProtected,
-    /// 429 `rate_limited` (`API-87`). Carries `errors.retry_after_seconds`.
+    /// 429 `rate_limited` (`API-92`). Carries `errors.retry_after_seconds`.
     RateLimited { retry_after_seconds: u64 },
-    /// 429 `too_many_requests` (`API-99`, `API-100`). Carries `errors.retry_after_seconds`.
+    /// 429 `too_many_requests` (`API-104`, `API-105`). Carries `errors.retry_after_seconds`.
     TooManyRequests { retry_after_seconds: u64 },
-    /// 429 `announcement_rate_limited` (`API-102`). Carries `reason`, `limit`, `window_seconds`, `retry_after_seconds`.
+    /// 429 `announcement_rate_limited` (`API-107`). Carries `reason`, `limit`, `window_seconds`, `retry_after_seconds`.
     AnnouncementRateLimited {
         reason: &'static str,
         limit: u32,

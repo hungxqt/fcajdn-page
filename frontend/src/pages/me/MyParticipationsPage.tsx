@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Mic, Ticket } from 'lucide-react';
-import { useI18n } from '../../i18n/I18nContext';
+import { Button } from '../../components/ui/Button';
+import { AccountFrame } from '../../components/me/AccountFrame';
+import { ParticipationHistory } from '../../components/me/ParticipationHistory';
 import { CancelRegistrationModal } from '../../components/participations/CancelRegistrationModal';
 import {
   RegistrationsTab,
@@ -25,19 +26,25 @@ export function MyParticipationsPage({
 }: {
   defaultTab?: 'registrations' | 'submissions';
 }) {
-  const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab =
-    (searchParams.get('tab') as 'registrations' | 'submissions' | null) || defaultTab;
+  const requestedTab = searchParams.get('tab');
+  const activeTab: 'registrations' | 'submissions' | 'history' =
+    requestedTab === 'submissions' || requestedTab === 'history' || requestedTab === 'registrations'
+      ? requestedTab
+      : defaultTab;
 
   useDocumentTitle(
-    activeTab === 'submissions' ? t('routes.mySubmissionsTab') : t('routes.myParticipations'),
+    activeTab === 'submissions'
+      ? 'My speaker submissions'
+      : activeTab === 'history'
+        ? 'Participation history'
+        : 'My participations',
   );
 
   // Attendee registrations filters & state
   const [regStatus, setRegStatus] = useState<RegistrationFilterStatus>('all');
-  const [regTime, setRegTime] = useState<RegistrationTimeFilter>('all');
-  const [regSort, setRegSort] = useState<RegistrationSortOption>('-applied_at');
+  const [regTime, setRegTime] = useState<RegistrationTimeFilter>('');
+  const [regSort, setRegSort] = useState<RegistrationSortOption>('upcoming_first');
   const [regPage, setRegPage] = useState(1);
   const [regs, setRegs] = useState<ListResponse<RegistrationView> | null>(null);
   const [regsLoading, setRegsLoading] = useState(true);
@@ -50,8 +57,8 @@ export function MyParticipationsPage({
   // Speaker submissions filters & state
   const subEventId = searchParams.get('event_id') || undefined;
   const [subStatus, setSubStatus] = useState<string>('all');
-  const [subTime, setSubTime] = useState<SubmissionTimeFilter>('all');
-  const [subSort, setSubSort] = useState<SubmissionSortOption>('-submitted_at');
+  const [subTime, setSubTime] = useState<SubmissionTimeFilter>('');
+  const [subSort, setSubSort] = useState<SubmissionSortOption>('upcoming_first');
   const [subPage, setSubPage] = useState(1);
   const [subs, setSubs] = useState<ListResponse<SpeakerSubmissionView> | null>(null);
   const [subsLoading, setSubsLoading] = useState(true);
@@ -119,10 +126,10 @@ export function MyParticipationsPage({
       const res = await apiFetch<ListResponse<RegistrationView>>('/api/v1/me/registrations', {
         query: {
           status: regStatus === 'all' ? undefined : regStatus,
-          time: regTime,
-          sort: regSort,
-          page: regPage,
-          page_size: 20,
+          time: activeTab === 'history' ? 'past' : 'all',
+          sort: regSort === 'upcoming_first' ? '-event_starts_at' : regSort,
+          page: activeTab === 'history' ? 1 : regPage,
+          page_size: 100,
         },
       });
       if (reqId !== regsReqIdRef.current) return;
@@ -136,7 +143,7 @@ export function MyParticipationsPage({
         setRegsLoading(false);
       }
     }
-  }, [regStatus, regTime, regSort, regPage]);
+  }, [activeTab, regStatus, regSort, regPage]);
 
   const loadSubmissions = useCallback(async () => {
     const reqId = ++subsReqIdRef.current;
@@ -150,11 +157,11 @@ export function MyParticipationsPage({
         {
           query: {
             status: subStatus === 'all' ? undefined : subStatus,
-            time: subTime,
+            time: 'all',
             event_id: subEventId,
-            sort: subSort,
+            sort: subSort === 'upcoming_first' ? '-event_starts_at' : subSort,
             page: subPage,
-            page_size: 20,
+            page_size: 100,
           },
         },
       );
@@ -169,7 +176,7 @@ export function MyParticipationsPage({
         setSubsLoading(false);
       }
     }
-  }, [subStatus, subTime, subEventId, subSort, subPage]);
+  }, [subStatus, subEventId, subSort, subPage]);
 
   useEffect(() => {
     let active = true;
@@ -191,8 +198,8 @@ export function MyParticipationsPage({
     };
   }, [loadSubmissions]);
 
-  const hasRegFilter = regStatus !== 'all' || regTime !== 'all';
-  const hasSubFilter = subStatus !== 'all' || subTime !== 'all' || Boolean(subEventId);
+  const hasRegFilter = regStatus !== 'all' || regTime !== '';
+  const hasSubFilter = subStatus !== 'all' || subTime !== '' || Boolean(subEventId);
 
   const handleConfirmCancelRegistration = async () => {
     if (!cancelTarget) return;
@@ -210,10 +217,10 @@ export function MyParticipationsPage({
       setCancelTarget(null);
       setRegSuccess(
         wasWaitlisted
-          ? t('me.participations.leftWaitlistMsg')
+          ? 'You left the waitlist.'
           : res.registered_at
-            ? t('me.participations.cancelledRegMsg')
-            : t('me.participations.withdrawnRegMsg'),
+            ? 'Registration canceled.'
+            : 'Registration application withdrawn.',
       );
       await loadRegistrations();
     } catch (err) {
@@ -225,52 +232,25 @@ export function MyParticipationsPage({
     }
   };
 
-  const switchTab = (tab: 'registrations' | 'submissions') => {
-    const next = new URLSearchParams(searchParams);
-    next.set('tab', tab);
-    setSearchParams(next, { replace: true });
-  };
+  const pageTitle =
+    activeTab === 'history'
+      ? 'Participation history'
+      : activeTab === 'submissions'
+        ? 'My proposals'
+        : 'Registrations';
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="page-header mb-0">
+    <AccountFrame>
+      <div className="ui-flex-col ui-gap-6">
+      <header className="grid ui-gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
         <div>
-          <h1 className="page-title">{t('me.participations.pageTitle')}</h1>
-          <p className="page-subtitle">
-            {t('me.participations.pageSubtitle')}
-          </p>
+          <h1 className="m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">{pageTitle}</h1>
         </div>
-        <Link to="/events" className="btn btn-primary">
-          {t('me.participations.exploreBtn')}
-        </Link>
-      </div>
+        <Button asChild className="min-h-ext-48">
+          <Link to="/events">Browse new events</Link>
+        </Button>
+      </header>
 
-      <div className="tabs" role="tablist" aria-label={t('me.participations.tablistAria')}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'registrations'}
-          className={`tab-btn ${activeTab === 'registrations' ? 'active' : ''}`}
-          onClick={() => switchTab('registrations')}
-        >
-          <span className="flex items-center gap-2">
-            <Ticket size={14} />
-            {t('me.participations.tabRegistrations', { count: regs?.meta.total_items ?? 0 })}
-          </span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'submissions'}
-          className={`tab-btn ${activeTab === 'submissions' ? 'active' : ''}`}
-          onClick={() => switchTab('submissions')}
-        >
-          <span className="flex items-center gap-2">
-            <Mic size={14} />
-            {t('me.participations.tabSubmissions', { count: subs?.meta.total_items ?? 0 })}
-          </span>
-        </button>
-      </div>
 
       {activeTab === 'registrations' ? (
         <RegistrationsTab
@@ -298,8 +278,8 @@ export function MyParticipationsPage({
           }}
           onResetFilters={() => {
             setRegStatus('all');
-            setRegTime('all');
-            setRegSort('-applied_at');
+            setRegTime('');
+            setRegSort('upcoming_first');
             setRegPage(1);
           }}
           onPageChange={setRegPage}
@@ -308,7 +288,7 @@ export function MyParticipationsPage({
             void handleDownloadRowIcs(rowId, eventId, 'registrations')
           }
         />
-      ) : (
+      ) : activeTab === 'submissions' ? (
         <SubmissionsTab
           subs={subs}
           subsLoading={subsLoading}
@@ -332,8 +312,8 @@ export function MyParticipationsPage({
           }}
           onResetFilters={() => {
             setSubStatus('all');
-            setSubTime('all');
-            setSubSort('-submitted_at');
+            setSubTime('');
+            setSubSort('upcoming_first');
             setSubPage(1);
             if (subEventId) {
               const next = new URLSearchParams(searchParams);
@@ -346,6 +326,8 @@ export function MyParticipationsPage({
             void handleDownloadRowIcs(rowId, eventId, 'submissions')
           }
         />
+      ) : (
+        <ParticipationHistory registrations={regs?.data ?? []} />
       )}
 
       <CancelRegistrationModal
@@ -354,6 +336,7 @@ export function MyParticipationsPage({
         onClose={() => setCancelTarget(null)}
         onConfirm={() => void handleConfirmCancelRegistration()}
       />
-    </div>
+      </div>
+    </AccountFrame>
   );
 }

@@ -347,7 +347,7 @@ async fn withdraw(
     )
 }
 
-/// `POST /api/v1/me/speaker-submissions/{id}/resubmit` (`API-95`).
+/// `POST /api/v1/me/speaker-submissions/{id}/resubmit` (`API-100`).
 #[debug_handler]
 async fn resubmit(
     State(ctx): State<AppContext>,

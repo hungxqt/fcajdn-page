@@ -1,7 +1,9 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
-import { useI18n } from '../../i18n/I18nContext';
 import { countChars } from '../../lib/validation';
 import { SafeMarkdown } from './SafeMarkdown';
+import { Toggle } from './Toggle';
+import { Label } from './Label';
+import { Textarea } from './Textarea';
 
 type EditorTabMode = 'write' | 'preview';
 
@@ -18,26 +20,26 @@ export interface MarkdownEditorFieldProps {
   rows?: number;
 }
 
+const DEFAULT_MARKDOWN_HINT =
+  'Basic Markdown is supported (**bold**, *italic*, lists, https:// links). HTML and inline images are not supported.';
+
 export function MarkdownEditorField({
   id,
   label,
   value,
   onChange,
   error,
-  hint,
+  hint = DEFAULT_MARKDOWN_HINT,
   placeholder,
   required,
   maxLength,
   rows = 6,
 }: MarkdownEditorFieldProps) {
-  const { locale, t } = useI18n();
   const [mode, setMode] = useState<EditorTabMode>('write');
   const writeTabId = useId();
   const previewTabId = useId();
   const writeTabRef = useRef<HTMLButtonElement | null>(null);
   const previewTabRef = useRef<HTMLButtonElement | null>(null);
-
-  const resolvedHint = hint ?? t('markdownEditor.defaultHint');
 
   const selectMode = (next: EditorTabMode, moveFocus = false) => {
     setMode(next);
@@ -64,52 +66,53 @@ export function MarkdownEditorField({
   };
 
   const charCount = countChars(value);
-  const numberLocale = locale === 'en' ? 'en-GB' : 'vi-VN';
   const describedBy =
-    [error ? `${id}-error` : resolvedHint ? `${id}-hint` : undefined]
+    [error ? `${id}-error` : hint ? `${id}-hint` : undefined]
       .filter(Boolean)
       .join(' ') || undefined;
 
   return (
-    <div className="field">
+    <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <label className="field-label" htmlFor={id}>
+        <Label htmlFor={id}>
           {label}
           {required ? <span aria-hidden="true"> *</span> : null}
-        </label>
+        </Label>
 
-        <div className="tabs" role="tablist" aria-label={t('markdownEditor.tablistAria', { label })}>
-          <button
+        <div className="tabs" role="tablist" aria-label={`Editor mode for ${label}`}>
+          <Toggle
+            variant="tab"
+            selected={mode === 'write'}
             ref={writeTabRef}
             id={writeTabId}
             type="button"
             role="tab"
             aria-selected={mode === 'write'}
             tabIndex={mode === 'write' ? 0 : -1}
-            className={`tab-btn ${mode === 'write' ? 'active' : ''}`}
             onClick={() => selectMode('write')}
             onKeyDown={handleTabKeyDown}
           >
-            {t('markdownEditor.writeTab')}
-          </button>
-          <button
+            Write
+          </Toggle>
+          <Toggle
+            variant="tab"
+            selected={mode === 'preview'}
             ref={previewTabRef}
             id={previewTabId}
             type="button"
             role="tab"
             aria-selected={mode === 'preview'}
             tabIndex={mode === 'preview' ? 0 : -1}
-            className={`tab-btn ${mode === 'preview' ? 'active' : ''}`}
             onClick={() => selectMode('preview')}
             onKeyDown={handleTabKeyDown}
           >
-            {t('markdownEditor.previewTab')}
-          </button>
+            Preview
+          </Toggle>
         </div>
       </div>
 
       <div role="tabpanel" aria-labelledby={writeTabId} hidden={mode !== 'write'}>
-        <textarea
+        <Textarea
           id={id}
           rows={rows}
           required={required}
@@ -117,7 +120,6 @@ export function MarkdownEditorField({
           placeholder={placeholder}
           aria-invalid={Boolean(error) || undefined}
           aria-describedby={describedBy}
-          className={`textarea ${error ? 'input-error' : ''}`.trim()}
           value={value}
           onChange={(e) => onChange(e.target.value)}
         />
@@ -133,7 +135,7 @@ export function MarkdownEditorField({
           {value.trim().length > 0 ? (
             <SafeMarkdown content={value} />
           ) : (
-            <p className="text-sm text-subtle m-0">{t('markdownEditor.emptyPreview')}</p>
+            <p className="text-sm text-subtle m-0">Nothing to preview yet.</p>
           )}
         </div>
       </div>
@@ -143,19 +145,16 @@ export function MarkdownEditorField({
           <span id={`${id}-error`} className="field-error" role="alert">
             {error}
           </span>
-        ) : resolvedHint ? (
+        ) : hint ? (
           <span id={`${id}-hint`} className="field-hint">
-            {resolvedHint}
+            {hint}
           </span>
         ) : (
           <span />
         )}
         {typeof maxLength === 'number' ? (
           <span className="text-xs text-subtle tabular-nums">
-            {t('markdownEditor.charCount', {
-              count: charCount.toLocaleString(numberLocale),
-              max: maxLength.toLocaleString(numberLocale),
-            })}
+            {charCount.toLocaleString('en-US')}/{maxLength.toLocaleString('en-US')} characters
           </span>
         ) : null}
       </div>

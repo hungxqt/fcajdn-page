@@ -1,5 +1,4 @@
 import { Megaphone } from 'lucide-react';
-import { useI18n } from '../../i18n/I18nContext';
 import { announcementAudienceLabel, formatEventDateTime } from '../../lib/format';
 import type { PageMeta, ParticipantAnnouncementView } from '../../types/api';
 import { Alert } from '../ui/Alert';
@@ -25,12 +24,10 @@ export function EventAnnouncementsTab({
   onPageChange,
   onRetry,
 }: EventAnnouncementsTabProps) {
-  const { t } = useI18n();
-
   if (loading && items.length === 0) {
     return (
       <Card>
-        <p className="text-sm text-muted m-0">{t('pub.announcements.loading')}</p>
+        <p className="m-0 text-sm text-text-muted">Loading announcements…</p>
       </Card>
     );
   }
@@ -39,11 +36,11 @@ export function EventAnnouncementsTab({
     return (
       <Alert
         tone="destructive"
-        title={t('pub.announcements.loadErrorTitle')}
+        title="Could not load announcements"
         action={
           onRetry ? (
             <Button variant="outline" size="sm" onClick={onRetry}>
-              {t('common.retry')}
+              Retry
             </Button>
           ) : undefined
         }
@@ -57,11 +54,11 @@ export function EventAnnouncementsTab({
     return (
       <Card>
         <div className="flex items-start gap-3">
-          <Megaphone size={18} aria-hidden="true" className="text-subtle mt-1" />
+          <Megaphone size={18} aria-hidden="true" className="mt-1 text-text-subtle" />
           <div>
-            <h3 className="empty-state-title m-0">{t('pub.announcements.emptyTitle')}</h3>
-            <p className="text-sm text-muted mt-1 mb-0">
-              {t('pub.announcements.emptyDesc')}
+            <h3 className="m-0 text-base font-semibold text-text-strong">No announcements yet</h3>
+            <p className="mt-1 mb-0 text-sm text-text-muted">
+              Organizer updates for confirmed attendees and approved speakers will appear here.
             </p>
           </div>
         </div>
@@ -71,15 +68,15 @@ export function EventAnnouncementsTab({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="announcement-card-list">
+      <div className="flex flex-col gap-4">
         {items.map((item) => (
           <Card key={item.id}>
             <article className="flex flex-col gap-3">
-              <div className="announcement-card-header">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex flex-col gap-1">
-                  <h3 className="m-0 text-base font-semibold">{item.subject}</h3>
-                  <div className="announcement-meta-row">
-                    <span>{t('pub.announcements.authorPrefix', { name: item.author_name })}</span>
+                  <h3 className="m-0 text-base font-semibold text-text-strong">{item.subject}</h3>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-text-subtle">
+                    <span>From {item.author_name}</span>
                     <span aria-hidden="true">·</span>
                     <span>{formatEventDateTime(item.created_at)}</span>
                   </div>

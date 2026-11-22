@@ -5,7 +5,15 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist', 'src/types/generated', 'playwright-report', 'test-results', 'blob-report'] },
+  {
+    ignores: [
+      'dist',
+      'src/types/generated',
+      'playwright-report',
+      'test-results',
+      'blob-report',
+    ],
+  },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['**/*.{ts,tsx}'],

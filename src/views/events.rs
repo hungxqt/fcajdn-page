@@ -16,7 +16,7 @@ use crate::{
     views::{common::rfc3339, speaker_submissions::ReviewerView},
 };
 
-/// Public metadata for an active event cover banner (`API-14`, `API-15`, `API-30..32`, `API-84..85`,
+/// Public metadata for an active event cover banner (`API-14`, `API-15`, `API-30..32`, `API-89..90`,
 /// Finding 7 §3.1). Never exposes `object_key`, `sha256`, or `uploaded_by`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct EventBannerView {

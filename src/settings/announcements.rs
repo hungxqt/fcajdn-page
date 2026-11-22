@@ -7,9 +7,9 @@ use super::AppSettings;
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct AnnouncementSettings {
-    /// Master switch allowing Admins to publish event announcements (`API-102`).
+    /// Master switch allowing Admins to publish event announcements (`API-107`).
     pub enabled: bool,
-    /// Rolling 24-hour cap on announcements per event (`API-102`).
+    /// Rolling 24-hour cap on announcements per event (`API-107`).
     pub max_per_event_24h: u32,
     /// Minimum cooldown interval between consecutive announcements on the same event (seconds).
     pub min_interval_seconds: u64,

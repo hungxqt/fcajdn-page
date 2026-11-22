@@ -1,13 +1,11 @@
 import type { ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
-import { useI18n } from '../../i18n/I18nContext';
 
-export function LoadingState({ label }: { label?: string }) {
-  const { t } = useI18n();
+export function LoadingState({ label = 'Loading…' }: { label?: string }) {
   return (
     <div className="card flex items-center justify-center gap-3" role="status" aria-live="polite">
       <Loader2 size={18} className="spin" aria-hidden="true" />
-      <span className="text-muted">{label ?? t('feedback.loadingDefault')}</span>
+      <span className="text-muted">{label}</span>
     </div>
   );
 }

@@ -288,7 +288,7 @@ async fn api105_public_portfolio_contract_ordering_zero_pii_and_anti_enumeration
         .await;
         let ev_comp_row = row(&ctx, &ev_comp_seed).await;
 
-        // Cancelled event (must NOT appear in API-105 portfolio).
+        // Cancelled event (must NOT appear in API-110 portfolio).
         let ev_canc = insert_event(
             &ctx,
             admin.id,
@@ -395,7 +395,7 @@ async fn api105_public_portfolio_contract_ordering_zero_pii_and_anti_enumeration
         )
         .await;
 
-        // Edge users who must return 404 on API-105:
+        // Edge users who must return 404 on API-110:
         let _draft_only_sub = submit_and_approve(
             &request,
             &admin_token,
@@ -787,7 +787,7 @@ async fn api106_public_speaker_avatar_cache_headers_and_anti_enumeration() {
             .json(&json!({}))
             .await
             .assert_status_ok();
-        // Cancel event: API-106 still serves active avatar for approved talks on non-draft (cancelled) events!
+        // Cancel event: API-111 still serves active avatar for approved talks on non-draft (cancelled) events!
         execute(
             &ctx,
             "UPDATE events SET status = 'cancelled', cancelled_at = now(), cancellation_reason = 'Cancelled for avatar test' WHERE id = $1",

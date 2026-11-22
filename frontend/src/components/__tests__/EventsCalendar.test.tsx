@@ -88,7 +88,11 @@ function buildMonthBounds(year: number, monthIndexZero: number, viewType: MockCa
     timeZone: 'Asia/Ho_Chi_Minh',
     view: {
       type: viewType,
-      title: `Tháng ${monthIndexZero + 1} năm ${year}`,
+      title: new Date(Date.UTC(year, monthIndexZero, 1)).toLocaleDateString('en-US', {
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC',
+      }),
       currentStart,
       currentEnd,
       activeStart: gridStart,
@@ -106,7 +110,6 @@ function parseYearMonth(dateStr: string): { year: number; monthZero: number } {
 vi.mock('@fullcalendar/react/themes/monarch', () => ({ default: { name: 'monarch' } }));
 vi.mock('@fullcalendar/react/daygrid', () => ({ default: { name: 'daygrid' } }));
 vi.mock('@fullcalendar/react/list', () => ({ default: { name: 'list' } }));
-vi.mock('@fullcalendar/react/locales/vi', () => ({ default: { code: 'vi' } }));
 vi.mock('@fullcalendar/react/skeleton.css', () => ({}));
 vi.mock('@fullcalendar/react/themes/monarch/theme.css', () => ({}));
 
@@ -197,7 +200,7 @@ vi.mock('@fullcalendar/react', () => {
       <div data-testid="mock-fullcalendar" data-view={state.viewType}>
         {events.length === 0 && props.noEventsContent
           ? props.noEventsContent({
-              text: 'Không có sự kiện để hiển thị',
+              text: 'No events to display',
               view: { type: state.viewType },
             })
           : null}
@@ -240,7 +243,7 @@ vi.mock('@fullcalendar/react', () => {
         ) : null}
         {state.viewType === 'listMonth' && events.length > 0 ? (
           <div data-date="2026-11-20" aria-current="date">
-            Hôm nay
+            Today
           </div>
         ) : null}
       </div>
@@ -268,7 +271,7 @@ function makeEvent(overrides: Partial<EventSummaryView> = {}): EventSummaryView 
     registered_count: 25,
     seats_remaining: 75,
     registration_closes_at: null,
-    registration_window: { is_open: true, closes_at: null, waitlist_available: false },
+    registration_window: { closes_at: null, is_open: true, waitlist_available: false },
     cancellation_deadline: null,
     speaker_application_window: {
       enabled: false,
@@ -379,17 +382,20 @@ describe('EventsCalendar', () => {
       .spyOn(eventCalendarApi, 'fetchCalendarEvents')
       .mockReturnValueOnce(pending);
 
+    // Freeze the clock before mounting: the calendar captures Date.now() when it mounts,
+    // so mocking it afterwards made the test depend on the real date.
     const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-20T03:00:00Z'));
+
     const onMonthChange = vi.fn();
     const { container } = renderCalendar({ onMonthChange });
 
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalledTimes(1);
     });
-    expect(screen.getByRole('status')).toHaveTextContent('Đang tải');
+    expect(screen.getByRole('status')).toHaveTextContent('Loading');
     expect(onMonthChange).not.toHaveBeenCalled();
 
-    // Cancelled event during its scheduled interval must display Đã hủy, not Đang diễn ra.
+    // Cancelled event during its scheduled interval must display Canceled, not In progress.
     await act(async () => {
       resolveLoad([
         makeEvent({
@@ -416,16 +422,16 @@ describe('EventsCalendar', () => {
     expect(container.querySelector('img')).toBeNull();
     const xssLink = screen.getByRole('link', { name: /<img src=x onerror=alert\(1\)> Sự kiện XSS/i });
     expect(xssLink).toHaveAttribute('href', '/events/ev-xss');
-    expect(screen.getByText('Sắp diễn ra')).toBeInTheDocument();
-    expect(screen.getByText('Đã hủy')).toBeInTheDocument();
-    expect(screen.queryByText('Đang diễn ra')).not.toBeInTheDocument();
+    expect(screen.getByText('Upcoming')).toBeInTheDocument();
+    expect(screen.getByText('Canceled')).toBeInTheDocument();
+    expect(screen.queryByText('In progress')).not.toBeInTheDocument();
 
-    // Verify toolbar accessibility contract: aria-pressed only on persistent view toggles.
+    // The page-level List/Calendar control is the only view switch.
     const toolbar = screen.getByRole('toolbar');
     expect(toolbar).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Tháng' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'Danh sách' })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByRole('button', { name: 'Hôm nay' })).not.toHaveAttribute('aria-pressed');
+    expect(screen.queryByRole('button', { name: 'Month' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'List' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Today' })).not.toHaveAttribute('aria-pressed');
     expect(lastRenderedFullCalendarProps?.firstDay).toBe(1);
     expect(lastRenderedFullCalendarProps?.timeZone).toBe('Asia/Ho_Chi_Minh');
     expect(lastRenderedFullCalendarProps?.dayMaxEvents).toBe(3);
@@ -473,7 +479,7 @@ describe('EventsCalendar', () => {
     const novSignal = fetchSpy.mock.calls[0]?.[2] as AbortSignal;
 
     // Navigate to next month while November is still slow/pending.
-    fireEvent.click(screen.getByRole('button', { name: /Tháng sau/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Next month/i }));
     expect(onMonthChange).toHaveBeenCalledWith('2026-12');
     expect(novSignal.aborted).toBe(true);
 
@@ -485,16 +491,16 @@ describe('EventsCalendar', () => {
 
     // December fails (e.g. page 2 failure): show alert + Retry, never empty state.
     await act(async () => {
-      rejectDec(new Error('Danh sách sự kiện đã thay đổi. Vui lòng tải lại.'));
+      rejectDec(new Error('The event list has changed. Please reload.'));
     });
 
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Danh sách sự kiện đã thay đổi. Vui lòng tải lại.');
-    expect(screen.queryByText('Không có sự kiện trong khoảng ngày này')).not.toBeInTheDocument();
+    expect(alert).toHaveTextContent('The event list has changed. Please reload.');
+    expect(screen.queryByText('No events in this date range')).not.toBeInTheDocument();
 
     // Retry reloads the CURRENT range (December), not the old November range.
     const decRange = fetchSpy.mock.calls[1]?.[0];
-    fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(3));
     expect(fetchSpy.mock.calls[2]?.[0]).toEqual(decRange);
     expect(await screen.findByText('Sự kiện tháng 12')).toBeInTheDocument();
@@ -509,12 +515,12 @@ describe('EventsCalendar', () => {
     const onMonthChange = vi.fn();
     renderCalendar({ onResetFilters, onMonthChange });
 
-    expect(await screen.findByText('Không có sự kiện trong khoảng ngày này')).toBeInTheDocument();
+    expect(await screen.findByText('No events in this date range')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Đặt lại bộ lọc' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
     expect(onResetFilters).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: /Xem tháng sau/i }));
+    fireEvent.click(screen.getByRole('button', { name: /View next month/i }));
     expect(onMonthChange).toHaveBeenCalledWith('2026-12');
     expect(await screen.findByText('Sự kiện tháng sau')).toBeInTheDocument();
   });
@@ -538,7 +544,7 @@ describe('EventsCalendar', () => {
         timeZone: 'Asia/Ho_Chi_Minh',
         view: {
           type: 'dayGridMonth',
-          title: 'Tháng 11 năm 2026',
+          title: 'November 2026',
           currentStart: new Date('2026-10-31T17:00:00Z'), // 2026-11-01 00:00+07:00
           currentEnd: new Date('2026-11-30T17:00:00Z'),
           activeStart: new Date(firstRange!.from),
@@ -560,7 +566,7 @@ describe('EventsCalendar', () => {
         timeZone: 'Asia/Ho_Chi_Minh',
         view: {
           type: 'dayGridMonth',
-          title: 'Tháng 12 năm 2026',
+          title: 'December 2026',
           currentStart: new Date('2026-11-30T17:00:00Z'),
           currentEnd: new Date('2026-12-31T17:00:00Z'),
           activeStart: new Date('2026-11-30T17:00:00Z'),
@@ -573,7 +579,7 @@ describe('EventsCalendar', () => {
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
   });
 
-  it('switches to listMonth on narrow screens, restores last desktop view on resize back, and cleans up listeners', async () => {
+  it('switches to listMonth only on narrow screens, returns to month view, and cleans up listeners', async () => {
     const mm = setupMatchMedia(false);
     vi.spyOn(eventCalendarApi, 'fetchCalendarEvents').mockResolvedValue([
       makeEvent({ id: 'ev-r', title: 'Responsive Event' }),
@@ -583,22 +589,17 @@ describe('EventsCalendar', () => {
     await screen.findByText('Responsive Event');
 
     expect(screen.getByTestId('mock-fullcalendar')).toHaveAttribute('data-view', 'dayGridMonth');
-    fireEvent.click(screen.getByRole('button', { name: 'Danh sách' }));
-    expect(screen.getByTestId('mock-fullcalendar')).toHaveAttribute('data-view', 'listMonth');
+    expect(screen.queryByRole('button', { name: 'List' })).not.toBeInTheDocument();
 
-    // Shrink below 768px -> forces listMonth and hides desktop subview toggle.
     act(() => {
       mm.setMatches(true);
     });
     expect(screen.getByTestId('mock-fullcalendar')).toHaveAttribute('data-view', 'listMonth');
-    expect(screen.queryByRole('button', { name: 'Tháng' })).not.toBeInTheDocument();
 
-    // Return to desktop -> restores last chosen desktop subview (listMonth).
     act(() => {
       mm.setMatches(false);
     });
-    expect(screen.getByTestId('mock-fullcalendar')).toHaveAttribute('data-view', 'listMonth');
-    expect(screen.getByRole('button', { name: 'Tháng' })).toBeInTheDocument();
+    expect(screen.getByTestId('mock-fullcalendar')).toHaveAttribute('data-view', 'dayGridMonth');
 
     unmount();
     expect(mm.removeEventListener).toHaveBeenCalled();
@@ -622,14 +623,14 @@ describe('EventsCalendar', () => {
 
     const { unmount } = renderCalendar();
     await screen.findByText('Sự kiện chuyển trạng thái');
-    expect(screen.getByText('Sắp diễn ra')).toBeInTheDocument();
+    expect(screen.getByText('Upcoming')).toBeInTheDocument();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     // Advance 60s across starts_at -> ongoing without refetching.
     await act(async () => {
       vi.advanceTimersByTime(60_000);
     });
-    expect(screen.getByText('Đang diễn ra')).toBeInTheDocument();
+    expect(screen.getByText('In progress')).toBeInTheDocument();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     // Move past ends_at and fire window focus -> past without refetching.
@@ -637,7 +638,7 @@ describe('EventsCalendar', () => {
     act(() => {
       window.dispatchEvent(new Event('focus'));
     });
-    expect(screen.getByText('Đã diễn ra')).toBeInTheDocument();
+    expect(screen.getByText('Completed')).toBeInTheDocument();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     const clearIntervalSpy = vi.spyOn(window, 'clearInterval');
@@ -645,7 +646,7 @@ describe('EventsCalendar', () => {
     expect(clearIntervalSpy).toHaveBeenCalled();
   });
 
-  it('caps visible day events with +N sự kiện disclosure, syncs external month changes, and scrolls agenda to today', async () => {
+  it('caps visible day events with +N events disclosure, syncs external month changes, and scrolls agenda to today', async () => {
     const denseEvents = Array.from({ length: 5 }, (_, idx) =>
       makeEvent({ id: `ev-${idx + 1}`, title: `Sự kiện dày ${idx + 1}` }),
     );
@@ -672,7 +673,7 @@ describe('EventsCalendar', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('+2 sự kiện')).toBeInTheDocument();
+    expect(await screen.findByText('+2 events')).toBeInTheDocument();
     expect(screen.getByText('Sự kiện dày 1')).toBeInTheDocument();
     expect(screen.getByText('Sự kiện dày 3')).toBeInTheDocument();
     expect(screen.queryByText('Sự kiện dày 4')).not.toBeInTheDocument();
@@ -697,10 +698,10 @@ describe('EventsCalendar', () => {
     );
 
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Tháng 12, 2026');
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('December 2026');
     expect(onMonthChange).not.toHaveBeenCalled();
 
-    // Clicking Hôm nay in dayGridMonth does NOT defer an agenda scroll into a subsequent listMonth switch.
+    // Clicking Today in desktop month view never requests agenda scrolling.
     const scrollIntoViewMock = vi.fn();
     Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
       configurable: true,
@@ -709,20 +710,9 @@ describe('EventsCalendar', () => {
     });
 
     try {
-      fireEvent.click(screen.getByRole('button', { name: 'Hôm nay' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Today' }));
       await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(3));
       expect(scrollIntoViewMock).not.toHaveBeenCalled();
-
-      // Switch to agenda listMonth: still no scroll until Hôm nay is clicked in agenda.
-      fireEvent.click(screen.getByRole('button', { name: 'Danh sách' }));
-      await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(4));
-      expect(scrollIntoViewMock).not.toHaveBeenCalled();
-
-      fireEvent.click(screen.getByRole('button', { name: 'Hôm nay' }));
-      await waitFor(() => expect(scrollIntoViewMock).toHaveBeenCalledTimes(1));
-      expect(scrollIntoViewMock.mock.instances[0]).toBe(
-        document.querySelector('[aria-current="date"]'),
-      );
     } finally {
       delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     }

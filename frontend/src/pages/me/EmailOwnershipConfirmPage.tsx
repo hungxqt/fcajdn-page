@@ -5,15 +5,13 @@ import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Badge, Card } from '../../components/ui/Card';
 import { useAuth } from '../../context/AuthContext';
-import { useI18n } from '../../i18n/I18nContext';
 import { ApiError, confirmEmailOwnership } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
 export function EmailOwnershipConfirmPage() {
-  const { t } = useI18n();
-  useDocumentTitle(t('routes.emailOwnership'));
+  useDocumentTitle('Verify email ownership');
   const { user, refreshUser } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -76,97 +74,91 @@ export function EmailOwnershipConfirmPage() {
   return (
     <div className="auth-container">
       <Card>
-        <div className="flex items-center gap-2">
+        <div className="ui-flex ui-items-center ui-gap-2">
           <ShieldCheck size={20} aria-hidden="true" />
-          <h1 className="page-title page-title-sm">
-            {t('me.account.emailOwnership.confirmHeading')}
+          <h1 className="ui-m-0 text-2xl font-semibold tracking-heading text-text-strong">
+            Verify email ownership
           </h1>
         </div>
 
-        <div className="mt-4 flex flex-col gap-3">
+        <div className="ui-mt-4 ui-flex-col ui-gap-3">
           <div className="text-sm text-muted">
-            {t('me.account.emailOwnership.confirmAccountPrefix')}{' '}
-            <strong>{user.name}</strong> ({user.email})
+            Signed-in account: <strong>{user.name}</strong> ({user.email})
           </div>
           <div>
             <Badge tone={alreadyProven || status === 'confirmed' ? 'ink' : 'neutral'}>
               {alreadyProven || status === 'confirmed' ? (
                 <>
                   <CheckCircle2 size={13} aria-hidden="true" />
-                  <span>{t('me.account.emailOwnership.badgeProven')}</span>
+                  <span>Email ownership verified</span>
                 </>
               ) : (
-                <span>{t('me.account.emailOwnership.badgeUnproven')}</span>
+                <span>Email not verified</span>
               )}
             </Badge>
           </div>
         </div>
 
         {status === 'confirmed' ? (
-          <div className="mt-4 flex flex-col gap-4">
+          <div className="ui-mt-4 ui-flex-col ui-gap-4">
             <Alert tone="success">
-              {t('me.account.emailOwnership.confirmSuccessPrefix')}
-              {confirmedAt
-                ? t('me.account.emailOwnership.confirmSuccessAt', {
-                    time: formatEventDateTime(confirmedAt),
-                  })
-                : ''}.
+              Email ownership verified
+              {confirmedAt ? ` on ${formatEventDateTime(confirmedAt)}` : ''}.
             </Alert>
             <div>
-              <Link to="/me" className="btn btn-primary">
-                {t('me.account.emailOwnership.backToAccountBtn')}
-              </Link>
+              <Button asChild>
+                <Link to="/me">Back to account</Link>
+              </Button>
             </div>
           </div>
         ) : alreadyProven ? (
-          <div className="mt-4 flex flex-col gap-4">
+          <div className="ui-mt-4 ui-flex-col ui-gap-4">
             <Alert tone="info">
-              {t('me.account.emailOwnership.alreadyProvenPrefix')}
+              This account previously verified email ownership
               {user.email_ownership?.verified_at
                 ? ` (${formatEventDateTime(user.email_ownership.verified_at)})`
                 : ''}
               .
             </Alert>
             <div>
-              <Link to="/me" className="btn btn-primary">
-                {t('me.account.emailOwnership.backToAccountBtn')}
-              </Link>
+              <Button asChild>
+                <Link to="/me">Back to account</Link>
+              </Button>
             </div>
           </div>
         ) : !token ? (
-          <div className="mt-4 flex flex-col gap-4">
+          <div className="ui-mt-4 ui-flex-col ui-gap-4">
             <Alert tone="warning">
-              {t('me.account.emailOwnership.missingTokenWarning')}
+              This link has no confirmation token, or the token has already been used. Open the link
+              from your email again, or request a new link in Account settings.
             </Alert>
             <div>
-              <Link to="/me#email-ownership" className="btn btn-outline">
-                {t('me.account.emailOwnership.backToAccountBtn')}
-              </Link>
+              <Button asChild variant="outline">
+                <Link to="/me#email-ownership">Back to account</Link>
+              </Button>
             </div>
           </div>
         ) : (
-          <div className="mt-4 flex flex-col gap-4">
+          <div className="ui-mt-4 ui-flex-col ui-gap-4">
             {status === 'error' && errorMsg ? (
               <Alert tone="destructive">{errorMsg}</Alert>
             ) : null}
 
-            <p className="text-sm text-muted m-0">
-              {t('me.account.emailOwnership.confirmInstructionPrefix')}{' '}
-              <strong>{user.email}</strong>{' '}
-              {t('me.account.emailOwnership.confirmInstructionSuffix')}
+            <p className="text-sm text-muted ui-m-0">
+              Confirm that the signed-in account controls <strong>{user.email}</strong>.
             </p>
 
-            <div className="flex items-center gap-3 flex-wrap">
+            <div className="ui-flex ui-items-center ui-gap-3 ui-flex-wrap">
               <Button
                 variant="primary"
                 loading={status === 'submitting'}
                 onClick={() => void handleConfirm()}
               >
-                {t('me.account.emailOwnership.confirmBtn')}
+                Confirm email ownership
               </Button>
-              <Link to="/me" className="btn btn-secondary">
-                {t('common.cancel')}
-              </Link>
+              <Button asChild variant="secondary">
+                <Link to="/me">Cancel</Link>
+              </Button>
             </div>
           </div>
         )}

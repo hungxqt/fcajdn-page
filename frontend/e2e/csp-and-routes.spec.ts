@@ -13,7 +13,7 @@ import {
 } from './helpers';
 
 test.describe('Strict CSP headers and zero violations across all routes', () => {
-  test('public, member, ticket QR, theme/i18n toggles, and admin routes emit zero CSP violations', async ({
+  test('public, member, ticket QR, calendar, and admin routes emit zero CSP violations', async ({
     browser,
     request,
   }) => {
@@ -50,32 +50,26 @@ test.describe('Strict CSP headers and zero violations across all routes', () => 
     await expect(publicPage.locator('h1')).toBeVisible();
     await assertCleanPage(publicPage, '/events');
 
-    // Stage 3 theme + VI/EN i18n toggles with zero CSP violations
+    // English document lang attribute check with zero CSP violations
     await publicPage.locator('html').waitFor({ state: 'attached' });
-    await expect(publicPage.locator('html')).toHaveAttribute('lang', 'vi');
-    await publicPage.getByRole('button', { name: 'English' }).click();
     await expect(publicPage.locator('html')).toHaveAttribute('lang', 'en');
-    await publicPage.getByRole('button', { name: /Dark|Tối/ }).click();
-    await expect(publicPage.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await publicPage.getByRole('button', { name: 'Tiếng Việt' }).click();
-    await expect(publicPage.locator('html')).toHaveAttribute('lang', 'vi');
-    await assertCleanPage(publicPage, 'theme-and-locale-toggle');
 
     // Lazy @fullcalendar/react chunk load & grid render
     await publicPage.goto('/events?view=calendar');
     const calendarRegion = publicPage.getByRole('region', {
-      name: /Lịch sự kiện|Event calendar/i,
+      name: /Event calendar/i,
     });
     await expect(calendarRegion).toBeVisible();
     await expect(calendarRegion.getByRole('table').first()).toBeVisible();
     await assertCleanPage(publicPage, '/events?view=calendar');
 
-    // Event detail overview + program tab
+    // Event detail overview, agenda & speakers sections
     await publicPage.goto(`/events/${eventId}`);
     await expect(publicPage.getByRole('heading', { name: eventTitle })).toBeVisible();
-    await assertCleanPage(publicPage, `/events/${eventId} overview`);
-    await publicPage.getByRole('tab', { name: /Chương trình & Diễn giả/i }).click();
-    await assertCleanPage(publicPage, `/events/${eventId} program`);
+    await expect(publicPage.getByRole('heading', { name: 'About this event' })).toBeVisible();
+    await expect(publicPage.getByRole('heading', { name: 'Agenda' })).toBeVisible();
+    await expect(publicPage.getByRole('heading', { name: 'Speakers' })).toBeVisible();
+    await assertCleanPage(publicPage, `/events/${eventId}`);
 
     for (const route of ['/login', '/register', '/forgot-password', '/unsubscribe']) {
       await publicPage.goto(route);
@@ -97,8 +91,8 @@ test.describe('Strict CSP headers and zero violations across all routes', () => 
     }
 
     await memberPage.goto(`/me/participations/${participationId}/ticket`);
-    await expect(memberPage.locator('svg.ticket-qr-svg')).toBeVisible();
-    await expect(memberPage.locator('code.ticket-id-code')).toBeVisible();
+    await expect(memberPage.getByRole('img', { name: /Ticket QR code/i })).toBeVisible();
+    await expect(memberPage.locator('code[aria-label^="Ticket code "]')).toBeVisible();
     await assertCleanPage(memberPage, `/me/participations/${participationId}/ticket`);
     await memberCtx.close();
 

@@ -1,16 +1,14 @@
 import { useEffect } from 'react';
-import { useI18n } from '../i18n/I18nContext';
-import { getCurrentLocale, translate } from '../i18n/localeStore';
-import type { Locale } from '../i18n/types';
 
-export const SITE_NAME = 'FCAJ Sharing';
-export const DEFAULT_DOCUMENT_TITLE = translate('vi', 'meta.defaultTitle');
+export const SITE_NAME = 'FCAJ Da Nang';
+export const DEFAULT_DOCUMENT_TITLE = 'FCAJ Da Nang';
 export const MAX_DOCUMENT_TITLE_SEGMENT_CHARS = 120;
 
 const KNOWN_DEFAULT_TITLES = new Set([
-  translate('vi', 'meta.defaultTitle'),
-  translate('en', 'meta.defaultTitle'),
+  'FCAJ Da Nang',
   'FCAJ DN',
+  'FCAJ Sharing — Cộng đồng chia sẻ kỹ thuật',
+  'FCAJ Sharing — Technical Sharing Community',
 ]);
 
 let lastSpaAppliedTitle: string | null = null;
@@ -22,8 +20,8 @@ export function resetDocumentTitleTrackerForTest(): void {
   lastSpaAppliedTitle = null;
 }
 
-export function getDefaultDocumentTitle(locale: Locale = getCurrentLocale()): string {
-  return translate(locale, 'meta.defaultTitle');
+export function getDefaultDocumentTitle(): string {
+  return DEFAULT_DOCUMENT_TITLE;
 }
 
 function cleanTitleSegment(raw: string): string {
@@ -49,19 +47,16 @@ function truncateCharsWithEllipsis(text: string, maxChars: number): string {
 
 /**
  * Sanitizes, normalizes whitespace, caps dynamic segments at 120 Unicode codepoints,
- * and appends the canonical `" — FCAJ Sharing"` suffix (falling back to the locale's
- * default title when empty or null/undefined).
+ * and appends the canonical `" — FCAJ Da Nang"` suffix (falling back to the default
+ * title when empty or null/undefined).
  */
-export function formatDocumentTitle(
-  pageTitle: string | null | undefined,
-  locale: Locale = getCurrentLocale(),
-): string {
+export function formatDocumentTitle(pageTitle: string | null | undefined): string {
   if (!pageTitle) {
-    return getDefaultDocumentTitle(locale);
+    return getDefaultDocumentTitle();
   }
   const cleaned = cleanTitleSegment(pageTitle);
   if (!cleaned) {
-    return getDefaultDocumentTitle(locale);
+    return getDefaultDocumentTitle();
   }
   const capped = truncateCharsWithEllipsis(cleaned, MAX_DOCUMENT_TITLE_SEGMENT_CHARS);
   return `${capped} — ${SITE_NAME}`;
@@ -89,7 +84,6 @@ export function useDocumentTitle(
   pageTitle: string | null | undefined,
   options?: UseDocumentTitleOptions,
 ): void {
-  const { locale } = useI18n();
   const preserveInitial = Boolean(options?.preserveInitialServerTitleWhileLoading);
   const fallbackTitle = options?.fallbackTitle;
 
@@ -100,7 +94,7 @@ export function useDocumentTitle(
 
     const cleanRequested = pageTitle != null ? cleanTitleSegment(pageTitle) : '';
     if (cleanRequested) {
-      const nextTitle = formatDocumentTitle(cleanRequested, locale);
+      const nextTitle = formatDocumentTitle(cleanRequested);
       document.title = nextTitle;
       lastSpaAppliedTitle = document.title;
       return;
@@ -117,8 +111,8 @@ export function useDocumentTitle(
       }
     }
 
-    const nextFallback = formatDocumentTitle(fallbackTitle, locale);
+    const nextFallback = formatDocumentTitle(fallbackTitle);
     document.title = nextFallback;
     lastSpaAppliedTitle = document.title;
-  }, [pageTitle, preserveInitial, fallbackTitle, locale]);
+  }, [pageTitle, preserveInitial, fallbackTitle]);
 }

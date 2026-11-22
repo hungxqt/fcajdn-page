@@ -1,4 +1,4 @@
-//! Organizer event announcements and participant broadcast feed (`API-102..104`, Finding 15).
+//! Organizer event announcements and participant broadcast feed (`API-107..109`, Finding 15).
 //!
 //! Global lock order (`docs/SYSTEM_DESIGN.md` §5.6):
 //! `events FOR UPDATE` -> `users FOR SHARE` (`actor.id`) -> `event_announcements` / `outbox_events`.
@@ -100,7 +100,7 @@ async fn lock_active_admin_for_share<C: ConnectionTrait>(
     Ok((author_pid, author_name))
 }
 
-/// `POST /api/v1/admin/events/{event_id}/announcements` (`API-102`).
+/// `POST /api/v1/admin/events/{event_id}/announcements` (`API-107`).
 pub async fn create(
     ctx: &AppContext,
     actor: &Actor,
@@ -210,7 +210,7 @@ pub async fn create(
     ))
 }
 
-/// `GET /api/v1/admin/events/{event_id}/announcements` (`API-103`).
+/// `GET /api/v1/admin/events/{event_id}/announcements` (`API-108`).
 pub async fn admin_list(
     ctx: &AppContext,
     actor: &Actor,
@@ -269,7 +269,7 @@ pub async fn admin_list(
     })
 }
 
-/// `GET /api/v1/events/{event_id}/announcements` (`API-104`).
+/// `GET /api/v1/events/{event_id}/announcements` (`API-109`).
 pub async fn participant_list(
     ctx: &AppContext,
     actor: &Actor,

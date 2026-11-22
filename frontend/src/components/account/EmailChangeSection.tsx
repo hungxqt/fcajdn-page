@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { useI18n } from '../../i18n/I18nContext';
 import { ApiError, cancelEmailChange, requestEmailChange } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
@@ -12,7 +11,6 @@ import { TextInput } from '../ui/FormFields';
 
 export function EmailChangeSection() {
   const { user, setUserDirectly } = useAuth();
-  const { t } = useI18n();
 
   const [newEmail, setNewEmail] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -37,10 +35,10 @@ export function EmailChangeSection() {
     if (emailErr) {
       errs.new_email = emailErr;
     } else if (trimmedEmail.toLowerCase() === user.email.toLowerCase()) {
-      errs.new_email = t('me.account.emailChange.sameEmailError');
+      errs.new_email = 'New email must be different from your current email address.';
     }
     if (!currentPassword) {
-      errs.current_password = t('me.account.currentPasswordRequired');
+      errs.current_password = 'Enter your current password.';
     }
 
     setFieldErrors(errs);
@@ -55,9 +53,7 @@ export function EmailChangeSection() {
       setFieldErrors({});
       setSuccessMsg(
         res.message ||
-          t('me.account.emailChange.sentFallback', {
-            email: res.user.pending_email_change?.pending_email ?? trimmedEmail,
-          }),
+          `A verification link has been sent to ${res.user.pending_email_change?.pending_email ?? trimmedEmail}. Open the link in the email to complete the address change.`,
       );
     } catch (err) {
       const mappedFields = extractFieldErrors(err);
@@ -86,7 +82,7 @@ export function EmailChangeSection() {
     try {
       const updatedUser = await cancelEmailChange();
       setUserDirectly(updatedUser);
-      setSuccessMsg(t('me.account.emailChange.cancelledMsg'));
+      setSuccessMsg('Pending email address change request canceled.');
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
@@ -98,10 +94,9 @@ export function EmailChangeSection() {
     <Card id="email-change">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <h2 className="section-title mb-0">{t('me.account.emailChange.title')}</h2>
+          <h2 className="section-title mb-0">Change email address</h2>
           <p className="text-sm text-muted mt-1 mb-0">
-            {t('me.account.emailChange.currentEmailLabel')}{' '}
-            <strong className="text-primary">{user.email}</strong>
+            Current sign-in email: <strong className="text-primary">{user.email}</strong>
           </p>
         </div>
       </div>
@@ -119,14 +114,13 @@ export function EmailChangeSection() {
               disabled={submitting}
               onClick={() => void handleCancelPending()}
             >
-              {t('me.account.emailChange.cancelRequestBtn')}
+              Cancel request
             </Button>
           }
         >
-          {t('me.account.emailChange.pendingAlertPrefix')}{' '}
-          <strong>{pending.pending_email}</strong> {t('me.account.emailChange.pendingExpiresAt')}{' '}
-          <span className="tabular-nums">{formatEventDateTime(pending.expires_at)}</span>
-          {t('me.account.emailChange.pendingAlertSuffix')}
+          Waiting for confirmation to change to <strong>{pending.pending_email}</strong> (expires{' '}
+          <span className="tabular-nums">{formatEventDateTime(pending.expires_at)}</span>). Open the
+          link in your new inbox and confirm while signed in to this account.
         </Alert>
       ) : null}
 
@@ -141,13 +135,13 @@ export function EmailChangeSection() {
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
-          label={t('me.account.emailChange.newEmailLabel')}
+          label="New email address"
           required
-          placeholder={t('me.account.emailChange.newEmailPlaceholder')}
+          placeholder="new.email@example.com"
           hint={
             pending
-              ? t('me.account.emailChange.newEmailHintPending')
-              : t('me.account.emailChange.newEmailHintDefault')
+              ? 'Submitting a new request will replace the current pending request.'
+              : 'We will send a verification link to the new inbox before the change takes effect.'
           }
           value={newEmail}
           onChange={(e) => setNewEmail(e.target.value)}
@@ -158,7 +152,7 @@ export function EmailChangeSection() {
           id="email-change-current-password"
           type="password"
           autoComplete="current-password"
-          label={t('me.account.emailChange.currentPasswordLabel')}
+          label="Current password"
           required
           value={currentPassword}
           onChange={(e) => setCurrentPassword(e.target.value)}
@@ -167,7 +161,7 @@ export function EmailChangeSection() {
 
         <div className="flex justify-end">
           <Button type="submit" loading={submitting} disabled={cancelling}>
-            {t('me.account.emailChange.submitBtn')}
+            Send verification link
           </Button>
         </div>
       </form>

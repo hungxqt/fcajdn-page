@@ -255,3 +255,56 @@ pub async fn run_active_integrity_audit(ctx: &AppContext) -> Result<CleanupSumma
         ..Default::default()
     })
 }
+
+/// Best-effort deletion of object-storage presentation files orphaned by hard-deleting an event.
+/// Runs strictly after the database transaction has committed; storage failures are logged only.
+pub async fn purge_deleted_event_objects(
+    ctx: &AppContext,
+    files: &[crate::models::events::OrphanedSubmissionFileObject],
+) {
+    if files.is_empty() {
+        return;
+    }
+    let Ok(settings) = AppSettings::get(ctx) else {
+        tracing::warn!(
+            count = files.len(),
+            "settings unavailable for post-delete submission object cleanup"
+        );
+        return;
+    };
+    let storage = match resolve_submission_storage(ctx) {
+        Ok(s) => s,
+        Err(err) => {
+            tracing::warn!(
+                count = files.len(),
+                error = %err,
+                "storage unavailable for post-delete submission object cleanup"
+            );
+            return;
+        }
+    };
+    let sf = &settings.submission_files;
+    for file in files {
+        match storage.delete_object(Path::new(&file.object_key)).await {
+            Ok(()) => {}
+            Err(err) => match classify_storage_error(&err) {
+                StorageFailureKind::NotFound => {}
+                StorageFailureKind::PermissionDenied => {
+                    log_permission_denied(
+                        "delete",
+                        file.file_pid,
+                        sf.missing_object_reported_as_not_found,
+                        &err.to_string(),
+                    );
+                }
+                StorageFailureKind::Transient | StorageFailureKind::Other => {
+                    tracing::warn!(
+                        file_pid = %file.file_pid,
+                        error = %err,
+                        "storage object delete failed after event removal"
+                    );
+                }
+            },
+        }
+    }
+}

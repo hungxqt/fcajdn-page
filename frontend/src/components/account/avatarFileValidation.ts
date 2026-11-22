@@ -1,5 +1,3 @@
-import { getCurrentLocale, translate } from '../../i18n/localeStore';
-
 export const MAX_AVATAR_SIZE_BYTES = 2 * 1024 * 1024; // 2 MiB
 export const ALLOWED_AVATAR_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 export const ALLOWED_AVATAR_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'];
@@ -17,22 +15,21 @@ export type EditorPhase =
 
 /** Validates avatar candidate file size, MIME type, and fallback filename extension. */
 export function validateAvatarFile(file: File): string | null {
-  const locale = getCurrentLocale();
   if (file.size <= 0) {
-    return translate(locale, 'me.avatar.validationEmpty');
+    return 'Invalid image file (file size is 0 bytes).';
   }
   if (file.size > MAX_AVATAR_SIZE_BYTES) {
-    return translate(locale, 'me.avatar.validationTooLarge');
+    return 'Image exceeds the maximum file size of 2 MiB.';
   }
   if (file.type) {
     if (!ALLOWED_AVATAR_MIME_TYPES.has(file.type.toLowerCase())) {
-      return translate(locale, 'me.avatar.validationFormat');
+      return 'Only JPEG, PNG, or WebP image files are accepted.';
     }
     return null;
   }
   const lower = file.name.toLowerCase();
   if (!ALLOWED_AVATAR_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
-    return translate(locale, 'me.avatar.validationFormat');
+    return 'Only JPEG, PNG, or WebP image files are accepted.';
   }
   return null;
 }

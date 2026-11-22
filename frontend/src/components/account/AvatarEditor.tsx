@@ -1,15 +1,15 @@
 import { Loader2, Trash2, UploadCloud, XCircle } from 'lucide-react';
-import { useI18n } from '../../i18n/I18nContext';
 import { formatEventDateTime, formatFileSize } from '../../lib/format';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
+import { Input } from '../ui/Input';
+import { Label } from '../ui/Label';
 import { UserAvatar } from '../ui/UserAvatar';
 import { AvatarEditorAlerts } from './AvatarEditorAlerts';
 import { useAvatarUploadReconciler } from './useAvatarUploadReconciler';
 
 /** Renders the profile avatar preview, validation, upload progress, and recovery controls. */
 export function AvatarEditor() {
-  const { t } = useI18n();
   const {
     user,
     inputRef,
@@ -43,11 +43,11 @@ export function AvatarEditor() {
     <Card>
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
-          <h2 className="section-title heading-compact">
-            {t('me.avatar.title')}
+          <h2 className="section-title mb-0-5!">
+            Profile photo
           </h2>
-          <p id="avatar-file-hint" className="text-sm text-subtle m-0">
-            {t('me.avatar.hint')}
+          <p id="avatar-file-hint" className="text-sm text-subtle m-0!">
+            JPEG, PNG, or WebP · up to 2 MiB · 32–4096 px · still images only
           </p>
         </div>
       </div>
@@ -79,23 +79,20 @@ export function AvatarEditor() {
           previewUrl={localPreviewUrl}
         />
 
-        <div className="flex-col gap-3 flex-1-min-260">
+        <div className="ui-flex-1 min-w-0 ui-flex-col ui-gap-3">
           {user.avatar && !selectedFile ? (
             <div className="text-xs text-subtle tabular-nums">
-              {t('me.avatar.currentMeta', {
-                width: user.avatar.width,
-                height: user.avatar.height,
-                size: formatFileSize(user.avatar.size_bytes),
-                time: formatEventDateTime(user.avatar.updated_at),
-              })}
+              Current photo: WebP · {user.avatar.width}×{user.avatar.height} px ·{' '}
+              {formatFileSize(user.avatar.size_bytes)} · Updated{' '}
+              {formatEventDateTime(user.avatar.updated_at)}
             </div>
           ) : null}
 
-          <div className="field">
-            <label htmlFor="avatar-file-input" className="field-label">
-              {user.avatar ? t('me.avatar.changeLabel') : t('me.avatar.chooseLabel')}
-            </label>
-            <input
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="avatar-file-input">
+              {user.avatar ? 'Replace photo' : 'Choose photo'}
+            </Label>
+            <Input
               ref={inputRef}
               id="avatar-file-input"
               type="file"
@@ -103,14 +100,13 @@ export function AvatarEditor() {
               disabled={isBusy || blockedByReconciliation}
               aria-describedby={describedByIds.join(' ')}
               aria-invalid={Boolean(errorMsg) || undefined}
-              className="input file-input-compact"
               onChange={(e) => handleFileSelect(e.target.files)}
             />
           </div>
 
           {selectedFile ? (
             <div className="text-xs text-muted tabular-nums">
-              {t('me.avatar.selectedPrefix')} <strong>{selectedFile.name}</strong> ({formatFileSize(selectedFile.size)})
+              Selected: <strong>{selectedFile.name}</strong> ({formatFileSize(selectedFile.size)})
             </div>
           ) : null}
 
@@ -125,7 +121,7 @@ export function AvatarEditor() {
                   onClick={() => void handleSaveUpload()}
                 >
                   <UploadCloud size={15} aria-hidden="true" />
-                  {phase === 'conflict_412' ? t('me.avatar.confirmSaveBtn') : t('me.avatar.saveBtn')}
+                  {phase === 'conflict_412' ? 'Confirm save' : 'Save photo'}
                 </Button>
                 <Button
                   variant="secondary"
@@ -136,7 +132,7 @@ export function AvatarEditor() {
                   onClick={handleCancelClick}
                 >
                   <XCircle size={15} aria-hidden="true" />
-                  {t('common.cancel')}
+                  Cancel
                 </Button>
               </>
             ) : null}
@@ -150,7 +146,7 @@ export function AvatarEditor() {
                 onClick={() => void handleRemoveAvatar()}
               >
                 <Trash2 size={14} aria-hidden="true" />
-                {phase === 'conflict_412' ? t('me.avatar.confirmRemoveBtn') : t('me.avatar.removeBtn')}
+                {phase === 'conflict_412' ? 'Confirm deletion' : 'Delete photo'}
               </Button>
             ) : null}
           </div>
@@ -163,7 +159,12 @@ export function AvatarEditor() {
                   <span>{statusText}</span>
                 </div>
                 {phase === 'uploading' || phase === 'processing' ? (
-                  <progress className="progress-native" value={progress} max={100} aria-hidden="true" />
+                  <progress
+                    className="w-full"
+                    value={progress}
+                    max={100}
+                    aria-label="Profile photo upload progress"
+                  />
                 ) : null}
               </div>
             ) : null}

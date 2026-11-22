@@ -1,36 +1,27 @@
 import '@testing-library/jest-dom/vitest';
+import { configure } from '@testing-library/react';
 
-if (typeof HTMLDialogElement !== 'undefined') {
-  if (typeof HTMLDialogElement.prototype.showModal !== 'function') {
-    HTMLDialogElement.prototype.showModal = function showModal() {
-      this.setAttribute('open', '');
-    };
-  }
-  if (typeof HTMLDialogElement.prototype.show !== 'function') {
-    HTMLDialogElement.prototype.show = function show() {
-      this.setAttribute('open', '');
-    };
-  }
-  if (typeof HTMLDialogElement.prototype.close !== 'function') {
-    HTMLDialogElement.prototype.close = function close() {
-      if (this.hasAttribute('open')) {
-        this.removeAttribute('open');
-        this.dispatchEvent(new Event('close'));
-      }
-    };
-  }
+// Routes are code-split with React.lazy (Phase 7). The first dynamic import of a
+// route chunk in jsdom can take longer than Testing Library's 1s default, so
+// findBy*/waitFor get more time. Assertions are unchanged.
+configure({ asyncUtilTimeout: 5000 });
+
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
 }
 
-if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
-  window.matchMedia = (query: string) =>
-    ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      addListener: () => {},
-      removeListener: () => {},
-      dispatchEvent: () => false,
-    }) as MediaQueryList;
+if (
+  typeof HTMLDialogElement !== 'undefined' &&
+  typeof HTMLDialogElement.prototype.showModal !== 'function'
+) {
+  HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
+    this.removeAttribute('open');
+  };
 }

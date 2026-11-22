@@ -195,63 +195,67 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
 
     // Security warning, audience live counts, quick link, and history card
     expect(await screen.findByText('Mở cổng check-in từ 08:00')).toBeInTheDocument();
-    expect(screen.getByText(/Lưu ý bảo mật liên kết trực tuyến/i)).toBeInTheDocument();
-    expect(screen.getByText('(44 người)')).toBeInTheDocument();
-    expect(screen.getByText('(42 người)')).toBeInTheDocument();
-    expect(screen.getByText('(2 người)')).toBeInTheDocument();
-    const logLink = screen.getByRole('link', { name: /Nhật ký gửi email/i });
+    expect(screen.getByText(/Security reminder/i)).toBeInTheDocument();
+    expect(screen.getByText('(44)')).toBeInTheDocument();
+    expect(screen.getByText('(42)')).toBeInTheDocument();
+    expect(screen.getByText('(2)')).toBeInTheDocument();
+    const logLink = screen.getByRole('link', { name: /Email delivery logs/i });
     expect(logLink).toHaveAttribute(
       'href',
       '/admin/notifications?event_id=ev-ann-1&notification_type=event_announcement&status=all',
     );
     expect(container.querySelector('script')).toBeNull();
-    expect(container.querySelector('[style]')).toBeNull();
-    expect(screen.getByText('Tổng: 42')).toBeInTheDocument();
-    expect(screen.getByText('Đã gửi: 37')).toBeInTheDocument();
+    expect(
+      container.querySelector('[style]:not([data-slot="checkbox"] *):not(input[aria-hidden="true"][type="checkbox"])'),
+    ).toBeNull();
+    expect(screen.getByText('Total: 42')).toBeInTheDocument();
+    expect(screen.getByText('Sent: 37')).toBeInTheDocument();
 
     // No premature validation error on initial render
-    expect(screen.queryByText(/Tiêu đề phải có từ 3 đến 160 ký tự/)).toBeNull();
+    expect(screen.queryByText(/Subject must be between 3 and 160 characters\./)).toBeNull();
 
     // Submitting empty form validates and focuses subject input
-    fireEvent.click(screen.getByRole('button', { name: /Gửi thông báo/i }));
-    const subjectInput = screen.getByLabelText(/Tiêu đề thông báo/i);
-    expect(await screen.findByText(/Tiêu đề phải có từ 3 đến 160 ký tự/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Review & send announcement/i }));
+    const subjectInput = screen.getByLabelText(/Subject/i);
+    expect(
+      await screen.findByText(/Subject must be between 3 and 160 characters\./),
+    ).toBeInTheDocument();
     expect(document.activeElement).toBe(subjectInput);
 
     // Fill valid form with radio option + markdown + uncheck email
-    fireEvent.click(screen.getByLabelText(/Chỉ người tham dự đã xác nhận/i));
+    fireEvent.click(screen.getByLabelText(/Confirmed attendees only/i));
     fireEvent.change(subjectInput, { target: { value: 'Cập nhật phòng họp' } });
-    fireEvent.change(screen.getByRole('textbox', { name: /Nội dung thông báo/i }), {
+    fireEvent.change(screen.getByRole('textbox', { name: /Message body/i }), {
       target: { value: 'Phòng họp chuyển sang **Tầng 3 - Sảnh A**.' },
     });
     fireEvent.click(screen.getByRole('checkbox'));
 
     // Opens confirmation modal first with live count; confirm executes POST
-    fireEvent.click(screen.getByRole('button', { name: /Gửi thông báo/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Review & send announcement/i }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/42/)).toBeInTheDocument();
-    expect(within(dialog).queryByText(/Nhóm nhận hiện có 0 người/i)).toBeNull();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận gửi thông báo' }));
+    expect(within(dialog).queryByText(/currently has 0 recipients/i)).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Publish announcement' }));
 
     expect(
-      await screen.findByText('Đã đăng thông báo sự kiện trong ứng dụng (không gửi email).'),
+      await screen.findByText('Announcement published in the event feed (in-app only).'),
     ).toBeInTheDocument();
     expect(await screen.findByText('Cập nhật phòng họp')).toBeInTheDocument();
-    expect(screen.getByText('Chỉ hiển thị trong ứng dụng (không phát email)')).toBeInTheDocument();
+    expect(screen.getByText('In-app only (no email sent)')).toBeInTheDocument();
 
     // 2nd publish triggers 429 cooldown countdown alert + disables submit button
     fireEvent.change(subjectInput, { target: { value: 'Thông báo kế tiếp' } });
-    fireEvent.change(screen.getByRole('textbox', { name: /Nội dung thông báo/i }), {
+    fireEvent.change(screen.getByRole('textbox', { name: /Message body/i }), {
       target: { value: 'Nội dung gửi quá nhanh để kiểm tra cooldown.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Gửi thông báo/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Review & send announcement/i }));
     const dialog2 = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog2).getByRole('button', { name: 'Xác nhận gửi thông báo' }));
+    fireEvent.click(within(dialog2).getByRole('button', { name: 'Publish announcement' }));
 
     expect(
-      await screen.findByText(/Bạn vừa gửi thông báo cho sự kiện này\. Vui lòng chờ 120 giây/i),
+      await screen.findByText(/An announcement was recently sent for this event\. Wait 120 seconds before sending another\./i),
     ).toBeInTheDocument();
-    const waitBtn = screen.getByRole('button', { name: /Chờ 120s/i });
+    const waitBtn = screen.getByRole('button', { name: /Wait 120s/i });
     expect(waitBtn).toBeDisabled();
 
     // 0-recipient event shows explicit zero-count note inside confirmation modal
@@ -264,15 +268,15 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
       </MemoryRouter>,
     );
     expect(await screen.findByText('Mở cổng check-in từ 08:00')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/Tiêu đề thông báo/i), {
+    fireEvent.change(screen.getByLabelText(/Subject/i), {
       target: { value: 'Thông báo chưa có người nhận' },
     });
-    fireEvent.change(screen.getByRole('textbox', { name: /Nội dung thông báo/i }), {
+    fireEvent.change(screen.getByRole('textbox', { name: /Message body/i }), {
       target: { value: 'Nội dung kiểm tra thông báo khi chưa có người tham gia.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Gửi thông báo/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Review & send announcement/i }));
     const zeroDialog = await screen.findByRole('dialog');
-    expect(within(zeroDialog).getByText(/Nhóm nhận hiện có 0 người/i)).toBeInTheDocument();
+    expect(within(zeroDialog).getByText(/currently has 0 recipients/i)).toBeInTheDocument();
   });
 
   it('hides compose form on draft/cancelled events and integrates cleanly inside AdminEventDetailPage notifications tab', async () => {
@@ -303,16 +307,16 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole('tab', { name: /Thông báo email/i }));
-    expect(await screen.findByText('Thông báo tới người tham gia sự kiện')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('tab', { name: /Email notifications/i }));
+    expect(await screen.findByText('Event announcements')).toBeInTheDocument();
     expect(
-      screen.getByText(/Sự kiện đã bị hủy nên không thể phát hành thông báo mới/i),
+      screen.getByText(/Announcements cannot be published for a canceled event\./i),
     ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Gửi thông báo/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Review & send announcement/i })).toBeNull();
     expect(screen.getByText('Mở cổng check-in từ 08:00')).toBeInTheDocument();
   });
 
-  it('shows scoped announcements tab & overview preview on EventDetailPage for confirmed participants and hides for ineligible users', async () => {
+  it('shows scoped announcements on EventDetailPage (including ?tab=announcements deep link) and hides for ineligible users', async () => {
     saveSession('user-jwt', 3600);
     let viewerParticipation: NonNullable<EventView['viewer']>['participation'] = {
       type: 'attendee',
@@ -360,7 +364,7 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
       return jsonResponse({}, 404);
     });
 
-    // 1. Deep link ?tab=announcements opens tab directly for confirmed attendee
+    // 1. Deep link ?tab=announcements focuses announcements view with back link to overview
     const { container } = render(
       <AuthProvider>
         <MemoryRouter initialEntries={['/events/ev-ann-1?tab=announcements']}>
@@ -371,17 +375,34 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
       </AuthProvider>,
     );
 
-    const annTab = await screen.findByRole('tab', { name: /Thông báo \(1\)/i });
-    expect(annTab).toHaveAttribute('aria-selected', 'true');
+    expect(
+      await screen.findByRole('heading', { name: /Event announcements \(1\)/i }),
+    ).toBeInTheDocument();
     expect(await screen.findByText('Hướng dẫn gửi xe & check-in')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Overview' })).toHaveAttribute(
+      'href',
+      '/events/ev-ann-1',
+    );
     expect(container.querySelector('script')).toBeNull();
-    expect(container.querySelector('[style]')).toBeNull();
+    expect(
+      container.querySelector('[style]:not([data-slot="checkbox"] *):not(input[aria-hidden="true"][type="checkbox"])'),
+    ).toBeNull();
 
-    // Overview tab shows latest announcement preview card
-    fireEvent.click(screen.getByRole('tab', { name: 'Tổng quan sự kiện' }));
-    expect(await screen.findByText('Thông báo mới nhất từ ban tổ chức')).toBeInTheDocument();
+    // Overview route also displays the announcements section for confirmed attendees
+    cleanup();
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/events/ev-ann-1']}>
+          <Routes>
+            <Route path="/events/:eventId" element={<EventDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+    expect(await screen.findByText('About this event')).toBeInTheDocument();
+    expect(await screen.findByText('Hướng dẫn gửi xe & check-in')).toBeInTheDocument();
 
-    // 2. Pending user does not see announcements tab even with ?tab=announcements
+    // 2. Pending user does not see announcements even with ?tab=announcements
     cleanup();
     viewerParticipation = {
       type: 'attendee',
@@ -402,9 +423,9 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
       </AuthProvider>,
     );
 
-    await screen.findByRole('tab', { name: 'Tổng quan sự kiện' });
+    await screen.findByText('About this event');
     await waitFor(() => {
-      expect(screen.queryByRole('tab', { name: /Thông báo/i })).toBeNull();
+      expect(screen.queryByRole('heading', { name: /Event announcements/i })).toBeNull();
     });
   });
 });

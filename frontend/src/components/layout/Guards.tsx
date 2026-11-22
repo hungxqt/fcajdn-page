@@ -1,19 +1,18 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { useI18n } from '../../i18n/I18nContext';
 import { getMyEmailOwnershipPolicy } from '../../lib/api';
 import { LoadingState } from '../ui/Feedback';
 import { Card } from '../ui/Card';
 import { Alert } from '../ui/Alert';
+import { Button } from '../ui/Button';
 
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading, suspendedReason } = useAuth();
-  const { t } = useI18n();
   const location = useLocation();
 
   if (loading) {
-    return <LoadingState label={t('guards.loadingSession')} />;
+    return <LoadingState label="Checking your session…" />;
   }
 
   if (suspendedReason) {
@@ -30,7 +29,6 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 
 export function RequireAdmin({ children }: { children: ReactNode }) {
   const { user, loading, isAdmin, suspendedReason, adminMfaEnrollmentRequired } = useAuth();
-  const { t } = useI18n();
   const location = useLocation();
   const [mfaPolicyUserId, setMfaPolicyUserId] = useState<string | null>(null);
 
@@ -57,7 +55,7 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
   }, [needsEnrollmentCheck, user]);
 
   if (loading) {
-    return <LoadingState label={t('guards.checkingAccess')} />;
+    return <LoadingState label="Checking access…" />;
   }
 
   if (suspendedReason) {
@@ -72,13 +70,13 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
   if (!isAdmin) {
     return (
       <Card>
-        <Alert tone="destructive" title={t('guards.adminOnlyTitle')}>
-          {t('guards.adminOnlyDesc')}
+        <Alert tone="destructive" title="Access denied">
+          The admin area is only available to admin accounts.
         </Alert>
         <div className="mt-4">
-          <Link to="/events" className="btn btn-primary">
-            {t('guards.adminOnlyAction')}
-          </Link>
+          <Button asChild>
+            <Link to="/events">Back to events</Link>
+          </Button>
         </div>
       </Card>
     );
@@ -87,13 +85,14 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
   if (!user.mfa_enabled && (adminMfaEnrollmentRequired || policyRequiresAdminMfa)) {
     return (
       <Card>
-        <Alert tone="warning" title={t('guards.adminMfaRequiredTitle')}>
-          {t('guards.adminMfaRequiredDesc')}
+        <Alert tone="warning" title="Two-factor authentication (2FA) required">
+          Your organization requires admins to enable two-factor authentication (2FA) before
+          accessing the admin area. Set up an authenticator app in your account settings.
         </Alert>
         <div className="mt-4">
-          <Link to="/me#mfa-security" className="btn btn-primary">
-            {t('guards.adminMfaSetupAction')}
-          </Link>
+          <Button asChild>
+            <Link to="/settings/notifications#mfa-security">Set up 2FA now</Link>
+          </Button>
         </div>
       </Card>
     );
@@ -104,10 +103,9 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
 
 export function GuestOnly({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
-  const { t } = useI18n();
 
   if (loading) {
-    return <LoadingState label={t('guards.loadingGuest')} />;
+    return <LoadingState label="Loading…" />;
   }
 
   if (user) {

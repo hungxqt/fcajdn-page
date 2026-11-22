@@ -121,7 +121,7 @@ async fn login(
         .json(LoginOutcomeResponse::new(&outcome))
 }
 
-/// `POST /api/v1/auth/login/mfa` (`API-107`).
+/// `POST /api/v1/auth/login/mfa` (`API-112`).
 #[debug_handler]
 async fn login_mfa(
     State(ctx): State<AppContext>,

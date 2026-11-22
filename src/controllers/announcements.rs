@@ -1,4 +1,4 @@
-//! Organizer event announcement & participant broadcast endpoints (`API-102..104`).
+//! Organizer event announcement & participant broadcast endpoints (`API-107..109`).
 
 use axum::{
     http::{header, StatusCode},
@@ -26,7 +26,7 @@ const fn default_send_email() -> bool {
     true
 }
 
-/// JSON request payload for `POST /api/v1/admin/events/{event_id}/announcements` (`API-102`).
+/// JSON request payload for `POST /api/v1/admin/events/{event_id}/announcements` (`API-107`).
 #[derive(Debug, Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
 pub struct CreateAnnouncementRequest {
@@ -81,7 +81,7 @@ fn map_announcement_err(err: AppError) -> Result<Response> {
     Err(err.into())
 }
 
-/// `POST /api/v1/admin/events/{event_id}/announcements` (`API-102`).
+/// `POST /api/v1/admin/events/{event_id}/announcements` (`API-107`).
 #[debug_handler]
 async fn create(
     State(ctx): State<AppContext>,
@@ -106,7 +106,7 @@ async fn create(
     Ok((StatusCode::CREATED, AxumJson(created)).into_response())
 }
 
-/// `GET /api/v1/admin/events/{event_id}/announcements` (`API-103`).
+/// `GET /api/v1/admin/events/{event_id}/announcements` (`API-108`).
 #[debug_handler]
 async fn admin_list(
     State(ctx): State<AppContext>,
@@ -119,7 +119,7 @@ async fn admin_list(
     Ok((StatusCode::OK, AxumJson(paged)).into_response())
 }
 
-/// `GET /api/v1/events/{event_id}/announcements` (`API-104`).
+/// `GET /api/v1/events/{event_id}/announcements` (`API-109`).
 #[debug_handler]
 async fn participant_list(
     State(ctx): State<AppContext>,
@@ -132,7 +132,7 @@ async fn participant_list(
     Ok((StatusCode::OK, AxumJson(paged)).into_response())
 }
 
-/// Admin announcement routes (`API-102`, `API-103`).
+/// Admin announcement routes (`API-107`, `API-108`).
 pub fn admin_routes() -> Routes {
     Routes::new().prefix("/api/v1/admin/events").add(
         "/{event_id}/announcements",
@@ -142,7 +142,7 @@ pub fn admin_routes() -> Routes {
     )
 }
 
-/// Authenticated participant announcement routes (`API-104`).
+/// Authenticated participant announcement routes (`API-109`).
 pub fn event_routes() -> Routes {
     Routes::new().prefix("/api/v1/events").add(
         "/{event_id}/announcements",

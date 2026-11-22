@@ -369,7 +369,7 @@ impl ActiveModel {
     }
 }
 
-/// Approved public speaker submission paired with its parent event (`API-105`).
+/// Approved public speaker submission paired with its parent event (`API-110`).
 #[derive(Debug, Clone)]
 pub struct PortfolioTalkRow {
     pub submission: Model,
@@ -378,7 +378,7 @@ pub struct PortfolioTalkRow {
 
 impl Model {
     /// Returns `true` when `user_id` holds at least one `approved` speaker submission on any
-    /// non-draft event (`published`, `completed`, or `cancelled`) — gates `API-106`.
+    /// non-draft event (`published`, `completed`, or `cancelled`) — gates `API-111`.
     ///
     /// # Errors
     /// A database error.

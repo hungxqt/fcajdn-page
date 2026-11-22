@@ -1,48 +1,101 @@
-import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import { Copy, Plus, Search } from 'lucide-react';
-import { CloneEventModal } from '../../components/admin/CloneEventModal';
-import { Badge, Card } from '../../components/ui/Card';
-import { Button } from '../../components/ui/Button';
-import { Alert } from '../../components/ui/Alert';
-import { EmptyState, LoadingState } from '../../components/ui/Feedback';
-import { Pagination } from '../../components/ui/Pagination';
-import { apiFetch } from '../../lib/api';
-import { getFriendlyErrorMessage } from '../../lib/errors';
-import { eventStatusBadgeTone, eventStatusLabel, formatDateRange } from '../../lib/format';
-import { hasMinSearchTermLength } from '../../lib/search';
-import { useDocumentTitle } from '../../lib/useDocumentTitle';
-import { useI18n } from '../../i18n/I18nContext';
-import type { AdminEventSummaryView, EventStatus, ListResponse } from '../../types/api';
+import { useEffect, useRef, useState } from "react";
+import { useAdminMobileLayout } from "../../components/admin/useAdminMobileLayout";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Copy, Plus, Trash2 } from "lucide-react";
+import {
+  AdminFilterBar,
+  AdminFilterField,
+  AdminMobileCard,
+  AdminPage,
+  AdminPageHeader,
+  AdminTableRegion,
+} from "../../components/admin/AdminPage";
+import { CloneEventModal } from "../../components/admin/CloneEventModal";
+import { RemoveEventModal } from "../../components/admin/RemoveEventModal";
+import { Alert } from "../../components/ui/Alert";
+import { Button } from "../../components/ui/Button";
+import { Badge } from "../../components/ui/Card";
+import { EmptyState, LoadingState } from "../../components/ui/Feedback";
+import { Input } from "../../components/ui/Input";
+import { NativeSelect } from "../../components/ui/NativeSelect";
+import { Pagination } from "../../components/ui/Pagination";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../../components/ui/shadcn/table";
+import { apiFetch, deleteAdminEvent } from "../../lib/api";
+import { getFriendlyErrorMessage } from "../../lib/errors";
+import {
+  eventStatusBadgeTone,
+  eventStatusLabel,
+  formatDateRange,
+} from "../../lib/format";
+import { hasMinSearchTermLength } from "../../lib/search";
+import { useDocumentTitle } from "../../lib/useDocumentTitle";
+import type {
+  AdminEventSummaryView,
+  EventStatus,
+  ListResponse,
+} from "../../types/api";
 
 export function AdminEventsPage() {
-  const { t } = useI18n();
-  useDocumentTitle(t('routes.adminEvents'));
+  useDocumentTitle("Manage events");
+  const location = useLocation();
+  const navigate = useNavigate();
+  const routeNotice =
+    (location.state as { notice?: string } | null)?.notice ?? null;
   const [searchParams, setSearchParams] = useSearchParams();
-  const status = (searchParams.get('status') as EventStatus | 'all' | null) || 'all';
-  const sort = searchParams.get('sort') || '-starts_at';
-  const page = Math.max(1, Number(searchParams.get('page') || '1') || 1);
-  const qParam = searchParams.get('q') || '';
+  const status =
+    (searchParams.get("status") as EventStatus | "all" | null) || "all";
+  const sort = searchParams.get("sort") || "-starts_at";
+  const page = Math.max(1, Number(searchParams.get("page") || "1") || 1);
+  const qParam = searchParams.get("q") || "";
 
   const [searchInput, setSearchInput] = useState(qParam);
-  const [result, setResult] = useState<ListResponse<AdminEventSummaryView> | null>(null);
+  const [syncedQParam, setSyncedQParam] = useState(qParam);
+  const [result, setResult] =
+    useState<ListResponse<AdminEventSummaryView> | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [cloneTarget, setCloneTarget] = useState<AdminEventSummaryView | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(routeNotice);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [cloneTarget, setCloneTarget] = useState<AdminEventSummaryView | null>(
+    null,
+  );
+  const [removeTarget, setRemoveTarget] = useState<AdminEventSummaryView | null>(
+    null,
+  );
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const cloneTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  if (qParam !== syncedQParam) {
+    setSyncedQParam(qParam);
+    setSearchInput(qParam);
+  }
+
+  useEffect(() => {
+    if (routeNotice) {
+      navigate(location.pathname + location.search, {
+        replace: true,
+        state: null,
+      });
+    }
+  }, [routeNotice, location.pathname, location.search, navigate]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const trimmed = searchInput.trim();
       if (trimmed !== qParam) {
         const next = new URLSearchParams(searchParams);
-        if (hasMinSearchTermLength(trimmed)) {
-          next.set('q', trimmed);
-        } else if (trimmed.length === 0) {
-          next.delete('q');
-        } else {
-          return;
-        }
-        next.set('page', '1');
+        if (hasMinSearchTermLength(trimmed)) next.set("q", trimmed);
+        else if (trimmed.length === 0) next.delete("q");
+        else return;
+        next.set("page", "1");
         setSearchParams(next, { replace: true });
       }
     }, 300);
@@ -51,245 +104,362 @@ export function AdminEventsPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-
     Promise.resolve()
       .then(() => {
         if (controller.signal.aborted) return null;
         setLoading(true);
         setErrorMsg(null);
-        return apiFetch<ListResponse<AdminEventSummaryView>>('/api/v1/admin/events', {
-          query: {
-            status: status === 'all' ? undefined : status,
-            sort,
-            q: hasMinSearchTermLength(qParam) ? qParam.trim() : undefined,
-            page,
-            page_size: 20,
+        return apiFetch<ListResponse<AdminEventSummaryView>>(
+          "/api/v1/admin/events",
+          {
+            query: {
+              status: status === "all" ? undefined : status,
+              sort,
+              q: hasMinSearchTermLength(qParam) ? qParam.trim() : undefined,
+              page,
+              page_size: 20,
+            },
+            signal: controller.signal,
           },
-          signal: controller.signal,
-        });
+        );
       })
       .then((res) => {
         if (res && !controller.signal.aborted) setResult(res);
       })
       .catch((err) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (!controller.signal.aborted) setErrorMsg(getFriendlyErrorMessage(err));
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (!controller.signal.aborted)
+          setErrorMsg(getFriendlyErrorMessage(err));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
-
     return () => controller.abort();
-  }, [status, sort, page, qParam]);
+  }, [status, sort, page, qParam, refreshKey]);
 
   const updateParam = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams);
     if (value) next.set(key, value);
     else next.delete(key);
-    if (key !== 'page') next.set('page', '1');
+    if (key !== "page") next.set("page", "1");
     setSearchParams(next);
   };
 
-  return (
-    <div className="flex flex-col gap-5">
-      <div className="page-header mb-0">
-        <div>
-          <h1 className="page-title">{t('admin.events.list.pageTitle')}</h1>
-          <p className="page-subtitle">{t('admin.events.list.pageSubtitle')}</p>
-        </div>
-        <Link to="/admin/events/new" className="btn btn-primary">
-          <Plus size={15} />
-          {t('admin.events.list.createBtn')}
+  const handleConfirmRemove = async () => {
+    if (!removeTarget || removing) return;
+    setRemoving(true);
+    setRemoveError(null);
+    const removedTitle = removeTarget.title;
+    try {
+      await deleteAdminEvent(removeTarget.id);
+      setRemoveTarget(null);
+      setNoticeMsg(`Removed "${removedTitle}".`);
+      if (result && result.data.length <= 1 && page > 1) {
+        updateParam("page", String(page - 1));
+      } else {
+        setRefreshKey((k) => k + 1);
+      }
+    } catch (err) {
+      setRemoveError(getFriendlyErrorMessage(err));
+    } finally {
+      setRemoving(false);
+    }
+  };
+
+  const mobile = useAdminMobileLayout();
+
+  const renderActions = (ev: AdminEventSummaryView, mobile = false) => (
+    <>
+      <Button asChild variant="secondary" size={mobile ? "lg" : "sm"}>
+        <Link to={`/admin/events/${ev.id}`}>
+          {mobile ? "Open event page" : "Details"}
         </Link>
-      </div>
+      </Button>
+      {ev.status === "draft" || ev.status === "published" ? (
+        <Button asChild variant="outline" size={mobile ? "lg" : "sm"}>
+          <Link to={`/admin/events/${ev.id}/edit`}>Edit</Link>
+        </Button>
+      ) : null}
+      <Button
+        variant="outline"
+        size={mobile ? "lg" : "sm"}
+        aria-label={`Duplicate ${ev.title}`}
+        onClick={(event) => {
+          cloneTriggerRef.current = event.currentTarget;
+          setCloneTarget(ev);
+        }}
+      >
+        <Copy size={13} aria-hidden="true" />
+        Duplicate
+      </Button>
+      <Button
+        variant="destructive-outline"
+        size={mobile ? "lg" : "sm"}
+        aria-label={`Remove ${ev.title}`}
+        onClick={() => {
+          setRemoveError(null);
+          setRemoveTarget(ev);
+        }}
+      >
+        <Trash2 size={13} aria-hidden="true" />
+        Remove
+      </Button>
+    </>
+  );
 
-      <Card compact>
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="search-field-wrap">
-            <Search size={15} className="search-field-icon" aria-hidden="true" />
-            <input
-              type="search"
-              aria-label={t('admin.events.list.searchAria')}
-              className="input input-with-search-icon"
-              maxLength={100}
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              placeholder={t('admin.events.list.searchPlaceholder')}
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-            />
-          </div>
+  return (
+    <AdminPage>
+      <AdminPageHeader
+        title="Manage events"
+        description="Create, edit, publish, cancel, and remove events, and configure speakers."
+        meta={
+          result ? (
+            <>
+              Total:{" "}
+              <strong className="text-text-strong">
+                {result.meta.total_items}
+              </strong>{" "}
+              events
+            </>
+          ) : undefined
+        }
+        actions={
+          <Button asChild size="lg">
+            <Link to="/admin/events/new">
+              <Plus size={15} aria-hidden="true" />
+              Create event
+            </Link>
+          </Button>
+        }
+      />
 
-          <select
-            aria-label={t('admin.events.list.statusAria')}
-            className="select select-min-160"
+      <AdminFilterBar>
+        <AdminFilterField
+          label="Search"
+          htmlFor="admin-events-search"
+          className="md:col-span-2"
+        >
+          <Input
+            id="admin-events-search"
+            type="search"
+            maxLength={100}
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="Title, location, speaker, or topic"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+          />
+        </AdminFilterField>
+        <AdminFilterField label="Status" htmlFor="admin-events-status">
+          <NativeSelect
+            id="admin-events-status"
             value={status}
-            onChange={(e) => updateParam('status', e.target.value)}
+            onChange={(e) => updateParam("status", e.target.value)}
           >
-            <option value="all">{t('admin.events.list.allStatuses')}</option>
-            <option value="draft">{t('admin.events.list.optDraft')}</option>
-            <option value="published">{t('admin.events.list.optPublished')}</option>
-            <option value="completed">{t('admin.events.list.optCompleted')}</option>
-            <option value="cancelled">{t('admin.events.list.optCancelled')}</option>
-          </select>
-
-          <select
-            aria-label={t('admin.events.list.sortAria')}
-            className="select select-min-170"
+            <option value="all">All statuses</option>
+            <option value="draft">Draft</option>
+            <option value="published">Published</option>
+            <option value="completed">Completed</option>
+            <option value="cancelled">Canceled</option>
+          </NativeSelect>
+        </AdminFilterField>
+        <AdminFilterField label="Sort by" htmlFor="admin-events-sort">
+          <NativeSelect
+            id="admin-events-sort"
             value={sort}
-            onChange={(e) => updateParam('sort', e.target.value)}
+            onChange={(e) => updateParam("sort", e.target.value)}
           >
-            <option value="-starts_at">{t('admin.events.list.sortNewestStart')}</option>
-            <option value="starts_at">{t('admin.events.list.sortOldestStart')}</option>
-            <option value="-published_at">{t('admin.events.list.sortNewestPublished')}</option>
-          </select>
-        </div>
-      </Card>
+            <option value="-starts_at">Start date, newest first</option>
+            <option value="starts_at">Start date, oldest first</option>
+            <option value="-published_at">Recently published</option>
+          </NativeSelect>
+        </AdminFilterField>
+      </AdminFilterBar>
 
-      {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
+      {noticeMsg ? <Alert tone="success">{noticeMsg}</Alert> : null}
+
+      {errorMsg ? (
+        <Alert tone="destructive" title="Could not load. Try again.">
+          {errorMsg}
+        </Alert>
+      ) : null}
 
       {loading && !result ? (
-        <LoadingState label={t('admin.events.list.loading')} />
+        <LoadingState label="Loading events..." />
       ) : !result || result.data.length === 0 ? (
         <EmptyState
-          title={t('admin.events.list.emptyTitle')}
-          description={t('admin.events.list.emptyDesc')}
+          title="No events yet."
+          description="Create the first draft or adjust the current filters."
           action={
-            <Link to="/admin/events/new" className="btn btn-primary">
-              {t('admin.events.list.createBtn')}
-            </Link>
+            <Button asChild>
+              <Link to="/admin/events/new">Create event</Link>
+            </Button>
           }
         />
       ) : (
         <>
-          <div className="table-wrap" tabIndex={0} role="region" aria-label={t('tables.regions.adminEvents')}>
-            <table className="table table-responsive-cards">
-              <thead>
-                <tr>
-                  <th scope="col">{t('tables.cols.event')}</th>
-                  <th scope="col">{t('tables.cols.status')}</th>
-                  <th scope="col">{t('tables.cols.time')}</th>
-                  <th scope="col">{t('tables.cols.attendees')}</th>
-                  <th scope="col">{t('tables.cols.speaker')}</th>
-                  <th scope="col">{t('tables.cols.actions')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.data.map((ev) => {
-                  const generalReg = ev.general_registered_count ?? ev.registered_count;
-                  const extraReg = ev.extra_registered_count ?? 0;
-                  const activeAllocExtra = ev.active_allocated_extra_count ?? 0;
-                  const stalledCount =
-                    ev.status === 'completed' || ev.status === 'cancelled'
-                      ? 0
-                      : (ev.stalled_pending_count ?? 0);
-
-                  return (
-                    <tr key={ev.id}>
-                      <td data-label={t('tables.cols.event')}>
-                        <Link
-                          to={`/admin/events/${ev.id}`}
-                          className="font-semibold link-underline"
-                        >
-                          {ev.title}
-                        </Link>
-                      </td>
-                      <td data-label={t('tables.cols.status')}>
-                        <Badge tone={eventStatusBadgeTone(ev.status)}>
-                          {eventStatusLabel(ev.status)}
-                        </Badge>
-                      </td>
-                      <td data-label={t('tables.cols.time')} className="tabular-nums text-xs text-muted">
-                        {formatDateRange(ev.starts_at, ev.ends_at)}
-                      </td>
-                      <td data-label={t('tables.cols.attendees')} className="tabular-nums">
-                        <div className="flex items-center gap-1 flex-wrap">
-                          <span>
+          {mobile ? (
+            <div className="ui-flex-col ui-gap-4">
+              {result.data.map((ev) => {
+                const generalReg =
+                  ev.general_registered_count ?? ev.registered_count;
+                return (
+                  <AdminMobileCard
+                    key={ev.id}
+                    title={
+                      <Link
+                        className="underline underline-offset-4"
+                        to={`/admin/events/${ev.id}`}
+                      >
+                        {ev.title}
+                      </Link>
+                    }
+                    subtitle={formatDateRange(ev.starts_at, ev.ends_at)}
+                    status={
+                      <Badge tone={eventStatusBadgeTone(ev.status)}>
+                        {eventStatusLabel(ev.status)}
+                      </Badge>
+                    }
+                    summary={
+                      <span className="tabular-nums">
+                        Attendees:{" "}
+                        <strong>
+                          {generalReg} / {ev.capacity}
+                        </strong>
+                      </span>
+                    }
+                    details={
+                      <dl className="ui-m-0 ui-flex-col ui-gap-2">
+                        <div>
+                          <dt className="font-medium text-text-default">
+                            Speakers
+                          </dt>
+                          <dd className="ui-m-0">
+                            {ev.speaker_application_window.enabled
+                              ? `${ev.approved_speaker_count}${ev.max_speakers ? ` / ${ev.max_speakers}` : ""}`
+                              : "Off"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="font-medium text-text-default">
+                            Queue
+                          </dt>
+                          <dd className="ui-m-0">
+                            {ev.pending_application_count ?? 0} pending review ·{" "}
+                            {ev.waitlisted_count ?? 0} waitlisted
+                          </dd>
+                        </div>
+                      </dl>
+                    }
+                    actions={renderActions(ev, true)}
+                  />
+                );
+              })}
+            </div>
+          ) : null}
+          {!mobile ? (
+            <AdminTableRegion label="Event list">
+              <Table className="min-w-full">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Event</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Time</TableHead>
+                    <TableHead>Attendees</TableHead>
+                    <TableHead>Speakers</TableHead>
+                    <TableHead>Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {result.data.map((ev) => {
+                    const generalReg =
+                      ev.general_registered_count ?? ev.registered_count;
+                    const extraReg = ev.extra_registered_count ?? 0;
+                    const activeAllocExtra =
+                      ev.active_allocated_extra_count ?? 0;
+                    const stalledCount =
+                      ev.status === "completed" || ev.status === "cancelled"
+                        ? 0
+                        : (ev.stalled_pending_count ?? 0);
+                    return (
+                      <TableRow key={ev.id}>
+                        <TableCell className="max-w-xs whitespace-normal">
+                          <Link
+                            to={`/admin/events/${ev.id}`}
+                            className="ui-flex min-h-7 ui-items-center font-semibold underline underline-offset-4"
+                          >
+                            {ev.title}
+                          </Link>
+                        </TableCell>
+                        <TableCell>
+                          <Badge tone={eventStatusBadgeTone(ev.status)}>
+                            {eventStatusLabel(ev.status)}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="whitespace-normal font-mono text-xs text-text-muted">
+                          {formatDateRange(ev.starts_at, ev.ends_at)}
+                        </TableCell>
+                        <TableCell className="whitespace-normal tabular-nums">
+                          <strong>
                             {generalReg} / {ev.capacity}
-                          </span>
+                          </strong>
                           {extraReg > 0 ? (
-                            <Badge tone="ink">
-                              {t('admin.events.list.extraBadge', { count: extraReg })}
-                            </Badge>
+                            <div className="pt-1 text-xs text-text-muted">
+                              +{extraReg} extra
+                            </div>
                           ) : null}
                           {activeAllocExtra > 0 ? (
-                            <Badge tone="outline">
-                              {t('admin.events.list.extraPendingBadge', {
-                                count: activeAllocExtra,
-                              })}
-                            </Badge>
-                          ) : null}
-                        </div>
-                        {ev.venue_capacity_limit ? (
-                          <div className="text-xs text-subtle mt-1">
-                            {t('admin.events.list.venueLimitLine', {
-                              limit: ev.venue_capacity_limit,
-                            })}
-                          </div>
-                        ) : null}
-                        {(ev.pending_application_count ?? 0) > 0 ||
-                        (ev.waitlisted_count ?? 0) > 0 ||
-                        stalledCount > 0 ? (
-                          <div className="mt-1 pill-balance-row">
-                            {(ev.pending_application_count ?? 0) > 0 ? (
-                              <Badge tone="neutral">
-                                {t('admin.events.list.pendingBadge', {
-                                  count: ev.pending_application_count ?? 0,
-                                })}
-                              </Badge>
-                            ) : null}
-                            {(ev.waitlisted_count ?? 0) > 0 ? (
+                            <div className="pt-1">
                               <Badge tone="outline">
-                                {t('admin.events.list.waitlistBadge', {
-                                  count: ev.waitlisted_count ?? 0,
-                                })}
+                                {activeAllocExtra} extra slots pending review
                               </Badge>
-                            ) : null}
-                            {stalledCount > 0 ? (
-                              <Badge tone="destructive">
-                                {t('admin.events.list.stalledBadge', { count: stalledCount })}
-                              </Badge>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </td>
-                      <td data-label={t('tables.cols.speaker')} className="tabular-nums">
-                        {ev.speaker_application_window.enabled
-                          ? `${ev.approved_speaker_count}${ev.max_speakers ? ` / ${ev.max_speakers}` : ''}`
-                          : t('admin.events.list.speakerOff')}
-                      </td>
-                      <td data-label={t('tables.cols.actions')}>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <Link to={`/admin/events/${ev.id}`} className="btn btn-secondary btn-sm">
-                            {t('admin.events.list.detailBtn')}
-                          </Link>
-                          {ev.status === 'draft' || ev.status === 'published' ? (
-                            <Link
-                              to={`/admin/events/${ev.id}/edit`}
-                              className="btn btn-outline btn-sm"
-                            >
-                              {t('admin.events.list.editBtn')}
-                            </Link>
+                            </div>
                           ) : null}
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            aria-label={t('admin.events.list.cloneAria', { title: ev.title })}
-                            onClick={() => setCloneTarget(ev)}
-                          >
-                            <Copy size={13} aria-hidden="true" />
-                            {t('admin.events.list.cloneBtn')}
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <Pagination meta={result.meta} onPageChange={(p) => updateParam('page', String(p))} />
+                          {ev.venue_capacity_limit ? (
+                            <div className="pt-1 text-xs text-text-subtle">
+                              Venue limit: {ev.venue_capacity_limit}
+                            </div>
+                          ) : null}
+                          {(ev.pending_application_count ?? 0) > 0 ? (
+                            <div className="pt-1 text-xs text-text-muted">
+                              {ev.pending_application_count} pending review
+                            </div>
+                          ) : null}
+                          {(ev.waitlisted_count ?? 0) > 0 ? (
+                            <div className="pt-1 text-xs text-text-muted">
+                              {ev.waitlisted_count} waitlisted
+                            </div>
+                          ) : null}
+                          {stalledCount > 0 ? (
+                            <div className="pt-1">
+                              <Badge tone="destructive">
+                                {stalledCount} expired applications
+                              </Badge>
+                            </div>
+                          ) : null}
+                        </TableCell>
+                        <TableCell className="tabular-nums">
+                          {ev.speaker_application_window.enabled
+                            ? `${ev.approved_speaker_count}${ev.max_speakers ? ` / ${ev.max_speakers}` : ""}`
+                            : "Off"}
+                        </TableCell>
+                        <TableCell>
+                          <div className="ui-flex ui-flex-wrap ui-gap-2">
+                            {renderActions(ev)}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </AdminTableRegion>
+          ) : null}
+          <Pagination
+            meta={result.meta}
+            onPageChange={(p) => updateParam("page", String(p))}
+          />
         </>
       )}
 
@@ -297,7 +467,22 @@ export function AdminEventsPage() {
         open={Boolean(cloneTarget)}
         source={cloneTarget}
         onClose={() => setCloneTarget(null)}
+        returnFocusRef={cloneTriggerRef}
       />
-    </div>
+
+      <RemoveEventModal
+        open={Boolean(removeTarget)}
+        event={removeTarget}
+        busy={removing}
+        error={removeError}
+        onClose={() => {
+          if (!removing) {
+            setRemoveTarget(null);
+            setRemoveError(null);
+          }
+        }}
+        onConfirm={() => void handleConfirmRemove()}
+      />
+    </AdminPage>
   );
 }

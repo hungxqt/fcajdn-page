@@ -122,26 +122,23 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
       expect(screen.getByText('Rust Conf Vietnam')).toBeInTheDocument();
     });
 
-    const registerBtn = screen.getByRole('button', { name: /Đăng ký tham dự/i });
+    const registerBtn = screen.getAllByRole('button', { name: /^Register$/i })[0];
     fireEvent.click(registerBtn);
 
-    const reasonInput = await screen.findByLabelText(/Lý do tham gia sự kiện/i);
+    const reasonInput = await screen.findByLabelText(/Reason for attending/i);
     fireEvent.change(reasonInput, {
       target: { value: 'Tôi muốn tham dự để học hỏi về kiến trúc hệ thống.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Gửi đơn đăng ký/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Submit registration/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/chỉ có thể tham gia với một vai trò/i)).toBeInTheDocument();
+      expect(screen.getByText(/have only one role, attendee or speaker/i)).toBeInTheDocument();
     });
-
-    const programTab = screen.getByRole('tab', { name: /Chương trình & Diễn giả/i });
-    fireEvent.click(programTab);
 
     await waitFor(() => {
       expect(screen.getByText('Async Rust Internals')).toBeInTheDocument();
     });
-    expect(screen.getByText('Minh Nguyen')).toBeInTheDocument();
+    expect(screen.getAllByText('Minh Nguyen').length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/notes_to_admin/i)).not.toBeInTheDocument();
   });
 
@@ -271,11 +268,11 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
     });
 
     // Reject without note should fail validation without POSTing.
-    fireEvent.click(screen.getByRole('button', { name: /Từ chối đề xuất/i }));
-    expect(screen.getByText(/Vui lòng nhập lý do từ chối/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Reject proposal/i }));
+    expect(screen.getByText(/Enter a rejection reason/i)).toBeInTheDocument();
 
     // Admin slide download URL call.
-    fireEvent.click(screen.getByRole('button', { name: /Tải slide xuống/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Download slides/i }));
     await waitFor(() => {
       expect(openSpy).toHaveBeenCalledWith(
         'https://storage.example.test/loco.pdf?sig=123',
@@ -285,13 +282,13 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
     });
 
     // Fill reject note and submit.
-    fireEvent.change(screen.getByLabelText(/Lý do từ chối/i), {
+    fireEvent.change(screen.getByLabelText(/Rejection reason/i), {
       target: { value: 'Topic overlaps with keynote' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Từ chối đề xuất/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Reject proposal/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/Kết quả xét duyệt/i)).toBeInTheDocument();
+      expect(screen.getByText(/Review outcome/i)).toBeInTheDocument();
     });
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/v1/admin/speaker-submissions/sub-other/reject',
@@ -376,8 +373,8 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
       </MemoryRouter>,
     );
 
-    const selfSelect = (await screen.findByLabelText('Vai trò của Admin One')) as HTMLSelectElement;
-    const memberSelect = (await screen.findByLabelText('Vai trò của Member Two')) as HTMLSelectElement;
+    const selfSelect = (await screen.findByLabelText('Role for Admin One')) as HTMLSelectElement;
+    const memberSelect = (await screen.findByLabelText('Role for Member Two')) as HTMLSelectElement;
 
     expect(selfSelect).toBeDisabled();
     expect(selfSelect.value).toBe('admin');
@@ -387,10 +384,10 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
     fireEvent.change(memberSelect, { target: { value: 'admin' } });
 
     await waitFor(() => {
-      expect(screen.getByText('Đã đổi vai trò của Member Two thành Admin.')).toBeInTheDocument();
+      expect(screen.getByText('Changed role for Member Two to Admin.')).toBeInTheDocument();
     });
     expect(
-      ((await screen.findByLabelText('Vai trò của Member Two')) as HTMLSelectElement).value,
+      ((await screen.findByLabelText('Role for Member Two')) as HTMLSelectElement).value,
     ).toBe('admin');
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/v1/admin/users/user-2/role',

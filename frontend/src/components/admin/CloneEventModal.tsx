@@ -1,33 +1,32 @@
-import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Copy } from 'lucide-react';
-import { Alert } from '../ui/Alert';
-import { Button } from '../ui/Button';
-import { TextInput } from '../ui/FormFields';
-import { Modal } from '../ui/Modal';
-import { useI18n } from '../../i18n/I18nContext';
-import { cloneAdminEvent } from '../../lib/api';
-import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import { useState, type FormEvent, type RefObject } from "react";
+import { useNavigate } from "react-router-dom";
+import { Copy } from "lucide-react";
+import { Alert } from "../ui/Alert";
+import { Button } from "../ui/Button";
+import { TextInput } from "../ui/FormFields";
+import { Modal } from "../ui/Modal";
+import { cloneAdminEvent } from "../../lib/api";
+import { extractFieldErrors, getFriendlyErrorMessage } from "../../lib/errors";
 import {
   buildDefaultCloneTitle,
   DEFAULT_DISPLAY_TIME_ZONE,
   formatDurationLabel,
   suggestClonedStartsAt,
   toIsoUtcOrNull,
-} from '../../lib/format';
-import { countChars } from '../../lib/validation';
-import type { CloneEventPayload, EventSummaryView } from '../../types/api';
+} from "../../lib/format";
+import { countChars } from "../../lib/validation";
+import type { CloneEventPayload, EventSummaryView } from "../../types/api";
 
 export type CloneSourceEvent = Pick<
   EventSummaryView,
-  'id' | 'title' | 'starts_at' | 'ends_at' | 'timezone'
+  "id" | "title" | "starts_at" | "ends_at" | "timezone"
 >;
 
 function focusFirstInvalidCloneField(errs: Record<string, string>) {
   const order: Array<[string, string]> = [
-    ['title', 'clone-ev-title'],
-    ['starts_at', 'clone-ev-starts-at'],
-    ['ends_at', 'clone-ev-ends-at'],
+    ["title", "clone-ev-title"],
+    ["starts_at", "clone-ev-starts-at"],
+    ["ends_at", "clone-ev-ends-at"],
   ];
   for (const [key, domId] of order) {
     if (errs[key]) {
@@ -44,13 +43,16 @@ function CloneEventModalInner({
   source: CloneSourceEvent;
   onClose: () => void;
 }) {
-  const { t } = useI18n();
   const navigate = useNavigate();
   const tz = source.timezone || DEFAULT_DISPLAY_TIME_ZONE;
 
-  const [title, setTitle] = useState(() => buildDefaultCloneTitle(source.title));
-  const [startsAt, setStartsAt] = useState(() => suggestClonedStartsAt(source.starts_at, tz));
-  const [endsAt, setEndsAt] = useState('');
+  const [title, setTitle] = useState(() =>
+    buildDefaultCloneTitle(source.title),
+  );
+  const [startsAt, setStartsAt] = useState(() =>
+    suggestClonedStartsAt(source.starts_at, tz),
+  );
+  const [endsAt, setEndsAt] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -63,31 +65,34 @@ function CloneEventModalInner({
 
     const errs: Record<string, string> = {};
     const trimmedTitle = title.trim();
-    if (title.includes('\0')) {
-      errs.title = t('admin.events.clone.errTitleInvalidChars');
+    if (title.includes("\0")) {
+      errs.title = "Title contains invalid characters.";
     } else if (trimmedTitle.length > 0) {
       const charCount = countChars(trimmedTitle);
       if (charCount < 3 || charCount > 200) {
-        errs.title = t('admin.events.clone.errTitleRange');
+        errs.title = "Title must be 3 to 200 characters.";
       }
     }
 
     const startsAtIso = toIsoUtcOrNull(startsAt, tz);
     if (!startsAt.trim()) {
-      errs.starts_at = t('admin.events.clone.errStartsRequired');
+      errs.starts_at = "Select a new start time.";
     } else if (!startsAtIso) {
-      errs.starts_at = t('admin.events.clone.errStartsTzInvalid');
+      errs.starts_at = "Start time is invalid in the event time zone.";
     } else if (new Date(startsAtIso).getTime() <= Date.now()) {
-      errs.starts_at = t('admin.events.clone.errStartsPast');
+      errs.starts_at = "Start time must be in the future.";
     }
 
     let endsAtIso: string | null = null;
-    if (endsAt.trim() !== '') {
+    if (endsAt.trim() !== "") {
       endsAtIso = toIsoUtcOrNull(endsAt, tz);
       if (!endsAtIso) {
-        errs.ends_at = t('admin.events.clone.errEndsTzInvalid');
-      } else if (startsAtIso && new Date(endsAtIso).getTime() <= new Date(startsAtIso).getTime()) {
-        errs.ends_at = t('admin.events.clone.errEndsBeforeStarts');
+        errs.ends_at = "End time is invalid in the event time zone.";
+      } else if (
+        startsAtIso &&
+        new Date(endsAtIso).getTime() <= new Date(startsAtIso).getTime()
+      ) {
+        errs.ends_at = "End time must be after the start time.";
       }
     }
 
@@ -121,33 +126,38 @@ function CloneEventModalInner({
   return (
     <Modal
       open
-      title={t('admin.events.clone.modalTitle')}
+      title="Duplicate event"
       onClose={() => !submitting && onClose()}
       footer={
         <>
           <Button variant="secondary" disabled={submitting} onClick={onClose}>
-            {t('common.cancel')}
+            Cancel
           </Button>
           <Button type="submit" form="clone-event-form" loading={submitting}>
             <Copy size={14} aria-hidden="true" />
-            {t('admin.events.clone.submitBtn')}
+            Create copy
           </Button>
         </>
       }
     >
-      <form id="clone-event-form" className="form-stack" onSubmit={handleSubmit} noValidate>
+      <form
+        id="clone-event-form"
+        className="form-stack"
+        onSubmit={handleSubmit}
+        noValidate
+      >
         {formError ? <Alert tone="destructive">{formError}</Alert> : null}
 
         <Alert tone="info">
-          {t('admin.events.clone.draftAlertBefore')}
-          <strong>{t('admin.events.clone.draftWord')}</strong>
-          {t('admin.events.clone.draftAlertAfter')}
+          The new copy is created as a <strong>Draft</strong> with registration
+          counters reset to 0, and the old attendee and speaker lists are not
+          copied.
         </Alert>
 
         <TextInput
           id="clone-ev-title"
           name="title"
-          label={t('admin.events.clone.titleLabel')}
+          label="Copy event name"
           maxLength={200}
           autoFocus
           disabled={submitting}
@@ -155,11 +165,11 @@ function CloneEventModalInner({
           onChange={(e) => {
             setTitle(e.target.value);
             if (fieldErrors.title) {
-              setFieldErrors((prev) => ({ ...prev, title: '' }));
+              setFieldErrors((prev) => ({ ...prev, title: "" }));
             }
           }}
           error={fieldErrors.title || undefined}
-          hint={t('admin.events.clone.titleHint')}
+          hint="Leave blank to name it automatically with (Copy)."
         />
 
         <TextInput
@@ -168,17 +178,17 @@ function CloneEventModalInner({
           type="datetime-local"
           step="any"
           required
-          label={t('admin.events.clone.startsAtLabel')}
+          label="New start time"
           disabled={submitting}
           value={startsAt}
           onChange={(e) => {
             setStartsAt(e.target.value);
             if (fieldErrors.starts_at) {
-              setFieldErrors((prev) => ({ ...prev, starts_at: '' }));
+              setFieldErrors((prev) => ({ ...prev, starts_at: "" }));
             }
           }}
           error={fieldErrors.starts_at || undefined}
-          hint={t('admin.events.clone.startsAtHint', { tz })}
+          hint={`In the original event time zone (${tz}).`}
         />
 
         <TextInput
@@ -186,17 +196,17 @@ function CloneEventModalInner({
           name="ends_at"
           type="datetime-local"
           step="any"
-          label={t('admin.events.clone.endsAtLabel')}
+          label="New end time (optional)"
           disabled={submitting}
           value={endsAt}
           onChange={(e) => {
             setEndsAt(e.target.value);
             if (fieldErrors.ends_at) {
-              setFieldErrors((prev) => ({ ...prev, ends_at: '' }));
+              setFieldErrors((prev) => ({ ...prev, ends_at: "" }));
             }
           }}
           error={fieldErrors.ends_at || undefined}
-          hint={t('admin.events.clone.endsAtHint', { duration: durationLabel })}
+          hint={`Leave blank to keep the original duration (${durationLabel}). Registration and speaker deadlines shift accordingly.`}
         />
       </form>
     </Modal>
@@ -207,11 +217,20 @@ export function CloneEventModal({
   open,
   source,
   onClose,
+  returnFocusRef,
 }: {
   open: boolean;
   source: CloneSourceEvent | null;
   onClose: () => void;
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
+  const handleClose = () => {
+    onClose();
+    if (returnFocusRef) {
+      window.setTimeout(() => returnFocusRef.current?.focus(), 0);
+    }
+  };
+
   if (!open || !source) return null;
-  return <CloneEventModalInner key={source.id} source={source} onClose={onClose} />;
+  return <CloneEventModalInner key={source.id} source={source} onClose={handleClose} />;
 }

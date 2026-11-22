@@ -157,9 +157,10 @@ describe('EventDetailPage characterization suite', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Rust Summit Hanoi' })).toBeInTheDocument();
 
-    // Hero banner rendered with LCP fetchPriority="high"
-    const bannerImg = screen.getByRole('img', { name: 'Ảnh bìa sự kiện Rust Summit Hanoi' });
-    expect(bannerImg).toHaveAttribute('fetchpriority', 'high');
+    // Banner is decorative and lazy-loaded above the event title.
+    const bannerImg = container.querySelector('img[src="/api/v1/events/ev-1/banner/ban-1"]');
+    expect(bannerImg).toHaveAttribute('loading', 'lazy');
+    expect(bannerImg).toHaveAttribute('alt', '');
 
     // SafeMarkdown renders description and escapes <script>
     expect(screen.getByRole('heading', { level: 3, name: 'Tổng quan' })).toBeInTheDocument();
@@ -167,16 +168,15 @@ describe('EventDetailPage characterization suite', () => {
     expect(screen.getByText(/<script>alert\(1\)<\/script>/)).toBeInTheDocument();
 
     // online_url hidden because viewer is neither admin nor confirmed attendee/speaker
-    expect(screen.queryByRole('link', { name: /Liên kết tham dự trực tuyến/i })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Online event link/i })).toBeNull();
 
     // Download .ics calendar button triggers downloadEventIcs
-    fireEvent.click(screen.getByRole('button', { name: /Thêm vào lịch/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Add to calendar/ }));
     await waitFor(() => {
       expect(icsSpy).toHaveBeenCalledWith('ev-1', expect.any(AbortSignal));
     });
 
-    // Switch to Program tab
-    fireEvent.click(screen.getByRole('tab', { name: /Chương trình & Diễn giả/ }));
+    // Program content is visible in the decision-first detail flow.
     expect(await screen.findByText('Async Rust Internals')).toBeInTheDocument();
     expect(screen.getByText('Tokio').tagName).toBe('STRONG');
   });
@@ -244,7 +244,7 @@ describe('EventDetailPage characterization suite', () => {
       }
       if (url === '/api/v1/me/registrations/reg-1/cancel' && method === 'POST') {
         currentEvent = makeEvent({
-          viewer: { participation: null, can_manage: false, can_join_waitlist: true },
+          viewer: { participation: null, can_manage: false, can_join_waitlist: false },
         });
         return new Response(
           JSON.stringify({ id: 'reg-1', status: 'cancelled', registered_at: '2026-11-17T09:00:00Z' }),
@@ -264,27 +264,28 @@ describe('EventDetailPage characterization suite', () => {
       </AuthProvider>,
     );
 
-    const applyBtn = await screen.findByRole('button', { name: 'Đăng ký tham dự' });
+    const applyBtn = (await screen.findAllByRole('button', { name: 'Register' }))[0];
     fireEvent.click(applyBtn);
 
-    const reasonInput = await screen.findByLabelText(/Lý do tham gia sự kiện/i);
+    const reasonInput = await screen.findByLabelText(/Reason for attending/i);
+    expect(reasonInput).toHaveFocus();
     fireEvent.change(reasonInput, {
       target: { value: 'Tôi muốn học hỏi sâu hơn về Rust và async runtime.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi đơn đăng ký' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit registration' }));
 
     // 409 event_full transitions modal into waitlist mode preserving the reason
     expect(
-      await screen.findByText(/Sự kiện vừa hết chỗ hoặc đang có người chờ/),
+      await screen.findByText(/The event just filled up or already has a waitlist/),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Vào danh sách chờ' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Join waitlist' }));
 
     // Reloaded confirmed attendee sees online_url and cancel modal
-    const onlineLink = await screen.findByRole('link', { name: /Liên kết tham dự trực tuyến/i });
+    const onlineLink = await screen.findByRole('link', { name: /Online event link/i });
     expect(onlineLink).toHaveAttribute('href', 'https://meet.example.com/rust-hanoi');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Hủy đăng ký tham dự' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận hủy đăng ký' }));
-    expect(await screen.findByText('Đã hủy đăng ký tham dự sự kiện.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel registration' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm cancellation' }));
+    expect(await screen.findByText('Event registration canceled.')).toBeInTheDocument();
   });
 });

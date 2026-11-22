@@ -7,7 +7,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('BatchReviewModal (Wave 3 Finding 20 / API-111)', () => {
+describe('BatchReviewModal (Wave 3 Finding 20 / API-116)', () => {
   it('renders capacity progress preview, warns when over capacity, and submits batch approve', async () => {
     const onSuccess = vi.fn();
     const onClose = vi.fn();
@@ -51,10 +51,10 @@ describe('BatchReviewModal (Wave 3 Finding 20 / API-111)', () => {
     );
 
     expect(
-      screen.getByRole('progressbar', { name: 'Dự báo sức chứa sau khi duyệt hàng loạt' }),
+      screen.getByRole('progressbar', { name: 'Projected general capacity usage' }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Nhóm đã chọn cần 2 chỗ chung nhưng chỉ còn 1 chỗ trống/i),
+      screen.getByText(/Selecting 2 general applications exceeds the 1 remaining general seats/i),
     ).toBeInTheDocument();
 
     rerender(
@@ -74,13 +74,13 @@ describe('BatchReviewModal (Wave 3 Finding 20 / API-111)', () => {
     );
 
     expect(
-      screen.queryByText(/Nhóm đã chọn cần 2 chỗ chung nhưng chỉ còn/i),
+      screen.queryByText(/Selecting 2 general applications exceeds/i),
     ).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Ghi chú duyệt/i), {
-      target: { value: 'Chào mừng các bạn tham dự!' },
+    fireEvent.change(screen.getByLabelText(/Approval note/i), {
+      target: { value: 'Welcome to the workshop!' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận duyệt 3 đơn/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm approve \(3\)/i }));
 
     await waitFor(() => {
       expect(onSuccess).toHaveBeenCalledTimes(1);
@@ -88,7 +88,7 @@ describe('BatchReviewModal (Wave 3 Finding 20 / API-111)', () => {
     expect(capturedBody).toEqual({
       decision: 'approve',
       registration_ids: ['reg-1', 'reg-2', 'reg-3'],
-      review_note: 'Chào mừng các bạn tham dự!',
+      review_note: 'Welcome to the workshop!',
     });
   });
 
@@ -123,23 +123,23 @@ describe('BatchReviewModal (Wave 3 Finding 20 / API-111)', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận từ chối 2 đơn/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm reject \(2\)/i }));
 
     expect(
-      await screen.findByText('Vui lòng nhập lý do từ chối chung (từ 1 đến 1000 ký tự).'),
+      await screen.findByText('Enter a rejection reason (1 to 1,000 characters).'),
     ).toBeInTheDocument();
     expect(onSuccess).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByLabelText(/Lý do từ chối chung/i), {
-      target: { value: 'Hồ sơ chưa phù hợp với tiêu chí chuyên môn của sự kiện.' },
+    fireEvent.change(screen.getByLabelText(/Rejection reason/i), {
+      target: { value: 'Application does not meet prerequisite experience criteria.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận từ chối 2 đơn/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm reject \(2\)/i }));
 
     await waitFor(() => {
       expect(onConflictRefresh).toHaveBeenCalledTimes(1);
     });
     expect(
-      await screen.findByText(/1 đơn trong danh sách không còn ở trạng thái phù hợp cho thao tác hàng loạt/i),
+      await screen.findByText(/1 selected applications are no longer eligible for this batch action/i),
     ).toBeInTheDocument();
   });
 });

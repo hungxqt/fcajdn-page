@@ -55,7 +55,7 @@ pub fn can_demote_active_mfa_admin(
         && active_mfa_admin_count <= 1)
 }
 
-/// Last-active-admin protection for self-service deactivation (`API-90`, `V52`):
+/// Last-active-admin protection for self-service deactivation (`API-95`, `V52`):
 /// an active `Admin` may close their own account only when at least one other active
 /// `Admin` exists (`active_admin_count > 1`). Inactive admins and ordinary users are not blocked.
 #[must_use]
@@ -230,7 +230,7 @@ pub fn is_public_program_entry(
         && speaker_status == AccountStatus::Active
 }
 
-/// Public speaker portfolio (`API-105`): active account with at least one approved talk on a
+/// Public speaker portfolio (`API-110`): active account with at least one approved talk on a
 /// `published` or `completed` event.
 #[must_use]
 pub fn can_view_public_speaker_portfolio(
@@ -240,7 +240,7 @@ pub fn can_view_public_speaker_portfolio(
     user_status == AccountStatus::Active && has_approved_public_talk
 }
 
-/// Public speaker avatar (`API-106`): active account, active avatar row, and at least one approved
+/// Public speaker avatar (`API-111`): active account, active avatar row, and at least one approved
 /// talk on a non-draft event (`published`, `completed`, or `cancelled`).
 #[must_use]
 pub fn can_view_public_speaker_avatar(
@@ -460,7 +460,7 @@ const SPEAKER_ANNOUNCEMENT_AUDIENCES: &[AnnouncementAudience] = &[
     AnnouncementAudience::ApprovedSpeakers,
 ];
 
-/// Announcement audience segments visible to a caller on `API-104`
+/// Announcement audience segments visible to a caller on `API-109`
 /// (`GET /api/v1/events/{event_id}/announcements`). Returns `None` (`403 announcement_ineligible`)
 /// when the user is inactive, the event is a draft (for non-admins), or the user holds neither
 /// confirmed attendee (`registered`) nor approved speaker (`approved`) status.

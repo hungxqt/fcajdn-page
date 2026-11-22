@@ -1,4 +1,4 @@
-//! Public speaker portfolio (`API-105`) and public speaker avatar (`API-106`) endpoints.
+//! Public speaker portfolio (`API-110`) and public speaker avatar (`API-111`) endpoints.
 
 use axum::{
     extract::{Path, State},
@@ -21,7 +21,7 @@ fn no_store_error_response(err: AppError) -> Response {
     response
 }
 
-/// `GET /api/v1/speakers/{speaker_id}` (`API-105`).
+/// `GET /api/v1/speakers/{speaker_id}` (`API-110`).
 #[debug_handler]
 pub async fn portfolio(
     State(ctx): State<AppContext>,
@@ -43,7 +43,7 @@ pub async fn portfolio(
     Ok(response)
 }
 
-/// `GET /api/v1/speakers/{speaker_id}/avatar/{avatar_id}` (`API-106`).
+/// `GET /api/v1/speakers/{speaker_id}/avatar/{avatar_id}` (`API-111`).
 #[debug_handler]
 pub async fn avatar(
     State(ctx): State<AppContext>,

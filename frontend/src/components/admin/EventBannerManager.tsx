@@ -1,27 +1,31 @@
-import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
-import { RefreshCw, Trash2, UploadCloud } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
+import { RefreshCw, Trash2, UploadCloud } from "lucide-react";
 import {
   ApiError,
   apiFetch,
   deleteEventBanner,
   uploadEventBanner,
-} from '../../lib/api';
-import { generateUploadAttemptId } from '../../lib/avatarCache';
-import { getFriendlyErrorMessage } from '../../lib/errors';
-import { formatFileSize } from '../../lib/format';
-import { useI18n } from '../../i18n/I18nContext';
-import { getCurrentLocale, translate } from '../../i18n/localeStore';
-import type { AdminEventView, EventView } from '../../types/api';
-import { EventBannerImage } from '../events/EventBannerImage';
-import { Alert } from '../ui/Alert';
-import { Button } from '../ui/Button';
-import { Card } from '../ui/Card';
+} from "../../lib/api";
+import { generateUploadAttemptId } from "../../lib/avatarCache";
+import { getFriendlyErrorMessage } from "../../lib/errors";
+import { formatFileSize } from "../../lib/format";
+import type { AdminEventView, EventView } from "../../types/api";
+import { EventBannerImage } from "../events/EventBannerImage";
+import { Alert } from "../ui/Alert";
+import { Button } from "../ui/Button";
+import { Card } from "../ui/Card";
+import { Input } from "../ui/Input";
+import { Label } from "../ui/Label";
 
 const MAX_BANNER_SIZE_BYTES = 5 * 1024 * 1024; // 5 MiB
 const MIN_BANNER_WIDTH = 320;
 const MIN_BANNER_HEIGHT = 180;
-const ALLOWED_BANNER_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const ALLOWED_BANNER_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'];
+const ALLOWED_BANNER_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+const ALLOWED_BANNER_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp"];
 
 interface DecodedDimensions {
   width: number;
@@ -29,7 +33,7 @@ interface DecodedDimensions {
 }
 
 function safeCreatePreviewUrl(file: File): string | null {
-  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+  if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
     return null;
   }
   try {
@@ -41,7 +45,7 @@ function safeCreatePreviewUrl(file: File): string | null {
 
 function safeRevokePreviewUrl(url: string | null): void {
   if (!url) return;
-  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+  if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
     try {
       URL.revokeObjectURL(url);
     } catch {
@@ -51,22 +55,21 @@ function safeRevokePreviewUrl(url: string | null): void {
 }
 
 function validateBasicBannerFile(file: File): string | null {
-  const loc = getCurrentLocale();
   if (file.size <= 0) {
-    return translate(loc, 'admin.events.banner.errEmptyFile');
+    return "Invalid cover image file (0 bytes).";
   }
   if (file.size > MAX_BANNER_SIZE_BYTES) {
-    return translate(loc, 'admin.events.banner.errMaxSize');
+    return "Cover image exceeds the 5 MiB maximum size.";
   }
   if (file.type) {
     if (!ALLOWED_BANNER_MIME_TYPES.has(file.type.toLowerCase())) {
-      return translate(loc, 'admin.events.banner.errBadType');
+      return "Only JPEG, PNG, or WebP image files are accepted.";
     }
     return null;
   }
   const lower = file.name.toLowerCase();
   if (!ALLOWED_BANNER_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
-    return translate(loc, 'admin.events.banner.errBadType');
+    return "Only JPEG, PNG, or WebP image files are accepted.";
   }
   return null;
 }
@@ -75,21 +78,15 @@ async function readBannerDimensionsIfSupported(file: File): Promise<{
   error: string | null;
   dimensions: DecodedDimensions | null;
 }> {
-  if (typeof createImageBitmap !== 'function') {
+  if (typeof createImageBitmap !== "function") {
     return { error: null, dimensions: null };
   }
-  const loc = getCurrentLocale();
   let bitmap: ImageBitmap | null = null;
   try {
     bitmap = await createImageBitmap(file);
     if (bitmap.width < MIN_BANNER_WIDTH || bitmap.height < MIN_BANNER_HEIGHT) {
       return {
-        error: translate(loc, 'admin.events.banner.errMinDimensions', {
-          minW: MIN_BANNER_WIDTH,
-          minH: MIN_BANNER_HEIGHT,
-          w: bitmap.width,
-          h: bitmap.height,
-        }),
+        error: `Cover image must be at least ${MIN_BANNER_WIDTH}×${MIN_BANNER_HEIGHT} pixels (current image: ${bitmap.width}×${bitmap.height}).`,
         dimensions: null,
       };
     }
@@ -99,7 +96,8 @@ async function readBannerDimensionsIfSupported(file: File): Promise<{
     };
   } catch {
     return {
-      error: translate(loc, 'admin.events.banner.errUnreadable'),
+      error:
+        "Could not read the cover image file. Choose a valid JPEG, PNG, or WebP file.",
       dimensions: null,
     };
   } finally {
@@ -114,7 +112,6 @@ export function EventBannerManager({
   event: EventView;
   onEventUpdated: (updated: AdminEventView) => void;
 }) {
-  const { t } = useI18n();
   const headingId = useId();
   const fileInputId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -123,7 +120,9 @@ export function EventBannerManager({
   const selectionEpochRef = useRef(0);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [previewDims, setPreviewDims] = useState<DecodedDimensions | null>(null);
+  const [previewDims, setPreviewDims] = useState<DecodedDimensions | null>(
+    null,
+  );
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -152,7 +151,7 @@ export function EventBannerManager({
     setPreviewDims(null);
     attemptIdRef.current = null;
     if (inputRef.current) {
-      inputRef.current.value = '';
+      inputRef.current.value = "";
     }
   };
 
@@ -175,7 +174,8 @@ export function EventBannerManager({
       return;
     }
 
-    const { error: dimErr, dimensions } = await readBannerDimensionsIfSupported(file);
+    const { error: dimErr, dimensions } =
+      await readBannerDimensionsIfSupported(file);
     if (epoch !== selectionEpochRef.current) return;
     if (dimErr) {
       clearSelection();
@@ -209,7 +209,7 @@ export function EventBannerManager({
       const updated = await uploadEventBanner({
         eventId: event.id,
         file: selectedFile,
-        bannerVersion: event.banner_version ?? '0',
+        bannerVersion: event.banner_version ?? "0",
         attemptId,
         signal: controller.signal,
       });
@@ -219,17 +219,17 @@ export function EventBannerManager({
       setPreviewDims(null);
       attemptIdRef.current = null;
       if (inputRef.current) {
-        inputRef.current.value = '';
+        inputRef.current.value = "";
       }
       onEventUpdated(updated);
-      setSuccessMsg(t('admin.events.banner.uploadSuccess'));
+      setSuccessMsg("Event cover image updated.");
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof DOMException && err.name === "AbortError") return;
       if (
         err instanceof ApiError &&
         (err.status === 412 ||
-          err.code === 'precondition_failed' ||
-          err.code === 'banner_version_conflict')
+          err.code === "precondition_failed" ||
+          err.code === "banner_version_conflict")
       ) {
         setConflictStale(true);
         attemptIdRef.current = generateUploadAttemptId();
@@ -252,16 +252,19 @@ export function EventBannerManager({
     setConflictStale(false);
 
     try {
-      const updated = await deleteEventBanner(event.id, event.banner_version ?? '0');
+      const updated = await deleteEventBanner(
+        event.id,
+        event.banner_version ?? "0",
+      );
       clearSelection();
       onEventUpdated(updated);
-      setSuccessMsg(t('admin.events.banner.removeSuccess'));
+      setSuccessMsg("Event cover image removed.");
     } catch (err) {
       if (
         err instanceof ApiError &&
         (err.status === 412 ||
-          err.code === 'precondition_failed' ||
-          err.code === 'banner_version_conflict')
+          err.code === "precondition_failed" ||
+          err.code === "banner_version_conflict")
       ) {
         setConflictStale(true);
       }
@@ -281,7 +284,9 @@ export function EventBannerManager({
       );
       setConflictStale(false);
       onEventUpdated(fresh);
-      setSuccessMsg(t('admin.events.banner.refreshSuccess'));
+      setSuccessMsg(
+        "Synced the latest cover image version. You can continue.",
+      );
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
@@ -293,17 +298,27 @@ export function EventBannerManager({
 
   return (
     <Card>
-      <div role="region" aria-labelledby={headingId} className="flex flex-col gap-4">
-        <div className="flex items-start justify-between gap-3 flex-wrap">
+      <div
+        role="region"
+        aria-labelledby={headingId}
+        className="ui-flex-col ui-gap-4"
+      >
+        <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-3">
           <div>
-            <h2 id={headingId} className="section-title mb-0">
-              {t('admin.events.banner.heading')}
+            <h2
+              id={headingId}
+              className="ui-m-0 text-lg font-semibold leading-heading text-text-strong"
+            >
+              Event cover image (16:9)
             </h2>
-            <p className="text-xs text-subtle mt-1 mb-0">{t('admin.events.banner.subtitle')}</p>
+            <p className="ui-m-0 ui-mt-2 text-xs text-text-subtle">
+              JPEG, PNG, or WebP • Up to 5 MiB • At least 320×180
+              pixels. The cover image is saved as soon as you upload or remove it.
+            </p>
           </div>
           {event.banner ? (
-            <span className="text-xs text-muted tabular-nums">
-              {event.banner.width}×{event.banner.height} px •{' '}
+            <span className="text-xs text-text-muted tabular-nums">
+              {event.banner.width}×{event.banner.height} px •{" "}
               {formatFileSize(event.banner.size_bytes)}
             </span>
           ) : null}
@@ -322,7 +337,7 @@ export function EventBannerManager({
                   onClick={() => void handleRefreshEvent()}
                 >
                   <RefreshCw size={14} aria-hidden="true" />
-                  {t('admin.events.banner.refreshVersionBtn')}
+                  Refresh version
                 </Button>
               ) : undefined
             }
@@ -338,7 +353,7 @@ export function EventBannerManager({
             <img
               className="event-banner-img"
               src={localPreviewUrl}
-              alt={t('admin.events.banner.previewAlt', { title: event.title })}
+              alt={`Preview of the new cover image for ${event.title}`}
               width={previewDims?.width ?? 1600}
               height={previewDims?.height ?? 900}
             />
@@ -350,27 +365,24 @@ export function EventBannerManager({
             eventStatus={event.status}
             rounded
             showPlaceholder
-            placeholderLabel={t('admin.events.banner.placeholderLabel')}
+            placeholderLabel="No event cover image yet. Choose a 16:9 image to feature it on the event list and detail page."
           />
         )}
 
-        <div className="field">
-          <label className="field-label" htmlFor={fileInputId}>
-            {t('admin.events.banner.selectLabel')}
-          </label>
-          <input
+        <div className="ui-flex-col ui-gap-2">
+          <Label htmlFor={fileInputId}>Choose cover image file</Label>
+          <Input
             ref={inputRef}
             id={fileInputId}
             type="file"
             accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
-            className="input"
             disabled={busy}
             onChange={(e) => void handleFileChange(e)}
           />
         </div>
 
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2 flex-wrap">
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
             {selectedFile ? (
               <>
                 <Button
@@ -381,7 +393,7 @@ export function EventBannerManager({
                   onClick={() => void handleUpload()}
                 >
                   <UploadCloud size={15} aria-hidden="true" />
-                  {t('admin.events.banner.uploadBtn')}
+                  Upload cover image
                 </Button>
                 <Button
                   type="button"
@@ -389,7 +401,7 @@ export function EventBannerManager({
                   disabled={busy}
                   onClick={clearSelection}
                 >
-                  {t('admin.events.banner.cancelSelectBtn')}
+                  Clear selection
                 </Button>
               </>
             ) : null}
@@ -404,7 +416,7 @@ export function EventBannerManager({
               onClick={() => void handleDelete()}
             >
               <Trash2 size={15} aria-hidden="true" />
-              {t('admin.events.banner.removeBtn')}
+              Delete cover image
             </Button>
           ) : null}
         </div>
