@@ -146,9 +146,9 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
       jsonResponse(
         {
           error: 'validation_failed',
-          description: 'Dữ liệu nhân bản không hợp lệ.',
+          description: 'Invalid clone data.',
           errors: {
-            starts_at: [{ code: 'invalid_time', message: 'Thời gian bắt đầu phải ở tương lai.' }],
+            starts_at: [{ code: 'invalid_time', message: 'The start time must be in the future.' }],
           },
         },
         400,

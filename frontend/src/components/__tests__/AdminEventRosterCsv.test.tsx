@@ -208,7 +208,7 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
   it('surfaces JSON error Alert on CSV export failure without creating Blob URL, supports ?q= search and ManualEmailModal', async () => {
     const attendeeQueries: string[] = [];
     mockEventDetailFetch(
-      () => jsonResponse({ error: 'service_unavailable', description: 'Tải cao tạm thời.' }, 503),
+      () => jsonResponse({ error: 'service_unavailable', description: 'Temporary high load.' }, 503),
       attendeeQueries,
     );
     const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:unused');
