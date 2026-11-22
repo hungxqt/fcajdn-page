@@ -554,7 +554,9 @@ pub async fn registered_count(ctx: &AppContext, event_pid: &str) -> i64 {
     let stmt = Statement::from_sql_and_values(
         DatabaseBackend::Postgres,
         "SELECT registered_count::bigint FROM events WHERE pid = $1",
-        vec![Uuid::parse_str(event_pid).expect("event pid is a UUID").into()],
+        vec![Uuid::parse_str(event_pid)
+            .expect("event pid is a UUID")
+            .into()],
     );
     let row = ctx
         .db
