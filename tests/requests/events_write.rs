@@ -156,6 +156,7 @@ async fn admin_creates_a_draft() {
                 "registration_opens_at",
                 "registration_window",
                 "seats_remaining",
+                "selection_criteria_note",
                 "speaker_application_window",
                 "speaker_materials_closes_at",
                 "starts_at",
@@ -762,12 +763,10 @@ async fn patch_validates_the_merged_times() {
             &ctx,
             lan.id,
             "draft",
-            &[
-                (
-                    "registration_closes_at",
-                    "now() + interval '1 day' - interval '1 hour'",
-                ),
-            ],
+            &[(
+                "registration_closes_at",
+                "now() + interval '1 day' - interval '1 hour'",
+            )],
         )
         .await;
         let before = row(&ctx, &id).await;

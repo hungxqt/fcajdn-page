@@ -95,7 +95,7 @@ fn keys(value: &Value) -> Vec<&str> {
     keys
 }
 
-const VIEW_KEYS: [&str; 26] = [
+const VIEW_KEYS: [&str; 27] = [
     "approved_speaker_count",
     "banner",
     "banner_version",
@@ -114,6 +114,7 @@ const VIEW_KEYS: [&str; 26] = [
     "registration_opens_at",
     "registration_window",
     "seats_remaining",
+    "selection_criteria_note",
     "speaker_application_window",
     "speaker_materials_closes_at",
     "starts_at",
@@ -471,7 +472,7 @@ async fn public_list_items_are_summaries() {
             let expected: Vec<&str> = VIEW_KEYS
                 .iter()
                 .copied()
-                .filter(|k| *k != "description" && *k != "viewer")
+                .filter(|k| !["description", "viewer", "selection_criteria_note"].contains(k))
                 .collect();
             assert_eq!(keys(item), expected);
             assert!(item["location"]["online_url"].is_null());

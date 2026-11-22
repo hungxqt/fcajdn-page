@@ -171,12 +171,7 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
             "Selection criteria must be no more than 2000 characters.",
         );
     }
-    check_times(
-        &mut errs,
-        p.starts_at,
-        p.ends_at,
-        p.registration_closes_at,
-    );
+    check_times(&mut errs, p.starts_at, p.ends_at, p.registration_closes_at);
     validate_schedule(&EventSchedule {
         registration_opens_at: p.registration_opens_at,
         registration_closes_at: p.registration_closes_at,
@@ -365,21 +360,7 @@ pub async fn update(
             "The start time must be in the future.",
         );
     }
-    check_times(
-        &mut errs,
-        starts_at,
-        ends_at,
-        registration_closes_at,
-    );
-    validate_schedule(&EventSchedule {
-        registration_opens_at,
-        registration_closes_at,
-        starts_at,
-        speaker_applications_enabled: patch
-            .speaker_applications_enabled
-            .unwrap_or(g.event.speaker_applications_enabled),
-        speaker_application_closes_at,
-    })?;
+    check_times(&mut errs, starts_at, ends_at, registration_closes_at);
     if speaker_application_closes_at.is_some_and(|d| d > starts_at) {
         errs.push(
             "speaker_application_closes_at",
@@ -405,6 +386,15 @@ pub async fn update(
     }
     check_location(&mut errs, &location);
     errs.finish()?;
+    validate_schedule(&EventSchedule {
+        registration_opens_at,
+        registration_closes_at,
+        starts_at,
+        speaker_applications_enabled: patch
+            .speaker_applications_enabled
+            .unwrap_or(g.event.speaker_applications_enabled),
+        speaker_application_closes_at,
+    })?;
 
     // Wave 1 Feature 2: guard existing approved speaker session windows when event bounds change.
     let old_starts_at = g.event.starts_at.to_utc();
