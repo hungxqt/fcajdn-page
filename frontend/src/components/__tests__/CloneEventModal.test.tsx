@@ -201,7 +201,7 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
       const ev = makeEvent({ id: `ev-${status}`, status });
       vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
         const url = typeof input === 'string' ? input : input.toString();
-        if (url.endsWith(`/api/v1/events/${ev.id}`)) {
+        if (url.endsWith(`/api/v1/events/${ev.id}`) || url.endsWith(`/api/v1/admin/events/${ev.id}`)) {
           return jsonResponse(ev);
         }
         if (url.includes('/capacity')) {

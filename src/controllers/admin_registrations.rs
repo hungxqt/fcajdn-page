@@ -30,6 +30,10 @@ pub struct AdminRegistrationsQuery {
     #[serde(default, deserialize_with = "single_line_opt")]
     pub q: Option<String>,
     pub sort: Option<String>,
+    pub occupation_status: Option<String>,
+    pub cloud_experience_band: Option<String>,
+    /// `true` or `false`, parsed by the service (a flattened query cannot deserialize `bool`).
+    pub has_links: Option<String>,
     #[serde(flatten)]
     #[validate(nested)]
     pub page: PageParams,
@@ -150,6 +154,11 @@ async fn index(
         query.lifecycle.as_deref(),
         query.q.as_deref(),
         query.sort.as_deref(),
+    )?
+    .with_profile_filters(
+        query.occupation_status.as_deref(),
+        query.cloud_experience_band.as_deref(),
+        query.has_links.as_deref(),
     )?;
     let page =
         registrations::admin_list_applications(&ctx, &admin.actor, filter, &query.page).await?;

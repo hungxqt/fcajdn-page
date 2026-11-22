@@ -273,6 +273,14 @@ pub struct AdminApplicantBrief {
     pub name: String,
     pub email: String,
     pub status: String,
+    /// Selection profile, visible to Admins only (never to the applicant, public or speaker views).
+    pub occupation_status: Option<String>,
+    pub school_name: Option<String>,
+    pub job_title: Option<String>,
+    pub company_name: Option<String>,
+    pub cloud_experience_band: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub facebook_url: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -344,6 +352,13 @@ impl AdminRegistrationView {
                 name: applicant.name.clone(),
                 email: applicant.email.clone(),
                 status: applicant.status.clone(),
+                occupation_status: applicant.occupation_status.clone(),
+                school_name: applicant.school_name.clone(),
+                job_title: applicant.job_title.clone(),
+                company_name: applicant.company_name.clone(),
+                cloud_experience_band: applicant.cloud_experience_band.clone(),
+                linkedin_url: applicant.linkedin_url.clone(),
+                facebook_url: applicant.facebook_url.clone(),
             },
             applicant_attendance: row.applicant_attendance.into(),
             event: AdminRegistrationEventBrief {

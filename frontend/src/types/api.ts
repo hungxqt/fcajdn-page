@@ -400,6 +400,14 @@ export interface AdminRegistrationApplicantView {
   name: string;
   email: string;
   status: UserStatus;
+  /** Selection profile: visible to Admins only. */
+  occupation_status: OccupationStatus | null;
+  school_name: string | null;
+  job_title: string | null;
+  company_name: string | null;
+  cloud_experience_band: CloudExperienceBand | null;
+  linkedin_url: string | null;
+  facebook_url: string | null;
 }
 
 export interface AdminRegistrationEventSummary {
@@ -452,7 +460,8 @@ export type AdminRegistrationSort =
   | 'applied_at'
   | '-applied_at'
   | 'pending_since'
-  | '-pending_since';
+  | '-pending_since'
+  | 'links_first';
 
 export interface AdminRegistrationsQueryParams {
   event_id?: string;
@@ -460,6 +469,9 @@ export interface AdminRegistrationsQueryParams {
   lifecycle?: LifecycleFilter;
   q?: string;
   sort?: AdminRegistrationSort;
+  occupation_status?: OccupationStatus;
+  cloud_experience_band?: CloudExperienceBand;
+  has_links?: boolean;
   page?: number;
   page_size?: number;
 }

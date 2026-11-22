@@ -456,7 +456,7 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
   it('displays summary.checked_in and per-attendee check-in timestamp & method in AdminEventDetailPage roster', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/events/ev-roster') {
+      if (url === '/api/v1/events/ev-roster' || url === '/api/v1/admin/events/ev-roster') {
         return new Response(
           JSON.stringify({
             id: 'ev-roster',

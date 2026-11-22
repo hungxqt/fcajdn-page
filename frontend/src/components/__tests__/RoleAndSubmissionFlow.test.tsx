@@ -1280,7 +1280,7 @@ describe('Role guards & slide uploader security', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/events/ev-admin-1') {
+      if (url === '/api/v1/events/ev-admin-1' || url === '/api/v1/admin/events/ev-admin-1') {
         return new Response(
           JSON.stringify({
             id: 'ev-admin-1',

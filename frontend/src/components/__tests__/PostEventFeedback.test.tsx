@@ -727,7 +727,7 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/events/ev-adm-fb') {
+      if (url === '/api/v1/events/ev-adm-fb' || url === '/api/v1/admin/events/ev-adm-fb') {
         return new Response(
           JSON.stringify({
             id: 'ev-adm-fb',

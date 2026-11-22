@@ -26,6 +26,7 @@ use crate::{
             RegistrationStatus, Relation as ParticipationRelation,
         },
         events::{self, EventStatus},
+        users::{CLOUD_EXPERIENCE_BANDS, OCCUPATION_STATUSES},
     },
     services::fetch_page,
     settings::AppSettings,
@@ -533,7 +534,13 @@ pub enum AdminQueueSort {
     PendingSinceAsc,
     /// `COALESCE(aa.submitted_at, ep.registered_at) DESC, ep.id DESC`.
     PendingSinceDesc,
+    /// Applicants with a LinkedIn or Facebook link first, then `ep.registered_at ASC, ep.id ASC`.
+    LinksFirst,
 }
+
+/// SQL predicate: the applicant has a LinkedIn or Facebook link on their profile.
+const HAS_PROFILE_LINK_SQL: &str =
+    r#"(COALESCE("users"."linkedin_url", '') <> '' OR COALESCE("users"."facebook_url", '') <> '')"#;
 
 /// Parsed filter for cross-event admin review queue (`GET /api/v1/admin/registrations`, API-52).
 #[derive(Debug)]
@@ -543,9 +550,65 @@ pub struct AdminQueueFilter {
     pub lifecycle: LifecycleFilter,
     pub q: Option<String>,
     pub sort: AdminQueueSort,
+    /// `users.occupation_status` (`student` or `working`).
+    pub occupation_status: Option<&'static str>,
+    /// `users.cloud_experience_band` (`lt_1`, `1_3`, `3_5`, `gt_5`).
+    pub cloud_experience_band: Option<&'static str>,
+    /// `Some(true)`: at least one profile link; `Some(false)`: none.
+    pub has_links: Option<bool>,
+}
+
+fn pick_allowed(
+    raw: Option<&str>,
+    allowed: &'static [&'static str],
+    field: &'static str,
+) -> Result<Option<&'static str>, AppError> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(value) => allowed
+            .iter()
+            .copied()
+            .find(|a| *a == value)
+            .map(Some)
+            .ok_or_else(|| {
+                AppError::validation(field, "invalid_value", "The filter value is not allowed.")
+            }),
+    }
 }
 
 impl AdminQueueFilter {
+    /// Add the applicant-profile filters of `API-52`.
+    ///
+    /// # Errors
+    /// `validation_failed` on `occupation_status`, `cloud_experience_band` or `has_links`.
+    pub fn with_profile_filters(
+        mut self,
+        occupation_status: Option<&str>,
+        cloud_experience_band: Option<&str>,
+        has_links: Option<&str>,
+    ) -> Result<Self, AppError> {
+        self.occupation_status =
+            pick_allowed(occupation_status, &OCCUPATION_STATUSES, "occupation_status")?;
+        self.cloud_experience_band = pick_allowed(
+            cloud_experience_band,
+            &CLOUD_EXPERIENCE_BANDS,
+            "cloud_experience_band",
+        )?;
+        self.has_links = match has_links.map(str::trim).filter(|s| !s.is_empty()) {
+            None => None,
+            Some("true") => Some(true),
+            Some("false") => Some(false),
+            Some(_) => {
+                return Err(AppError::validation(
+                    "has_links",
+                    "invalid_value",
+                    "has_links must be true or false.",
+                ))
+            }
+        };
+        Ok(self)
+    }
+
     /// Parse `event_id`, `status` and `sort` with the default lifecycle and no search.
     pub fn parse(
         event_id: Option<&str>,
@@ -578,6 +641,7 @@ impl AdminQueueFilter {
             Some("-applied_at") | Some("-registered_at") => AdminQueueSort::AppliedAtDesc,
             Some("pending_since") => AdminQueueSort::PendingSinceAsc,
             Some("-pending_since") => AdminQueueSort::PendingSinceDesc,
+            Some("links_first") => AdminQueueSort::LinksFirst,
             Some(_) => return Err(invalid_sort()),
         };
         Ok(Self {
@@ -586,6 +650,9 @@ impl AdminQueueFilter {
             lifecycle,
             q,
             sort,
+            occupation_status: None,
+            cloud_experience_band: None,
+            has_links: None,
         })
     }
 }
@@ -721,6 +788,20 @@ pub async fn admin_list_applications(
         }
     }
 
+    if let Some(value) = filter.occupation_status {
+        select = select.filter(users::Column::OccupationStatus.eq(value));
+    }
+    if let Some(value) = filter.cloud_experience_band {
+        select = select.filter(users::Column::CloudExperienceBand.eq(value));
+    }
+    match filter.has_links {
+        Some(true) => select = select.filter(Expr::cust(HAS_PROFILE_LINK_SQL)),
+        Some(false) => {
+            select = select.filter(Expr::cust(format!("NOT ({HAS_PROFILE_LINK_SQL})")));
+        }
+        None => {}
+    }
+
     if let Some(q) = filter.q.as_deref() {
         let (folded_pattern, raw_pattern) = parse_vn_search_patterns(q)?;
         select = select.filter(
@@ -754,6 +835,12 @@ pub async fn admin_list_applications(
         AdminQueueSort::PendingSinceDesc => select
             .order_by_desc(Expr::cust(pending_since_expr))
             .order_by_desc(event_participations::Column::Id),
+        AdminQueueSort::LinksFirst => select
+            .order_by_asc(Expr::cust(format!(
+                "CASE WHEN {HAS_PROFILE_LINK_SQL} THEN 0 ELSE 1 END"
+            )))
+            .order_by_asc(event_participations::Column::RegisteredAt)
+            .order_by_asc(event_participations::Column::Id),
     };
 
     let fetched = fetch_page(&ctx.db, select, page).await?;

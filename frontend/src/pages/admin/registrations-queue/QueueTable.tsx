@@ -4,6 +4,8 @@ import { ChevronRight } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApplicantAttendanceBadge } from '../../../components/admin/ApplicantAttendanceBadge';
+import { ApplicantProfileLinks, ApplicantProfileSummary } from '../../../components/admin/ApplicantProfileSummary';
+import { cloudExperienceLabel, occupationLabel } from '../../../components/admin/applicantProfileLabels';
 import { DataTable } from '../../../components/admin/data-table/DataTable';
 import { ApplicantInspectorPanel } from '../../../components/admin/workbench/ApplicantInspectorPanel';
 import { ApprovalSplitWorkbench } from '../../../components/admin/workbench/ApprovalSplitWorkbench';
@@ -32,6 +34,7 @@ export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
 
   const columns = useMemo<ColumnDef<AdminRegistrationView>[]>(() => [
     { accessorKey: 'applicant.name', header: 'Applicant', enableSorting: false, cell: ({ row }) => <div className="max-w-64 whitespace-normal"><strong className="text-text-strong">{row.original.applicant.name}</strong><div className="break-all text-xs text-text-muted">{row.original.applicant.email}</div>{!row.original.review.can_approve && approveBlockedReasonLabel(row.original.review.approve_blocked_reason) ? <div className="ui-mt-2 text-xs text-text-muted">{approveBlockedReasonLabel(row.original.review.approve_blocked_reason)}</div> : null}<div className="ui-mt-2"><ApplicantAttendanceBadge compact applicantId={row.original.applicant.id} attendance={row.original.applicant_attendance} /></div></div> },
+    { id: 'profile', header: 'Profile', enableSorting: false, cell: ({ row }) => <div className="max-w-64 whitespace-normal"><ApplicantProfileSummary applicant={row.original.applicant} /></div> },
     { accessorKey: 'event.title', header: 'Event', enableSorting: false, cell: ({ row }) => <div className="max-w-64 whitespace-normal"><strong>{row.original.event.title}</strong><div className="ui-mt-2 font-mono text-xs text-text-muted tabular-nums">{row.original.event.registered_count}/{row.original.event.capacity} target capacity</div></div> },
     { accessorKey: 'status', header: 'Status', enableSorting: false, cell: ({ row }) => <StatusBadge status={row.original.status} effectiveStatus={row.original.effective_status} /> },
     { accessorKey: 'applied_at', header: 'Application age', cell: ({ row }) => <div className="font-mono text-xs text-text-muted tabular-nums">{row.original.pending_age_seconds != null ? formatPendingAge(row.original.pending_age_seconds) : formatEventDateTime(row.original.applied_at)}</div> },
@@ -44,6 +47,9 @@ export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
     warning={approveBlockedReasonLabel(active.review.approve_blocked_reason) ?? undefined}
     fields={[
       { label: 'Event', value: active.event.title },
+      { label: 'Occupation', value: occupationLabel(active.applicant) },
+      { label: 'Cloud experience', value: cloudExperienceLabel(active.applicant.cloud_experience_band) },
+      { label: 'Profile links', value: <ApplicantProfileLinks applicant={active.applicant} /> },
       { label: 'Reason for attending', value: active.application?.reason?.trim() || 'Direct registration (earlier version)' },
       { label: 'Submitted', value: formatEventDateTime(active.applied_at), mono: true },
       { label: 'Target capacity', value: `${active.event.registered_count}/${active.event.capacity}`, mono: true },

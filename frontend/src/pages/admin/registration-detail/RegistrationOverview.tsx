@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { Mail, User as UserIcon } from 'lucide-react';
 import { Alert } from '../../../components/ui/Alert';
 import { ApplicantAttendanceBadge } from '../../../components/admin/ApplicantAttendanceBadge';
+import { ApplicantProfileSummary } from '../../../components/admin/ApplicantProfileSummary';
 import { Badge, Card } from '../../../components/ui/Card';
 import { eventStatusLabel, formatEventDateTime, registrationStatusBadgeTone, registrationStatusLabel } from '../../../lib/format';
 import type { RegistrationDetailController } from './useRegistrationDetailPage';
@@ -60,6 +61,7 @@ export function RegistrationOverview({ controller: c, derived: d }: {
           <div className="flex flex-col gap-2 text-sm">
             <div className="flex items-center gap-2 flex-wrap"><UserIcon size={15} /><span className="font-medium">{registration.applicant.name}</span><Badge tone={registration.applicant.status === 'active' ? 'ink' : 'destructive'}>{registration.applicant.status === 'active' ? 'Active' : 'Suspended'}</Badge></div>
             <div className="flex items-center gap-2 text-muted"><Mail size={15} /><span>{registration.applicant.email}</span></div>
+            <ApplicantProfileSummary applicant={registration.applicant} />
             <ApplicantAttendanceBadge applicantId={registration.applicant.id} attendance={registration.applicant_attendance} />
           </div>
         </Card>

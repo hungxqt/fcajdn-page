@@ -350,7 +350,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
         speakerOptIn = body.speaker_share_slides;
         return new Response(JSON.stringify(buildSub()), { status: 200 });
       }
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response('{}', { status: 404 });
       }
       return new Response('{}', { status: 404 });
@@ -457,7 +457,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify({
             id: 'ev-1',

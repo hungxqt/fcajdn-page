@@ -87,7 +87,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
         );
       }
 
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         if (submittedReason && !withdrawn) {
           return new Response(
             JSON.stringify(
@@ -240,7 +240,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
   it('keeps speaker proposals independent from a pending attendee application', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify(
             buildPublicEvent({
@@ -377,7 +377,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
 
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify({
             ...buildPublicEvent({
@@ -676,7 +676,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
         );
       }
 
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         if (phase === 'pending_speaker') {
           return new Response(
             JSON.stringify(

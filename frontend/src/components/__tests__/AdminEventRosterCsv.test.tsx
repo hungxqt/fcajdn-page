@@ -96,7 +96,7 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
       if (url.includes('/roster.csv')) {
         return csvHandler(url, init);
       }
-      if (url.endsWith(`/api/v1/events/${ev.id}`)) {
+      if (url.endsWith(`/api/v1/events/${ev.id}`) || url.endsWith(`/api/v1/admin/events/${ev.id}`)) {
         return jsonResponse(ev);
       }
       if (url.includes('/registrations')) {
