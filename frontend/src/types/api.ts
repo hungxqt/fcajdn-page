@@ -486,13 +486,6 @@ export interface AdminRegistrationEventSummary {
   capacity: number;
   registered_count: number;
   seats_remaining: number;
-  general_registered_count?: number;
-  extra_registered_count?: number;
-  total_registered_count?: number;
-  allocated_extra_count?: number;
-  active_allocated_extra_count?: number;
-  eligible_general_pending_count?: number;
-  open_general_review_slots?: number;
 }
 
 export interface AdminRegistrationReviewHints {
@@ -503,14 +496,6 @@ export interface AdminRegistrationReviewHints {
 }
 
 export type AdminReviewHintsView = AdminRegistrationReviewHints;
-
-export interface AdminRegistrationExtraSlotBrief {
-  allocation_id: string;
-  status: ExtraSlotStatus | string;
-  effective_status: ExtraSlotStatus | string;
-  grant_reason: string;
-  granted_at: string;
-}
 
 export interface ApplicantAttendanceBriefView {
   checked_in_count: number;
@@ -530,7 +515,6 @@ export interface AdminRegistrationView {
   pending_since?: string | null;
   pending_age_seconds?: number | null;
   is_stalled?: boolean;
-  extra_slot?: AdminRegistrationExtraSlotBrief | null;
   applied_at: string;
   registered_at: string | null;
   cancelled_at: string | null;

@@ -13,7 +13,6 @@ use crate::{
         _entities::{attendee_applications, event_participations, events, users},
         attendee_applications::applicant_visible_status,
         event_check_ins::UserAttendanceSummary,
-        event_extra_slot_allocations::Model as ExtraSlotModel,
         event_participations::{effective_attendee_status, RegistrationStatus},
         events::EventStatus,
     },
@@ -333,13 +332,6 @@ pub struct AdminRegistrationEventBrief {
     pub capacity: i32,
     pub registered_count: i32,
     pub seats_remaining: i32,
-    pub general_registered_count: i32,
-    pub extra_registered_count: i32,
-    pub total_registered_count: i32,
-    pub allocated_extra_count: i32,
-    pub active_allocated_extra_count: i32,
-    pub eligible_general_pending_count: i64,
-    pub open_general_review_slots: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -348,35 +340,6 @@ pub struct AdminReviewHintsView {
     pub can_approve_with_priority_override: bool,
     pub can_reject: bool,
     pub approve_blocked_reason: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct AdminRegistrationExtraSlotBrief {
-    pub allocation_id: Uuid,
-    pub status: String,
-    pub effective_status: String,
-    pub grant_reason: String,
-    pub granted_at: String,
-}
-
-impl AdminRegistrationExtraSlotBrief {
-    fn from_model(
-        esa: &ExtraSlotModel,
-        event: &events::Model,
-        event_status: EventStatus,
-        now: chrono::DateTime<Utc>,
-    ) -> Result<Self, AppError> {
-        let effective_status = esa
-            .effective_status_at(event_status, event.starts_at, now)?
-            .to_string();
-        Ok(Self {
-            allocation_id: esa.pid,
-            status: esa.status.clone(),
-            effective_status,
-            grant_reason: esa.grant_reason.clone(),
-            granted_at: rfc3339(esa.created_at),
-        })
-    }
 }
 
 /// Admin attendee registration/application view (`API-50`, `API-51`, `API-52`, `API-53`,
@@ -394,7 +357,6 @@ pub struct AdminRegistrationView {
     pub pending_since: Option<String>,
     pub pending_age_seconds: Option<i64>,
     pub is_stalled: bool,
-    pub extra_slot: Option<AdminRegistrationExtraSlotBrief>,
     pub applied_at: String,
     pub registered_at: Option<String>,
     pub cancelled_at: Option<String>,
@@ -416,12 +378,6 @@ impl AdminRegistrationView {
         let reg_status: RegistrationStatus = part.status.parse()?;
         let event_status: EventStatus = event.status_enum()?;
         let now = Utc::now();
-        let extra_slot = row
-            .extra_slot
-            .as_ref()
-            .map(|esa| AdminRegistrationExtraSlotBrief::from_model(esa, event, event_status, now))
-            .transpose()?;
-
         let _ = UserAttendanceSummary::default(); // keep import explicit for readability
         Ok(Self {
             id: part.pid,
@@ -441,7 +397,6 @@ impl AdminRegistrationView {
             pending_since: row.pending_since.map(|dt| rfc3339(dt.fixed_offset())),
             pending_age_seconds: row.pending_age_seconds,
             is_stalled: row.is_stalled,
-            extra_slot,
             applied_at: rfc3339(part.registered_at),
             registered_at: confirmation_timestamp(reg_status, part, application),
             cancelled_at: part.cancelled_at.map(rfc3339),
@@ -458,15 +413,8 @@ impl AdminRegistrationView {
                 status: event.status.clone(),
                 starts_at: rfc3339(event.starts_at),
                 capacity: event.capacity,
-                registered_count: event.general_registered_count,
-                seats_remaining: event.general_seats_remaining(),
-                general_registered_count: event.general_registered_count,
-                extra_registered_count: event.extra_registered_count,
-                total_registered_count: event.registered_count,
-                allocated_extra_count: event.allocated_extra_count,
-                active_allocated_extra_count: event.active_allocated_extra_count_at(now),
-                eligible_general_pending_count: row.eligible_general_pending_count,
-                open_general_review_slots: row.open_general_review_slots,
+                registered_count: event.registered_count,
+                seats_remaining: (event.capacity - event.registered_count).max(0),
             },
             application: AdminApplicationDetailView::from_opt(
                 application,

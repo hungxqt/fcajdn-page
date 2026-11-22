@@ -799,9 +799,6 @@ pub struct AdminApplicationRow {
     pub pending_since: Option<DateTime<Utc>>,
     pub pending_age_seconds: Option<i64>,
     pub is_stalled: bool,
-    pub extra_slot: Option<ExtraSlotModel>,
-    pub eligible_general_pending_count: i64,
-    pub open_general_review_slots: i64,
     pub can_approve: bool,
     pub can_approve_with_priority_override: bool,
     pub can_reject: bool,
@@ -979,11 +976,6 @@ async fn hydrate_admin_application_rows(
     let applicant_ids: Vec<i64> = parts.iter().map(|p| p.user_id).collect();
     let attendance_by_user =
         event_check_ins::Model::batch_user_attendance_summaries(&ctx.db, &applicant_ids).await?;
-    let eligible_general_pending_by_event =
-        event_participations::Model::eligible_general_pending_counts_by_event_ids(
-            &ctx.db, &event_ids,
-        )
-        .await?;
 
     let now = Utc::now();
     let live_event_ids: Vec<i64> = events_by_id
@@ -1024,7 +1016,6 @@ async fn hydrate_admin_application_rows(
             .and_then(|a| a.promoted_by)
             .and_then(|id| users_by_id.get(&id).cloned());
 
-        let extra_slot = None;
         let queue_category = QueueCategory::DirectPending;
         let priority_rank = priority_ranks_by_part.get(&part.id).copied();
         let ahead_count = priority_rank.map_or(0, |r| (r - 1).max(0));
@@ -1039,13 +1030,6 @@ async fn hydrate_admin_application_rows(
             now,
             settings.participation.pending_review_threshold_hours,
         );
-
-        let eligible_general_pending_count = eligible_general_pending_by_event
-            .get(&event.id)
-            .copied()
-            .unwrap_or(0);
-        let open_general_review_slots =
-            event.open_general_review_slots_at(now, eligible_general_pending_count);
 
         let (can_approve, can_approve_with_priority_override, approve_blocked_reason) =
             compute_review_hints(actor, &applicant, &part, &event, now);
@@ -1067,9 +1051,6 @@ async fn hydrate_admin_application_rows(
             pending_since,
             pending_age_seconds,
             is_stalled,
-            extra_slot,
-            eligible_general_pending_count,
-            open_general_review_slots,
             can_approve,
             can_approve_with_priority_override,
             can_reject,
