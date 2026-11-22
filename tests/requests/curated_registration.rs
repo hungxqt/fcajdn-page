@@ -1576,3 +1576,121 @@ async fn revoke_frees_exactly_one_seat_and_promotes_nobody() {
     })
     .await;
 }
+
+/// Task 5: manual add from a masked `rejected` row creates a new row and suppresses the stale
+/// rejection notice; from a `cancelled` row it creates a fresh `registered` row; it is refused
+/// (`409 already_speaker`) for an approved speaker; and a later finalize never e-mails the person.
+#[tokio::test]
+#[serial]
+async fn cr_a16_manual_add_from_rejected_cancelled_and_approved_speaker() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, admin_token) = admin(&request, &ctx, "crs-a16-admin@example.com").await;
+        let event = published(&ctx, &[("capacity", "10")]).await;
+        let event_id = row(&ctx, &event).await.id;
+        let add = |user_pid: Uuid| {
+            let request = &request;
+            let admin_token = admin_token.clone();
+            let event = event.clone();
+            async move {
+                reply(
+                    request
+                        .post(&format!("/api/v1/admin/events/{event}/attendees"))
+                        .authorization_bearer(&admin_token)
+                        .json(&json!({"user_id": user_pid.to_string()}))
+                        .await,
+                )
+                .await
+            }
+        };
+        let pid_of = |id: i64| {
+            let ctx = ctx.clone();
+            async move {
+                event_platform::models::_entities::users::Entity::find_by_id(id)
+                    .one(&ctx.db)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .pid
+            }
+        };
+
+        // Rejected (never notified) then manually added.
+        let (rejected_id, rejected_token) =
+            user(&request, &ctx, "crs-a16-rejected@example.com").await;
+        let applied = apply(&request, &rejected_token, &event).await;
+        let old_row = applied.body["id"].as_str().unwrap().to_string();
+        assert_eq!(reject(&request, &admin_token, &old_row).await.status, 200);
+        let added = add(pid_of(rejected_id).await).await;
+        assert_eq!(added.status, 200, "{}", added.raw);
+        let new_row = added.body["registration_id"].as_str().unwrap().to_string();
+        assert_ne!(new_row, old_row, "a new row is created");
+        assert_eq!(participation(&ctx, &new_row).await.status, "registered");
+        assert_eq!(participation(&ctx, &old_row).await.status, "rejected");
+        let old_part = participation(&ctx, &old_row).await;
+        assert!(
+            application_of(&ctx, old_part.id)
+                .await
+                .rejection_notified_at
+                .is_some(),
+            "the stale rejection notice is suppressed"
+        );
+
+        // Cancelled then manually added.
+        let (cancelled_id, cancelled_token) =
+            user(&request, &ctx, "crs-a16-cancelled@example.com").await;
+        let applied = apply(&request, &cancelled_token, &event).await;
+        let cancelled_row = applied.body["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            cancel(&request, &cancelled_token, &cancelled_row, json!({}))
+                .await
+                .status,
+            200
+        );
+        let added = add(pid_of(cancelled_id).await).await;
+        assert_eq!(added.status, 200, "{}", added.raw);
+        assert_ne!(
+            added.body["registration_id"].as_str().unwrap(),
+            cancelled_row
+        );
+        assert_eq!(
+            participation(&ctx, added.body["registration_id"].as_str().unwrap())
+                .await
+                .status,
+            "registered"
+        );
+
+        // Approved speaker row blocks the manual add.
+        let (speaker_id, _) = user(&request, &ctx, "crs-a16-speaker@example.com").await;
+        execute(
+            &ctx,
+            &registration_insert_sql(
+                event_id,
+                speaker_id,
+                &[
+                    ("participation_type", "'speaker'"),
+                    ("status", "'approved'"),
+                ],
+            ),
+            vec![],
+        )
+        .await;
+        let refused = add(pid_of(speaker_id).await).await;
+        assert_eq!(refused.status, 409, "{}", refused.raw);
+        assert_eq!(refused.code(), "already_speaker");
+        assert_eq!(registered_count(&ctx, &event).await, 2);
+
+        // Finalize never sends the re-admitted person the old rejection e-mail.
+        let finalize = reply(
+            request
+                .post(&format!("/api/v1/admin/events/{event}/finalize"))
+                .authorization_bearer(&admin_token)
+                .json(&json!({"reject_all_pending": false}))
+                .await,
+        )
+        .await;
+        assert_eq!(finalize.status, 200, "{}", finalize.raw);
+        assert_eq!(finalize.body["notified_count"], 0);
+        assert_counters(&ctx).await;
+    })
+    .await;
+}
