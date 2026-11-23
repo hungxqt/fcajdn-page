@@ -105,5 +105,4 @@ The cancel API does not refuse a checked-in attendee (`cancel_in_tx` only checks
 
 ## 9. Open questions for the owner
 
-1. Route name `/me/events/{eventId}` and nav label "My events": acceptable? (`/me` stays the entry.)
-2. Should History remain a separate tab or become the `Past` tab of My events? (Plan assumes `Past`.)
+None. Route name, nav label, banner removal and the History -> Past merge were decided on 2026-11-23 (see the header).
