@@ -29,6 +29,9 @@ export function EventParticipationSidebar({
   onCancelAttendee: () => void;
 }) {
   const canCancel = isPublished;
+  // An approved speaker's ticket replaces any attendee registration (the backend refuses attendee applications, CR-S11).
+  const wasConverted = lastClosedReg?.closed_reason === 'converted_to_speaker';
+  const speakerActive = speaker?.status === 'approved';
   const attendeeCard = attendee ? <Card compact className="ui-flex ui-flex-col ui-gap-3">
     <h3 className="ui-m-0 ui-flex ui-items-center ui-gap-2 font-semibold"><Ticket className="size-ext-16" aria-hidden="true" />Attendee application</h3>
     <Badge tone={registrationStatusBadgeTone(attendee.effective_status || attendee.status)}>{registrationStatusLabel(attendee.effective_status || attendee.status)}</Badge>
@@ -45,8 +48,9 @@ export function EventParticipationSidebar({
       {!user ? <Button asChild><Link to="/login" state={{ from: locationPathWithSearch }}>Sign in to participate</Link></Button> : null}
       {attendeeCard}
       {speakerCard}
-      {user && !attendee && canAttend ? <div className="ui-flex ui-flex-col ui-gap-3">{lastClosedReg?.status === 'rejected' ? <Alert tone="destructive">Your application was not selected. Contact the organizers if you have questions.</Alert> : lastClosedReg ? <Alert tone="info">Your previous application was withdrawn. You can apply again.</Alert> : null}{lastClosedReg?.status !== 'rejected' ? <Button size="lg" loading={actionBusy} onClick={onOpenApplyModal}>{lastClosedReg ? 'Apply again' : 'Register to attend'}</Button> : null}</div> : null}
-      {user && !attendee && !canAttend ? <p className="ui-m-0 text-sm text-text-muted">The attendee application window is closed.</p> : null}
+      {user && !attendee && speakerActive ? <Alert tone="info">You are speaking at this event. Your speaker ticket replaces an attendee registration.</Alert> : null}
+      {user && !attendee && !speakerActive && canAttend ? <div className="ui-flex ui-flex-col ui-gap-3">{lastClosedReg?.status === 'rejected' ? <Alert tone="destructive">Your application was not selected. Contact the organizers if you have questions.</Alert> : lastClosedReg && !wasConverted ? <Alert tone="info">Your previous application was withdrawn. You can apply again.</Alert> : null}{lastClosedReg?.status !== 'rejected' ? <Button size="lg" loading={actionBusy} onClick={onOpenApplyModal}>{lastClosedReg && !wasConverted ? 'Apply again' : 'Register to attend'}</Button> : null}</div> : null}
+      {user && !attendee && !speakerActive && !canAttend ? <p className="ui-m-0 text-sm text-text-muted">The attendee application window is closed.</p> : null}
       {user && !speaker && canSpeak ? <Button variant="outline" asChild><Link to={`/events/${event.id}/apply`}>Submit a speaker proposal</Link></Button> : null}
       {user && !speaker && !canSpeak && event.speaker_application_window.enabled ? <p className="ui-m-0 text-sm text-text-muted">The speaker application window is closed.</p> : null}
       {canExportIcs ? <Button variant="outline" loading={downloadingIcs} onClick={onDownloadIcs}><Calendar className="size-ext-16" aria-hidden="true" />Add to calendar (.ics)</Button> : null}

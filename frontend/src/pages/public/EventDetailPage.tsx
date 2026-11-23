@@ -175,7 +175,7 @@ export function EventDetailPage() {
   const uniqueSpeakers = Array.from(new Map((program?.data ?? []).map((item) => [item.speaker.id, item.speaker])).values());
 
   const mobileStatus = attendeeParticipation?.status === 'pending' ? 'Attendee application pending' : speakerParticipation ? `Speaker proposal: ${speakerParticipation.status}` : attendeeParticipation?.status === 'registered' ? 'Attendee approved' : 'Choose a role';
-  const mobileAction = canAttend ? <Button size="lg" onClick={openApplyModal}>Register to attend</Button> : canSpeak ? <Button asChild size="lg"><Link to={`/events/${event.id}/apply`}>Submit a speaker proposal</Link></Button> : <Button size="lg" disabled aria-disabled="true">{mobileStatus}</Button>;
+  const mobileAction = canAttend && speakerParticipation?.status !== 'approved' ? <Button size="lg" onClick={openApplyModal}>Register to attend</Button> : canSpeak ? <Button asChild size="lg"><Link to={`/events/${event.id}/apply`}>Submit a speaker proposal</Link></Button> : <Button size="lg" disabled aria-disabled="true">{mobileStatus}</Button>;
 
   return (
     <div

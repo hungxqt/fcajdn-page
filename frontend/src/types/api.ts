@@ -324,10 +324,14 @@ export interface RegistrationApplicationView {
   reviewed_at: string | null;
 }
 
+export type RegistrationClosedReason = 'converted_to_speaker' | 'withdrawn' | 'rejected_by_admin';
+
 export interface RegistrationView {
   id: string;
   status: RegistrationStatus;
   effective_status: string;
+  /** Why a closed attendee row was closed; `converted_to_speaker` means a speaker approval replaced it. */
+  closed_reason?: RegistrationClosedReason | null;
   applied_at?: string;
   registered_at: string | null;
   cancelled_at: string | null;

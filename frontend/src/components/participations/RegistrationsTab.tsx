@@ -178,13 +178,16 @@ export function RegistrationsTab({
                 (!reg.can_cancel_until ||
                   new Date(reg.can_cancel_until).getTime() > nowMs);
               const eventStartsMs = new Date(reg.event.starts_at).getTime();
+              const converted = reg.closed_reason === 'converted_to_speaker';
               const canReapply =
+                !converted &&
                 (reg.status === 'rejected' || reg.status === 'cancelled') &&
                 reg.event.status === 'published' &&
                 (!Number.isFinite(eventStartsMs) || eventStartsMs > nowMs);
               const canViewTicket =
-                reg.status === 'registered' ||
-                (reg.status === 'cancelled' && Boolean(reg.registered_at));
+                !converted &&
+                (reg.status === 'registered' ||
+                  (reg.status === 'cancelled' && Boolean(reg.registered_at)));
               const canExportRowIcs =
                 reg.status === 'registered' &&
                 (reg.event.status === 'published' ||
@@ -218,9 +221,13 @@ export function RegistrationsTab({
 
                     <div className="ui-flex ui-flex-col ui-gap-2 min-w-0 md:col-span-6">
                       <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-                        <StatusPill tone={registrationTone(effective)}>
-                          {registrationStatusLabel(effective, reg.status)}
-                        </StatusPill>
+                        {converted ? (
+                          <StatusPill tone="info">Converted to speaker</StatusPill>
+                        ) : (
+                          <StatusPill tone={registrationTone(effective)}>
+                            {registrationStatusLabel(effective, reg.status)}
+                          </StatusPill>
+                        )}
                       </div>
                       <Link
                         to={`/events/${reg.event.id}`}
@@ -234,6 +241,12 @@ export function RegistrationsTab({
                         <span><span className="sr-only">Ends </span>{formatEventTime(reg.event.ends_at)}</span>
                         <span className="text-xs font-normal text-text-muted">GMT+7</span>
                       </span>
+                      {converted ? (
+                        <p className="ui-m-0 text-sm text-text-muted" role="note">
+                          You are a speaker at this event. Your speaker ticket is under{' '}
+                          <Link to="/me/participations?tab=submissions" className="underline">My proposals</Link>.
+                        </p>
+                      ) : null}
                       {note ? (
                         <p className={`ui-m-0 text-sm ${reg.status === 'rejected' ? 'text-status-error-text' : 'text-text-muted'}`} role="note">{note}</p>
                       ) : null}
