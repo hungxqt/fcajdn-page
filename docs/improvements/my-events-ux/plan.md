@@ -5,6 +5,7 @@
 > **Scope decisions by the owner (2026-11-23):**
 > - **No backend changes in this plan.** The optional read endpoint (`GET /me/events`) and the check-in cancel guard are dropped. Where a backend guard would be ideal, the frontend hides the control instead (section 6).
 > - **Focus on the attendee flow** (register, get approved, see the QR, withdraw/cancel). The speaker flow (proposal, slides, speaker ticket redesign) is **postponed** to a later plan (section 8). It must keep working exactly as today.
+> - **Decided:** route `/me/events/{eventId}` and nav label "My events" are accepted; the upcoming-ticket banner is removed; History becomes the `Past` tab of My events.
 > - **Owned by other people, do not touch here:** recipient e-mail content and new e-mail types, and generic agenda items.
 
 ## 1. How registration and ticket are modelled today
@@ -70,7 +71,7 @@ Every "View ticket" / "View attendee ticket" link goes to `/me/events/{eventId}#
 | **B1** | Data layer: hook `useMyEvents()` that loads `/me/registrations` and `/me/speaker-submissions` (paginated, `page_size=100`), groups by `event.id`, derives the attendee chip from the applicant-visible status only, folds converted rows, splits Upcoming/Past. Pure functions with unit tests. | `lib/myEvents.ts`, `hooks/useMyEvents.ts` |
 | **B2** | `MyEventsPage` and `EventParticipationCard`; route `/me`; nav labels; redirects for the old paths; History tab folded into `Past` (or removed). | `components/me/*`, `pages/me/*`, `App.tsx`, `AppShell.tsx`, `MobileBottomNav.tsx`, `AccountFrame.tsx` |
 | **B3** | `EventParticipationView` (route `/me/events/{eventId}`): ticket QR section, registration section with Withdraw/Cancel, checked-in hiding, speaker entry link, calendar/rate. Reuse the existing ticket components (`ActiveTicketHero` content) instead of rewriting QR rendering. Sidebar on `/events/{id}` uses the same block. | `components/me/EventParticipationView.tsx`, `components/events/EventParticipationSidebar.tsx`, `components/tickets/*` |
-| **B4** | Clean-up: remove the hero and `findUpcomingTicketRegistration` banner (or keep a small banner only for an event within 72 h linking to its event view), `RegistrationsTab` ticket buttons, `SubmissionsTab` list duplication (keep its link targets), History's ambiguous "View ticket". Delete dead components only after tests pass. | `MeOverview.tsx`, `UpcomingTicketBanner.tsx`, `RegistrationsTab.tsx`, `SubmissionsTab.tsx`, `ParticipationHistory.tsx`, `MyTicketPage.tsx` |
+| **B4** | Clean-up: remove the hero and the upcoming-ticket banner entirely (`UpcomingTicketBanner`, `findUpcomingTicketRegistration`, decided by the owner: every ticket is already in the list), `RegistrationsTab` ticket buttons, `SubmissionsTab` list duplication (keep its link targets), History's ambiguous "View ticket". Delete dead components only after tests pass. | `MeOverview.tsx`, `UpcomingTicketBanner.tsx`, `RegistrationsTab.tsx`, `SubmissionsTab.tsx`, `ParticipationHistory.tsx`, `MyTicketPage.tsx` |
 | **B5** | Tests, Playwright, docs: update/remove `MeOverview.test`, `UpcomingTicketBanner.test`, `RegistrationsTab` tests; add tests for grouping, ticket-in-view, masking, redirects, Back, cancel hidden after check-in; Playwright at 1280 and 375 px; update `docs/SYSTEM_DESIGN.md` (UI section) and the smoke list wording in `docs/improvements/curated-registration/release-checklist.md`. | tests, docs |
 
 ## 5. Acceptance criteria
@@ -105,5 +106,4 @@ The cancel API does not refuse a checked-in attendee (`cancel_in_tx` only checks
 ## 9. Open questions for the owner
 
 1. Route name `/me/events/{eventId}` and nav label "My events": acceptable? (`/me` stays the entry.)
-2. Keep a small banner for an event within 72 h, or no banner?
-3. Should History remain a separate tab or become the `Past` tab of My events? (Plan assumes `Past`.)
+2. Should History remain a separate tab or become the `Past` tab of My events? (Plan assumes `Past`.)
