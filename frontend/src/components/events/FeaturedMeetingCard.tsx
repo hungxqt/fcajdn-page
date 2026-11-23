@@ -1,16 +1,17 @@
 import { Link } from 'react-router-dom';
 import { ArrowRight, CalendarDays, Clock, MapPin, Users } from 'lucide-react';
-import type { EventSummaryView } from '@/types/api';
+import type { EventSummaryView, EventViewerView } from '@/types/api';
 import { seatState, seatToneClass } from '@/lib/seatState';
+import { featuredAction } from '@/lib/featuredAction';
 import { formatEventCardDate, formatEventTime, locationTypeText } from '@/lib/eventFormat';
 import { formatToneClass, venueText } from '@/lib/eventPhase';
 import { Button } from '@/components/ui/Button';
 
 /** Compact card for the next meeting: cover image, title first, then date, time and place, seats and one action. */
-export function FeaturedMeetingCard({ event }: { event: EventSummaryView }) {
+export function FeaturedMeetingCard({ event, viewer }: { event: EventSummaryView; viewer?: EventViewerView | null }) {
   const date = formatEventCardDate(event.starts_at);
   const seats = seatState(event);
-  const canRegister = event.status === 'published' && seats.tone !== 'error';
+  const action = featuredAction(event, viewer);
 
   return (
     <article
@@ -71,7 +72,7 @@ export function FeaturedMeetingCard({ event }: { event: EventSummaryView }) {
 
         <Button asChild size="lg" className="w-full">
           <Link to={`/events/${event.id}`}>
-            <span className="text-text-inverse" data-slot="button-label">{canRegister ? 'Register now' : 'View event'}</span>
+            <span className="text-text-inverse" data-slot="button-label">{action.label}</span>
           </Link>
         </Button>
       </div>
