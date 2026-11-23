@@ -1,12 +1,13 @@
 # Plan: attendee "My events" (registration and ticket in one place) and related UI fixes
 
-> **Status (2026-11-23): PLAN ONLY, frontend only.** Nothing here is implemented. Written after the curated-registration cutover (PR #39) from the owner's manual testing. Branch: `feature/Nguyentp_my-events-ux` (from `main` @ de2c548).
+> **Status (2026-11-23): PLAN ONLY, frontend only.** Nothing here is implemented. Written after the curated-registration cutover (PR #39) from the owner's manual testing. Branch: `feature/Nguyentp_my-events-ux`, rebased on `main` @ 99e7303 (PR #40) on 2026-11-23; all files named below were re-checked to exist there.
 >
 > **Scope decisions by the owner (2026-11-23):**
 > - **No backend changes in this plan.** The optional read endpoint (`GET /me/events`) and the check-in cancel guard are dropped. Where a backend guard would be ideal, the frontend hides the control instead (section 6).
 > - **Focus on the attendee flow** (register, get approved, see the QR, withdraw/cancel). The speaker flow (proposal, slides, speaker ticket redesign) is **postponed** to a later plan (section 8). It must keep working exactly as today.
 > - **Decided:** route `/me/events/{eventId}` and nav label "My events" are accepted; the upcoming-ticket banner is removed; History becomes the `Past` tab of My events.
-> - **Owned by other people, do not touch here:** recipient e-mail content and new e-mail types, and generic agenda items.
+> - **Owned by other people, do not touch here:** recipient e-mail content and new e-mail types. (Generic admin-entered agenda items were delivered by PR #40.)
+> - **Re-checked after PR #40:** it touched `FeaturedMeetingCard.tsx` (new layout and image), `EventDetailPage.tsx` (agenda block) and `EventActionCard.tsx`, but **not** the Register-now logic, so problem P4 is still present on `main` (`canRegister = status === 'published' && seats.tone !== 'error'`, line 13). Task A must be written against the new layout.
 
 ## 1. How registration and ticket are modelled today
 
@@ -93,7 +94,7 @@ The cancel API does not refuse a checked-in attendee (`cancel_in_tx` only checks
 
 - **Large UI refactor touching many files:** Task A is a separate small PR; B behind redirects; delete dead components last.
 - **Two list requests for My events:** acceptable for the first version; no ticket is fetched for the list.
-- **Stale links in e-mails and docs:** e-mails link to `/me/participations`, `/me/participations/{id}/ticket` and `/events/{id}`; the redirects keep them valid, so no e-mail change is needed.
+- **Stale links in e-mails and docs:** e-mails link to `/me/participations` (the approved mail says "Xem vé và chi tiết tham gia" and links there), `/me/participations/{id}/ticket` and `/events/{id}`; the redirects keep them valid, so no e-mail change is needed. The e-mail owner may later point the approved mail straight at `/me/events/{id}#ticket`.
 - **Masking rule INV-08:** use the applicant-visible status from the API only; a test asserts a rejected-before-finalize row renders as pending.
 - **Old tab state in bookmarks:** redirect `?tab=registrations|submissions|history` sensibly (submissions -> the list, with the speaker chip visible).
 
@@ -101,7 +102,7 @@ The cancel API does not refuse a checked-in attendee (`cancel_in_tx` only checks
 
 - **Speaker flow:** proposal list and detail redesign, speaker ticket in the event view with its own QR section, "Also apply to attend" polish, speaker check-in display. Until then the speaker entry points keep today's behaviour and the event view only links to `/me/submissions/{id}`.
 - **Backend items dropped from this plan:** `GET /me/events` aggregate endpoint, `409 already_checked_in` guard, `checked_in_at` on `/me/registrations`.
-- **Other contributors:** recipient e-mail content and new e-mail types (cancel confirmation, location/time-change recipients incl. online-link-only changes; audit findings worth passing on: stale "fallback" sentence in `speaker_submission_received`, approved-attendee mail lacks ticket link/date/venue, revoke mail omits the admin note, 24 h reminder wording wrong for speakers, e-mail-change notice links to `/me`), and generic agenda items (new table, admin CRUD, merged public program, `f_hard_delete_event` update).
+- **Other contributors:** recipient e-mail content and new e-mail types. State on `main` after PR #40: `attendee_application_received` and `attendee_application_reviewed` were reworded (the approved mail now says the ticket is on the participation page and asks to cancel early if not attending). Still open from the audit and verified live: a user who cancels gets **no** e-mail; the revoke mail omits the admin's note; the stale "fallback" sentence in `speaker_submission_received`; the 24 h reminder wording is wrong for speakers; the e-mail-change notice links to `/me`; links use `FRONTEND_URL` (default `http://localhost:3000`, production must set it). Venue/time-change recipients were verified live and are correct (registered attendees and approved speakers only); a change to the online link alone sends nothing by design. Generic agenda items were delivered by PR #40 (new `event_agenda_items` table and admin tab).
 
 ## 9. Open questions for the owner
 
