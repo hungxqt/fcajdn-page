@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AdminRegistrationsQueuePage } from './AdminRegistrationsQueuePage';
 import type { AdminRegistrationView } from '../../types/api';
@@ -48,14 +48,24 @@ describe('admin review queue applicant profile', () => {
       <Route path="/admin/registrations" element={<AdminRegistrationsQueuePage />} />
     </Routes></MemoryRouter>);
 
-    expect(await screen.findAllByText('Student at Uni X')).not.toHaveLength(0);
-    expect(screen.getAllByText('1–3 years of cloud experience')).not.toHaveLength(0);
-    const linkedin = screen.getAllByRole('link', { name: /LinkedIn/ })[0];
+    const nameButton = await screen.findByRole('button', { name: item.applicant.name });
+    // The queue table stays compact: no profile column, no links until the dialog is opened.
+    expect(screen.queryByRole('columnheader', { name: 'Profile' })).toBeNull();
+    expect(screen.queryByText('Student at Uni X')).toBeNull();
+    expect(screen.queryByRole('link', { name: /LinkedIn/ })).toBeNull();
+
+    fireEvent.click(nameButton);
+    const dialog = await screen.findByRole('dialog', { name: 'Applicant profile' });
+    expect(within(dialog).getByText('Student at Uni X')).toBeInTheDocument();
+    expect(within(dialog).getByText('1–3 years of cloud experience')).toBeInTheDocument();
+    const linkedin = within(dialog).getByRole('link', { name: /LinkedIn/ });
     expect(linkedin).toHaveAttribute('href', 'https://www.linkedin.com/in/minh');
     expect(linkedin).toHaveAttribute('target', '_blank');
     expect(linkedin).toHaveAttribute('rel', 'noopener noreferrer');
-    const facebook = screen.getAllByRole('link', { name: /Facebook/ })[0];
+    const facebook = within(dialog).getByRole('link', { name: /Facebook/ });
     expect(facebook).toHaveAttribute('rel', 'noopener noreferrer');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Applicant profile' })).toBeNull());
 
     fireEvent.change(screen.getByLabelText('Occupation'), { target: { value: 'student' } });
     await waitFor(() => expect(urls.some((url) => url.includes('occupation_status=student'))).toBe(true));

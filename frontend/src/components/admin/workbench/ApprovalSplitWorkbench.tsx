@@ -1,4 +1,4 @@
-import { Keyboard, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
@@ -17,7 +17,7 @@ export interface WorkbenchShortcuts {
   previous?: () => void;
 }
 
-export function ApprovalSplitWorkbench({ list, inspector, hasSelection, inspectorOpen, onInspectorOpenChange, shortcuts, announcement }: { list: ReactNode; inspector: ReactNode; hasSelection: boolean; inspectorOpen: boolean; onInspectorOpenChange: (open: boolean) => void; shortcuts: WorkbenchShortcuts; announcement?: string }) {
+export function ApprovalSplitWorkbench({ list, inspector, hasSelection, showInspector = true, inspectorOpen, onInspectorOpenChange, shortcuts, announcement }: { list: ReactNode; inspector: ReactNode; hasSelection: boolean; showInspector?: boolean; inspectorOpen: boolean; onInspectorOpenChange: (open: boolean) => void; shortcuts: WorkbenchShortcuts; announcement?: string }) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const drawerOpenerRef = useRef<HTMLElement | null>(null);
   const drawerWasOpenRef = useRef(false);
@@ -26,6 +26,7 @@ export function ApprovalSplitWorkbench({ list, inspector, hasSelection, inspecto
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
+      if (event.key === '?' && !isTypingTarget(event.target) && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); setShortcutsOpen(true); return; }
       if (!enabled || !hasSelection || isTypingTarget(event.target) || (event.target instanceof HTMLElement && event.target.closest('[role="dialog"]')) || event.altKey || event.ctrlKey || event.metaKey) return;
       const action = ({ a: shortcuts.approve, r: shortcuts.reject, j: shortcuts.next, k: shortcuts.previous } as const)[event.key.toLowerCase() as 'a'];
       if (action) { event.preventDefault(); action(); }
@@ -62,12 +63,11 @@ export function ApprovalSplitWorkbench({ list, inspector, hasSelection, inspecto
       onFocusCapture={(event) => { if (!inspectorOpen && event.target instanceof HTMLElement) drawerOpenerRef.current = event.target; }}
       onClickCapture={(event) => { if (!inspectorOpen && event.target instanceof HTMLElement) drawerOpenerRef.current = event.target.closest('button, tr, a') as HTMLElement | null; }}
     >
-      <div className="ui-flex ui-justify-end"><Button className="ui-touch-target" size="sm" variant="outline" onClick={() => setShortcutsOpen(true)}><Keyboard className="size-ext-16" aria-hidden="true" /> Shortcuts</Button></div>
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="min-w-0 lg:col-span-9">{list}</div>
-        <div className="hidden lg:col-span-3 lg:block"><div className="sticky top-20 max-h-screen overflow-y-auto overscroll-contain">{hasSelection ? inspector : <div className="rounded-md border border-dashed border-border-default bg-surface-base p-6 text-sm text-text-muted">Select an applicant to see details.</div>}</div></div>
+        <div className={hasSelection && showInspector ? 'min-w-0 lg:col-span-9' : 'min-w-0 lg:col-span-12'}>{list}</div>
+        {hasSelection && showInspector ? <div className="hidden lg:col-span-3 lg:block"><div className="sticky top-20 max-h-screen overflow-y-auto overscroll-contain">{inspector}</div></div> : null}
       </div>
-      <Drawer open={inspectorOpen && hasSelection} onOpenChange={onInspectorOpenChange}>
+      <Drawer open={inspectorOpen && hasSelection && showInspector} onOpenChange={onInspectorOpenChange}>
         <DrawerContent className="lg:hidden">
           <DrawerHeader><DrawerTitle>Applicant details</DrawerTitle><DrawerDescription>View information and process the selected applicant.</DrawerDescription></DrawerHeader>
           <DrawerClose asChild><Button ref={closeButtonRef} className="absolute right-4 top-4" size="lg" variant="outline"><X className="size-ext-16" aria-hidden="true" /><span className="sr-only">Close</span></Button></DrawerClose>

@@ -7,7 +7,7 @@ import type { RegistrationStatus } from '../../../types/api';
 import type { AdminRegistrationsQueueModel } from './useAdminRegistrationsQueue';
 
 export function QueueFilters({ model }: { model: AdminRegistrationsQueueModel }) {
-  const { eventIdParam, status, sort, occupation, experienceBand, hasLinks, searchInput, setSearchInput, result, updateParam, filteredEventTitle } = model;
+  const { eventIdParam, status, sort, occupation, experienceBand, hasLinks, searchInput, setSearchInput, updateParam, filteredEventTitle } = model;
   return (
     <Card compact>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
@@ -50,7 +50,6 @@ export function QueueFilters({ model }: { model: AdminRegistrationsQueueModel })
         </label>
         <div className="ui-flex ui-flex-wrap ui-items-end ui-gap-2 xl:col-span-2">
           {eventIdParam ? <Button size="lg" variant="outline" onClick={() => updateParam({ event_id: null })}><X className="size-ext-16" aria-hidden="true" /> Clear filter: {filteredEventTitle || 'event'}</Button> : null}
-          <span className="ml-auto self-center font-mono text-sm text-text-muted tabular-nums">{result ? `${result.meta.total_items} applications` : ''}</span>
         </div>
       </div>
     </Card>

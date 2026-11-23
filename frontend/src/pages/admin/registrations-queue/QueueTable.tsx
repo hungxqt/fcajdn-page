@@ -3,11 +3,8 @@ import type { SortingState } from '@tanstack/react-table';
 import { ChevronRight } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ApplicantAttendanceBadge } from '../../../components/admin/ApplicantAttendanceBadge';
-import { ApplicantProfileLinks, ApplicantProfileSummary } from '../../../components/admin/ApplicantProfileSummary';
-import { cloudExperienceLabel, occupationLabel } from '../../../components/admin/applicantProfileLabels';
+import { ApplicantProfileDialog } from '../../../components/admin/ApplicantProfileDialog';
 import { DataTable } from '../../../components/admin/data-table/DataTable';
-import { ApplicantInspectorPanel } from '../../../components/admin/workbench/ApplicantInspectorPanel';
 import { ApprovalSplitWorkbench } from '../../../components/admin/workbench/ApprovalSplitWorkbench';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
@@ -26,38 +23,19 @@ export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
   const active = rows.find((item) => item.id === activeId) ?? null;
   const activeIndex = active ? rows.findIndex((item) => item.id === active.id) : -1;
 
-  const openRow = (item: AdminRegistrationView) => { setActiveId(item.id); if (window.innerWidth < 1024) setDrawerOpen(true); };
+  const openRow = (item: AdminRegistrationView) => setActiveId(item.id);
   const actionFor = useCallback((item: AdminRegistrationView) => {
     if (item.review.can_approve) return () => void handleQuickApprove(item);
     return undefined;
   }, [handleQuickApprove]);
 
   const columns = useMemo<ColumnDef<AdminRegistrationView>[]>(() => [
-    { accessorKey: 'applicant.name', header: 'Applicant', enableSorting: false, cell: ({ row }) => <div className="max-w-64 whitespace-normal"><strong className="text-text-strong">{row.original.applicant.name}</strong><div className="break-all text-xs text-text-muted">{row.original.applicant.email}</div>{!row.original.review.can_approve && approveBlockedReasonLabel(row.original.review.approve_blocked_reason) ? <div className="ui-mt-2 text-xs text-text-muted">{approveBlockedReasonLabel(row.original.review.approve_blocked_reason)}</div> : null}<div className="ui-mt-2"><ApplicantAttendanceBadge compact applicantId={row.original.applicant.id} attendance={row.original.applicant_attendance} /></div></div> },
-    { id: 'profile', header: 'Profile', enableSorting: false, cell: ({ row }) => <div className="max-w-64 whitespace-normal"><ApplicantProfileSummary applicant={row.original.applicant} /></div> },
-    { accessorKey: 'event.title', header: 'Event', enableSorting: false, cell: ({ row }) => <div className="max-w-64 whitespace-normal"><strong>{row.original.event.title}</strong><div className="ui-mt-2 font-mono text-xs text-text-muted tabular-nums">{row.original.event.registered_count}/{row.original.event.capacity} target capacity</div></div> },
-    { accessorKey: 'status', header: 'Status', enableSorting: false, cell: ({ row }) => <StatusBadge status={row.original.status} effectiveStatus={row.original.effective_status} /> },
-    { accessorKey: 'applied_at', header: 'Application age', cell: ({ row }) => <div className="font-mono text-xs text-text-muted tabular-nums">{row.original.pending_age_seconds != null ? formatPendingAge(row.original.pending_age_seconds) : formatEventDateTime(row.original.applied_at)}</div> },
-    { id: 'actions', header: 'Actions', enableSorting: false, cell: ({ row }) => <div className="ui-flex ui-flex-col ui-gap-2" onClick={(event) => event.stopPropagation()}>{row.original.status === 'pending' && row.original.event.status === 'published' ? <Button size="sm" aria-label="Quick approve" disabled={!actionFor(row.original) || approvingId !== null} loading={approvingId === row.original.id} onClick={actionFor(row.original)}>Approve</Button> : null}<Button size="sm" variant="outline" onClick={() => navigate(`/admin/registrations/${row.original.id}`)}>Review</Button></div> },
+    { accessorKey: 'applicant.name', header: 'Applicant', enableSorting: false, cell: ({ row }) => <div className="min-w-56"><ApplicantProfileDialog applicant={row.original.applicant} attendance={row.original.applicant_attendance} /><div className="truncate text-sm text-text-muted">{row.original.applicant.email}</div>{!row.original.review.can_approve && approveBlockedReasonLabel(row.original.review.approve_blocked_reason) ? <div className="text-xs text-text-muted">{approveBlockedReasonLabel(row.original.review.approve_blocked_reason)}</div> : null}</div> },
+    { accessorKey: 'event.title', header: 'Event', enableSorting: false, cell: ({ row }) => <div className="min-w-48"><div className="font-medium text-text-strong">{row.original.event.title}</div><div className="font-mono text-xs text-text-muted tabular-nums">{row.original.event.registered_count}/{row.original.event.capacity} seats</div></div> },
+    { accessorKey: 'status', header: 'Status', enableSorting: false, cell: ({ row }) => <span className="whitespace-nowrap"><StatusBadge status={row.original.status} effectiveStatus={row.original.effective_status} /></span> },
+    { accessorKey: 'applied_at', header: 'Waiting', cell: ({ row }) => <div className="whitespace-nowrap font-mono text-sm text-text-muted tabular-nums">{row.original.pending_age_seconds != null ? formatPendingAge(row.original.pending_age_seconds) : formatEventDateTime(row.original.applied_at)}</div> },
+    { id: 'actions', header: 'Actions', enableSorting: false, cell: ({ row }) => <div className="ui-flex ui-flex-nowrap ui-items-center ui-gap-2 whitespace-nowrap" onClick={(event) => event.stopPropagation()}>{row.original.status === 'pending' && row.original.event.status === 'published' ? <Button size="sm" aria-label="Quick approve" title={approveBlockedReasonLabel(row.original.review.approve_blocked_reason) ?? undefined} disabled={!actionFor(row.original) || approvingId !== null} loading={approvingId === row.original.id} onClick={actionFor(row.original)}>Approve</Button> : null}<Button size="sm" variant="outline" onClick={() => navigate(`/admin/registrations/${row.original.id}`)}>Review</Button></div> },
   ], [actionFor, approvingId, navigate]);
-
-  const inspector = active ? <ApplicantInspectorPanel
-    title={active.applicant.name}
-    subtitle={active.applicant.email}
-    warning={approveBlockedReasonLabel(active.review.approve_blocked_reason) ?? undefined}
-    fields={[
-      { label: 'Event', value: active.event.title },
-      { label: 'Occupation', value: occupationLabel(active.applicant) },
-      { label: 'Cloud experience', value: cloudExperienceLabel(active.applicant.cloud_experience_band) },
-      { label: 'Profile links', value: <ApplicantProfileLinks applicant={active.applicant} /> },
-      { label: 'Reason for attending', value: active.application?.reason?.trim() || 'Direct registration (earlier version)' },
-      { label: 'Submitted', value: formatEventDateTime(active.applied_at), mono: true },
-      { label: 'Target capacity', value: `${active.event.registered_count}/${active.event.capacity}`, mono: true },
-      { label: 'Attendance history', value: active.applicant_attendance ? `${active.applicant_attendance.checked_in_count} check-ins · ${active.applicant_attendance.no_show_count} no-shows` : 'No data yet' },
-    ]}
-    actions={<>{actionFor(active) ? <Button size="sm" loading={approvingId === active.id} disabled={approvingId !== null} onClick={actionFor(active)}>Approve</Button> : null}<Button size="sm" variant="destructive-outline" onClick={() => navigate(`/admin/registrations/${active.id}`)}>Review</Button></>}
-    detailHref={`/admin/registrations/${active.id}`}
-  /> : null;
 
   if (loading && !result) return <LoadingState label="Loading attendee review queue..." />;
   if (loadError) return <Alert tone="destructive" title="Could not load the review queue" action={<Button size="sm" variant="secondary" onClick={load}>Try again</Button>}>{loadError}</Alert>;
@@ -66,7 +44,8 @@ export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
   const sorting: SortingState = [{ id: 'applied_at', desc: sort.startsWith('-') }];
   return <ApprovalSplitWorkbench
     hasSelection={Boolean(active)}
-    inspector={inspector}
+    showInspector={false}
+    inspector={null}
     inspectorOpen={drawerOpen}
     onInspectorOpenChange={setDrawerOpen}
     announcement={undefined}

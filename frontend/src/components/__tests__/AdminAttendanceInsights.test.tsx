@@ -412,16 +412,19 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
       </MemoryRouter>,
     );
 
-    const neutralBadge = await screen.findByRole('link', { name: /No check-in history/i });
-    expect(neutralBadge).toHaveAttribute('href', '/admin/users/u-new');
-
-    const positiveBadge = screen.getByRole('link', { name: /Check-ins: 5 · 0 no-shows/i });
-    expect(positiveBadge).toHaveAttribute('href', '/admin/users/u-good');
-
-    const warningBadge = screen.getByRole('link', {
-      name: /Check-ins: 2 · No-shows: 3\/5 events/i,
-    });
-    expect(warningBadge).toHaveAttribute('href', '/admin/users/u-warn');
+    const profileButtons = await screen.findAllByTitle('View applicant profile');
+    const attendanceHref = async (index: number, name: RegExp) => {
+      fireEvent.click(profileButtons[index]);
+      const dialog = await screen.findByRole('dialog', { name: 'Applicant profile' });
+      const href = within(dialog).getByRole('link', { name }).getAttribute('href');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Applicant profile' })).toBeNull());
+      return href;
+    };
+    // Attendance reliability now lives in the applicant profile dialog, not in the table.
+    expect(await attendanceHref(0, /No check-in history/i)).toBe('/admin/users/u-new');
+    expect(await attendanceHref(1, /Check-ins: 5 · 0 no-shows/i)).toBe('/admin/users/u-good');
+    expect(await attendanceHref(2, /Check-ins: 2 · No-shows: 3\/5 events/i)).toBe('/admin/users/u-warn');
 
     // Informational only: quick approve stays enabled even when no_show_count > 0!
     const quickApproveButtons = screen.getAllByRole('button', { name: /Quick approve/i });
