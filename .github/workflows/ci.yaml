@@ -1,8 +1,8 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
+  # CI runs on pull requests only. A merge to main is not tested again: it goes straight to the Deploy
+  # workflow (deploy.yml). Keep branch protection on main requiring these checks and an up-to-date branch.
   pull_request:
 
 permissions:
@@ -13,9 +13,8 @@ env:
 
 jobs:
   # Pull requests run only the job groups for the paths they change (deploy/ci/ci-paths.sh,
-  # docs/CI_CD_PIPELINE.md section 3.1). Every push to main runs everything, so the deploy gate
-  # "CI for that exact commit is green" never depends on a skipped job. A job skipped by `if`
-  # counts as passed for required status checks.
+  # docs/CI_CD_PIPELINE.md section 3.1); a PR into main runs the full suite and the image scan.
+  # A job skipped by `if` counts as passed for required status checks.
   changes:
     name: Detect changed areas
     runs-on: ubuntu-latest

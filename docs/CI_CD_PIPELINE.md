@@ -20,8 +20,8 @@ running the Docker Compose stack from `deploy/docker-compose.prod.yml`.
 
 ```mermaid
 flowchart LR
-  dev[push / PR] --> ci[CI workflow<br/>fmt · clippy · tests · frontend · audit]
-  ci -- "success on push to main<br/>(workflow_run)" --> plan
+  dev[pull request] --> ci[CI workflow<br/>fmt · clippy · tests · frontend · audit]
+  ci -- "merge to main<br/>(push, CI not repeated)" --> plan
   subgraph deploy.yml
     plan[plan<br/>diff vs last deployed SHA] -- "src changed" --> build
     plan -. "no src change" .-> stop((stop))
@@ -88,11 +88,11 @@ which would leave required checks pending forever).
 PRs to integration and other non-main branches run `cargo test --workspace --lib` without database or object-storage services. This keeps quick feedback on Rust unit tests while deferring the 314-test `tests_e2e` target and the 660-test database-backed `tests/mod.rs` suite until a PR targets `main` or CI runs on `main`. PRs targeting `main` run the complete workspace suite with Postgres, Mailpit and MinIO. The production image build and Trivy scan are also deferred to main-targeting PRs and pushes to `main`; the production merge/deploy gate therefore retains both checks.
 
 Rules that keep this safe:
-- **Every push to `main` runs all groups**, so G3 (deploy only a commit whose CI is green) never depends on a skipped job.
+- **CI runs on pull requests only**; a merge to `main` is deployed without re-running it, so branch protection must require the PR checks (a PR into `main` runs the full suite and the image scan).
 - **Fail closed**: an empty or unreadable file list, 3000 or more files, or any path that is not classified runs everything. Only docs, agent notes, `deploy/` tooling CI does not exercise, and `deploy.yml` can leave groups off.
-- Editing `.github/workflows/ci.yaml` or the classifier itself runs everything.
+- Editing `.github/workflows/ci.yaml` or the classifier itself switches no job group on; the `changes` job still runs the classifier self-test on every PR.
 - The classifier has a self-test (`deploy/ci/test-ci-paths.sh`) that runs in the `changes` job on every PR, including a parity check against `deploy/ci/deploy-paths.sh`.
-- Dependency audit only runs on Rust changes in a PR; new advisories on untouched dependencies are still caught by the next push to `main`.
+- Dependency audit only runs on Rust changes in a PR; new advisories on untouched dependencies are only caught by the next PR that changes Rust (CI does not run on `main`).
 
 Typical effect: a frontend-only change runs Frontend; a backend Rust PR to an integration branch runs Format, Clippy, Unit tests and Dependency audit; a PR to `main` runs the full applicable suite and image scan. Docs-only PRs run no build jobs.
 
@@ -109,8 +109,8 @@ CI**. Use `deploy/remote-deploy.sh --with-infra` for those (§7).
 
 | Trigger | Behaviour |
 |---|---|
-| CI completes **successfully** for a `push` to `main` | `workflow_run` → plan → (build → deploy) if §3 matches |
-| CI fails / PR runs | Deploy workflow does nothing |
+| A `push` to `main` (a merged pull request) | plan → (build → deploy) if §3 matches. CI is **not** run again on `main`; the pull request's checks are the gate, so keep branch protection requiring them and an up-to-date branch |
+| Pull request runs | CI only; the Deploy workflow does nothing |
 | **Actions → Deploy → Run workflow** (`workflow_dispatch`, `main` only) | `ref` = commit to deploy (empty = `main` HEAD). Older commit = **rollback** (always deploys). `maintenance` = `release.sh --maintenance`. `force` = deploy even with no source change. |
 
 Concurrency group `deploy-production` serializes deploys and never cancels a running one.
