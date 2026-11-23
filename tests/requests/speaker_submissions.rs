@@ -587,3 +587,79 @@ async fn tc_sub_09_list_mine_filters_time_event_id_sort_status_and_paginates_in_
     })
     .await;
 }
+
+/// CR-S1/CR-S2: API-21 reports `attendee_application_result` as `not_requested`, `created` or
+/// `already_exists`; the response of API-22 never carries it.
+#[tokio::test]
+#[serial]
+async fn cr_s1_s2_submit_reports_attendee_application_result() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "s12-admin@example.com").await;
+        let event_pid = insert_event(&ctx, admin.id, "published", &[]).await;
+        let reason = "Attending to learn production Rust and observability.";
+        let submit_path = format!("/api/v1/events/{event_pid}/speaker-submissions");
+
+        let mut tokens = Vec::new();
+        for n in 0..3 {
+            let email = format!("s12-user-{n}@example.com");
+            create_user(&ctx, &email, TEST_PASSWORD, true).await;
+            tokens.push(login(&request, &email, TEST_PASSWORD).await);
+        }
+
+        // not_requested: flag absent.
+        let r = request
+            .post(&submit_path)
+            .authorization_bearer(&tokens[0])
+            .json(&json!({ "topic_title": "Plain talk" }))
+            .await;
+        assert_eq!(r.status_code(), 201, "{}", r.text());
+        assert_eq!(
+            json_body(&r.text())["attendee_application_result"],
+            "not_requested"
+        );
+
+        // created: flag set, no attendee row yet.
+        let r = request
+            .post(&submit_path)
+            .authorization_bearer(&tokens[1])
+            .json(&json!({
+                "topic_title": "Talk plus attendee",
+                "apply_as_attendee": true,
+                "attendee_reason": reason,
+            }))
+            .await;
+        assert_eq!(r.status_code(), 201, "{}", r.text());
+        assert_eq!(
+            json_body(&r.text())["attendee_application_result"],
+            "created"
+        );
+
+        // already_exists: an attendee row exists before the speaker submit.
+        let a = request
+            .post(&format!("/api/v1/events/{event_pid}/registrations"))
+            .authorization_bearer(&tokens[2])
+            .json(&json!({ "reason": reason }))
+            .await;
+        assert_eq!(a.status_code(), 201, "{}", a.text());
+        let r = request
+            .post(&submit_path)
+            .authorization_bearer(&tokens[2])
+            .json(&json!({
+                "topic_title": "Talk with existing attendee",
+                "apply_as_attendee": true,
+                "attendee_reason": reason,
+            }))
+            .await;
+        assert_eq!(r.status_code(), 201, "{}", r.text());
+        assert_eq!(
+            json_body(&r.text())["attendee_application_result"],
+            "already_exists"
+        );
+
+        // The list view does not carry the submit-only key.
+        let (s, list) = get(&request, Some(&tokens[1]), ME, &[]).await;
+        assert_eq!(s, 200, "{list}");
+        assert!(list["data"][0].get("attendee_application_result").is_none());
+    })
+    .await;
+}

@@ -27,33 +27,29 @@ use crate::{
     mailers::{
         auth::AuthMailer,
         event_notifications::{
-            AdminStalledPendingAlertMail, AttendeeApplicationReceivedMail,
+            AdminFinalizeReminderMail, AttendeeApplicationReceivedMail,
             AttendeeApplicationReviewedMail, EventCancelledMail, EventNotificationMailer,
             EventPublishedMail, EventReminderMail, EventScheduleChangedMail,
-            ExtraSlotAllocatedMail, SpeakerFallbackUnavailableMail, SpeakerSubmissionReceivedMail,
-            SpeakerSubmissionReviewedMail, SpeakerSubmissionRevisionRequestedMail,
-            SpeakerSubmissionRevokedMail, WaitlistJoinedMail, WaitlistPromotedMail,
+            SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
+            SpeakerSubmissionRevisionRequestedMail, SpeakerSubmissionRevokedMail,
         },
     },
     models::{
         _entities::{
             attendee_applications, email_notifications as email_entity, event_participations,
-            events, notification_preferences, outbox_events as outbox_entity,
-            speaker_submission_fallbacks, speaker_submissions, users,
+            events, notification_preferences, outbox_events as outbox_entity, speaker_submissions,
+            users,
         },
         email_notifications::{
             attendee_application_received_dedupe_key, attendee_application_reviewed_dedupe_key,
             event_cancelled_recipient_dedupe_key, event_reminder_24h_recipient_dedupe_key,
-            event_schedule_changed_recipient_dedupe_key,
-            parse_admin_stalled_pending_alert_dedupe_key, parse_attendee_application_dedupe_key,
-            parse_event_schedule_changed_dedupe_key, parse_extra_slot_allocated_dedupe_key,
-            parse_speaker_submission_dedupe_key, parse_waitlist_dedupe_key, recipient_dedupe_key,
-            speaker_fallback_unavailable_dedupe_key, speaker_submission_received_dedupe_key,
+            event_schedule_changed_recipient_dedupe_key, parse_attendee_application_dedupe_key,
+            parse_event_schedule_changed_dedupe_key, parse_speaker_submission_dedupe_key,
+            recipient_dedupe_key, speaker_submission_received_dedupe_key,
             speaker_submission_reviewed_dedupe_key,
             speaker_submission_revision_requested_dedupe_key,
-            speaker_submission_revoked_dedupe_key, waitlist_joined_dedupe_key,
-            waitlist_promoted_dedupe_key, ApplicationDecision, EmailNotificationType, EmailStatus,
-            SpeakerReviewDecision, TYPE_EVENT_PUBLISHED,
+            speaker_submission_revoked_dedupe_key, ApplicationDecision, EmailNotificationType,
+            EmailStatus, SpeakerReviewDecision, TYPE_EVENT_PUBLISHED,
         },
         outbox_events::{
             event_cancelled_dedupe_key, event_published_dedupe_key, event_reminder_24h_dedupe_key,
@@ -103,7 +99,7 @@ impl ManualEmailKind {
                     AppError::validation(
                         "email_type",
                         "invalid_email_type",
-                        "Loại email không hợp lệ.",
+                        "The email type is invalid.",
                     )
                 }),
         }
@@ -201,14 +197,6 @@ fn build_preview_email(
         .and_then(|m| m.get("decision"))
         .and_then(|v| v.as_str())
         .unwrap_or("approved");
-    let fallback_source = variant_obj
-        .and_then(|m| m.get("fallback_source"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let outcome_reason = variant_obj
-        .and_then(|m| m.get("outcome_reason"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("event_started");
     let variant_location = variant_obj
         .and_then(|m| m.get("location_type"))
         .and_then(|v| v.as_str());
@@ -351,7 +339,6 @@ fn build_preview_email(
                         recipient_name: &recipient_name,
                         email_pid: sample_email_pid,
                         event_title,
-                        fallback_source,
                     },
                 )
             }
@@ -368,42 +355,6 @@ fn build_preview_email(
                         email_pid: sample_email_pid,
                         event_title,
                         decision,
-                    },
-                )
-            }
-            EmailNotificationType::WaitlistJoined => {
-                EventNotificationMailer::build_waitlist_joined(
-                    settings,
-                    &WaitlistJoinedMail {
-                        to: to_address,
-                        recipient_name: &recipient_name,
-                        email_pid: sample_email_pid,
-                        event_title,
-                        fallback_source,
-                    },
-                )
-            }
-            EmailNotificationType::WaitlistPromoted => {
-                EventNotificationMailer::build_waitlist_promoted(
-                    settings,
-                    &WaitlistPromotedMail {
-                        to: to_address,
-                        recipient_name: &recipient_name,
-                        email_pid: sample_email_pid,
-                        event_title,
-                    },
-                )
-            }
-            EmailNotificationType::SpeakerFallbackUnavailable => {
-                EventNotificationMailer::build_speaker_fallback_unavailable(
-                    settings,
-                    &SpeakerFallbackUnavailableMail {
-                        to: to_address,
-                        recipient_name: &recipient_name,
-                        email_pid: sample_email_pid,
-                        event_title,
-                        outcome_reason,
-                        submission_pid: sample_submission_pid,
                     },
                 )
             }
@@ -434,6 +385,8 @@ fn build_preview_email(
                         event_title,
                         topic_title,
                         decision,
+                        review_note: None,
+                        attendee_application_cancelled: false,
                         materials_closes_at,
                         timezone,
                         submission_pid: sample_submission_pid,
@@ -466,30 +419,27 @@ fn build_preview_email(
                     },
                 )
             }
-            EmailNotificationType::ExtraSlotAllocated => {
-                EventNotificationMailer::build_extra_slot_allocated(
+            EmailNotificationType::AdminFinalizeReminder => {
+                EventNotificationMailer::build_admin_finalize_reminder(
                     settings,
-                    &ExtraSlotAllocatedMail {
-                        to: to_address,
-                        recipient_name: &recipient_name,
-                        email_pid: sample_email_pid,
-                        event_title,
-                    },
-                )
-            }
-            EmailNotificationType::AdminStalledPendingAlert => {
-                EventNotificationMailer::build_admin_stalled_pending_alert(
-                    settings,
-                    &AdminStalledPendingAlertMail {
+                    &AdminFinalizeReminderMail {
                         to: to_address,
                         recipient_name: &recipient_name,
                         email_pid: sample_email_pid,
                         event_pid,
                         event_title,
-                        starts_at,
-                        timezone,
-                        stalled_pending_count: 3,
-                        oldest_pending_hours: 48,
+                        pending_count: 3,
+                    },
+                )
+            }
+            EmailNotificationType::AttendeeRegistrationRevoked => {
+                EventNotificationMailer::build_attendee_registration_revoked(
+                    settings,
+                    &AttendeeApplicationReceivedMail {
+                        to: to_address,
+                        recipient_name: &recipient_name,
+                        email_pid: sample_email_pid,
+                        event_title,
                     },
                 )
             }
@@ -609,7 +559,7 @@ pub async fn send_test_email_with_options(
                 return Err(AppError::validation(
                     "to_email",
                     "invalid_email",
-                    "Địa chỉ email nhận thử nghiệm không hợp lệ.",
+                    "The test recipient email address is invalid.",
                 ));
             }
             addr.to_lowercase()
@@ -722,7 +672,7 @@ pub async fn dispatch_operational_with_submission(
             return Err(AppError::validation(
                 "scope",
                 "invalid_scope",
-                "Giá trị scope phải là single_user hoặc event_audience.",
+                "The scope must be single_user or event_audience.",
             ));
         }
     };
@@ -733,21 +683,21 @@ pub async fn dispatch_operational_with_submission(
                 return Err(AppError::validation(
                     "scope",
                     "invalid_scope",
-                    "Email xác thực chỉ hỗ trợ phạm vi single_user.",
+                    "Verification emails only support the single_user scope.",
                 ));
             }
             if event_id.is_some() {
                 return Err(AppError::validation(
                     "event_id",
                     "unexpected_field",
-                    "Email xác thực không nhận event_id.",
+                    "Verification emails do not accept event_id.",
                 ));
             }
             let Some(user_pid) = user_id else {
                 return Err(AppError::validation(
                     "user_id",
                     "required",
-                    "Vui lòng chọn người dùng nhận email xác thực.",
+                    "Select a user to receive the verification email.",
                 ));
             };
             dispatch_auth_operational(ctx, &settings, email_type.trim(), auth_kind, user_pid).await
@@ -757,7 +707,7 @@ pub async fn dispatch_operational_with_submission(
                 return Err(AppError::validation(
                     "event_id",
                     "required",
-                    "Vui lòng chọn sự kiện.",
+                    "Select an event.",
                 ));
             };
             if scope == "event_audience" {
@@ -765,7 +715,7 @@ pub async fn dispatch_operational_with_submission(
                     return Err(AppError::validation(
                         "user_id",
                         "unexpected_field",
-                        "Chế độ event_audience không nhận user_id.",
+                        "The event_audience scope does not accept user_id.",
                     ));
                 }
                 dispatch_event_audience_fanout(ctx, email_type.trim(), notif_type, event_pid).await
@@ -774,7 +724,7 @@ pub async fn dispatch_operational_with_submission(
                     return Err(AppError::validation(
                         "user_id",
                         "required",
-                        "Vui lòng chọn người nhận.",
+                        "Select a recipient.",
                     ));
                 };
                 dispatch_single_recipient_notification(
@@ -1017,7 +967,7 @@ async fn dispatch_event_audience_fanout(
             return Err(AppError::validation(
                 "scope",
                 "invalid_scope",
-                "Loại email này chỉ hỗ trợ gửi theo từng người nhận (single_user).",
+                "This email type only supports single-recipient delivery (single_user).",
             ));
         }
     };
@@ -1112,7 +1062,6 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
     let now = Utc::now();
 
     match notif_type {
-        EmailNotificationType::SpeakerFallbackUnavailable => {}
         EmailNotificationType::EventCancelled => {
             if event.status != "cancelled" {
                 return Err(AppError::EventStatusMismatch);
@@ -1153,8 +1102,7 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
             let eligible = parts.iter().any(|p| {
                 matches!(
                     (p.participation_type.as_str(), p.status.as_str()),
-                    ("attendee", "registered" | "pending" | "waitlisted")
-                        | ("speaker", "approved" | "pending")
+                    ("attendee", "registered" | "pending") | ("speaker", "approved" | "pending")
                 )
             });
             if !eligible {
@@ -1182,7 +1130,7 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
         }
         EmailNotificationType::AttendeeApplicationReceived => {
             let (part, app) = find_latest_attendee_with_app(db, event.id, user.id).await?;
-            if part.status != "pending" || app.promoted_at.is_some() {
+            if part.status != "pending" {
                 return Err(AppError::ParticipationStatusMismatch);
             }
             Ok(attendee_application_received_dedupe_key(app.id))
@@ -1196,32 +1144,15 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
             };
             Ok(attendee_application_reviewed_dedupe_key(app.id, decision))
         }
-        EmailNotificationType::WaitlistJoined => {
+        EmailNotificationType::AttendeeRegistrationRevoked => {
             let (part, app) = find_latest_attendee_with_app(db, event.id, user.id).await?;
-            if part.status != "waitlisted" {
+            if part.status != "rejected"
+                || part.cancelled_by.as_deref() != Some("admin")
+                || part.cancelled_from_status.as_deref() != Some("registered")
+            {
                 return Err(AppError::ParticipationStatusMismatch);
             }
-            Ok(waitlist_joined_dedupe_key(app.id))
-        }
-        EmailNotificationType::WaitlistPromoted => {
-            let (part, app) = find_latest_attendee_with_app(db, event.id, user.id).await?;
-            if part.status != "pending" || app.promoted_at.is_none() {
-                return Err(AppError::ParticipationStatusMismatch);
-            }
-            Ok(waitlist_promoted_dedupe_key(app.id))
-        }
-        EmailNotificationType::SpeakerFallbackUnavailable => {
-            let (_, sub) =
-                find_latest_speaker_submission(db, event.id, user.id, submission_pid).await?;
-            let fb = speaker_submission_fallbacks::Entity::find()
-                .filter(speaker_submission_fallbacks::Column::SubmissionId.eq(sub.id))
-                .one(db)
-                .await?
-                .ok_or(AppError::FallbackNotUnavailable)?;
-            if fb.intent_status != "unavailable" || fb.outcome_reason.is_none() {
-                return Err(AppError::FallbackNotUnavailable);
-            }
-            Ok(speaker_fallback_unavailable_dedupe_key(fb.id))
+            Ok(format!("attendee_registration_revoked:{}", app.id))
         }
         EmailNotificationType::SpeakerSubmissionReceived => {
             let (part, sub) =
@@ -1260,11 +1191,10 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
                 sub.revision_count.max(1),
             ))
         }
-        EmailNotificationType::ExtraSlotAllocated
-        | EmailNotificationType::AdminStalledPendingAlert => Err(AppError::validation(
+        EmailNotificationType::AdminFinalizeReminder => Err(AppError::validation(
             "email_type",
             "invalid_email_type",
-            "Loại email này được quản lý tự động bởi hệ thống.",
+            "This email type is managed automatically by the system.",
         )),
     }
 }
@@ -1504,6 +1434,14 @@ async fn dispatch_single_recipient_notification(
     }))
 }
 
+fn unsupported_email_type() -> AppError {
+    AppError::validation(
+        "email_type",
+        "invalid_email_type",
+        "This email type is no longer supported.",
+    )
+}
+
 async fn validate_existing_row_eligibility(
     tx: &DatabaseTransaction,
     row: &email_entity::Model,
@@ -1511,11 +1449,13 @@ async fn validate_existing_row_eligibility(
     event_opt: Option<&events::Model>,
 ) -> Result<(), AppError> {
     check_recipient_base_eligibility(tx, user).await?;
-    let notif_type = row.notification_type.parse::<EmailNotificationType>()?;
+    let notif_type = row
+        .notification_type
+        .parse::<EmailNotificationType>()
+        .map_err(|_| unsupported_email_type())?;
     let now = Utc::now();
 
     match notif_type {
-        EmailNotificationType::SpeakerFallbackUnavailable => {}
         EmailNotificationType::EventCancelled => {
             let Some(ev) = event_opt else {
                 return Err(AppError::EventStatusMismatch);
@@ -1558,8 +1498,7 @@ async fn validate_existing_row_eligibility(
             let eligible = parts.iter().any(|p| {
                 matches!(
                     (p.participation_type.as_str(), p.status.as_str()),
-                    ("attendee", "registered" | "pending" | "waitlisted")
-                        | ("speaker", "approved" | "pending")
+                    ("attendee", "registered" | "pending") | ("speaker", "approved" | "pending")
                 )
             });
             if !eligible {
@@ -1587,14 +1526,9 @@ async fn validate_existing_row_eligibility(
         }
         EmailNotificationType::AttendeeApplicationReceived
         | EmailNotificationType::AttendeeApplicationReviewed
-        | EmailNotificationType::WaitlistJoined
-        | EmailNotificationType::WaitlistPromoted => {
+        | EmailNotificationType::AttendeeRegistrationRevoked => {
             let app_id_and_dec =
-                parse_attendee_application_dedupe_key(&row.notification_type, &row.dedupe_key)
-                    .or_else(|| {
-                        parse_waitlist_dedupe_key(&row.notification_type, &row.dedupe_key)
-                            .map(|id| (id, None))
-                    });
+                parse_attendee_application_dedupe_key(&row.notification_type, &row.dedupe_key);
             let Some((app_id, dec_opt)) = app_id_and_dec else {
                 let ev = event_opt.ok_or(AppError::ParticipationNotFound)?;
                 let _ = resolve_and_validate_single_recipient_dedupe_key(
@@ -1613,7 +1547,7 @@ async fn validate_existing_row_eligibility(
                 .ok_or(AppError::ParticipationNotFound)?;
             match (notif_type, dec_opt) {
                 (EmailNotificationType::AttendeeApplicationReceived, _) => {
-                    if part.status != "pending" || app.promoted_at.is_some() {
+                    if part.status != "pending" {
                         return Err(AppError::ParticipationStatusMismatch);
                     }
                 }
@@ -1622,30 +1556,15 @@ async fn validate_existing_row_eligibility(
                         return Err(AppError::ParticipationStatusMismatch);
                     }
                 }
-                (EmailNotificationType::WaitlistJoined, _) => {
-                    if part.status != "waitlisted" {
-                        return Err(AppError::ParticipationStatusMismatch);
-                    }
-                }
-                (EmailNotificationType::WaitlistPromoted, _) => {
-                    if part.status != "pending" || app.promoted_at.is_none() {
+                (EmailNotificationType::AttendeeRegistrationRevoked, None) => {
+                    if part.status != "rejected"
+                        || part.cancelled_by.as_deref() != Some("admin")
+                        || part.cancelled_from_status.as_deref() != Some("registered")
+                    {
                         return Err(AppError::ParticipationStatusMismatch);
                     }
                 }
                 _ => return Err(AppError::ParticipationStatusMismatch),
-            }
-        }
-        EmailNotificationType::SpeakerFallbackUnavailable => {
-            let Some(fb_id) = parse_waitlist_dedupe_key(&row.notification_type, &row.dedupe_key)
-            else {
-                return Err(AppError::FallbackNotUnavailable);
-            };
-            let fb = speaker_submission_fallbacks::Entity::find_by_id(fb_id)
-                .one(tx)
-                .await?
-                .ok_or(AppError::FallbackNotUnavailable)?;
-            if fb.intent_status != "unavailable" || fb.outcome_reason.is_none() {
-                return Err(AppError::FallbackNotUnavailable);
             }
         }
         EmailNotificationType::SpeakerSubmissionReceived
@@ -1694,33 +1613,20 @@ async fn validate_existing_row_eligibility(
                 _ => return Err(AppError::ParticipationStatusMismatch),
             }
         }
-        EmailNotificationType::ExtraSlotAllocated => {
+        EmailNotificationType::AdminFinalizeReminder => {
             let ev = event_opt.ok_or(AppError::EventStatusMismatch)?;
-            if ev.starts_at <= now {
-                return Err(AppError::EventAlreadyStarted);
-            }
-            let Some(alloc_id) = parse_extra_slot_allocated_dedupe_key(&row.dedupe_key) else {
-                return Err(AppError::ParticipationStatusMismatch);
-            };
-            let alloc = crate::models::_entities::event_extra_slot_allocations::Entity::find_by_id(
-                alloc_id,
-            )
-            .one(tx)
-            .await?
-            .ok_or(AppError::ParticipationNotFound)?;
-            if alloc.status != "allocated" {
-                return Err(AppError::ParticipationStatusMismatch);
-            }
-        }
-        EmailNotificationType::AdminStalledPendingAlert => {
-            let ev = event_opt.ok_or(AppError::EventStatusMismatch)?;
-            if ev.starts_at <= now {
-                return Err(AppError::EventAlreadyStarted);
+            if ev.finalized_at.is_some() || ev.registration_closes_at.is_none_or(|at| at > now) {
+                return Err(AppError::EventStatusMismatch);
             }
             if user.role()? != Role::Admin {
                 return Err(AppError::UserNotActive);
             }
-            let _ = parse_admin_stalled_pending_alert_dedupe_key(&row.dedupe_key);
+            let pending = tx.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+                "SELECT count(*) AS n FROM event_participations WHERE event_id = $1::bigint AND participation_type = 'attendee' AND status = 'pending'",
+                vec![ev.id.into()])).await?.ok_or(AppError::EventStatusMismatch)?;
+            if pending.try_get::<i64>("", "n")? == 0 {
+                return Err(AppError::ParticipationStatusMismatch);
+            }
         }
     }
     Ok(())
@@ -1809,7 +1715,19 @@ mod tests {
     #[test]
     fn preview_renders_every_notification_type_including_revoked_and_revision_requested() {
         let settings = test_settings();
-        assert_eq!(EmailNotificationType::ALL.len(), 15);
+        assert_eq!(EmailNotificationType::ALL.len(), 12);
+        for retired in [
+            "waitlist_joined",
+            "waitlist_promoted",
+            "speaker_fallback_unavailable",
+            "extra_slot_allocated",
+            "admin_stalled_pending_alert",
+        ] {
+            assert!(
+                ManualEmailKind::parse(retired).is_err(),
+                "{retired} must not be a manual email type"
+            );
+        }
 
         for notif_type in EmailNotificationType::ALL {
             let parsed = ManualEmailKind::parse(notif_type.as_str())

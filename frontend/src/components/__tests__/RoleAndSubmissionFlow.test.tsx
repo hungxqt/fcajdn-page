@@ -922,7 +922,6 @@ describe('Role guards & slide uploader security', () => {
             registered_count: 10,
             seats_remaining: 90,
             registration_closes_at: null,
-            cancellation_deadline: null,
             speaker_application_window: { enabled: true, closes_at: null, is_open: false },
             speaker_materials_closes_at: null,
             max_speakers: 5,
@@ -1281,7 +1280,7 @@ describe('Role guards & slide uploader security', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/events/ev-admin-1') {
+      if (url === '/api/v1/events/ev-admin-1' || url === '/api/v1/admin/events/ev-admin-1') {
         return new Response(
           JSON.stringify({
             id: 'ev-admin-1',
@@ -1301,7 +1300,6 @@ describe('Role guards & slide uploader security', () => {
             registered_count: 10,
             seats_remaining: 90,
             registration_closes_at: null,
-            cancellation_deadline: null,
             speaker_application_window: {
               enabled: true,
               closes_at: null,

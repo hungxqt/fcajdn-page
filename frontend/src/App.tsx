@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { AppShell } from './components/layout/AppShell';
 import { GuestOnly, RequireAdmin, RequireAuth } from './components/layout/Guards';
@@ -112,14 +112,14 @@ const AdminRegistrationsQueuePage = lazy(() =>
     default: module.AdminRegistrationsQueuePage,
   })),
 );
-const AdminWaitlistPage = lazy(() =>
-  import('./pages/admin/AdminWaitlistPage').then((module) => ({
-    default: module.AdminWaitlistPage,
-  })),
-);
 const AdminReviewQueuePage = lazy(() =>
   import('./pages/admin/AdminReviewQueuePage').then((module) => ({
     default: module.AdminReviewQueuePage,
+  })),
+);
+const AdminParticipationTrackingPage = lazy(() =>
+  import('./pages/admin/AdminParticipationTrackingPage').then((module) => ({
+    default: module.AdminParticipationTrackingPage,
   })),
 );
 const AdminSubmissionDetailPage = lazy(() =>
@@ -168,6 +168,12 @@ function RouteFallback() {
       <span>Loading page…</span>
     </div>
   );
+}
+
+/** The applicant profile now lives in the account settings page; keep the old URL working. */
+function ProfileRedirect() {
+  const { search } = useLocation();
+  return <Navigate replace to={{ pathname: '/settings/notifications', search, hash: '#profile-details' }} />;
 }
 
 function RouteGroup() {
@@ -224,6 +230,10 @@ export function AppRoutes() {
                 <AccountPage />
               </RequireAuth>
             }
+          />
+          <Route
+            path="/me/profile"
+            element={<ProfileRedirect />}
           />
           <Route
             path="/me/email-ownership"
@@ -341,10 +351,10 @@ export function AppRoutes() {
             }
           />
           <Route
-            path="/admin/waitlist"
+            path="/admin/participation-tracking"
             element={
               <RequireAdmin>
-                <AdminWaitlistPage />
+                <AdminParticipationTrackingPage />
               </RequireAdmin>
             }
           />

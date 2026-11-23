@@ -182,10 +182,9 @@ async fn issue_in_tx_idempotency_roles_and_ineligible_statuses() {
     tx2.commit().await.unwrap();
     assert_eq!(t_att_3.ticket_code, t_att_1.ticket_code);
 
-    // Every non-admissible role/status is denied (including v1.7 waitlisted).
+    // Every non-admissible role/status is denied.
     for (i, (ptype, st)) in [
         ("attendee", "pending"),
-        ("attendee", "waitlisted"),
         ("attendee", "rejected"),
         ("attendee", "cancelled"),
         ("speaker", "pending"),
@@ -376,8 +375,8 @@ async fn approval_services_issue_tickets_preserve_idempotency_and_rollback() {
             tags: vec![],
             estimated_duration_minutes: None,
             notes_to_admin: None,
-            attendee_fallback_requested: None,
-            attendee_fallback_reason: None,
+            apply_as_attendee: None,
+            attendee_reason: None,
             speaker_share_slides: None,
         },
     )

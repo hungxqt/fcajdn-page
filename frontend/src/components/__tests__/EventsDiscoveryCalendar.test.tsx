@@ -16,7 +16,7 @@ function makeEvent(overrides: Partial<EventSummaryView> = {}): EventSummaryView 
     starts_at: '2026-12-20T02:00:00Z', ends_at: '2026-12-20T04:00:00Z', timezone: 'Asia/Ho_Chi_Minh',
     location: { type: 'in_person', venue_name: 'Hội trường A', venue_address: 'Đà Nẵng', online_url: null },
     capacity: 100, registered_count: 60, seats_remaining: 40, registration_closes_at: null,
-    cancellation_deadline: null, registration_window: { closes_at: null, is_open: true, waitlist_available: false },
+    registration_window: { closes_at: null, is_open: true },
     speaker_application_window: { enabled: false, closes_at: null, is_open: false },
     speaker_materials_closes_at: null, max_speakers: null, approved_speaker_count: 0,
     published_at: '2026-11-01T00:00:00Z', cancelled_at: null, cancellation_reason: null,
@@ -44,7 +44,7 @@ describe('EventsDiscoveryPage', () => {
   it('loads all events newest first, filters client-side and stores filters in the URL', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response([
       makeEvent(),
-      makeEvent({ id: 'online', title: 'Serverless Online', location: { type: 'online', venue_name: null, venue_address: null, online_url: null }, seats_remaining: 0 }),
+      makeEvent({ id: 'online', title: 'Serverless Online', location: { type: 'online', venue_name: null, venue_address: null, online_url: null }, seats_remaining: 0, registration_window: { opens_at: null, closes_at: null, is_open: false } }),
     ]));
     render(<MemoryRouter initialEntries={['/events']}><Routes><Route path="/events" element={<><EventsDiscoveryPage /><LocationProbe /></>} /></Routes></MemoryRouter>);
     expect(await screen.findByText('Cloud Day Đà Nẵng')).toBeInTheDocument();

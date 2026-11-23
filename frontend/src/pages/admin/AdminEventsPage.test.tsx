@@ -30,10 +30,11 @@ function makeSummary(
       online_url: null,
     },
     capacity: 50,
+    venue_capacity_limit: 100,
+    finalized_at: null,
     registered_count: status === 'draft' ? 0 : 12,
     seats_remaining: status === 'draft' ? 50 : 38,
     registration_closes_at: null,
-    cancellation_deadline: null,
     speaker_application_window: {
       enabled: true,
       closes_at: null,

@@ -98,7 +98,6 @@ describe('FCAJ UI primitives', () => {
 
   it('maps backend statuses and only honors the exact expired override', () => {
     expect(resolveStatusBadgeState({ status: 'registered' })).toBe('approved');
-    expect(resolveStatusBadgeState({ status: 'waitlisted' })).toBe('waitlist');
     expect(resolveStatusBadgeState({ status: 'registered', effectiveStatus: 'expired' })).toBe('past');
     expect(resolveStatusBadgeState({ status: 'registered', effectiveStatus: 'event_completed' })).toBe(
       'approved',

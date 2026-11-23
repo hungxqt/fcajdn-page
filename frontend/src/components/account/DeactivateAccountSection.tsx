@@ -84,7 +84,7 @@ export function DeactivateAccountSection() {
             </p>
             <ul className="text-sm text-muted mt-2 mb-0 ps-7">
               <li>All current sessions will be revoked, and you will not be able to sign in again.</li>
-              <li>Your upcoming event registrations, waitlist entries, and proposals will be canceled.</li>
+              <li>Your upcoming event applications, registrations, and speaker proposals will be canceled.</li>
               <li>The last active admin account cannot deactivate itself.</li>
             </ul>
           </div>

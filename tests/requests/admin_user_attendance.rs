@@ -192,7 +192,7 @@ async fn api_44_and_api_77_user_attendance_authz_filters_pagination_and_privacy(
         assert_eq!(detail["attendance_summary"]["checked_in_speaker_count"], 1);
         assert_eq!(
             detail["attendance_summary"]["tracked_completed_registered_count"],
-            2
+            3
         );
         assert_eq!(detail["attendance_summary"]["no_show_count"], 1);
         assert!(detail["attendance_summary"]["last_checked_in_at"]
@@ -326,7 +326,7 @@ async fn api_36_50_to_53_and_66_expose_attendance_only_to_admins() {
         let applicant = create_user(&ctx, "ar-app@example.test", TEST_PASSWORD, true).await;
         let app_token = login(&request, "ar-app@example.test", TEST_PASSWORD).await;
         let seat_holder = create_user(&ctx, "ar-seat@example.test", TEST_PASSWORD, true).await;
-        let seat_token = login(&request, "ar-seat@example.test", TEST_PASSWORD).await;
+        let _seat_token = login(&request, "ar-seat@example.test", TEST_PASSWORD).await;
 
         // Past tracked completed event where `applicant` was a no-show and `seat_holder` checked in.
         let past_pid = insert_event(
@@ -374,7 +374,7 @@ async fn api_36_50_to_53_and_66_expose_attendance_only_to_admins() {
         assert!(app_item["checked_in_at"].is_null());
         assert!(app_item["check_in_method"].is_null());
 
-        // Upcoming capacity-1 event: seat_holder takes the 1 seat -> applicant joins waitlist -> promoted -> approved.
+        // Upcoming capacity-1 event: applicant applies and is approved.
         let next_pid = insert_event(&ctx, admin.id, "published", &[("capacity", "2")]).await;
         let reg_resp = request
             .post(&format!("/api/v1/events/{next_pid}/registrations"))
@@ -392,6 +392,8 @@ async fn api_36_50_to_53_and_66_expose_attendance_only_to_admins() {
             "checked_in_count": 0,
             "tracked_completed_registered_count": 1,
             "no_show_count": 1,
+            "admin_revoked": 0,
+            "cancelled_after_approval": 0,
         });
         let q_resp = request
             .get("/api/v1/admin/registrations")
@@ -418,40 +420,6 @@ async fn api_36_50_to_53_and_66_expose_attendance_only_to_admins() {
             .await;
         assert_eq!(
             json_body(&ap_resp.text())["applicant_attendance"],
-            expected_att
-        );
-
-        // Waitlist event (`API-66`): capacity 1 occupied by seat_holder, applicant waitlisted.
-        let wl_event_pid = insert_event(&ctx, admin.id, "published", &[("capacity", "1")]).await;
-        let s_reg = json_body(
-            &request
-                .post(&format!("/api/v1/events/{wl_event_pid}/registrations"))
-                .authorization_bearer(&seat_token)
-                .json(&json!({ "reason": "Seat 1 holder application" }))
-                .await
-                .text(),
-        )["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        request
-            .post(&format!("/api/v1/admin/registrations/{s_reg}/approve"))
-            .authorization_bearer(&admin_token)
-            .await;
-        let wl_resp = request
-            .post(&format!("/api/v1/events/{wl_event_pid}/waitlist"))
-            .authorization_bearer(&app_token)
-            .json(&json!({ "reason": "Waitlist me please!" }))
-            .await;
-        assert_eq!(wl_resp.status_code(), 201);
-
-        let wl_list = request
-            .get("/api/v1/admin/waitlist")
-            .add_query_param("event_id", &wl_event_pid)
-            .authorization_bearer(&admin_token)
-            .await;
-        assert_eq!(
-            json_body(&wl_list.text())["data"][0]["applicant_attendance"],
             expected_att
         );
 

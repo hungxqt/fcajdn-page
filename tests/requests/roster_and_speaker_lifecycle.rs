@@ -8,7 +8,7 @@
 use axum::http::header;
 use event_platform::{
     app::App,
-    models::_entities::{email_notifications, speaker_submission_fallbacks, speaker_submissions},
+    models::_entities::{email_notifications, speaker_submissions},
 };
 use loco_rs::testing::prelude::*;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -59,7 +59,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
         let _ = request
             .patch("/api/v1/me")
             .authorization_bearer(&att_wait_tok)
-            .json(&json!({ "name": "Waitlisted Dave" }))
+            .json(&json!({ "name": "Pending Dave" }))
             .await;
 
         let ev_pid = insert_event(
@@ -107,7 +107,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
             201
         );
 
-        // Confirmed attendee fills capacity=1; Dave joins waitlist.
+        // Confirmed attendee fills capacity=1; Dave stays pending.
         let reg_carol = request
             .post(&format!("/api/v1/events/{ev_pid}/registrations"))
             .authorization_bearer(&att_ok_tok)
@@ -127,15 +127,18 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
                 .status_code(),
             200
         );
-        assert_eq!(
-            request
-                .post(&format!("/api/v1/events/{ev_pid}/waitlist"))
-                .authorization_bearer(&att_wait_tok)
-                .json(&json!({ "reason": "Waitlist spot please" }))
-                .await
-                .status_code(),
-            201
-        );
+        // A second pending attendee is seeded by SQL so the roster proves unconfirmed rows are
+        // excluded by default and included with include=all.
+        execute(
+            &ctx,
+            &crate::support::registration_insert_sql(
+                row(&ctx, &ev_pid).await.id,
+                att_wait.id,
+                &[("status", "'pending'")],
+            ),
+            vec![],
+        )
+        .await;
 
         // Access control & validation checks.
         assert_eq!(
@@ -172,7 +175,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
             400
         );
 
-        // Default confirmed export: BOM, headers, speakers first, formula-hardened cells, excludes pending/waitlisted.
+        // Default confirmed export: BOM, headers, speakers first, formula-hardened cells, excludes pending rows.
         let confirmed = request
             .get(&format!("/api/v1/admin/events/{ev_pid}/roster.csv"))
             .authorization_bearer(&admin_tok)
@@ -220,7 +223,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
         assert!(lines[1].contains("\"'+1+2, Track A\""), "{}", lines[1]);
         assert!(lines[2].contains("att.ok@example.test"), "{}", lines[2]);
 
-        // include=all includes pending speaker and waitlisted attendee.
+        // include=all includes pending speaker and pending attendee.
         let all = request
             .get(&format!(
                 "/api/v1/admin/events/{ev_pid}/roster.csv?include=all"
@@ -289,7 +292,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
         .await;
         let ev = row(&ctx, &ev_pid).await;
 
-        // Create submissions A, B (with fallback), C (to be approved & revoked).
+        // Create submissions A, B, C (to be approved & revoked).
         let sub_a_res = request
             .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
             .authorization_bearer(&spk_a_tok)
@@ -306,9 +309,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
             .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
             .authorization_bearer(&spk_b_tok)
             .json(&json!({
-                "topic_title": "Withdrawable Revision Talk",
-                "attendee_fallback_requested": true,
-                "attendee_fallback_reason": "Attend if unable to present"
+                "topic_title": "Withdrawable Revision Talk"
             }))
             .await;
         assert_eq!(sub_b_res.status_code(), 201, "{}", sub_b_res.text());
@@ -458,7 +459,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
         );
         assert_eq!(row(&ctx, &ev_pid).await.approved_speaker_count, 1);
 
-        // 2. Withdrawing a `revision_requested` proposal succeeds & resolves fallback (`speaker_withdrawn`).
+        // 2. Withdrawing a `revision_requested` proposal succeeds without creating fallback artifacts.
         assert_eq!(
             request
                 .post(&format!(
@@ -478,24 +479,6 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
             .await;
         assert_eq!(withdraw_b.status_code(), 200, "{}", withdraw_b.text());
         assert_eq!(json_body(&withdraw_b.text())["status"], "withdrawn");
-        let sub_b_db = speaker_submissions::Entity::find()
-            .filter(speaker_submissions::Column::Pid.eq(Uuid::parse_str(&sub_b_pid).unwrap()))
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap();
-        let fb_b = speaker_submission_fallbacks::Entity::find()
-            .filter(speaker_submission_fallbacks::Column::SubmissionId.eq(sub_b_db.id))
-            .all(&ctx.db)
-            .await
-            .unwrap();
-        assert!(
-            fb_b.iter()
-                .any(|f| f.intent_status == "cancelled"
-                    && f.outcome_reason.as_deref() == Some("speaker_withdrawn")),
-            "{fb_b:?}"
-        );
-
         // 3. API-98 Revoke approved submission C: decrements speaker counter, sends email, removes from public program, blocks withdraw/resubmit.
         assert_eq!(
             request

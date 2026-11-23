@@ -10,7 +10,9 @@ import { Button } from '../ui/Button';
 import { StatusBadge } from '../ui/status-badge';
 
 export function ParticipationHistory({ registrations }: { registrations: RegistrationView[] }) {
+  // A row closed because it became a speaker role is not an attendee ticket; the speaker ticket lives in My proposals.
   const history = registrations
+    .filter((item) => item.closed_reason !== 'converted_to_speaker')
     .filter((item) => new Date(item.event.ends_at).getTime() < Date.now())
     .sort((a, b) => new Date(b.event.ends_at).getTime() - new Date(a.event.ends_at).getTime());
   const [openId, setOpenId] = useState<string | null>(null);

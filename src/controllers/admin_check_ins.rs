@@ -42,7 +42,7 @@ fn parse_event_pid(raw: &str) -> std::result::Result<Uuid, AppError> {
         AppError::validation(
             "event_id",
             "invalid_event_id",
-            "Giá trị event_id không hợp lệ.",
+            "The event_id value is invalid.",
         )
     })
 }
@@ -57,7 +57,7 @@ fn parse_role_filter(
         Some(_) => Err(AppError::validation(
             "type",
             "invalid_type",
-            "Giá trị type chỉ chấp nhận attendee hoặc speaker.",
+            "The type value must be attendee or speaker.",
         )),
     }
 }

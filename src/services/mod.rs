@@ -18,13 +18,13 @@ pub mod notification_preferences;
 pub mod ops;
 pub mod outbox;
 pub mod participation;
+pub mod participation_tracking;
 pub mod rate_limiter;
 pub mod registrations;
 pub mod speaker_submissions;
 pub mod submission_files;
 pub mod tokens;
 pub mod unsubscribe_tokens;
-pub mod waitlist;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
 

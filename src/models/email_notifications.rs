@@ -14,9 +14,7 @@ use crate::errors::AppError;
 pub const TYPE_EVENT_PUBLISHED: &str = "event_published";
 pub const TYPE_ATTENDEE_APPLICATION_RECEIVED: &str = "attendee_application_received";
 pub const TYPE_ATTENDEE_APPLICATION_REVIEWED: &str = "attendee_application_reviewed";
-pub const TYPE_WAITLIST_JOINED: &str = "waitlist_joined";
-pub const TYPE_WAITLIST_PROMOTED: &str = "waitlist_promoted";
-pub const TYPE_SPEAKER_FALLBACK_UNAVAILABLE: &str = "speaker_fallback_unavailable";
+pub const TYPE_ATTENDEE_REGISTRATION_REVOKED: &str = "attendee_registration_revoked";
 pub const TYPE_SPEAKER_SUBMISSION_RECEIVED: &str = "speaker_submission_received";
 pub const TYPE_SPEAKER_SUBMISSION_REVIEWED: &str = "speaker_submission_reviewed";
 pub const TYPE_SPEAKER_SUBMISSION_REVOKED: &str = "speaker_submission_revoked";
@@ -25,8 +23,7 @@ pub const TYPE_SPEAKER_SUBMISSION_REVISION_REQUESTED: &str =
 pub const TYPE_EVENT_CANCELLED: &str = "event_cancelled";
 pub const TYPE_EVENT_SCHEDULE_CHANGED: &str = "event_schedule_changed";
 pub const TYPE_EVENT_REMINDER_24H: &str = "event_reminder_24h";
-pub const TYPE_EXTRA_SLOT_ALLOCATED: &str = "extra_slot_allocated";
-pub const TYPE_ADMIN_STALLED_PENDING_ALERT: &str = "admin_stalled_pending_alert";
+pub const TYPE_ADMIN_FINALIZE_REMINDER: &str = "admin_finalize_reminder";
 
 /// Catalogue of `email_notifications.notification_type` (`ck_email_notifications_type`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,9 +31,7 @@ pub enum EmailNotificationType {
     EventPublished,
     AttendeeApplicationReceived,
     AttendeeApplicationReviewed,
-    WaitlistJoined,
-    WaitlistPromoted,
-    SpeakerFallbackUnavailable,
+    AttendeeRegistrationRevoked,
     SpeakerSubmissionReceived,
     SpeakerSubmissionReviewed,
     SpeakerSubmissionRevoked,
@@ -44,18 +39,15 @@ pub enum EmailNotificationType {
     EventCancelled,
     EventScheduleChanged,
     EventReminder24h,
-    ExtraSlotAllocated,
-    AdminStalledPendingAlert,
+    AdminFinalizeReminder,
 }
 
 impl EmailNotificationType {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 12] = [
         Self::EventPublished,
         Self::AttendeeApplicationReceived,
         Self::AttendeeApplicationReviewed,
-        Self::WaitlistJoined,
-        Self::WaitlistPromoted,
-        Self::SpeakerFallbackUnavailable,
+        Self::AttendeeRegistrationRevoked,
         Self::SpeakerSubmissionReceived,
         Self::SpeakerSubmissionReviewed,
         Self::SpeakerSubmissionRevoked,
@@ -63,8 +55,7 @@ impl EmailNotificationType {
         Self::EventCancelled,
         Self::EventScheduleChanged,
         Self::EventReminder24h,
-        Self::ExtraSlotAllocated,
-        Self::AdminStalledPendingAlert,
+        Self::AdminFinalizeReminder,
     ];
 
     #[must_use]
@@ -73,9 +64,7 @@ impl EmailNotificationType {
             Self::EventPublished => TYPE_EVENT_PUBLISHED,
             Self::AttendeeApplicationReceived => TYPE_ATTENDEE_APPLICATION_RECEIVED,
             Self::AttendeeApplicationReviewed => TYPE_ATTENDEE_APPLICATION_REVIEWED,
-            Self::WaitlistJoined => TYPE_WAITLIST_JOINED,
-            Self::WaitlistPromoted => TYPE_WAITLIST_PROMOTED,
-            Self::SpeakerFallbackUnavailable => TYPE_SPEAKER_FALLBACK_UNAVAILABLE,
+            Self::AttendeeRegistrationRevoked => TYPE_ATTENDEE_REGISTRATION_REVOKED,
             Self::SpeakerSubmissionReceived => TYPE_SPEAKER_SUBMISSION_RECEIVED,
             Self::SpeakerSubmissionReviewed => TYPE_SPEAKER_SUBMISSION_REVIEWED,
             Self::SpeakerSubmissionRevoked => TYPE_SPEAKER_SUBMISSION_REVOKED,
@@ -83,8 +72,7 @@ impl EmailNotificationType {
             Self::EventCancelled => TYPE_EVENT_CANCELLED,
             Self::EventScheduleChanged => TYPE_EVENT_SCHEDULE_CHANGED,
             Self::EventReminder24h => TYPE_EVENT_REMINDER_24H,
-            Self::ExtraSlotAllocated => TYPE_EXTRA_SLOT_ALLOCATED,
-            Self::AdminStalledPendingAlert => TYPE_ADMIN_STALLED_PENDING_ALERT,
+            Self::AdminFinalizeReminder => TYPE_ADMIN_FINALIZE_REMINDER,
         }
     }
 }
@@ -97,9 +85,7 @@ impl FromStr for EmailNotificationType {
             TYPE_EVENT_PUBLISHED => Ok(Self::EventPublished),
             TYPE_ATTENDEE_APPLICATION_RECEIVED => Ok(Self::AttendeeApplicationReceived),
             TYPE_ATTENDEE_APPLICATION_REVIEWED => Ok(Self::AttendeeApplicationReviewed),
-            TYPE_WAITLIST_JOINED => Ok(Self::WaitlistJoined),
-            TYPE_WAITLIST_PROMOTED => Ok(Self::WaitlistPromoted),
-            TYPE_SPEAKER_FALLBACK_UNAVAILABLE => Ok(Self::SpeakerFallbackUnavailable),
+            TYPE_ATTENDEE_REGISTRATION_REVOKED => Ok(Self::AttendeeRegistrationRevoked),
             TYPE_SPEAKER_SUBMISSION_RECEIVED => Ok(Self::SpeakerSubmissionReceived),
             TYPE_SPEAKER_SUBMISSION_REVIEWED => Ok(Self::SpeakerSubmissionReviewed),
             TYPE_SPEAKER_SUBMISSION_REVOKED => Ok(Self::SpeakerSubmissionRevoked),
@@ -109,8 +95,7 @@ impl FromStr for EmailNotificationType {
             TYPE_EVENT_CANCELLED => Ok(Self::EventCancelled),
             TYPE_EVENT_SCHEDULE_CHANGED => Ok(Self::EventScheduleChanged),
             TYPE_EVENT_REMINDER_24H => Ok(Self::EventReminder24h),
-            TYPE_EXTRA_SLOT_ALLOCATED => Ok(Self::ExtraSlotAllocated),
-            TYPE_ADMIN_STALLED_PENDING_ALERT => Ok(Self::AdminStalledPendingAlert),
+            TYPE_ADMIN_FINALIZE_REMINDER => Ok(Self::AdminFinalizeReminder),
             other => Err(AppError::Internal(format!(
                 "unknown email notification type in database: {other}"
             ))),
@@ -278,40 +263,6 @@ pub fn attendee_application_reviewed_dedupe_key(
     )
 }
 
-/// `dedupe_key` for a waiting-list join notification: `waitlist_joined:<application id>`
-/// (design 10.18).
-#[must_use]
-pub fn waitlist_joined_dedupe_key(application_id: i64) -> String {
-    format!("{TYPE_WAITLIST_JOINED}:{application_id}")
-}
-
-/// `dedupe_key` for a waiting-list promotion notification: `waitlist_promoted:<application id>`
-/// (design 10.18).
-#[must_use]
-pub fn waitlist_promoted_dedupe_key(application_id: i64) -> String {
-    format!("{TYPE_WAITLIST_PROMOTED}:{application_id}")
-}
-
-/// `dedupe_key` for an unavailable speaker fallback notification:
-/// `speaker_fallback_unavailable:<fallback id>` (design 10.18).
-#[must_use]
-pub fn speaker_fallback_unavailable_dedupe_key(fallback_id: i64) -> String {
-    format!("{TYPE_SPEAKER_FALLBACK_UNAVAILABLE}:{fallback_id}")
-}
-
-/// Parse the single id (application id; fallback id for `speaker_fallback_unavailable`) from a
-/// v1.7 `dedupe_key`.
-#[must_use]
-pub fn parse_waitlist_dedupe_key(notification_type: &str, dedupe_key: &str) -> Option<i64> {
-    let prefix = match notification_type {
-        TYPE_WAITLIST_JOINED => "waitlist_joined:",
-        TYPE_WAITLIST_PROMOTED => "waitlist_promoted:",
-        TYPE_SPEAKER_FALLBACK_UNAVAILABLE => "speaker_fallback_unavailable:",
-        _ => return None,
-    };
-    dedupe_key.strip_prefix(prefix)?.parse::<i64>().ok()
-}
-
 /// Parse `(application_id, optional decision)` from a transactional attendee `dedupe_key`.
 #[must_use]
 pub fn parse_attendee_application_dedupe_key(
@@ -330,6 +281,13 @@ pub fn parse_attendee_application_dedupe_key(
             let id = id_str.parse::<i64>().ok()?;
             let decision = dec_str.parse::<ApplicationDecision>().ok()?;
             Some((id, Some(decision)))
+        }
+        TYPE_ATTENDEE_REGISTRATION_REVOKED => {
+            let id = dedupe_key
+                .strip_prefix("attendee_registration_revoked:")?
+                .parse::<i64>()
+                .ok()?;
+            Some((id, None))
         }
         _ => None,
     }
@@ -466,51 +424,6 @@ pub fn parse_event_recipient_dedupe_key(
         event_str.parse::<i64>().ok()?,
         user_str.parse::<i64>().ok()?,
     ))
-}
-
-/// `dedupe_key` for a targeted extra-slot allocation email notification:
-/// `extra_slot_allocated:<allocation id>` (design `10.20.1`).
-#[must_use]
-pub fn extra_slot_allocated_dedupe_key(allocation_id: i64) -> String {
-    format!("{TYPE_EXTRA_SLOT_ALLOCATED}:{allocation_id}")
-}
-
-/// Parse `allocation_id` from `extra_slot_allocated:<allocation_id>`.
-#[must_use]
-pub fn parse_extra_slot_allocated_dedupe_key(dedupe_key: &str) -> Option<i64> {
-    dedupe_key
-        .strip_prefix("extra_slot_allocated:")?
-        .parse::<i64>()
-        .ok()
-}
-
-/// `dedupe_key` for one admin recipient of a stalled-pending alert:
-/// `admin.stalled_pending_alert:<event id>:<bucket>:<user id>` (design `10.20.1`).
-#[must_use]
-pub fn admin_stalled_pending_alert_recipient_dedupe_key(
-    event_id: i64,
-    bucket: i64,
-    user_id: i64,
-) -> String {
-    format!("admin.stalled_pending_alert:{event_id}:{bucket}:{user_id}")
-}
-
-/// Parse `(event_id, bucket, user_id)` from either
-/// `admin.stalled_pending_alert:<event_id>:<bucket>:<user_id>` or
-/// `admin_stalled_pending_alert:<event_id>:<bucket>:<user_id>`.
-#[must_use]
-pub fn parse_admin_stalled_pending_alert_dedupe_key(dedupe_key: &str) -> Option<(i64, i64, i64)> {
-    let rest = dedupe_key
-        .strip_prefix("admin.stalled_pending_alert:")
-        .or_else(|| dedupe_key.strip_prefix("admin_stalled_pending_alert:"))?;
-    let mut parts = rest.split(':');
-    let event_id = parts.next()?.parse::<i64>().ok()?;
-    let bucket = parts.next()?.parse::<i64>().ok()?;
-    let user_id = parts.next()?.parse::<i64>().ok()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some((event_id, bucket, user_id))
 }
 
 #[async_trait::async_trait]
@@ -677,7 +590,19 @@ mod tests {
         for t in EmailNotificationType::ALL {
             assert_eq!(t.as_str().parse::<EmailNotificationType>().unwrap(), t);
         }
-        assert_eq!(EmailNotificationType::ALL.len(), 15);
+        assert_eq!(EmailNotificationType::ALL.len(), 12);
+        for retired in [
+            "waitlist_joined",
+            "waitlist_promoted",
+            "speaker_fallback_unavailable",
+            "extra_slot_allocated",
+            "admin_stalled_pending_alert",
+        ] {
+            assert!(
+                retired.parse::<EmailNotificationType>().is_err(),
+                "{retired}"
+            );
+        }
         assert!("newsletter".parse::<EmailNotificationType>().is_err());
 
         assert_eq!(
@@ -713,43 +638,6 @@ mod tests {
                 TYPE_ATTENDEE_APPLICATION_RECEIVED,
                 "attendee_application_received:abc"
             ),
-            None
-        );
-    }
-
-    #[test]
-    fn v17_dedupe_keys_format_and_parse() {
-        assert_eq!(waitlist_joined_dedupe_key(5), "waitlist_joined:5");
-        assert_eq!(waitlist_promoted_dedupe_key(5), "waitlist_promoted:5");
-        assert_eq!(
-            speaker_fallback_unavailable_dedupe_key(9),
-            "speaker_fallback_unavailable:9"
-        );
-        assert_eq!(
-            parse_waitlist_dedupe_key(TYPE_WAITLIST_JOINED, "waitlist_joined:5"),
-            Some(5)
-        );
-        assert_eq!(
-            parse_waitlist_dedupe_key(TYPE_WAITLIST_PROMOTED, "waitlist_promoted:5"),
-            Some(5)
-        );
-        assert_eq!(
-            parse_waitlist_dedupe_key(
-                TYPE_SPEAKER_FALLBACK_UNAVAILABLE,
-                "speaker_fallback_unavailable:9"
-            ),
-            Some(9)
-        );
-        assert_eq!(
-            parse_waitlist_dedupe_key(TYPE_WAITLIST_JOINED, "waitlist_promoted:5"),
-            None
-        );
-        assert_eq!(
-            parse_waitlist_dedupe_key(TYPE_WAITLIST_JOINED, "waitlist_joined:x"),
-            None
-        );
-        assert_eq!(
-            parse_waitlist_dedupe_key(TYPE_EVENT_PUBLISHED, "waitlist_joined:5"),
             None
         );
     }
@@ -854,26 +742,6 @@ mod tests {
         assert_eq!(
             parse_event_recipient_dedupe_key(TYPE_EVENT_REMINDER_24H, "event_reminder_24h:7:42"),
             Some((7, 42))
-        );
-        assert_eq!(
-            extra_slot_allocated_dedupe_key(15),
-            "extra_slot_allocated:15"
-        );
-        assert_eq!(
-            parse_extra_slot_allocated_dedupe_key("extra_slot_allocated:15"),
-            Some(15)
-        );
-        assert_eq!(
-            admin_stalled_pending_alert_recipient_dedupe_key(7, 19850, 3),
-            "admin.stalled_pending_alert:7:19850:3"
-        );
-        assert_eq!(
-            parse_admin_stalled_pending_alert_dedupe_key("admin.stalled_pending_alert:7:19850:3"),
-            Some((7, 19850, 3))
-        );
-        assert_eq!(
-            parse_admin_stalled_pending_alert_dedupe_key("admin_stalled_pending_alert:7:19850:3"),
-            Some((7, 19850, 3))
         );
     }
 }

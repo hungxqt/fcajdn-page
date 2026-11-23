@@ -6,7 +6,7 @@
 //!   is proven blocked (`pg_blocking_pids`), the holder mutates and commits, and the call must
 //!   decide from the committed row.
 //! * **Randomised.** Calls are released together by one `Barrier`, each on its own task and pool
-//!   connection (`max_connections: 25`, `acquire_timeout` 10 s, `lock_timeout` 3 s).
+//!   connection (`max_connections: 25`, `acquire_timeout` 60 s, `lock_timeout` 3 s).
 //!
 //! The 19.3.1 counter invariant and 19.3.6 cross-table reconciliation report are checked after
 //! every scenario.
@@ -261,9 +261,9 @@ impl World {
             .db
             .query_all_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "INSERT INTO users (pid, email, password, name, role, status, email_verified_at, api_key) \
+                "INSERT INTO users (pid, email, password, name, role, status, email_verified_at, api_key, occupation_status, cloud_experience_band, job_title, linkedin_url, facebook_url) \
                  SELECT gen_random_uuid(), $1 || g || '@example.test', $2, 'Bulk User', $3, \
-                        'active', now(), 'bulk-' || gen_random_uuid() \
+                        'active', now(), 'bulk-' || gen_random_uuid(), 'working', '1_3', 'Engineer', 'https://www.linkedin.com/in/bulk', 'https://www.facebook.com/bulk' \
                  FROM generate_series(1, $4) AS g RETURNING id, pid",
                 [
                     tag.into(),
@@ -460,16 +460,9 @@ impl World {
             note.map(ToString::to_string),
         );
         Box::pin(async move {
-            registrations::approve_v110(
-                &ctx,
-                &admin,
-                &pid,
-                note,
-                true,
-                Some("Concurrent capacity test override".to_string()),
-            )
-            .await
-            .map(|o| Some(o.participation.pid.to_string()))
+            registrations::approve_confirmed(&ctx, &admin, &pid, note, true)
+                .await
+                .map(|o| Some(o.participation.pid.to_string()))
         })
     }
 
@@ -496,6 +489,7 @@ impl World {
         })
     }
 
+    #[allow(dead_code)]
     fn set_capacity(&self, event_pid: &str, capacity: i32) -> Job {
         let (ctx, admin, pid) = (
             self.ctx.clone(),
@@ -549,60 +543,6 @@ impl World {
 // ---------------------------------------------------------------------------------------------
 // TC-CON-01..05 (updated per design 15.7.4)
 // ---------------------------------------------------------------------------------------------
-
-/// TC-CON-01 (15.7.4): 50 users `apply` concurrently on 1 remaining seat -> all 50 create `pending`
-/// applications without holding seats; then 2 admins race to approve all 50 -> only 1 succeeds
-/// and 49 get `event_full`, with `registered_count == 10`. Also logs V55 p95 latency.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial]
-async fn tc_con_01_many_applications_no_seat_hold_then_race_approve() {
-    let w = world().await;
-    let holders = w.users("holder-", 9).await;
-    let contenders = w.users("contender-", 50).await;
-    let admins = w.admins("reviewer-", 2).await;
-    let (pid, id) = w.event(10, &holders, &[]).await;
-    assert_eq!(w.counts(id).await, (9, 9, 9));
-
-    let apply_jobs = contenders
-        .iter()
-        .map(|u| w.apply_default(u, &pid))
-        .collect();
-    let apply_run = many(apply_jobs, None).await;
-    assert_codes_in(&apply_run.outs, &["ok"], "TC-CON-01 apply");
-    assert_eq!(w.counts(id).await, (9, 9, 59));
-    assert_eq!(w.pending_count(id).await, 50);
-
-    let apply_p95 = apply_run.p95_ms();
-    let reg_pids: Vec<String> = apply_run
-        .outs
-        .into_iter()
-        .map(|o| o.unwrap().unwrap())
-        .collect();
-    let approve_jobs = reg_pids
-        .iter()
-        .enumerate()
-        .map(|(i, rpid)| w.approve_override(&admins[i % 2], rpid, None))
-        .collect();
-    let approve_run = many(approve_jobs, None).await;
-
-    assert_codes_in(
-        &approve_run.outs,
-        &["ok", "event_full", "service_unavailable"],
-        "TC-CON-01 approve",
-    );
-    let ok = count_code(&approve_run.outs, "ok");
-    let full = count_code(&approve_run.outs, "event_full");
-    let p95 = approve_run.p95_ms();
-    eprintln!(
-        "TC-CON-01: apply p95={apply_p95}ms; approve {ok} ok, {full} event_full, p95={p95}ms, peak={}",
-        approve_run.peak
-    );
-    assert_eq!(ok, 1, "exactly one approval claims the last seat");
-    assert!(approve_run.peak >= 2, "approvals did not overlap");
-    assert_eq!(w.counts(id).await, (10, 10, 59));
-    assert_eq!(w.pending_count(id).await, 49);
-    w.assert_invariant().await;
-}
 
 const CON_IN_FLIGHT: Option<usize> = Some(20);
 
@@ -737,61 +677,6 @@ async fn tc_con_04_interleaved_apply_approve_reject_withdraw_cancel() {
         "TC-CON-04",
         ROUNDS,
         &format!("ok={approved_ok}, event_full={full_count}, not_pending={rejected_ok}"),
-    );
-}
-
-/// TC-CON-05 / TC-CON-09: `capacity = 10`, `registered_count = 8`, 10 `pending` applications;
-/// PATCH `capacity = 8` races 10 approvals across rounds.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial]
-async fn tc_con_05_and_09_capacity_patch_races_approvals() {
-    const ROUNDS: u32 = 15;
-    let w = world().await;
-    let holders = w.users("h-", 8).await;
-    let applicants = w.users("app-", 10).await;
-    let admins = w.admins("rev-", 2).await;
-    let mut overlap = Overlap::default();
-    let (mut lowered, mut refused) = (0, 0);
-
-    for _ in 0..ROUNDS {
-        let (pid, id, pending_pids) = w.event_with_pending(10, &holders, &applicants, &[]).await;
-        let mut jobs = vec![w.set_capacity(&pid, 8)];
-        jobs.extend(
-            pending_pids
-                .iter()
-                .enumerate()
-                .map(|(i, rpid)| w.approve_override(&admins[i % 2], rpid, None)),
-        );
-        let run = many(jobs, None).await;
-        overlap.record(run.peak >= 2);
-
-        let (patch, approves) = run.outs.split_at(1);
-        assert_codes_in(approves, &["ok", "event_full"], "TC-CON-09 approve");
-        let event = row(&w.ctx, &pid).await;
-        let (counter, registered, _) = w.counts(id).await;
-        let ok = i64::try_from(count_code(approves, "ok")).unwrap();
-        match code(&patch[0]) {
-            "ok" => {
-                lowered += 1;
-                assert_eq!(event.capacity, 8);
-                assert_eq!(ok, 0, "after PATCH cap=8 every approval returns event_full");
-                assert_eq!((counter, registered), (8, 8));
-            }
-            "capacity_below_registrations" => {
-                refused += 1;
-                assert_eq!(event.capacity, 10);
-                assert!((1..=2).contains(&ok));
-                assert_eq!((counter, registered), (8 + ok, 8 + ok));
-            }
-            other => panic!("PATCH answered {other}: {:?}", patch[0]),
-        }
-        assert!(counter <= i64::from(event.capacity));
-        w.assert_invariant().await;
-    }
-    overlap.finish(
-        "TC-CON-05/09",
-        ROUNDS,
-        &format!("PATCH applied {lowered}, refused {refused}"),
     );
 }
 
@@ -1008,13 +893,13 @@ async fn apply_and_approve_wait_for_the_event_row_and_see_committed_changes() {
     let users = w.users("u-", 4).await;
     let admin = actor_of(&w.admin);
 
-    // 1. Apply sees event filled before commit -> 409 event_full
+    // 1. Apply never looks at capacity: it is accepted even though the event was filled before commit
     let (pid, id) = w.event(1, &[], &[]).await;
     let taken = format!(
         "{}; INSERT INTO attendee_applications (pid, participation_id, participation_type, reason, submitted_at, reviewed_by, reviewed_at) \
          SELECT gen_random_uuid(), p.id, 'attendee', '{VALID_REASON}', now(), {}, now() \
          FROM event_participations p WHERE p.event_id = {id} AND p.user_id = {}; \
-         UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = {id}",
+         UPDATE events SET registered_count = 1 WHERE id = {id}",
         registration_insert_sql(id, users[1].id, &[]),
         w.admin.id,
         users[1].id,
@@ -1027,8 +912,8 @@ async fn apply_and_approve_wait_for_the_event_row_and_see_committed_changes() {
         w.apply_default(&users[0], &pid),
     )
     .await;
-    assert_eq!(code(&out), "event_full", "{out:?}");
-    assert_eq!(w.counts(id).await, (1, 1, 1));
+    assert_eq!(code(&out), "ok", "{out:?}");
+    assert_eq!(w.counts(id).await, (1, 1, 2));
     w.assert_invariant().await;
 
     // 2. Apply sees event cancelled before commit -> 409 event_not_open_for_registration(cancelled)
@@ -1048,13 +933,13 @@ async fn apply_and_approve_wait_for_the_event_row_and_see_committed_changes() {
     assert_eq!(reason(&out), Some("cancelled"));
     w.assert_invariant().await;
 
-    // 3. Approve sees event filled by another transaction -> 409 event_full, stays pending
+    // 3. Approve sees event filled by another transaction -> 409 confirmation_required, stays pending
     let (pid, id, reg_pids) = w.event_with_pending(1, &[], &users[..1], &[]).await;
     let fill = format!(
         "{}; INSERT INTO attendee_applications (pid, participation_id, participation_type, reason, submitted_at, reviewed_by, reviewed_at) \
          SELECT gen_random_uuid(), p.id, 'attendee', '{VALID_REASON}', now(), {}, now() \
          FROM event_participations p WHERE p.event_id = {id} AND p.user_id = {}; \
-         UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = {id}",
+         UPDATE events SET registered_count = 1 WHERE id = {id}",
         registration_insert_sql(id, users[3].id, &[]),
         w.admin.id,
         users[3].id,
@@ -1067,7 +952,7 @@ async fn apply_and_approve_wait_for_the_event_row_and_see_committed_changes() {
         w.approve(&admin, &reg_pids[0], None),
     )
     .await;
-    assert_eq!(code(&out), "event_full");
+    assert_eq!(code(&out), "confirmation_required");
     assert_eq!(w.pending_count(id).await, 1);
     assert_eq!(w.counts(id).await, (1, 1, 2));
 
@@ -1118,7 +1003,7 @@ async fn cancel_waits_for_the_event_and_registration_rows_and_does_not_decrement
     let (_, id) = w.event(10, &holders[1..2], &[]).await;
     let reg = w.registration_pid(id, holders[1].id).await;
     let closed = format!(
-        "UPDATE events SET cancellation_deadline = now() - interval '1 hour' WHERE id = {id}"
+        "UPDATE events SET registration_closes_at = now() - interval '1 hour' WHERE id = {id}"
     );
     let out = blocked_then(
         &w.ctx,
@@ -1128,7 +1013,8 @@ async fn cancel_waits_for_the_event_and_registration_rows_and_does_not_decrement
         w.cancel_registration(&holders[1], &reg),
     )
     .await;
-    assert_eq!(code(&out), "cancellation_window_closed");
+    // Closed registration never blocks a cancellation.
+    assert_eq!(code(&out), "ok", "{out:?}");
     w.assert_invariant().await;
 
     let (_, id) = w.event(10, &holders[2..], &[]).await;
@@ -1153,9 +1039,7 @@ async fn cancel_waits_for_the_event_and_registration_rows_and_does_not_decrement
     assert_eq!(w.counts(id).await, (1, 0, 1));
     exec(
         &w.ctx,
-        &format!(
-            "UPDATE events SET registered_count = 0, general_registered_count = 0 WHERE id = {id}"
-        ),
+        &format!("UPDATE events SET registered_count = 0 WHERE id = {id}"),
     )
     .await;
     w.assert_invariant().await;
@@ -1419,13 +1303,12 @@ async fn tc_app_04_05_06_20_approve_reject_idempotency_and_self_review() {
         .await
         .expect_err("self-approve forbidden");
     assert_eq!(self_app.code(), "forbidden");
-    let adm_approved = registrations::approve_v110(
+    let adm_approved = registrations::approve_confirmed(
         &w.ctx,
         &admins[1],
         &p_adm0.pid.to_string(),
         Some("LGTM".into()),
         true,
-        Some("test: approve admin's own app out of order".to_string()),
     )
     .await
     .unwrap();
@@ -1524,16 +1407,9 @@ async fn tc_app_07_08_withdraw_and_cancel_transitions() {
         .unwrap();
 
     // Approve p1 so registered_count = 1 (out of FIFO order, needs override).
-    registrations::approve_v110(
-        &w.ctx,
-        &admin,
-        &p1.pid.to_string(),
-        None,
-        true,
-        Some("test: approve out of order".to_string()),
-    )
-    .await
-    .unwrap();
+    registrations::approve_confirmed(&w.ctx, &admin, &p1.pid.to_string(), None, true)
+        .await
+        .unwrap();
     // Reject p2.
     registrations::reject(&w.ctx, &admin, &p2.pid.to_string(), "Not selected")
         .await
@@ -1564,6 +1440,16 @@ async fn tc_app_07_08_withdraw_and_cancel_transitions() {
         AppError::RegistrationNotPending { status: Some(ref s) } if s == "cancelled"
     ));
 
+    // The rejection e-mail went out (finalize): the applicant knows, so it can no longer be withdrawn.
+    // (A still-masked rejection can be withdrawn silently, see CR-A10.)
+    exec(
+        &w.ctx,
+        &format!(
+            "UPDATE attendee_applications SET rejection_notified_at = now() WHERE participation_id = {}",
+            p2.id
+        ),
+    )
+    .await;
     // Cancelling rejected application -> 409 registration_not_active { status: "rejected" }.
     let rej_cancel = registrations::cancel(&w.ctx, &users[2], &p2.pid.to_string())
         .await
@@ -1588,44 +1474,6 @@ async fn tc_app_07_08_withdraw_and_cancel_transitions() {
     assert_eq!(ev1_again.registered_count, 0);
     assert_eq!(w.counts(id).await, (0, 0, 3));
     w.assert_invariant().await;
-}
-
-/// TC-APP-09: `capacity = 3`, 20 pending apps, 2 admins race 10 approvals each, repeated 30 rounds.
-/// Every round: exactly 3 `ok`, 17 `event_full`, `registered_count = 3`, zero 500/deadlock.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial]
-async fn tc_app_09_concurrent_approvals_do_not_exceed_capacity() {
-    const ROUNDS: u32 = 30;
-    let w = world().await;
-    let admins = w.admins("adm09-", 2).await;
-    let applicants = w.users("u09-", 20).await;
-    let mut overlap = Overlap::default();
-    let mut all_p95 = Vec::new();
-
-    for _ in 0..ROUNDS {
-        let (_, id, reg_pids) = w.event_with_pending(3, &[], &applicants, &[]).await;
-        let jobs = reg_pids
-            .iter()
-            .enumerate()
-            .map(|(i, rpid)| w.approve_override(&admins[i % 2], rpid, None))
-            .collect();
-        let run = many(jobs, None).await;
-        overlap.record(run.peak >= 2);
-        all_p95.push(run.p95_ms());
-
-        assert_codes_in(&run.outs, &["ok", "event_full"], "TC-APP-09");
-        assert_eq!(count_code(&run.outs, "ok"), 3);
-        assert_eq!(count_code(&run.outs, "event_full"), 17);
-        assert_eq!(w.counts(id).await, (3, 3, 20));
-        assert_eq!(w.pending_count(id).await, 17);
-        w.assert_invariant().await;
-    }
-    let max_p95 = all_p95.into_iter().max().unwrap_or(0);
-    overlap.finish(
-        "TC-APP-09",
-        ROUNDS,
-        &format!("exact 3/17 every round, max_round_p95={max_p95}ms"),
-    );
 }
 
 /// TC-APP-10: 10 tasks (alternating 2 admins) approve the same `pending` app across 50 rounds.
@@ -1741,11 +1589,11 @@ async fn tc_app_12_concurrent_withdraw_vs_approve() {
 #[serial]
 async fn tc_app_13_14_reapply_never_reactivates_and_enforces_limit() {
     let w = world().await;
-    let admin = actor_of(&w.admin);
+    let _admin = actor_of(&w.admin);
     let users = w.users("u13-", 2).await;
     let (pid, id) = w.event(10, &[], &[]).await;
 
-    // Repeated withdraw + reject cycles up to 5 historical attendee rows -> 5 distinct PIDs!
+    // Repeated withdraw cycles up to 5 historical attendee rows -> 5 distinct PIDs!
     let mut seen_pids = Vec::new();
     for attempt in 0..5 {
         let (part, _, _) = registrations::apply(
@@ -1762,15 +1610,9 @@ async fn tc_app_13_14_reapply_never_reactivates_and_enforces_limit() {
         );
         seen_pids.push(part.pid);
 
-        if attempt % 2 == 0 {
-            registrations::reject(&w.ctx, &admin, &part.pid.to_string(), "Not this round")
-                .await
-                .unwrap();
-        } else {
-            registrations::cancel(&w.ctx, &users[0], &part.pid.to_string())
-                .await
-                .unwrap();
-        }
+        registrations::cancel(&w.ctx, &users[0], &part.pid.to_string())
+            .await
+            .unwrap();
     }
     assert_eq!(w.counts(id).await, (0, 0, 5));
 
@@ -1808,20 +1650,21 @@ async fn tc_app_13_14_reapply_never_reactivates_and_enforces_limit() {
     w.assert_invariant().await;
 }
 
-/// TC-APP-15: active speaker <-> attendee conflicts return structured `participation_conflict`,
+/// TC-APP-15: speaker and attendee applications are independent, except an approved speaker
+/// cannot apply as attendee,
 /// while rejected/withdrawn speaker can apply as attendee without changing `approved_speaker_count`.
 #[tokio::test]
 #[serial]
 async fn tc_app_15_speaker_conflict_both_directions() {
     let w = world().await;
     let admin = actor_of(&w.admin);
-    let users = w.users("u15-", 3).await;
+    let users = w.users("u15-", 4).await;
     let (pid, _) = w
         .event(10, &[], &[("speaker_applications_enabled", "true")])
         .await;
 
     // 1. u0 has pending speaker submission -> attendee apply gets ParticipationConflict(speaker, submission_id)
-    let (sub0, _, _, _) = speaker_submissions::submit_proposal(
+    let (sub0, _, _, result0) = speaker_submissions::submit_proposal(
         &w.ctx,
         &users[0],
         &pid,
@@ -1832,30 +1675,26 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             tags: vec![],
             estimated_duration_minutes: None,
             notes_to_admin: None,
-            attendee_fallback_requested: None,
-            attendee_fallback_reason: None,
+            apply_as_attendee: None,
+            attendee_reason: None,
             speaker_share_slides: None,
         },
     )
     .await
     .unwrap();
-    let err = registrations::apply(&w.ctx, &users[0], &pid, VALID_REASON)
+    // A pending speaker proposal no longer blocks the attendee application (independent roles).
+    let (both, _, _) = registrations::apply(&w.ctx, &users[0], &pid, VALID_REASON)
         .await
-        .expect_err("active speaker blocks attendee apply");
-    assert!(matches!(
-        err,
-        AppError::ParticipationConflict {
-            participation_type: Some("speaker"),
-            registration_id: None,
-            submission_id: Some(sid),
-        } if sid == sub0.pid
-    ));
+        .unwrap();
+    assert_eq!(both.status, "pending");
+    let _ = sub0;
+    assert_eq!(result0, "not_requested");
 
-    // 2. u1 has pending attendee application -> speaker submit_proposal gets ParticipationConflict(attendee, registration_id)
+    // 2. A pending attendee application does not block a speaker proposal.
     let (part1, _, _) = registrations::apply(&w.ctx, &users[1], &pid, VALID_REASON)
         .await
         .unwrap();
-    let spk_err = speaker_submissions::submit_proposal(
+    let (sub1, _, _, result1) = speaker_submissions::submit_proposal(
         &w.ctx,
         &users[1],
         &pid,
@@ -1866,20 +1705,21 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             tags: vec![],
             estimated_duration_minutes: None,
             notes_to_admin: None,
-            attendee_fallback_requested: None,
-            attendee_fallback_reason: None,
+            apply_as_attendee: Some(true),
+            attendee_reason: None,
             speaker_share_slides: None,
         },
     )
     .await
-    .expect_err("pending attendee blocks speaker submit");
+    .expect("pending attendee and speaker rows coexist");
+    assert_eq!(part1.status, "pending");
+    assert_eq!(sub1.topic_title, "Talk idea");
+    assert_eq!(result1, "already_exists");
     assert!(matches!(
-        spk_err,
-        AppError::ParticipationConflict {
-            participation_type: Some("attendee"),
-            registration_id: Some(rid),
-            submission_id: None,
-        } if rid == part1.pid
+        registrations::apply(&w.ctx, &users[1], &pid, VALID_REASON)
+            .await
+            .expect_err("the existing attendee application remains independent"),
+        AppError::AlreadyApplied { .. }
     ));
 
     // 3. u2 speaker is rejected -> attendee apply succeeds!
@@ -1894,8 +1734,8 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             tags: vec![],
             estimated_duration_minutes: None,
             notes_to_admin: None,
-            attendee_fallback_requested: None,
-            attendee_fallback_reason: None,
+            apply_as_attendee: None,
+            attendee_reason: None,
             speaker_share_slides: None,
         },
     )
@@ -1909,6 +1749,30 @@ async fn tc_app_15_speaker_conflict_both_directions() {
         .unwrap();
     assert_eq!(part2.status, "pending");
     assert_eq!(ev2.approved_speaker_count, 0);
+
+    // 4. One submit request creates a pending speaker and attendee application atomically.
+    let (_, _, _, _) = speaker_submissions::submit_proposal(
+        &w.ctx,
+        &users[3],
+        &pid,
+        NewProposalInput {
+            topic_title: "Two independent applications".into(),
+            topic_description: None,
+            speaker_bio: None,
+            tags: vec![],
+            estimated_duration_minutes: None,
+            notes_to_admin: None,
+            apply_as_attendee: Some(true),
+            attendee_reason: None,
+            speaker_share_slides: None,
+        },
+    )
+    .await
+    .unwrap();
+    let duplicate = registrations::apply(&w.ctx, &users[3], &pid, VALID_REASON)
+        .await
+        .expect_err("the atomic speaker submit also inserted the attendee row");
+    assert!(matches!(duplicate, AppError::AlreadyApplied { .. }));
     w.assert_invariant().await;
 }
 
@@ -1922,27 +1786,21 @@ async fn tc_app_19_21_22_23_windows_suspension_queues_and_counts() {
     let admin = actor_of(&w.admin);
     let users = w.users("u19-", 4).await;
 
-    // 1. Capacity = 1 with two pending apps -> approve first to fill seat -> apply & second approve
-    //    both hit event_full; holder cancels -> second approve succeeds (TC-APP-21).
+    // 1. Capacity = 1 with two pending apps -> approve first to fill seat -> the second approve needs
+    //    confirmation (advisory capacity); holder cancels -> it succeeds (TC-APP-21).
     let (ev_pid, ev_id, reg_pids) = w.event_with_pending(1, &[], &users[..2], &[]).await;
     registrations::approve(&w.ctx, &admin, &reg_pids[0], None)
         .await
         .unwrap();
     assert_eq!(
-        registrations::apply(&w.ctx, &users[2], &ev_pid, VALID_REASON)
-            .await
-            .expect_err("full event rejects apply")
-            .code(),
-        "event_full"
-    );
-    assert_eq!(
         registrations::approve(&w.ctx, &admin, &reg_pids[1], None)
             .await
-            .expect_err("full event keeps app pending")
+            .expect_err("full event keeps app pending without confirmation")
             .code(),
-        "event_full"
+        "confirmation_required"
     );
     assert_eq!(w.pending_count(ev_id).await, 1);
+    let _ = &ev_pid;
 
     // Cancel holder -> capacity free -> approve succeeds!
     registrations::cancel(&w.ctx, &users[0], &reg_pids[0])
@@ -2064,24 +1922,15 @@ async fn tc_app_19_21_22_23_windows_suspension_queues_and_counts() {
     .unwrap();
     assert_eq!(my_page.meta.total_items, 1);
 
-    // Reactivating a suspended user lets them apply and be approved (TC-APP-22).
+    // Reactivating a suspended user changes nothing for the rejected application: they cannot
+    // apply again (BR-06) and reactivation never promotes or re-approves anyone (TC-APP-22).
     let reactivated_u2 = admin_users::reactivate(&w.ctx, &admin, &users[2].pid.to_string())
         .await
         .unwrap();
-    let (re_part, _, _) =
-        registrations::apply(&w.ctx, &actor_of(&reactivated_u2), &ev2_pid, VALID_REASON)
-            .await
-            .unwrap();
-    registrations::approve_v110(
-        &w.ctx,
-        &admin,
-        &re_part.pid.to_string(),
-        None,
-        true,
-        Some("Reactivated applicant test override".to_string()),
-    )
-    .await
-    .unwrap();
+    let again = registrations::apply(&w.ctx, &actor_of(&reactivated_u2), &ev2_pid, VALID_REASON)
+        .await
+        .expect_err("a rejected applicant cannot apply again");
+    assert_eq!(again.code(), "already_applied");
     let my_page_after = registrations::list_mine_with_applications(
         &w.ctx,
         &users[2],
@@ -2093,7 +1942,7 @@ async fn tc_app_19_21_22_23_windows_suspension_queues_and_counts() {
     )
     .await
     .unwrap();
-    assert_eq!(my_page_after.meta.total_items, 2);
+    assert_eq!(my_page_after.meta.total_items, 1);
 
     // 3. TC-APP-19: started / cancelled / completed effective_status & withdrawal_window_closed.
     exec(
@@ -2145,9 +1994,9 @@ async fn tc_app_19_21_22_23_windows_suspension_queues_and_counts() {
     assert_eq!(
         registrations::approve(&w.ctx, &admin, &reg3_pids[0], None)
             .await
-            .expect_err("reduced capacity blocks approval")
+            .expect_err("reduced capacity needs confirmation")
             .code(),
-        "event_full"
+        "confirmation_required"
     );
     assert_eq!(
         events::update(
@@ -2186,41 +2035,6 @@ async fn tc_app_19_21_22_23_windows_suspension_queues_and_counts() {
     assert_eq!(w.counts(ev3_id).await, (3, 3, 3));
 
     let _ = TimeFilter::All;
-    w.assert_invariant().await;
-}
-
-/// TC-CON-07: `capacity = 100`, 300 pending applications, 4 admins approve 75 each concurrently ->
-/// exact 100 `ok`, 200 `event_full`, `registered_count = 100`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial]
-async fn tc_con_07_four_admins_approve_three_hundred_pending_to_capacity_hundred() {
-    let w = world().await;
-    let admins = w.admins("adm07-", 4).await;
-    let applicants = w.users("u07scale-", 300).await;
-    let (_, id, reg_pids) = w.event_with_pending(100, &[], &applicants, &[]).await;
-
-    let jobs = reg_pids
-        .iter()
-        .enumerate()
-        .map(|(i, rpid)| w.approve_override(&admins[i % 4], rpid, None))
-        .collect();
-    let started = Instant::now();
-    let run = many(jobs, CON_IN_FLIGHT).await;
-    let elapsed = started.elapsed();
-
-    assert_codes_in(&run.outs, &["ok", "event_full"], "TC-CON-07");
-    let ok = count_code(&run.outs, "ok");
-    let full = count_code(&run.outs, "event_full");
-    eprintln!(
-        "TC-CON-07: {ok} ok, {full} event_full, p95={}ms, peak={}, total={elapsed:?}",
-        run.p95_ms(),
-        run.peak
-    );
-    assert_eq!(ok, 100);
-    assert_eq!(full, 200);
-    assert!(run.peak >= 2);
-    assert_eq!(w.counts(id).await, (100, 100, 300));
-    assert_eq!(w.pending_count(id).await, 200);
     w.assert_invariant().await;
 }
 

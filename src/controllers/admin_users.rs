@@ -58,7 +58,11 @@ pub struct UserListQuery {
     pub status: Option<String>,
     pub verification: Option<String>,
     #[serde(default, deserialize_with = "single_line_opt")]
-    #[validate(length(min = 2, max = 100, message = "q phải từ 2 đến 100 ký tự."))]
+    #[validate(length(
+        min = 2,
+        max = 100,
+        message = "The search query must be between 2 and 100 characters."
+    ))]
     pub q: Option<String>,
     pub sort: Option<String>,
     #[serde(flatten)]
@@ -69,7 +73,11 @@ pub struct UserListQuery {
 #[derive(Debug, Deserialize, Validate)]
 pub struct SuspendParams {
     #[serde(deserialize_with = "single_line")]
-    #[validate(length(min = 1, max = 1000, message = "Lý do phải từ 1 đến 1000 ký tự."))]
+    #[validate(length(
+        min = 1,
+        max = 1000,
+        message = "The reason must be between 1 and 1,000 characters."
+    ))]
     pub reason: String,
 }
 
@@ -84,7 +92,7 @@ fn require_confirm(confirm: &bool) -> std::result::Result<(), ValidationError> {
         Ok(())
     } else {
         let mut err = ValidationError::new("confirmation_required");
-        err.message = Some("Hãy xác nhận xác minh tài khoản.".into());
+        err.message = Some("Confirm that the account has been verified.".into());
         Err(err)
     }
 }
@@ -94,7 +102,11 @@ pub struct VerifyAccountParams {
     #[validate(custom(function = "require_confirm"))]
     pub confirm: bool,
     #[serde(default, deserialize_with = "multi_line_nonempty_opt")]
-    #[validate(length(min = 1, max = 1000, message = "Lý do phải từ 1 đến 1000 ký tự."))]
+    #[validate(length(
+        min = 1,
+        max = 1000,
+        message = "The reason must be between 1 and 1,000 characters."
+    ))]
     pub reason: Option<String>,
 }
 
@@ -186,7 +198,7 @@ pub struct ReactivateParams {
     #[validate(length(
         min = 1,
         max = 500,
-        message = "Lý do kích hoạt lại phải từ 1 đến 500 ký tự."
+        message = "The reactivation reason must be between 1 and 500 characters."
     ))]
     pub reason: Option<String>,
 }

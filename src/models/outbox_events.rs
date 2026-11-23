@@ -22,12 +22,7 @@ pub const EVENT_PUBLISHED: &str = "event.published";
 pub const ATTENDEE_APPLICATION_RECEIVED: &str = "attendee_application.received";
 /// Event type for attendee application reviewed notifications (`ck_outbox_events_type`).
 pub const ATTENDEE_APPLICATION_REVIEWED: &str = "attendee_application.reviewed";
-/// Event type for an attendee joining the waiting list (`ck_outbox_events_type`, v1.7).
-pub const WAITLIST_JOINED: &str = "waitlist.joined";
-/// Event type for a waiting-list row promoted to `pending` (`ck_outbox_events_type`, v1.7).
-pub const WAITLIST_PROMOTED: &str = "waitlist.promoted";
-/// Event type for a speaker fallback that could not be activated (`ck_outbox_events_type`, v1.7).
-pub const SPEAKER_FALLBACK_UNAVAILABLE: &str = "speaker_fallback.unavailable";
+pub const ATTENDEE_REGISTRATION_REVOKED: &str = "attendee_registration.revoked";
 /// Event type for cancelled event notifications (`ck_outbox_events_type`, Wave 1 Feature 1).
 pub const EVENT_CANCELLED: &str = "event.cancelled";
 /// Event type for event schedule/venue change notifications (`ck_outbox_events_type`, Wave 1 Feature 1).
@@ -42,21 +37,13 @@ pub const SPEAKER_SUBMISSION_REVIEWED: &str = "speaker_submission.reviewed";
 pub const SPEAKER_SUBMISSION_REVOKED: &str = "speaker_submission.revoked";
 /// Event type for speaker submission revision-requested notifications (`ck_outbox_events_type`, Wave 2 F10).
 pub const SPEAKER_SUBMISSION_REVISION_REQUESTED: &str = "speaker_submission.revision_requested";
-/// Event type for targeted extra-slot allocation notifications (`ck_outbox_events_type`, v1.10).
-pub const EXTRA_SLOT_ALLOCATED: &str = "extra_slot.allocated";
-/// Event type for operational stalled-pending admin alerts (`ck_outbox_events_type`, v1.10).
-pub const ADMIN_STALLED_PENDING_ALERT: &str = "admin.stalled_pending_alert";
+pub const ADMIN_FINALIZE_REMINDER: &str = "admin.finalize_reminder";
 /// `aggregate_type` of an event row.
 pub const AGGREGATE_EVENT: &str = "event";
 /// `aggregate_type` of an attendee application row.
 pub const AGGREGATE_ATTENDEE_APPLICATION: &str = "attendee_application";
-/// `aggregate_type` of a speaker submission fallback row (v1.7).
-pub const AGGREGATE_SPEAKER_SUBMISSION_FALLBACK: &str = "speaker_submission_fallback";
 /// `aggregate_type` of a speaker submission row (Wave 1 Feature 1).
 pub const AGGREGATE_SPEAKER_SUBMISSION: &str = "speaker_submission";
-/// `aggregate_type` of a targeted extra-slot allocation row (v1.10).
-pub const AGGREGATE_EXTRA_SLOT_ALLOCATION: &str = "extra_slot_allocation";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutboxStatus {
     Pending,
@@ -113,27 +100,6 @@ pub fn attendee_application_reviewed_dedupe_key(application_id: i64, decision: &
     format!("attendee_application_reviewed:{application_id}:{decision}")
 }
 
-/// `dedupe_key` of the outbox row for a waiting-list join: `waitlist_joined:<application id>`
-/// (design 10.18).
-#[must_use]
-pub fn waitlist_joined_dedupe_key(application_id: i64) -> String {
-    format!("waitlist_joined:{application_id}")
-}
-
-/// `dedupe_key` of the outbox row for a waiting-list promotion:
-/// `waitlist_promoted:<application id>` (design 10.18).
-#[must_use]
-pub fn waitlist_promoted_dedupe_key(application_id: i64) -> String {
-    format!("waitlist_promoted:{application_id}")
-}
-
-/// `dedupe_key` of the outbox row for an unavailable speaker fallback:
-/// `speaker_fallback_unavailable:<fallback id>` (design 10.18).
-#[must_use]
-pub fn speaker_fallback_unavailable_dedupe_key(fallback_id: i64) -> String {
-    format!("speaker_fallback_unavailable:{fallback_id}")
-}
-
 /// `dedupe_key` of the outbox row for a submitted speaker proposal:
 /// `speaker_submission_received:<submission id>`.
 #[must_use]
@@ -166,28 +132,6 @@ pub fn event_schedule_changed_dedupe_key(event_id: i64, schedule_revision: i32) 
 #[must_use]
 pub fn event_reminder_24h_dedupe_key(event_id: i64) -> String {
     format!("{EVENT_REMINDER_24H}:{event_id}")
-}
-
-/// `dedupe_key` of the outbox row for a targeted extra-slot allocation:
-/// `extra_slot_allocated:<allocation id>` (design `10.20.1`).
-#[must_use]
-pub fn extra_slot_allocated_dedupe_key(allocation_id: i64) -> String {
-    format!("extra_slot_allocated:{allocation_id}")
-}
-
-/// Compute the deterministic cooldown bucket `floor(now_epoch_secs / (cooldown_hours * 3600))`
-/// for `admin.stalled_pending_alert` (`design 5.13.4`).
-#[must_use]
-pub fn stalled_alert_cooldown_bucket(now_epoch_secs: i64, cooldown_hours: i64) -> i64 {
-    let window_secs = cooldown_hours.max(1).saturating_mul(3600);
-    now_epoch_secs.div_euclid(window_secs)
-}
-
-/// `dedupe_key` of the outbox row for a stalled-pending admin alert:
-/// `admin.stalled_pending_alert:<event id>:<cooldown bucket>` (design `10.20.1`, `5.13.4`).
-#[must_use]
-pub fn admin_stalled_pending_alert_dedupe_key(event_id: i64, cooldown_bucket: i64) -> String {
-    format!("{ADMIN_STALLED_PENDING_ALERT}:{event_id}:{cooldown_bucket}")
 }
 
 #[async_trait::async_trait]
@@ -329,31 +273,11 @@ RETURNING id",
         insert_attendee_application_reviewed(db, application_id, decision).await
     }
 
-    /// Insert a `waitlist.joined` outbox row (`ON CONFLICT DO NOTHING`).
-    pub async fn insert_waitlist_joined<C: ConnectionTrait>(
+    pub async fn insert_attendee_registration_revoked<C: ConnectionTrait>(
         db: &C,
         application_id: i64,
-        source_type: &str,
     ) -> Result<Option<i64>, DbErr> {
-        insert_waitlist_joined(db, application_id, source_type).await
-    }
-
-    /// Insert a `waitlist.promoted` outbox row (`ON CONFLICT DO NOTHING`).
-    pub async fn insert_waitlist_promoted<C: ConnectionTrait>(
-        db: &C,
-        application_id: i64,
-        promoted_mode: &str,
-    ) -> Result<Option<i64>, DbErr> {
-        insert_waitlist_promoted(db, application_id, promoted_mode).await
-    }
-
-    /// Insert a `speaker_fallback.unavailable` outbox row (`ON CONFLICT DO NOTHING`).
-    pub async fn insert_speaker_fallback_unavailable<C: ConnectionTrait>(
-        db: &C,
-        fallback_id: i64,
-        outcome_reason: &str,
-    ) -> Result<Option<i64>, DbErr> {
-        insert_speaker_fallback_unavailable(db, fallback_id, outcome_reason).await
+        insert_attendee_registration_revoked(db, application_id).await
     }
 }
 
@@ -407,74 +331,19 @@ RETURNING id",
     .transpose()
 }
 
-pub async fn insert_waitlist_joined<C: ConnectionTrait>(
+pub async fn insert_attendee_registration_revoked<C: ConnectionTrait>(
     db: &C,
     application_id: i64,
-    source_type: &str,
 ) -> Result<Option<i64>, DbErr> {
     db.query_one_raw(stmt(
-        r"INSERT INTO outbox_events
-       (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
-VALUES ($1::text, $2::text, $3::bigint, $4::text,
-        jsonb_build_object('application_id', $3::bigint, 'source_type', $5::text))
-ON CONFLICT (dedupe_key) DO NOTHING
-RETURNING id",
+        r"INSERT INTO outbox_events (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
+VALUES ($1::text, $2::text, $3::bigint, $4::text, jsonb_build_object('application_id', $3::bigint))
+ON CONFLICT (dedupe_key) DO NOTHING RETURNING id",
         vec![
-            WAITLIST_JOINED.into(),
+            ATTENDEE_REGISTRATION_REVOKED.into(),
             AGGREGATE_ATTENDEE_APPLICATION.into(),
             application_id.into(),
-            waitlist_joined_dedupe_key(application_id).into(),
-            source_type.into(),
-        ],
-    ))
-    .await?
-    .map(|row| row.try_get::<i64>("", "id"))
-    .transpose()
-}
-
-pub async fn insert_waitlist_promoted<C: ConnectionTrait>(
-    db: &C,
-    application_id: i64,
-    promoted_mode: &str,
-) -> Result<Option<i64>, DbErr> {
-    db.query_one_raw(stmt(
-        r"INSERT INTO outbox_events
-       (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
-VALUES ($1::text, $2::text, $3::bigint, $4::text,
-        jsonb_build_object('application_id', $3::bigint, 'promoted_mode', $5::text))
-ON CONFLICT (dedupe_key) DO NOTHING
-RETURNING id",
-        vec![
-            WAITLIST_PROMOTED.into(),
-            AGGREGATE_ATTENDEE_APPLICATION.into(),
-            application_id.into(),
-            waitlist_promoted_dedupe_key(application_id).into(),
-            promoted_mode.into(),
-        ],
-    ))
-    .await?
-    .map(|row| row.try_get::<i64>("", "id"))
-    .transpose()
-}
-
-pub async fn insert_speaker_fallback_unavailable<C: ConnectionTrait>(
-    db: &C,
-    fallback_id: i64,
-    outcome_reason: &str,
-) -> Result<Option<i64>, DbErr> {
-    db.query_one_raw(stmt(
-        r"INSERT INTO outbox_events
-       (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
-VALUES ($1::text, $2::text, $3::bigint, $4::text,
-        jsonb_build_object('fallback_id', $3::bigint, 'outcome_reason', $5::text))
-ON CONFLICT (dedupe_key) DO NOTHING
-RETURNING id",
-        vec![
-            SPEAKER_FALLBACK_UNAVAILABLE.into(),
-            AGGREGATE_SPEAKER_SUBMISSION_FALLBACK.into(),
-            fallback_id.into(),
-            speaker_fallback_unavailable_dedupe_key(fallback_id).into(),
-            outcome_reason.into(),
+            format!("attendee_registration_revoked:{application_id}").into(),
         ],
     ))
     .await?
@@ -527,12 +396,22 @@ pub async fn insert_speaker_submission_reviewed<C: ConnectionTrait>(
     submission_id: i64,
     decision: SpeakerReviewDecision,
 ) -> Result<Option<i64>, DbErr> {
+    insert_speaker_submission_reviewed_with_transfer(db, submission_id, decision, false).await
+}
+
+pub async fn insert_speaker_submission_reviewed_with_transfer<C: ConnectionTrait>(
+    db: &C,
+    submission_id: i64,
+    decision: SpeakerReviewDecision,
+    attendee_application_cancelled: bool,
+) -> Result<Option<i64>, DbErr> {
     let dedupe_key = speaker_submission_reviewed_dedupe_key(submission_id, decision.as_str());
     db.query_one_raw(stmt(
         r"INSERT INTO outbox_events
        (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
 VALUES ($1::text, $2::text, $3::bigint, $4::text,
-        jsonb_build_object('submission_id', $3::bigint, 'decision', $5::text))
+        jsonb_build_object('submission_id', $3::bigint, 'decision', $5::text,
+                           'attendee_application_cancelled', $6::boolean))
 ON CONFLICT (dedupe_key) DO NOTHING
 RETURNING id",
         vec![
@@ -541,6 +420,7 @@ RETURNING id",
             submission_id.into(),
             dedupe_key.into(),
             decision.as_str().into(),
+            attendee_application_cancelled.into(),
         ],
     ))
     .await?
@@ -682,53 +562,20 @@ RETURNING id",
     .transpose()
 }
 
-pub async fn insert_extra_slot_allocated<C: ConnectionTrait>(
-    db: &C,
-    allocation_id: i64,
-) -> Result<Option<i64>, DbErr> {
-    let dedupe_key = extra_slot_allocated_dedupe_key(allocation_id);
-    db.query_one_raw(stmt(
-        r"INSERT INTO outbox_events
-       (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
-VALUES ($1::text, $2::text, $3::bigint, $4::text,
-        jsonb_build_object('allocation_id', $3::bigint))
-ON CONFLICT (dedupe_key) DO NOTHING
-RETURNING id",
-        vec![
-            EXTRA_SLOT_ALLOCATED.into(),
-            AGGREGATE_EXTRA_SLOT_ALLOCATION.into(),
-            allocation_id.into(),
-            dedupe_key.into(),
-        ],
-    ))
-    .await?
-    .map(|row| row.try_get::<i64>("", "id"))
-    .transpose()
-}
-
-pub async fn insert_admin_stalled_pending_alert<C: ConnectionTrait>(
+pub async fn insert_admin_finalize_reminder<C: ConnectionTrait>(
     db: &C,
     event_id: i64,
     event_pid: Uuid,
-    cooldown_bucket: i64,
 ) -> Result<Option<i64>, DbErr> {
-    let dedupe_key = admin_stalled_pending_alert_dedupe_key(event_id, cooldown_bucket);
     db.query_one_raw(stmt(
         r"INSERT INTO outbox_events
        (event_type, aggregate_type, aggregate_id, dedupe_key, fanout_upper_bound, payload)
-VALUES ($1::text, $2::text, $3::bigint, $4::text,
+VALUES ('admin.finalize_reminder', 'event', $1::bigint,
+        'admin.finalize_reminder:' || $1::bigint::text,
         (SELECT COALESCE(max(id), 0) FROM users),
-        jsonb_build_object('event_pid', $5::text, 'cooldown_bucket', $6::bigint))
-ON CONFLICT (dedupe_key) DO NOTHING
-RETURNING id",
-        vec![
-            ADMIN_STALLED_PENDING_ALERT.into(),
-            AGGREGATE_EVENT.into(),
-            event_id.into(),
-            dedupe_key.into(),
-            event_pid.to_string().into(),
-            cooldown_bucket.into(),
-        ],
+        jsonb_build_object('event_pid', $2::text))
+ON CONFLICT (dedupe_key) DO NOTHING RETURNING id",
+        vec![event_id.into(), event_pid.to_string().into()],
     ))
     .await?
     .map(|row| row.try_get::<i64>("", "id"))
@@ -770,12 +617,6 @@ mod tests {
             attendee_application_reviewed_dedupe_key(42, "rejected"),
             "attendee_application_reviewed:42:rejected"
         );
-        assert_eq!(waitlist_joined_dedupe_key(42), "waitlist_joined:42");
-        assert_eq!(waitlist_promoted_dedupe_key(42), "waitlist_promoted:42");
-        assert_eq!(
-            speaker_fallback_unavailable_dedupe_key(7),
-            "speaker_fallback_unavailable:7"
-        );
         assert_eq!(
             speaker_submission_received_dedupe_key(42),
             "speaker_submission_received:42"
@@ -802,15 +643,5 @@ mod tests {
             "event.schedule_changed:7:3"
         );
         assert_eq!(event_reminder_24h_dedupe_key(7), "event.reminder_24h:7");
-        assert_eq!(
-            extra_slot_allocated_dedupe_key(19),
-            "extra_slot_allocated:19"
-        );
-        assert_eq!(stalled_alert_cooldown_bucket(86_400, 24), 1);
-        assert_eq!(stalled_alert_cooldown_bucket(86_399, 24), 0);
-        assert_eq!(
-            admin_stalled_pending_alert_dedupe_key(7, 19850),
-            "admin.stalled_pending_alert:7:19850"
-        );
     }
 }

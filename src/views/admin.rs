@@ -26,6 +26,8 @@ pub struct UserAttendanceSummaryView {
     pub checked_in_speaker_count: i64,
     pub tracked_completed_registered_count: i64,
     pub no_show_count: i64,
+    pub cancelled_after_approval: i64,
+    pub admin_revoked: i64,
     pub last_checked_in_at: Option<String>,
 }
 
@@ -36,6 +38,8 @@ impl From<UserAttendanceSummary> for UserAttendanceSummaryView {
             checked_in_speaker_count: s.checked_in_speaker_count,
             tracked_completed_registered_count: s.tracked_completed_registered_count,
             no_show_count: s.no_show_count,
+            cancelled_after_approval: s.cancelled_after_approval,
+            admin_revoked: s.admin_revoked,
             last_checked_in_at: s.last_checked_in_at.map(rfc3339),
         }
     }
@@ -48,6 +52,8 @@ pub struct ApplicantAttendanceBriefView {
     pub checked_in_count: i64,
     pub tracked_completed_registered_count: i64,
     pub no_show_count: i64,
+    pub cancelled_after_approval: i64,
+    pub admin_revoked: i64,
 }
 
 impl From<UserAttendanceSummary> for ApplicantAttendanceBriefView {
@@ -56,6 +62,8 @@ impl From<UserAttendanceSummary> for ApplicantAttendanceBriefView {
             checked_in_count: s.checked_in_count(),
             tracked_completed_registered_count: s.tracked_completed_registered_count,
             no_show_count: s.no_show_count,
+            cancelled_after_approval: s.cancelled_after_approval,
+            admin_revoked: s.admin_revoked,
         }
     }
 }
@@ -349,11 +357,6 @@ pub struct AdminOpsInvariantsHealthView {
     pub attendee_decision_mismatch: i64,
     pub attendee_self_review: i64,
     pub active_participation_duplicates: i64,
-    pub waitlisted_with_active_conflict: i64,
-    pub waitlisted_without_application: i64,
-    pub orphan_requested_fallbacks: i64,
-    pub activated_fallback_mismatch: i64,
-    pub waitlist_promotion_stall: i64,
     pub pending_application_count: i64,
     pub pending_oldest_age_secs: i64,
 }
@@ -422,11 +425,6 @@ impl AdminOpsHealthView {
                 attendee_decision_mismatch: s.attendee_decision_mismatch,
                 attendee_self_review: s.attendee_self_review,
                 active_participation_duplicates: s.active_participation_duplicates,
-                waitlisted_with_active_conflict: s.waitlisted_with_active_conflict,
-                waitlisted_without_application: s.waitlisted_without_application,
-                orphan_requested_fallbacks: s.orphan_requested_fallbacks,
-                activated_fallback_mismatch: s.activated_fallback_mismatch,
-                waitlist_promotion_stall: s.waitlist_promotion_stall,
                 pending_application_count: s.pending_application_count,
                 pending_oldest_age_secs: s.pending_oldest_age_secs,
             },

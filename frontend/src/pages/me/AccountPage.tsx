@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { AccountFrame } from '../../components/me/AccountFrame';
 import { StatusPill } from '../../components/ui/StatusPill';
 import { MeOverview } from '../../components/me/MeOverview';
+import { ApplicantProfileSection } from '../../components/account/ApplicantProfileSection';
 import { AvatarEditor } from '../../components/account/AvatarEditor';
 import { DeactivateAccountSection } from '../../components/account/DeactivateAccountSection';
 import { EmailChangeSection } from '../../components/account/EmailChangeSection';
@@ -31,6 +32,12 @@ import type {
 function AccountSettingsPage() {
   const { user, setUserDirectly, logoutAll } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const { hash } = useLocation();
+  const hasUser = Boolean(user);
+  useEffect(() => {
+    if (hash && hasUser) document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: 'start' });
+  }, [hash, hasUser]);
 
   const [name, setName] = useState(() => user?.name ?? '');
   const [nameSaving, setNameSaving] = useState(false);
@@ -261,6 +268,7 @@ function AccountSettingsPage() {
           </div>
         </form>
       </Card>
+      <ApplicantProfileSection incomplete={searchParams.get('incomplete') === '1'} next={searchParams.get('next')} />
       <AvatarEditor />
       </section>
 

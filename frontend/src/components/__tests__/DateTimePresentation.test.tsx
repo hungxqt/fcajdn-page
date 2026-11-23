@@ -16,7 +16,7 @@ const event: EventView = {
   starts_at: '2026-12-20T02:00:23.456Z', ends_at: '2026-12-20T04:00:00Z',
   timezone: 'Asia/Ho_Chi_Minh', location: { type: 'in_person', venue_name: 'Hội trường', venue_address: null, online_url: null },
   capacity: 100, registered_count: 0, seats_remaining: 100,
-  registration_closes_at: '2026-12-19T17:00:00Z', cancellation_deadline: '2026-12-19T16:00:00Z',
+  registration_closes_at: '2026-12-19T17:00:00Z',
   speaker_application_window: { enabled: true, is_open: true, closes_at: '2026-12-18T17:00:00Z' },
   speaker_materials_closes_at: '2026-12-19T00:00:00Z', max_speakers: 5, approved_speaker_count: 0,
   published_at: null, cancelled_at: null, cancellation_reason: null,
@@ -63,14 +63,15 @@ describe('shared date/time rendering', () => {
       );
       expect(await screen.findByText('Sunday, Dec 20, 2026')).toBeInTheDocument();
       expect(detail.container.textContent).toContain('Starts09:00 AMEnds11:00 AM');
-      // Deadlines use the same zone: 17:00Z on the 19th is midnight of the 20th in Vietnam.
+      // Registration deadlines use the same display zone as event times.
       expect(screen.getByText('12/20/2026, 12:00 AM')).toBeInTheDocument();
-      expect(screen.getByText('12/19/2026, 11:00 PM')).toBeInTheDocument();
       expect(detail.container.textContent).not.toMatch(TECHNICAL_ZONE_LABEL);
       detail.unmount();
 
       const admin = render(<MemoryRouter><AdminEventsPage /></MemoryRouter>);
-      expect(await screen.findByText(/12\/20\/2026, 09:00 AM . 11:00 AM/)).toBeInTheDocument();
+      await screen.findByText('Manage events');
+      expect(admin.container.textContent).toContain('09:00 AM');
+      expect(admin.container.textContent).toContain('11:00 AM');
       expect(admin.container.textContent).not.toMatch(TECHNICAL_ZONE_LABEL);
     },
   );
@@ -96,7 +97,7 @@ describe('Admin event editor keeps instants intact', () => {
       await waitFor(() => expect(payload).toBeDefined());
       expect(payload).toMatchObject({
         starts_at: event.starts_at, ends_at: event.ends_at,
-        registration_closes_at: event.registration_closes_at, cancellation_deadline: event.cancellation_deadline,
+        registration_opens_at: null, registration_closes_at: event.registration_closes_at,
         speaker_application_closes_at: event.speaker_application_window.closes_at,
         speaker_materials_closes_at: event.speaker_materials_closes_at,
         timezone: 'Asia/Tokyo', title: event.title, capacity: event.capacity,
@@ -119,7 +120,7 @@ describe('Admin event editor keeps instants intact', () => {
     await waitFor(() => expect(payload).toBeDefined());
     expect(payload).toMatchObject({
       starts_at: event.starts_at, ends_at: event.ends_at,
-      registration_closes_at: event.registration_closes_at, cancellation_deadline: event.cancellation_deadline,
+      registration_opens_at: null, registration_closes_at: event.registration_closes_at,
       speaker_application_closes_at: event.speaker_application_window.closes_at,
       speaker_materials_closes_at: event.speaker_materials_closes_at, timezone: event.timezone,
     });

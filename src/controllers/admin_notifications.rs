@@ -81,7 +81,7 @@ fn parse_optional_uuid_field(
         return Err(AppError::validation(
             field,
             "invalid_uuid",
-            "Giá trị phải là UUID hợp lệ.",
+            "The value must be a valid UUID.",
         ));
     };
     let trimmed = raw.trim();
@@ -90,7 +90,7 @@ fn parse_optional_uuid_field(
     }
     Uuid::parse_str(trimmed)
         .map(Some)
-        .map_err(|_| AppError::validation(field, "invalid_uuid", "Giá trị phải là UUID hợp lệ."))
+        .map_err(|_| AppError::validation(field, "invalid_uuid", "The value must be a valid UUID."))
 }
 
 /// `GET /api/v1/admin/events/{event_id}/notification-summary` (#43).

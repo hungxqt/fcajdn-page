@@ -244,7 +244,7 @@ async fn test_b10_01_registration_past_deadline_fails_409() {
         let past = Utc::now() - chrono::Duration::hours(1);
         let update_stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "UPDATE events SET registration_closes_at = $1 WHERE pid = $2",
+            "UPDATE events SET registration_closes_at = $1, speaker_application_closes_at = LEAST(speaker_application_closes_at, $1) WHERE pid = $2",
             vec![past.into(), Uuid::parse_str(&event_pid).unwrap().into()],
         );
         ctx.db
@@ -264,7 +264,7 @@ async fn test_b10_01_registration_past_deadline_fails_409() {
 
 #[tokio::test]
 #[serial]
-async fn test_b10_02_registration_when_capacity_reached_fails_event_full_409() {
+async fn test_b10_02_registration_when_target_reached_still_creates_pending() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user1 = create_test_user(&ctx, "user").await;
@@ -276,12 +276,10 @@ async fn test_b10_02_registration_when_capacity_reached_fails_event_full_409() {
 
         // User 1 applies and is approved -> capacity 1/1 reached
         let _reg1 = apply_and_approve(&server, &event_pid, &user1.token, &admin.token).await;
-        assert_eq!(registered_count(&server, &event_pid).await, 1);
+        assert_eq!(registered_count(&ctx, &event_pid).await, 1);
 
-        // User 2 applies when capacity is already full -> 409 event_full
-        let reg2 = apply_registration(&server, &event_pid, &user2.token).await;
-        assert_status_code(&reg2, 409);
-        assert_error_code(&reg2, "event_full");
+        // User 2 still applies when the target is already reached -> 201 pending (no capacity check)
+        let _reg2 = apply_pending(&server, &event_pid, &user2.token).await;
     })
     .await;
 }
@@ -316,7 +314,7 @@ async fn test_b10_03_duplicate_registration_returns_409_already_registered() {
 
 #[tokio::test]
 #[serial]
-async fn test_b10_04_cancellation_past_deadline_fails_409() {
+async fn test_b10_04_cancellation_allowed_past_old_deadline_until_start() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
@@ -328,24 +326,11 @@ async fn test_b10_04_cancellation_past_deadline_fails_409() {
         let reg_id = apply_and_approve(&server, &event_pid, &user.token, &admin.token).await;
         let pending_id = apply_pending(&server, &event_pid, &user2.token).await;
 
-        // Expire cancellation_deadline in DB (starts_at remains in future)
-        let past = Utc::now() - chrono::Duration::hours(2);
-        let update_stmt = Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            "UPDATE events SET cancellation_deadline = $1 WHERE pid = $2",
-            vec![past.into(), Uuid::parse_str(&event_pid).unwrap().into()],
-        );
-        ctx.db
-            .execute_raw(update_stmt)
-            .await
-            .expect("expire cancellation deadline");
-
-        // Cancel confirmed registration past cancellation_deadline -> 409 cancellation_window_closed
+        // Curated flow: a registered attendee may cancel until `starts_at` (there is no cancellation deadline)
         let cancel_res = cancel_registration(&server, &reg_id, &user.token).await;
-        assert_status_code(&cancel_res, 409);
-        assert_error_code(&cancel_res, "cancellation_window_closed");
+        assert_status_code(&cancel_res, 200);
 
-        // Withdraw pending application past cancellation_deadline (before starts_at) -> 200 OK (Q58)
+        // Withdraw a pending application before starts_at -> 200 OK (Q58)
         let withdraw_res = cancel_registration(&server, &pending_id, &user2.token).await;
         assert_status_code(&withdraw_res, 200);
 
@@ -356,7 +341,7 @@ async fn test_b10_04_cancellation_past_deadline_fails_409() {
         let earlier_deadline = past_start_ts - chrono::Duration::hours(1);
         let past_start = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "UPDATE events SET starts_at = $1, ends_at = $2, registration_closes_at = $3, cancellation_deadline = $3, speaker_application_closes_at = $3, speaker_materials_closes_at = $3 WHERE pid = $4",
+            "UPDATE events SET starts_at = $1, ends_at = $2, registration_closes_at = $3, speaker_application_closes_at = $3, speaker_materials_closes_at = $3 WHERE pid = $4",
             vec![
                 past_start_ts.into(),
                 (Utc::now() + chrono::Duration::hours(2)).into(),
@@ -408,7 +393,7 @@ async fn test_b10_05_cancelled_registration_can_be_reactivated() {
 
 #[tokio::test]
 #[serial]
-async fn test_b11_01_active_speaker_cannot_register_as_attendee_409() {
+async fn test_b11_01_pending_speaker_proposal_does_not_block_attendee_application() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
@@ -425,17 +410,15 @@ async fn test_b11_01_active_speaker_cannot_register_as_attendee_409() {
             .await;
         assert_status_code(&sub_res, 201);
 
-        // User attempts to apply as attendee -> 409 participation_conflict
-        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
-        assert_status_code(&reg_res, 409);
-        assert_error_code(&reg_res, "participation_conflict");
+        // A pending speaker proposal does not block an attendee application (independent rows)
+        let _reg_id = apply_pending(&server, &event_pid, &user.token).await;
     })
     .await;
 }
 
 #[tokio::test]
 #[serial]
-async fn test_b11_02_active_attendee_cannot_submit_speaker_proposal_409() {
+async fn test_b11_02_active_attendee_can_submit_speaker_proposal() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
@@ -445,7 +428,7 @@ async fn test_b11_02_active_attendee_cannot_submit_speaker_proposal_409() {
         // User applies as attendee (`pending` is active)
         let _reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
-        // User attempts to submit speaker proposal -> 409 participation_conflict
+        // An active attendee application does not block an independent speaker proposal.
         let client = TestClient::new(&server, Some(&user.token));
         let sub_res = client
             .post(
@@ -453,8 +436,7 @@ async fn test_b11_02_active_attendee_cannot_submit_speaker_proposal_409() {
                 &json!({ "topic_title": "Conflicting Proposal" }),
             )
             .await;
-        assert_status_code(&sub_res, 409);
-        assert_error_code(&sub_res, "participation_conflict");
+        assert_status_code(&sub_res, 201);
     })
     .await;
 }
@@ -954,7 +936,7 @@ async fn test_b13_05_approve_when_max_speakers_reached_fails_409() {
             .unwrap()
             .to_string();
 
-        // Admin attempts to approve 2nd proposal -> 409 speaker_limit_reached
+        // Admin sees an advisory warning, then confirms the over-limit approval.
         let app2 = admin_client
             .post::<Value>(
                 &format!("/api/v1/admin/speaker-submissions/{sub2_id}/approve"),
@@ -962,7 +944,14 @@ async fn test_b13_05_approve_when_max_speakers_reached_fails_409() {
             )
             .await;
         assert_status_code(&app2, 409);
-        assert_error_code(&app2, "speaker_limit_reached");
+        assert_error_code(&app2, "confirmation_required");
+        let app2_confirmed = admin_client
+            .post::<Value>(
+                &format!("/api/v1/admin/speaker-submissions/{sub2_id}/approve"),
+                &json!({ "confirm_over_limit": true }),
+            )
+            .await;
+        assert_status_code(&app2_confirmed, 200);
     })
     .await;
 }

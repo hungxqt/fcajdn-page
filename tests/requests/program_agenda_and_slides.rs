@@ -33,10 +33,10 @@ const MINIO_REGION: &str = "us-east-1";
 const MINIO_KEY: &str = "minioadmin";
 const PDF_CONTENT_TYPE: &str = "application/pdf";
 
-struct EnvGuard(Vec<(&'static str, Option<String>)>);
+pub(crate) struct EnvGuard(Vec<(&'static str, Option<String>)>);
 
 impl EnvGuard {
-    fn minio_test() -> Self {
+    pub(crate) fn minio_test() -> Self {
         let pairs = [
             ("STORAGE_ENDPOINT", Some(MINIO_ENDPOINT)),
             ("STORAGE_BUCKET", Some(MINIO_BUCKET)),
@@ -79,7 +79,7 @@ fn valid_pdf_bytes(marker: &str) -> Vec<u8> {
         .into_bytes()
 }
 
-async fn upload_active_pdf(
+pub(crate) async fn upload_active_pdf(
     server: &TestServer,
     http: &reqwest::Client,
     speaker_token: &str,
@@ -126,7 +126,7 @@ async fn upload_active_pdf(
     file_pid
 }
 
-async fn cleanup_submission_objects(ctx: &AppContext) {
+pub(crate) async fn cleanup_submission_objects(ctx: &AppContext) {
     let files = SubmissionFileEntity::find().all(&ctx.db).await.unwrap();
     for f in files {
         let _ = ctx.storage.delete(Path::new(&f.object_key)).await;
@@ -508,8 +508,8 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
         let reg_token = login(&request, &u_reg.email, TEST_PASSWORD).await;
         let u_pend = create_user(&ctx, "f2-p-pend@example.test", TEST_PASSWORD, true).await;
         let pend_token = login(&request, &u_pend.email, TEST_PASSWORD).await;
-        let u_wait = create_user(&ctx, "f2-p-wait@example.test", TEST_PASSWORD, true).await;
-        let wait_token = login(&request, &u_wait.email, TEST_PASSWORD).await;
+        let u_rej = create_user(&ctx, "f2-p-rej@example.test", TEST_PASSWORD, true).await;
+        let rej_token = login(&request, &u_rej.email, TEST_PASSWORD).await;
 
         let ev_start = Utc::now() + Duration::hours(2);
         let ev_end = ev_start + Duration::hours(5);
@@ -531,7 +531,7 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
         for (uid, st) in [
             (u_reg.id, "'registered'"),
             (u_pend.id, "'pending'"),
-            (u_wait.id, "'waitlisted'"),
+            (u_rej.id, "'rejected'"),
         ] {
             execute(
                 &ctx,
@@ -687,8 +687,8 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
             .await;
         assert_eq!(dl_guest.status_code(), 401);
 
-        // Unconfirmed (`pending` & `waitlisted`) on API-16: `can_download == false` + `Cache-Control: private, no-store`; API-75 -> 403.
-        for tok in [&pend_token, &wait_token] {
+        // Unconfirmed (`pending` & `rejected`) on API-16: `can_download == false` + `Cache-Control: private, no-store`; API-75 -> 403.
+        for tok in [&pend_token, &rej_token] {
             let p = request
                 .get(&format!("/api/v1/events/{ev_pid}/program"))
                 .authorization_bearer(tok)

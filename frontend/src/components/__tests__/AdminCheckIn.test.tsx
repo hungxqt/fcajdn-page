@@ -27,7 +27,6 @@ function makeEvent(overrides: Partial<EventSummaryView> = {}): EventSummaryView 
     registered_count: 42,
     seats_remaining: 58,
     registration_closes_at: null,
-    cancellation_deadline: null,
     speaker_application_window: { enabled: true, closes_at: null, is_open: false },
     speaker_materials_closes_at: null,
     max_speakers: 5,
@@ -120,7 +119,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
       if (url === '/api/v1/me') {
         return new Response(JSON.stringify(makeAdminUser()), { status: 200 });
       }
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify({ ...ev1, description: 'Chi tiết sự kiện', viewer: null }),
           { status: 200 },
@@ -205,7 +204,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify({ ...ev1, description: 'Desc', viewer: null }),
           { status: 200 },
@@ -370,13 +369,13 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-cancelled') {
+      if (url === '/api/v1/events/ev-cancelled' || url === '/api/v1/admin/events/ev-cancelled') {
         return new Response(
           JSON.stringify({ ...cancelledEvent, description: 'Desc', viewer: null }),
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-early') {
+      if (url === '/api/v1/events/ev-early' || url === '/api/v1/admin/events/ev-early') {
         return new Response(
           JSON.stringify({ ...earlyEvent, description: 'Desc', viewer: null }),
           { status: 200 },
@@ -461,7 +460,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify({ ...ev1, description: 'Desc', viewer: null }),
           { status: 200 },
@@ -560,13 +559,13 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify({ ...ev1, description: 'Alpha', viewer: null }),
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-2') {
+      if (url === '/api/v1/events/ev-2' || url === '/api/v1/admin/events/ev-2') {
         return new Response(
           JSON.stringify({ ...ev2, description: 'Beta', viewer: null }),
           { status: 200 },

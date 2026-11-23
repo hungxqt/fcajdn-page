@@ -117,7 +117,7 @@ impl MySubmissionsFilter {
         let status = status
             .map(|raw| {
                 SpeakerParticipationStatus::from_str(raw).map_err(|_| {
-                    AppError::validation("status", "invalid_status", "Giá trị status không hợp lệ.")
+                    AppError::validation("status", "invalid_status", "The status value is invalid.")
                 })
             })
             .transpose()?;
@@ -128,7 +128,7 @@ impl MySubmissionsFilter {
                     AppError::validation(
                         "event_id",
                         "invalid_event_id",
-                        "Giá trị event_id không hợp lệ.",
+                        "The event_id value is invalid.",
                     )
                 })
             })

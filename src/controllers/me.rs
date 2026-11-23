@@ -14,11 +14,17 @@ use crate::{
     errors::AppError,
     extractors::{
         current_user::CurrentUser,
-        valid_json::{normalized_email, single_line_nonempty_opt, single_line_opt, ValidJson},
+        valid_json::{
+            normalized_email, single_line_double_option, single_line_nonempty_opt, single_line_opt,
+            ValidJson,
+        },
     },
     models::{
         user_avatars,
-        users::{NAME_MAX_LENGTH, NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH},
+        users::{
+            ProfilePatch, NAME_MAX_LENGTH, NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH,
+            PASSWORD_MIN_LENGTH,
+        },
     },
     services::{email_ownership_policies, identity},
     settings::AppSettings,
@@ -32,9 +38,9 @@ use crate::{
 };
 
 const EMAIL_OWNERSHIP_REQUEST_MESSAGE: &str =
-    "Nếu yêu cầu hợp lệ, hướng dẫn xác minh sẽ được gửi tới email đã đăng ký.";
+    "If the request is valid, verification instructions have been sent to the registered email address.";
 const EMAIL_CHANGE_REQUEST_MESSAGE: &str =
-    "Hướng dẫn xác nhận thay đổi email đã được gửi tới địa chỉ email mới của bạn.";
+    "Instructions to confirm the email change have been sent to the new email address.";
 
 #[derive(Deserialize, Validate)]
 pub struct UpdateMeParams {
@@ -42,9 +48,39 @@ pub struct UpdateMeParams {
     #[validate(length(
         min = NAME_MIN_LENGTH,
         max = NAME_MAX_LENGTH,
-        message = "Tên phải từ 2 đến 100 ký tự."
+        message = "The name must be between 2 and 100 characters."
     ))]
     pub name: Option<String>,
+    /// Profile fields (plan 2.9). Absent leaves the column alone; `null` or an empty string
+    /// clears it. Shape rules live in `ProfilePatch::violations`.
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub occupation_status: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub school_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub cloud_experience_band: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub job_title: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub company_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub linkedin_url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub facebook_url: Option<Option<String>>,
+}
+
+impl UpdateMeParams {
+    fn profile_patch(&self) -> ProfilePatch {
+        ProfilePatch {
+            occupation_status: self.occupation_status.clone(),
+            school_name: self.school_name.clone(),
+            cloud_experience_band: self.cloud_experience_band.clone(),
+            job_title: self.job_title.clone(),
+            company_name: self.company_name.clone(),
+            linkedin_url: self.linkedin_url.clone(),
+            facebook_url: self.facebook_url.clone(),
+        }
+    }
 }
 
 /// No `Debug` derive: holds passwords.
@@ -55,7 +91,7 @@ pub struct ChangePasswordParams {
     #[validate(length(
         min = PASSWORD_MIN_LENGTH,
         max = PASSWORD_MAX_LENGTH,
-        message = "Mật khẩu phải từ 12 đến 128 ký tự."
+        message = "The password must be between 12 and 128 characters."
     ))]
     pub new_password: String,
 }
@@ -79,7 +115,7 @@ pub struct EmailChangeRequestParams {
     #[validate(length(min = 1, max = 128))]
     pub current_password: String,
     #[serde(deserialize_with = "normalized_email")]
-    #[validate(email(message = "Email không hợp lệ."), length(max = 254))]
+    #[validate(email(message = "The email address is invalid."), length(max = 254))]
     pub new_email: String,
 }
 
@@ -95,7 +131,11 @@ pub struct DeactivateAccountParams {
     #[validate(length(min = 1, max = 128))]
     pub current_password: String,
     #[serde(default, deserialize_with = "single_line_nonempty_opt")]
-    #[validate(length(min = 1, max = 1000, message = "Lý do tối đa 1000 ký tự."))]
+    #[validate(length(
+        min = 1,
+        max = 1000,
+        message = "The reason must not exceed 1,000 characters."
+    ))]
     pub reason: Option<String>,
 }
 
@@ -141,7 +181,8 @@ async fn update(
     ValidJson(params): ValidJson<UpdateMeParams>,
 ) -> Result<Response> {
     let settings = AppSettings::get(&ctx)?;
-    let user = identity::update_profile(&ctx, &current.actor, params.name).await?;
+    let patch = params.profile_patch();
+    let user = identity::update_profile(&ctx, &current.actor, params.name, &patch).await?;
     let avatar = user_avatars::Model::find_active_for_user(&ctx.db, user.id).await?;
     format::json(UserView::with_avatar_and_ttl(
         &user,

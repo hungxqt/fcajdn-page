@@ -156,7 +156,7 @@ describe('MyParticipationsPage characterization suite', () => {
     expect(subRequests.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('opens CancelRegistrationModal for pending/waitlisted/registered rows and cancels registration', async () => {
+  it('opens CancelRegistrationModal for registered rows and cancels registration', async () => {
     let items: RegistrationView[] = [
       makeRegistration({
         id: 'reg-cancel-1',

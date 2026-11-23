@@ -6,7 +6,6 @@ import { Button } from '../../components/ui/Button';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
 import { getRegistrationDetailDerived } from './registration-detail/derived';
 import { RegistrationApplicationDetails } from './registration-detail/RegistrationApplicationDetails';
-import { RegistrationDetailDialogs } from './registration-detail/RegistrationDetailDialogs';
 import { RegistrationOverview } from './registration-detail/RegistrationOverview';
 import { RegistrationReviewPanels } from './registration-detail/RegistrationReviewPanels';
 import { useRegistrationDetailPage } from './registration-detail/useRegistrationDetailPage';
@@ -63,14 +62,13 @@ export function AdminRegistrationDetailPage() {
           { label: 'Status', value: registration.effective_status || registration.status },
           { label: 'Reason for attending', value: registration.application?.reason || 'No reason saved.' },
           { label: 'Submitted', value: registration.applied_at, mono: true },
-          { label: 'Capacity', value: `${registration.event.registered_count}/${registration.event.capacity} approved · ${registration.event.seats_remaining} seats left`, mono: true },
+          { label: 'Target capacity', value: `${registration.event.registered_count}/${registration.event.capacity}`, mono: true },
           { label: 'Attendance history', value: registration.applicant_attendance ? `${registration.applicant_attendance.checked_in_count} check-ins · ${registration.applicant_attendance.no_show_count} no-shows` : 'No data yet' },
         ]}
       />
       <RegistrationOverview controller={controller} derived={derived} />
-      <RegistrationApplicationDetails controller={controller} derived={derived} />
+      <RegistrationApplicationDetails controller={controller} />
       <RegistrationReviewPanels controller={controller} derived={derived} />
-      <RegistrationDetailDialogs controller={controller} />
     </div>
   );
 }

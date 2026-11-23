@@ -53,7 +53,6 @@ const ADMIN_AUDIT_ACTIONS: ReadonlyArray<{
   { value: "event.cancelled", label: "Event canceled" },
   { value: "event.draft_deleted", label: "Event draft deleted" },
   { value: "event.deleted", label: "Event removed" },
-  { value: "waitlist.promoted", label: "Promoted from waitlist" },
   {
     value: "policy.email_ownership_updated",
     label: "Email ownership policy updated",
@@ -67,7 +66,7 @@ const AUDIT_ACTION_LABELS: Record<string, string> = Object.fromEntries(
 const AUDIT_TARGET_TYPE_LABELS: Record<string, string> = {
   user: "User",
   event: "Event",
-  registration: "Registration / Waitlist",
+  registration: "Registration",
   policy: "System policy",
 };
 
@@ -140,13 +139,6 @@ function formatMetadataEntries(
       entries.push({ label: "Event ID", value: String(val) });
     } else if (key === "applicant_user_id") {
       entries.push({ label: "Applicant ID", value: String(val) });
-    } else if (key === "override_fifo") {
-      entries.push({
-        label: "Skip FIFO",
-        value: val === true ? "Yes" : "No",
-      });
-    } else if (key === "promoted_mode") {
-      entries.push({ label: "Promotion mode", value: String(val) });
     } else if (key === "changes" && typeof val === "object") {
       const changeMap = val as Record<string, { from?: boolean; to?: boolean }>;
       for (const [settingKey, diff] of Object.entries(changeMap)) {
@@ -356,7 +348,7 @@ export function AdminAuditLogsPage() {
     <AdminPage>
       <AdminPageHeader
         title="Audit log"
-        description="Immutable history of key admin actions on users, events, waitlists, and system policy."
+        description="Immutable history of key admin actions on users, events, and system policy."
         meta={
           result ? (
             <>
@@ -400,7 +392,7 @@ export function AdminAuditLogsPage() {
               <option value="">All targets</option>
               <option value="user">User</option>
               <option value="event">Event</option>
-              <option value="registration">Registration / Waitlist</option>
+              <option value="registration">Registration</option>
               <option value="policy">System policy</option>
             </NativeSelect>
           </AdminFilterField>
@@ -571,8 +563,7 @@ export function AdminAuditLogsPage() {
                       ? targetHref(row.target.type, row.target.id)
                       : null;
                     const metaEntries = formatMetadataEntries(row.metadata);
-                    const isOverrideFifo = row.metadata?.override_fifo === true;
-
+                
                     return (
                       <TableRow key={row.id}>
                         <TableCell className="tabular-nums text-xs text-muted">
@@ -594,11 +585,6 @@ export function AdminAuditLogsPage() {
                             <Badge tone={actionBadgeTone(row.action)}>
                               {actionLabel(row.action)}
                             </Badge>
-                            {isOverrideFifo ? (
-                              <Badge tone="outline" className="badge-warning">
-                                Skip FIFO
-                              </Badge>
-                            ) : null}
                           </div>
                         </TableCell>
                         <TableCell>

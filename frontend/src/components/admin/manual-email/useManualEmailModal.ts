@@ -76,12 +76,10 @@ export function useManualEmailModal({
   );
   const [previewEvent, setPreviewEvent] = useState<ManualEmailEventSeed | null>(initialEvent);
   const [variantDecision, setVariantDecision] = useState<'approved' | 'rejected'>('approved');
-  const [variantFallbackSource, setVariantFallbackSource] = useState(false);
   const [variantLocationType, setVariantLocationType] = useState<LocationType>('hybrid');
   const [variantTopicTitle, setVariantTopicTitle] = useState(
     'Kiến trúc Rust bất đồng bộ với Tokio',
   );
-  const [variantOutcomeReason, setVariantOutcomeReason] = useState('event_started');
 
   const [previewTab, setPreviewTab] = useState<'text' | 'html'>('text');
   const [previewResult, setPreviewResult] = useState<EmailPreviewView | null>(null);
@@ -197,17 +195,11 @@ export function useManualEmailModal({
     if (previewSpec.hasDecisionVariant) {
       variant.decision = variantDecision;
     }
-    if (previewSpec.hasFallbackVariant) {
-      variant.fallback_source = variantFallbackSource;
-    }
     if (previewSpec.hasLocationVariant) {
       variant.location_type = variantLocationType;
     }
     if (previewSpec.hasTopicVariant && variantTopicTitle.trim()) {
       variant.topic_title = variantTopicTitle.trim();
-    }
-    if (previewSpec.hasOutcomeVariant && variantOutcomeReason.trim()) {
-      variant.outcome_reason = variantOutcomeReason.trim();
     }
 
     return {
@@ -273,9 +265,9 @@ export function useManualEmailModal({
     opEventError, setOpEventError, dispatching, dispatchError, setDispatchError, dispatchSuccess,
     operationalConfirmOpen, pendingOperationalPayload, closeOperationalConfirm, confirmOperationalSend,
     previewEmailType, setPreviewEmailType, previewRecipientName, setPreviewRecipientName, previewEvent,
-    setPreviewEvent, variantDecision, setVariantDecision, variantFallbackSource, setVariantFallbackSource,
+    setPreviewEvent, variantDecision, setVariantDecision,
     variantLocationType, setVariantLocationType, variantTopicTitle, setVariantTopicTitle,
-    variantOutcomeReason, setVariantOutcomeReason, previewTab, setPreviewTab, previewResult,
+    previewTab, setPreviewTab, previewResult,
     previewLoading, previewError, setPreviewError, testToEmail, setTestToEmail, testEmailError,
     setTestEmailError, testSending, testSendSuccess, testSendError, setTestSendError, testConfirmOpen,
     setTestConfirmOpen, confirmTestSend, opSpec,

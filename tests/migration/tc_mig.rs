@@ -11,6 +11,7 @@ use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use serde_json::{Map, Value};
 use serial_test::serial;
 
+use crate::migration::harness::migrate_to_pre_curated;
 use crate::migration::harness::{
     boot_for_db, create_fresh_db, query_all, query_one, query_scalar_bool, query_scalar_i64,
     query_scalar_string, repo_path, seed_v12_fixture, with_isolated_migration_db, DbCleanupGuard,
@@ -384,7 +385,7 @@ async fn tc_mig_02_m2_backfill_collision_and_non_replay() {
         .await
         .unwrap();
 
-        Migrator::up(&db, None).await.expect("remaining M3..M6 migrations succeed");
+        migrate_to_pre_curated(&db).await.expect("remaining M3..M6 migrations succeed");
         assert_eq!(
             query_scalar_i64(
                 &db,
@@ -480,8 +481,12 @@ async fn tc_mig_03_m3_roles_token_version_and_jwt_revocation() {
             3
         );
 
-        // Apply remaining M4..M6 so full v1.3 schema aligns with App handlers.
-        Migrator::up(&db, None).await.expect("M4..M6 succeed");
+        // Apply every remaining migration (the app now needs the curated columns on `users`;
+        // the wipe keeps users, which is all this part of the test uses).
+        std::env::set_var("EVENT_DATA_WIPE_CONFIRM", "yes");
+        let applied = Migrator::up(&db, None).await;
+        std::env::remove_var("EVENT_DATA_WIPE_CONFIRM");
+        applied.expect("remaining migrations succeed");
 
         let boot = boot_for_db(&db_url).await;
         let routes = boot.router.expect("router present");
@@ -603,7 +608,7 @@ async fn tc_mig_04_m4_speaker_submission_files_and_m6_index() {
         assert!(dup_active.is_err(), "uq_speaker_submission_files_one_active must block second active file in same submission");
 
         // Apply M5 and M6 (`m20261306_000001_add_participation_user_event_index`).
-        Migrator::up(&db, None).await.expect("M5..M6 succeed");
+        migrate_to_pre_curated(&db).await.expect("M5..M6 succeed");
         let idx_def = query_scalar_string(
             &db,
             "SELECT indexdef FROM pg_indexes \
@@ -661,7 +666,7 @@ async fn tc_mig_05_m5_precheck_and_non_destructive_state() {
         )
         .await
         .unwrap();
-        Migrator::up(&db, None).await.expect("M5..M6 succeed once reconciliation passes");
+        migrate_to_pre_curated(&db).await.expect("M5..M6 succeed once reconciliation passes");
 
         // Q50 / V50 Non-Destructive Invariant: legacy columns & tables stay physically intact.
         assert!(query_scalar_bool(
@@ -689,11 +694,11 @@ async fn tc_mig_05_m5_precheck_and_non_destructive_state() {
 async fn tc_mig_06_fresh_vs_migrated_schema_parity_and_truncate() {
     with_isolated_migration_db(|db, db_url, admin_url| async move {
         seed_v12_fixture(&db).await;
-        Migrator::up(&db, None).await.expect("v1.2 + M1..M6 succeed");
+        migrate_to_pre_curated(&db).await.expect("v1.2 + M1..M6 succeed");
 
         let mut parity_guard = DbCleanupGuard::new(admin_url.clone(), MIGRATION_PARITY_DB);
         let parity_db = create_fresh_db(&admin_url, MIGRATION_PARITY_DB).await;
-        Migrator::up(&parity_db, None)
+        migrate_to_pre_curated(&parity_db)
             .await
             .expect("fresh empty M0..M6 succeed");
 
@@ -764,20 +769,12 @@ async fn tc_mig_06_fresh_vs_migrated_schema_parity_and_truncate() {
         .await
         .unwrap();
 
-        // v1.7: a fallback row and a fallback-sourced application (FKs to speaker_submissions).
-        db.execute_unprepared(&format!(
-            "INSERT INTO speaker_submission_fallbacks (pid, submission_id, attendee_reason)              VALUES (gen_random_uuid(), {sub_id}, 'Fallback reason for truncate FK order');              UPDATE attendee_applications SET source_type = 'speaker_fallback',                     source_speaker_submission_id = {sub_id} WHERE participation_id = {att_part_id};"
-        ))
-        .await
-        .unwrap();
-
         let boot = boot_for_db(&db_url).await;
         App::truncate(&boot.app_context)
             .await
             .expect("App::truncate cleans all tables including attendee_applications and speaker_submission_files");
 
         for tbl in [
-            "speaker_submission_fallbacks",
             "speaker_submission_files",
             "speaker_submissions",
             "attendee_applications",
@@ -805,7 +802,12 @@ async fn tc_mig_06_fresh_vs_migrated_schema_parity_and_truncate() {
 async fn tc_mig_07_and_08_monitoring_queries_and_ops_tasks() {
     with_isolated_migration_db(|db, db_url, _admin_url| async move {
         seed_v12_fixture(&db).await;
-        Migrator::up(&db, None).await.expect("all migrations succeed");
+        // The monitoring queries target the final schema (curated Phase 2): migrate fully. Phase 1
+        // wipes the seeded event domain (accounts are kept), so event-domain baselines start empty.
+        std::env::set_var("EVENT_DATA_WIPE_CONFIRM", "yes");
+        let migrated = Migrator::up(&db, None).await;
+        std::env::remove_var("EVENT_DATA_WIPE_CONFIRM");
+        migrated.expect("all migrations succeed");
 
         let boot = boot_for_db(&db_url).await;
         run_task::<App>(
@@ -865,14 +867,9 @@ async fn tc_mig_07_and_08_monitoring_queries_and_ops_tasks() {
         }
         tx.commit().await.unwrap();
 
-        // Query 16 (v1.7 waiting list & fallback reconciliation) is clean on the migrated DB.
+        // Query 16 (curated Phase 2 contraction: no legacy tables or columns) is clean on the migrated DB.
         let q16 = &results[15][0];
-        for col in [
-            "promotion_stall",
-            "fallback_stuck",
-            "fallback_link_mismatch",
-            "waitlisted_without_application",
-        ] {
+        for col in ["legacy_tables_present", "legacy_columns_present"] {
             assert_eq!(q16.try_get::<i64>("", col).unwrap(), 0, "query 16 {col}");
         }
 
@@ -889,24 +886,20 @@ async fn tc_mig_07_and_08_monitoring_queries_and_ops_tasks() {
             assert_eq!(q17.try_get::<i64>("", col).unwrap(), 0, "query 17 {col}");
         }
 
-        // Query 18 (v1.10 two-ledger capacity, extra-slot & priority-audit invariants) is clean on the migrated DB.
+        // Query 18 (curated ticket gating) is clean on the migrated DB.
         let q18 = &results[17][0];
-        for col in [
-            "unified_capacity_counter_drift_events",
-            "extra_slot_counter_drift_events",
-            "inconsistent_extra_slot_binding_rows",
-            "dangling_allocated_extra_slots_on_closed_events",
-            "priority_override_audit_mismatch_rows",
-            "premature_tickets_on_unconfirmed_rows",
-        ] {
-            assert_eq!(q18.try_get::<i64>("", col).unwrap(), 0, "query 18 {col}");
-        }
+        assert_eq!(
+            q18.try_get::<i64>("", "premature_tickets_on_unconfirmed_rows")
+                .unwrap(),
+            0,
+            "query 18 premature_tickets_on_unconfirmed_rows"
+        );
 
         // Assert baseline values across all monitoring Queries 1–8 on migrated FX-V12 DB:
         let q1 = &results[0][0];
         assert_eq!(q1.try_get::<i64>("", "outbox_pending").unwrap(), 0);
         assert_eq!(q1.try_get::<i64>("", "outbox_processing").unwrap(), 0);
-        assert_eq!(q1.try_get::<i64>("", "outbox_processed").unwrap(), 1);
+        assert_eq!(q1.try_get::<i64>("", "outbox_processed").unwrap(), 0);
         assert_eq!(q1.try_get::<i64>("", "outbox_failed").unwrap(), 0);
         assert_eq!(q1.try_get::<i64>("", "oldest_unfinished_age_secs").unwrap(), 0);
 
@@ -1055,7 +1048,11 @@ async fn tc_mig_07_and_08_monitoring_queries_and_ops_tasks() {
         );
 
         db.execute_unprepared(
-            "UPDATE events SET completed_at = now() - interval '32 days' WHERE id = 2; \
+            "INSERT INTO events (id, pid, title, description, starts_at, ends_at, location_type, venue_name, \
+                                 capacity, venue_capacity_limit, created_by, status, published_at, completed_at) \
+               VALUES (2, '70000000-0000-4000-8000-000000000089', 'Completed', 'D', now() - interval '33 days', \
+                       now() - interval '32 days 22 hours', 'in_person', 'V', 10, 10, \
+                       (SELECT min(id) FROM users), 'completed', now() - interval '40 days', now() - interval '32 days'); \
              INSERT INTO event_participations (id, pid, event_id, user_id, participation_type, status, registered_at, created_at, updated_at) \
                VALUES (90, '70000000-0000-4000-8000-000000000090', 2, 4, 'speaker', 'pending', now() - interval '35 days', now() - interval '35 days', now() - interval '35 days'); \
              INSERT INTO speaker_submissions (id, pid, participation_id, participation_type, topic_title, submitted_at, created_at, updated_at) \
@@ -1251,7 +1248,7 @@ async fn tc_mig_11_pre_v14_data_compatibility_and_reconciliation_v60() {
         .unwrap();
 
         // Apply `m20261401_000001_attendee_applications`.
-        Migrator::up(&db, None)
+        migrate_to_pre_curated(&db)
             .await
             .expect("m20261401 succeeds");
 
@@ -1354,14 +1351,14 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
     with_isolated_migration_db(|db, _db_url, admin_url| async move {
         // Path A: v1.2 -> M1..M6 -> v1.4 (m20261401, m20261402)
         seed_v12_fixture(&db).await;
-        Migrator::up(&db, None)
+        migrate_to_pre_curated(&db)
             .await
             .expect("v1.2 + v1.3 + v1.4 migrations succeed");
 
         // Path B: fresh empty DB -> full Migrator::up(None)
         let mut parity_guard = DbCleanupGuard::new(admin_url.clone(), MIGRATION_PARITY_DB);
         let parity_db = create_fresh_db(&admin_url, MIGRATION_PARITY_DB).await;
-        Migrator::up(&parity_db, None)
+        migrate_to_pre_curated(&parity_db)
             .await
             .expect("fresh empty M0..v1.4 migrations succeed");
 
@@ -1617,36 +1614,7 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
             "app_runtime must retain INSERT privilege on email_ownership_policy_audits"
         );
 
-        assert!(
-            !query_scalar_bool(
-                &db,
-                &format!(
-                    "SELECT has_table_privilege('{runtime_role}', 'speaker_submission_fallbacks', 'DELETE')"
-                ),
-            )
-            .await,
-            "app_runtime must NOT have DELETE privilege on speaker_submission_fallbacks"
-        );
-        assert!(
-            query_scalar_bool(
-                &db,
-                &format!(
-                    "SELECT has_table_privilege('{runtime_role}', 'speaker_submission_fallbacks', 'INSERT')"
-                ),
-            )
-            .await
-                && query_scalar_bool(
-                    &db,
-                    &format!(
-                        "SELECT has_table_privilege('{runtime_role}', 'speaker_submission_fallbacks', 'UPDATE')"
-                    ),
-                )
-                .await,
-            "app_runtime must retain INSERT and UPDATE privileges on speaker_submission_fallbacks"
-        );
-
         for sql in [
-            "DELETE FROM speaker_submission_fallbacks WHERE id = -1",
             "DELETE FROM attendee_applications WHERE id = -1",
             "UPDATE account_verification_audits SET reason = 'tamper' WHERE id = -1",
             "DELETE FROM account_verification_audits WHERE id = -1",
@@ -1857,7 +1825,7 @@ async fn tc_v15_mig_01_cutover_constraints_audits_and_avatars() {
         .await
         .unwrap();
 
-        Migrator::up(&db, None)
+        migrate_to_pre_curated(&db)
             .await
             .expect("v1.5 N1 and N2 migrations succeed");
 
@@ -2030,7 +1998,7 @@ async fn tc_v15_mig_01_cutover_constraints_audits_and_avatars() {
 #[serial]
 async fn tc_v16_mig_01_email_ownership_policies_schema_and_constraints() {
     with_isolated_migration_db(|db, _db_url, _admin_url| async move {
-        Migrator::up(&db, None)
+        migrate_to_pre_curated(&db)
             .await
             .expect("all v1.6 migrations succeed");
 

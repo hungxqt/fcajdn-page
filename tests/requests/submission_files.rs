@@ -2245,14 +2245,13 @@ async fn minio_completed_event_pending_submission_retention_and_approved_kept() 
             upload_valid_pdf_via_api(&request, &http, &token_a, &sub_a, "approved-slides.pdf")
                 .await;
 
-        // Backdate ends_at past now() (clearing deadline columns to satisfy ck_events_deadlines) and run complete_past_events.
+        // Backdate ends_at past now() (clearing the deadline columns to satisfy ck_events_deadlines) and run complete_past_events.
         execute(
             &ctx,
             "UPDATE events
                 SET starts_at = now() - interval '3 hours',
                     ends_at = now() - interval '1 hour',
                     registration_closes_at = NULL,
-                    cancellation_deadline = NULL,
                     speaker_application_closes_at = NULL,
                     speaker_materials_closes_at = NULL
               WHERE pid = $1",

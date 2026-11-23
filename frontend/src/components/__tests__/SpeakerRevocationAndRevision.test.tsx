@@ -44,14 +44,6 @@ function makeAdminSub(
     file: null,
     submitted_at: '2026-11-10T09:00:00Z',
     updated_at: '2026-11-10T09:00:00Z',
-    attendee_fallback: {
-      requested: true,
-      reason: 'Muốn tham dự nếu không được chọn làm diễn giả.',
-      intent_status: 'requested',
-      effective_status: 'requested',
-      outcome_reason: null,
-      activated_registration_id: null,
-    },
     ...overrides,
   };
 }
@@ -134,7 +126,6 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
             registered_count: 10,
             seats_remaining: 90,
             registration_closes_at: null,
-            cancellation_deadline: null,
             speaker_application_window: { enabled: true, closes_at: null, is_open: true },
             speaker_materials_closes_at: null,
             max_speakers: 5,

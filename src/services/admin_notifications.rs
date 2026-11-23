@@ -161,7 +161,7 @@ impl EmailFilter {
             None => EmailStatusFilter::Specific(EmailStatus::Failed),
             Some("all") => EmailStatusFilter::All,
             Some(raw) => EmailStatusFilter::Specific(raw.parse::<EmailStatus>().map_err(|_| {
-                AppError::validation("status", "invalid_status", "Giá trị status không hợp lệ.")
+                AppError::validation("status", "invalid_status", "The status value is invalid.")
             })?),
         };
         let notification_type = notification_type
@@ -172,7 +172,7 @@ impl EmailFilter {
                     AppError::validation(
                         "notification_type",
                         "invalid_notification_type",
-                        "Giá trị notification_type không hợp lệ.",
+                        "The notification_type value is invalid.",
                     )
                 })
             })
@@ -183,7 +183,7 @@ impl EmailFilter {
                     AppError::validation(
                         "event_id",
                         "invalid_event_id",
-                        "Giá trị event_id không hợp lệ.",
+                        "The event_id value is invalid.",
                     )
                 })
             })

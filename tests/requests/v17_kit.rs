@@ -1,4 +1,5 @@
-//! Shared helpers for the v1.7 request tests (`waitlist.rs`, `speaker_fallback.rs`).
+//! Shared helpers for the v1.7 request tests.
+#![allow(dead_code)]
 
 use event_platform::models::events::Model as EventModel;
 use loco_rs::{app::AppContext, TestServer};
@@ -165,8 +166,8 @@ pub(crate) async fn seed_registered(ctx: &AppContext, event_pid: &str, n: usize)
         exec(
             ctx,
             &format!(
-                "INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, capacity_source, registered_at) \
-                 VALUES (gen_random_uuid(), {}, {}, 'attendee', 'registered', 'general', now())",
+                "INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, registered_at) \
+                 VALUES (gen_random_uuid(), {}, {}, 'attendee', 'registered', now())",
                 e.id, u.id
             ),
         )
@@ -174,7 +175,7 @@ pub(crate) async fn seed_registered(ctx: &AppContext, event_pid: &str, n: usize)
         exec(
             ctx,
             &format!(
-                "UPDATE events SET registered_count = registered_count + 1, general_registered_count = general_registered_count + 1 WHERE id = {}",
+                "UPDATE events SET registered_count = registered_count + 1 WHERE id = {}",
                 e.id
             ),
         )
@@ -213,22 +214,13 @@ pub(crate) async fn suspend(ctx: &AppContext, user_id: i64) {
     .await;
 }
 
-/// Two-ledger invariants: `general_registered_count <= capacity`, `registered_count = general + extra`,
-/// and all 6 §19.3.10 checks hold for every event.
+/// Registered-counter invariants: the counters match the participation rows, and all 6 §19.3.10 checks hold for every event.
 pub(crate) async fn assert_invariant(ctx: &AppContext) {
     let bad = EventModel::registration_counter_mismatches(&ctx.db)
         .await
         .unwrap();
     assert!(bad.is_empty(), "counter mismatch: {bad:?}");
-    let over = scalar(
-        ctx,
-        "SELECT count(*)::bigint FROM events WHERE general_registered_count > capacity",
-    )
-    .await;
-    assert_eq!(over, 0, "general_registered_count > capacity");
-    let v110 = EventModel::reconcile_v110_invariants(&ctx.db)
-        .await
-        .unwrap();
+    let v110 = EventModel::reconcile_ticket_gating(&ctx.db).await.unwrap();
     assert!(v110.is_clean(), "19.3.10 invariant violation: {v110:?}");
 }
 

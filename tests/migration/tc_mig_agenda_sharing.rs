@@ -4,10 +4,10 @@
 //! `ix_speaker_submissions_agenda_order`.
 
 use event_platform::errors::{db_constraint, db_sqlstate};
-use migration::{Migrator, MigratorTrait};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 use serial_test::serial;
 
+use crate::migration::harness::migrate_to_pre_curated;
 use crate::migration::harness::{
     query_scalar_bool, query_scalar_i64, query_scalar_string, with_isolated_migration_db,
 };
@@ -30,7 +30,7 @@ async fn expect_state(db: &DatabaseConnection, sql: &str, expected_sqlstate: &st
 #[allow(clippy::too_many_lines)]
 async fn tc_mig_18_agenda_and_slide_sharing_schema_defaults_constraints_and_index() {
     with_isolated_migration_db(|db, _db_url, _admin_url| async move {
-        Migrator::up(&db, None)
+        migrate_to_pre_curated(&db)
             .await
             .expect("full Wave 1 Stage 1 schema succeeds");
 

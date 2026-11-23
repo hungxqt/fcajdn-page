@@ -3,7 +3,7 @@
 Matches design section 14.6 and section 16.3.3.
 
 - **Backward-compatible (additive) schema changes** can run online using the **expand -> migrate -> contract** pattern via `deploy/release.sh` while existing `api` and `worker` containers drain cleanly during rolling recreation.
-- **Non-backward-compatible / cutover transitions (`m20261301..m20261303`, `m20261305`, `m20261401_000001_attendee_applications`, `m20261501_000001_account_verification_and_ownership`, or any schema contraction)** MUST use **Stop-then-Migrate (`--maintenance`)**. `deploy/release.sh` automatically enforces `--maintenance` for M1–M3/M5 and `m20261401..m20261402`, and operators MUST also pass `--maintenance` explicitly for the v1.5 cutover (`m20261501` / `m20261502`, design `10.16` & `14.9`) so pre-v1.5 `api`/`worker`/`scheduler` binaries cannot issue unpurposed verification tokens, skip `email_ownership_verified_at` checks, or fail deserializing `AuthEmailKind::EmailOwnership`.
+- **Non-backward-compatible / cutover transitions (`m20261301..m20261303`, `m20261305`, `m20261401_000001_attendee_applications`, `m20261501_000001_account_verification_and_ownership`, the curated-registration pair `m20261120_123145_curated_registration_phase1` and `m20261122_141653_curated_registration_phase2_contract`, or any schema contraction)** MUST use **Stop-then-Migrate (`--maintenance`)**. `deploy/release.sh` automatically enforces `--maintenance` (fails closed without it) for M1–M3/M5, `m20261401..m20261402` and **both curated-registration migration ids**, and operators MUST also pass `--maintenance` explicitly for the v1.5 cutover (`m20261501` / `m20261502`, design `10.16` & `14.9`) so pre-v1.5 `api`/`worker`/`scheduler` binaries cannot issue unpurposed verification tokens, skip `email_ownership_verified_at` checks, or fail deserializing `AuthEmailKind::EmailOwnership`.
 
 ---
 
@@ -31,6 +31,8 @@ Pushes to `main` that change backend/frontend source deploy automatically after 
 (`.github/workflows/deploy.yml`). The pipeline runs the same `release.sh --no-build` on the host.
 For `--maintenance`, rollback (`ref = <older SHA>`) or a forced deploy, use **Actions → Deploy → Run
 workflow**. Full design: [`docs/CI_CD_PIPELINE.md`](../CI_CD_PIPELINE.md).
+
+> **Curated-registration warning.** Merging the curated-registration work into `main` starts `ci.yaml` and then, automatically, `deploy.yml`. The automatic run never passes `--maintenance`, so `deploy/release.sh` **fails closed** on a production database that already has `events` and still lacks `m20261120_123145_curated_registration_phase1` or `m20261122_141653_curated_registration_phase2_contract` (it prints `release FAILED CLOSED: non-backward-compatible migration(s) pending` before anything is stopped or migrated; the old release keeps serving traffic, only an unused image is left in ECR). The production cutover is therefore **manual**: follow section 4 below and `docs/improvements/curated-registration/release-checklist.md`.
 
 ### 1.1 Pre-Built Image Deploy Without Server Source (`deploy/remote-deploy.sh`)
 
@@ -129,13 +131,13 @@ If a v1.5/v1.6 mutation workflow needs to be halted after rollout, **disable the
 - **Password reset gate (`require_email_ownership_for_password_reset`, default `true`) & `Q65` legacy accounts**: `m20261501` leaves `account_verification_method = NULL` and `email_ownership_verified_at = NULL` for pre-v1.5 verified accounts (no backfill). Those accounts keep logging in and using the app normally; the SPA prompts them to prove mailbox ownership via `POST /api/v1/me/email-ownership/requests` (`API-58`, requires current password) -> `${FRONTEND_URL}/me/email-ownership?token=...` -> `POST /api/v1/me/email-ownership/confirm` (`API-59`). When `require_email_ownership_for_password_reset = true` (default), self-service reset (`API-05/06`) requires `email_ownership_verified_at IS NOT NULL`. When an active Admin sets it to `false` (`API-63`), `active` accounts with `email_verified_at IS NOT NULL` can use `API-05/06` without `email_ownership_verified_at` (reset still never sets `email_verified_at` or `email_ownership_verified_at` or audits). **Security warning:** disabling this setting permits anyone controlling the registered mailbox of a manually verified or legacy account to reset its password (re-exposing `SEC-18`); voluntary `API-58/59` remains available.
 - **Q66 (Assisted recovery without ownership proof)**: MVP intentionally exposes **no** Admin self-service password-recovery endpoint (`design 7.14`, `7.15`, `19.6`), and v1.6 does not expand `admin_manual` assisted recovery. Users without ownership proof who know their password use API-58/59; any future operator-assisted recovery SOP requires formal Product/Security/Ops approval, independent identity evidence beyond the unverified mailbox, second-person approval, secret-free audit logging, full credential rotation + `token_version + 1` + both verification/reset `generation + 1`, clearing challenge tokens, and leaving `email_ownership_verified_at = NULL` so the user completes API-58/59 afterward.
 
-### 2.5 v1.9–v1.11 (Wave 1, Waitlist Fairness v1.10 & Wave 2) Maintenance Cutover, Scheduler & Feature Toggles (`m20261801`–`m2026200x`, design `14.13`–`14.15`)
+### 2.5 v1.9–v1.11 (Wave 1 & Wave 2) Maintenance Cutover, Scheduler & Feature Toggles (`m20261801`–`m2026200x`, design `14.13`–`14.15`)
 
 1. **Mandatory `--maintenance` Stop-then-Migrate Cutover**:
-   - Because `m20261801`–`m20261803` (`v1.9`), `m20261901`–`m20261902` (`v1.10` two-ledger capacity `CHECK`s + 2 notification types), and Wave 2 (`v1.11`, `m20262001+`: `pg_trgm` + `public.f_vn_fold`, `event_banners`, `users` `deactivated` & `pending_email`, `'revision_requested'`/`'revoked'` speaker statuses + 15 notification `CHECK` types, `admin_audit_logs`, and `speaker_submission_files.etag`) expand enum/check invariants and background worker vocabularies, always deploy via `./deploy/release.sh --maintenance` so pre-cutover `api` and `worker` containers drain cleanly before `migrate` and `db-grants` (`deploy/postgres/harden.sql`) run as `NOSUPERUSER` `app_owner`.
+   - Because `m20261801`–`m20261803` (`v1.9`), and Wave 2 (`v1.11`, `m20262001+`: `pg_trgm` + `public.f_vn_fold`, `event_banners`, `users` `deactivated` & `pending_email`, `'revision_requested'`/`'revoked'` speaker statuses + 15 notification `CHECK` types, `admin_audit_logs`, and `speaker_submission_files.etag`) expand enum/check invariants and background worker vocabularies, always deploy via `./deploy/release.sh --maintenance` so pre-cutover `api` and `worker` containers drain cleanly before `migrate` and `db-grants` (`deploy/postgres/harden.sql`) run as `NOSUPERUSER` `app_owner`.
    - Rehearse live multi-container maintenance cutovers in staging/CI using `deploy/rehearsals/rehearse_v51_live_compose_maintenance.sh` (`V51`).
 2. **Scheduler Verification (11 Jobs)**:
-   - After startup, confirm `worker` runs all **11** scheduled jobs (`complete_past_events`, `outbox_sweep`, `auth_email_sweep`, `email_notification_sweep`, `submission_file_cleanup`, `avatar_cleanup`, `avatar_inventory_sweep`, `purge_history`, `enqueue_event_reminders` [`v1.9`], `reconcile_waitlist` [`v1.10`], and `event_banner_cleanup` [`v1.11`]).
+   - After startup, confirm `worker` runs all **11** scheduled jobs of `config/production.yaml`: `complete_past_events`, `enqueue_event_reminders`, `enqueue_finalize_reminders` (curated), `outbox_sweep`, `auth_email_sweep`, `email_notification_sweep`, `submission_file_cleanup`, `avatar_cleanup`, `event_banner_cleanup`, `avatar_inventory_sweep`, and `purge_history`. There is no `reconcile_waitlist` job any more.
 3. **Operational Kill-Switches (Preferred Over Binary Downgrade)**:
    - `settings.event_banners.enabled: false` — fails closed (`503`) on `PUT/DELETE /api/v1/admin/events/{event_id}/banner` (`API-89..90`) while keeping existing banner reads (`API-91`) and `event_banner_cleanup` active.
    - `settings.admin_manual_email.enabled: false` — disables manual `[THỬ NGHIỆM]` test sends and manual dispatch (`API-104..106`) while keeping automated outbox/auth workers running.
@@ -145,7 +147,7 @@ If a v1.5/v1.6 mutation workflow needs to be halted after rollout, **disable the
 
 ## 3. Rollback Procedure
 
-SeaORM migrations in this application are **forward-only**. Never run `db down` in production after M1–M3 (`event_participations`, backfill, role normalization + `token_version` increment), v1.4 (`m20261401` / `m20261402`), or v1.5 (`m20261501` / `m20261502`).
+SeaORM migrations in this application are **forward-only**. Never run `db down` in production after M1–M3 (`event_participations`, backfill, role normalization + `token_version` increment), v1.4 (`m20261401` / `m20261402`), v1.5 (`m20261501` / `m20261502`), or the curated-registration pair (`m20261120_123145_curated_registration_phase1` wipes data, `m20261122_141653_curated_registration_phase2_contract` drops tables and columns; both `down` functions refuse to run).
 
 ### 3.1 Code-Only Rollback or v1.5 Flag Toggle (No Incompatible Schema Change)
 For v1.5 post-cutover incidents, **first disable the affected mutation toggle (`settings.avatars.enabled: false` and/or `settings.account_verification.manual_enabled: false`) per section 2.4** rather than rolling back binaries past `m20261501`. For patch-level rollbacks **within** the same schema generation (for example v1.5.1 -> v1.5.0):
@@ -156,7 +158,176 @@ For v1.5 post-cutover incidents, **first disable the affected mutation toggle (`
    ./deploy/smoke.sh "<BASE_URL>"
    ```
 
+A code-only rollback is **not** possible once the curated migrations have been applied: the previous (waitlist-era) image expects the dropped tables and columns. After the curated cutover, fix forward, or restore the pre-cutover backup together with the previous image (section 3.2).
+
 ### 3.2 Failed Maintenance Migration / Schema Rollback
 1. Keep `api` and `worker` stopped (`docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.local stop api worker`).
 2. Restore the pre-migration `.dump` created in step 2.2(4) (verify `.sha256` first!) following [`docs/runbooks/db-restore.md`](./db-restore.md) (`deploy/restore.sh`).
 3. Re-deploy the previous application image, run `db-grants` and `doctor --environment production`, start `worker` + `api` + `proxy`, and verify `deploy/smoke.sh` plus `deploy/monitoring/queries.sql`.
+
+---
+
+## 4. Curated Registration Cutover (manual, maintenance window)
+
+This section is the runbook for the curated-registration release (plan: `docs/improvements/curated-registration/implementation-plan.md`; ordered checklist: `docs/improvements/curated-registration/release-checklist.md`). Staging and production execution of this section are **not yet recorded as done**; treat the commands as a procedure to rehearse first.
+
+### 4.1 What the two migrations do
+
+| Migration id | Effect | Irreversible because |
+|---|---|---|
+| `m20261120_123145_curated_registration_phase1` | **Wipes the event domain**, then adds the curated schema (new `events`, `users`, `event_participations`, `attendee_applications` and `speaker_submissions` columns, relaxed capacity constraints, per-type active unique indexes, restated outbox/e-mail/audit allowlists). | The deleted rows cannot be rebuilt; `down` refuses to run. |
+| `m20261122_141653_curated_registration_phase2_contract` | Drops `speaker_submission_fallbacks`, `event_extra_slot_allocations`, `attendee_approval_priority_audits`, `event_capacity_audits`; drops the legacy attendee-application, participation and event columns; restates `ck_event_participations_status` without `waitlisted`; redefines `public.f_hard_delete_event(bigint)`. | Dropped tables/columns cannot be rebuilt; `down` refuses to run. |
+
+(`m20261120_000001_enable_full_event_removal`, from `main`, adds the admin event hard-delete function `f_hard_delete_event` and applies before both; Phase 2 redefines it for the contracted schema.)
+
+**Phase 1 wipe: what it deletes and keeps.**
+- Deleted (in this order): `event_check_ins`, `event_tickets`, `speaker_session_feedbacks`, `event_feedbacks`, `attendee_approval_priority_audits`, `event_extra_slot_allocations`, `event_capacity_audits`, `attendee_applications`, `speaker_submission_files`, `speaker_submission_fallbacks`, `speaker_submissions`, `event_participations`, `event_banners`, `email_notifications`, `outbox_events`, `events`.
+- Kept: `users`, `user_avatars`, `account_verification_audits`, `email_ownership_policies` (+ audits), `notification_preferences`, `admin_audit_logs` (append-only), `speaker_profiles`, `speaker_applications` (legacy read-only), `seaql_migrations`.
+- **Guard:** the wipe aborts unless the environment variable `EVENT_DATA_WIPE_CONFIRM` is exactly `yes` **when it would delete at least one row** (an empty event domain, such as CI or a fresh database, runs without it). The compose `migrate` service forwards `EVENT_DATA_WIPE_CONFIRM` from the release environment (shell or the `--env-file`).
+- **Loco queue untouched.** `loco_queue.pg_loco_queue` belongs to `app_queue`; the migration (running as `app_owner`) does not delete from it. Purge the stale `OutboxDispatchWorker` and `SendEmailNotificationWorker` jobs separately (step 6 below).
+- **Object storage untouched.** Banner and slide objects referenced by deleted rows stay in the bucket; their keys are logged by the migration (tracing target `event_data_wipe`, level `warn`, one line per key). Export them first (step 4) so they can be removed later by hand or by a bucket lifecycle rule.
+
+**Phase 2 guard (refuses to run with live legacy rows).** Before changing anything, the migration runs these three queries and aborts if any count is above zero (it never deletes such rows silently):
+
+```sql
+SELECT count(*) FROM event_participations WHERE status = 'waitlisted';
+SELECT count(*) FROM event_extra_slot_allocations WHERE status IN ('allocated', 'consumed');
+SELECT count(*) FROM speaker_submission_fallbacks WHERE intent_status = 'requested';
+```
+
+After a successful Phase 1 wipe all three are zero. They are non-zero only when Phase 2 would run against a database that did not go through Phase 1 (for example an out-of-order or hand-edited database); in that case stop, restore the verified backup, and apply the migrations in order.
+
+### 4.2 Fail-closed behavior of `deploy/release.sh`
+
+- The two curated migration ids are in the `pending_non_compat` list of `deploy/release.sh`, together with M1–M5 and `m20261401..m20261402`. When `events` already exists and either id is missing from `seaql_migrations`, `release.sh` exits with `release FAILED CLOSED` unless `--maintenance` is given. The check happens before containers are stopped and before `db migrate`.
+- Consequently the **automatic** `deploy.yml` run triggered by merging to `main` cannot apply the curated migrations; it fails safely and the previous release keeps running.
+- With `--maintenance`, `release.sh` stops `api` and `worker`, verifies zero `app_runtime`/`app_queue` sessions, writes and verifies `deploy/backups/pre-migrate-<UTC>-<sha>.dump` (+ `.toc`, `.sha256`), runs the M5 gate if needed, runs `migrate` as `app_owner`, applies `db-grants` and `doctor`, then starts `worker`, `api`, `proxy` and runs `smoke.sh`. There is **no pause between `migrate` and the worker start**, which is why the queue purge (step 6) happens before `release.sh` is invoked.
+
+### 4.3 Production procedure (manual)
+
+Production deployment is **manual with `maintenance = true`**, after a verified backup. Do not rely on the automatic pipeline.
+
+1. **Announce** the maintenance window to users (text template in section 4.5) at least one working day in advance.
+2. **Pre-flight on the host:** confirm the image `event-platform:<sha>` for the integration merge commit exists (ECR pull or `remote-deploy.sh` transfer), confirm `deploy/.env.prod` is correct, and decide where release output will be captured (`... 2>&1 | tee deploy/backups/release-<sha>.log`; note this does not capture the `event_data_wipe` key log, see the caveat in step 4).
+3. **Maintenance on:** put the proxy in maintenance mode (or announce read-only) and stop `api` and `worker`:
+   ```bash
+   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod stop -t 45 api worker
+   ```
+4. **Backup, verify restore, export storage keys.**
+   ```bash
+   deploy/backup.sh --env-file deploy/.env.prod --out-dir deploy/backups --retention-days 14
+   deploy/restore.sh deploy/backups/<dump>.dump --env-file deploy/.env.prod     # restore drill into event_platform_restore
+   ```
+   Record the dump path and its sha256 in the release notes. Record the row counts that must survive the wipe:
+   ```sql
+   SELECT (SELECT count(*) FROM users) AS users, (SELECT count(*) FROM admin_audit_logs) AS admin_audit_logs;
+   ```
+   Export the storage keys the wipe will orphan (authoritative list, from the live database, as `app_owner`):
+   ```sql
+   SELECT 'event_banner' AS kind, object_key FROM event_banners
+   UNION ALL
+   SELECT 'speaker_submission_file', object_key FROM speaker_submission_files
+   ORDER BY 1, 2;
+   ```
+   Save the output as `orphaned-objects.csv` next to the backup; this SQL export is the authoritative record. Do not delete the objects yet.
+
+   **Log capture caveat (rehearsal finding).** The migration also logs each orphaned key under the tracing target `event_data_wipe`, but with the default Loco logger configuration **those lines are not emitted at all** (a rehearsal captured 0 matches). They appear only when the migrate process runs with `RUST_LOG="warn,event_data_wipe=warn,sea_orm_migration=info"`. The operator MUST set that `RUST_LOG` when running the Phase 1 migrate and capture the output, for example `RUST_LOG="warn,event_data_wipe=warn,sea_orm_migration=info" cargo loco db migrate 2>&1 | tee migrate.log; grep event_data_wipe migrate.log > orphaned-objects.log`. In production the compose `migrate` service does **not** forward `RUST_LOG` today, so either run Phase 1 once by hand first (`docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod run --rm --no-deps -e RUST_LOG="warn,event_data_wipe=warn,sea_orm_migration=info" -e EVENT_DATA_WIPE_CONFIRM=yes migrate 2>&1 | tee deploy/backups/migrate.log`, then `grep event_data_wipe deploy/backups/migrate.log > orphaned-objects.log`; the later `release.sh` migrate finds nothing left to do) or rely on the SQL export above. **An empty `orphaned-objects.log` after a wipe of a database that had banners or slide files means the capture failed**, not that nothing was orphaned; fall back to `orphaned-objects.csv`.
+5. **Set the wipe confirmation for this single release.** Add `EVENT_DATA_WIPE_CONFIRM=yes` to `deploy/.env.prod` on the host (or export it in the shell that runs `release.sh`). Remove it again after step 8.
+6. **Purge the Loco queue** (api/worker still stopped) as `app_queue`; the statement tolerates a missing queue table on a cold database:
+   ```bash
+   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod exec -T postgres \
+     psql -U app_queue -d event_platform -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF to_regclass('loco_queue.pg_loco_queue') IS NOT NULL THEN DELETE FROM loco_queue.pg_loco_queue WHERE name IN ('OutboxDispatchWorker', 'SendEmailNotificationWorker'); END IF; END \$\$;"
+   ```
+   Auth e-mail jobs (`AuthEmailWorker`) are left alone.
+7. **Migrate Phase 1 then Phase 2 (one `db migrate`, in id order) through the release script:**
+   ```bash
+   ./deploy/release.sh --maintenance --env-file deploy/.env.prod --no-build --image-tag <sha> --s3 2>&1 | tee deploy/backups/release-<sha>.log
+   ```
+   (or `deploy/remote-deploy.sh --maintenance`, or the manual **Actions -> Deploy -> Run workflow** with `maintenance = true` and `ref = <sha>`; for the workflow path `EVENT_DATA_WIPE_CONFIRM=yes` must already be in the host env file.) The script refuses to continue if any step fails; do not re-run it blindly, read the failing step first.
+8. **Remove `EVENT_DATA_WIPE_CONFIRM`** from `deploy/.env.prod`.
+9. **Post-migration verification** (section 4.4) before announcing the site open. Stop conditions in 4.4 mean: keep traffic off and recover by restore (section 3.2 / `db-restore.md` section 8).
+10. **Smoke test** (checklist in `release-checklist.md`), then re-enable traffic and send the "maintenance finished" notice.
+11. **Later, bucket cleanup:** after the release is accepted, remove the keys in `orphaned-objects.csv` from the bucket (or leave them to a lifecycle rule). Never remove them before acceptance: a restore of the pre-cutover backup references them again.
+
+**Rehearsal note:** `deploy/postgres/harden.sql` (applied by `db-grants` after migrate) needs the application roles (`app_owner`, `app_runtime`, `app_queue`) to exist, so it can only be rehearsed on a database created with `deploy/postgres/roles.sql`; a bare local database without those roles cannot run it.
+
+### 4.4 Post-migration verification SQL
+
+Run as `app_owner` (for example `docker compose ... exec -T postgres psql -U app_owner -d event_platform`). Every query below must return the stated value; any other result is a **stop condition**.
+
+```sql
+-- a) Both curated migrations are recorded: expect 2 rows.
+SELECT version FROM seaql_migrations WHERE version LIKE '%curated_registration%' ORDER BY version;
+
+-- b) Wipe result, right after Phase 1 and before any user traffic: every count = 0.
+SELECT (SELECT count(*) FROM events) AS events, (SELECT count(*) FROM event_participations) AS participations,
+       (SELECT count(*) FROM attendee_applications) AS applications, (SELECT count(*) FROM speaker_submissions) AS submissions,
+       (SELECT count(*) FROM outbox_events) AS outbox, (SELECT count(*) FROM email_notifications) AS emails;
+-- users and admin_audit_logs must equal the counts recorded in step 4 (admin_audit_logs may be higher only by rows written after the cutover).
+
+-- c) Schema shape: venue_capacity_limit is NOT NULL (expect 'NO'), both per-type indexes exist (expect 2),
+--    the old single index is gone (expect 0).
+SELECT is_nullable FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'events' AND column_name = 'venue_capacity_limit';
+SELECT count(*) FROM pg_indexes WHERE indexname IN ('uq_ep_active_attendee_per_event_user', 'uq_ep_active_speaker_per_event_user');
+SELECT count(*) FROM pg_indexes WHERE indexname = 'uq_event_participations_active';
+
+-- d) Stop condition: an approved speaker that still holds a live attendee row. Expect 0.
+SELECT count(*) FROM event_participations s
+  JOIN event_participations a ON a.event_id = s.event_id AND a.user_id = s.user_id
+       AND a.participation_type = 'attendee' AND a.status IN ('registered', 'pending')
+ WHERE s.participation_type = 'speaker' AND s.status = 'approved';
+
+-- e) Admin event removal function was redefined for the contracted schema. Expect 0.
+SELECT count(*) FROM pg_proc WHERE proname = 'f_hard_delete_event'
+   AND prosrc ~ '(extra_slot|speaker_submission_fallbacks|capacity_audits|priority_audits)';
+```
+
+Then run the monitoring queries of `deploy/monitoring/queries.sql`:
+
+- **Query 6** (`registration_counter_drift`, `published_without_outbox`, `approved_speaker_count_drift`): all `0` (counter-mismatch stop condition).
+- **Query 9** (attendee application invariants): all four counts `0`.
+- **Query 16** (Phase 2 contraction): `legacy_tables_present = 0` and `legacy_columns_present = 0`. Non-zero means Phase 2 did not run (or a pre-Phase-2 backup was restored).
+- **Query 18** (curated ticket gating): `premature_tickets_on_unconfirmed_rows = 0`. A ticket must exist only for a `registered` attendee row, never for a `pending` one.
+- Also `api task check_registration_counters` and `api task ops_report` (`healthy: true`).
+
+Application-level stop conditions (verify in the smoke test, not in SQL): an inadmissible ticket accepted at check-in; public event JSON leaking `registered_count`, `seats_remaining` or `venue_capacity_limit`; a silently rejected applicant seeing `rejected` or the `review_note` before finalize; deadlocks or lock timeouts in the API/worker logs.
+
+### 4.5 User announcement template (English)
+
+```
+Subject: Scheduled maintenance: event registration is changing
+
+Hello,
+
+On <date> from <start time> to <end time> (<timezone>) the platform will be unavailable while we
+upgrade event registration.
+
+What changes:
+- Applications are now reviewed by the organizers. Applying does not guarantee a seat, and
+  you will be told the result after the organizers finalize the attendee list.
+- Please complete your profile (occupation, cloud experience, job title, LinkedIn and Facebook
+  links) before applying. Organizers use it to review applications.
+- You can apply as an attendee and submit a speaker proposal for the same event; the two are
+  handled separately.
+- The waiting list is retired.
+
+Data note: events, registrations and speaker proposals created before the upgrade are cleared as
+part of this release. Your account and login are kept. If you had a registration for an upcoming
+event, please apply again after the upgrade.
+
+If you have questions, reply to this e-mail.
+
+The organizers
+```
+
+Replace the bracketed values before sending. Recipient-facing system e-mails remain Vietnamese; this announcement is operator-written.
+
+### 4.6 Rollback
+
+Rollback is **restore from backup**, never a down migration.
+1. Keep `api` and `worker` stopped.
+2. Restore the verified `pre-migrate-<UTC>-<sha>.dump` (check `.sha256`) per `db-restore.md` sections 3 and 8.
+3. Redeploy the **previous** application image (`event-platform:<previous sha>`) with `ref = <previous sha>`; the curated image cannot run against the restored legacy schema.
+4. Run `db-grants` and `doctor --environment production`, start `worker`, `api`, `proxy`, run `smoke.sh` and `deploy/monitoring/queries.sql`.
+5. Do not delete the orphaned storage keys; the restored rows reference them.
+6. Fix forward on a branch, rehearse again on staging, and repeat the procedure.

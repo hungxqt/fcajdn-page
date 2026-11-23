@@ -256,7 +256,7 @@ export function DataTable<TData extends RowData>({
               <ChevronLeft className="size-ext-16" aria-hidden="true" /> Previous
             </Button>
             <Button className="ui-touch-target" size="sm" variant="outline" disabled={meta.page >= meta.total_pages} onClick={() => onPageChange(meta.page + 1)}>
-              Sau <ChevronRight className="size-ext-16" aria-hidden="true" />
+              Next <ChevronRight className="size-ext-16" aria-hidden="true" />
             </Button>
           </div>
         </nav>

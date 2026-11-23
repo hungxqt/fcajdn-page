@@ -21,7 +21,6 @@ import {
 } from "../../lib/format";
 import { countChars } from "../../lib/validation";
 import type {
-  AdminEventCapacityView,
   AdminEventView,
   EventMutationPayload,
   EventView,
@@ -37,8 +36,6 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
   const [originalVenueLimit, setOriginalVenueLimit] = useState<number | null>(
     null,
   );
-  const [activeExtraCapacity, setActiveExtraCapacity] = useState(0);
-  const [generalRegisteredCount, setGeneralRegisteredCount] = useState(0);
   const [loading, setLoading] = useState(mode === "edit");
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -53,9 +50,9 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
   const [onlineUrl, setOnlineUrl] = useState("");
   const [capacity, setCapacity] = useState("100");
   const [venueCapacityLimit, setVenueCapacityLimit] = useState("");
-  const [capacityChangeReason, setCapacityChangeReason] = useState("");
+  const [registrationOpensAt, setRegistrationOpensAt] = useState("");
   const [registrationClosesAt, setRegistrationClosesAt] = useState("");
-  const [cancellationDeadline, setCancellationDeadline] = useState("");
+  const [selectionCriteriaNote, setSelectionCriteriaNote] = useState("");
 
   const [speakerApplicationsEnabled, setSpeakerApplicationsEnabled] =
     useState(false);
@@ -72,13 +69,8 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
     if (mode !== "edit" || !eventId) return;
     let active = true;
     const encodedId = encodeURIComponent(eventId);
-    Promise.all([
-      apiFetch<AdminEventView>(`/api/v1/events/${encodedId}`),
-      apiFetch<AdminEventCapacityView>(
-        `/api/v1/admin/events/${encodedId}/capacity`,
-      ).catch(() => null),
-    ])
-      .then(([ev, capView]) => {
+    apiFetch<AdminEventView>(`/api/v1/admin/events/${encodedId}`)
+      .then((ev) => {
         if (!active) return;
         setNowMs(Date.now());
         setOriginalEvent(ev);
@@ -102,18 +94,14 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
         setVenueAddress(ev.location.venue_address ?? "");
         setOnlineUrl(ev.location.online_url ?? "");
         setCapacity(String(ev.capacity));
+        setRegistrationOpensAt(toDatetimeLocalValue(ev.registration_opens_at, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE));
         setRegistrationClosesAt(
           toDatetimeLocalValue(
             ev.registration_closes_at,
             ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
           ),
         );
-        setCancellationDeadline(
-          toDatetimeLocalValue(
-            ev.cancellation_deadline,
-            ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
-          ),
-        );
+        setSelectionCriteriaNote(ev.selection_criteria_note ?? "");
         setSpeakerApplicationsEnabled(ev.speaker_application_window.enabled);
         setSpeakerAppClosesAt(
           toDatetimeLocalValue(
@@ -129,27 +117,9 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
         );
         setMaxSpeakers(ev.max_speakers !== null ? String(ev.max_speakers) : "");
 
-        const hasValidCapView = Boolean(
-          capView && typeof capView.base_capacity === "number",
-        );
-        const resolvedVenueLimit = hasValidCapView
-          ? capView!.venue_capacity_limit
-          : (ev.venue_capacity_limit ?? null);
+        const resolvedVenueLimit = ev.venue_capacity_limit ?? ev.capacity;
         setOriginalVenueLimit(resolvedVenueLimit);
-        setVenueCapacityLimit(
-          resolvedVenueLimit !== null ? String(resolvedVenueLimit) : "",
-        );
-        setActiveExtraCapacity(
-          hasValidCapView
-            ? capView!.allocated_extra_count + capView!.consumed_extra_count
-            : (ev.allocated_extra_count ?? 0) +
-                (ev.extra_registered_count ?? 0),
-        );
-        setGeneralRegisteredCount(
-          hasValidCapView
-            ? capView!.general_registered_count
-            : (ev.general_registered_count ?? ev.registered_count),
-        );
+        setVenueCapacityLimit(String(resolvedVenueLimit));
       })
       .catch((err) => {
         if (active) setLoadError(getFriendlyErrorMessage(err));
@@ -167,14 +137,14 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
       [startsAt, setStartsAt, originalEvent?.starts_at],
       [endsAt, setEndsAt, originalEvent?.ends_at],
       [
+        registrationOpensAt,
+        setRegistrationOpensAt,
+        originalEvent?.registration_opens_at,
+      ],
+      [
         registrationClosesAt,
         setRegistrationClosesAt,
         originalEvent?.registration_closes_at,
-      ],
-      [
-        cancellationDeadline,
-        setCancellationDeadline,
-        originalEvent?.cancellation_deadline,
       ],
       [
         speakerAppClosesAt,
@@ -219,16 +189,6 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
   const capacityLockedByStartedEvent =
     eventAlreadyStarted && !rescheduledToFuture;
 
-  const trimmedVenueInput = venueCapacityLimit.trim();
-  const draftVenueLimitNum =
-    trimmedVenueInput === "" ? null : Number(trimmedVenueInput);
-  const draftCapacityNum = Number(capacity);
-  const hasCapacityOrVenueChange =
-    mode === "edit" &&
-    Boolean(originalEvent) &&
-    !capacityLockedByStartedEvent &&
-    (draftCapacityNum !== originalEvent!.capacity ||
-      draftVenueLimitNum !== originalVenueLimit);
 
   const focusFirstInvalidField = () => {
     window.setTimeout(() => {
@@ -284,12 +244,6 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
         : Number(capacity);
     if (!Number.isInteger(capNum) || capNum < 1 || capNum > 100000) {
       errs.capacity = "Capacity must be a whole number from 1 to 100000.";
-    } else if (
-      mode === "edit" &&
-      !lockedOnSubmit &&
-      capNum < generalRegisteredCount
-    ) {
-      errs.capacity = `General capacity cannot be lower than the confirmed general attendees (${generalRegisteredCount}).`;
     }
 
     let venueLimitNum: number | null = null;
@@ -302,23 +256,11 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
       ) {
         errs.venue_capacity_limit =
           "Venue capacity limit must be a whole number from 1 to 100000.";
-      } else if (
-        Number.isInteger(capNum) &&
-        capNum + activeExtraCapacity > parsedLimit
-      ) {
-        errs.venue_capacity_limit = `Venue capacity limit (${parsedLimit}) cannot be lower than the total effective capacity (${capNum + activeExtraCapacity}).`;
+      } else if (Number.isInteger(capNum) && capNum > parsedLimit) {
+        errs.venue_capacity_limit = "Venue limit cannot be lower than the event capacity.";
       } else {
         venueLimitNum = parsedLimit;
       }
-    }
-
-    const cleanReason = capacityChangeReason.trim();
-    if (
-      !lockedOnSubmit &&
-      cleanReason.length > 0 &&
-      countChars(cleanReason) > 500
-    ) {
-      errs.capacity_change_reason = "Capacity change reason must be no more than 500 characters.";
     }
 
     if (
@@ -349,11 +291,6 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
         "registration_closes_at",
         registrationClosesAt,
         originalEvent?.registration_closes_at,
-      ],
-      [
-        "cancellation_deadline",
-        cancellationDeadline,
-        originalEvent?.cancellation_deadline,
       ],
       ...(speakerApplicationsEnabled
         ? [
@@ -397,16 +334,17 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
           locationType === "in_person" ? null : onlineUrl.trim() || null,
       },
       capacity: capNum,
+      registration_opens_at: toIsoUtcOrNull(
+        registrationOpensAt,
+        timezone,
+        originalEvent?.registration_opens_at,
+      ),
       registration_closes_at: toIsoUtcOrNull(
         registrationClosesAt,
         timezone,
         originalEvent?.registration_closes_at,
       ),
-      cancellation_deadline: toIsoUtcOrNull(
-        cancellationDeadline,
-        timezone,
-        originalEvent?.cancellation_deadline,
-      ),
+      selection_criteria_note: selectionCriteriaNote.trim() || null,
       speaker_applications_enabled: speakerApplicationsEnabled,
       speaker_application_closes_at: speakerApplicationsEnabled
         ? toIsoUtcOrNull(
@@ -430,13 +368,6 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
     } else if (mode === "edit" && !lockedOnSubmit && originalEvent) {
       if (venueLimitNum !== originalVenueLimit) {
         payload.venue_capacity_limit = venueLimitNum;
-      }
-      if (
-        (capNum !== originalEvent.capacity ||
-          venueLimitNum !== originalVenueLimit) &&
-        cleanReason.length > 0
-      ) {
-        payload.capacity_change_reason = cleanReason;
       }
     }
 
@@ -607,13 +538,13 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
               type="number"
               min={1}
               max={100000}
-              label="Maximum capacity"
+              label="Target capacity"
               required
               disabled={capacityLockedByStartedEvent}
               value={capacity}
               onChange={(e) => setCapacity(e.target.value)}
               error={fieldErrors.capacity}
-              hint="General capacity (public)."
+              hint="Advisory target for attendee selection. Applications remain pending until an admin reviews them."
             />
 
             <TextInput
@@ -627,22 +558,10 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
               value={venueCapacityLimit}
               onChange={(e) => setVenueCapacityLimit(e.target.value)}
               error={fieldErrors.venue_capacity_limit}
-              hint="Maximum physical limit (including targeted extra slots)."
+              hint="Advisory room limit. Applications above this limit require explicit admin confirmation."
             />
           </div>
 
-          {hasCapacityOrVenueChange ? (
-            <TextareaField
-              id="ev-capacity-reason"
-              label="Capacity change reason"
-              rows={2}
-              placeholder="e.g. Opened extra seating at the back..."
-              value={capacityChangeReason}
-              onChange={(e) => setCapacityChangeReason(e.target.value)}
-              error={fieldErrors.capacity_change_reason}
-              hint="Optional (up to 500 characters). Recorded in the capacity audit log."
-            />
-          ) : null}
 
           {locationType !== "online" ? (
             <div className="grid grid-cols-1 ui-gap-6 md:grid-cols-2">
@@ -680,6 +599,15 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
 
           <div className="grid grid-cols-1 ui-gap-6 md:grid-cols-2">
             <TextInput
+              id="ev-reg-open"
+              type="datetime-local"
+              step="any"
+              label="Registration opens (optional)"
+              value={registrationOpensAt}
+              onChange={(e) => setRegistrationOpensAt(e.target.value)}
+              error={fieldErrors.registration_opens_at}
+            />
+            <TextInput
               id="ev-reg-close"
               type="datetime-local"
               step="any"
@@ -688,16 +616,17 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
               onChange={(e) => setRegistrationClosesAt(e.target.value)}
               error={fieldErrors.registration_closes_at}
             />
-            <TextInput
-              id="ev-cancel-close"
-              type="datetime-local"
-              step="any"
-              label="Registration cancellation deadline (optional)"
-              value={cancellationDeadline}
-              onChange={(e) => setCancellationDeadline(e.target.value)}
-              error={fieldErrors.cancellation_deadline}
-            />
           </div>
+
+          <TextareaField
+            id="ev-selection-criteria"
+            label="Selection criteria shown to applicants (optional)"
+            rows={3}
+            maxLength={2000}
+            value={selectionCriteriaNote}
+            onChange={(e) => setSelectionCriteriaNote(e.target.value)}
+            hint="Explain how attendee applications will be reviewed."
+          />
 
           <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
 

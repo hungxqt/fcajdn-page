@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 
 interface FieldWrapperProps {
   id: string;
-  label: string;
+  label: ReactNode;
   error?: string;
   hint?: string;
   required?: boolean;
@@ -42,7 +42,7 @@ export function Field({ id, label, error, hint, required, children }: FieldWrapp
 
 interface TextInputProps extends InputHTMLAttributes<HTMLInputElement> {
   id: string;
-  label: string;
+  label: ReactNode;
   error?: string;
   hint?: string;
 }

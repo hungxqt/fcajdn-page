@@ -106,6 +106,31 @@ export interface AvatarUploadErrorPayload {
   retry?: string;
 }
 
+export type OccupationStatus = 'student' | 'working';
+export type CloudExperienceBand = 'lt_1' | '1_3' | '3_5' | 'gt_5';
+
+export interface ProfileView {
+  occupation_status: OccupationStatus | null;
+  school_name: string | null;
+  cloud_experience_band: CloudExperienceBand | null;
+  job_title: string | null;
+  company_name: string | null;
+  linkedin_url: string | null;
+  facebook_url: string | null;
+  complete: boolean;
+  missing_fields: string[];
+}
+
+export interface ProfileUpdatePayload {
+  occupation_status?: OccupationStatus | null;
+  school_name?: string | null;
+  cloud_experience_band?: CloudExperienceBand | null;
+  job_title?: string | null;
+  company_name?: string | null;
+  linkedin_url?: string | null;
+  facebook_url?: string | null;
+}
+
 export interface UserView {
   id: string;
   email: string;
@@ -119,6 +144,7 @@ export interface UserView {
   avatar_version?: string;
   avatar?: AvatarView | null;
   pending_email_change?: PendingEmailChangeView | null;
+  profile?: ProfileView;
 }
 
 export interface LoginResponse {
@@ -173,10 +199,9 @@ export interface SpeakerApplicationWindowView {
 }
 
 export interface RegistrationWindowView {
+  opens_at?: string | null;
   closes_at: string | null;
   is_open: boolean;
-  /** v1.7: full event or someone is waiting — offer the waiting list instead of API-17. */
-  waitlist_available?: boolean;
 }
 
 export type ViewerParticipationType = 'attendee' | 'speaker';
@@ -187,16 +212,14 @@ export interface ViewerParticipationView {
   registration_id: string | null;
   submission_id: string | null;
   effective_status?: string;
-  /** v1.7: 1-based FIFO position while waitlisted, otherwise null. */
-  waitlist_position?: number | null;
-  has_targeted_extra_slot?: boolean;
 }
 
 export interface EventViewerView {
   participation: ViewerParticipationView | null;
+  attendee_participation?: ViewerParticipationView | null;
+  speaker_participation?: ViewerParticipationView | null;
   can_manage: boolean;
   can_register_as_attendee?: boolean;
-  can_join_waitlist?: boolean;
 }
 
 export interface EventBannerView {
@@ -219,21 +242,21 @@ export interface EventSummaryView {
   id: string;
   title: string;
   status: EventStatus;
+  selection_criteria_note?: string | null;
   starts_at: string;
   ends_at: string;
   timezone: string;
   location: LocationView;
   capacity: number;
-  registered_count: number;
-  seats_remaining: number;
+  registered_count: number | null;
+  seats_remaining: number | null;
+  registration_opens_at?: string | null;
   registration_closes_at: string | null;
-  cancellation_deadline: string | null;
   registration_window?: RegistrationWindowView;
   speaker_application_window: SpeakerApplicationWindowView;
   speaker_materials_closes_at: string | null;
   max_speakers: number | null;
   approved_speaker_count: number;
-  pending_application_count?: number;
   banner_version?: string;
   banner?: EventBannerView | null;
   published_at: string | null;
@@ -248,23 +271,16 @@ export interface EventView extends EventSummaryView {
   viewer: EventViewerView | null;
 }
 
-export interface AdminEventCapacitySummaryFields {
-  venue_capacity_limit?: number | null;
-  general_registered_count?: number;
-  extra_registered_count?: number;
-  total_registered_count?: number;
-  allocated_extra_count?: number;
-  active_allocated_extra_count?: number;
-  effective_capacity?: number;
-  eligible_general_pending_count?: number;
-  stalled_pending_count?: number;
-  pending_application_count?: number;
-  waitlisted_count?: number;
+/** Admin-only event figures: the real room limit and the pending application count. */
+export interface AdminEventFigures {
+  venue_capacity_limit: number;
+  pending_application_count: number;
+  finalized_at: string | null;
 }
 
-export interface AdminEventSummaryView extends EventSummaryView, AdminEventCapacitySummaryFields {}
+export interface AdminEventSummaryView extends EventSummaryView, AdminEventFigures {}
 
-export interface AdminEventView extends EventView, AdminEventCapacitySummaryFields {}
+export interface AdminEventView extends EventView, AdminEventFigures {}
 
 export interface PublicSpeakerView {
   id: string;
@@ -293,36 +309,7 @@ export interface PublicProgramItemView {
   shared_slide?: PublicSharedSlideView | null;
 }
 
-export type RegistrationStatus = 'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled';
-
-export type ApplicationSourceType = 'direct' | 'speaker_fallback';
-
-export type CapacitySource = 'general' | 'targeted_extra';
-
-export type LifecycleFilter = 'all' | 'active' | 'expired';
-
-export type QueueCategory = 'direct_pending' | 'promoted_waitlist' | 'targeted_extra';
-
-export type QueueCategoryFilter = 'all' | QueueCategory;
-
-export type PromotionMode =
-  | 'auto_fifo'
-  | 'admin_fifo'
-  | 'admin_override'
-  | 'admin_batch'
-  | 'targeted_extra';
-
-export type ExtraSlotStatus =
-  | 'allocated'
-  | 'consumed'
-  | 'revoked'
-  | 'released_withdrawn'
-  | 'released_rejected'
-  | 'released_cancelled'
-  | 'voided_event_cancelled'
-  | 'expired';
-
-export type ExtraSlotStatusFilter = 'all' | 'active' | ExtraSlotStatus;
+export type RegistrationStatus = 'pending' | 'registered' | 'rejected' | 'cancelled';
 
 export interface RegistrationEventSummary {
   id: string;
@@ -334,27 +321,21 @@ export interface RegistrationEventSummary {
 
 export interface RegistrationApplicationView {
   reason: string;
-  source_type?: ApplicationSourceType;
-  source_speaker_submission_id?: string | null;
-  waitlisted_at?: string | null;
-  promoted_at?: string | null;
-  promotion_mode?: PromotionMode | null;
   reviewed_at: string | null;
-  review_note: string | null;
 }
+
+export type RegistrationClosedReason = 'converted_to_speaker' | 'withdrawn' | 'rejected_by_admin';
 
 export interface RegistrationView {
   id: string;
   status: RegistrationStatus;
   effective_status: string;
+  /** Why a closed attendee row was closed; `converted_to_speaker` means a speaker approval replaced it. */
+  closed_reason?: RegistrationClosedReason | null;
   applied_at?: string;
   registered_at: string | null;
   cancelled_at: string | null;
   can_cancel_until: string | null;
-  /** v1.7: 1-based FIFO position while waitlisted, otherwise null. */
-  waitlist_position?: number | null;
-  capacity_source?: CapacitySource | null;
-  has_targeted_extra_slot?: boolean;
   application?: RegistrationApplicationView | null;
   event: RegistrationEventSummary;
 }
@@ -371,17 +352,6 @@ export interface AttendeeProfile {
 
 export interface AdminRegistrationApplicationDetail {
   reason: string;
-  source_type?: ApplicationSourceType;
-  source_speaker_submission_id?: string | null;
-  waitlisted_at?: string | null;
-  promoted_at?: string | null;
-  promoted_by?: AdminReviewerSummary | null;
-  promotion_mode?: PromotionMode | null;
-  original_waitlist_position?: number | null;
-  promotion_override_reason?: string | null;
-  approval_priority_overridden?: boolean;
-  approval_override_reason?: string | null;
-  approval_priority_rank_at_decision?: number | null;
   reviewed_by: AdminReviewerSummary | null;
   reviewed_at: string | null;
   review_note: string | null;
@@ -391,7 +361,6 @@ export interface AttendeeView {
   id: string;
   status: RegistrationStatus;
   effective_status?: string;
-  capacity_source?: CapacitySource | null;
   applied_at?: string;
   registered_at: string | null;
   checked_in_at?: string | null;
@@ -401,7 +370,6 @@ export interface AttendeeView {
 }
 
 export interface AttendeeSummaryView {
-  waitlisted?: number;
   pending: number;
   registered: number;
   checked_in?: number;
@@ -409,14 +377,6 @@ export interface AttendeeSummaryView {
   cancelled: number;
   capacity: number;
   seats_remaining: number;
-  base_capacity?: number;
-  general_registered?: number;
-  extra_registered?: number;
-  allocated_extra?: number;
-  active_allocated_extra?: number;
-  expired_extra?: number;
-  effective_capacity?: number;
-  stalled_pending?: number;
 }
 
 export type AttendeeSummary = AttendeeSummaryView;
@@ -427,13 +387,10 @@ export interface AttendeeListResponse extends ListResponse<AttendeeView> {
 
 export type ApproveBlockedReason =
   | 'own_application'
-  | 'event_full'
   | 'event_not_open'
   | 'started'
-  | 'event_started'
   | 'applicant_not_active'
   | 'not_pending'
-  | 'priority_ahead'
   | null;
 
 export interface AdminRegistrationApplicantView {
@@ -441,6 +398,14 @@ export interface AdminRegistrationApplicantView {
   name: string;
   email: string;
   status: UserStatus;
+  /** Selection profile: visible to Admins only. */
+  occupation_status: OccupationStatus | null;
+  school_name: string | null;
+  job_title: string | null;
+  company_name: string | null;
+  cloud_experience_band: CloudExperienceBand | null;
+  linkedin_url: string | null;
+  facebook_url: string | null;
 }
 
 export interface AdminRegistrationEventSummary {
@@ -451,31 +416,15 @@ export interface AdminRegistrationEventSummary {
   capacity: number;
   registered_count: number;
   seats_remaining: number;
-  general_registered_count?: number;
-  extra_registered_count?: number;
-  total_registered_count?: number;
-  allocated_extra_count?: number;
-  active_allocated_extra_count?: number;
-  eligible_general_pending_count?: number;
-  open_general_review_slots?: number;
 }
 
 export interface AdminRegistrationReviewHints {
   can_approve: boolean;
-  can_approve_with_priority_override?: boolean;
   can_reject: boolean;
   approve_blocked_reason: ApproveBlockedReason;
 }
 
 export type AdminReviewHintsView = AdminRegistrationReviewHints;
-
-export interface AdminRegistrationExtraSlotBrief {
-  allocation_id: string;
-  status: ExtraSlotStatus | string;
-  effective_status: ExtraSlotStatus | string;
-  grant_reason: string;
-  granted_at: string;
-}
 
 export interface ApplicantAttendanceBriefView {
   checked_in_count: number;
@@ -487,15 +436,7 @@ export interface AdminRegistrationView {
   id: string;
   status: RegistrationStatus;
   effective_status: string;
-  capacity_source?: CapacitySource | null;
-  queue_category?: QueueCategory;
-  priority_rank?: number | null;
-  ahead_count?: number;
-  requires_priority_override?: boolean;
-  pending_since?: string | null;
   pending_age_seconds?: number | null;
-  is_stalled?: boolean;
-  extra_slot?: AdminRegistrationExtraSlotBrief | null;
   applied_at: string;
   registered_at: string | null;
   cancelled_at: string | null;
@@ -508,26 +449,23 @@ export interface AdminRegistrationView {
 
 export interface ApproveRegistrationParams {
   review_note?: string;
-  override_priority?: boolean;
-  override_reason?: string;
+  /** Repeat after `409 confirmation_required` to approve over the target or room limit. */
+  confirm_over_limit?: boolean;
 }
 
 export type AdminRegistrationSort =
-  | 'priority'
   | 'applied_at'
   | '-applied_at'
-  | 'pending_since'
-  | '-pending_since';
+  | 'links_first';
 
 export interface AdminRegistrationsQueryParams {
   event_id?: string;
   status?: RegistrationStatus;
-  lifecycle?: LifecycleFilter;
-  queue_category?: QueueCategoryFilter;
-  stalled?: boolean;
-  stalled_only?: boolean;
   q?: string;
   sort?: AdminRegistrationSort;
+  occupation_status?: OccupationStatus;
+  cloud_experience_band?: CloudExperienceBand;
+  has_links?: boolean;
   page?: number;
   page_size?: number;
 }
@@ -593,27 +531,7 @@ export interface SpeakerSubmissionView {
   submitted_at: string;
   reviewed_at: string | null;
   updated_at: string;
-  attendee_fallback?: AttendeeFallbackView;
-}
-
-export type FallbackIntentStatus =
-  | 'requested'
-  | 'cancelled'
-  | 'superseded_approved'
-  | 'activated'
-  | 'unavailable';
-
-/** v1.7 attendee fallback block of a speaker submission (owner and admin detail views). */
-export interface AttendeeFallbackView {
-  requested: boolean;
-  reason?: string | null;
-  intent_status: FallbackIntentStatus | null;
-  effective_status: string | null;
-  outcome_reason: string | null;
-  requested_at?: string | null;
-  resolved_at?: string | null;
-  activated_registration_id: string | null;
-  activated_participation_status?: RegistrationStatus | null;
+  attendee_application_result?: 'created' | 'already_exists' | 'not_requested';
 }
 
 export interface UploadPresignInstruction {
@@ -689,7 +607,6 @@ export interface AdminSpeakerSubmissionView {
   slides_shared_publicly?: boolean;
   submitted_at: string;
   updated_at: string;
-  attendee_fallback?: AttendeeFallbackView;
 }
 
 export interface AdminSubmissionSchedulePatchPayload {
@@ -770,18 +687,13 @@ export type EmailNotificationType =
   | 'event_published'
   | 'attendee_application_received'
   | 'attendee_application_reviewed'
-  | 'waitlist_joined'
-  | 'waitlist_promoted'
-  | 'extra_slot_allocated'
-  | 'speaker_fallback_unavailable'
   | 'speaker_submission_received'
   | 'speaker_submission_reviewed'
   | 'speaker_submission_revoked'
   | 'speaker_submission_revision_requested'
   | 'event_cancelled'
   | 'event_schedule_changed'
-  | 'event_reminder_24h'
-  | 'admin_stalled_pending_alert';
+  | 'event_reminder_24h';
 
 export interface AdminEmailEventBrief {
   id: string;
@@ -820,9 +732,9 @@ export interface EventMutationPayload {
   };
   capacity: number;
   venue_capacity_limit?: number | null;
-  capacity_change_reason?: string;
+  registration_opens_at?: string | null;
   registration_closes_at?: string | null;
-  cancellation_deadline?: string | null;
+  selection_criteria_note?: string | null;
   speaker_applications_enabled?: boolean;
   speaker_application_closes_at?: string | null;
   speaker_materials_closes_at?: string | null;
@@ -837,171 +749,8 @@ export interface SubmissionPayload {
   estimated_duration_minutes?: number | null;
   notes_to_admin?: string | null;
   speaker_share_slides?: boolean;
-  attendee_fallback_requested?: boolean;
-  attendee_fallback_reason?: string | null;
-}
-
-/** v1.7 / v1.10 API-66 item (flat structure). */
-export interface WaitlistItemView {
-  id: string;
-  event_id: string;
-  event_title: string;
-  event_starts_at: string;
-  event_status: EventStatus;
-  event_capacity: number;
-  event_registered_count: number;
-  event_total_registered_count?: number;
-  seats_remaining: number;
-  active_pending_count: number;
-  open_general_review_slots?: number;
-  allocated_extra_count?: number;
-  stalled_pending_count?: number;
-  user: { id: string; name: string; email: string; status: UserStatus };
-  applicant_attendance?: ApplicantAttendanceBriefView;
-  status: RegistrationStatus;
-  effective_status: string;
-  reason: string;
-  source_type: ApplicationSourceType;
-  source_speaker_submission_id: string | null;
-  waitlisted_at: string;
-  fifo_position: number | null;
-  is_eligible_for_auto_promote: boolean;
-  can_promote_fifo: boolean;
-  can_promote_with_override: boolean;
-}
-
-export type AdminWaitlistItemView = WaitlistItemView;
-
-export interface AdminWaitlistQueryParams {
-  event_id?: string;
-  lifecycle?: LifecycleFilter;
-  source_type?: ApplicationSourceType | '';
-  applicant_status?: UserStatus | '';
-  q?: string;
-  sort?: 'waitlisted_at' | '-waitlisted_at';
-  page?: number;
-  page_size?: number;
-}
-
-/** v1.10 API-68 request body. */
-export interface PromoteNextParams {
-  count?: number;
-  confirm_over_capacity?: boolean;
-}
-
-/** v1.7 / v1.10 API-68 response. */
-export interface PromoteNextResult {
-  event_id: string;
-  requested_count: number;
-  promoted_count: number;
-  remaining_eligible_waitlist_count: number;
-  promoted: { registration_id: string; user_id: string; promoted_at: string }[];
-}
-
-/** v1.10 API-84 request body (`PATCH /api/v1/admin/events/{event_id}/capacity`). */
-export interface AdjustCapacityParams {
-  capacity: number;
-  venue_capacity_limit?: number | null;
-  reason: string;
-}
-
-export type CapacityAuditSource = 'capacity_patch' | 'event_update';
-
-export interface EventCapacityAuditView {
-  id: string;
-  actor: AdminReviewerSummary;
-  source_endpoint: CapacityAuditSource | string;
-  previous_capacity: number;
-  new_capacity: number;
-  previous_venue_limit: number | null;
-  new_venue_limit: number | null;
-  auto_promoted_count: number;
-  reason: string;
-  created_at: string;
-}
-
-/** v1.10 API-84 & API-85 response (`GET / PATCH /api/v1/admin/events/{event_id}/capacity`). */
-export interface AdminEventCapacityView {
-  event_id: string;
-  event_status: EventStatus;
-  is_expired: boolean;
-  base_capacity: number;
-  venue_capacity_limit: number | null;
-  effective_venue_limit: number;
-  general_registered_count: number;
-  general_seats_remaining: number;
-  eligible_general_pending_count: number;
-  open_general_review_slots: number;
-  over_staged_general_pending_count: number;
-  targeted_pending_count: number;
-  allocated_extra_count: number;
-  active_allocated_extra_count: number;
-  consumed_extra_count: number;
-  expired_extra_count: number;
-  released_extra_count: number;
-  active_extra_capacity: number;
-  effective_capacity: number;
-  total_registered_count: number;
-  eligible_waitlist_count: number;
-  stalled_pending_count: number;
-  oldest_pending_age_seconds: number | null;
-  pending_review_threshold_hours: number;
-  auto_promoted_count: number;
-  recent_audits: EventCapacityAuditView[];
-}
-
-export type EventCapacityBreakdownView = AdminEventCapacityView;
-
-export interface ExtraSlotBeneficiaryView {
-  id: string;
-  name: string;
-  email: string;
-  status?: UserStatus;
-}
-
-/** v1.10 API-86, API-87, API-88 allocation item. */
-export interface ExtraSlotAllocationView {
-  id: string;
-  allocation_id?: string;
-  event_id: string;
-  registration_id: string;
-  beneficiary: ExtraSlotBeneficiaryView;
-  participation_status: RegistrationStatus;
-  status: ExtraSlotStatus;
-  effective_status: ExtraSlotStatus;
-  granted_by: AdminReviewerSummary;
-  grant_reason: string;
-  fifo_override: boolean;
-  fifo_override_reason: string | null;
-  original_fifo_position: number | null;
-  revoked_by: AdminReviewerSummary | null;
-  revoked_reason: string | null;
-  created_at: string;
-  consumed_at: string | null;
-  released_at: string | null;
-}
-
-/** v1.10 API-86 request body (`POST /api/v1/admin/events/{event_id}/extra-slots`). */
-export interface GrantExtraSlotsParams {
-  registration_ids: string[];
-  grant_reason: string;
-  override_fifo?: boolean;
-  fifo_override_reason?: string;
-}
-
-/** v1.10 API-86 response (`201 Created`). */
-export interface GrantExtraSlotsResult {
-  event_id: string;
-  granted_count: number;
-  promoted_from_waitlist_count: number;
-  auto_promoted_general_count: number;
-  allocations: ExtraSlotAllocationView[];
-  capacity: AdminEventCapacityView;
-}
-
-/** v1.10 API-88 request body (`POST /api/v1/admin/extra-slots/{allocation_id}/revoke`). */
-export interface RevokeExtraSlotParams {
-  reason: string;
+  apply_as_attendee?: boolean;
+  attendee_reason?: string | null;
 }
 
 export type TicketAdmissionStatus = 'eligible' | 'ineligible';
@@ -1278,11 +1027,6 @@ export interface AdminOpsInvariantsHealth {
   attendee_decision_mismatch: number;
   attendee_self_review: number;
   active_participation_duplicates: number;
-  waitlisted_with_active_conflict: number;
-  waitlisted_without_application: number;
-  orphan_requested_fallbacks: number;
-  activated_fallback_mismatch: number;
-  waitlist_promotion_stall: number;
   pending_application_count: number;
   pending_oldest_age_secs: number;
 }
@@ -1320,7 +1064,6 @@ export type AdminAuditAction =
   | 'event.cancelled'
   | 'event.draft_deleted'
   | 'event.deleted'
-  | 'waitlist.promoted'
   | 'policy.email_ownership_updated'
   | string;
 
@@ -1370,8 +1113,6 @@ export type ManualEmailType = AuthManualEmailType | EmailNotificationType;
 
 export interface EmailPreviewVariant {
   decision?: 'approved' | 'rejected';
-  fallback_source?: boolean;
-  outcome_reason?: string;
   location_type?: LocationType;
   topic_title?: string;
 }

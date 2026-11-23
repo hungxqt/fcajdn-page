@@ -35,7 +35,7 @@ describe('validation, errors, and formatting helpers', () => {
 
   it('maps domain and storage validation errors to English without backend text', () => {
     const conflict = new ApiError({ status: 409, code: 'participation_conflict', description: 'raw' });
-    expect(getFriendlyErrorMessage(conflict)).toContain('only one role');
+    expect(getFriendlyErrorMessage(conflict)).toContain('active application of this type');
     const selfReview = new ApiError({ status: 403, code: 'cannot_review_own_submission', description: 'raw' });
     expect(getFriendlyErrorMessage(selfReview)).toContain('your own proposal');
     const storageSigErr = new ApiError({

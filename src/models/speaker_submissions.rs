@@ -190,7 +190,7 @@ pub fn sanitize_tags(input: Vec<String>) -> Result<Vec<String>, AppError> {
             return Err(AppError::validation(
                 "tags",
                 "invalid_tag_length",
-                "Mỗi thẻ phải có độ dài từ 2 đến 50 ký tự.",
+                "Each tag must be between 2 and 50 characters.",
             ));
         }
         if seen.insert(trimmed.to_lowercase()) {
@@ -201,7 +201,7 @@ pub fn sanitize_tags(input: Vec<String>) -> Result<Vec<String>, AppError> {
         return Err(AppError::validation(
             "tags",
             "too_many_items",
-            "Tối đa 10 thẻ.",
+            "A maximum of 10 tags is allowed.",
         ));
     }
     Ok(unique)

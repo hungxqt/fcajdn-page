@@ -1,17 +1,11 @@
 use serde::Deserialize;
 
 use crate::models::{
-    attendee_applications::{
-        PROMOTION_OVERRIDE_REASON_MAX_LENGTH, REASON_MAX_LENGTH, REASON_MIN_LENGTH,
-        REVIEW_NOTE_MAX_LENGTH,
-    },
+    attendee_applications::{REASON_MAX_LENGTH, REASON_MIN_LENGTH, REVIEW_NOTE_MAX_LENGTH},
     events::CAPACITY_MAX,
 };
 
 pub const MAX_APPLICATIONS_PER_EVENT_LIMIT: u64 = 20;
-
-/// Upper bound of `settings.waitlist.max_batch_promote` (design 13.4.4, v1.7).
-pub const WAITLIST_MAX_BATCH_PROMOTE_LIMIT: u64 = 100;
 
 /// `settings.registration` (design 13.4.4).
 #[derive(Debug, Clone, Deserialize)]
@@ -74,62 +68,32 @@ impl RegistrationSettings {
     }
 }
 
-/// `settings.waitlist` (design 13.4.4, 13.4.6, v1.7 + v1.10).
+/// Curated participation limits and stalled-review settings (`settings.participation`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
-pub struct WaitlistSettings {
-    /// Upper bound of `count` of API-68 (`1..=100`).
-    pub max_batch_promote: u64,
-    /// Upper bound of `override_reason` of API-67 (`1..=500`).
-    pub override_reason_max_length: usize,
-    /// Maximum general `pending` entries allowed beyond `open_general_review_slots` (`0..=500`).
-    pub max_over_capacity_pending_per_event: i64,
-    /// Hard ceiling on total `eligible_general_pending_count` when manually promoting (`1..=2000`).
-    pub max_outstanding_pending_per_event: i64,
+pub struct ParticipationSettings {
     /// Age threshold in hours before a `pending` application is flagged `is_stalled` (`1..=720`).
     pub pending_review_threshold_hours: i64,
-    /// Cooldown window in hours between `admin.stalled_pending_alert` outbox rows (`1..=168`).
-    pub stalled_alert_cooldown_hours: i64,
     /// Global hard ceiling on physical venue capacity (`1..=100_000`).
     pub max_venue_capacity: i32,
-    /// Maximum `registration_ids` per batch extra-slot grant (`API-86`, `1..=100`).
-    pub max_batch_extra_slots: usize,
-    /// Maximum events reconciled per `reconcile_waitlist` tick (`1..=500`).
-    pub reconcile_batch_size: i64,
 }
 
-impl Default for WaitlistSettings {
+impl Default for ParticipationSettings {
     fn default() -> Self {
         Self {
-            max_batch_promote: 50,
-            override_reason_max_length: PROMOTION_OVERRIDE_REASON_MAX_LENGTH,
-            max_over_capacity_pending_per_event: 50,
-            max_outstanding_pending_per_event: 200,
             pending_review_threshold_hours: 48,
-            stalled_alert_cooldown_hours: 24,
             max_venue_capacity: CAPACITY_MAX,
-            max_batch_extra_slots: 50,
-            reconcile_batch_size: 100,
         }
     }
 }
 
-impl WaitlistSettings {
+impl ParticipationSettings {
     /// Effective physical venue ceiling: `min(global_max, coalesce(event_venue_limit, global_max))`.
     #[must_use]
     pub fn effective_venue_limit(&self, event_venue_limit: Option<i32>) -> i32 {
         event_venue_limit.map_or(self.max_venue_capacity, |limit| {
             limit.min(self.max_venue_capacity)
         })
-    }
-
-    /// Effective backlog cap for manual promotion (`API-67`/`API-68`).
-    #[must_use]
-    pub fn effective_pending_cap(&self, open_general_review_slots: i64) -> i64 {
-        open_general_review_slots
-            .max(0)
-            .saturating_add(self.max_over_capacity_pending_per_event)
-            .min(self.max_outstanding_pending_per_event)
     }
 
     /// Pending review threshold expressed in seconds (`pending_review_threshold_hours * 3600`).
@@ -140,62 +104,21 @@ impl WaitlistSettings {
             .saturating_mul(3600)
     }
 
-    /// Validate `settings.waitlist` ranges.
+    /// Validate `settings.participation` ranges.
     ///
     /// # Errors
-    /// A message containing `settings.waitlist.<key>` for the offending field.
+    /// A message containing `settings.participation.<key>` for the offending field.
     pub fn validate(&self) -> std::result::Result<(), String> {
-        if !(1..=WAITLIST_MAX_BATCH_PROMOTE_LIMIT).contains(&self.max_batch_promote) {
-            return Err(format!(
-                "settings.waitlist.max_batch_promote must be between 1 and {WAITLIST_MAX_BATCH_PROMOTE_LIMIT}"
-            ));
-        }
-        if !(1..=PROMOTION_OVERRIDE_REASON_MAX_LENGTH).contains(&self.override_reason_max_length) {
-            return Err(format!(
-                "settings.waitlist.override_reason_max_length must be between 1 and {PROMOTION_OVERRIDE_REASON_MAX_LENGTH}"
-            ));
-        }
-        if !(0..=500).contains(&self.max_over_capacity_pending_per_event) {
-            return Err(
-                "settings.waitlist.max_over_capacity_pending_per_event must be between 0 and 500"
-                    .to_string(),
-            );
-        }
-        if !(1..=2000).contains(&self.max_outstanding_pending_per_event)
-            || self.max_outstanding_pending_per_event < self.max_over_capacity_pending_per_event
-        {
-            return Err(
-                "settings.waitlist.max_outstanding_pending_per_event must be between 1 and 2000 \
-                 and >= max_over_capacity_pending_per_event"
-                    .to_string(),
-            );
-        }
         if !(1..=720).contains(&self.pending_review_threshold_hours) {
             return Err(
-                "settings.waitlist.pending_review_threshold_hours must be between 1 and 720"
-                    .to_string(),
-            );
-        }
-        if !(1..=168).contains(&self.stalled_alert_cooldown_hours) {
-            return Err(
-                "settings.waitlist.stalled_alert_cooldown_hours must be between 1 and 168"
+                "settings.participation.pending_review_threshold_hours must be between 1 and 720"
                     .to_string(),
             );
         }
         if !(1..=CAPACITY_MAX).contains(&self.max_venue_capacity) {
             return Err(format!(
-                "settings.waitlist.max_venue_capacity must be between 1 and {CAPACITY_MAX}"
+                "settings.participation.max_venue_capacity must be between 1 and {CAPACITY_MAX}"
             ));
-        }
-        if !(1..=100).contains(&self.max_batch_extra_slots) {
-            return Err(
-                "settings.waitlist.max_batch_extra_slots must be between 1 and 100".to_string(),
-            );
-        }
-        if !(1..=500).contains(&self.reconcile_batch_size) {
-            return Err(
-                "settings.waitlist.reconcile_batch_size must be between 1 and 500".to_string(),
-            );
         }
         Ok(())
     }
@@ -206,50 +129,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn waitlist_settings_validation_and_helpers() {
-        let def = WaitlistSettings::default();
+    fn participation_settings_validation_and_helpers() {
+        let def = ParticipationSettings::default();
         assert!(def.validate().is_ok());
         assert_eq!(def.effective_venue_limit(None), 100_000);
         assert_eq!(def.effective_venue_limit(Some(500)), 500);
         assert_eq!(def.effective_venue_limit(Some(200_000)), 100_000);
-        assert_eq!(def.effective_pending_cap(0), 50);
-        assert_eq!(def.effective_pending_cap(180), 200);
         assert_eq!(def.pending_review_threshold_seconds(), 48 * 3600);
 
-        let reject = |edit: fn(&mut WaitlistSettings), key: &str| {
-            let mut w = WaitlistSettings::default();
-            edit(&mut w);
-            let err = w.validate().expect_err("expected validation failure");
+        let reject = |edit: fn(&mut ParticipationSettings), key: &str| {
+            let mut s = ParticipationSettings::default();
+            edit(&mut s);
+            let err = s.validate().expect_err("expected validation failure");
             assert!(err.contains(key), "missing {key} in: {err}");
         };
-        reject(|w| w.max_batch_promote = 0, "max_batch_promote");
-        reject(|w| w.max_batch_promote = 101, "max_batch_promote");
         reject(
-            |w| w.override_reason_max_length = 0,
-            "override_reason_max_length",
-        );
-        reject(
-            |w| w.override_reason_max_length = 501,
-            "override_reason_max_length",
-        );
-        reject(
-            |w| w.max_over_capacity_pending_per_event = 501,
-            "max_over_capacity_pending_per_event",
-        );
-        reject(
-            |w| w.max_outstanding_pending_per_event = 10,
-            "max_outstanding_pending_per_event",
-        );
-        reject(
-            |w| w.pending_review_threshold_hours = 0,
+            |s| s.pending_review_threshold_hours = 0,
             "pending_review_threshold_hours",
         );
-        reject(
-            |w| w.stalled_alert_cooldown_hours = 169,
-            "stalled_alert_cooldown_hours",
-        );
-        reject(|w| w.max_venue_capacity = 0, "max_venue_capacity");
-        reject(|w| w.max_batch_extra_slots = 101, "max_batch_extra_slots");
-        reject(|w| w.reconcile_batch_size = 501, "reconcile_batch_size");
+        reject(|s| s.max_venue_capacity = 0, "max_venue_capacity");
     }
 }

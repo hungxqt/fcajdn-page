@@ -4,12 +4,10 @@ export type StatusTone = 'success' | 'warning' | 'info' | 'error' | 'done' | 'ne
 const registrationTones: Record<string, StatusTone> = {
   registered: 'success',
   pending: 'warning',
-  waitlisted: 'info',
   rejected: 'error',
   event_cancelled: 'error',
   event_completed: 'done',
   cancelled: 'neutral',
-  waitlist_expired: 'neutral',
   application_expired: 'neutral',
 };
 

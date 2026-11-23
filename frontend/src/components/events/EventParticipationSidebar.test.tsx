@@ -1,0 +1,78 @@
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
+import type { EventView, RegistrationView, UserView, ViewerParticipationView } from '../../types/api';
+import { EventParticipationSidebar } from './EventParticipationSidebar';
+
+const event = {
+  id: 'event-1',
+  title: 'FCAJ Da Nang',
+  status: 'published',
+  starts_at: '2026-12-01T02:00:00Z',
+  ends_at: '2026-12-01T06:00:00Z',
+  timezone: 'Asia/Ho_Chi_Minh',
+  location: { type: 'offline', venue_name: 'Hall', venue_address: 'Da Nang', online_url: null },
+  speaker_application_window: { enabled: true, is_open: true },
+  viewer: null,
+} as unknown as EventView;
+const user = { id: 'user-1' } as unknown as UserView;
+
+function speaker(status: string): ViewerParticipationView {
+  return { type: 'speaker', status, effective_status: status, registration_id: null, submission_id: 'sub-1' };
+}
+
+function closedReg(closedReason: RegistrationView['closed_reason']): RegistrationView {
+  return {
+    id: 'reg-1',
+    status: 'cancelled',
+    effective_status: 'cancelled',
+    registered_at: null,
+    cancelled_at: '2026-11-20T00:00:00Z',
+    can_cancel_until: null,
+    closed_reason: closedReason,
+    event: { id: 'event-1', title: 'FCAJ Da Nang', status: 'published', starts_at: event.starts_at, ends_at: event.ends_at },
+  };
+}
+
+function renderSidebar(speakerParticipation: ViewerParticipationView | null, lastClosedReg: RegistrationView | null) {
+  return render(
+    <MemoryRouter>
+      <EventParticipationSidebar
+        event={event} user={user} locationPathWithSearch="/events/event-1" canExportIcs={false}
+        downloadingIcs={false} isPublished canAttend canSpeak={false} actionBusy={false}
+        attendee={null} speaker={speakerParticipation} lastClosedReg={lastClosedReg}
+        onDownloadIcs={vi.fn()} onOpenApplyModal={vi.fn()} onCancelAttendee={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
+}
+
+describe('EventParticipationSidebar speaker conversion', () => {
+  it('hides attendee apply and the withdrawn alert for an approved speaker', () => {
+    renderSidebar(speaker('approved'), closedReg('converted_to_speaker'));
+    expect(screen.queryByRole('button', { name: 'Apply again' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Register to attend' })).toBeNull();
+    expect(screen.queryByText(/previous application was withdrawn/)).toBeNull();
+    expect(screen.getByText('You are speaking at this event. Your speaker ticket replaces an attendee registration.')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'View speaker ticket' })).toBeTruthy();
+  });
+
+  it('keeps attendee registration available while the speaker proposal is pending', () => {
+    renderSidebar(speaker('pending'), null);
+    expect(screen.getByRole('button', { name: 'Register to attend' })).toBeTruthy();
+    expect(screen.queryByText(/You are speaking at this event/)).toBeNull();
+  });
+
+  it('offers the apply flow again once the speaker role is revoked', () => {
+    renderSidebar(speaker('revoked'), closedReg('converted_to_speaker'));
+    expect(screen.getByRole('button', { name: 'Register to attend' })).toBeTruthy();
+    expect(screen.queryByText(/You are speaking at this event/)).toBeNull();
+    expect(screen.queryByText(/previous application was withdrawn/)).toBeNull();
+  });
+
+  it('keeps the withdrawn alert and Apply again for a user withdrawal', () => {
+    renderSidebar(null, closedReg('withdrawn'));
+    expect(screen.getByText('Your previous application was withdrawn. You can apply again.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Apply again' })).toBeTruthy();
+  });
+});

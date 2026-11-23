@@ -12,7 +12,7 @@ To keep operational decisions transparent, this runbook distinguishes the **expl
 |---|---|---|
 | Participant tickets | Confirmed attendees and approved speakers receive an event ticket containing both a scannable QR code and a human-readable ticket ID. | **Explicit user requirement** |
 | Admin check-in section | Admins have a dedicated phone-friendly check-in section supporting both phone camera QR scanning and manual ticket ID entry. | **Explicit user requirement** |
-| Eligibility for ticket issuance & admission | Attendees receive a ticket only when `status = 'registered'`; speakers receive a ticket only when `status = 'approved'`. `pending`, `waitlisted`, `rejected`, `cancelled`, and `withdrawn` participations are never eligible for admission. | **Proposed default** |
+| Eligibility for ticket issuance & admission | Attendees receive a ticket only when `status = 'registered'`; speakers receive a ticket only when `status = 'approved'`. `pending`, `rejected`, `cancelled`, and `withdrawn` participations are never eligible for admission. | **Proposed default** |
 | Delivery channel | Tickets are viewed in-app (`/me/participations` and `/me/submissions/:submissionId` → `/me/participations/:participationId/ticket`). Screenshots and printed pages scan normally; server-side PDF generation and email QR attachments are not included in this release. | **Proposed default** |
 | Event location types | All event location types (`offline`, `online`, `hybrid`) issue tickets and support admin check-in. Automatic meeting-platform attendance sync is out of scope. | **Proposed default** |
 | Check-in window | Check-in opens **2 hours before `starts_at`** and closes **at `ends_at`**: half-open UTC interval `[starts_at - 2 hours, ends_at)` evaluated against live event dates on a `published` event. No per-event window configuration or late-admission override in this release. | **Proposed default** |
@@ -35,7 +35,7 @@ To keep operational decisions transparent, this runbook distinguishes the **expl
    - **Tham gia của tôi (`/me/participations`)**: `"Xem vé"` button on `registered` attendee rows, `approved` speaker rows, and historical rows that already had a ticket issued.
    - **Chi tiết đơn trình bày (`/me/submissions/:submissionId`)**: `"Xem vé"` link using the owner DTO's `participation_id` UUID (never `submission.id`).
    - **Upcoming before doors open**: Eligible tickets are visible immediately after approval (showing the check-in opening time `starts_at - 2h`) so participants can save or print them ahead of arrival.
-   - **Cancelled / withdrawn / ended state**: If a participation or event later becomes ineligible (`admission_status = "ineligible"`), `API-70` still returns the ticket record to its owner for history, but the UI **hides the QR code**, displays the `blocked_reason`, and retains the readable ID and any prior `checked_in_at` timestamp. Unissued `pending`/`waitlisted` rows return `409 ticket_not_issued` and show a clear application-status notice rather than a blank QR.
+   - **Cancelled / withdrawn / ended state**: If a participation or event later becomes ineligible (`admission_status = "ineligible"`), `API-70` still returns the ticket record to its owner for history, but the UI **hides the QR code**, displays the `blocked_reason`, and retains the readable ID and any prior `checked_in_at` timestamp. Unissued `pending` rows return `409 ticket_not_issued` and show a clear application-status notice rather than a blank QR.
 
 ---
 
@@ -145,7 +145,7 @@ Building directly on `event_tickets` and `event_check_ins`, Wave 1 Feature 4 (`d
 
 1. **Four-Condition Cutover-Safe & Unscanned-Event-Safe `no_show` Rule (Zero False Positives)**:
    A past participation (`ep`) is counted in `tracked_completed_registered_count` — and counted in **`no_show_count`** when lacking a matching `(event_id, user_id)` row in `event_check_ins` — **if and only if all 4 conditions hold**:
-   - **(1) Confirmed Attendee Seat**: `ep.participation_type = 'attendee' AND ep.status = 'registered'` *(applicants who cancelled before `cancellation_deadline` freed their seat for the waiting list and are **never** counted as no-shows; `pending`, `waitlisted`, and `rejected` rows are excluded)*.
+   - **(1) Confirmed Attendee Seat**: `ep.participation_type = 'attendee' AND ep.status = 'registered'` *(applicants who cancelled before the event starts freed their seat and are **never** counted as no-shows; `pending` and `rejected` rows, including an Admin-revoked row, are excluded; the curated tracking page `API-218` counts cancellations after approval separately)*.
    - **(2) Completed Event**: `e.status = 'completed'` *(upcoming, ongoing `published`, and `cancelled` events are never counted toward `no_show_count`)*.
    - **(3) Post-Cutover Issued Ticket**: `EXISTS (SELECT 1 FROM event_tickets t WHERE t.participation_id = ep.id)` *(excludes every historical event completed before `v1.8` ticket issuance existed, since `backfill_event_tickets` only backfills events with `ends_at > now()`)*.
    - **(4) Door Check-in Operated at Event**: `EXISTS (SELECT 1 FROM event_check_ins ci_any WHERE ci_any.event_id = e.id)` *(proves staff actually ran check-in for that event — ensuring online webinars or in-person meetups where staff never opened `/admin/check-in` **never** falsely mark 100% of registrants as no-shows)*.
@@ -153,11 +153,11 @@ Building directly on `event_tickets` and `event_check_ins`, Wave 1 Feature 4 (`d
 2. **Admin Endpoints & Additive DTOs (Strictly Admin-Only)**:
    - **`API-77` (`GET /api/v1/admin/users/{user_id}/attendance?outcome=all|checked_in|no_show&page=1&page_size=20`)**: `RequireAdmin`, `Cache-Control: no-store`. Returns paginated confirmed participations (`attendee/registered` or `speaker/approved`) on non-draft events where the user either checked in (`outcome: "checked_in"`) or held a tracked completed attendee registration without checking in (`outcome: "no_show"`), ordered by `(COALESCE(ci.checked_in_at, e.starts_at) DESC, ep.id DESC)`. Unknown `outcome` returns `400 validation_failed` (`field: "outcome"`, `code: "invalid_outcome"`).
    - **`API-44` (`GET /api/v1/admin/users/{user_id}`)**: `AdminUserDetailView` adds top-level `attendance_summary: { checked_in_attendee_count, checked_in_speaker_count, tracked_completed_registered_count, no_show_count, last_checked_in_at }` computed inside the same `REPEATABLE READ READ ONLY` transaction.
-   - **`API-50..53` (`AdminRegistrationView`) & `API-66` (`AdminWaitlistItemView`)**: Both add **top-level** `applicant_attendance: { checked_in_count, tracked_completed_registered_count, no_show_count }` (batch-loaded in 1 SQL round-trip per page via `batch_user_attendance_summaries`, keeping `ApplicantBrief` / `user` sub-objects unchanged).
+   - **`API-50..53` (`AdminRegistrationView`)**: adds **top-level** `applicant_attendance: { checked_in_count, tracked_completed_registered_count, no_show_count }` (batch-loaded in 1 SQL round-trip per page via `batch_user_attendance_summaries`, keeping `ApplicantBrief` / `user` sub-objects unchanged).
    - **`API-36` (`GET /api/v1/admin/events/{event_id}/registrations`)**: `AttendeeView` adds `checked_in_at: Option<String>` and `check_in_method: Option<String>` (`"qr" | "manual" | null`); `AttendeeSummary` adds `checked_in: i64` (total `attendee` check-ins on that event).
 3. **Operational & Privacy Policy**:
    - Attendance summaries and `no_show_count` are **strictly Admin-only** (never exposed on public `API-14..16` or `/me/*` DTOs).
-   - Reliability badges on `/admin/registrations*` and `/admin/waitlist` are **purely informational** for human Admin curation; they never auto-reject applicants, alter `registered_count`, change FIFO waitlist order, or reduce `max_applications_per_event`.
+   - Reliability badges on `/admin/registrations*` are **purely informational** for human Admin curation; they never auto-reject applicants, alter `registered_count`, or reduce `max_applications_per_event`.
 
 ---
 
@@ -266,6 +266,10 @@ SELECT
 ---
 
 ## 12. Real-Device HTTPS Acceptance Checklist (Staging / Pre-Go-Live Gate)
+
+## 13. Curated Registration Ticket Eligibility
+
+Only registered attendee participations and approved speaker participations have valid tickets. Pending or rejected attendee applications do not receive a usable ticket. When an Admin approves a speaker who has a registered attendee application, the attendee participation is cancelled in the same transaction and its QR code must fail check-in; the newly issued speaker QR code must remain valid. Recheck this role-transfer behavior after restore or migration before opening check-in.
 
 > **Execution Status:** **Pending / Not Executed** (`V83`).
 > Physical iOS Safari and Android Chrome camera/network acceptance tests over a trusted HTTPS staging origin **have NOT been executed** in this local CLI environment. Do not mark any row below `[x]` until an operator/QA runs the scenario on real hardware over `https://` (`http://<LAN-IP>` is invalid for `getUserMedia`) and records the exact device, OS, browser version, and observed result.

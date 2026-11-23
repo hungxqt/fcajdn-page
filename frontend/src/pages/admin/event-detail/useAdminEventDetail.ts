@@ -1,19 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
 import { apiFetch, deleteAdminEvent, downloadApiFile } from '../../../lib/api';
 import { getFriendlyErrorMessage } from '../../../lib/errors';
 import { hasMinSearchTermLength } from '../../../lib/search';
-import type { AdminSpeakerSubmissionSummaryView, AttendeeListResponse, EventView,
+import type { AdminEventView, AdminSpeakerSubmissionSummaryView, AttendeeListResponse,
   ListResponse, NotificationSummaryView, RegistrationStatus } from '../../../types/api';
-import { useEventCapacity } from './useEventCapacity';
 
 export function useAdminEventDetail() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
-  const user = useSafeAuthUser();
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const [event, setEvent] = useState<EventView | null>(null);
+  const [event, setEvent] = useState<AdminEventView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<
@@ -54,8 +50,7 @@ export function useAdminEventDetail() {
     setLoading(true);
     setLoadError(null);
     try {
-      const ev = await apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`);
-      setNowMs(Date.now());
+      const ev = await apiFetch<AdminEventView>(`/api/v1/admin/events/${encodeURIComponent(eventId)}`);
       setEvent(ev);
       if (ev.status !== 'draft') {
         apiFetch<NotificationSummaryView>(
@@ -162,13 +157,6 @@ export function useAdminEventDetail() {
     };
   }, [loadEvent]);
 
-  const capacity = useEventCapacity({
-    eventId,
-    event,
-    refreshEvent: loadEvent,
-    refreshAttendees: loadAttendees,
-    setActionSuccess,
-  });
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
@@ -193,7 +181,7 @@ export function useAdminEventDetail() {
     setActionError(null);
     setActionSuccess(null);
     try {
-      const updated = await apiFetch<EventView>(
+      const updated = await apiFetch<AdminEventView>(
         `/api/v1/admin/events/${encodeURIComponent(event.id)}/publish`,
         { method: 'POST' },
       );
@@ -201,7 +189,6 @@ export function useAdminEventDetail() {
       setPublishOpen(false);
       setActionSuccess('Event published and notification emails queued.');
       void loadEvent();
-      void capacity.loadCapacityBreakdown();
     } catch (err) {
       setPublishOpen(false);
       setActionError(getFriendlyErrorMessage(err));
@@ -219,7 +206,7 @@ export function useAdminEventDetail() {
     setActionError(null);
     setActionSuccess(null);
     try {
-      const updated = await apiFetch<EventView>(
+      const updated = await apiFetch<AdminEventView>(
         `/api/v1/admin/events/${encodeURIComponent(event.id)}/cancel`,
         { method: 'POST', body: { reason: cancelReason.trim() } },
       );
@@ -228,8 +215,6 @@ export function useAdminEventDetail() {
       setCancelReason('');
       setActionSuccess('Event canceled.');
       void loadEvent();
-      void capacity.loadCapacityBreakdown();
-      void capacity.loadExtraSlots();
     } catch (err) {
       setCancelOpen(false);
       setActionError(getFriendlyErrorMessage(err));
@@ -254,14 +239,15 @@ export function useAdminEventDetail() {
     }
   };
   return {
-    eventId, user, nowMs, event, loading, loadError, activeTab, setActiveTab, attendeeStatus,
+    eventId, event, loading, loadError, activeTab, setActiveTab, attendeeStatus,
     setAttendeeStatus, attendeeSearchInput, setAttendeeSearchInput, attendeeSort, setAttendeeSort,
-    setAttendeePage, attendees, attendeesLoading, csvInclude, setCsvInclude,
+    setAttendeePage, attendees, attendeesLoading, loadAttendees, loadEvent, csvInclude, setCsvInclude,
     exportingCsv, submissions, setSubPage, subsLoading, notifSummary, setNotifSummary, publishOpen,
     setPublishOpen, cancelOpen, setCancelOpen, cancelReason, setCancelReason, deleteOpen,
     setDeleteOpen, deleteError, setDeleteError, cloneOpen, setCloneOpen, manualEmailOpen,
-    setManualEmailOpen, busyAction, actionError, actionSuccess, handleExportRosterCsv,
-    handlePublish, handleCancelEvent, handleDeleteDraft, ...capacity,
+    setManualEmailOpen, busyAction,
+    actionError, actionSuccess, handleExportRosterCsv, handlePublish, handleCancelEvent,
+    handleDeleteDraft,
   };
 }
 

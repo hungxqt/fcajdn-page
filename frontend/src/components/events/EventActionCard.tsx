@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import { ArrowRight, CalendarDays, MapPin } from 'lucide-react';
 import { Card } from '../ui/Card';
-import { CapacityMeter } from './CapacityMeter';
 import { formatEventDateTime } from '../../lib/format';
 import { eventDateKey, formatEventCardDate, formatEventTime, locationTypeText } from '../../lib/eventFormat';
 import { formatToneClass, isPastEvent, pastToneClass } from '../../lib/eventPhase';
@@ -14,11 +13,10 @@ function formatLongDate(value: string): string {
 }
 
 function canViewOnlineUrl(event: EventView): boolean {
-  const participation = event.viewer?.participation;
+  const participations = [event.viewer?.attendee_participation, event.viewer?.speaker_participation, event.viewer?.participation].filter(Boolean);
   return Boolean(
     event.viewer?.can_manage ||
-    (participation?.type === 'attendee' && participation.status === 'registered') ||
-    (participation?.type === 'speaker' && participation.status === 'approved'),
+    participations.some((participation) => (participation?.type === 'attendee' && participation.status === 'registered') || (participation?.type === 'speaker' && participation.status === 'approved')),
   );
 }
 
@@ -100,13 +98,11 @@ export function EventActionCard({ event, children }: EventActionCardProps) {
         </div>
       </dl>
 
-      {event.status === 'published' ? (
-        <CapacityMeter capacity={event.capacity} seatsRemaining={event.seats_remaining} waitlistOpen={Boolean(event.registration_window?.waitlist_available)} />
-      ) : null}
-      {(event.registration_closes_at || event.cancellation_deadline) ? (
+      {(event.registration_opens_at || event.registration_closes_at) ? (
         <dl className="ui-m-0 ui-flex ui-flex-col ui-gap-2 border-t border-border-hairline pt-4 text-sm">
+          {event.registration_opens_at ? <div className="ui-flex ui-justify-between ui-gap-3"><dt className="text-text-muted">Registration opens</dt><dd className="ui-m-0 font-mono tabular-nums">{formatEventDateTime(event.registration_opens_at)}</dd></div> : null}
           {event.registration_closes_at ? <div className="ui-flex ui-justify-between ui-gap-3"><dt className="text-text-muted">Registration deadline</dt><dd className="ui-m-0 font-mono tabular-nums">{formatEventDateTime(event.registration_closes_at)}</dd></div> : null}
-          {event.cancellation_deadline ? <div className="ui-flex ui-justify-between ui-gap-3"><dt className="text-text-muted">Cancellation deadline</dt><dd className="ui-m-0 font-mono tabular-nums">{formatEventDateTime(event.cancellation_deadline)}</dd></div> : null}
+          <div className="ui-flex ui-justify-between ui-gap-3"><dt className="text-text-muted">Target capacity</dt><dd className="ui-m-0 font-mono tabular-nums">{event.capacity}</dd></div>
         </dl>
       ) : null}
       <div className="ui-flex ui-flex-col ui-gap-3 border-t border-border-hairline pt-6">{children}</div>

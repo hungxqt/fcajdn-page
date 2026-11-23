@@ -13,9 +13,10 @@
 
 use crate::common::{
     apply_and_approve, apply_body, apply_pending, apply_registration, approve_registration,
-    assert_error_code, assert_status, assert_status_code, cancel_registration, create_draft_event,
-    create_published_event, create_test_user, parse_json, registered_count, reject_registration,
-    run_test, send_get, CreateTestEventParams, TestClient, VALID_REASON,
+    approve_registration_confirmed, assert_error_code, assert_status, assert_status_code,
+    cancel_registration, create_draft_event, create_published_event, create_test_user, parse_json,
+    registered_count, reject_registration, run_test, send_get, CreateTestEventParams, TestClient,
+    VALID_REASON,
 };
 use axum::http::StatusCode;
 use serde_json::{json, Value};
@@ -314,12 +315,12 @@ async fn test_f10_02_registered_count_increments() {
         let reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
         // Pending application must NOT consume capacity or bump registered_count
-        assert_eq!(registered_count(&server, &event_pid).await, 0);
+        assert_eq!(registered_count(&ctx, &event_pid).await, 0);
 
         // Approval confirms the seat and increments registered_count
         let app_res = approve_registration(&server, &reg_id, &admin.token).await;
         assert_status_code(&app_res, 200);
-        assert_eq!(registered_count(&server, &event_pid).await, 1);
+        assert_eq!(registered_count(&ctx, &event_pid).await, 1);
     })
     .await;
 }
@@ -336,17 +337,17 @@ async fn test_f10_03_cancel_attendee_decrements_registered_count() {
 
         // User 1: approved then cancelled -> registered_count 1 -> 0
         let reg_id1 = apply_and_approve(&server, &event_pid, &user1.token, &admin.token).await;
-        assert_eq!(registered_count(&server, &event_pid).await, 1);
+        assert_eq!(registered_count(&ctx, &event_pid).await, 1);
 
         let cancel_res = cancel_registration(&server, &reg_id1, &user1.token).await;
         assert_status_code(&cancel_res, 200);
-        assert_eq!(registered_count(&server, &event_pid).await, 0);
+        assert_eq!(registered_count(&ctx, &event_pid).await, 0);
 
         // User 2: pending withdrawal -> registered_count stays 0
         let reg_id2 = apply_pending(&server, &event_pid, &user2.token).await;
         let withdraw_res = cancel_registration(&server, &reg_id2, &user2.token).await;
         assert_status_code(&withdraw_res, 200);
-        assert_eq!(registered_count(&server, &event_pid).await, 0);
+        assert_eq!(registered_count(&ctx, &event_pid).await, 0);
     })
     .await;
 }
@@ -377,7 +378,7 @@ async fn test_f10_04_re_register_cancelled_attendee() {
             "v1.4 re-application must create a new pending row instead of reactivating cancelled row"
         );
 
-        // Rejected application can also re-apply with a new pending ID
+        // A rejected application cannot be re-submitted (curated flow: 409 already_applied)
         let rej_res = reject_registration(
             &server,
             &reg_id2,
@@ -386,15 +387,16 @@ async fn test_f10_04_re_register_cancelled_attendee() {
         )
         .await;
         assert_status_code(&rej_res, 200);
-        let reg_id3 = apply_pending(&server, &event_pid, &user.token).await;
-        assert_ne!(reg_id3, reg_id2);
+        let again = apply_registration(&server, &event_pid, &user.token).await;
+        assert_status_code(&again, 409);
+        assert_error_code(&again, "already_applied");
     })
     .await;
 }
 
 #[tokio::test]
 #[serial]
-async fn test_f10_05_event_capacity_limit_enforced() {
+async fn test_f10_05_event_capacity_target_needs_confirmation_but_never_blocks() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user1 = create_test_user(&ctx, "user").await;
@@ -407,22 +409,22 @@ async fn test_f10_05_event_capacity_limit_enforced() {
         // Multiple users can apply while seats remain (pending apps do not consume capacity)
         let reg_id1 = apply_pending(&server, &event_pid, &user1.token).await;
         let reg_id2 = apply_pending(&server, &event_pid, &user2.token).await;
-        assert_eq!(registered_count(&server, &event_pid).await, 0);
+        assert_eq!(registered_count(&ctx, &event_pid).await, 0);
 
         // Admin approves User 1 -> fills capacity = 1
         let app1 = approve_registration(&server, &reg_id1, &admin.token).await;
         assert_status_code(&app1, 200);
-        assert_eq!(registered_count(&server, &event_pid).await, 1);
+        assert_eq!(registered_count(&ctx, &event_pid).await, 1);
 
-        // Approving User 2's pending application -> 409 event_full
+        // Approving User 2 beyond the target -> 409 confirmation_required, then succeeds confirmed
         let app2 = approve_registration(&server, &reg_id2, &admin.token).await;
         assert_status_code(&app2, 409);
-        assert_error_code(&app2, "event_full");
+        assert_error_code(&app2, "confirmation_required");
+        let app2_ok = approve_registration_confirmed(&server, &reg_id2, &admin.token).await;
+        assert_status_code(&app2_ok, 200);
 
-        // New application by User 3 when capacity already full -> 409 event_full
-        let res3 = apply_registration(&server, &event_pid, &user3.token).await;
-        assert_status_code(&res3, 409);
-        assert_error_code(&res3, "event_full");
+        // New applications are still accepted when the target is reached (pending, no capacity check)
+        let _reg_id3 = apply_pending(&server, &event_pid, &user3.token).await;
     })
     .await;
 }
@@ -433,7 +435,7 @@ async fn test_f10_05_event_capacity_limit_enforced() {
 
 #[tokio::test]
 #[serial]
-async fn test_f11_01_active_attendee_cannot_apply_as_speaker() {
+async fn test_f11_01_active_attendee_can_also_apply_as_speaker() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
@@ -445,7 +447,7 @@ async fn test_f11_01_active_attendee_cannot_apply_as_speaker() {
         // 1. Submit attendee application (pending is active)
         let _reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
-        // 2. Attempt to submit speaker proposal -> 409 participation_conflict
+        // Attendee and speaker applications are independent rows.
         let sub_payload = json!({
             "topic_title": "Conflicting Topic",
             "speaker_bio": "Speaker Bio"
@@ -456,15 +458,14 @@ async fn test_f11_01_active_attendee_cannot_apply_as_speaker() {
                 &sub_payload,
             )
             .await;
-        assert_status_code(&sub_res, 409);
-        assert_error_code(&sub_res, "participation_conflict");
+        assert_status_code(&sub_res, 201);
     })
     .await;
 }
 
 #[tokio::test]
 #[serial]
-async fn test_f11_02_active_speaker_cannot_register_as_attendee() {
+async fn test_f11_02_pending_speaker_proposal_does_not_block_attendee_application() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
@@ -486,10 +487,8 @@ async fn test_f11_02_active_speaker_cannot_register_as_attendee() {
             .await;
         assert_status_code(&sub_res, 201);
 
-        // 2. Attempt to apply as attendee -> 409 participation_conflict
-        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
-        assert_status_code(&reg_res, 409);
-        assert_error_code(&reg_res, "participation_conflict");
+        // 2. A pending speaker proposal no longer blocks an attendee application (independent rows)
+        let _reg_id = apply_pending(&server, &event_pid, &user.token).await;
     })
     .await;
 }
