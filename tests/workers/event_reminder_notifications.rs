@@ -190,7 +190,10 @@ async fn event_reminder_24h_fans_out_to_confirmed_participants_and_enforces_stal
             Prepared::Ready(m) => *m,
             other => panic!("expected Ready, got {other:?}"),
         };
-        assert!(mail.subject.contains("Nhắc lịch sự kiện"));
+        assert!(mail.subject.starts_with("[FCAJ] Reminder: "), "{}", mail.subject);
+        assert!(mail.text.contains("/me/events/"), "{}", mail.text);
+        assert!(mail.text.contains("#ticket"), "{}", mail.text);
+        assert!(mail.text.contains("(GMT"), "{}", mail.text);
         assert!(mail.text.contains(&format!("/events/{}", w.event_pid)));
         assert!(!mail.text.contains(ONLINE_URL), "{}", mail.text);
         assert!(!mail.html.contains(ONLINE_URL), "{}", mail.html);

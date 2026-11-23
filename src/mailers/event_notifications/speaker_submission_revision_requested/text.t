@@ -1,5 +1,15 @@
-Xin chào {{ recipient_name }},
+Hi {{ recipient_name }},
 
-Ban tổ chức yêu cầu chỉnh sửa đề xuất trình bày "{{ topic_title }}" của bạn tại sự kiện "{{ event.title }}".
+The organizers would like you to update your talk proposal "{{ topic_title }}" for {{ event.title }}.
 
-Vui lòng truy cập trang chi tiết đề xuất để xem ghi chú từ ban tổ chức, cập nhật nội dung hoặc tài liệu trình bày (slide), và gửi duyệt lại trước khi sự kiện bắt đầu: {{ submission_url }}
+Next steps
+1. Open your proposal and read the organizers' notes.
+2. Update the description or your slides.
+3. Submit it for review again.
+
+Open your proposal:
+{{ submission_url }}
+
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
+
+FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang

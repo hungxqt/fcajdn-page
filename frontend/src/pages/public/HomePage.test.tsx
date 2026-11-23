@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import type { EventSummaryView, ListResponse } from '../../types/api';
 import { HomePage } from './HomePage';
 
-// Guest visitor: the member-only upcoming-ticket banner must stay empty.
+// Guest visitor.
 vi.mock('../../context/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 
 function event(): EventSummaryView {
@@ -46,7 +46,7 @@ describe('HomePage', () => {
     expect(screen.getByRole('link', { name: /View all/ })).toHaveAttribute('href', '/events');
     expect(screen.getByText('Call for talks open')).toBeInTheDocument();
     expect(container.querySelector('[data-slot="become-speaker"] [data-active="true"]')).toHaveTextContent('Stage time');
-    expect(container.querySelector('[data-slot="upcoming-ticket-banner"]')).toBeEmptyDOMElement();
+    expect(container.querySelector('[data-slot="upcoming-ticket-banner"]')).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const upcomingUrl = new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost');
     expect(upcomingUrl.searchParams.get('page_size')).toBe('4');

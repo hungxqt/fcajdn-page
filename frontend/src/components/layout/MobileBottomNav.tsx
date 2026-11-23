@@ -15,19 +15,22 @@ const items: BottomNavItem[] = [
   { label: 'Home', to: '/', icon: Home, active: (pathname) => pathname === '/' },
   { label: 'Events', to: '/events', icon: CalendarDays, active: (pathname) => pathname === '/events' },
   {
-    label: 'Tickets',
-    to: '/me/participations',
-    guestTo: '/login?next=%2Fme%2Fparticipations',
+    label: 'My events',
+    to: '/me',
+    guestTo: '/login?next=%2Fme',
     icon: QrCode,
     active: (pathname) =>
-      pathname.startsWith('/me/participations') || pathname === '/me/registrations',
+      pathname === '/me' ||
+      pathname.startsWith('/me/participations') ||
+      pathname === '/me/registrations' ||
+      pathname.startsWith('/me/submissions/'),
   },
   {
     label: 'Profile',
-    to: '/me',
-    guestTo: '/login?next=%2Fme',
+    to: '/settings/notifications',
+    guestTo: '/login?next=%2Fsettings%2Fnotifications',
     icon: UserRound,
-    active: (pathname) => pathname === '/me' || pathname === '/settings/notifications',
+    active: (pathname) => pathname === '/settings/notifications',
   },
 ];
 
@@ -35,8 +38,6 @@ const visibleExactPaths = new Set([
   '/',
   '/events',
   '/me',
-  '/me/participations',
-  '/me/registrations',
   '/settings/notifications',
 ]);
 

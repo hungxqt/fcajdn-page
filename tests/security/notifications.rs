@@ -238,7 +238,7 @@ async fn the_whole_flow_keeps_addresses_tokens_and_bodies_out_of_the_queue_and_t
         let object = r.task_data.as_object().expect("object payload");
         assert_eq!(object.len(), 1, "only one key: {}", r.raw);
         assert!(object[key].is_i64(), "{key} is an integer id: {}", r.raw);
-        for forbidden in ["@", "unsubscribe", "token", "Xin chào", title] {
+        for forbidden in ["@", "unsubscribe", "token", "Hi ", title] {
             assert!(
                 !r.raw.contains(forbidden),
                 "{forbidden:?} found in a pg_loco_queue row: {}",
@@ -277,11 +277,16 @@ async fn the_whole_flow_keeps_addresses_tokens_and_bodies_out_of_the_queue_and_t
     // Nothing sensitive: no address, no token, no body.
     let body_lines: Vec<&str> = plain
         .lines()
-        .filter(|l| l.starts_with("Một sự kiện mới") || l.contains("unsubscribe"))
+        .filter(|l| l.starts_with("A new FCAJ Da Nang event") || l.contains("unsubscribe"))
         .collect();
     assert!(!body_lines.is_empty());
     let mut forbidden: Vec<&str> = addresses.iter().map(String::as_str).collect();
-    forbidden.extend([token.as_str(), title, "Xin chào", "Bạn nhận email này"]);
+    forbidden.extend([
+        token.as_str(),
+        title,
+        "Hi ",
+        "You're receiving this email because",
+    ]);
     forbidden.extend(body_lines);
     for needle in forbidden {
         assert!(!logs.contains(needle), "{needle:?} found in the logs");

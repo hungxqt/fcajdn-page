@@ -1,4 +1,4 @@
-//! Admin manual email preview, `[THỬ NGHIỆM]` test-send, operational dispatch, and row resend
+//! Admin manual email preview, `[TEST]` test-send, operational dispatch, and row resend
 //! (`API-103..106`, Finding 14, design `2026-11-18-admin-manual-email-dispatch.md`).
 
 use std::{
@@ -28,9 +28,9 @@ use crate::{
         auth::AuthMailer,
         event_notifications::{
             AdminFinalizeReminderMail, AttendeeApplicationReceivedMail,
-            AttendeeApplicationReviewedMail, EventCancelledMail, EventNotificationMailer,
-            EventPublishedMail, EventReminderMail, EventScheduleChangedMail,
-            SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
+            AttendeeApplicationReviewedMail, AttendeeRegistrationRevokedMail, EventCancelledMail,
+            EventNotificationMailer, EventPublishedMail, EventReminderMail,
+            EventScheduleChangedMail, SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
             SpeakerSubmissionRevisionRequestedMail, SpeakerSubmissionRevokedMail,
         },
     },
@@ -70,7 +70,7 @@ use crate::{
 };
 
 pub const TEST_PREVIEW_TOKEN: &str = "TEST-PREVIEW-TOKEN-DO-NOT-USE";
-const TEST_SUBJECT_PREFIX: &str = "[THỬ NGHIỆM] ";
+const TEST_SUBJECT_PREFIX: &str = "[TEST] ";
 
 static ADMIN_TEST_SEND_WINDOW: OnceLock<Mutex<HashMap<i64, Vec<Instant>>>> = OnceLock::new();
 
@@ -128,7 +128,7 @@ fn stmt(sql: &str, values: Vec<Value>) -> Statement {
 
 fn prefix_test_subject(subject: &str) -> String {
     let trimmed = subject.trim();
-    if trimmed.starts_with("[THỬ NGHIỆM]") {
+    if trimmed.starts_with("[TEST]") {
         trimmed.to_string()
     } else {
         format!("{TEST_SUBJECT_PREFIX}{trimmed}")
@@ -138,13 +138,21 @@ fn prefix_test_subject(subject: &str) -> String {
 fn inject_test_banner(mut email: MailerEmail) -> MailerEmail {
     email.subject = prefix_test_subject(&email.subject);
     let text_banner =
-        "[EMAIL THỬ NGHIỆM QUẢN TRỊ] Đây là bản xem trước mẫu, không thay đổi dữ liệu hệ thống.\n\n";
-    if !email.text.starts_with("[EMAIL THỬ NGHIỆM") {
+        "[TEST EMAIL] This is a test e-mail from the admin area; no data was changed.\n\n";
+    if !email.text.starts_with("[TEST EMAIL]") {
         email.text = format!("{text_banner}{}", email.text);
     }
-    let html_banner = "<p><strong>[EMAIL THỬ NGHIỆM QUẢN TRỊ]</strong> Đây là bản xem trước mẫu, không thay đổi dữ liệu hệ thống.</p>\n";
-    if !email.html.contains("[EMAIL THỬ NGHIỆM QUẢN TRỊ]") {
-        email.html = format!("{html_banner}{}", email.html);
+    let html_banner = "<p><strong>[TEST EMAIL]</strong> This is a test e-mail from the admin area; no data was changed.</p>\n";
+    if !email.html.contains("[TEST EMAIL]") {
+        // The templates are full documents: the banner goes inside <body>, not before the doctype.
+        let after_body_tag = email
+            .html
+            .find("<body")
+            .and_then(|start| email.html[start..].find('>').map(|end| start + end + 1));
+        email.html = match after_body_tag {
+            Some(at) => format!("{}\n{html_banner}{}", &email.html[..at], &email.html[at..]),
+            None => format!("{html_banner}{}", email.html),
+        };
     }
     email
 }
@@ -189,7 +197,7 @@ fn build_preview_email(
     let recipient_name = recipient_name
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("Nguyễn Văn An")
+        .unwrap_or("An Nguyen")
         .to_string();
 
     let variant_obj = variant.and_then(|v| v.as_object());
@@ -205,7 +213,7 @@ fn build_preview_email(
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("Kiến trúc Rust bất đồng bộ với Tokio");
+        .unwrap_or("Async Rust architecture with Tokio");
 
     let sample_starts_at = Utc
         .with_ymd_and_hms(2026, 12, 14, 12, 0, 0)
@@ -222,10 +230,9 @@ fn build_preview_email(
         || Uuid::from_u128(0x3f2e_0000_0000_4000_8000_0000_0000_0001),
         |e| e.pid,
     );
-    let event_title = event_row.map_or(
-        "Hội thảo Kiến trúc Hệ thống Phân tán 2026",
-        |e| e.title.as_str(),
-    );
+    let event_title = event_row.map_or("Distributed Systems Architecture Summit 2026", |e| {
+        e.title.as_str()
+    });
     let starts_at = event_row.map_or(sample_starts_at, |e| e.starts_at);
     let ends_at = event_row.map_or(sample_ends_at, |e| e.ends_at);
     let timezone = event_row.map_or("Asia/Ho_Chi_Minh", |e| e.timezone.as_str());
@@ -236,14 +243,14 @@ fn build_preview_email(
     } else {
         event_row
             .and_then(|e| e.venue_name.as_deref())
-            .or(Some("Hội trường A, Trung tâm Hội nghị TP.HCM"))
+            .or(Some("Hall A, Ho Chi Minh City Convention Center"))
     };
     let venue_address = if location_type == "online" {
         None
     } else {
         event_row
             .and_then(|e| e.venue_address.as_deref())
-            .or(Some("123 Nguyễn Huệ, Quận 1, TP.HCM"))
+            .or(Some("123 Nguyen Hue, District 1, Ho Chi Minh City"))
     };
     let materials_closes_at = event_row
         .and_then(|e| e.speaker_materials_closes_at)
@@ -338,7 +345,14 @@ fn build_preview_email(
                         to: to_address,
                         recipient_name: &recipient_name,
                         email_pid: sample_email_pid,
+                        event_pid,
                         event_title,
+                        starts_at,
+                        ends_at,
+                        timezone,
+                        location_type,
+                        venue_name,
+                        venue_address,
                     },
                 )
             }
@@ -353,7 +367,14 @@ fn build_preview_email(
                         to: to_address,
                         recipient_name: &recipient_name,
                         email_pid: sample_email_pid,
+                        event_pid,
                         event_title,
+                        starts_at,
+                        ends_at,
+                        timezone,
+                        location_type,
+                        venue_name,
+                        venue_address,
                         decision,
                     },
                 )
@@ -435,10 +456,11 @@ fn build_preview_email(
             EmailNotificationType::AttendeeRegistrationRevoked => {
                 EventNotificationMailer::build_attendee_registration_revoked(
                     settings,
-                    &AttendeeApplicationReceivedMail {
+                    &AttendeeRegistrationRevokedMail {
                         to: to_address,
                         recipient_name: &recipient_name,
                         email_pid: sample_email_pid,
+                        event_pid,
                         event_title,
                     },
                 )
@@ -1759,7 +1781,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(revoked.subject.contains("thu hồi"), "{}", revoked.subject);
+        assert!(revoked.subject.contains("withdrawn"), "{}", revoked.subject);
         assert!(!revoked.html.contains("unsubscribe"), "{}", revoked.html);
 
         let rev_req = build_preview_email(
@@ -1773,7 +1795,11 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(rev_req.subject.contains("chỉnh sửa"), "{}", rev_req.subject);
+        assert!(
+            rev_req.subject.contains("Changes requested"),
+            "{}",
+            rev_req.subject
+        );
         assert!(!rev_req.html.contains("unsubscribe"), "{}", rev_req.html);
     }
 }

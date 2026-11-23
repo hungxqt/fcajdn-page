@@ -35,7 +35,7 @@ export function EventParticipationSidebar({
   const attendeeCard = attendee ? <Card compact className="ui-flex ui-flex-col ui-gap-3">
     <h3 className="ui-m-0 ui-flex ui-items-center ui-gap-2 font-semibold"><Ticket className="size-ext-16" aria-hidden="true" />Attendee application</h3>
     <Badge tone={registrationStatusBadgeTone(attendee.effective_status || attendee.status)}>{registrationStatusLabel(attendee.effective_status || attendee.status)}</Badge>
-    {attendee.status === 'registered' ? <Button asChild><Link to="/me/participations">View attendee ticket</Link></Button> : <p className="ui-m-0 text-sm text-text-muted">Your application is waiting for an admin decision. It does not reserve a seat or provide a ticket.</p>}
+    {attendee.status === 'registered' ? <Button asChild><Link to={`/me/events/${encodeURIComponent(event.id)}#ticket`}>View ticket</Link></Button> : <p className="ui-m-0 text-sm text-text-muted">Your application is waiting for an admin decision. It does not reserve a seat or provide a ticket.</p>}
     {canCancel && ['pending', 'registered'].includes(attendee.status) ? <Button variant="destructive-outline" disabled={actionBusy} onClick={onCancelAttendee}>{attendee.status === 'registered' ? 'Cancel registration' : 'Withdraw application'}</Button> : null}
   </Card> : null;
   const speakerCard = speaker ? <Card compact className="ui-flex ui-flex-col ui-gap-3">

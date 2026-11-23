@@ -1965,7 +1965,11 @@ async fn tc_noti_10_apply_approve_reject_send_transactional_emails_ignoring_pref
         let msg_recv = &env.smtp.messages()[0];
         assert_eq!(msg_recv.rcpt, vec![u1.email.clone()]);
         let decoded_recv = msg_recv.decoded_text();
-        assert!(decoded_recv.contains("/me/participations"), "{decoded_recv}");
+        assert!(
+            decoded_recv.contains(&format!("/me/events/{}", event_pid)),
+            "{decoded_recv}"
+        );
+        assert!(!decoded_recv.contains("/me/participations"), "{decoded_recv}");
         assert!(!decoded_recv.contains("unsubscribe"), "{decoded_recv}");
         assert!(
             !decoded_recv.contains("PRIVATE_REASON_U1_NOT_IN_EMAIL"),
@@ -1987,7 +1991,11 @@ async fn tc_noti_10_apply_approve_reject_send_transactional_emails_ignoring_pref
         let msg_appr = &env.smtp.messages()[1];
         assert_eq!(msg_appr.rcpt, vec![u1.email.clone()]);
         let decoded_appr = msg_appr.decoded_text();
-        assert!(decoded_appr.contains("/me/participations"), "{decoded_appr}");
+        assert!(
+            decoded_appr.contains(&format!("/me/events/{}#ticket", event_pid)),
+            "{decoded_appr}"
+        );
+        assert!(!decoded_appr.contains("/me/participations"), "{decoded_appr}");
         assert!(!decoded_appr.contains("PRIVATE_APPROVE_NOTE_U1"));
         assert!(!decoded_appr.contains("PRIVATE_REASON_U1_NOT_IN_EMAIL"));
         assert!(!decoded_appr.contains("secret-room-10"));

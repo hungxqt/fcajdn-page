@@ -1,1 +1,1 @@
-Đặt lại mật khẩu của bạn
+[FCAJ] Reset your FCAJ Da Nang password

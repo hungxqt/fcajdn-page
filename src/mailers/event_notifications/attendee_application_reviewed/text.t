@@ -1,24 +1,34 @@
-Xin chào {{ recipient_name }},
+Hi {{ recipient_name }},
 
-{% if approved %}Chúc mừng bạn! Đơn đăng ký tham dự "{{ event.title }}" của bạn {{ status_label }}.
+{% if approved %}Good news: your registration for {{ event.title }} is approved. Your seat is confirmed.
 
-TRẠNG THÁI: Suất tham dự của bạn đã được xác nhận
-Vé tham dự, thời gian, địa điểm và thông tin tham dự trực tuyến (nếu có) đều có trong trang tham gia của bạn. Vui lòng mang theo vé khi đến check-in.
+When
+Starts: {{ event.starts_at_local }}
+Ends: {{ event.ends_at_local }}
 
-Nếu không thể tham dự, bạn vui lòng hủy đăng ký sớm để nhường suất cho người khác.
+Where
+{{ event.location_label }}{% if event.venue_name %}
+{{ event.venue_name }}{% endif %}{% if event.venue_address %}
+{{ event.venue_address }}{% endif %}
 
-Xem vé và chi tiết tham gia: {{ registration_url }}
+Your ticket
+Your QR ticket is on your event page. Please bring it to check-in. For online or hybrid events, the join link is there too.
+{{ ticket_url }}
 
-Hẹn gặp bạn tại sự kiện!
-{% else %}Đơn đăng ký tham dự "{{ event.title }}" của bạn {{ status_label }}.
+Next steps
+We usually send a reminder about 24 hours before the event. If you can no longer come, please cancel early so someone else can take your place.
 
-Cảm ơn bạn đã quan tâm và đăng ký tham dự. Rất tiếc lần này chúng tôi chưa thể mời bạn tham gia vì số lượng chỗ có hạn. Hy vọng được gặp bạn trong một sự kiện khác của cộng đồng.
+Enjoy the event!
+{% else %}Thank you for your interest in {{ event.title }}.
 
-Xem chi tiết đơn tại: {{ registration_url }}
+Unfortunately, we couldn't offer you a seat this time. Seats are limited.
 
-Trân trọng,
-{% endif %}Ban Tổ chức FCAJ Đà Nẵng
-AWS First Cloud AI Journey · Đà Nẵng
+We hope to see you at one of our next events.
 
---
-Email này được gửi tự động vì bạn đã đăng ký tham dự sự kiện. Vui lòng không trả lời trực tiếp email này.
+Your application:
+{{ registration_url }}
+{% endif %}
+
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
+
+FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang

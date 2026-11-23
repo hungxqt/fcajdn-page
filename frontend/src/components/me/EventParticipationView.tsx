@@ -1,0 +1,435 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Calendar, Clock, ExternalLink, Info, MapPin, MessageSquare, RefreshCw } from 'lucide-react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { CancelRegistrationModal } from '../participations/CancelRegistrationModal';
+import { ActiveTicketHero } from '../tickets/ActiveTicketHero';
+import { Alert } from '../ui/Alert';
+import { Button } from '../ui/Button';
+import { StatusPill } from '../ui/StatusPill';
+import { useMyEvents } from '../../hooks/useMyEvents';
+import { apiFetch, ApiError } from '../../lib/api';
+import { downloadEventIcs } from '../../lib/calendarIcs';
+import { getFriendlyErrorMessage } from '../../lib/errors';
+import { formatEventCardDate, formatEventLocation, formatEventTimeRange } from '../../lib/eventFormat';
+import { findMyEvent, type AttendeeEntry, type MyEvent } from '../../lib/myEvents';
+import { registrationTone, submissionTone } from '../../lib/statusTone';
+import type { EventView, RegistrationView, TicketView } from '../../types/api';
+import { AccountFrame } from './AccountFrame';
+
+type TicketState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'ready'; ticket: TicketView }
+  | { status: 'not_issued' }
+  | { status: 'error'; message: string };
+
+const FEEDBACK_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+const ATTENDEE_TONE_KEY = {
+  pending: 'pending',
+  registered: 'registered',
+  not_selected: 'rejected',
+  canceled: 'cancelled',
+  expired: 'application_expired',
+  event_canceled: 'event_cancelled',
+} as const;
+
+function attendeeDescription(attendee: AttendeeEntry): string {
+  switch (attendee.kind) {
+    case 'pending':
+      return 'Your application is waiting for an organizer decision. It does not reserve a seat or provide a ticket.';
+    case 'registered':
+      return 'Your application was approved. Your ticket is above.';
+    case 'not_selected':
+      return 'Your application was not selected. Contact the organizers if you have questions.';
+    case 'canceled':
+      return 'This registration was canceled.';
+    case 'expired':
+      return 'The event started before your application was reviewed.';
+    case 'event_canceled':
+      return 'This event was canceled.';
+  }
+}
+
+function useTicket(registration: RegistrationView | null) {
+  const registrationId = registration?.status === 'registered' ? registration.id : null;
+  const [state, setState] = useState<TicketState>({ status: 'idle' });
+  const [revalidating, setRevalidating] = useState(false);
+  const seqRef = useRef(0);
+  const controllerRef = useRef<AbortController | null>(null);
+
+  const load = useCallback(
+    async (background: boolean) => {
+      if (!registrationId) return;
+      controllerRef.current?.abort();
+      const controller = new AbortController();
+      controllerRef.current = controller;
+      const seq = ++seqRef.current;
+      if (background) setRevalidating(true);
+      else setState({ status: 'loading' });
+      try {
+        const ticket = await apiFetch<TicketView>(
+          `/api/v1/me/participations/${encodeURIComponent(registrationId)}/ticket`,
+          { signal: controller.signal },
+        );
+        if (seq === seqRef.current) setState({ status: 'ready', ticket });
+      } catch (err) {
+        if (seq !== seqRef.current || (err instanceof DOMException && err.name === 'AbortError')) return;
+        if (err instanceof ApiError && err.code === 'ticket_not_issued') setState({ status: 'not_issued' });
+        else setState({ status: 'error', message: getFriendlyErrorMessage(err) });
+      } finally {
+        if (seq === seqRef.current) setRevalidating(false);
+      }
+    },
+    [registrationId],
+  );
+
+  useEffect(() => {
+    if (!registrationId) {
+      seqRef.current += 1;
+      controllerRef.current?.abort();
+      void Promise.resolve().then(() => setState({ status: 'idle' }));
+      return undefined;
+    }
+    void Promise.resolve().then(() => load(false));
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void load(true);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      seqRef.current += 1;
+      controllerRef.current?.abort();
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [load, registrationId]);
+
+  return { state, revalidating, reload: load };
+}
+
+/** Everything about one event for the signed-in member: ticket, registration, speaker entry. */
+export function EventParticipationView() {
+  const { eventId = '' } = useParams<{ eventId: string }>();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { entries, loading, error, loadedAt, reload } = useMyEvents();
+  const entry: MyEvent | null = useMemo(() => findMyEvent(entries, eventId), [entries, eventId]);
+  const attendee = entry?.attendee ?? null;
+  const speaker = entry?.speaker ?? null;
+  const registration = attendee?.registration ?? null;
+
+  const [detail, setDetail] = useState<EventView | null>(null);
+  const ticket = useTicket(registration);
+  const [cancelTarget, setCancelTarget] = useState<RegistrationView | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [downloadingIcs, setDownloadingIcs] = useState(false);
+
+  useEffect(() => {
+    if (!eventId) return undefined;
+    const controller = new AbortController();
+    apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`, { signal: controller.signal })
+      .then(setDetail)
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [eventId]);
+
+  const ticketReady = ticket.state.status === 'ready';
+  useEffect(() => {
+    if (location.hash === '#ticket' && ticketReady) {
+      document.getElementById('ticket')?.scrollIntoView?.({ block: 'start' });
+    }
+  }, [location.hash, ticketReady]);
+
+  // History is used for Back; a page opened directly (no previous entry in this app) falls back to the list.
+  const goBack = () => {
+    if (location.key !== 'default') navigate(-1);
+    else navigate('/me');
+  };
+
+  const confirmCancel = async () => {
+    if (!cancelTarget) return;
+    setCancelling(true);
+    setActionError(null);
+    setSuccess(null);
+    try {
+      const res = await apiFetch<RegistrationView>(
+        `/api/v1/me/registrations/${encodeURIComponent(cancelTarget.id)}/cancel`,
+        { method: 'POST' },
+      );
+      setCancelTarget(null);
+      setSuccess(res.registered_at ? 'Registration canceled.' : 'Registration application withdrawn.');
+    } catch (err) {
+      setCancelTarget(null);
+      setActionError(getFriendlyErrorMessage(err));
+    } finally {
+      setCancelling(false);
+      await reload();
+    }
+  };
+
+  const downloadIcs = async () => {
+    setDownloadingIcs(true);
+    setActionError(null);
+    try {
+      await downloadEventIcs(eventId);
+    } catch (err) {
+      setActionError(getFriendlyErrorMessage(err));
+    } finally {
+      setDownloadingIcs(false);
+    }
+  };
+
+  const backButton = (
+    <div>
+      <Button variant="secondary" size="sm" className="min-h-ext-48" onClick={goBack}>
+        <ArrowLeft className="size-ext-16" aria-hidden="true" />
+        Back
+      </Button>
+    </div>
+  );
+
+  if (loading && !entry) {
+    return (
+      <AccountFrame>
+        {backButton}
+        <div className="grid ui-gap-3" role="status" aria-label="Loading your event">
+          <div className="h-ext-64 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
+          <div className="h-ext-220 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
+        </div>
+      </AccountFrame>
+    );
+  }
+
+  if (error && !entry) {
+    return (
+      <AccountFrame>
+        {backButton}
+        <Alert
+          tone="destructive"
+          action={
+            <Button variant="outline" size="sm" onClick={() => void reload()}>
+              <RefreshCw className="size-ext-16" aria-hidden="true" /> Try again
+            </Button>
+          }
+        >
+          Could not load this event. {error}
+        </Alert>
+      </AccountFrame>
+    );
+  }
+
+  if (!entry) {
+    return (
+      <AccountFrame>
+        {backButton}
+        <div className="ui-flex ui-flex-col ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-base p-7 shadow-card">
+          <h1 className="m-0 text-lg font-semibold text-text-strong">You have no participation in this event</h1>
+          <p className="ui-m-0 text-sm text-text-muted">
+            You have not applied to attend or speak at this event, or it is not in your account.
+          </p>
+          <div className="ui-flex ui-flex-wrap ui-gap-3">
+            <Button asChild className="min-h-ext-48 w-full sm:w-auto">
+              <Link to={`/events/${encodeURIComponent(eventId)}`}>View event page</Link>
+            </Button>
+            <Button asChild variant="outline" className="min-h-ext-48 w-full sm:w-auto">
+              <Link to="/me">My events</Link>
+            </Button>
+          </div>
+        </div>
+      </AccountFrame>
+    );
+  }
+
+  const { event } = entry;
+  const nowMs = loadedAt;
+  const startsMs = new Date(event.starts_at).getTime();
+  const endsMs = new Date(event.ends_at).getTime();
+  const past = Number.isFinite(endsMs) && endsMs <= nowMs;
+  const published = event.status === 'published';
+  const date = formatEventCardDate(event.starts_at);
+  const dateLabel = [date.weekday, [date.monthDay, date.year].filter(Boolean).join(', ')].filter(Boolean).join(', ');
+
+  const checkedIn = ticket.state.status === 'ready' && Boolean(ticket.state.ticket.checked_in_at);
+  // The API refuses changes once the event has started, so the controls are hidden from then on.
+  const cancelWindowOpen =
+    (!Number.isFinite(startsMs) || startsMs > nowMs) &&
+    (!registration?.can_cancel_until || new Date(registration.can_cancel_until).getTime() > nowMs);
+  const canWithdraw = attendee?.kind === 'pending' && registration?.status === 'pending' && published && cancelWindowOpen;
+  // Cancel is hidden once the ticket says the attendee checked in, and until that is known (no flash of a button
+  // that disappears). The API has no guard, so this is a UI rule only.
+  const ticketKnown = ticket.state.status !== 'loading' && ticket.state.status !== 'idle';
+  const canCancel =
+    attendee?.kind === 'registered' && registration?.status === 'registered' && published && cancelWindowOpen && ticketKnown && !checkedIn;
+  const canReapply = attendee?.kind === 'canceled' && published && Number.isFinite(startsMs) && startsMs > nowMs;
+  // Same rules as the old list rows: attendees only for upcoming events, approved speakers also afterwards.
+  const icsEventStatusOk =
+    event.status === 'published' || event.status === 'completed' || event.status === 'cancelled';
+  const canExportIcs =
+    icsEventStatusOk && ((attendee?.kind === 'registered' && !past) || speaker?.submission.status === 'approved');
+  const canGiveFeedback =
+    attendee?.kind === 'registered' &&
+    (event.status === 'published' || event.status === 'completed') &&
+    Number.isFinite(endsMs) &&
+    nowMs >= endsMs &&
+    nowMs < endsMs + FEEDBACK_WINDOW_MS;
+
+  return (
+    <AccountFrame>
+      {backButton}
+
+      <header className="ui-flex ui-flex-col ui-gap-3" data-slot="event-view-header">
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+          {attendee ? (
+            <StatusPill tone={registrationTone(ATTENDEE_TONE_KEY[attendee.kind])}>{attendee.label}</StatusPill>
+          ) : null}
+          {speaker ? <StatusPill tone={submissionTone(speaker.status)}>{speaker.label}</StatusPill> : null}
+        </div>
+        <h1 className="m-0 break-words text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-4xl">
+          {event.title}
+        </h1>
+        <div className="flex flex-col gap-2 text-sm text-text-subtle">
+          <span className="flex items-center gap-2 font-mono tabular-nums" data-slot="event-date">
+            <Calendar className="size-ext-16 shrink-0" aria-hidden="true" />
+            {dateLabel}
+          </span>
+          <span className="flex items-center gap-2 font-mono tabular-nums" data-slot="event-time">
+            <Clock className="size-ext-16 shrink-0" aria-hidden="true" />
+            <span className="sr-only">Time </span>
+            <span>{formatEventTimeRange(event.starts_at, event.ends_at)}</span>
+            <span className="text-xs">GMT+7</span>
+          </span>
+          {detail?.location ? (
+            <span className="flex items-start gap-2">
+              <MapPin className="mt-0.5 size-ext-16 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 break-words">{formatEventLocation(detail.location)}</span>
+            </span>
+          ) : null}
+        </div>
+        <div>
+          <Link
+            to={`/events/${encodeURIComponent(event.id)}`}
+            className="ui-flex min-h-ext-48 w-fit ui-items-center ui-gap-2 text-sm font-medium text-text-strong underline underline-offset-2 outline-none focus-visible:shadow-focus"
+          >
+            View event page <ExternalLink className="size-ext-16" aria-hidden="true" />
+          </Link>
+        </div>
+      </header>
+
+      {success ? <Alert tone="success">{success}</Alert> : null}
+      {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
+
+      {attendee?.kind === 'registered' ? (
+        <section id="ticket" aria-labelledby="ticket-title" className="ui-flex ui-flex-col ui-gap-3 scroll-mt-24">
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
+            <h2 id="ticket-title" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">Your ticket</h2>
+            {ticket.state.status === 'ready' ? (
+              <Button variant="secondary" size="sm" className="min-h-ext-48" loading={ticket.revalidating} onClick={() => void ticket.reload(true)}>
+                <RefreshCw className="size-ext-16" aria-hidden="true" />
+                Refresh status
+              </Button>
+            ) : null}
+          </div>
+          {ticket.state.status === 'ready' ? (
+            <ActiveTicketHero ticket={ticket.state.ticket} compact embedded headingLevel="h2" />
+          ) : ticket.state.status === 'not_issued' ? (
+            <Alert tone="info">Your application is approved, but your ticket has not been issued yet. Try again later.</Alert>
+          ) : ticket.state.status === 'error' ? (
+            <Alert
+              tone="destructive"
+              action={
+                <Button variant="outline" size="sm" onClick={() => void ticket.reload(false)}>
+                  Try again
+                </Button>
+              }
+            >
+              Could not load your ticket. {ticket.state.message}
+            </Alert>
+          ) : (
+            <div className="h-ext-220 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" role="status" aria-label="Loading ticket" />
+          )}
+        </section>
+      ) : null}
+
+      <section aria-labelledby="registration-title" className="ui-flex ui-flex-col ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-base p-5 shadow-card">
+        <h2 id="registration-title" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">Registration</h2>
+        {attendee ? (
+          <>
+            <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+              <StatusPill tone={registrationTone(ATTENDEE_TONE_KEY[attendee.kind])}>{attendee.label}</StatusPill>
+            </div>
+            <p className="ui-m-0 text-sm text-text-muted">{attendeeDescription(attendee)}</p>
+            {registration?.application?.reason ? (
+              <div>
+                <div className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Your reason</div>
+                <p className="ui-m-0 ui-mt-1 whitespace-pre-wrap break-words text-sm text-text-default">{registration.application.reason}</p>
+              </div>
+            ) : null}
+            {canWithdraw || canCancel || canReapply ? (
+              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+                {canWithdraw && registration ? (
+                  <Button variant="destructive-outline" className="min-h-ext-48 w-full sm:w-auto" onClick={() => setCancelTarget(registration)}>Withdraw</Button>
+                ) : null}
+                {canCancel && registration ? (
+                  <Button variant="destructive-outline" className="min-h-ext-48 w-full sm:w-auto" onClick={() => setCancelTarget(registration)}>Cancel registration</Button>
+                ) : null}
+                {canReapply ? (
+                  <Button asChild variant="outline" className="min-h-ext-48 w-full sm:w-auto">
+                    <Link to={`/events/${encodeURIComponent(event.id)}`}>Apply again</Link>
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        ) : entry.convertedToSpeaker ? (
+          <p className="ui-m-0 ui-flex ui-gap-2 text-sm text-text-muted" role="note">
+            <Info className="size-ext-16 shrink-0" aria-hidden="true" />
+            You are speaking at this event.
+          </p>
+        ) : (
+          <p className="ui-m-0 text-sm text-text-muted">You have not applied to attend this event.</p>
+        )}
+      </section>
+
+      {speaker ? (
+        <section aria-labelledby="speaker-title" className="ui-flex ui-flex-col ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-base p-5 shadow-card">
+          <h2 id="speaker-title" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">Speaker</h2>
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+            <StatusPill tone={submissionTone(speaker.status)}>{speaker.label}</StatusPill>
+          </div>
+          <div className="flex flex-col sm:block">
+            <Button asChild variant="outline" className="min-h-ext-48 w-full sm:w-auto">
+              <Link to={`/me/submissions/${encodeURIComponent(speaker.submission.id)}`}>Manage proposal and slides</Link>
+            </Button>
+          </div>
+        </section>
+      ) : null}
+
+      {canExportIcs || canGiveFeedback ? (
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+          {canExportIcs ? (
+            <Button variant="outline" className="min-h-ext-48 w-full sm:w-auto" loading={downloadingIcs} onClick={() => void downloadIcs()}>
+              <Calendar className="size-ext-16" aria-hidden="true" />
+              Add to calendar
+            </Button>
+          ) : null}
+          {canGiveFeedback ? (
+            <Button asChild variant="outline" className="min-h-ext-48 w-full sm:w-auto">
+              <Link to={`/events/${encodeURIComponent(event.id)}?tab=feedback`}>
+                <MessageSquare className="size-ext-16" aria-hidden="true" />
+                Rate event
+              </Link>
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      <CancelRegistrationModal
+        target={cancelTarget}
+        cancelling={cancelling}
+        onClose={() => setCancelTarget(null)}
+        onConfirm={() => void confirmCancel()}
+      />
+    </AccountFrame>
+  );
+}
