@@ -1,4 +1,5 @@
 import { ExternalLink } from 'lucide-react';
+import { FacebookIcon, LinkedInIcon } from '../ui/BrandIcons';
 import { Badge } from '../ui/Card';
 import { cloudExperienceLabel, occupationLabel } from './applicantProfileLabels';
 import type { AdminRegistrationApplicantView } from '../../types/api';
@@ -13,8 +14,8 @@ export function ApplicantProfileLinks({ applicant }: { applicant: Pick<AdminRegi
   return (
     <span className="ui-flex ui-flex-wrap ui-gap-3">
       {links.map((link) => (
-        <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer" className="ui-flex ui-items-center ui-gap-1 text-sm underline">
-          {link.label}<ExternalLink className="size-ext-16" aria-hidden="true" />
+        <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer" className="ui-flex ui-items-center ui-gap-2 text-sm underline">
+          {link.label === 'LinkedIn' ? <LinkedInIcon className="size-5" /> : <FacebookIcon className="size-5" />}{link.label}<ExternalLink className="size-ext-16" aria-hidden="true" />
           <span className="sr-only"> (opens in a new tab)</span>
         </a>
       ))}

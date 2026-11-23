@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Alert } from '../../components/ui/Alert';
-import { Button } from '../../components/ui/Button';
-import { Card } from '../../components/ui/Card';
-import { SelectField, TextInput } from '../../components/ui/FormFields';
+import { useNavigate } from 'react-router-dom';
+import { Alert } from '../ui/Alert';
+import { Button } from '../ui/Button';
+import { FacebookIcon, LinkedInIcon } from '../ui/BrandIcons';
+import { Card } from '../ui/Card';
+import { SelectField, TextInput } from '../ui/FormFields';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
@@ -46,10 +47,9 @@ function validate(values: ProfileForm): Record<string, string> {
   return errors;
 }
 
-export function ProfilePage() {
+export function ApplicantProfileSection({ incomplete, next }: { incomplete: boolean; next: string | null }) {
   const { user, setUserDirectly } = useAuth();
   const navigate = useNavigate();
-  const [params] = useSearchParams();
   const [values, setValues] = useState<ProfileForm>(() => user ? initialProfile(user) : {
     occupation_status: '', school_name: '', cloud_experience_band: '', job_title: '', company_name: '', linkedin_url: '', facebook_url: '',
   });
@@ -84,7 +84,6 @@ export function ProfilePage() {
     try {
       const updated = await apiFetch<UserView>('/api/v1/me', { method: 'PATCH', body: payload });
       setUserDirectly(updated);
-      const next = params.get('next');
       if (next?.startsWith('/') && !next.startsWith('//') && !next.includes('\\')) navigate(next, { replace: true });
       else setSaved(true);
     } catch (error) {
@@ -93,10 +92,11 @@ export function ProfilePage() {
     } finally { setSaving(false); }
   };
 
-  return <div className="mx-auto ui-flex w-full max-w-(--layout-reading-max) ui-flex-col ui-gap-6">
-    <header><Link className="text-sm text-text-muted underline focus-visible:shadow-focus" to="/me">Back to account</Link><h1 className="page-title ui-mt-4">Applicant profile</h1><p className="page-subtitle">Organizers use this information to review attendee applications and speaker proposals. Only you and event administrators can see it.</p></header>
-    {params.get('incomplete') === '1' ? <Alert tone="warning" title="Complete your profile">Complete the required fields before applying. You will return to your application after saving.</Alert> : null}
-    <Card><form className="ui-flex ui-flex-col ui-gap-4" onSubmit={submit} noValidate>
+  return <Card id="applicant-profile">
+    <h3 className="section-title">Applicant profile</h3>
+    <p className="text-sm text-text-muted">Organizers use this information to review attendee applications and speaker proposals. Only you and event administrators can see it.</p>
+    {incomplete ? <Alert tone="warning" title="Complete your profile">Complete the required fields before applying. You will return to your application after saving.</Alert> : null}
+    <form className="ui-flex ui-flex-col ui-gap-4" onSubmit={submit} noValidate>
       <SelectField id="profile-occupation" label="Current status" required value={values.occupation_status} error={errors.occupation_status} onChange={(e) => update('occupation_status', e.target.value as ProfileForm['occupation_status'])}>
         <option value="">Choose...</option><option value="student">Student</option><option value="working">Working</option>
       </SelectField>
@@ -105,10 +105,10 @@ export function ProfilePage() {
       <SelectField id="profile-experience" label="Cloud experience" required value={values.cloud_experience_band} error={errors.cloud_experience_band} onChange={(e) => update('cloud_experience_band', e.target.value as ProfileForm['cloud_experience_band'])}>
         <option value="">Choose...</option><option value="lt_1">Less than 1 year</option><option value="1_3">1–3 years</option><option value="3_5">3–5 years</option><option value="gt_5">More than 5 years</option>
       </SelectField>
-      <TextInput id="profile-linkedin" label="LinkedIn URL" type="url" required placeholder="https://www.linkedin.com/in/..." value={values.linkedin_url} error={errors.linkedin_url} onChange={(e) => update('linkedin_url', e.target.value)} />
-      <TextInput id="profile-facebook" label="Facebook URL" type="url" required placeholder="https://www.facebook.com/..." value={values.facebook_url} error={errors.facebook_url} onChange={(e) => update('facebook_url', e.target.value)} />
+      <TextInput id="profile-linkedin" label={<span className="inline-flex items-center gap-3"><LinkedInIcon />LinkedIn URL</span>} type="url" required placeholder="https://www.linkedin.com/in/..." value={values.linkedin_url} error={errors.linkedin_url} onChange={(e) => update('linkedin_url', e.target.value)} />
+      <TextInput id="profile-facebook" label={<span className="inline-flex items-center gap-3"><FacebookIcon />Facebook URL</span>} type="url" required placeholder="https://www.facebook.com/..." value={values.facebook_url} error={errors.facebook_url} onChange={(e) => update('facebook_url', e.target.value)} />
       {formError ? <Alert tone="destructive">{formError}</Alert> : null}{saved ? <Alert tone="success">Profile saved.</Alert> : null}
-      <div className="ui-flex ui-justify-end"><Button type="submit" loading={saving}>Save profile</Button></div>
-    </form></Card>
-  </div>;
+      <div className="ui-flex ui-justify-end"><Button type="submit" loading={saving}>Save applicant profile</Button></div>
+    </form>
+  </Card>;
 }

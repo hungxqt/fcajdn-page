@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { AppShell } from './components/layout/AppShell';
 import { GuestOnly, RequireAdmin, RequireAuth } from './components/layout/Guards';
@@ -53,9 +53,6 @@ const AccountSuspendedPage = lazy(() =>
 );
 const AccountPage = lazy(() =>
   import('./pages/me/AccountPage').then((module) => ({ default: module.AccountPage })),
-);
-const ProfilePage = lazy(() =>
-  import('./pages/me/ProfilePage').then((module) => ({ default: module.ProfilePage })),
 );
 const ApplyToSpeakPage = lazy(() =>
   import('./pages/me/ApplyToSpeakPage').then((module) => ({
@@ -173,6 +170,12 @@ function RouteFallback() {
   );
 }
 
+/** The applicant profile now lives in the account settings page; keep the old URL working. */
+function ProfileRedirect() {
+  const { search } = useLocation();
+  return <Navigate replace to={{ pathname: '/settings/notifications', search, hash: '#profile-details' }} />;
+}
+
 function RouteGroup() {
   const location = useLocation();
 
@@ -230,11 +233,7 @@ export function AppRoutes() {
           />
           <Route
             path="/me/profile"
-            element={
-              <RequireAuth>
-                <ProfilePage />
-              </RequireAuth>
-            }
+            element={<ProfileRedirect />}
           />
           <Route
             path="/me/email-ownership"
