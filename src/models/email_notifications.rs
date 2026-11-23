@@ -120,14 +120,6 @@ impl SpeakerReviewDecision {
     }
 
     #[must_use]
-    pub const fn status_label(self) -> &'static str {
-        match self {
-            Self::Approved => "đã được duyệt",
-            Self::Rejected => "không được chọn",
-        }
-    }
-
-    #[must_use]
     pub const fn expected_participation_status(self) -> &'static str {
         match self {
             Self::Approved => "approved",
@@ -163,14 +155,6 @@ impl ApplicationDecision {
         match self {
             Self::Approved => "approved",
             Self::Rejected => "rejected",
-        }
-    }
-
-    #[must_use]
-    pub const fn status_label(self) -> &'static str {
-        match self {
-            Self::Approved => "đã được duyệt",
-            Self::Rejected => "bị từ chối",
         }
     }
 

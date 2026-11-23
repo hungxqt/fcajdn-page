@@ -59,6 +59,13 @@ pub struct AppSettings {
 pub struct MailSettings {
     pub from: String,
     pub domain: String,
+    /// Where mails send people with questions (`CONTACT_URL`), the FCAJ Facebook group by default.
+    #[serde(default = "default_contact_url")]
+    pub contact_url: String,
+}
+
+fn default_contact_url() -> String {
+    "https://www.facebook.com/groups/1829595901579920".to_string()
 }
 
 #[derive(Debug, Clone, Deserialize)]

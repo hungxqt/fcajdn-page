@@ -133,6 +133,8 @@ settings:
   mail:
     from: <%= get_env(name="MAIL_FROM", default="Event Platform <no-reply@localhost>") %>
     domain: <%= get_env(name="MAIL_DOMAIN", default="localhost") %>
+    # Where mails send people with questions (FCAJ Facebook group by default).
+    contact_url: <%= get_env(name="CONTACT_URL", default="https://www.facebook.com/groups/1829595901579920") %>
   auth:
     login_max_failed_attempts: 5
     login_lockout_minutes: 15
