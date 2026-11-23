@@ -6,6 +6,7 @@ import { AdminEventsPage } from '../../pages/admin/AdminEventsPage';
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { clearSession, saveSession } from '../../lib/storage';
 import type { EventStatus, EventView } from '../../types/api';
+import { changeDateTime24 } from '../../test/dateTime24';
 
 function LocationEcho() {
   const loc = useLocation();
@@ -114,8 +115,8 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
 
     // Validation: invalid ends_at <= starts_at
     const endsInput = screen.getByLabelText(/New end time/i) as HTMLInputElement;
-    fireEvent.change(startsInput, { target: { value: '2027-03-10T10:00' } });
-    fireEvent.change(endsInput, { target: { value: '2027-03-10T09:00' } });
+    changeDateTime24(startsInput, '2027-03-10T10:00');
+    changeDateTime24(endsInput, '2027-03-10T09:00');
     fireEvent.click(screen.getByRole('button', { name: /Create copy/i }));
 
     expect(
@@ -124,7 +125,7 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
     expect(fetchMock).not.toHaveBeenCalled();
 
     // Fix ends_at (clear to preserve original 3h duration) and submit
-    fireEvent.change(endsInput, { target: { value: '' } });
+    changeDateTime24(endsInput, '');
     fireEvent.change(titleInput, { target: { value: 'Hội thảo Rust Hệ thống mùa 2' } });
     fireEvent.click(screen.getByRole('button', { name: /Create copy/i }));
 

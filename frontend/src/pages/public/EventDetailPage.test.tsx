@@ -164,7 +164,8 @@ describe('EventDetailPage characterization suite', () => {
 
     // Program content is visible in the decision-first detail flow.
     expect(await screen.findByText('Async Rust Internals')).toBeInTheDocument();
-    expect(screen.getByText('Tokio').tagName).toBe('STRONG');
+    // The public agenda shows time and title only; talk descriptions stay off the list.
+    expect(screen.queryByText('Tokio')).not.toBeInTheDocument();
   });
 
   it('accepts an attendee application at target capacity and keeps it independent from approval', async () => {

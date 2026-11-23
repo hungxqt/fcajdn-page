@@ -18,7 +18,7 @@ export function BecomeSpeakerSection({ cfpEvent }: { cfpEvent?: EventSummaryView
   const [active, setActive] = useState(0);
 
   return (
-    <section aria-labelledby="become-speaker-title" className="ui-flex ui-flex-col ui-gap-6 pt-6 md:pt-8" data-slot="become-speaker">
+    <section aria-labelledby="become-speaker-title" className="ui-flex ui-flex-col ui-gap-6 py-6 md:py-8" data-slot="become-speaker">
       <div className="ui-flex ui-flex-col ui-gap-2">
         <p className="ui-m-0 ui-flex ui-items-center ui-gap-2 font-mono text-xs font-medium uppercase tracking-heading text-text-muted">
           <Mic2 className="size-ext-16 shrink-0" aria-hidden="true" /> {cfpEvent ? 'Call for talks open' : 'Speak at FCAJ'}

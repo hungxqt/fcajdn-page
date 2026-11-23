@@ -7,8 +7,8 @@ use axum::http::{header, StatusCode};
 use axum::response::IntoResponse;
 use chrono::{DateTime, FixedOffset, Utc};
 use loco_rs::prelude::{
-    debug_handler, delete, format, get, patch, post, AppContext, Path, Response, Result, Routes,
-    State,
+    debug_handler, delete, format, get, patch, post, put, AppContext, Path, Response, Result,
+    Routes, State,
 };
 use serde::Deserialize;
 use validator::{Validate, ValidationError};
@@ -37,12 +37,13 @@ use crate::{
         events::{CloneEventInput, LocationType},
     },
     services::{
-        events::{self, EventPatch, ListScope, LocationInput, NewEvent},
+        events::{self, AgendaItemInput, EventPatch, ListScope, LocationInput, NewEvent},
         registrations::{self, AttendeeFilter},
     },
     settings::AppSettings,
     views::{
         common::ListResponse,
+        event_agenda::AgendaListView,
         events::{AdminEventSummaryView, AdminEventView},
         registrations::{AttendeeView, AttendeesListResponse},
         tickets::with_no_store,
@@ -290,6 +291,27 @@ fn parse_venue_limit_i32(
         venue_capacity_limit: None,
         global_max_venue_capacity: Some(global_max),
     })
+}
+
+/// One row of `PUT /api/v1/admin/events/{event_id}/agenda`. Lengths and the event window are
+/// checked in the service so errors carry `items.{index}.{field}` keys.
+#[derive(Debug, Deserialize)]
+pub struct AgendaItemParams {
+    pub starts_at: DateTime<FixedOffset>,
+    pub ends_at: DateTime<FixedOffset>,
+    #[serde(deserialize_with = "single_line")]
+    pub title: String,
+    #[serde(default, deserialize_with = "multi_line_nonempty_opt")]
+    pub description: Option<String>,
+    #[serde(default, deserialize_with = "single_line_opt")]
+    pub speaker_name: Option<String>,
+    #[serde(default, deserialize_with = "single_line_opt")]
+    pub room: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+pub struct ReplaceAgendaParams {
+    pub items: Vec<AgendaItemParams>,
 }
 
 async fn admin_event_view(
@@ -691,6 +713,41 @@ async fn roster_csv(
         .into_response())
 }
 
+/// `GET /api/v1/admin/events/{event_id}/agenda`: admin-entered agenda items, drafts included.
+#[debug_handler]
+async fn show_agenda(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(event_id): Path<String>,
+) -> Result<Response> {
+    let items = events::admin_agenda(&ctx, &admin.actor, &event_id).await?;
+    format::json(AgendaListView::from_models(items))
+}
+
+/// `PUT /api/v1/admin/events/{event_id}/agenda`: replace the whole agenda of the event.
+#[debug_handler]
+async fn replace_agenda(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(event_id): Path<String>,
+    ValidJson(params): ValidJson<ReplaceAgendaParams>,
+) -> Result<Response> {
+    let items = params
+        .items
+        .into_iter()
+        .map(|p| AgendaItemInput {
+            starts_at: p.starts_at.to_utc(),
+            ends_at: p.ends_at.to_utc(),
+            title: p.title,
+            description: p.description,
+            speaker_name: p.speaker_name,
+            room: p.room,
+        })
+        .collect();
+    let saved = events::replace_agenda(&ctx, &admin.actor, &event_id, items).await?;
+    format::json(AgendaListView::from_models(saved))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/admin/events")
@@ -733,6 +790,14 @@ pub fn routes() -> Routes {
         .add(
             "/{event_id}/clone",
             post(clone_event).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}/agenda",
+            get(show_agenda).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}/agenda",
+            put(replace_agenda).layer(axum::middleware::map_response(with_no_store)),
         )
         .add(
             "/{event_id}/registrations",

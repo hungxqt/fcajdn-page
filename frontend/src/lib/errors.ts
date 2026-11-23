@@ -136,6 +136,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   cannot_deactivate_last_admin: 'The last active admin account cannot be deactivated.',
   same_as_current: 'The new email address must differ from your current address.',
   starts_in_past: 'The start time must be in the future.',
+  registration_closes_in_past: 'The registration deadline has already passed. Edit the event and set a later deadline before publishing.',
   after_starts_at: 'The end time must be after the start time.',
   timestamp_overflow: 'This date is outside the supported range.',
   invalid_include: 'Select a valid CSV export scope.',

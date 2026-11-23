@@ -2,6 +2,7 @@ pub mod admin;
 pub mod auth;
 pub mod check_ins;
 pub mod common;
+pub mod event_agenda;
 pub mod events;
 pub mod feedback;
 pub mod notifications;

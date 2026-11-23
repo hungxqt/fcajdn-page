@@ -6,6 +6,7 @@ pub use super::attendee_applications::Entity as AttendeeApplications;
 pub use super::email_notifications::Entity as EmailNotifications;
 pub use super::email_ownership_policies::Entity as EmailOwnershipPolicies;
 pub use super::email_ownership_policy_audits::Entity as EmailOwnershipPolicyAudits;
+pub use super::event_agenda_items::Entity as EventAgendaItems;
 pub use super::event_banners::Entity as EventBanners;
 pub use super::event_check_ins::Entity as EventCheckIns;
 pub use super::event_feedbacks::Entity as EventFeedbacks;

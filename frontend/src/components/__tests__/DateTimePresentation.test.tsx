@@ -8,6 +8,7 @@ import { EventDetailPage } from '../../pages/public/EventDetailPage';
 import { AuthProvider } from '../../context/AuthContext';
 import { clearSession } from '../../lib/storage';
 import type { EventView } from '../../types/api';
+import { changeDateTime24, dateTime24Value } from '../../test/dateTime24';
 
 const TECHNICAL_ZONE_LABEL = /Asia\/|America\/|Europe\/|\(GMT|\(UTC|\bUTC\b/;
 
@@ -90,9 +91,9 @@ describe('Admin event editor keeps instants intact', () => {
         <Route path="/admin/events/:eventId" element={<div>Saved</div>} />
       </Routes></MemoryRouter>);
       const input = await screen.findByLabelText(/Start time/);
-      expect(input).toHaveValue(zone === 'Asia/Ho_Chi_Minh' ? '2026-12-20T09:00:23.456' : '2026-12-20T03:00:23.456');
+      expect(dateTime24Value(input)).toBe(zone === 'Asia/Ho_Chi_Minh' ? '2026-12-20T09:00' : '2026-12-20T03:00');
       fireEvent.change(screen.getByLabelText('Event time zone'), { target: { value: 'Asia/Tokyo' } });
-      expect(input).toHaveValue('2026-12-20T11:00:23.456');
+      expect(dateTime24Value(input)).toBe('2026-12-20T11:00');
       fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
       await waitFor(() => expect(payload).toBeDefined());
       expect(payload).toMatchObject({
@@ -136,7 +137,7 @@ describe('Admin event editor keeps instants intact', () => {
       <Route path="/admin/events/:eventId/edit" element={<AdminEventFormPage mode="edit" />} />
       <Route path="/admin/events/:eventId" element={<div>Saved</div>} />
     </Routes></MemoryRouter>);
-    fireEvent.change(await screen.findByLabelText(/Start time/), { target: { value: '2026-12-20T10:00' } });
+    changeDateTime24(await screen.findByLabelText(/Start time/), '2026-12-20T10:00');
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(payload).toBeDefined());
     expect(payload).toMatchObject({ starts_at: '2026-12-20T03:00:00.000Z', ends_at: event.ends_at, timezone: event.timezone });

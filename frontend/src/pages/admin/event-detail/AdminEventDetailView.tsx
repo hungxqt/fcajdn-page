@@ -3,6 +3,7 @@ import { useRef } from "react";
 import { ScrollText } from "lucide-react";
 import { AdminPage } from "../../../components/admin/AdminPage";
 import { AdminEventAttendeesTab } from "../../../components/admin/AdminEventAttendeesTab";
+import { AdminEventAgendaTab } from "../../../components/admin/AdminEventAgendaTab";
 import { AdminEventHeaderStats } from "../../../components/admin/AdminEventHeaderStats";
 import { AdminEventLifecycleModals } from "../../../components/admin/AdminEventLifecycleModals";
 import { AdminEventNotificationsTab } from "../../../components/admin/AdminEventNotificationsTab";
@@ -138,6 +139,15 @@ export function AdminEventDetailView({
           <Toggle
             role="tab"
             variant="tab"
+            selected={activeTab === "agenda"}
+            aria-selected={activeTab === "agenda"}
+            onClick={() => setActiveTab("agenda")}
+          >
+            Agenda
+          </Toggle>
+          <Toggle
+            role="tab"
+            variant="tab"
             selected={activeTab === "submissions"}
             aria-selected={activeTab === "submissions"}
             onClick={() => setActiveTab("submissions")}
@@ -188,6 +198,7 @@ export function AdminEventDetailView({
           onPageChange={setAttendeePage}
         />
       ) : null}
+      {activeTab === "agenda" ? <AdminEventAgendaTab event={event} /> : null}
       {activeTab === "submissions" ? (
         <AdminEventSubmissionsTab
           event={event}

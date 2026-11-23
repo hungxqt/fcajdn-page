@@ -88,7 +88,7 @@ async fn lock_and_guard_with_speaker(
 
 /// Invariant I1: Lock the event `FOR UPDATE`, then actor `users FOR SHARE`.
 /// Verify actor is active admin via `policies::can_manage_events`.
-async fn lock_and_guard(
+pub(super) async fn lock_and_guard(
     tx: &DatabaseTransaction,
     actor: &Actor,
     pid: &str,

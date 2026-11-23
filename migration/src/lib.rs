@@ -38,6 +38,7 @@ mod m20261902_000001_extra_slot_and_stalled_alert_notifications;
 
 mod m20261120_000001_enable_full_event_removal;
 mod m20261120_123145_curated_registration_phase1;
+mod m20261121_000001_add_event_agenda_items;
 mod m20261121_000001_allow_admin_revocation_tracking;
 mod m20261121_000002_allow_revoked_cancel_timestamp;
 mod m20261121_000003_preserve_speaker_withdrawal_timestamps;
@@ -86,6 +87,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261121_000001_allow_admin_revocation_tracking::Migration),
             Box::new(m20261121_000002_allow_revoked_cancel_timestamp::Migration),
             Box::new(m20261121_000003_preserve_speaker_withdrawal_timestamps::Migration),
+            Box::new(m20261121_000001_add_event_agenda_items::Migration),
             Box::new(m20261122_141653_curated_registration_phase2_contract::Migration),
             // inject-above (do not remove this comment)
         ]

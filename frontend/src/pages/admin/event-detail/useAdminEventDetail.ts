@@ -13,7 +13,7 @@ export function useAdminEventDetail() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<
-    'attendees' | 'submissions' | 'notifications' | 'feedback'
+    'attendees' | 'agenda' | 'submissions' | 'notifications' | 'feedback'
   >('attendees');
   // Attendees
   const [attendeeStatus, setAttendeeStatus] = useState<RegistrationStatus>('registered');

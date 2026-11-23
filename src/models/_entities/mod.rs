@@ -8,6 +8,7 @@ pub mod attendee_applications;
 pub mod email_notifications;
 pub mod email_ownership_policies;
 pub mod email_ownership_policy_audits;
+pub mod event_agenda_items;
 pub mod event_banners;
 pub mod event_check_ins;
 pub mod event_feedbacks;

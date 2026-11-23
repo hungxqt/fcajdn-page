@@ -12,6 +12,7 @@ mod email_change_and_deactivation;
 mod email_ownership;
 mod email_ownership_policies;
 mod errors;
+mod event_agenda;
 mod event_banners;
 mod event_cloning;
 mod event_public_payload;

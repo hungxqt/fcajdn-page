@@ -16,9 +16,12 @@ pub use crate::models::events::{
     RawEventFilter,
 };
 
+mod agenda;
 mod lifecycle;
 mod queries;
 mod validation;
+
+pub use agenda::{admin_agenda, public_agenda, replace_agenda, AgendaItemInput};
 
 pub use lifecycle::{cancel, clone_event, create, delete, publish, publish_in_tx, update, Guarded};
 pub use queries::{
