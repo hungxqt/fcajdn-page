@@ -2,7 +2,7 @@
 
 **Sent:** Sent about 24 hours before start to users with a confirmed registration.
 
-**Subject:** `Reminder: {{ event.title }}`
+**Subject:** `[FCAJ] Reminder: {{ event.title }}`
 
 ```
 Hi {{ recipient_name }},

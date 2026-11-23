@@ -2,7 +2,7 @@
 
 **Sent:** Sent to the applicant right after they register for an event that needs organizer approval (curated registration). The seat is NOT held yet.
 
-**Subject:** `We received your registration: {{ event.title }}`
+**Subject:** `[FCAJ] We received your registration: {{ event.title }}`
 
 ```
 Hi {{ recipient_name }},

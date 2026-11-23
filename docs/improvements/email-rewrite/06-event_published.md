@@ -2,7 +2,7 @@
 
 **Sent:** Sent to every user who has "new event" notifications enabled when an event is published. This is the only mail with preferences and unsubscribe links (the only one where they exist today).
 
-**Subject:** `New event: {{ event.title }}`
+**Subject:** `[FCAJ] New event: {{ event.title }}`
 
 ```
 Hi {{ recipient_name }},

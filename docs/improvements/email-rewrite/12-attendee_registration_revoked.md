@@ -2,7 +2,7 @@
 
 **Sent:** Sent to an attendee whose already-approved seat is withdrawn by an admin ("revoke"). Never includes the admin note today (`notes_to_admin` / `review_note` are excluded by design).
 
-**Subject:** `Your seat for {{ event.title }} has been withdrawn`
+**Subject:** `[FCAJ] Your seat for {{ event.title }} has been withdrawn`
 
 ```
 Hi {{ recipient_name }},

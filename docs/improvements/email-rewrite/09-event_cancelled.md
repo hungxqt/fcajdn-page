@@ -2,7 +2,7 @@
 
 **Sent:** Sent to registered users when the organizers cancel an event. Never includes `cancellation_reason` today.
 
-**Subject:** `Canceled: {{ event.title }}`
+**Subject:** `[FCAJ] Canceled: {{ event.title }}`
 
 ```
 Hi {{ recipient_name }},

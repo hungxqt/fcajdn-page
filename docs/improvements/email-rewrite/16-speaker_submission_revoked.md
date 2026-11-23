@@ -2,7 +2,7 @@
 
 **Sent:** Sent to a speaker whose approved talk is withdrawn by the organizers. The admin note is not mailed (the proposer can read it in the app).
 
-**Subject:** `Your speaker slot at {{ event.title }} has been withdrawn`
+**Subject:** `[FCAJ] Your speaker slot at {{ event.title }} has been withdrawn`
 
 ```
 Hi {{ recipient_name }},

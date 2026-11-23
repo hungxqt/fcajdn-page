@@ -2,7 +2,7 @@
 
 **Sent:** Sent to the NEW address when a user asks to change the sign-in email. Link `{FRONTEND_URL}/me/email-change?token=...`, valid `{{ ttl_hours }}` hours. The old address stays active until confirmation.
 
-**Subject:** `Confirm your new email address`
+**Subject:** `[FCAJ] Confirm your new email address`
 
 ```
 Hi {{ name }},

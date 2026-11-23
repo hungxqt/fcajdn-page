@@ -2,7 +2,7 @@
 
 **Sent:** Sent to a user right after they submit a talk proposal. `submission_url` = `{FRONTEND_URL}/me/submissions/{submissionId}`.
 
-**Subject:** `We received your talk proposal: {{ event.title }}`
+**Subject:** `[FCAJ] We received your talk proposal: {{ event.title }}`
 
 ```
 Hi {{ recipient_name }},

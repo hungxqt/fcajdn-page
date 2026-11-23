@@ -2,7 +2,7 @@
 
 **Sent:** Sent right after sign-up to the new account's email address. Link: `{{ link }}` = `{FRONTEND_URL}/verify-email?token=...`. Valid `{{ ttl_hours }}` hours.
 
-**Subject:** `Verify your email address for FCAJ Da Nang`
+**Subject:** `[FCAJ] Verify your email address for FCAJ Da Nang`
 
 ```
 Hi {{ name }},

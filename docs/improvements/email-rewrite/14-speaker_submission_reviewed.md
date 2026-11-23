@@ -2,7 +2,7 @@
 
 **Sent:** Sent to the proposer when the organizers approve or reject a talk proposal. Branches: `{% if approved %}`, inside it optional `materials_closes_at_local` and `attendee_application_canceled`; else-branch has optional `review_note`.
 
-**Subject:** `Your talk proposal result: {{ event.title }}`
+**Subject:** `[FCAJ] Your talk proposal result: {{ event.title }}`
 
 ```
 Hi {{ recipient_name }},

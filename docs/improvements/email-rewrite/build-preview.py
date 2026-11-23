@@ -143,7 +143,7 @@ def page(subject, mail_html, text, sent, title, nav):
 <div class="inbox"><h2>{htmllib.escape(subject)}</h2>
 <div class="row"><b>From</b> FCAJ Da Nang &lt;no-reply@fcaj.example&gt;</div>
 <div class="row"><b>To</b> Nguyen Van A &lt;nguyen.van.a@example.com&gt;</div>
-<div class="sent">When it is sent: {inline_md(sent)}</div></div>
+</div>
 <div class="mail">
 {mail_html}
 </div>
@@ -181,7 +181,7 @@ def main():
     for num, name, suffix, sent, subject, fname, _, _ in rows:
         label = suffix.lstrip("-") or "default"
         trs.append(
-            f"<tr id='{fname[:-5]}'><td>{num}</td><td>{htmllib.escape(name[3:])}</td><td>{inline_md(sent)}</td>"
+            f"<tr id='{fname[:-5]}'><td>{num}</td><td>{htmllib.escape(name[3:])}</td>"
             f"<td>{htmllib.escape(subject)}</td><td><a href='{fname}'>{htmllib.escape(label)}</a></td></tr>"
         )
     anchors = "".join(f"<li><a href='{r[5]}'>{r[0]} {htmllib.escape(r[1][3:])}{htmllib.escape(r[2])}</a></li>" for r in rows)
@@ -193,7 +193,7 @@ th,td{{border:1px solid #dadce0;padding:8px 10px;text-align:left;vertical-align:
 .wrap{{max-width:1200px}}a{{color:#0b57d0}}</style></head><body><div class="wrap">
 <h1>FCAJ Da Nang - rewritten emails ({len(rows)} previews)</h1>
 <p>Sample data only. Each page shows the subject, the HTML email and the plain-text version.</p>
-<table><thead><tr><th>#</th><th>Name</th><th>When it is sent</th><th>Rendered subject</th><th>Preview</th></tr></thead>
+<table><thead><tr><th>#</th><th>Name</th><th>Rendered subject</th><th>Preview</th></tr></thead>
 <tbody>{''.join(trs)}</tbody></table>
 <h2>All previews</h2><ul>{anchors}</ul>
 </div></body></html>

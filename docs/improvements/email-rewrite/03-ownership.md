@@ -2,7 +2,7 @@
 
 **Sent:** Sent to a signed-in user who must prove they own the email address (e.g. account created via social/Google login). Link `{FRONTEND_URL}/me/email-ownership?token=...`, valid `{{ ttl_hours }}` hours; the user must be signed in to the same account.
 
-**Subject:** `Confirm you own this email address`
+**Subject:** `[FCAJ] Confirm you own this email address`
 
 ```
 Hi {{ name }},

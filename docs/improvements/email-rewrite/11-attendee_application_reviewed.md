@@ -2,7 +2,7 @@
 
 **Sent:** Sent to the applicant when the organizers finalize the list: one branch for approved (`{% if approved %}`), one for rejected. Also used for the "result" notice after the admin finalize step.
 
-**Subject:** `Your registration result: {{ event.title }}`
+**Subject:** `[FCAJ] Your registration result: {{ event.title }}`
 
 ```
 Hi {{ recipient_name }},

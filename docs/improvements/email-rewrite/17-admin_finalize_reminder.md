@@ -2,7 +2,7 @@
 
 **Sent:** Sent to organizers/admins when registration has closed but applications are still pending and the list is not finalized. `review_queue_url` = `{FRONTEND_URL}/admin/registrations?event_id={eventId}&status=pending`.
 
-**Subject:** `Action needed: finalize the attendee list for {{ event_title }}`
+**Subject:** `[FCAJ] Action needed: finalize the attendee list for {{ event_title }}`
 
 ```
 Hi {{ recipient_name }},

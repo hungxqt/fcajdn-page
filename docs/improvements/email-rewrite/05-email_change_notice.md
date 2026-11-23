@@ -2,7 +2,7 @@
 
 **Sent:** Security notice sent to the CURRENT address when an email change was requested. `{{ link }}` = `{FRONTEND_URL}/me` (account page). `ttl_hours` is passed but not needed.
 
-**Subject:** `Email change requested for your FCAJ Da Nang account`
+**Subject:** `[FCAJ] Email change requested for your FCAJ Da Nang account`
 
 ```
 Hi {{ name }},

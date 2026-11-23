@@ -2,7 +2,7 @@
 
 **Sent:** Sent to the proposer when the organizers ask for changes. The admin note is NOT in the mail (the proposer reads it on the proposal page).
 
-**Subject:** `Changes requested for your talk proposal: {{ event.title }}`
+**Subject:** `[FCAJ] Changes requested for your talk proposal: {{ event.title }}`
 
 ```
 Hi {{ recipient_name }},

@@ -2,7 +2,7 @@
 
 **Sent:** Sent to registered users when the organizers change the event time or venue.
 
-**Subject:** `Updated: date or location changed for {{ event.title }}`
+**Subject:** `[FCAJ] Updated: date or location changed for {{ event.title }}`
 
 ```
 Hi {{ recipient_name }},

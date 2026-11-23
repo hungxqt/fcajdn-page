@@ -2,7 +2,7 @@
 
 **Sent:** Sent when someone requests a password reset. Link `{FRONTEND_URL}/reset-password?token=...`, valid `{{ ttl_minutes }}` minutes.
 
-**Subject:** `Reset your FCAJ Da Nang password`
+**Subject:** `[FCAJ] Reset your FCAJ Da Nang password`
 
 ```
 Hi {{ name }},
