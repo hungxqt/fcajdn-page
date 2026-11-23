@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '@/context/AuthContext';
@@ -91,6 +91,31 @@ describe('Phase 3 application shell', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(trigger).toHaveFocus();
+  });
+
+  it('lists the current destinations in the mobile menu and no longer offers the talk link', async () => {
+    saveSession('menu-token', 3600);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(
+        JSON.stringify({
+          id: 'user-9', email: 'm@example.com', name: 'Menu Member', role: 'user', status: 'active',
+          email_verified: true, created_at: '2026-11-01T00:00:00Z', avatar: null,
+        }),
+        { status: 200 },
+      ),
+    );
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(await screen.findByRole('button', { name: 'Open navigation menu' }));
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(dialog).getByRole('link', { name: 'Profile' })).toHaveAttribute('href', '/settings/notifications'));
+    expect(within(dialog).getByRole('link', { name: 'Events' })).toHaveAttribute('href', '/events');
+    expect(within(dialog).getByRole('link', { name: 'My events' })).toHaveAttribute('href', '/me');
+    expect(within(dialog).getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('link', { name: 'Submit a talk' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
+    expect(within(dialog).getByText('Go to events, your events, and your account.')).toBeInTheDocument();
+    expect(within(dialog).queryByText(/tickets/i)).not.toBeInTheDocument();
   });
 
   it('does not expose admin chrome to a non-admin on an admin URL', async () => {
