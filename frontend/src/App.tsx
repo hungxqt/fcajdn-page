@@ -72,6 +72,11 @@ const EmailOwnershipConfirmPage = lazy(() =>
 const MyEventsPage = lazy(() =>
   import('./pages/me/MyEventsPage').then((module) => ({ default: module.MyEventsPage })),
 );
+const EventParticipationView = lazy(() =>
+  import('./components/me/EventParticipationView').then((module) => ({
+    default: module.EventParticipationView,
+  })),
+);
 const LegacyParticipationsRedirect = lazy(() =>
   import('./pages/me/LegacyMyRoutes').then((module) => ({
     default: module.LegacyParticipationsRedirect,
@@ -269,6 +274,14 @@ export function AppRoutes() {
             element={
               <RequireAuth>
                 <ApplyToSpeakPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/me/events/:eventId"
+            element={
+              <RequireAuth>
+                <EventParticipationView />
               </RequireAuth>
             }
           />
