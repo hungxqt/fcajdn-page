@@ -3,8 +3,7 @@
 //! Curated model (plan 2.4): approval is manual and never blocked by capacity or review order;
 //! when it would exceed the target `N` or the room limit it answers
 //! `409 confirmation_required` until the client repeats it with `confirm_over_limit = true`.
-//! Rejection stores the internal note and sends **no** e-mail (the deferred rejection e-mail goes
-//! out when the Admin finalizes the event, `BR-04`) and promotes nobody.
+//! Rejection stores the internal note, notifies the applicant immediately, and promotes nobody.
 
 use chrono::Utc;
 use loco_rs::app::AppContext;
@@ -350,10 +349,7 @@ pub async fn approve_confirmed(
     Ok(outcome)
 }
 
-/// Reject a `pending` attendee application inside an existing transaction (design 6.11.8 T3, 8.12.2).
-///
-/// Stores the internal note, enqueues **no** e-mail and promotes nobody; the applicant keeps
-/// seeing `pending` until the Admin finalizes the event (`INV-08`).
+/// Reject a `pending` attendee application inside an existing transaction (`API-51`).
 pub async fn reject_in_tx(
     tx: &DatabaseTransaction,
     admin: &Actor,
@@ -361,6 +357,20 @@ pub async fn reject_in_tx(
     registration_pid: &str,
     review_note: &str,
 ) -> Result<AttendeeReviewOutcome, AppError> {
+    reject_in_tx_with_outbox(tx, admin, settings, registration_pid, review_note)
+        .await
+        .map(|(outcome, _)| outcome)
+}
+
+/// [`reject_in_tx`] plus the id of the `attendee_application.reviewed` outbox row (`None` on
+/// idempotent repeat).
+pub async fn reject_in_tx_with_outbox(
+    tx: &DatabaseTransaction,
+    admin: &Actor,
+    settings: &RegistrationSettings,
+    registration_pid: &str,
+    review_note: &str,
+) -> Result<(AttendeeReviewOutcome, Option<i64>), AppError> {
     ensure_active_review_admin(admin)?;
     let cleaned_note = normalize_required_review_note(review_note, settings)?;
     let pid = parse_pid(registration_pid)?;
@@ -375,14 +385,17 @@ pub async fn reject_in_tx(
             &ctx.admin_row,
         )
         .await?;
-        return Ok(AttendeeReviewOutcome {
-            participation: ctx.part,
-            application: ctx.application,
-            event: ctx.event,
-            applicant: ctx.applicant,
-            reviewer,
-            transitioned: false,
-        });
+        return Ok((
+            AttendeeReviewOutcome {
+                participation: ctx.part,
+                application: ctx.application,
+                event: ctx.event,
+                applicant: ctx.applicant,
+                reviewer,
+                transitioned: false,
+            },
+            None,
+        ));
     }
 
     if ctx.part.status != RegistrationStatus::Pending.as_str() {
@@ -428,16 +441,29 @@ pub async fn reject_in_tx(
     let updated_app = app
         .into_active_model()
         .record_review(tx, ctx.admin_row.id, Some(cleaned_note), now)
+        .await?
+        .into_active_model()
+        .mark_rejection_notified(tx, now)
         .await?;
 
-    Ok(AttendeeReviewOutcome {
-        participation: updated_part,
-        application: Some(updated_app),
-        event: ctx.event,
-        applicant: ctx.applicant,
-        reviewer: Some(ctx.admin_row),
-        transitioned: true,
-    })
+    let outbox_id = outbox::insert_attendee_application_reviewed(
+        tx,
+        updated_app.id,
+        ApplicationDecision::Rejected,
+    )
+    .await?;
+
+    Ok((
+        AttendeeReviewOutcome {
+            participation: updated_part,
+            application: Some(updated_app),
+            event: ctx.event,
+            applicant: ctx.applicant,
+            reviewer: Some(ctx.admin_row),
+            transitioned: true,
+        },
+        outbox_id,
+    ))
 }
 
 /// Admin reject an attendee registration application (`POST /api/v1/admin/registrations/{id}/reject`, API-51).
@@ -453,7 +479,7 @@ pub async fn reject(
     let _ = parse_pid(registration_pid)?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
-    let outcome = reject_in_tx(
+    let (outcome, outbox_id) = reject_in_tx_with_outbox(
         &tx,
         admin,
         &settings.registration,
@@ -462,6 +488,9 @@ pub async fn reject(
     )
     .await?;
     tx.commit().await?;
+    if let Some(id) = outbox_id {
+        outbox::enqueue_after_commit(ctx, id).await;
+    }
 
     tracing::info!(
         event_pid = %outcome.event.pid,

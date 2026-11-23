@@ -377,7 +377,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                 (EmailNotificationType::AttendeeApplicationReviewed, Some(dec)) => {
                     dec.expected_participation_status()
                 }
-                (EmailNotificationType::AttendeeRegistrationRevoked, None) => "rejected",
+                (EmailNotificationType::AttendeeRegistrationRevoked, None) => "revoked",
                 _ => return Ok(Prepared::Permanent("render_error")),
             };
 

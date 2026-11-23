@@ -78,7 +78,7 @@ describe('EventParticipationSidebar speaker conversion', () => {
 });
 
 describe('EventParticipationSidebar ticket entry', () => {
-  function renderWithAttendee(status: string) {
+  function renderWithAttendee(status: string, canAttend = false) {
     const attendee: ViewerParticipationView = {
       type: 'attendee', status, effective_status: status, registration_id: 'reg-1', submission_id: null,
     };
@@ -86,7 +86,7 @@ describe('EventParticipationSidebar ticket entry', () => {
       <MemoryRouter>
         <EventParticipationSidebar
           event={event} user={user} locationPathWithSearch="/events/event-1" canExportIcs={false}
-          downloadingIcs={false} isPublished canAttend={false} canSpeak={false} actionBusy={false}
+          downloadingIcs={false} isPublished canAttend={canAttend} canSpeak={false} actionBusy={false}
           attendee={attendee} speaker={null} lastClosedReg={null}
           onDownloadIcs={vi.fn()} onOpenApplyModal={vi.fn()} onCancelAttendee={vi.fn()}
         />
@@ -103,5 +103,15 @@ describe('EventParticipationSidebar ticket entry', () => {
   it('shows no ticket link while the application is pending', () => {
     renderWithAttendee('pending');
     expect(screen.queryByRole('link', { name: /ticket/i })).toBeNull();
+  });
+
+  it('allows applying again after rejection when open, and blocks re-apply when revoked', () => {
+    renderWithAttendee('rejected', true);
+    expect(screen.getByText('Your previous application was not selected. You can apply again.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Apply again' })).toBeTruthy();
+
+    renderWithAttendee('revoked', false);
+    expect(screen.getByText('Revoked')).toBeTruthy();
+    expect(screen.getByText('Your registration was revoked by an organizer. You cannot apply again for this event.')).toBeTruthy();
   });
 });

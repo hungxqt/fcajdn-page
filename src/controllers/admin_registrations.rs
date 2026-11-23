@@ -116,7 +116,8 @@ async fn people_lookup(
                     WHERE ep.event_id = $1 AND ep.user_id = u.id
                     ORDER BY CASE WHEN ep.participation_type = 'speaker' AND ep.status = 'approved' THEN 0
                                   WHEN ep.participation_type = 'attendee' AND ep.status IN ('pending','registered') THEN 1
-                                  ELSE 2 END, ep.id DESC LIMIT 1), 'none') AS event_status
+                                  WHEN ep.participation_type = 'attendee' AND ep.status = 'revoked' THEN 2
+                                  ELSE 3 END, ep.id DESC LIMIT 1), 'none') AS event_status
            FROM users u
            WHERE u.status = 'active' AND ($2 = '' OR u.name ILIKE '%' || $2 || '%' OR u.email ILIKE '%' || $2 || '%')
            ORDER BY u.name, u.id LIMIT 20"#,

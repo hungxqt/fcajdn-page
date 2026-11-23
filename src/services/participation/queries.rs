@@ -328,6 +328,7 @@ pub struct AttendeeSummary {
     pub checked_in: i64,
     pub rejected: i64,
     pub cancelled: i64,
+    pub revoked: i64,
     pub capacity: i32,
     pub seats_remaining: i32,
 }
@@ -485,6 +486,7 @@ pub async fn list_attendees_v14(
         checked_in,
         rejected: status_counts.rejected,
         cancelled: status_counts.cancelled,
+        revoked: status_counts.revoked,
         capacity: event.capacity,
         seats_remaining: (event.capacity - event.registered_count).max(0),
     };

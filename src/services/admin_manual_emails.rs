@@ -1168,7 +1168,7 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
         }
         EmailNotificationType::AttendeeRegistrationRevoked => {
             let (part, app) = find_latest_attendee_with_app(db, event.id, user.id).await?;
-            if part.status != "rejected"
+            if part.status != "revoked"
                 || part.cancelled_by.as_deref() != Some("admin")
                 || part.cancelled_from_status.as_deref() != Some("registered")
             {
@@ -1579,7 +1579,7 @@ async fn validate_existing_row_eligibility(
                     }
                 }
                 (EmailNotificationType::AttendeeRegistrationRevoked, None) => {
-                    if part.status != "rejected"
+                    if part.status != "revoked"
                         || part.cancelled_by.as_deref() != Some("admin")
                         || part.cancelled_from_status.as_deref() != Some("registered")
                     {

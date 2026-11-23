@@ -2030,17 +2030,23 @@ async fn tc_noti_10_apply_approve_reject_send_transactional_emails_ignoring_pref
         .await
         .unwrap();
         assert!(out_reject.transitioned);
-        // A rejection sends nothing: the deferred e-mail goes out when the Admin finalizes (BR-04).
-        assert_eq!(env.smtp.messages().len(), 3);
+        // Rejections notify the applicant immediately while keeping private review note & reason out of email.
+        assert_eq!(env.smtp.messages().len(), 4);
+        let msg_rej = &env.smtp.messages()[3];
+        assert_eq!(msg_rej.rcpt, vec![u2.email.clone()]);
+        let decoded_rej = msg_rej.decoded_text();
+        assert!(!decoded_rej.contains("PRIVATE_REJECT_NOTE_U2"), "{decoded_rej}");
+        assert!(!decoded_rej.contains("PRIVATE_REASON_U2_NOT_IN_EMAIL"), "{decoded_rej}");
+        assert!(!decoded_rej.contains("secret-room-10"), "{decoded_rej}");
         let rej_dedupe_count = int(
             &env.ctx,
             &format!(
-                "SELECT count(*) FROM email_notifications WHERE dedupe_key = 'attendee_application_reviewed:{}:rejected'",
+                "SELECT count(*) FROM email_notifications WHERE dedupe_key = 'attendee_application_reviewed:{}:rejected' AND status = 'sent'",
                 app2.id
             ),
         )
         .await;
-        assert_eq!(rej_dedupe_count, 0);
+        assert_eq!(rej_dedupe_count, 1);
     })
     .await;
 }
@@ -2090,13 +2096,13 @@ async fn tc_noti_11_idempotent_re_review_and_double_sweep_create_zero_duplicates
             .unwrap();
         assert!(first_rej.transitioned);
 
-        // 2 received + 1 approved; the rejection enqueues nothing (deferred to finalize).
-        assert_eq!(int(&env.ctx, "SELECT count(*) FROM outbox_events").await, 3);
+        // 2 received + 1 approved + 1 immediate rejected.
+        assert_eq!(int(&env.ctx, "SELECT count(*) FROM outbox_events").await, 4);
         assert_eq!(
             int(&env.ctx, "SELECT count(*) FROM email_notifications").await,
-            3
+            4
         );
-        assert_eq!(env.smtp.messages().len(), 3);
+        assert_eq!(env.smtp.messages().len(), 4);
 
         // Repeat approve and repeat reject -> idempotent no-op, 0 new outbox/email/SMTP rows.
         let repeat_appr = participation::approve(&env.ctx, &admin, &p1.pid.to_string(), None)
@@ -2121,12 +2127,12 @@ async fn tc_noti_11_idempotent_re_review_and_double_sweep_create_zero_duplicates
             assert!(em_rep.marked.is_empty());
         }
 
-        assert_eq!(int(&env.ctx, "SELECT count(*) FROM outbox_events").await, 3);
+        assert_eq!(int(&env.ctx, "SELECT count(*) FROM outbox_events").await, 4);
         assert_eq!(
             int(&env.ctx, "SELECT count(*) FROM email_notifications").await,
-            3
+            4
         );
-        assert_eq!(env.smtp.messages().len(), 3);
+        assert_eq!(env.smtp.messages().len(), 4);
     })
     .await;
 }

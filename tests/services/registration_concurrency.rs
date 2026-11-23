@@ -1440,17 +1440,7 @@ async fn tc_app_07_08_withdraw_and_cancel_transitions() {
         AppError::RegistrationNotPending { status: Some(ref s) } if s == "cancelled"
     ));
 
-    // The rejection e-mail went out (finalize): the applicant knows, so it can no longer be withdrawn.
-    // (A still-masked rejection can be withdrawn silently, see CR-A10.)
-    exec(
-        &w.ctx,
-        &format!(
-            "UPDATE attendee_applications SET rejection_notified_at = now() WHERE participation_id = {}",
-            p2.id
-        ),
-    )
-    .await;
-    // Cancelling rejected application -> 409 registration_not_active { status: "rejected" }.
+    // Cancelling a rejected application immediately fails -> 409 registration_not_active { status: "rejected" }.
     let rej_cancel = registrations::cancel(&w.ctx, &users[2], &p2.pid.to_string())
         .await
         .expect_err("cancel on rejected fails");
@@ -1922,15 +1912,16 @@ async fn tc_app_19_21_22_23_windows_suspension_queues_and_counts() {
     .unwrap();
     assert_eq!(my_page.meta.total_items, 1);
 
-    // Reactivating a suspended user changes nothing for the rejected application: they cannot
-    // apply again (BR-06) and reactivation never promotes or re-approves anyone (TC-APP-22).
+    // Reactivating a suspended user never promotes or re-approves their previously rejected row (`TC-APP-22`),
+    // though under immediate visible rejection they may now submit a brand-new pending application.
     let reactivated_u2 = admin_users::reactivate(&w.ctx, &admin, &users[2].pid.to_string())
         .await
         .unwrap();
-    let again = registrations::apply(&w.ctx, &actor_of(&reactivated_u2), &ev2_pid, VALID_REASON)
-        .await
-        .expect_err("a rejected applicant cannot apply again");
-    assert_eq!(again.code(), "already_applied");
+    let (new_part, _, _) =
+        registrations::apply(&w.ctx, &actor_of(&reactivated_u2), &ev2_pid, VALID_REASON)
+            .await
+            .expect("reactivated rejected applicant can apply again");
+    assert_eq!(new_part.status, "pending");
     let my_page_after = registrations::list_mine_with_applications(
         &w.ctx,
         &users[2],
@@ -1942,7 +1933,7 @@ async fn tc_app_19_21_22_23_windows_suspension_queues_and_counts() {
     )
     .await
     .unwrap();
-    assert_eq!(my_page_after.meta.total_items, 1);
+    assert_eq!(my_page_after.meta.total_items, 2);
 
     // 3. TC-APP-19: started / cancelled / completed effective_status & withdrawal_window_closed.
     exec(

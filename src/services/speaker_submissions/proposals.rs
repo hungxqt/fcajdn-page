@@ -9,7 +9,7 @@ use crate::{
     errors::AppError,
     models::{
         attendee_applications::{Model as AttendeeAppModel, NewAttendeeApplicationRow},
-        event_participations::{self, ParticipationType, ACTIVE_STATUSES},
+        event_participations::{self, ParticipationType, RegistrationStatus, ACTIVE_STATUSES},
         events::{self, EventStatus},
         speaker_submissions::{self, NewSubmissionRow, ProposalContentPatch},
         users,
@@ -140,10 +140,16 @@ pub async fn submit_proposal(
         });
     }
 
-    let attendee_existing = locked_rows
-        .iter()
-        .any(|p| p.participation_type == ParticipationType::Attendee.as_str());
-    let attendee_reason = if apply_as_attendee && !attendee_existing {
+    let attendee_rows = || {
+        locked_rows
+            .iter()
+            .filter(|p| p.participation_type == ParticipationType::Attendee.as_str())
+    };
+    let live_attendee_exists = attendee_rows().any(|p| {
+        p.status == RegistrationStatus::Registered.as_str()
+            || p.status == RegistrationStatus::Pending.as_str()
+    });
+    let attendee_reason = if apply_as_attendee && !live_attendee_exists {
         let now = Utc::now();
         let opens = event.registration_opens_at.map(|v| v.to_utc());
         let closes = event
@@ -157,6 +163,25 @@ pub async fn submit_proposal(
         {
             return Err(AppError::EventNotOpenForRegistration {
                 reason: "registration_closed",
+            });
+        }
+        if let Some(revoked) =
+            attendee_rows().find(|p| p.status == RegistrationStatus::Revoked.as_str())
+        {
+            return Err(AppError::RegistrationRevoked {
+                registration_id: Some(revoked.pid),
+            });
+        }
+        let prior_attempts = attendee_rows()
+            .filter(|p| {
+                p.status == RegistrationStatus::Cancelled.as_str()
+                    || p.status == RegistrationStatus::Rejected.as_str()
+            })
+            .count() as u64;
+        let max_applications = settings.registration.max_applications_per_event;
+        if prior_attempts >= max_applications {
+            return Err(AppError::ApplicationLimitReached {
+                limit: max_applications,
             });
         }
         Some(crate::services::participation::normalize_reason_for_field(
@@ -193,7 +218,7 @@ pub async fn submit_proposal(
 
     let mut attendee_outbox_id = None;
     let attendee_application_result = if apply_as_attendee {
-        if attendee_existing {
+        if live_attendee_exists {
             // Keep the existing independent attendee application.
             "already_exists"
         } else {

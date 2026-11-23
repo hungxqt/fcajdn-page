@@ -25,6 +25,7 @@ export function featuredAction(
 
   if (attendee?.status === 'registered') return open('View ticket');
   if (attendee?.status === 'pending') return open('View registration');
+  if (attendee?.status === 'revoked') return open('View event');
   if (speaker?.status === 'approved') return open('View ticket');
   // A pending speaker proposal does not stop the person from registering to attend.
 

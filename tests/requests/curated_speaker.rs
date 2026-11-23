@@ -854,3 +854,95 @@ async fn closed_reason_tells_a_conversion_from_a_withdrawal_without_leaking() {
     })
     .await;
 }
+
+/// Submitting a speaker proposal with `apply_as_attendee: true` fails closed (`409
+/// registration_revoked`) if the user's attendee registration was revoked, while `apply_as_attendee:
+/// false` still succeeds independently, and `rejected` attendee history allows re-applying via
+/// `apply_as_attendee: true`.
+#[tokio::test]
+#[serial]
+async fn cr_s13_speaker_proposal_apply_as_attendee_respects_revoked_vs_rejected() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (admin_id, admin_token) = admin(&request, &ctx, "crs13-admin@example.com").await;
+        let (_, revoked_token) = user(&request, &ctx, "crs13-rev@example.com").await;
+        let (_, rejected_token) = user(&request, &ctx, "crs13-rej@example.com").await;
+        let event = event_of(&ctx, admin_id, &[]).await;
+
+        // Revoked attendee cannot submit speaker proposal with apply_as_attendee=true.
+        let reg_r = apply(&request, &revoked_token, &event).await;
+        let reg_r_id = reg_r.body["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            approve_attendee(&request, &admin_token, &reg_r_id)
+                .await
+                .status,
+            200
+        );
+        let rev = post_admin(
+            &request,
+            &admin_token,
+            &format!("/api/v1/admin/registrations/{reg_r_id}/revoke"),
+            json!({ "review_note": "Confirmed policy breach." }),
+        )
+        .await;
+        assert_eq!(rev.status, 200, "{}", rev.raw);
+
+        let blocked = submit(
+            &request,
+            &revoked_token,
+            &event,
+            json!({
+                "topic_title": "Should not open attendee",
+                "apply_as_attendee": true,
+                "attendee_reason": REASON,
+            }),
+        )
+        .await;
+        assert_eq!(blocked.status, 409, "{}", blocked.raw);
+        assert_eq!(blocked.code(), "registration_revoked");
+        assert_eq!(blocked.body["errors"]["registration_id"], reg_r_id);
+
+        // Submitting strictly as speaker (apply_as_attendee: false) still works.
+        let speaker_only = submit(
+            &request,
+            &revoked_token,
+            &event,
+            json!({
+                "topic_title": "Speaker proposal still allowed",
+                "apply_as_attendee": false,
+            }),
+        )
+        .await;
+        assert_eq!(speaker_only.status, 201, "{}", speaker_only.raw);
+        assert_eq!(
+            speaker_only.body["attendee_application_result"],
+            "not_requested"
+        );
+
+        // Rejected attendee can re-apply via apply_as_attendee=true.
+        let reg_j = apply(&request, &rejected_token, &event).await;
+        let reg_j_id = reg_j.body["id"].as_str().unwrap().to_string();
+        let rej = post_admin(
+            &request,
+            &admin_token,
+            &format!("/api/v1/admin/registrations/{reg_j_id}/reject"),
+            json!({ "review_note": "Please refine your registration note." }),
+        )
+        .await;
+        assert_eq!(rej.status, 200, "{}", rej.raw);
+
+        let ok = submit(
+            &request,
+            &rejected_token,
+            &event,
+            json!({
+                "topic_title": "Speaker plus attendee retry",
+                "apply_as_attendee": true,
+                "attendee_reason": REASON,
+            }),
+        )
+        .await;
+        assert_eq!(ok.status, 201, "{}", ok.raw);
+        assert_eq!(ok.body["attendee_application_result"], "created");
+    })
+    .await;
+}

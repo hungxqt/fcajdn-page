@@ -9,6 +9,7 @@ const ATTENDEE_TONE_KEY = {
   pending: 'pending',
   registered: 'registered',
   not_selected: 'rejected',
+  revoked: 'revoked',
   canceled: 'cancelled',
   expired: 'application_expired',
   event_canceled: 'event_cancelled',

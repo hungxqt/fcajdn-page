@@ -57,18 +57,23 @@ pub(crate) async fn check_curated_attendee_conflicts(
             registration_id: Some(p.pid),
         });
     }
-    if let Some(p) = attendee_rows().find(|p| {
-        p.status == RegistrationStatus::Pending.as_str()
-            || p.status == RegistrationStatus::Rejected.as_str()
-    }) {
+    if let Some(p) = attendee_rows().find(|p| p.status == RegistrationStatus::Revoked.as_str()) {
+        return Err(AppError::RegistrationRevoked {
+            registration_id: Some(p.pid),
+        });
+    }
+    if let Some(p) = attendee_rows().find(|p| p.status == RegistrationStatus::Pending.as_str()) {
         return Err(AppError::AlreadyApplied {
             registration_id: Some(p.pid),
         });
     }
-    let withdrawn = attendee_rows()
-        .filter(|p| p.status == RegistrationStatus::Cancelled.as_str())
+    let prior_attempts = attendee_rows()
+        .filter(|p| {
+            p.status == RegistrationStatus::Cancelled.as_str()
+                || p.status == RegistrationStatus::Rejected.as_str()
+        })
         .count() as u64;
-    if withdrawn >= max_applications {
+    if prior_attempts >= max_applications {
         return Err(AppError::ApplicationLimitReached {
             limit: max_applications,
         });

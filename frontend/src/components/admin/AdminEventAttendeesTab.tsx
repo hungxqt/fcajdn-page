@@ -110,6 +110,10 @@ export function AdminEventAttendeesTab({
               Rejected
               {attendees?.summary ? ` (${attendees.summary.rejected})` : ""}
             </option>
+            <option value="revoked">
+              Revoked
+              {attendees?.summary ? ` (${attendees.summary.revoked ?? 0})` : ""}
+            </option>
             <option value="cancelled">
               Canceled
               {attendees?.summary ? ` (${attendees.summary.cancelled})` : ""}

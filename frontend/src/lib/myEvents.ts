@@ -9,15 +9,14 @@ import type {
  * Pure grouping rules for "My events": one entry per event, built from the attendee
  * registrations and the speaker submissions of the signed-in member.
  *
- * Privacy (rule INV-08): only the applicant-visible status the API returns is used. A
- * rejection that has not been finalized arrives as `pending` and therefore renders as
- * pending. `review_note` is never read here.
+ * Only the applicant-visible status the API returns is used. `review_note` is never read here.
  */
 
 export type AttendeeKind =
   | 'pending'
   | 'registered'
   | 'not_selected'
+  | 'revoked'
   | 'canceled'
   | 'expired'
   | 'event_canceled';
@@ -64,6 +63,7 @@ const ATTENDEE_LABELS: Record<AttendeeKind, string> = {
   pending: 'Pending review',
   registered: 'Registered',
   not_selected: 'Not selected',
+  revoked: 'Revoked',
   canceled: 'Canceled',
   expired: 'Application expired',
   event_canceled: 'Event canceled',
@@ -81,6 +81,8 @@ export function attendeeKind(registration: RegistrationView): AttendeeKind {
   switch (registration.status) {
     case 'registered':
       return 'registered';
+    case 'revoked':
+      return 'revoked';
     case 'rejected':
       return 'not_selected';
     case 'cancelled':
@@ -95,8 +97,9 @@ export function attendeeLabel(kind: AttendeeKind): string {
 }
 
 const ATTENDEE_RANK: Record<AttendeeKind, number> = {
-  registered: 5,
-  pending: 4,
+  registered: 6,
+  pending: 5,
+  revoked: 4,
   expired: 3,
   event_canceled: 2,
   not_selected: 1,

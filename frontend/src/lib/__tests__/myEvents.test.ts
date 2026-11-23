@@ -122,19 +122,17 @@ describe('buildMyEvents', () => {
     expect(entries.map((entry) => entry.attendee?.label)).toEqual(['Canceled', 'Canceled']);
   });
 
-  it('INV-08: a rejected-before-finalize row arrives as pending and renders as pending', () => {
+  it('maps rejected rows immediately to Not selected and revoked rows to Revoked', () => {
     const e1 = event('e1', 48);
-    const masked = reg('r1', e1, { status: 'pending', effective_status: 'pending' });
-    const [entry] = buildMyEvents([masked], []);
-    expect(entry.attendee?.kind).toBe('pending');
-    expect(entry.attendee?.label).toBe('Pending review');
-    expect(JSON.stringify(entry)).not.toMatch(/Not selected|review_note/);
-  });
+    const [rejEntry] = buildMyEvents([reg('r1', e1, { status: 'rejected', effective_status: 'rejected', closed_reason: 'rejected_by_admin' })], []);
+    expect(rejEntry.attendee?.kind).toBe('not_selected');
+    expect(rejEntry.attendee?.label).toBe('Not selected');
+    expect(JSON.stringify(rejEntry)).not.toMatch(/review_note/);
 
-  it('shows Not selected only for a finalized rejection', () => {
-    const e1 = event('e1', 48);
-    const [entry] = buildMyEvents([reg('r1', e1, { status: 'rejected', effective_status: 'rejected', closed_reason: 'rejected_by_admin' })], []);
-    expect(entry.attendee?.label).toBe('Not selected');
+    const e2 = event('e2', 48);
+    const [revEntry] = buildMyEvents([reg('r2', e2, { status: 'revoked', effective_status: 'revoked', closed_reason: 'revoked_by_admin' })], []);
+    expect(revEntry.attendee?.kind).toBe('revoked');
+    expect(revEntry.attendee?.label).toBe('Revoked');
   });
 
   it('maps expired and event-canceled effective statuses', () => {

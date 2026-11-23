@@ -70,6 +70,8 @@ pub enum AppError {
     AlreadyRegistered { registration_id: Option<Uuid> },
     /// 409 `already_applied`. `registration_id` becomes `errors.registration_id` when known.
     AlreadyApplied { registration_id: Option<Uuid> },
+    /// 409 `registration_revoked`. `registration_id` becomes `errors.registration_id` when known.
+    RegistrationRevoked { registration_id: Option<Uuid> },
     /// 409 `registration_not_pending`. `status` becomes `errors.status` when known.
     RegistrationNotPending { status: Option<String> },
     /// 409 `registration_not_active`. `status` becomes `errors.status` when known.
@@ -236,6 +238,7 @@ impl AppError {
             | Self::CapacityBelowRegistrationsDetail { .. }
             | Self::AlreadyRegistered { .. }
             | Self::AlreadyApplied { .. }
+            | Self::RegistrationRevoked { .. }
             | Self::RegistrationNotPending { .. }
             | Self::RegistrationNotActive { .. }
             | Self::ApplicationLimitReached { .. }
@@ -327,6 +330,7 @@ impl AppError {
             Self::CapacityBelowRegistrationsDetail { .. } => "capacity_below_registrations",
             Self::AlreadyRegistered { .. } => "already_registered",
             Self::AlreadyApplied { .. } => "already_applied",
+            Self::RegistrationRevoked { .. } => "registration_revoked",
             Self::RegistrationNotPending { .. } => "registration_not_pending",
             Self::RegistrationNotActive { .. } => "registration_not_active",
             Self::ApplicationLimitReached { .. } => "application_limit_reached",
@@ -515,6 +519,9 @@ impl From<AppError> for loco_rs::Error {
                         registration_id: Some(id),
                     }
                     | AppError::AlreadyApplied {
+                        registration_id: Some(id),
+                    }
+                    | AppError::RegistrationRevoked {
                         registration_id: Some(id),
                     } => Some(json!({ "registration_id": id })),
                     AppError::RegistrationNotPending {
@@ -1138,6 +1145,13 @@ mod tests {
                 "already_applied",
             ),
             (
+                AppError::RegistrationRevoked {
+                    registration_id: None,
+                },
+                StatusCode::CONFLICT,
+                "registration_revoked",
+            ),
+            (
                 AppError::RegistrationNotPending {
                     status: Some("rejected".into()),
                 },
@@ -1420,6 +1434,16 @@ mod tests {
         assert_eq!(d.error.as_deref(), Some("already_applied"));
         assert_eq!(d.errors, Some(json!({ "registration_id": id })));
         assert!(detail(AppError::AlreadyApplied {
+            registration_id: None,
+        })
+        .errors
+        .is_none());
+        let d = detail(AppError::RegistrationRevoked {
+            registration_id: Some(id),
+        });
+        assert_eq!(d.error.as_deref(), Some("registration_revoked"));
+        assert_eq!(d.errors, Some(json!({ "registration_id": id })));
+        assert!(detail(AppError::RegistrationRevoked {
             registration_id: None,
         })
         .errors

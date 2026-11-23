@@ -29,6 +29,7 @@ const ATTENDEE_TONE_KEY = {
   pending: 'pending',
   registered: 'registered',
   not_selected: 'rejected',
+  revoked: 'revoked',
   canceled: 'cancelled',
   expired: 'application_expired',
   event_canceled: 'event_cancelled',
@@ -41,7 +42,9 @@ function attendeeDescription(attendee: AttendeeEntry): string {
     case 'registered':
       return 'Your application was approved. Your ticket is above.';
     case 'not_selected':
-      return 'Your application was not selected. Contact the organizers if you have questions.';
+      return 'Your application was not selected. You can apply again while registration is open.';
+    case 'revoked':
+      return 'Your registration was revoked by an organizer. You cannot apply again for this event.';
     case 'canceled':
       return 'This registration was canceled.';
     case 'expired':
@@ -261,7 +264,12 @@ export function EventParticipationView() {
   const ticketKnown = ticket.state.status !== 'loading' && ticket.state.status !== 'idle';
   const canCancel =
     attendee?.kind === 'registered' && registration?.status === 'registered' && published && cancelWindowOpen && ticketKnown && !checkedIn;
-  const canReapply = attendee?.kind === 'canceled' && published && Number.isFinite(startsMs) && startsMs > nowMs;
+  const canReapply =
+    (attendee?.kind === 'canceled' || attendee?.kind === 'not_selected') &&
+    published &&
+    Number.isFinite(startsMs) &&
+    startsMs > nowMs &&
+    detail?.registration_window?.is_open !== false;
   // Same rules as the old list rows: attendees only for upcoming events, approved speakers also afterwards.
   const icsEventStatusOk =
     event.status === 'published' || event.status === 'completed' || event.status === 'cancelled';

@@ -5,6 +5,7 @@ const registrationTones: Record<string, StatusTone> = {
   registered: 'success',
   pending: 'warning',
   rejected: 'error',
+  revoked: 'error',
   event_cancelled: 'error',
   event_completed: 'done',
   cancelled: 'neutral',

@@ -207,10 +207,7 @@ pub async fn revoke(
         .find(|r| r.id == pre.id && r.participation_type == "attendee")
         .cloned()
         .ok_or(AppError::NotFound)?;
-    if part.status == RegistrationStatus::Rejected.as_str()
-        && part.cancelled_by.as_deref() == Some("admin")
-        && part.cancelled_from_status.as_deref() == Some("registered")
-    {
+    if part.status == RegistrationStatus::Revoked.as_str() {
         tx.commit().await?;
         return Ok(());
     }
@@ -238,7 +235,7 @@ pub async fn revoke(
     let update = event_participations::Entity::update_many()
         .col_expr(
             event_participations::Column::Status,
-            Expr::value(RegistrationStatus::Rejected.as_str()),
+            Expr::value(RegistrationStatus::Revoked.as_str()),
         )
         .col_expr(
             event_participations::Column::CancelledAt,

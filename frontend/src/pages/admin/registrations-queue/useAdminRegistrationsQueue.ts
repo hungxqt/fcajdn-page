@@ -6,7 +6,7 @@ import { getFriendlyErrorMessage } from '../../../lib/errors';
 import { hasMinSearchTermLength } from '../../../lib/search';
 import type { AdminRegistrationView, ListResponse, RegistrationStatus } from '../../../types/api';
 
-const VALID_STATUSES: RegistrationStatus[] = ['pending', 'registered', 'rejected', 'cancelled'];
+const VALID_STATUSES: RegistrationStatus[] = ['pending', 'registered', 'rejected', 'revoked', 'cancelled'];
 const VALID_SORTS = ['applied_at', '-applied_at', 'links_first'] as const;
 const VALID_OCCUPATIONS = ['student', 'working'] as const;
 const VALID_BANDS = ['lt_1', '1_3', '3_5', 'gt_5'] as const;

@@ -26,6 +26,8 @@ describe('featuredAction', () => {
     const attendee = (status: string) => ({ participation: null, attendee_participation: { type: 'attendee' as const, status, registration_id: 'r1', submission_id: null } });
     expect(featuredAction(open, attendee('registered')).label).toBe('View ticket');
     expect(featuredAction(open, attendee('pending')).label).toBe('View registration');
+    expect(featuredAction(open, attendee('revoked'))).toEqual({ label: 'View event', isRegister: false });
+    expect(featuredAction(open, attendee('rejected'))).toEqual({ label: 'Register now', isRegister: true });
     expect(featuredAction(closed, attendee('registered')).label).toBe('View ticket');
   });
 

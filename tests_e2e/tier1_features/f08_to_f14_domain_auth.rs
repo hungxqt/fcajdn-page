@@ -378,7 +378,7 @@ async fn test_f10_04_re_register_cancelled_attendee() {
             "v1.4 re-application must create a new pending row instead of reactivating cancelled row"
         );
 
-        // A rejected application cannot be re-submitted (curated flow: 409 already_applied)
+        // A rejected application is immediately visible and can be re-submitted as a new pending row.
         let rej_res = reject_registration(
             &server,
             &reg_id2,
@@ -388,8 +388,25 @@ async fn test_f10_04_re_register_cancelled_attendee() {
         .await;
         assert_status_code(&rej_res, 200);
         let again = apply_registration(&server, &event_pid, &user.token).await;
-        assert_status_code(&again, 409);
-        assert_error_code(&again, "already_applied");
+        assert_status_code(&again, 201);
+        let reg3_json: Value = parse_json(&again);
+        assert_eq!(reg3_json["status"], "pending");
+        let reg_id3 = reg3_json["id"].as_str().unwrap().to_string();
+        assert_ne!(reg_id3, reg_id2);
+
+        // Once approved and revoked by admin, re-applying for the same event returns 409 registration_revoked.
+        let app3 = approve_registration(&server, &reg_id3, &admin.token).await;
+        assert_status_code(&app3, 200);
+        let rev3 = server
+            .post(&format!("/api/v1/admin/registrations/{reg_id3}/revoke"))
+            .authorization_bearer(&admin.token)
+            .json(&json!({ "review_note": "Confirmed policy breach." }))
+            .await;
+        assert_status_code(&rev3, 200);
+        assert_eq!(parse_json::<Value>(&rev3)["status"], "revoked");
+        let blocked = apply_registration(&server, &event_pid, &user.token).await;
+        assert_status_code(&blocked, 409);
+        assert_error_code(&blocked, "registration_revoked");
     })
     .await;
 }

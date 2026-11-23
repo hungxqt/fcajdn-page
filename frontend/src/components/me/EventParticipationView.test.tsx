@@ -57,15 +57,23 @@ describe('EventParticipationView', () => {
     expect(calls.some((call) => call.path.endsWith('/ticket'))).toBe(false);
   });
 
-  it('INV-08: a rejected-before-finalize row renders as pending and shows no review note', async () => {
+  it('shows Not selected with Apply again link for rejected rows (without review note) and blocks re-apply when revoked', async () => {
     mockMyEventsApi({
-      registrations: [registration('reg1', ev, { status: 'pending', effective_status: 'pending' })],
+      registrations: [registration('reg1', ev, { status: 'rejected', effective_status: 'rejected', closed_reason: 'rejected_by_admin' })],
     });
     renderView();
-    await screen.findByRole('button', { name: 'Withdraw' });
-    expect(screen.getAllByText('Pending review').length).toBeGreaterThan(0);
-    expect(screen.queryByText(/Not selected|Rejected/)).toBeNull();
+    expect((await screen.findAllByText('Not selected')).length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: 'Apply again' })).toHaveAttribute('href', '/events/ev1');
     expect(document.body).not.toHaveTextContent(/review note/i);
+
+    cleanup();
+    mockMyEventsApi({
+      registrations: [registration('reg2', ev, { status: 'revoked', effective_status: 'revoked', closed_reason: 'revoked_by_admin' })],
+    });
+    renderView();
+    expect((await screen.findAllByText('Revoked')).length).toBeGreaterThan(0);
+    expect(screen.getByText(/revoked by an organizer/i)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Apply again' })).toBeNull();
   });
 
   it('hides Cancel registration once the ticket reports a check-in and shows when it happened', async () => {

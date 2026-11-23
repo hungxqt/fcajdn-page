@@ -68,7 +68,7 @@ export function useRegistrationDetailActions(data: RegistrationDetailData) {
       );
       setRegistration(updated);
       setRejectNote('');
-      setActionSuccess('Attendance application rejected. The applicant will be notified when the event is finalized.');
+      setActionSuccess('Attendance application rejected and the applicant has been notified.');
     } catch (error) {
       const fields = extractFieldErrors(error);
       if (fields.review_note) setRejectNoteError(fields.review_note);
@@ -97,7 +97,7 @@ export function useRegistrationDetailActions(data: RegistrationDetailData) {
       );
       setRegistration(updated);
       setRevokeNote('');
-      setActionSuccess('Attendance revoked. One seat was freed; nobody was promoted automatically.');
+      setActionSuccess('Attendance revoked. One seat was freed; nobody was promoted automatically, and self-service re-applications are now blocked.');
     } catch (error) {
       const fields = extractFieldErrors(error);
       if (fields.review_note) setRevokeNoteError(fields.review_note);

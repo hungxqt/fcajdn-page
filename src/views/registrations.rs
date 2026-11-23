@@ -70,11 +70,16 @@ fn confirmation_timestamp(
         (RegistrationStatus::Registered | RegistrationStatus::Cancelled, None) => {
             Some(rfc3339(part.registered_at))
         }
-        (RegistrationStatus::Pending | RegistrationStatus::Rejected, _) => None,
+        (
+            RegistrationStatus::Pending
+            | RegistrationStatus::Rejected
+            | RegistrationStatus::Revoked,
+            _,
+        ) => None,
     }
 }
 
-/// Why a closed (cancelled or rejected) attendee row was closed, as the owner may see it.
+/// Why a closed (cancelled, rejected, or revoked) attendee row was closed, as the owner may see it.
 /// `None` for open rows and for system/unknown closures. Never carries admin notes.
 fn closed_reason(
     reg_status: RegistrationStatus,
@@ -82,6 +87,7 @@ fn closed_reason(
 ) -> Option<&'static str> {
     match reg_status {
         RegistrationStatus::Rejected => Some("rejected_by_admin"),
+        RegistrationStatus::Revoked => Some("revoked_by_admin"),
         RegistrationStatus::Cancelled => match part.cancelled_by.as_deref() {
             Some(by) if by == CancelledBy::User.as_str() => Some("withdrawn"),
             Some(by)
@@ -105,7 +111,7 @@ pub struct RegistrationView {
     pub registered_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub can_cancel_until: Option<String>,
-    /// `converted_to_speaker`, `withdrawn`, `rejected_by_admin` or `null`.
+    /// `converted_to_speaker`, `withdrawn`, `rejected_by_admin`, `revoked_by_admin` or `null`.
     pub closed_reason: Option<&'static str>,
     pub application: Option<MyRegistrationApplicationView>,
     pub event: RegistrationEventBrief,
@@ -120,7 +126,6 @@ impl RegistrationView {
         event: &events::Model,
     ) -> Result<Self, AppError> {
         let stored_status: RegistrationStatus = registration.status.parse()?;
-        // INV-08: a rejection the applicant has not been e-mailed about is reported as pending.
         let reg_status = applicant_visible_status(
             stored_status,
             application.and_then(|a| a.rejection_notified_at),
@@ -132,7 +137,9 @@ impl RegistrationView {
             RegistrationStatus::Pending | RegistrationStatus::Registered => {
                 Some(rfc3339(event.starts_at))
             }
-            RegistrationStatus::Rejected | RegistrationStatus::Cancelled => None,
+            RegistrationStatus::Rejected
+            | RegistrationStatus::Cancelled
+            | RegistrationStatus::Revoked => None,
         };
         let app_view = application.map(|app| MyRegistrationApplicationView {
             reason: app.reason.clone(),
@@ -265,6 +272,7 @@ pub struct AttendeeSummaryView {
     pub checked_in: i64,
     pub rejected: i64,
     pub cancelled: i64,
+    pub revoked: i64,
     pub capacity: i32,
     pub seats_remaining: i32,
 }
@@ -277,6 +285,7 @@ impl From<AttendeeSummary> for AttendeeSummaryView {
             checked_in: s.checked_in,
             rejected: s.rejected,
             cancelled: s.cancelled,
+            revoked: s.revoked,
             capacity: s.capacity,
             seats_remaining: s.seats_remaining,
         }

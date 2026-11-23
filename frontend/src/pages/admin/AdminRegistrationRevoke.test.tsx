@@ -30,7 +30,7 @@ describe('admin revoke of a registered attendee', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       calls.push({ url, method: init?.method ?? 'GET', body: typeof init?.body === 'string' ? init.body : null });
-      const body = url.endsWith('/revoke') ? { ...registered, status: 'rejected', effective_status: 'rejected' } : registered;
+      const body = url.endsWith('/revoke') ? { ...registered, status: 'revoked', effective_status: 'revoked' } : registered;
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
     });
     render(<MemoryRouter initialEntries={['/admin/registrations/reg-1']}><Routes>

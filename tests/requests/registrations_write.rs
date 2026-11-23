@@ -582,7 +582,7 @@ async fn tc_app_13_reapplying_after_withdraw_reject_or_legacy_cancel_creates_new
         assert_eq!(r1_again.body["status"], "pending");
         assert_ne!(r1_again.body["id"], id1);
 
-        // u2 is rejected (masked as pending): a rejected person cannot apply again (BR-06).
+        // u2 is rejected: under immediate visible rejection, u2 can re-apply (creates a new pending row).
         let r2 = apply(&request, &t2, &event).await;
         let id2 = r2.body["id"].as_str().unwrap();
         assert_eq!(
@@ -592,8 +592,9 @@ async fn tc_app_13_reapplying_after_withdraw_reject_or_legacy_cancel_creates_new
             200
         );
         let r2_again = apply(&request, &t2, &event).await;
-        assert_eq!((r2_again.status, code(&r2_again)), (409, "already_applied"));
-        assert_eq!(r2_again.body["errors"]["registration_id"], id2);
+        assert_eq!(r2_again.status, 201, "{}", r2_again.body);
+        assert_eq!(r2_again.body["status"], "pending");
+        assert_ne!(r2_again.body["id"], id2);
 
         // u3 has a pre-v1.4 cancelled registration without attendee_applications row, then applies.
         execute(
@@ -619,7 +620,7 @@ async fn tc_app_13_reapplying_after_withdraw_reject_or_legacy_cancel_creates_new
         assert_ne!(r3_again.body["id"], legacy_pid);
 
         assert_eq!(count_of(&ctx, &event).await, 0);
-        assert_eq!(registrations_of(&ctx, &event).await.len(), 5);
+        assert_eq!(registrations_of(&ctx, &event).await.len(), 6);
         assert_invariant(&ctx).await;
     })
     .await;
@@ -914,14 +915,7 @@ async fn cancel_rejected_application_is_409_registration_not_active() {
                 .status,
             200
         );
-        // A rejection the applicant was told about (finalize e-mail sent) cannot be withdrawn;
-        // a masked one can (covered by CR-A10).
-        execute(
-            &ctx,
-            "UPDATE attendee_applications SET rejection_notified_at = now()",
-            vec![],
-        )
-        .await;
+        // A rejected application cannot be withdrawn or cancelled by the applicant.
 
         let reply = cancel(&request, &token, id).await;
         assert_eq!(

@@ -636,6 +636,7 @@ async fn attendees_admin_sees_registered_list_with_emails() {
                 "pending",
                 "registered",
                 "rejected",
+                "revoked",
                 "seats_remaining"
             ]
         );
@@ -1191,6 +1192,7 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
                 "checked_in": 0,
                 "rejected": 0,
                 "cancelled": 1,
+                "revoked": 0,
                 "capacity": 10,
                 "seats_remaining": 9
             })

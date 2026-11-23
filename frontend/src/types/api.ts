@@ -321,7 +321,7 @@ export interface AgendaItemView {
   display_order: number;
 }
 
-export type RegistrationStatus = 'pending' | 'registered' | 'rejected' | 'cancelled';
+export type RegistrationStatus = 'pending' | 'registered' | 'rejected' | 'cancelled' | 'revoked';
 
 export interface RegistrationEventSummary {
   id: string;
@@ -336,7 +336,11 @@ export interface RegistrationApplicationView {
   reviewed_at: string | null;
 }
 
-export type RegistrationClosedReason = 'converted_to_speaker' | 'withdrawn' | 'rejected_by_admin';
+export type RegistrationClosedReason =
+  | 'converted_to_speaker'
+  | 'withdrawn'
+  | 'rejected_by_admin'
+  | 'revoked_by_admin';
 
 export interface RegistrationView {
   id: string;
@@ -387,6 +391,7 @@ export interface AttendeeSummaryView {
   checked_in?: number;
   rejected: number;
   cancelled: number;
+  revoked?: number;
   capacity: number;
   seats_remaining: number;
 }

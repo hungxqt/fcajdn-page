@@ -105,11 +105,9 @@ pub async fn cancel_in_tx(
         EventStatus::Published => {}
     }
 
-    // 6. A rejection the applicant has been told about cannot be withdrawn; a masked one can.
+    // 6. Rejected and revoked applications are terminal admin decisions that cannot be withdrawn.
     if part.status == RegistrationStatus::Rejected.as_str()
-        && app
-            .as_ref()
-            .is_none_or(|a| a.rejection_notified_at.is_some())
+        || part.status == RegistrationStatus::Revoked.as_str()
     {
         return Err(AppError::RegistrationNotActive {
             status: Some(part.status),
@@ -200,7 +198,7 @@ async fn cancel_attendee_after_locks_in_tx(
             }
             updated
         }
-        RegistrationStatus::Cancelled => {
+        RegistrationStatus::Cancelled | RegistrationStatus::Revoked => {
             return Err(AppError::Internal(format!(
                 "unexpected registration status after guard: {}",
                 part.status

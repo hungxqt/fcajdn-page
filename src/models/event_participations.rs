@@ -125,14 +125,16 @@ pub enum RegistrationStatus {
     Registered,
     Rejected,
     Cancelled,
+    Revoked,
 }
 
 impl RegistrationStatus {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Pending,
         Self::Registered,
         Self::Rejected,
         Self::Cancelled,
+        Self::Revoked,
     ];
 
     /// Statuses that occupy the attendee slot of an `(event, user)`; mirrored by the predicate of
@@ -150,6 +152,7 @@ impl RegistrationStatus {
             Self::Registered => "registered",
             Self::Rejected => "rejected",
             Self::Cancelled => "cancelled",
+            Self::Revoked => "revoked",
         }
     }
 }
@@ -163,6 +166,7 @@ impl FromStr for RegistrationStatus {
             "registered" => Ok(Self::Registered),
             "rejected" => Ok(Self::Rejected),
             "cancelled" => Ok(Self::Cancelled),
+            "revoked" => Ok(Self::Revoked),
             other => Err(AppError::Internal(format!(
                 "unknown registration status in database: {other}"
             ))),
@@ -241,6 +245,7 @@ pub fn effective_status_for_participation(
     match (participation_type, status, event_status) {
         ("attendee", "cancelled", _) => "cancelled",
         ("attendee", "rejected", _) => "rejected",
+        ("attendee", "revoked", _) => "revoked",
         ("attendee", "pending", EventStatus::Cancelled) => "event_cancelled",
         ("attendee", "pending", EventStatus::Completed) => "event_completed",
         ("attendee", "pending", EventStatus::Draft | EventStatus::Published) => "pending",
@@ -310,6 +315,7 @@ pub const fn effective_status(
     match (registration, event) {
         (RegistrationStatus::Cancelled, _) => "cancelled",
         (RegistrationStatus::Rejected, _) => "rejected",
+        (RegistrationStatus::Revoked, _) => "revoked",
         (RegistrationStatus::Pending, EventStatus::Cancelled) => "event_cancelled",
         (RegistrationStatus::Pending, EventStatus::Completed) => "event_completed",
         (RegistrationStatus::Pending, EventStatus::Draft | EventStatus::Published) => "pending",
@@ -626,9 +632,9 @@ impl Model {
             .await?)
     }
 
-    /// The attendee row a viewer sees for `(event_id, user_id)`, with its applicant-visible status
-    /// (`INV-08`): `registered`, else `pending` (a rejection not yet e-mailed is masked as
-    /// `pending`), else a notified `rejected` row. A `cancelled` history is invisible.
+    /// The attendee row a viewer sees for `(event_id, user_id)`, with its applicant-visible status:
+    /// `registered`, else `pending`, else `revoked`, else the latest `rejected` row. A `cancelled`
+    /// history is invisible.
     pub async fn find_viewer_attendee<C: ConnectionTrait>(
         db: &C,
         event_id: i64,
@@ -641,28 +647,21 @@ impl Model {
             .filter(Column::Status.is_in([
                 RegistrationStatus::Registered.as_str(),
                 RegistrationStatus::Pending.as_str(),
+                RegistrationStatus::Revoked.as_str(),
                 RegistrationStatus::Rejected.as_str(),
             ]))
             .all(db)
             .await?;
-        let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
-        let apps =
-            super::attendee_applications::Model::find_map_by_participation_ids(db, &ids).await?;
         let mut best: Option<(Self, RegistrationStatus)> = None;
         for row in rows {
-            let Ok(stored) = RegistrationStatus::from_str(&row.status) else {
+            let Ok(visible) = RegistrationStatus::from_str(&row.status) else {
                 continue;
-            };
-            let notified = apps.get(&row.id).and_then(|a| a.rejection_notified_at);
-            let visible = if apps.contains_key(&row.id) {
-                super::attendee_applications::applicant_visible_status(stored, notified)
-            } else {
-                stored
             };
             let rank = |s: RegistrationStatus| match s {
                 RegistrationStatus::Registered => 0,
                 RegistrationStatus::Pending => 1,
-                _ => 2,
+                RegistrationStatus::Revoked => 2,
+                _ => 3,
             };
             let better = best
                 .as_ref()
@@ -677,7 +676,7 @@ impl Model {
     /// The `(participation_type, status)` pair that decides admission-based policies (online URL,
     /// shared-slide download) for a viewer who may hold an attendee and a speaker row at once:
     /// an admitting row first (`speaker/approved`, then `attendee/registered`), otherwise the
-    /// attendee side (`pending`, masked rejections included), otherwise the active speaker row.
+    /// attendee side (`pending`), otherwise the active speaker row.
     pub async fn find_viewer_admission_pair<C: ConnectionTrait>(
         db: &C,
         event_id: i64,
@@ -686,7 +685,12 @@ impl Model {
         let speaker = Self::find_active_speaker(db, event_id, user_id).await?;
         let attendee = Self::find_viewer_attendee(db, event_id, user_id)
             .await?
-            .filter(|(_, visible)| *visible != RegistrationStatus::Rejected);
+            .filter(|(_, visible)| {
+                !matches!(
+                    visible,
+                    RegistrationStatus::Rejected | RegistrationStatus::Revoked
+                )
+            });
         if let Some(s) = speaker.as_ref().filter(|s| s.status == "approved") {
             return Ok(Some((s.participation_type.clone(), s.status.clone())));
         }
@@ -986,6 +990,7 @@ impl Model {
                 "pending" => counts.pending = cnt,
                 "rejected" => counts.rejected = cnt,
                 "cancelled" => counts.cancelled = cnt,
+                "revoked" => counts.revoked = cnt,
                 _ => {}
             }
         }
@@ -999,6 +1004,7 @@ pub struct AttendeeStatusCounts {
     pub pending: i64,
     pub rejected: i64,
     pub cancelled: i64,
+    pub revoked: i64,
 }
 
 impl ActiveModel {
@@ -1266,6 +1272,7 @@ mod tests {
             RegistrationStatus::Registered,
             RegistrationStatus::Rejected,
             RegistrationStatus::Cancelled,
+            RegistrationStatus::Revoked,
         ] {
             assert_eq!(s.as_str().parse::<RegistrationStatus>().unwrap(), s);
         }
@@ -1324,7 +1331,7 @@ mod tests {
 
     #[test]
     fn terminal_statuses_are_not_active() {
-        for s in ["rejected", "cancelled"] {
+        for s in ["rejected", "cancelled", "revoked"] {
             assert!(!s.parse::<RegistrationStatus>().unwrap().is_active(), "{s}");
         }
         for s in ["rejected", "withdrawn", "revoked"] {

@@ -21,7 +21,7 @@ export function QueueFilters({ model }: { model: AdminRegistrationsQueueModel })
         <label className="ui-flex ui-flex-col ui-gap-2">
           <span className="text-sm font-medium text-text-strong">Status</span>
           <NativeSelect className="min-h-control-lg" value={status} onChange={(event) => updateParam({ status: event.target.value as RegistrationStatus, sort: 'applied_at' })}>
-            <option value="pending">Pending review</option><option value="registered">Approved</option><option value="rejected">Rejected</option><option value="cancelled">Canceled</option>
+            <option value="pending">Pending review</option><option value="registered">Approved</option><option value="rejected">Rejected</option><option value="revoked">Revoked</option><option value="cancelled">Canceled</option>
           </NativeSelect>
         </label>
         <label className="ui-flex ui-flex-col ui-gap-2">

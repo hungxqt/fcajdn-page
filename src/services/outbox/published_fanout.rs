@@ -285,7 +285,7 @@ async fn fan_out_event_participants_batch_in_tx(
             }
             (
                 "event_cancelled",
-                "((ep.participation_type = 'attendee' AND (ep.status IN ('registered', 'pending') OR (ep.status = 'rejected' AND EXISTS (SELECT 1 FROM attendee_applications aa WHERE aa.participation_id = ep.id AND aa.rejection_notified_at IS NULL)))) OR (ep.participation_type = 'speaker' AND ep.status = 'approved'))",
+                "((ep.participation_type = 'attendee' AND ep.status IN ('registered', 'pending')) OR (ep.participation_type = 'speaker' AND ep.status = 'approved'))",
                 "$7::text || ':' || $4::bigint::text || ':' || b.user_id::text",
                 None,
             )
