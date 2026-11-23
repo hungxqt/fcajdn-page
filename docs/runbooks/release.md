@@ -140,7 +140,7 @@ If a v1.5/v1.6 mutation workflow needs to be halted after rollout, **disable the
    - After startup, confirm `worker` runs all **11** scheduled jobs of `config/production.yaml`: `complete_past_events`, `enqueue_event_reminders`, `enqueue_finalize_reminders` (curated), `outbox_sweep`, `auth_email_sweep`, `email_notification_sweep`, `submission_file_cleanup`, `avatar_cleanup`, `event_banner_cleanup`, `avatar_inventory_sweep`, and `purge_history`. There is no `reconcile_waitlist` job any more.
 3. **Operational Kill-Switches (Preferred Over Binary Downgrade)**:
    - `settings.event_banners.enabled: false` — fails closed (`503`) on `PUT/DELETE /api/v1/admin/events/{event_id}/banner` (`API-89..90`) while keeping existing banner reads (`API-91`) and `event_banner_cleanup` active.
-   - `settings.admin_manual_email.enabled: false` — disables manual `[THỬ NGHIỆM]` test sends and manual dispatch (`API-104..106`) while keeping automated outbox/auth workers running.
+   - `settings.admin_manual_email.enabled: false` — disables manual `[TEST]` test sends and manual dispatch (`API-104..106`) while keeping automated outbox/auth workers running.
    - `STORAGE_MISSING_OBJECT_AS_404=false` — toggles `settings.submission_files.missing_object_reported_as_not_found` without rebuilding the Docker image if deploying against external AWS S3 Policy B without `s3:ListBucket` (`V28`).
 
 ---

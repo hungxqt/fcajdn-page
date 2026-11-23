@@ -77,7 +77,7 @@ Use this runbook when `ops_report` triggers `email_failed_1h_gt_5pct` or `email_
     -H "Authorization: Bearer <admin-jwt>"
   ```
   `API-106` synchronously validates live DB state and `v1.6` ownership/opt-in rules (`409` if still ineligible), and automatically mints a fresh `Message-ID` when re-sending a previously `sent` row so Gmail/Exchange delivers the new copy instead of deduplicating it.
-- **Template preview, `[THỬ NGHIỆM]` SMTP test send, and operational manual dispatch (`API-103..105`, `ManualEmailModal` in `/admin/notifications`, `/admin/users/:id`, `/admin/events/:id`)**:
+- **Template preview, `[TEST]` SMTP test send, and operational manual dispatch (`API-103..105`, `ManualEmailModal` in `/admin/notifications`, `/admin/users/:id`, `/admin/events/:id`)**:
   - `POST /api/v1/admin/emails/preview` (`API-103`) & `POST /api/v1/admin/emails/send-test` (`API-104`, restricted to active Admin recipients in production when `settings.admin_manual_email.test_allow_any_recipient = false`) verify Tera rendering and live SMTP connectivity with zero domain side effects.
   - `POST /api/v1/admin/emails/dispatch` (`API-105`) dispatches operational auth emails (bumping generation + enqueueing `AuthEmailWorker` with zero raw token exposure) or event/participation emails after verifying live DB state preconditions.
 
