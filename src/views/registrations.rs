@@ -13,7 +13,9 @@ use crate::{
         _entities::{attendee_applications, event_participations, events, users},
         attendee_applications::applicant_visible_status,
         event_check_ins::UserAttendanceSummary,
-        event_participations::{effective_attendee_status, RegistrationStatus},
+        event_participations::{
+            effective_attendee_status, CancelledBy, RegistrationStatus, CONVERTED_TO_SPEAKER_REASON,
+        },
         events::EventStatus,
     },
     services::registrations::{
@@ -72,6 +74,28 @@ fn confirmation_timestamp(
     }
 }
 
+/// Why a closed (cancelled or rejected) attendee row was closed, as the owner may see it.
+/// `None` for open rows and for system/unknown closures. Never carries admin notes.
+fn closed_reason(
+    reg_status: RegistrationStatus,
+    part: &event_participations::Model,
+) -> Option<&'static str> {
+    match reg_status {
+        RegistrationStatus::Rejected => Some("rejected_by_admin"),
+        RegistrationStatus::Cancelled => match part.cancelled_by.as_deref() {
+            Some(by) if by == CancelledBy::User.as_str() => Some("withdrawn"),
+            Some(by)
+                if by == CancelledBy::System.as_str()
+                    && part.cancel_reason.as_deref() == Some(CONVERTED_TO_SPEAKER_REASON) =>
+            {
+                Some("converted_to_speaker")
+            }
+            _ => None,
+        },
+        RegistrationStatus::Pending | RegistrationStatus::Registered => None,
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct RegistrationView {
     pub id: Uuid,
@@ -81,6 +105,8 @@ pub struct RegistrationView {
     pub registered_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub can_cancel_until: Option<String>,
+    /// `converted_to_speaker`, `withdrawn`, `rejected_by_admin` or `null`.
+    pub closed_reason: Option<&'static str>,
     pub application: Option<MyRegistrationApplicationView>,
     pub event: RegistrationEventBrief,
 }
@@ -130,6 +156,7 @@ impl RegistrationView {
             registered_at: confirmation_timestamp(reg_status, registration, application),
             cancelled_at: registration.cancelled_at.map(rfc3339),
             can_cancel_until,
+            closed_reason: closed_reason(reg_status, registration),
             application: app_view,
             event: RegistrationEventBrief::from_event(event),
         })

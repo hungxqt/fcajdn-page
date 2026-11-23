@@ -48,6 +48,10 @@ pub enum CancelledBy {
     System,
 }
 
+/// `cancel_reason` stored when approving a speaker proposal closes the user's attendee row.
+/// The user-facing `closed_reason: "converted_to_speaker"` is derived from it.
+pub const CONVERTED_TO_SPEAKER_REASON: &str = "Converted to speaker";
+
 impl CancelledBy {
     pub const ALL: [Self; 3] = [Self::User, Self::Admin, Self::System];
 

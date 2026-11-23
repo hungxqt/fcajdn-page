@@ -762,3 +762,95 @@ async fn cr_s12_over_the_speaker_limit_needs_confirmation() {
     })
     .await;
 }
+
+async fn my_registrations(request: &TestServer, token: &str, event: &str) -> Reply {
+    reply(
+        request
+            .get(&format!("/api/v1/me/registrations?event_id={event}"))
+            .authorization_bearer(token)
+            .await,
+    )
+    .await
+}
+
+/// Approving a speaker closes the attendee row as `converted_to_speaker`; a plain withdrawal is
+/// `withdrawn`; nobody else (other users, guests, admin payloads) sees the field.
+#[tokio::test]
+#[serial]
+async fn closed_reason_tells_a_conversion_from_a_withdrawal_without_leaking() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (admin_id, admin_token) = admin(&request, &ctx, "crcr-admin@example.com").await;
+        let (_, token) = user(&request, &ctx, "crcr-user@example.com").await;
+        let (_, other_token) = user(&request, &ctx, "crcr-other@example.com").await;
+        let (_, withdrawer_token) = user(&request, &ctx, "crcr-withdraw@example.com").await;
+        let event = event_of(&ctx, admin_id, &[]).await;
+
+        let attendee = apply(&request, &token, &event).await;
+        let attendee_id = attendee.body["id"].as_str().unwrap().to_string();
+        assert!(attendee.body["closed_reason"].is_null());
+        let withdrawn = apply(&request, &withdrawer_token, &event).await;
+        let withdrawn_id = withdrawn.body["id"].as_str().unwrap().to_string();
+
+        let sub = submit(
+            &request,
+            &token,
+            &event,
+            json!({"topic_title": "Converted"}),
+        )
+        .await;
+        let sub_id = sub.body["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            approve_speaker(&request, &admin_token, &sub_id, json!({}))
+                .await
+                .status,
+            200
+        );
+        let cancelled = reply(
+            request
+                .post(&format!("/api/v1/me/registrations/{withdrawn_id}/cancel"))
+                .authorization_bearer(&withdrawer_token)
+                .json(&json!({}))
+                .await,
+        )
+        .await;
+        assert_eq!(cancelled.status, 200, "{}", cancelled.raw);
+
+        let mine = my_registrations(&request, &token, &event).await;
+        let row = &mine.body["data"][0];
+        assert_eq!(row["id"], attendee_id.as_str());
+        assert_eq!(row["status"], "cancelled");
+        assert_eq!(row["closed_reason"], "converted_to_speaker");
+        assert!(!mine.raw.contains("Converted to speaker"));
+        assert!(!mine.raw.contains("review_note"));
+
+        let theirs = my_registrations(&request, &withdrawer_token, &event).await;
+        assert_eq!(theirs.body["data"][0]["closed_reason"], "withdrawn");
+
+        // Another user never sees the converted row, nor its reason.
+        let others = my_registrations(&request, &other_token, &event).await;
+        assert_eq!(others.body["data"].as_array().unwrap().len(), 0);
+        let foreign = reply(
+            request
+                .get(&format!("/api/v1/me/registrations/{attendee_id}"))
+                .authorization_bearer(&other_token)
+                .await,
+        )
+        .await;
+        assert_eq!(foreign.status, 404, "{}", foreign.raw);
+        assert!(!foreign.raw.contains("closed_reason"));
+
+        // Guests are refused; admin payloads do not carry the field.
+        let guest = reply(request.get("/api/v1/me/registrations").await).await;
+        assert_eq!(guest.status, 401);
+        let admin_view = reply(
+            request
+                .get(&format!("/api/v1/admin/registrations/{attendee_id}"))
+                .authorization_bearer(&admin_token)
+                .await,
+        )
+        .await;
+        assert_eq!(admin_view.status, 200, "{}", admin_view.raw);
+        assert!(!admin_view.raw.contains("closed_reason"));
+    })
+    .await;
+}

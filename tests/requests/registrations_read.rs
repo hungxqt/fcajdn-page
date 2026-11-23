@@ -201,6 +201,7 @@ async fn list_has_the_pinned_shape_and_all_four_effective_statuses() {
                 "applied_at",
                 "can_cancel_until",
                 "cancelled_at",
+                "closed_reason",
                 "effective_status",
                 "event",
                 "id",

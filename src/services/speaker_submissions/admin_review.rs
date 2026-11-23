@@ -646,7 +646,9 @@ async fn cancel_attendee_for_speaker_approval(
     rows: &[event_participations::Model],
     user_id: i64,
 ) -> Result<bool, AppError> {
-    use crate::models::event_participations::{CancelledBy, RegistrationStatus};
+    use crate::models::event_participations::{
+        CancelledBy, RegistrationStatus, CONVERTED_TO_SPEAKER_REASON,
+    };
     let Some(attendee) = rows.iter().find(|p| {
         p.user_id == user_id
             && p.participation_type == ParticipationType::Attendee.as_str()
@@ -661,7 +663,7 @@ async fn cancel_attendee_for_speaker_approval(
         status,
         Some(status),
         CancelledBy::System,
-        Some("Converted to speaker".to_string()),
+        Some(CONVERTED_TO_SPEAKER_REASON.to_string()),
         Utc::now(),
     )
     .await?;
