@@ -10,6 +10,9 @@ import { apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import type { CloudExperienceBand, OccupationStatus, ProfileUpdatePayload, UserView } from '../../types/api';
 
+// Inline style: the shared label has no flex layout, so spacing utilities do not reach the icon.
+const BRAND_LABEL_STYLE = { display: 'inline-flex', alignItems: 'center', gap: '0.75rem' } as const;
+
 type ProfileForm = {
   occupation_status: OccupationStatus | '';
   school_name: string;
@@ -105,8 +108,8 @@ export function ApplicantProfileSection({ incomplete, next }: { incomplete: bool
       <SelectField id="profile-experience" label="Cloud experience" required value={values.cloud_experience_band} error={errors.cloud_experience_band} onChange={(e) => update('cloud_experience_band', e.target.value as ProfileForm['cloud_experience_band'])}>
         <option value="">Choose...</option><option value="lt_1">Less than 1 year</option><option value="1_3">1–3 years</option><option value="3_5">3–5 years</option><option value="gt_5">More than 5 years</option>
       </SelectField>
-      <TextInput id="profile-linkedin" label={<span className="inline-flex items-center gap-3"><LinkedInIcon />LinkedIn URL</span>} type="url" required placeholder="https://www.linkedin.com/in/..." value={values.linkedin_url} error={errors.linkedin_url} onChange={(e) => update('linkedin_url', e.target.value)} />
-      <TextInput id="profile-facebook" label={<span className="inline-flex items-center gap-3"><FacebookIcon />Facebook URL</span>} type="url" required placeholder="https://www.facebook.com/..." value={values.facebook_url} error={errors.facebook_url} onChange={(e) => update('facebook_url', e.target.value)} />
+      <TextInput id="profile-linkedin" label={<span style={BRAND_LABEL_STYLE}><LinkedInIcon />LinkedIn URL</span>} type="url" required placeholder="https://www.linkedin.com/in/..." value={values.linkedin_url} error={errors.linkedin_url} onChange={(e) => update('linkedin_url', e.target.value)} />
+      <TextInput id="profile-facebook" label={<span style={BRAND_LABEL_STYLE}><FacebookIcon />Facebook URL</span>} type="url" required placeholder="https://www.facebook.com/..." value={values.facebook_url} error={errors.facebook_url} onChange={(e) => update('facebook_url', e.target.value)} />
       {formError ? <Alert tone="destructive">{formError}</Alert> : null}{saved ? <Alert tone="success">Profile saved.</Alert> : null}
       <div className="ui-flex ui-justify-end"><Button type="submit" loading={saving}>Save applicant profile</Button></div>
     </form>
