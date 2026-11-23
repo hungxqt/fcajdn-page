@@ -10,8 +10,8 @@ use std::{collections::HashMap, str::FromStr};
 use chrono::{DateTime, FixedOffset, Utc};
 use loco_rs::{controller::views::pagination::PagerMeta, model::query::PageResponse};
 use sea_orm::{
-    entity::prelude::*, DatabaseTransaction, DbBackend, FromQueryResult, JoinType, PaginatorTrait,
-    QueryOrder, QuerySelect, Statement,
+    entity::prelude::*, sea_query::Expr, DatabaseTransaction, DbBackend, FromQueryResult, JoinType,
+    PaginatorTrait, QueryOrder, QuerySelect, Statement,
 };
 
 pub use super::_entities::event_check_ins::{self, ActiveModel, Column, Entity, Model};
@@ -23,12 +23,15 @@ use super::{
         self, check_in_window_bounds, Model as TicketModel, TicketBlockedReason, TicketEligibility,
         TICKET_CODE_LEN,
     },
-    events, users,
+    events::{self, EventStatus},
+    users,
 };
 use crate::{
     authz::{AccountStatus, Actor, Role},
     errors::AppError,
-    services::{begin_locking_tx, participation::sorted_unique_pair},
+    extractors::listing::{reject_cursor_with_explicit_page, CursorScope, TimeIdCursor},
+    services::{begin_locking_tx, fetch_cursor_page, participation::sorted_unique_pair},
+    views::common::{CursorPageMeta, ListMeta},
 };
 
 pub type EventCheckIns = Entity;
@@ -331,6 +334,47 @@ impl Model {
         .map(|r| r.outcome)
     }
 
+    /// Return `true` if `event_check_ins` contains a verified attendance record for
+    /// `(event_id, user_id)` (`Finding 27`, `API-130`).
+    pub async fn exists_for_event_user<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        user_id: i64,
+    ) -> Result<bool, DbErr> {
+        let found: Option<i64> = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::EventId.eq(event_id))
+            .filter(Column::UserId.eq(user_id))
+            .limit(1)
+            .into_tuple()
+            .one(db)
+            .await?;
+        Ok(found.is_some())
+    }
+
+    /// Batch-fetch `checked_in_at` timestamps keyed by `event_id` for `user_id` (`Finding 27`,
+    /// `RegistrationView.checked_in_at`).
+    pub async fn find_checked_in_map_for_user<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+        event_ids: &[i64],
+    ) -> Result<HashMap<i64, DateTime<FixedOffset>>, DbErr> {
+        if event_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows: Vec<(i64, DateTime<FixedOffset>)> = Entity::find()
+            .select_only()
+            .column(Column::EventId)
+            .column(Column::CheckedInAt)
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::EventId.is_in(event_ids.iter().copied()))
+            .into_tuple::<(i64, DateTime<FixedOffset>)>()
+            .all(db)
+            .await?;
+        Ok(rows.into_iter().collect())
+    }
+
     /// Transactional admission returning all locked models needed to assemble API-71's response.
     ///
     /// # Errors
@@ -370,7 +414,14 @@ impl Model {
             AccountStatus::Suspended => return Err(AppError::AccountSuspended),
             AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
         }
-        if actor.role != Role::Admin {
+        if actor.role != Role::Admin
+            && !crate::models::event_staff_assignments::Model::has_any_active_eligible_role(
+                db,
+                actor.id,
+                crate::authz::EventStaffRole::CheckInStaff,
+            )
+            .await?
+        {
             return Err(AppError::Forbidden);
         }
         ensure_canonical_ticket_code(ticket_code)?;
@@ -378,12 +429,15 @@ impl Model {
         // 2. Begin locking transaction (`SET LOCAL lock_timeout = '3s'`).
         let tx = begin_locking_tx(db).await?;
 
-        // 3. Lock selected event FOR UPDATE; scoped ticket lookup discovers IDs without exposing another event.
+        // 3. Lock selected event FOR UPDATE; hide draft events from non-Admin staff.
         let event = events::Model::find_by_pid_for_update(&tx, event_pid)
             .await?
             .ok_or(AppError::NotFound)?;
+        if actor.role != Role::Admin && event.status_enum()? == EventStatus::Draft {
+            return Err(AppError::NotFound);
+        }
 
-        let (ticket, part_pre) = event_tickets::Entity::find()
+        let target_opt = event_tickets::Entity::find()
             .filter(event_tickets::Column::TicketCode.eq(ticket_code))
             .find_also_related(event_participations::Entity)
             .one(&tx)
@@ -391,10 +445,53 @@ impl Model {
             .and_then(|(t, p)| {
                 p.filter(|part| part.event_id == event.id)
                     .map(|part| (t, part))
-            })
-            .ok_or(AppError::TicketNotFound)?;
+            });
 
-        // 4. Lock participation FOR UPDATE -> detail row FOR UPDATE -> users FOR SHARE (id ASC deduplicated).
+        // 4. Canonical lock order:
+        //    participation FOR UPDATE -> detail row FOR UPDATE -> event_staff_assignments FOR SHARE -> users FOR SHARE.
+        //    Authorize non-Admin caller on `event.id` BEFORE returning `TicketNotFound` so unassigned callers
+        //    always get `403 forbidden`, eliminating cross-event ticket-existence oracle leaks.
+        let Some((ticket, part_pre)) = target_opt else {
+            let locked_staff = if actor.role != Role::Admin {
+                crate::models::event_staff_assignments::Model::find_active_for_share(
+                    &tx, event.id, actor.id,
+                )
+                .await?
+            } else {
+                None
+            };
+            let locked_users = users::Model::find_by_ids_for_share(&tx, &[actor.id]).await?;
+            let caller_row = locked_users
+                .iter()
+                .find(|u| u.id == actor.id)
+                .cloned()
+                .ok_or(AppError::Unauthorized)?;
+            if caller_row.token_version != actor_token_version {
+                return Err(AppError::Unauthorized);
+            }
+            match caller_row.account_status()? {
+                AccountStatus::Active => {}
+                AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+                AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+            }
+            let fresh_caller = Actor {
+                id: caller_row.id,
+                pid: caller_row.pid,
+                role: caller_row.role()?,
+                status: caller_row.account_status()?,
+            };
+            let staff_role = locked_staff.map(|a| a.role_enum()).transpose()?;
+            if !crate::authz::policies::can_access_event_as_staff(
+                &fresh_caller,
+                caller_row.email_verified_at.is_some(),
+                staff_role,
+                crate::authz::EventStaffRole::CheckInStaff,
+            ) {
+                return Err(AppError::Forbidden);
+            }
+            return Err(AppError::TicketNotFound);
+        };
+
         let part = event_participations::Entity::find_by_id(part_pre.id)
             .lock_exclusive()
             .one(&tx)
@@ -416,6 +513,15 @@ impl Model {
             _ => {}
         }
 
+        let locked_staff = if actor.role != Role::Admin {
+            crate::models::event_staff_assignments::Model::find_active_for_share(
+                &tx, event.id, actor.id,
+            )
+            .await?
+        } else {
+            None
+        };
+
         let user_ids = sorted_unique_pair(actor.id, part.user_id);
         let locked_users = users::Model::find_by_ids_for_share(&tx, &user_ids).await?;
         let admin_row = locked_users
@@ -423,13 +529,8 @@ impl Model {
             .find(|u| u.id == actor.id)
             .cloned()
             .ok_or(AppError::Unauthorized)?;
-        let participant = locked_users
-            .iter()
-            .find(|u| u.id == part.user_id)
-            .cloned()
-            .ok_or(AppError::TicketNotFound)?;
 
-        // Recheck admin token_version, status, and role AFTER locking.
+        // Recheck caller token_version, status, and scoped staff privilege AFTER locking.
         if admin_row.token_version != actor_token_version {
             return Err(AppError::Unauthorized);
         }
@@ -438,9 +539,35 @@ impl Model {
             AccountStatus::Suspended => return Err(AppError::AccountSuspended),
             AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
         }
-        if admin_row.role()? != Role::Admin {
+        let fresh_caller = Actor {
+            id: admin_row.id,
+            pid: admin_row.pid,
+            role: admin_row.role()?,
+            status: admin_row.account_status()?,
+        };
+        let staff_role = locked_staff.map(|a| a.role_enum()).transpose()?;
+        if !crate::authz::policies::can_access_event_as_staff(
+            &fresh_caller,
+            admin_row.email_verified_at.is_some(),
+            staff_role,
+            crate::authz::EventStaffRole::CheckInStaff,
+        ) {
             return Err(AppError::Forbidden);
         }
+        if !crate::authz::policies::can_admit_check_in(
+            &fresh_caller,
+            admin_row.email_verified_at.is_some(),
+            staff_role,
+            part.user_id,
+        ) {
+            return Err(AppError::CannotCheckInOwnTicket);
+        }
+
+        let participant = locked_users
+            .iter()
+            .find(|u| u.id == part.user_id)
+            .cloned()
+            .ok_or(AppError::TicketNotFound)?;
 
         // 5. Validate live participant/participation/event eligibility and `[starts_at - 2h, ends_at)` window.
         match TicketModel::evaluate_live_eligibility(&part, &event, &participant, now)? {
@@ -555,14 +682,10 @@ impl Model {
         })
     }
 
-    /// Paginated attendance history + global event summary for API-72.
-    ///
-    /// Orders by `(checked_in_at DESC, id DESC)`, derives admission role from the original ticket's
-    /// participation (`event_check_ins.ticket_id -> event_tickets.participation_id -> event_participations`),
-    /// and computes `summary` across the entire event independent of pagination or `type` filter.
+    /// Offset or keyset attendance history + whole-event summary for `API-72`.
     ///
     /// # Errors
-    /// `NotFound` when `event_pid` does not exist, or database errors.
+    /// `NotFound` when `event_pid` does not exist, `ValidationFailed` on bad cursor, or DB errors.
     pub async fn list_for_event<C: ConnectionTrait>(
         db: &C,
         event_pid: Uuid,
@@ -570,6 +693,102 @@ impl Model {
         page: u64,
         page_size: u64,
     ) -> Result<(PageResponse<CheckInHistoryRow>, CheckInSummary), AppError> {
+        let (rows, meta, _next_cursor, summary) =
+            Self::list_for_event_with_cursor(db, event_pid, role_filter, page, page_size, None)
+                .await?;
+        let pager_meta = match meta {
+            ListMeta::Page(m) => PagerMeta {
+                page: m.page,
+                page_size: m.page_size,
+                total_pages: m.total_pages,
+                total_items: m.total_items,
+            },
+            ListMeta::Cursor(c) => PagerMeta {
+                page,
+                page_size: c.page_size,
+                total_pages: 0,
+                total_items: 0,
+            },
+        };
+        Ok((
+            PageResponse {
+                page: rows,
+                meta: pager_meta,
+            },
+            summary,
+        ))
+    }
+
+    /// Scoped attendance history (`API-72`) enforcing `Admin` or active verified
+    /// `check_in_staff`/`co_organizer` on `event_pid` (hides drafts from non-Admin staff).
+    pub async fn list_for_event_with_cursor_scoped<C: ConnectionTrait>(
+        db: &C,
+        actor: &Actor,
+        event_pid: Uuid,
+        role_filter: Option<ParticipationType>,
+        page: u64,
+        page_size: u64,
+        cursor: Option<&str>,
+    ) -> Result<(Vec<CheckInHistoryRow>, ListMeta, Option<String>, CheckInSummary), AppError> {
+        if actor.status != AccountStatus::Active {
+            return Err(AppError::Forbidden);
+        }
+        if actor.role != Role::Admin
+            && !crate::models::event_staff_assignments::Model::has_any_active_eligible_role(
+                db,
+                actor.id,
+                crate::authz::EventStaffRole::CheckInStaff,
+            )
+            .await?
+        {
+            return Err(AppError::Forbidden);
+        }
+        let event = events::Entity::find()
+            .filter(events::Column::Pid.eq(event_pid))
+            .one(db)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        let event_status = event.status_enum()?;
+        if actor.role != Role::Admin {
+            if event_status == EventStatus::Draft {
+                return Err(AppError::NotFound);
+            }
+            if crate::models::event_staff_assignments::Model::verify_active_eligible_role(
+                db,
+                event.id,
+                actor.id,
+                crate::authz::EventStaffRole::CheckInStaff,
+            )
+            .await?
+            .is_none()
+            {
+                return Err(AppError::Forbidden);
+            }
+        }
+        Self::list_for_event_with_cursor(db, event_pid, role_filter, page, page_size, cursor).await
+    }
+
+    /// Attendance history + whole-event summary supporting optional keyset `cursor` (`API-72`).
+    /// Skips `SELECT COUNT(*)` when `cursor` is provided.
+    ///
+    /// # Errors
+    /// `NotFound` when `event_pid` does not exist, `ValidationFailed` on invalid/conflicting cursor,
+    /// or database errors.
+    pub async fn list_for_event_with_cursor<C: ConnectionTrait>(
+        db: &C,
+        event_pid: Uuid,
+        role_filter: Option<ParticipationType>,
+        page: u64,
+        page_size: u64,
+        cursor: Option<&str>,
+    ) -> Result<(Vec<CheckInHistoryRow>, ListMeta, Option<String>, CheckInSummary), AppError> {
+        let trimmed_cursor = cursor.map(str::trim).filter(|s| !s.is_empty());
+        reject_cursor_with_explicit_page(trimmed_cursor, page)?;
+        let decoded_cursor = match trimmed_cursor {
+            Some(raw) => Some(TimeIdCursor::decode(raw, CursorScope::CheckInTime)?),
+            None => None,
+        };
+
         let event = events::Entity::find()
             .filter(events::Column::Pid.eq(event_pid))
             .one(db)
@@ -613,28 +832,63 @@ impl Model {
             select =
                 select.filter(event_participations::Column::ParticipationType.eq(kind.as_str()));
         }
+        if let Some(cur) = decoded_cursor {
+            select = select.filter(Expr::cust_with_values(
+                r#"("event_check_ins"."checked_in_at", "event_check_ins"."id") < ($1, $2)"#,
+                [
+                    sea_orm::Value::from(cur.timestamp.fixed_offset()),
+                    sea_orm::Value::from(cur.id),
+                ],
+            ));
+        }
 
         let ordered = select
             .order_by_desc(Column::CheckedInAt)
             .order_by_desc(Column::Id);
 
-        let paginator = ordered.paginate(db, page_size);
-        let counts = paginator.num_items_and_pages().await?;
-        let check_ins = paginator.fetch_page(page.saturating_sub(1)).await?;
+        let encode = |ci: &Model| {
+            Some(
+                TimeIdCursor {
+                    scope: CursorScope::CheckInTime,
+                    timestamp: ci.checked_in_at.to_utc(),
+                    id: ci.id,
+                }
+                .encode(),
+            )
+        };
+
+        let (check_ins, meta, next_cursor) = if decoded_cursor.is_some() {
+            let (rows, cmeta, next_cursor) =
+                fetch_cursor_page(db, ordered, page_size, encode).await?;
+            let _ = CursorPageMeta { ..cmeta };
+            (rows, ListMeta::Cursor(cmeta), next_cursor)
+        } else {
+            let paginator = ordered.paginate(db, page_size);
+            let counts = paginator.num_items_and_pages().await?;
+            let check_ins = paginator.fetch_page(page.saturating_sub(1)).await?;
+            let seen = page
+                .saturating_sub(1)
+                .saturating_mul(page_size)
+                .saturating_add(u64::try_from(check_ins.len()).unwrap_or(0));
+            let next_cursor = if seen < counts.number_of_items {
+                check_ins.last().and_then(encode)
+            } else {
+                None
+            };
+            (
+                check_ins,
+                ListMeta::from(PagerMeta {
+                    page,
+                    page_size,
+                    total_pages: counts.number_of_pages,
+                    total_items: counts.number_of_items,
+                }),
+                next_cursor,
+            )
+        };
 
         if check_ins.is_empty() {
-            return Ok((
-                PageResponse {
-                    page: Vec::new(),
-                    meta: PagerMeta {
-                        page,
-                        page_size,
-                        total_pages: counts.number_of_pages,
-                        total_items: counts.number_of_items,
-                    },
-                },
-                summary,
-            ));
+            return Ok((Vec::new(), meta, next_cursor, summary));
         }
 
         let ticket_ids: Vec<i64> = check_ins.iter().map(|c| c.ticket_id).collect();
@@ -693,18 +947,7 @@ impl Model {
             });
         }
 
-        Ok((
-            PageResponse {
-                page: rows,
-                meta: PagerMeta {
-                    page,
-                    page_size,
-                    total_pages: counts.number_of_pages,
-                    total_items: counts.number_of_items,
-                },
-            },
-            summary,
-        ))
+        Ok((rows, meta, next_cursor, summary))
     }
 
     /// Batch-compute cutover-safe and unscanned-event-safe attendance summaries for `user_ids` in a

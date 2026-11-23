@@ -10,7 +10,7 @@ use validator::Validate;
 use crate::{
     errors::AppError,
     extractors::{
-        current_user::RequireAdmin,
+        current_user::StaffOrAdmin,
         listing::PageParams,
         valid_json::{
             multi_line, multi_line_nonempty_opt, single_line_opt, OptionalValidJson, ValidJson,
@@ -83,7 +83,7 @@ pub struct RejectRegistrationParams {
 #[debug_handler]
 async fn index(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     ValidQuery(query): ValidQuery<AdminRegistrationsQuery>,
 ) -> Result<Response> {
     let stalled = match parse_bool_query("stalled", query.stalled.as_deref())? {
@@ -127,7 +127,7 @@ async fn index(
 #[debug_handler]
 async fn show(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(registration_id): Path<String>,
 ) -> Result<Response> {
     let row = registrations::admin_get_application(&ctx, &admin.actor, &registration_id).await?;
@@ -138,7 +138,7 @@ async fn show(
 #[debug_handler]
 async fn approve(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(registration_id): Path<String>,
     OptionalValidJson(params): OptionalValidJson<ApproveRegistrationParams>,
 ) -> Result<Response> {
@@ -159,7 +159,7 @@ async fn approve(
 #[debug_handler]
 async fn reject(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(registration_id): Path<String>,
     ValidJson(params): ValidJson<RejectRegistrationParams>,
 ) -> Result<Response> {

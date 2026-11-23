@@ -69,6 +69,8 @@ async fn api96_ops_health_requires_admin_and_reports_clean_then_threshold_breach
         assert!(body["queue"].is_object());
         assert!(body["invariants"].is_object());
         assert!(body["storage_cleanup"].is_object());
+        assert!(body["backup"].is_object());
+        assert_eq!(body["backup"]["healthy"], true);
 
         // Inject a stale outbox row and a stale pending event banner -> STILL 200 OK, healthy=false.
         ctx.db
@@ -318,6 +320,39 @@ async fn api97_audit_logs_enforce_admin_record_actions_filter_and_resolve_delete
             .await;
         assert_eq!(empty_q.status_code(), 200);
         assert_eq!(json_body(&empty_q.text())["data"], json!([]));
+
+        // Keyset cursor pagination on API-102 visits every entry without duplicates and skips COUNT(*).
+        let first_cursor_page = json_body(
+            &request
+                .get("/api/v1/admin/audit-logs?page_size=3")
+                .authorization_bearer(&admin_token)
+                .await
+                .text(),
+        );
+        let cur1 = first_cursor_page["next_cursor"]
+            .as_str()
+            .expect("page_size=3 with >=7 rows returns next_cursor");
+        let second_cursor_page = json_body(
+            &request
+                .get(&format!("/api/v1/admin/audit-logs?page_size=3&cursor={cur1}"))
+                .authorization_bearer(&admin_token)
+                .await
+                .text(),
+        );
+        assert_eq!(second_cursor_page["data"].as_array().unwrap().len(), 3);
+        assert_eq!(second_cursor_page["meta"]["has_more"], true);
+        assert!(second_cursor_page["meta"].get("total_items").is_none());
+
+        // Cross-endpoint cursor rejection on API-102.
+        let bad_cur = request
+            .get("/api/v1/admin/audit-logs?cursor=bad")
+            .authorization_bearer(&admin_token)
+            .await;
+        assert_eq!(bad_cur.status_code(), 400);
+        assert_eq!(
+            json_body(&bad_cur.text())["errors"]["cursor"][0]["code"],
+            "invalid_cursor"
+        );
     })
     .await;
 }

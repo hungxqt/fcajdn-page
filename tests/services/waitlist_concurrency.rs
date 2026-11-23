@@ -100,6 +100,7 @@ async fn speaker_with_fallback(w: &World, actor: &Actor, event_pid: &str) -> Str
             notes_to_admin: None,
             attendee_fallback_requested: Some(true),
             attendee_fallback_reason: Some(FALLBACK_REASON.to_string()),
+            attendee_fallback_answers: Vec::new(),
             speaker_share_slides: None,
             save_as_default_bio: None,
         },

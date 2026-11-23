@@ -5,7 +5,7 @@ use crate::{
     settings::NotificationSettings,
 };
 use loco_rs::app::AppContext;
-use sea_orm::{ConnectionTrait, DbErr};
+use sea_orm::{ConnectionTrait, DbErr, EntityTrait};
 use std::{future::Future, time::Duration};
 use uuid::Uuid;
 
@@ -269,6 +269,19 @@ pub async fn fail_permanent<C: ConnectionTrait>(
 /// # Errors
 /// `NotFound`, `InvalidStateTransition`, or a database error.
 pub async fn admin_retry(ctx: &AppContext, pid: Uuid) -> Result<Model, AppError> {
+    let current = Model::find_by_pid(&ctx.db, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let target_email = match crate::models::_entities::users::Entity::find_by_id(current.user_id)
+        .one(&ctx.db)
+        .await?
+    {
+        Some(user) => user.email,
+        None => current.recipient_email,
+    };
+    if crate::models::email_suppressions::Model::is_suppressed(&ctx.db, &target_email).await? {
+        return Err(AppError::RecipientEmailSuppressed);
+    }
     let row = Model::reset_failed_for_admin_retry(&ctx.db, pid).await?;
     if let Err(err) = enqueue(ctx, row.id).await {
         tracing::warn!(

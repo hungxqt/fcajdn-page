@@ -160,11 +160,16 @@ async fn admin_creates_a_draft() {
                 "ends_at",
                 "extra_registered_count",
                 "general_registered_count",
+                "has_recap",
+                "has_recording",
                 "id",
+                "intake_questions",
                 "location",
                 "max_speakers",
                 "pending_application_count",
                 "published_at",
+                "recap_markdown",
+                "recording_url",
                 "registered_count",
                 "registration_closes_at",
                 "registration_window",
@@ -218,7 +223,7 @@ async fn admin_creates_a_draft() {
         assert_eq!(body["location"]["online_url"], Value::Null);
         assert_eq!(
             body["viewer"],
-            json!({"participation": null, "can_manage": true, "can_join_waitlist": false})
+            json!({"participation": null, "can_manage": true, "can_join_waitlist": false, "staff_role": null})
         );
         assert!(body["starts_at"].as_str().unwrap().ends_with('Z'));
         assert!(body["created_at"].as_str().unwrap().ends_with('Z'));

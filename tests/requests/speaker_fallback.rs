@@ -90,7 +90,7 @@ async fn opt_in_defaults_validation_window_and_quota() {
         assert_eq!(
             r.body["attendee_fallback"],
             json!({
-                "requested": false, "reason": null, "intent_status": null,
+                "requested": false, "reason": null, "answers": [], "intent_status": null,
                 "effective_status": null, "outcome_reason": null, "requested_at": null,
                 "resolved_at": null, "activated_registration_id": null,
                 "activated_participation_status": null

@@ -201,6 +201,7 @@ async fn list_has_the_pinned_shape_and_all_four_effective_statuses() {
                 "applied_at",
                 "can_cancel_until",
                 "cancelled_at",
+                "checked_in_at",
                 "effective_status",
                 "event",
                 "id",
@@ -856,12 +857,15 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                     "type": "attendee",
                     "status": "registered",
                     "effective_status": "registered",
+                    "participation_id": reg,
+                    "checked_in": false,
                     "registration_id": reg,
                     "submission_id": null,
                     "waitlist_position": null
                 },
                 "can_manage": false,
-                "can_join_waitlist": false
+                "can_join_waitlist": false,
+                "staff_role": null
             })
         );
         let (_, body) = get(&request, Some(&t_cancelled), &path, &[]).await;
@@ -870,7 +874,8 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
             serde_json::json!({
                 "participation": null,
                 "can_manage": false,
-                "can_join_waitlist": false
+                "can_join_waitlist": false,
+                "staff_role": null
             })
         );
         let (_, body) = get(&request, Some(&t_none), &path, &[]).await;
@@ -879,7 +884,8 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
             serde_json::json!({
                 "participation": null,
                 "can_manage": false,
-                "can_join_waitlist": false
+                "can_join_waitlist": false,
+                "staff_role": null
             })
         );
         let (_, body) = get(&request, None, &path, &[]).await;

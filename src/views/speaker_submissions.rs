@@ -163,6 +163,7 @@ pub struct AttendeeFallbackView {
     pub activated_registration_id: Option<Uuid>,
     #[ts(type = "'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled' | null")]
     pub activated_participation_status: Option<String>,
+    pub answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
 }
 
 impl AttendeeFallbackView {
@@ -179,6 +180,7 @@ impl AttendeeFallbackView {
             resolved_at: None,
             activated_registration_id: None,
             activated_participation_status: None,
+            answers: Vec::new(),
         }
     }
 
@@ -221,6 +223,7 @@ impl AttendeeFallbackView {
             resolved_at: fb.resolved_at.map(rfc3339),
             activated_registration_id: activated.map(|p| p.pid),
             activated_participation_status: activated.map(|p| p.status.clone()),
+            answers: Vec::new(),
         }
     }
 
@@ -232,6 +235,16 @@ impl AttendeeFallbackView {
             snapshot.activated_participation.as_ref(),
             event,
         )
+    }
+
+    /// Attach pre-loaded fallback intake answers (`Finding 29`).
+    #[must_use]
+    pub fn with_answers(
+        mut self,
+        answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
+    ) -> Self {
+        self.answers = answers;
+        self
     }
 }
 
@@ -289,6 +302,9 @@ pub struct SpeakerSubmissionView {
     pub speaker_share_slides: bool,
     pub admin_share_slides_approved: bool,
     pub slides_shared_publicly: bool,
+    pub recording_url: Option<String>,
+    pub repo_url: Option<String>,
+    pub resources_locked_by_admin: bool,
     pub submitted_at: String,
     pub reviewed_at: Option<String>,
     pub updated_at: String,
@@ -350,6 +366,9 @@ impl SpeakerSubmissionView {
             speaker_share_slides: sub.speaker_share_slides,
             admin_share_slides_approved: sub.admin_share_slides_approved,
             slides_shared_publicly: false,
+            recording_url: sub.recording_url.clone(),
+            repo_url: sub.repo_url.clone(),
+            resources_locked_by_admin: sub.resources_locked_by_admin,
             submitted_at: rfc3339(sub.submitted_at),
             reviewed_at: sub.reviewed_at.map(rfc3339),
             updated_at: rfc3339(sub.updated_at),
@@ -444,6 +463,9 @@ pub struct AdminSpeakerSubmissionView {
     pub speaker_share_slides: bool,
     pub admin_share_slides_approved: bool,
     pub slides_shared_publicly: bool,
+    pub recording_url: Option<String>,
+    pub repo_url: Option<String>,
+    pub resources_locked_by_admin: bool,
     pub submitted_at: String,
     pub updated_at: String,
 }
@@ -487,6 +509,9 @@ impl AdminSpeakerSubmissionView {
             speaker_share_slides: sub.speaker_share_slides,
             admin_share_slides_approved: sub.admin_share_slides_approved,
             slides_shared_publicly: false,
+            recording_url: sub.recording_url.clone(),
+            repo_url: sub.repo_url.clone(),
+            resources_locked_by_admin: sub.resources_locked_by_admin,
             submitted_at: rfc3339(sub.submitted_at),
             updated_at: rfc3339(sub.updated_at),
         }
@@ -527,6 +552,7 @@ pub struct AdminSpeakerSubmissionSummaryView {
     pub session_ends_at: Option<String>,
     pub session_room: Option<String>,
     pub slides_shared_publicly: bool,
+    pub has_resources: bool,
     pub attendee_fallback: AttendeeFallbackSummaryView,
     pub submitted_at: String,
     pub reviewed_at: Option<String>,
@@ -558,6 +584,7 @@ impl AdminSpeakerSubmissionSummaryView {
             session_ends_at: sub.session_ends_at.map(rfc3339),
             session_room: sub.session_room.clone(),
             slides_shared_publicly: false,
+            has_resources: sub.recording_url.is_some() || sub.repo_url.is_some(),
             attendee_fallback: AttendeeFallbackSummaryView::from(&AttendeeFallbackView::none()),
             submitted_at: rfc3339(sub.submitted_at),
             reviewed_at: sub.reviewed_at.map(rfc3339),
@@ -620,6 +647,8 @@ pub struct PublicProgramItemView {
     pub display_order: i32,
     pub speaker: PublicProgramSpeakerView,
     pub shared_slide: Option<SharedSlideProgramView>,
+    pub recording_url: Option<String>,
+    pub repo_url: Option<String>,
 }
 
 #[cfg(test)]
@@ -663,6 +692,8 @@ mod tests {
             completed_at: None,
             schedule_revision: 0,
             banner_version: 0,
+            recap_markdown: None,
+            recording_url: None,
             created_at: now,
             updated_at: now,
         }
@@ -738,6 +769,9 @@ mod tests {
             speaker_share_slides: false,
             admin_share_slides_approved: false,
             revision_count: 0,
+            recording_url: None,
+            repo_url: None,
+            resources_locked_by_admin: false,
             submitted_at: now,
             created_at: now,
             updated_at: now,
@@ -771,6 +805,9 @@ mod tests {
                 "id",
                 "notes_to_admin",
                 "participation_id",
+                "recording_url",
+                "repo_url",
+                "resources_locked_by_admin",
                 "review_note",
                 "reviewed_at",
                 "session_ends_at",
@@ -821,6 +858,9 @@ mod tests {
             speaker_share_slides: false,
             admin_share_slides_approved: false,
             revision_count: 1,
+            recording_url: None,
+            repo_url: None,
+            resources_locked_by_admin: false,
             submitted_at: now,
             created_at: now,
             updated_at: now,

@@ -5,10 +5,11 @@ use loco_rs::{
 };
 
 use super::{
+    metrics::MIN_PRODUCTION_METRICS_SCRAPE_TOKEN_LEN,
     notifications::MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN,
     storage_assets::{parse_endpoint_host_port, parse_origin},
     wipe_bytes, AppSettings, DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER, MFA_KEY_BYTES,
-    TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER,
+    MIN_PRODUCTION_WEBHOOK_SECRET_LEN, TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER,
 };
 
 /// Production minimum of the decoded `auth.jwt.secret` (design 11.2: 64 random bytes).
@@ -215,6 +216,15 @@ pub fn enforce_production(
         &config.storage,
         &settings.submission_files.storage_public_origin,
     ));
+    let scrape_token = settings.metrics.scrape_token.expose().trim();
+    if !scrape_token.is_empty() && scrape_token.len() < MIN_PRODUCTION_METRICS_SCRAPE_TOKEN_LEN {
+        findings.push("METRICS_SCRAPE_TOKEN is shorter than 32 bytes");
+    }
+    if settings.mail.webhook_enabled
+        && settings.mail.webhook_secret.expose().trim().len() < MIN_PRODUCTION_WEBHOOK_SECRET_LEN
+    {
+        findings.push("MAIL_WEBHOOK_SECRET is shorter than 32 bytes");
+    }
     if findings.is_empty() {
         return Ok(());
     }
@@ -451,5 +461,13 @@ mod tests {
             .expect_err("fallback must be disabled when static is enabled")
             .to_string();
         assert!(err.contains("fallback must be disabled"), "{err}");
+        cfg.server.middlewares.static_assets = None;
+
+        strong.metrics.scrape_token = Secret::new("too-short-metrics-token");
+        let err = enforce_production(&Environment::Production, &cfg, &strong)
+            .expect_err("short metrics scrape token must be refused")
+            .to_string();
+        assert!(err.contains("METRICS_SCRAPE_TOKEN"), "{err}");
+        assert!(!err.contains("too-short-metrics-token"), "{err}");
     }
 }

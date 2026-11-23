@@ -410,6 +410,30 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
             })
         );
 
+        // Keyset cursor pagination on API-72 preserves whole-event summary and omits next_cursor at end.
+        let cur_p1 = json_body(
+            &request
+                .get(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
+                .add_query_param("page_size", "2")
+                .authorization_bearer(&admin_token)
+                .await
+                .text(),
+        );
+        let cur_tok = cur_p1["next_cursor"].as_str().expect("next_cursor present");
+        let cur_p2 = json_body(
+            &request
+                .get(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
+                .add_query_param("page_size", "2")
+                .add_query_param("cursor", cur_tok)
+                .authorization_bearer(&admin_token)
+                .await
+                .text(),
+        );
+        assert_eq!(cur_p2["data"].as_array().unwrap().len(), 1);
+        assert_eq!(cur_p2["meta"], json!({ "page_size": 2, "has_more": false }));
+        assert!(cur_p2.get("next_cursor").is_none());
+        assert_eq!(cur_p2["summary"]["checked_in_total"], 3);
+
         // Invalid `type` and `page_size=101` -> 400 `validation_failed`.
         for (k, v, field) in [("type", "vip", "type"), ("page_size", "101", "page_size")] {
             let bad_q = request

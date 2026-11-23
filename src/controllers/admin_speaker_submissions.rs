@@ -10,7 +10,7 @@ use validator::Validate;
 
 use crate::{
     extractors::{
-        current_user::RequireAdmin,
+        current_user::StaffOrAdmin,
         listing::PageParams,
         valid_json::{
             double_option, multi_line, present, single_line, single_line_double_option,
@@ -96,13 +96,25 @@ pub struct AdminUpdateScheduleParams {
     pub display_order: Option<i32>,
     #[serde(default, deserialize_with = "present")]
     pub admin_share_slides_approved: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "crate::extractors::valid_json::single_line_nonempty_double_option"
+    )]
+    pub recording_url: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::extractors::valid_json::single_line_nonempty_double_option"
+    )]
+    pub repo_url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    pub resources_locked_by_admin: Option<bool>,
 }
 
 /// `GET /api/v1/admin/speaker-submissions` (API-38).
 #[debug_handler]
 async fn index(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     ValidQuery(query): ValidQuery<AdminSubmissionsQuery>,
 ) -> Result<Response> {
     let page = speaker_submissions::admin_list(
@@ -141,17 +153,20 @@ async fn index(
 #[debug_handler]
 async fn show(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(id): Path<String>,
 ) -> Result<Response> {
     let (sub, part, event, applicant, profile, reviewer) =
         speaker_submissions::admin_get(&ctx, &admin.actor, &id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
     let fallbacks = speaker_submissions::load_fallback_view_data(&ctx.db, &[sub.id]).await?;
+    let mut fallback_answers =
+        speaker_submissions::load_fallback_answers_map(&ctx.db, &fallbacks).await?;
     let fallback = fallbacks
         .get(&sub.id)
         .map_or_else(AttendeeFallbackView::none, |(fb, activated)| {
             AttendeeFallbackView::build(Some(fb), activated.as_ref(), &event)
+                .with_answers(fallback_answers.remove(&sub.id).unwrap_or_default())
         });
 
     format::json(
@@ -172,7 +187,7 @@ async fn show(
 #[debug_handler]
 async fn approve(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(id): Path<String>,
     OptionalValidJson(params): OptionalValidJson<AdminApproveParams>,
 ) -> Result<Response> {
@@ -182,6 +197,8 @@ async fn approve(
     let profile =
         crate::models::speaker_profiles::Model::find_by_user_id(&ctx.db, applicant.id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
+    let fallback_view =
+        speaker_submissions::build_fallback_view(&ctx.db, &fallback, &event).await?;
 
     format::json(
         AdminSpeakerSubmissionView::new(
@@ -193,7 +210,7 @@ async fn approve(
             reviewer.as_ref(),
         )
         .with_file(active_file.as_ref())
-        .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+        .with_fallback(fallback_view),
     )
 }
 
@@ -201,7 +218,7 @@ async fn approve(
 #[debug_handler]
 async fn reject(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(id): Path<String>,
     ValidJson(params): ValidJson<AdminRejectParams>,
 ) -> Result<Response> {
@@ -211,6 +228,8 @@ async fn reject(
     let profile =
         crate::models::speaker_profiles::Model::find_by_user_id(&ctx.db, applicant.id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
+    let fallback_view =
+        speaker_submissions::build_fallback_view(&ctx.db, &fallback, &event).await?;
 
     format::json(
         AdminSpeakerSubmissionView::new(
@@ -222,7 +241,7 @@ async fn reject(
             reviewer.as_ref(),
         )
         .with_file(active_file.as_ref())
-        .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+        .with_fallback(fallback_view),
     )
 }
 
@@ -230,7 +249,7 @@ async fn reject(
 #[debug_handler]
 async fn revoke(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(id): Path<String>,
     ValidJson(params): ValidJson<AdminRevokeParams>,
 ) -> Result<Response> {
@@ -240,6 +259,8 @@ async fn revoke(
     let profile =
         crate::models::speaker_profiles::Model::find_by_user_id(&ctx.db, applicant.id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
+    let fallback_view =
+        speaker_submissions::build_fallback_view(&ctx.db, &fallback, &event).await?;
 
     format::render().header("Cache-Control", "no-store").json(
         AdminSpeakerSubmissionView::new(
@@ -251,7 +272,7 @@ async fn revoke(
             reviewer.as_ref(),
         )
         .with_file(active_file.as_ref())
-        .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+        .with_fallback(fallback_view),
     )
 }
 
@@ -259,7 +280,7 @@ async fn revoke(
 #[debug_handler]
 async fn request_changes(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(id): Path<String>,
     ValidJson(params): ValidJson<AdminRequestChangesParams>,
 ) -> Result<Response> {
@@ -270,6 +291,8 @@ async fn request_changes(
     let profile =
         crate::models::speaker_profiles::Model::find_by_user_id(&ctx.db, applicant.id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
+    let fallback_view =
+        speaker_submissions::build_fallback_view(&ctx.db, &fallback, &event).await?;
 
     format::render().header("Cache-Control", "no-store").json(
         AdminSpeakerSubmissionView::new(
@@ -281,7 +304,7 @@ async fn request_changes(
             reviewer.as_ref(),
         )
         .with_file(active_file.as_ref())
-        .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+        .with_fallback(fallback_view),
     )
 }
 
@@ -289,7 +312,7 @@ async fn request_changes(
 #[debug_handler]
 async fn download_url(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path((id, file_id)): Path<(String, String)>,
 ) -> Result<Response> {
     match submission_files::presign_download_for_admin(&ctx, &admin.actor, &id, &file_id).await {
@@ -308,7 +331,7 @@ async fn download_url(
 #[debug_handler]
 async fn update_schedule(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(id): Path<String>,
     ValidJson(params): ValidJson<AdminUpdateScheduleParams>,
 ) -> Result<Response> {
@@ -325,12 +348,17 @@ async fn update_schedule(
                 session_room: params.session_room,
                 display_order: params.display_order,
                 admin_share_slides_approved: params.admin_share_slides_approved,
+                recording_url: params.recording_url,
+                repo_url: params.repo_url,
+                resources_locked_by_admin: params.resources_locked_by_admin,
             },
         )
         .await?;
 
     let profile =
         crate::models::speaker_profiles::Model::find_by_user_id(&ctx.db, applicant.id).await?;
+    let fallback_view =
+        speaker_submissions::build_fallback_view(&ctx.db, &fallback, &event).await?;
 
     format::json(
         AdminSpeakerSubmissionView::new(
@@ -342,7 +370,7 @@ async fn update_schedule(
             reviewer.as_ref(),
         )
         .with_file(active_file.as_ref())
-        .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+        .with_fallback(fallback_view),
     )
 }
 

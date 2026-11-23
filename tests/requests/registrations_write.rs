@@ -207,6 +207,7 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
                 "applied_at",
                 "can_cancel_until",
                 "cancelled_at",
+                "checked_in_at",
                 "effective_status",
                 "event",
                 "id",
@@ -228,6 +229,7 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
             body["application"],
             json!({
                 "reason": VALID_REASON,
+                "answers": [],
                 "source_type": "direct",
                 "source_speaker_submission_id": null,
                 "waitlisted_at": null,

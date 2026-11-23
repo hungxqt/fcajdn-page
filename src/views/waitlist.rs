@@ -46,6 +46,7 @@ pub struct WaitlistItemView {
     pub status: String,
     pub effective_status: String,
     pub reason: String,
+    pub answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
     #[ts(type = "'direct' | 'speaker_fallback'")]
     pub source_type: String,
     pub source_speaker_submission_id: Option<Uuid>,
@@ -85,6 +86,7 @@ impl WaitlistItemView {
             status: row.participation.status.clone(),
             effective_status: row.effective_status.to_string(),
             reason: application.map(|a| a.reason.clone()).unwrap_or_default(),
+            answers: row.answers.clone(),
             source_type: application
                 .map(|a| a.source_type.clone())
                 .unwrap_or_default(),

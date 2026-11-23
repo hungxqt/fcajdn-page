@@ -12,7 +12,7 @@ use validator::Validate;
 
 use crate::{
     extractors::{
-        current_user::RequireAdmin,
+        current_user::StaffOrAdmin,
         listing::PageParams,
         valid_json::{multi_line, multi_line_opt, OptionalValidJson, ValidJson, ValidQuery},
     },
@@ -55,7 +55,7 @@ pub struct RejectWaitlistParams {
 #[debug_handler]
 async fn index(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     ValidQuery(query): ValidQuery<AdminWaitlistQuery>,
 ) -> Result<Response> {
     let filter = WaitlistFilter::parse(
@@ -76,7 +76,7 @@ async fn index(
 #[debug_handler]
 async fn promote(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(registration_id): Path<String>,
     OptionalValidJson(params): OptionalValidJson<PromoteWaitlistParams>,
 ) -> Result<Response> {
@@ -95,7 +95,7 @@ async fn promote(
 #[debug_handler]
 async fn reject(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(registration_id): Path<String>,
     ValidJson(params): ValidJson<RejectWaitlistParams>,
 ) -> Result<Response> {

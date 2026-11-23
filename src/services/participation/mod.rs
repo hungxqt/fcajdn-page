@@ -22,13 +22,17 @@ mod review;
 mod validation;
 
 pub(crate) use apply::check_attendee_conflicts;
-pub use apply::{apply, apply_in_tx, apply_in_tx_with_outbox};
+pub use apply::{
+    apply, apply_in_tx, apply_in_tx_with_outbox, apply_with_answers,
+    apply_with_answers_in_tx_with_outbox,
+};
 pub(crate) use cancel::deactivate_attendee_participation_in_tx;
 pub use cancel::{cancel, cancel_in_tx, cancel_in_tx_full, cancel_with_application};
 pub use queries::{
     admin_get_application, admin_list_applications, audit_extras, can_reject_application,
     compute_approve_block_reason, compute_review_hints, get_mine, get_mine_with_application,
-    list_attendees, list_attendees_v14, list_mine, list_mine_with_applications, parse_time_filter,
+    list_attendees, list_attendees_v14, list_attendees_v14_with_event, list_mine,
+    list_mine_with_applications, parse_time_filter,
     AdminApplicationRow, AdminQueueFilter, AdminQueueSort, ApproveBlockReason,
     AttendeeApplicationRow, AttendeeFilter, AttendeeRow, AttendeeSummary, MyApplicationRow,
     MyRegistrationFilter, MySort, TimeFilter,

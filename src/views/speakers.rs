@@ -45,6 +45,8 @@ pub struct SpeakerPortfolioTalkView {
     pub session_ends_at: Option<String>,
     pub session_room: Option<String>,
     pub shared_slide: Option<SharedSlideProgramView>,
+    pub recording_url: Option<String>,
+    pub repo_url: Option<String>,
 }
 
 #[derive(Debug, Serialize, TS)]

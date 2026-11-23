@@ -197,6 +197,25 @@ impl Model {
         submission_id: i64,
         attendee_reason: String,
     ) -> ModelResult<Self> {
+        Self::insert_requested_with_answers(
+            db,
+            submission_id,
+            attendee_reason,
+            serde_json::Value::Array(Vec::new()),
+        )
+        .await
+    }
+
+    /// Insert a new `requested` attendee fallback row with pre-validated intake answers.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn insert_requested_with_answers<C: ConnectionTrait>(
+        db: &C,
+        submission_id: i64,
+        attendee_reason: String,
+        intake_answers: serde_json::Value,
+    ) -> ModelResult<Self> {
         let model = ActiveModel {
             pid: sea_orm::ActiveValue::Set(Uuid::new_v4()),
             submission_id: sea_orm::ActiveValue::Set(submission_id),
@@ -206,6 +225,7 @@ impl Model {
             activated_participation_id: sea_orm::ActiveValue::Set(None),
             requested_at: sea_orm::ActiveValue::Set(chrono::Utc::now().fixed_offset()),
             resolved_at: sea_orm::ActiveValue::Set(None),
+            intake_answers: sea_orm::ActiveValue::Set(intake_answers),
             ..Default::default()
         };
         Ok(sea_orm::ActiveModelTrait::insert(model, db).await?)
@@ -267,19 +287,58 @@ impl ActiveModel {
         Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
     }
 
+    /// Update `attendee_reason` and/or `intake_answers` on a `requested` fallback (`API-24`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn update_reason_and_answers<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        attendee_reason: Option<String>,
+        intake_answers: Option<serde_json::Value>,
+    ) -> ModelResult<Model> {
+        if let Some(reason) = attendee_reason {
+            self.attendee_reason = sea_orm::ActiveValue::Set(reason);
+        }
+        if let Some(answers) = intake_answers {
+            self.intake_answers = sea_orm::ActiveValue::Set(answers);
+        }
+        self.updated_at = sea_orm::ActiveValue::Set(chrono::Utc::now().fixed_offset());
+        Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
+    }
+
     /// Re-activate a previously `cancelled` fallback row back into `requested` (`API-24`).
     ///
     /// # Errors
     /// A database error.
     pub async fn reactivate_cancelled<C: ConnectionTrait>(
+        self,
+        db: &C,
+        attendee_reason: String,
+    ) -> ModelResult<Model> {
+        self.reactivate_cancelled_with_answers(
+            db,
+            attendee_reason,
+            serde_json::Value::Array(Vec::new()),
+        )
+        .await
+    }
+
+    /// Re-activate a previously `cancelled` fallback row with pre-validated `intake_answers`.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn reactivate_cancelled_with_answers<C: ConnectionTrait>(
         mut self,
         db: &C,
         attendee_reason: String,
+        intake_answers: serde_json::Value,
     ) -> ModelResult<Model> {
         let now = chrono::Utc::now().fixed_offset();
         self.intent_status =
             sea_orm::ActiveValue::Set(IntentStatus::Requested.as_str().to_string());
         self.attendee_reason = sea_orm::ActiveValue::Set(attendee_reason);
+        self.intake_answers = sea_orm::ActiveValue::Set(intake_answers);
         self.requested_at = sea_orm::ActiveValue::Set(now);
         self.resolved_at = sea_orm::ActiveValue::Set(None);
         self.outcome_reason = sea_orm::ActiveValue::Set(None);

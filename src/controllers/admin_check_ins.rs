@@ -14,7 +14,7 @@ use validator::Validate;
 use crate::{
     errors::AppError,
     extractors::{
-        current_user::RequireAdmin,
+        current_user::StaffOrAdmin,
         listing::lenient_u64,
         valid_json::{ValidJson, ValidQuery},
     },
@@ -98,6 +98,7 @@ impl CheckInParams {
 pub struct CheckInHistoryQuery {
     #[serde(rename = "type")]
     pub role_type: Option<String>,
+    pub cursor: Option<String>,
     #[serde(default = "default_page", deserialize_with = "lenient_u64")]
     #[validate(range(
         min = 1,
@@ -121,7 +122,7 @@ pub struct CheckInHistoryQuery {
 #[debug_handler]
 async fn create(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(event_id): Path<String>,
     ValidJson(params): ValidJson<CheckInParams>,
 ) -> Result<Response> {
@@ -157,17 +158,27 @@ async fn create(
 #[debug_handler]
 async fn index(
     State(ctx): State<AppContext>,
-    RequireAdmin(_admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(event_id): Path<String>,
     ValidQuery(query): ValidQuery<CheckInHistoryQuery>,
 ) -> Result<Response> {
     let event_pid = parse_event_pid(&event_id)?;
     let role_filter = parse_role_filter(query.role_type.as_deref())?;
-    let (page, summary) =
-        CheckInModel::list_for_event(&ctx.db, event_pid, role_filter, query.page, query.page_size)
-            .await?;
-    format::json(CheckInHistoryResponse::from_page_and_summary(
-        page, summary,
+    let (rows, meta, next_cursor, summary) = CheckInModel::list_for_event_with_cursor_scoped(
+        &ctx.db,
+        &admin.actor,
+        event_pid,
+        role_filter,
+        query.page,
+        query.page_size,
+        query.cursor.as_deref(),
+    )
+    .await?;
+    format::json(CheckInHistoryResponse::from_cursor_and_summary(
+        rows,
+        meta,
+        next_cursor,
+        summary,
     )?)
 }
 

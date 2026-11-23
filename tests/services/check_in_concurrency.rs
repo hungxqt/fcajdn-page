@@ -327,6 +327,7 @@ async fn check_in_vs_participation_cancel_or_withdraw() {
                 notes_to_admin: None,
                 attendee_fallback_requested: None,
                 attendee_fallback_reason: None,
+                attendee_fallback_answers: vec![],
                 speaker_share_slides: None,
                 save_as_default_bio: None,
             },

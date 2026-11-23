@@ -52,6 +52,7 @@ impl RegistrationEventBrief {
 #[derive(Debug, Serialize, TS)]
 pub struct MyRegistrationApplicationView {
     pub reason: String,
+    pub answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
     /// `direct` or `speaker_fallback` (v1.7).
     #[ts(type = "'direct' | 'speaker_fallback'")]
     pub source_type: String,
@@ -97,6 +98,7 @@ pub struct RegistrationView {
     pub registered_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub can_cancel_until: Option<String>,
+    pub checked_in_at: Option<String>,
     /// 1-based FIFO position of an own `waitlisted` row (v1.7, D7), otherwise `null`.
     #[ts(type = "number | null")]
     pub waitlist_position: Option<i64>,
@@ -113,6 +115,7 @@ impl RegistrationView {
         event: &events::Model,
         source_submission_pid: Option<Uuid>,
         waitlist_position: Option<i64>,
+        checked_in_at: Option<sea_orm::prelude::DateTimeWithTimeZone>,
     ) -> Result<Self, AppError> {
         let reg_status: RegistrationStatus = registration.status.parse()?;
         let event_status: EventStatus = event.status.parse()?;
@@ -128,6 +131,7 @@ impl RegistrationView {
         };
         let app_view = application.map(|app| MyRegistrationApplicationView {
             reason: app.reason.clone(),
+            answers: Vec::new(),
             source_type: app.source_type.clone(),
             source_speaker_submission_id: source_submission_pid,
             waitlisted_at: app.waitlisted_at.map(rfc3339),
@@ -149,10 +153,23 @@ impl RegistrationView {
             registered_at: confirmation_timestamp(reg_status, registration, application),
             cancelled_at: registration.cancelled_at.map(rfc3339),
             can_cancel_until,
+            checked_in_at: checked_in_at.map(rfc3339),
             waitlist_position,
             application: app_view,
             event: RegistrationEventBrief::from_event(event),
         })
+    }
+
+    /// Attach submitted intake question answers (`Finding 29`).
+    #[must_use]
+    pub fn with_answers(
+        mut self,
+        answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
+    ) -> Self {
+        if let Some(ref mut app) = self.application {
+            app.answers = answers;
+        }
+        self
     }
 
     /// Build from a `MyApplicationRow`.
@@ -160,13 +177,15 @@ impl RegistrationView {
     /// # Errors
     /// `Internal` when a stored status is unknown.
     pub fn from_row(row: &MyApplicationRow) -> Result<Self, AppError> {
-        Self::new(
+        Ok(Self::new(
             &row.participation,
             row.application.as_ref(),
             &row.event,
             row.source_submission_pid,
             row.waitlist_position,
-        )
+            row.checked_in_at,
+        )?
+        .with_answers(row.answers.clone()))
     }
 }
 
@@ -174,6 +193,7 @@ impl RegistrationView {
 #[derive(Debug, Serialize, TS)]
 pub struct AdminApplicationDetailView {
     pub reason: String,
+    pub answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
     /// `direct` or `speaker_fallback` (v1.7).
     #[ts(type = "'direct' | 'speaker_fallback'")]
     pub source_type: String,
@@ -204,9 +224,11 @@ impl AdminApplicationDetailView {
         reviewer: Option<&users::Model>,
         source_submission_pid: Option<Uuid>,
         promoted_by: Option<&users::Model>,
+        answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
     ) -> Option<Self> {
         application.map(|app| Self {
             reason: app.reason.clone(),
+            answers,
             source_type: app.source_type.clone(),
             source_speaker_submission_id: source_submission_pid,
             waitlisted_at: app.waitlisted_at.map(rfc3339),
@@ -273,6 +295,7 @@ impl AttendeeView {
             row.reviewer.as_ref(),
             row.source_submission_pid,
             row.promoted_by_user.as_ref(),
+            row.answers,
         );
         let (checked_in_at, check_in_method) = match row.check_in {
             Some(ci) => (Some(rfc3339(ci.checked_in_at)), Some(ci.method)),
@@ -617,6 +640,7 @@ impl AdminRegistrationView {
                 row.reviewer.as_ref(),
                 row.source_submission_pid,
                 row.promoted_by_user.as_ref(),
+                row.answers.clone(),
             ),
             review: AdminReviewHintsView {
                 can_approve: row.can_approve,

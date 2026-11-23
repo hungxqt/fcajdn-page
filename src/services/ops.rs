@@ -17,6 +17,9 @@ use crate::{
     settings::AppSettings,
 };
 
+pub const EMAIL_BOUNCES_24H_THRESHOLD: i64 = 5;
+pub const EMAIL_COMPLAINTS_24H_THRESHOLD: i64 = 0;
+
 /// Bounded 1-connection pool targeting `QUEUE_URL` (`app_queue`) so `API-101` / `ops_report`
 /// reads `loco_queue.pg_loco_queue` without opening a transient TCP/SCRAM session per call
 /// while preserving `app_runtime` vs `app_queue` PostgreSQL 17 role isolation (`V42`).
@@ -60,6 +63,8 @@ pub struct OpsSnapshot {
     pub email_sending: i64,
     pub email_sent_1h: i64,
     pub email_failed_1h: i64,
+    pub email_bounces_24h: i64,
+    pub email_complaints_24h: i64,
     pub email_pending_stale_1h: i64,
     pub expired_outbox_leases_5m: i64,
     pub expired_email_leases_5m: i64,
@@ -97,6 +102,11 @@ pub struct OpsSnapshot {
     pub event_banners_stale_pending: i64,
     pub event_banners_retired_unpurged_1h: i64,
     pub event_banners_retired_unpurged_24h: i64,
+    pub last_backup_age_secs: Option<i64>,
+    pub last_backup_completed_at_unix: Option<i64>,
+    pub last_backup_size_bytes: Option<i64>,
+    pub backup_stale: bool,
+    pub backup_missing: bool,
 }
 
 /// Serialised `ops_report` output: the verdict, the breached threshold names and the counts.
@@ -139,6 +149,12 @@ impl OpsSnapshot {
         }
         if self.email_failed_1h > 0 && self.email_failed_1h * 20 > self.email_sent_1h.max(1) {
             list.push("email_failed_1h_gt_5pct");
+        }
+        if self.email_bounces_24h > EMAIL_BOUNCES_24H_THRESHOLD {
+            list.push("email_bounces_24h_gt_5");
+        }
+        if self.email_complaints_24h > EMAIL_COMPLAINTS_24H_THRESHOLD {
+            list.push("email_complaints_24h_gt_0");
         }
         if self.expired_outbox_leases_5m > 0 {
             list.push("expired_outbox_leases_gt_0");
@@ -208,6 +224,12 @@ impl OpsSnapshot {
         }
         if self.event_banners_retired_unpurged_24h > 0 {
             list.push("event_banners_retired_unpurged_24h_gt_0");
+        }
+        if self.backup_stale {
+            list.push("backup_stale");
+        }
+        if self.backup_missing {
+            list.push("backup_missing");
         }
         list
     }
@@ -505,6 +527,58 @@ async fn collect_storage_cleanup_metrics(
     Ok(out)
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct BackupOpsMetrics {
+    last_backup_age_secs: Option<i64>,
+    last_backup_completed_at_unix: Option<i64>,
+    last_backup_size_bytes: Option<i64>,
+    backup_stale: bool,
+    backup_missing: bool,
+}
+
+async fn collect_backup_metrics(
+    ctx: &AppContext,
+    max_age_secs: i64,
+    freshness_required: bool,
+) -> Result<BackupOpsMetrics> {
+    if !table_exists(&ctx.db, "public.backup_runs").await? {
+        return Ok(BackupOpsMetrics {
+            backup_missing: freshness_required,
+            ..BackupOpsMetrics::default()
+        });
+    }
+    let row = ctx
+        .db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT
+               GREATEST(0::bigint, EXTRACT(EPOCH FROM (now() - completed_at))::bigint) AS age_secs,
+               EXTRACT(EPOCH FROM completed_at)::bigint AS completed_unix,
+               size_bytes
+             FROM backup_runs
+            WHERE toc_verified = true
+            ORDER BY completed_at DESC, id DESC
+            LIMIT 1",
+        ))
+        .await?;
+    let Some(row) = row else {
+        return Ok(BackupOpsMetrics {
+            backup_missing: freshness_required,
+            ..BackupOpsMetrics::default()
+        });
+    };
+    let age_secs = col_i64(&row, "age_secs")?.max(0);
+    let completed_unix = col_i64(&row, "completed_unix")?;
+    let size_bytes = col_i64(&row, "size_bytes")?;
+    Ok(BackupOpsMetrics {
+        last_backup_age_secs: Some(age_secs),
+        last_backup_completed_at_unix: Some(completed_unix),
+        last_backup_size_bytes: Some(size_bytes),
+        backup_stale: age_secs > max_age_secs,
+        backup_missing: false,
+    })
+}
+
 /// Collect the operational monitoring and reconciliation snapshot (design 10.10, 19.3).
 ///
 /// # Errors
@@ -589,6 +663,14 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
         settings.submission_files.pending_upload_grace_seconds,
     )
     .await?;
+    let backup_metrics = collect_backup_metrics(
+        ctx,
+        settings.metrics.backup_max_age_seconds(),
+        settings.metrics.backup_freshness_required,
+    )
+    .await?;
+    let (email_bounces_24h, email_complaints_24h) =
+        crate::models::email_delivery_events::Model::count_24h_by_type(&ctx.db).await?;
 
     Ok(OpsSnapshot {
         outbox_pending: col_i64(&outbox_row, "outbox_pending")?,
@@ -602,6 +684,8 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
         email_sending: col_i64(&email_row, "email_sending")?,
         email_sent_1h: col_i64(&email_row, "email_sent_1h")?,
         email_failed_1h: col_i64(&email_row, "email_failed_1h")?,
+        email_bounces_24h,
+        email_complaints_24h,
         email_pending_stale_1h: col_i64(&email_row, "email_pending_stale_1h")?,
         expired_outbox_leases_5m: col_i64(&outbox_row, "expired_outbox_leases_5m")?,
         expired_email_leases_5m: col_i64(&email_row, "expired_email_leases_5m")?,
@@ -635,6 +719,11 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
         event_banners_stale_pending: storage_metrics.event_banners_stale_pending,
         event_banners_retired_unpurged_1h: storage_metrics.event_banners_retired_unpurged_1h,
         event_banners_retired_unpurged_24h: storage_metrics.event_banners_retired_unpurged_24h,
+        last_backup_age_secs: backup_metrics.last_backup_age_secs,
+        last_backup_completed_at_unix: backup_metrics.last_backup_completed_at_unix,
+        last_backup_size_bytes: backup_metrics.last_backup_size_bytes,
+        backup_stale: backup_metrics.backup_stale,
+        backup_missing: backup_metrics.backup_missing,
     })
 }
 

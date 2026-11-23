@@ -1,6 +1,6 @@
 //! Admin check-in admission and attendance history views (`API-71`, `API-72`, plan §3).
 
-use loco_rs::{controller::views::pagination::PagerMeta, model::query::PageResponse};
+use loco_rs::model::query::PageResponse;
 use serde::Serialize;
 use ts_rs::TS;
 use uuid::Uuid;
@@ -11,7 +11,7 @@ use crate::{
         event_check_ins::{AdmitReceipt, CheckInHistoryRow, CheckInMethod, CheckInSummary},
         event_participations::ParticipationType,
     },
-    views::common::rfc3339,
+    views::common::{rfc3339, ListMeta},
 };
 
 #[derive(Serialize, TS)]
@@ -139,13 +139,14 @@ impl From<CheckInSummary> for CheckInSummaryView {
 #[derive(Serialize, TS)]
 pub struct CheckInHistoryResponse {
     pub data: Vec<CheckInHistoryItemView>,
-    #[ts(as = "crate::views::common::PageMeta")]
-    pub meta: PagerMeta,
+    pub meta: ListMeta,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
     pub summary: CheckInSummaryView,
 }
 
 impl CheckInHistoryResponse {
-    /// Assemble paginated history items and whole-event summary.
+    /// Assemble offset paginated history items and whole-event summary.
     ///
     /// # Errors
     /// Propagates corrupt enum errors from [`CheckInHistoryItemView::from_row`].
@@ -153,14 +154,27 @@ impl CheckInHistoryResponse {
         page: PageResponse<CheckInHistoryRow>,
         summary: CheckInSummary,
     ) -> Result<Self, AppError> {
-        let data = page
-            .page
+        Self::from_cursor_and_summary(page.page, ListMeta::from(page.meta), None, summary)
+    }
+
+    /// Assemble offset or keyset cursor history items with optional `next_cursor` and summary.
+    ///
+    /// # Errors
+    /// Propagates corrupt enum errors from [`CheckInHistoryItemView::from_row`].
+    pub fn from_cursor_and_summary(
+        rows: Vec<CheckInHistoryRow>,
+        meta: ListMeta,
+        next_cursor: Option<String>,
+        summary: CheckInSummary,
+    ) -> Result<Self, AppError> {
+        let data = rows
             .into_iter()
             .map(CheckInHistoryItemView::from_row)
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             data,
-            meta: page.meta,
+            meta,
+            next_cursor,
             summary: CheckInSummaryView::from(summary),
         })
     }

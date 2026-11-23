@@ -23,10 +23,13 @@ pub use admin_review::{
     admin_approve, admin_reject, admin_request_changes, admin_revoke,
     admin_update_schedule_and_sharing, AdminScheduleAndSharingPatch,
 };
-pub use fallback::{load_fallback_view_data, FallbackSnapshot};
+pub use fallback::{
+    build_fallback_view, load_fallback_answers_map, load_fallback_view_data, FallbackSnapshot,
+};
 pub use proposals::{
-    edit_pending_proposal, resubmit_proposal, submit_proposal, update_owner_slide_sharing,
-    withdraw_proposal, NewProposalInput, UpdateProposalInput,
+    edit_pending_proposal, resubmit_proposal, submit_proposal, update_owner_resources,
+    update_owner_slide_sharing, withdraw_proposal, NewProposalInput, SpeakerResourcesPatch,
+    UpdateProposalInput,
 };
 pub use queries::{
     admin_get, admin_list, get_mine, list_mine, load_active_file, load_active_files_map,

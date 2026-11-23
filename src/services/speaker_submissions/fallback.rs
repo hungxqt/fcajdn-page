@@ -74,6 +74,48 @@ pub async fn load_fallback_view_data(
         .collect())
 }
 
+/// Build an [`AttendeeFallbackView`] including any pre-validated intake answers (`Finding 29`).
+///
+/// # Errors
+/// A database error.
+pub async fn build_fallback_view(
+    db: &impl ConnectionTrait,
+    snapshot: &FallbackSnapshot,
+    event: &events::Model,
+) -> Result<crate::views::speaker_submissions::AttendeeFallbackView, AppError> {
+    let view = crate::views::speaker_submissions::AttendeeFallbackView::from_snapshot(
+        snapshot, event,
+    );
+    match snapshot.fallback.as_ref() {
+        Some(fb) => {
+            let answers =
+                crate::models::attendee_application_answers::Model::find_fallback_views_by_fallbacks(
+                    db,
+                    &[fb],
+                )
+                .await?
+                .remove(&fb.submission_id)
+                .unwrap_or_default();
+            Ok(view.with_answers(answers))
+        }
+        None => Ok(view),
+    }
+}
+
+/// Batch-load [`crate::views::intake_questions::ApplicationAnswerView`] vectors keyed by
+/// `submission_id` across a loaded map of fallback rows (`0` queries when all arrays are empty).
+///
+/// # Errors
+/// A database error.
+pub async fn load_fallback_answers_map(
+    db: &impl ConnectionTrait,
+    fallbacks: &HashMap<i64, (FallbackModel, Option<event_participations::Model>)>,
+) -> Result<HashMap<i64, Vec<crate::views::intake_questions::ApplicationAnswerView>>, AppError> {
+    let refs: Vec<&FallbackModel> = fallbacks.values().map(|(fb, _)| fb).collect();
+    crate::models::attendee_application_answers::Model::find_fallback_views_by_fallbacks(db, &refs)
+        .await
+}
+
 pub(super) async fn snapshot_of(
     db: &impl ConnectionTrait,
     fallback: Option<FallbackModel>,
@@ -97,15 +139,25 @@ fn fallback_reason_not_allowed() -> AppError {
     )
 }
 
+fn fallback_answers_not_allowed() -> AppError {
+    AppError::validation(
+        "attendee_fallback_answers",
+        "not_allowed",
+        "Chỉ gửi câu trả lời dự phòng khi bật tùy chọn đăng ký tham dự dự phòng.",
+    )
+}
+
 fn non_empty(raw: Option<&str>) -> Option<&str> {
     raw.filter(|r| !r.trim().is_empty())
 }
 
 /// Validate the fallback fields of API-21: `requested = true` needs a valid reason, otherwise a
-/// non-empty reason is a `400`. Returns the normalized reason when a fallback is requested.
+/// non-empty reason or non-empty answers is a `400`. Returns the normalized reason when a fallback
+/// is requested.
 pub(super) fn validate_submit_fallback(
     requested: Option<bool>,
     reason: Option<&str>,
+    answers: &[crate::models::attendee_application_answers::IntakeAnswerInput],
     settings: &RegistrationSettings,
 ) -> Result<Option<String>, AppError> {
     if requested.unwrap_or(false) {
@@ -113,6 +165,8 @@ pub(super) fn validate_submit_fallback(
             .map(Some)
     } else if non_empty(reason).is_some() {
         Err(fallback_reason_not_allowed())
+    } else if !answers.is_empty() {
+        Err(fallback_answers_not_allowed())
     } else {
         Ok(None)
     }
@@ -123,19 +177,27 @@ pub(super) fn validate_submit_fallback(
 pub(super) enum FallbackPatch {
     Unchanged,
     Uncheck,
-    /// Request (or keep) the fallback; the reason is already normalized.
-    Request(Option<String>),
+    /// Request (or keep) the fallback; `answers` is `Some` when explicitly supplied in `PATCH` (or
+    /// `None` when omitted on an existing `requested` fallback so edits to `topic_title` preserve
+    /// existing answers).
+    Request {
+        reason: Option<String>,
+        answers: Option<Vec<crate::models::attendee_application_answers::IntakeAnswerInput>>,
+    },
 }
 
 pub(super) fn parse_edit_fallback(
     requested: Option<bool>,
     reason: Option<&str>,
+    answers: Option<Vec<crate::models::attendee_application_answers::IntakeAnswerInput>>,
     settings: &RegistrationSettings,
 ) -> Result<FallbackPatch, AppError> {
     match requested {
         None => {
             if non_empty(reason).is_some() {
                 Err(fallback_reason_not_allowed())
+            } else if answers.as_ref().is_some_and(|list| !list.is_empty()) {
+                Err(fallback_answers_not_allowed())
             } else {
                 Ok(FallbackPatch::Unchanged)
             }
@@ -143,6 +205,8 @@ pub(super) fn parse_edit_fallback(
         Some(false) => {
             if non_empty(reason).is_some() {
                 Err(fallback_reason_not_allowed())
+            } else if answers.as_ref().is_some_and(|list| !list.is_empty()) {
+                Err(fallback_answers_not_allowed())
             } else {
                 Ok(FallbackPatch::Uncheck)
             }
@@ -153,7 +217,10 @@ pub(super) fn parse_edit_fallback(
             let normalized = non_empty(reason)
                 .map(|r| normalize_reason_for_field(r, settings, FALLBACK_REASON_FIELD))
                 .transpose()?;
-            Ok(FallbackPatch::Request(normalized))
+            Ok(FallbackPatch::Request {
+                reason: normalized,
+                answers,
+            })
         }
     }
 }
@@ -184,6 +251,26 @@ pub(super) async fn ensure_fallback_quota(
         });
     }
     Ok(())
+}
+
+/// Validate fallback intake answers against active questions for `event.id` and encode as JSON
+/// snapshot for `speaker_submission_fallbacks.intake_answers`.
+pub(super) async fn validate_fallback_answers_json(
+    tx: &DatabaseTransaction,
+    event_id: i64,
+    answers: &[crate::models::attendee_application_answers::IntakeAnswerInput],
+) -> Result<serde_json::Value, AppError> {
+    let active_questions =
+        crate::models::event_intake_questions::Model::find_active_for_event(tx, event_id).await?;
+    let validated = crate::models::event_intake_questions::Model::validate_submission_answers(
+        &active_questions,
+        answers,
+        "attendee_fallback_answers.",
+    )?;
+    let stored: Vec<crate::models::attendee_application_answers::StoredFallbackAnswer> =
+        validated.iter().map(|v| v.to_stored_fallback()).collect();
+    serde_json::to_value(stored)
+        .map_err(|err| AppError::Internal(format!("serialize fallback intake_answers: {err}")))
 }
 
 /// API-24 fallback rules (D5). The submission is `pending`, so the row can only be absent,
@@ -220,21 +307,34 @@ pub(super) async fn apply_fallback_patch(
                 .await
                 .map_err(Into::into)
         }
-        FallbackPatch::Request(reason) => match existing {
+        FallbackPatch::Request { reason, answers } => match existing {
             Some(row) if row.intent_status == IntentStatus::Requested.as_str() => {
-                // Keep `requested_at`; a reason update is allowed after the window closed.
-                match reason {
-                    Some(text) => Ok(Some(row.into_active_model().update_reason(tx, text).await?)),
-                    None => Ok(Some(row)),
+                // Keep `requested_at`; editing proposal fields or omitting `attendee_fallback_answers`
+                // preserves existing `intake_answers` without re-validating against new questions.
+                let answers_json = match answers {
+                    Some(list) => Some(validate_fallback_answers_json(tx, event.id, &list).await?),
+                    None => None,
+                };
+                if reason.is_none() && answers_json.is_none() {
+                    Ok(Some(row))
+                } else {
+                    Ok(Some(
+                        row.into_active_model()
+                            .update_reason_and_answers(tx, reason, answers_json)
+                            .await?,
+                    ))
                 }
             }
             Some(row) if row.intent_status == IntentStatus::Cancelled.as_str() => {
                 let text = required_reason(reason)?;
                 ensure_fallback_window_open(event)?;
                 ensure_fallback_quota(tx, event.id, user_id, settings).await?;
+                let answers_json =
+                    validate_fallback_answers_json(tx, event.id, &answers.unwrap_or_default())
+                        .await?;
                 Ok(Some(
                     row.into_active_model()
-                        .reactivate_cancelled(tx, text)
+                        .reactivate_cancelled_with_answers(tx, text, answers_json)
                         .await?,
                 ))
             }
@@ -243,8 +343,17 @@ pub(super) async fn apply_fallback_patch(
                 let text = required_reason(reason)?;
                 ensure_fallback_window_open(event)?;
                 ensure_fallback_quota(tx, event.id, user_id, settings).await?;
+                let answers_json =
+                    validate_fallback_answers_json(tx, event.id, &answers.unwrap_or_default())
+                        .await?;
                 Ok(Some(
-                    FallbackModel::insert_requested(tx, submission_id, text).await?,
+                    FallbackModel::insert_requested_with_answers(
+                        tx,
+                        submission_id,
+                        text,
+                        answers_json,
+                    )
+                    .await?,
                 ))
             }
         },
@@ -340,6 +449,14 @@ pub(super) async fn activate_fallback(
         ..Default::default()
     }
     .insert(tx)
+    .await?;
+
+    crate::models::attendee_application_answers::Model::materialize_from_fallback(
+        tx,
+        application.id,
+        event.pid,
+        &fallback.intake_answers,
+    )
     .await?;
 
     let (outcome, outbox_id) = if case_a {

@@ -39,6 +39,7 @@ fn proposal(requested: Option<bool>, reason: Option<&str>) -> NewProposalInput {
         notes_to_admin: None,
         attendee_fallback_requested: requested,
         attendee_fallback_reason: reason.map(ToString::to_string),
+        attendee_fallback_answers: vec![],
         speaker_share_slides: None,
         save_as_default_bio: None,
     }

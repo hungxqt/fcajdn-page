@@ -260,6 +260,8 @@ mod tests {
             completed_at: None,
             schedule_revision,
             banner_version: 0,
+            recap_markdown: None,
+            recording_url: None,
             created_at: starts,
             updated_at: starts,
         }

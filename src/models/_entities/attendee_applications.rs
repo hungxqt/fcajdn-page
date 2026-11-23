@@ -40,6 +40,8 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::attendee_application_answers::Entity")]
+    AttendeeApplicationAnswers,
     #[sea_orm(has_many = "super::attendee_approval_priority_audits::Entity")]
     AttendeeApprovalPriorityAudits,
     #[sea_orm(has_many = "super::event_extra_slot_allocations::Entity")]
@@ -84,6 +86,12 @@ pub enum Relation {
         on_delete = "Restrict"
     )]
     Users1,
+}
+
+impl Related<super::attendee_application_answers::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AttendeeApplicationAnswers.def()
+    }
 }
 
 impl Related<super::attendee_approval_priority_audits::Entity> for Entity {

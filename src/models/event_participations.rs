@@ -393,6 +393,7 @@ pub const fn effective_status(
 
 #[derive(Debug, Clone, FromQueryResult)]
 pub struct RosterRow {
+    pub application_id: Option<i64>,
     pub name: String,
     pub email: String,
     pub participation_type: String,
@@ -501,10 +502,11 @@ impl Model {
         };
 
         let sql = format!(
-            r"SELECT u.name, u.email, ep.participation_type, ep.status, ss.topic_title,
+            r"SELECT aa.id AS application_id, u.name, u.email, ep.participation_type, ep.status, ss.topic_title,
        {ticket_col}, {check_in_col}, ep.registered_at
   FROM event_participations ep
   JOIN users u ON u.id = ep.user_id
+  LEFT JOIN attendee_applications aa ON aa.participation_id = ep.id
   LEFT JOIN speaker_submissions ss ON ss.participation_id = ep.id
   {ticket_join}
   {check_in_join}
@@ -622,6 +624,28 @@ impl Model {
             .column_as(Column::Id.count(), "pending_count")
             .filter(Column::ParticipationType.eq(ParticipationType::Attendee.as_str()))
             .filter(Column::Status.eq(RegistrationStatus::Pending.as_str()))
+            .filter(Column::EventId.is_in(event_ids.iter().copied()))
+            .group_by(Column::EventId)
+            .into_tuple::<(i64, i64)>()
+            .all(db)
+            .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// Batch-count `waitlisted` attendee participations keyed by `event_id` (`API-121`).
+    pub async fn waitlisted_counts_by_event_ids<C: ConnectionTrait>(
+        db: &C,
+        event_ids: &[i64],
+    ) -> ModelResult<HashMap<i64, i64>> {
+        if event_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows: Vec<(i64, i64)> = Entity::find()
+            .select_only()
+            .column(Column::EventId)
+            .column_as(Column::Id.count(), "waitlisted_count")
+            .filter(Column::ParticipationType.eq(ParticipationType::Attendee.as_str()))
+            .filter(Column::Status.eq(RegistrationStatus::Waitlisted.as_str()))
             .filter(Column::EventId.is_in(event_ids.iter().copied()))
             .group_by(Column::EventId)
             .into_tuple::<(i64, i64)>()

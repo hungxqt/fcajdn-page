@@ -50,7 +50,8 @@ pub async fn fan_out_announcement_batch_in_tx(
 
     let ann_row = tx
         .query_one_raw(stmt(
-            r"SELECT a.event_id, a.audience, e.status AS event_status
+            r"SELECT a.event_id, a.audience, a.subject AS announcement_subject,
+       e.status AS event_status, e.pid AS event_pid, e.title AS event_title
 FROM event_announcements a
 JOIN events e ON e.id = a.event_id
 WHERE a.id = $1::bigint",
@@ -68,7 +69,42 @@ WHERE a.id = $1::bigint",
 
     let event_id: i64 = ann_row.try_get("", "event_id")?;
     let audience_raw: String = ann_row.try_get("", "audience")?;
+    let announcement_subject: String = ann_row.try_get("", "announcement_subject")?;
     let event_status: String = ann_row.try_get("", "event_status")?;
+    let event_pid: Uuid = ann_row.try_get("", "event_pid")?;
+    let event_title: String = ann_row.try_get("", "event_title")?;
+
+    let safe_subject: String = announcement_subject
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(200)
+        .collect();
+    let in_app_title = if safe_subject.is_empty() {
+        "Event announcement".to_string()
+    } else {
+        safe_subject
+    };
+    let safe_event_title: String = event_title
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(140)
+        .collect();
+    let in_app_body = if safe_event_title.is_empty() {
+        "A new organizer announcement was posted.".to_string()
+    } else {
+        format!("New organizer announcement for {safe_event_title}.")
+    };
+    let in_app_target_path = format!("/events/{event_pid}");
 
     if !matches!(event_status.as_str(), "published" | "completed") {
         tx.commit().await?;
@@ -113,6 +149,36 @@ WHERE a.id = $1::bigint",
     ORDER BY ep.id ASC
     LIMIT $4::bigint
 ),
+ins_in_app AS (
+    INSERT INTO user_notifications (
+        pid, user_id, event_id, outbox_event_id, notification_type, dedupe_key,
+        title, body, target_path, created_at, updated_at
+    )
+    SELECT
+        gen_random_uuid(),
+        b.user_id,
+        $1::bigint,
+        $6::bigint,
+        $5,
+        'event_announcement:' || $7::bigint || ':' || b.user_id,
+        $10::text,
+        $11::text,
+        $12::text,
+        now(),
+        now()
+    FROM batch b
+    WHERE b.user_status = 'active'
+      AND b.email_verified_at IS NOT NULL
+      AND (
+          ($9 = 'all_confirmed' AND (
+              (b.part_type = 'attendee' AND b.part_status = 'registered')
+              OR (b.part_type = 'speaker' AND b.part_status = 'approved')
+          ))
+          OR ($9 = 'confirmed_attendees' AND b.part_type = 'attendee' AND b.part_status = 'registered')
+          OR ($9 = 'approved_speakers' AND b.part_type = 'speaker' AND b.part_status = 'approved')
+      )
+    ON CONFLICT (dedupe_key) DO NOTHING
+),
 inserted AS (
     INSERT INTO email_notifications (
         pid, notification_type, user_id, event_id, outbox_event_id,
@@ -133,6 +199,12 @@ inserted AS (
     WHERE b.user_status = 'active'
       AND b.email_verified_at IS NOT NULL
       AND (NOT $8::boolean OR b.email_ownership_verified_at IS NOT NULL)
+      AND NOT EXISTS (
+          SELECT 1
+            FROM email_suppressions es
+           WHERE es.email_normalized = lower(btrim(b.email))
+             AND es.active = true
+      )
       AND (
           ($9 = 'all_confirmed' AND (
               (b.part_type = 'attendee' AND b.part_status = 'registered')
@@ -158,6 +230,9 @@ SELECT
                 announcement_id.into(),
                 policy.require_email_ownership_for_event_emails.into(),
                 audience.as_str().into(),
+                in_app_title.into(),
+                in_app_body.into(),
+                in_app_target_path.into(),
             ],
         ))
         .await?

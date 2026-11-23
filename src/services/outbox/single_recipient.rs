@@ -139,41 +139,150 @@ fn single_recipient_spec(st: &SingleRecipientRenewed) -> Result<(&'static str, S
     }
 }
 
-const TARGET_FROM_APPLICATION: &str = r"SELECT p.user_id, p.event_id, u.email,
+const TARGET_FROM_APPLICATION: &str = r"SELECT p.user_id, p.event_id, u.email, e.title AS event_title,
+           (u.status = 'active' AND u.email_verified_at IS NOT NULL) AS in_app_eligible,
            (u.status = 'active'
             AND u.email_verified_at IS NOT NULL
-            AND (NOT $5::boolean OR u.email_ownership_verified_at IS NOT NULL)) AS eligible
+            AND (NOT $5::boolean OR u.email_ownership_verified_at IS NOT NULL)
+            AND NOT EXISTS (
+                SELECT 1
+                  FROM email_suppressions es
+                 WHERE es.email_normalized = lower(btrim(u.email))
+                   AND es.active = true
+            )) AS email_eligible
       FROM attendee_applications a
       JOIN event_participations p ON p.id = a.participation_id
+      JOIN events e ON e.id = p.event_id
       JOIN users u ON u.id = p.user_id
      WHERE a.id = $1::bigint";
 
-const TARGET_FROM_FALLBACK: &str = r"SELECT p.user_id, p.event_id, u.email,
+const TARGET_FROM_FALLBACK: &str = r"SELECT p.user_id, p.event_id, u.email, e.title AS event_title,
+           (u.status = 'active' AND u.email_verified_at IS NOT NULL) AS in_app_eligible,
            (u.status = 'active'
             AND u.email_verified_at IS NOT NULL
-            AND (NOT $5::boolean OR u.email_ownership_verified_at IS NOT NULL)) AS eligible
+            AND (NOT $5::boolean OR u.email_ownership_verified_at IS NOT NULL)
+            AND NOT EXISTS (
+                SELECT 1
+                  FROM email_suppressions es
+                 WHERE es.email_normalized = lower(btrim(u.email))
+                   AND es.active = true
+            )) AS email_eligible
       FROM speaker_submission_fallbacks f
       JOIN speaker_submissions s ON s.id = f.submission_id
       JOIN event_participations p ON p.id = s.participation_id
+      JOIN events e ON e.id = p.event_id
       JOIN users u ON u.id = p.user_id
      WHERE f.id = $1::bigint";
 
-const TARGET_FROM_SUBMISSION: &str = r"SELECT p.user_id, p.event_id, u.email,
+const TARGET_FROM_SUBMISSION: &str = r"SELECT p.user_id, p.event_id, u.email, e.title AS event_title,
+           (u.status = 'active' AND u.email_verified_at IS NOT NULL) AS in_app_eligible,
            (u.status = 'active'
             AND u.email_verified_at IS NOT NULL
-            AND (NOT $5::boolean OR u.email_ownership_verified_at IS NOT NULL)) AS eligible
+            AND (NOT $5::boolean OR u.email_ownership_verified_at IS NOT NULL)
+            AND NOT EXISTS (
+                SELECT 1
+                  FROM email_suppressions es
+                 WHERE es.email_normalized = lower(btrim(u.email))
+                   AND es.active = true
+            )) AS email_eligible
       FROM speaker_submissions s
       JOIN event_participations p ON p.id = s.participation_id
+      JOIN events e ON e.id = p.event_id
       JOIN users u ON u.id = p.user_id
      WHERE s.id = $1::bigint";
 
-const TARGET_FROM_EXTRA_SLOT_ALLOCATION: &str = r"SELECT esa.beneficiary_user_id AS user_id, esa.event_id, u.email,
+const TARGET_FROM_EXTRA_SLOT_ALLOCATION: &str = r"SELECT esa.beneficiary_user_id AS user_id, esa.event_id, u.email, e.title AS event_title,
+           (u.status = 'active' AND u.email_verified_at IS NOT NULL) AS in_app_eligible,
            (u.status = 'active'
             AND u.email_verified_at IS NOT NULL
-            AND (NOT $5::boolean OR u.email_ownership_verified_at IS NOT NULL)) AS eligible
+            AND (NOT $5::boolean OR u.email_ownership_verified_at IS NOT NULL)
+            AND NOT EXISTS (
+                SELECT 1
+                  FROM email_suppressions es
+                 WHERE es.email_normalized = lower(btrim(u.email))
+                   AND es.active = true
+            )) AS email_eligible
       FROM event_extra_slot_allocations esa
+      JOIN events e ON e.id = esa.event_id
       JOIN users u ON u.id = esa.beneficiary_user_id
      WHERE esa.id = $1::bigint";
+
+fn in_app_copy_for_single_recipient(
+    event_type: &str,
+    decision: Option<&str>,
+) -> (&'static str, &'static str, &'static str) {
+    match event_type {
+        ATTENDEE_APPLICATION_RECEIVED => (
+            "Registration application received",
+            "Your registration application for ",
+            " has been received and is pending review.",
+        ),
+        ATTENDEE_APPLICATION_REVIEWED => match decision {
+            Some("approve") => (
+                "Registration approved",
+                "Your registration for ",
+                " has been approved.",
+            ),
+            _ => (
+                "Registration update",
+                "Your registration for ",
+                " was not approved.",
+            ),
+        },
+        WAITLIST_JOINED => (
+            "Added to waitlist",
+            "You joined the waitlist for ",
+            ".",
+        ),
+        WAITLIST_PROMOTED => (
+            "Promoted from waitlist",
+            "A spot opened up for ",
+            ". Your application is now pending review.",
+        ),
+        EXTRA_SLOT_ALLOCATED => (
+            "Extra capacity slot allocated",
+            "An extra capacity slot was allocated to your application for ",
+            ".",
+        ),
+        SPEAKER_FALLBACK_UNAVAILABLE => (
+            "Speaker fallback unavailable",
+            "The attendee fallback for your speaker proposal at ",
+            " could not be activated.",
+        ),
+        SPEAKER_SUBMISSION_RECEIVED => (
+            "Speaker proposal received",
+            "Your speaker proposal for ",
+            " has been received.",
+        ),
+        SPEAKER_SUBMISSION_REVIEWED => match decision {
+            Some("approve") => (
+                "Speaker proposal approved",
+                "Your speaker proposal for ",
+                " has been approved.",
+            ),
+            _ => (
+                "Speaker proposal update",
+                "Your speaker proposal for ",
+                " was not selected.",
+            ),
+        },
+        SPEAKER_SUBMISSION_REVOKED => (
+            "Speaker approval revoked",
+            "Your speaker approval for ",
+            " has been revoked.",
+        ),
+        SPEAKER_SUBMISSION_REVISION_REQUESTED => (
+            "Speaker proposal revision requested",
+            "Organizers requested revisions to your speaker proposal for ",
+            ".",
+        ),
+        _ => (
+            "Event notification",
+            "You have an update regarding ",
+            ".",
+        ),
+    }
+}
 
 #[doc(hidden)]
 pub async fn create_single_recipient_in_tx(
@@ -186,6 +295,8 @@ pub async fn create_single_recipient_in_tx(
         return Ok(SingleRecipientStep::LeaseLost);
     };
     let (notification_type, email_dedupe_key) = single_recipient_spec(&st)?;
+    let (in_app_title, in_app_prefix, in_app_suffix) =
+        in_app_copy_for_single_recipient(st.event_type.as_str(), st.decision.as_deref());
     let policy = email_ownership_policies::load_effective_policy(tx).await?;
     let is_submission = matches!(
         st.event_type.as_str(),
@@ -211,6 +322,18 @@ pub async fn create_single_recipient_in_tx(
                 r"WITH target AS (
     {target_sql}
 ),
+ins_in_app AS (
+    INSERT INTO user_notifications
+           (pid, user_id, event_id, outbox_event_id, notification_type, dedupe_key,
+            title, body, target_path, created_at, updated_at)
+    SELECT gen_random_uuid(), t.user_id, t.event_id, $3::bigint, $2::text, $4::text,
+           $6::text,
+           $7::text || COALESCE(NULLIF(left(btrim(regexp_replace(t.event_title, E'[\r\n\t]+', ' ', 'g')), 140), ''), 'this event') || $8::text,
+           '/me/participations', now(), now()
+      FROM target t
+     WHERE t.in_app_eligible
+    ON CONFLICT (dedupe_key) DO NOTHING
+),
 ins AS (
     INSERT INTO email_notifications
            (pid, notification_type, user_id, event_id, outbox_event_id,
@@ -218,7 +341,7 @@ ins AS (
     SELECT gen_random_uuid(), $2::text, t.user_id, t.event_id, $3::bigint,
            t.email, $4::text, 'pending', now(), now()
       FROM target t
-     WHERE t.eligible
+     WHERE t.email_eligible
     ON CONFLICT (dedupe_key) DO NOTHING
     RETURNING id
 )
@@ -231,6 +354,9 @@ SELECT (SELECT count(*) FROM target) AS target_count,
                 outbox_id.into(),
                 email_dedupe_key.into(),
                 policy.require_email_ownership_for_event_emails.into(),
+                in_app_title.into(),
+                in_app_prefix.into(),
+                in_app_suffix.into(),
             ],
         ))
         .await?

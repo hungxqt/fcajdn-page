@@ -11,7 +11,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
-    authz::{policies, AccountStatus, Actor},
+    authz::{policies, AccountStatus, Actor, EventStaffRole, Role},
     errors::AppError,
     models::{
         _entities::users,
@@ -30,7 +30,7 @@ use crate::{
         },
         events::{self, EventStatus},
     },
-    services::{begin_locking_tx, outbox, waitlist},
+    services::{begin_locking_tx, event_staff, outbox, waitlist},
     settings::{AppSettings, RegistrationSettings, WaitlistSettings},
 };
 
@@ -59,6 +59,7 @@ pub(crate) struct LockedReviewContext {
     pub(crate) extra_slots: Vec<ExtraSlotModel>,
     pub(crate) applicant: users::Model,
     pub(crate) admin_row: users::Model,
+    pub(crate) staff_role: Option<EventStaffRole>,
 }
 
 pub(crate) async fn load_reviewer_opt(
@@ -80,6 +81,8 @@ pub(crate) async fn lock_application_for_review(
     admin: &Actor,
     registration_pid: Uuid,
 ) -> Result<LockedReviewContext, AppError> {
+    event_staff::ensure_organizer_or_admin_candidate(tx, admin).await?;
+
     // Pre-read (unlocked) to discover parent event_id and participant user_id for global lock order.
     let part_pre = event_participations::Entity::find()
         .filter(event_participations::Column::Pid.eq(registration_pid))
@@ -97,6 +100,9 @@ pub(crate) async fn lock_application_for_review(
         .one(tx)
         .await?
         .ok_or(AppError::NotFound)?;
+    if admin.role != Role::Admin && event.status_enum()? == EventStatus::Draft {
+        return Err(AppError::NotFound);
+    }
 
     // 2. event_participations FOR UPDATE
     let part = event_participations::Model::find_by_id_for_update(tx, part_pre.id)
@@ -109,6 +115,11 @@ pub(crate) async fn lock_application_for_review(
 
     // 4. event_extra_slot_allocations FOR UPDATE (ascending id, `5.13.2`)
     let extra_slots = ExtraSlotModel::find_for_participation_for_update(tx, part.id).await?;
+
+    // 4b. event_staff_assignments FOR SHARE (strictly before `users FOR SHARE`)
+    let staff_role =
+        event_staff::lock_event_staff_role_in_tx(tx, event.id, event.status_enum()?, admin)
+            .await?;
 
     // 5. users FOR SHARE in ascending id order
     let user_ids = sorted_unique_pair(admin.id, part.user_id);
@@ -124,7 +135,7 @@ pub(crate) async fn lock_application_for_review(
         .cloned()
         .ok_or(AppError::Unauthorized)?;
 
-    // Active admin & self-review prevention BEFORE status/idempotency checks (design 7.10, 8.12.1)
+    // Active caller, scoped staff check, & self-review prevention BEFORE status/idempotency checks.
     let fresh_admin = Actor {
         id: admin_row.id,
         pid: admin_row.pid,
@@ -132,7 +143,12 @@ pub(crate) async fn lock_application_for_review(
         status: admin_row.account_status()?,
     };
     if fresh_admin.status != AccountStatus::Active
-        || !policies::can_review_attendee_application(&fresh_admin, part.user_id)
+        || !policies::can_review_attendee_application_for_event(
+            &fresh_admin,
+            admin_row.email_verified_at.is_some(),
+            staff_role,
+            part.user_id,
+        )
     {
         return Err(AppError::Forbidden);
     }
@@ -144,6 +160,7 @@ pub(crate) async fn lock_application_for_review(
         extra_slots,
         applicant,
         admin_row,
+        staff_role,
     })
 }
 
@@ -202,7 +219,7 @@ pub async fn approve_with_priority_in_tx_with_outbox(
     override_priority: bool,
     override_reason: Option<String>,
 ) -> Result<(AttendeeReviewOutcome, Option<i64>), AppError> {
-    ensure_active_review_admin(admin)?;
+    event_staff::ensure_organizer_or_admin_candidate(tx, admin).await?;
     let cleaned_note = normalize_optional_review_note(review_note, settings)?;
     let cleaned_override_reason = normalize_optional_approval_override_reason(override_reason)?;
     let pid = parse_pid(registration_pid)?;
@@ -224,6 +241,9 @@ pub async fn approve_with_priority_in_tx_with_outbox(
         .one(tx)
         .await?
         .ok_or(AppError::NotFound)?;
+    if admin.role != Role::Admin && event.status_enum()? == EventStatus::Draft {
+        return Err(AppError::NotFound);
+    }
 
     // (2) Lock all `pending` attendee rows of `event.id` plus `part_pre.id` in ascending `id` order
     let locked_parts = event_participations::Entity::find()
@@ -265,6 +285,11 @@ pub async fn approve_with_priority_in_tx_with_outbox(
         Vec::new()
     };
 
+    // (4b) Lock `event_staff_assignments FOR SHARE` strictly before `users FOR SHARE`
+    let staff_role =
+        event_staff::lock_event_staff_role_in_tx(tx, event.id, event.status_enum()?, admin)
+            .await?;
+
     // (5) Lock `users (actor ∪ applicant ∪ optional skipped_head_user)` in ascending `id` `FOR SHARE`
     let mut user_ids = vec![admin.id, part.user_id];
     if let Some(head) = priority_ranks.first() {
@@ -282,7 +307,7 @@ pub async fn approve_with_priority_in_tx_with_outbox(
         .cloned()
         .ok_or(AppError::Unauthorized)?;
 
-    // Active admin & self-review prevention BEFORE idempotency (`7.10`, `8.12.1`, `tc_app_18`)
+    // Active caller, scoped staff check, & self-review prevention BEFORE idempotency (`7.10`, `8.12.1`, `tc_app_18`)
     let fresh_admin = Actor {
         id: admin_row.id,
         pid: admin_row.pid,
@@ -290,7 +315,12 @@ pub async fn approve_with_priority_in_tx_with_outbox(
         status: admin_row.account_status()?,
     };
     if fresh_admin.status != AccountStatus::Active
-        || !policies::can_review_attendee_application(&fresh_admin, part.user_id)
+        || !policies::can_review_attendee_application_for_event(
+            &fresh_admin,
+            admin_row.email_verified_at.is_some(),
+            staff_role,
+            part.user_id,
+        )
     {
         return Err(AppError::Forbidden);
     }
@@ -569,7 +599,7 @@ pub async fn approve_v110(
     override_priority: bool,
     override_reason: Option<String>,
 ) -> Result<AttendeeReviewOutcome, AppError> {
-    ensure_active_review_admin(admin)?;
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
     let settings = AppSettings::get(ctx)?;
     let cleaned_note = normalize_optional_review_note(review_note, &settings.registration)?;
     let cleaned_override_reason = normalize_optional_approval_override_reason(override_reason)?;
@@ -643,7 +673,7 @@ pub async fn reject_in_tx_full(
     registration_pid: &str,
     review_note: &str,
 ) -> Result<(AttendeeReviewOutcome, Option<i64>, Vec<i64>), AppError> {
-    ensure_active_review_admin(admin)?;
+    event_staff::ensure_organizer_or_admin_candidate(tx, admin).await?;
     let cleaned_note = normalize_required_review_note(review_note, settings)?;
     let pid = parse_pid(registration_pid)?;
 
@@ -766,7 +796,7 @@ pub async fn reject(
     registration_pid: &str,
     review_note: &str,
 ) -> Result<AttendeeReviewOutcome, AppError> {
-    ensure_active_review_admin(admin)?;
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
     let settings = AppSettings::get(ctx)?;
     let cleaned_note = normalize_required_review_note(review_note, &settings.registration)?;
     let _ = parse_pid(registration_pid)?;

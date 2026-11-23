@@ -68,6 +68,7 @@ async fn parallel_event_and_session_feedback_upserts_never_500_and_preserve_sing
             notes_to_admin: None,
             attendee_fallback_requested: None,
             attendee_fallback_reason: None,
+            attendee_fallback_answers: vec![],
             speaker_share_slides: None,
             save_as_default_bio: None,
         },

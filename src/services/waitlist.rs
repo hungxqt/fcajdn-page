@@ -50,7 +50,7 @@ use crate::{
         events::{self, EventStatus},
     },
     services::{
-        begin_locking_tx, fetch_page, outbox,
+        begin_locking_tx, event_staff, fetch_page, outbox,
         participation::{
             self, guarded_transition_attendee, lock_application_for_review, normalize_reason,
             normalize_required_review_note, not_open_reason, AdminApplicationRow,
@@ -565,6 +565,26 @@ pub async fn join_in_tx(
     ),
     AppError,
 > {
+    join_with_answers_in_tx(tx, actor, settings, event_pid, reason, &[]).await
+}
+
+/// [`join_in_tx`] with custom intake question answers (`Finding 29`, `API-65`).
+pub async fn join_with_answers_in_tx(
+    tx: &DatabaseTransaction,
+    actor: &Actor,
+    settings: &RegistrationSettings,
+    event_pid: &str,
+    reason: &str,
+    intake_answers: &[crate::models::attendee_application_answers::IntakeAnswerInput],
+) -> Result<
+    (
+        event_participations::Model,
+        AttendeeAppModel,
+        events::Model,
+        Option<i64>,
+    ),
+    AppError,
+> {
     match actor.status {
         AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
         status if !policies::can_join_waitlist(status) => return Err(AppError::AccountSuspended),
@@ -593,6 +613,17 @@ pub async fn join_in_tx(
             reason: not_open_reason(event_status),
         });
     }
+
+    // Validate intake questions under the event lock before checking seat/list state so stale forms
+    // return 422 `invalid_intake_questions`.
+    let active_questions =
+        crate::models::event_intake_questions::Model::find_active_for_event(tx, event.id).await?;
+    let validated_answers =
+        crate::models::event_intake_questions::Model::validate_submission_answers(
+            &active_questions,
+            intake_answers,
+            "answers.",
+        )?;
 
     let participations =
         event_participations::Model::find_all_for_update(tx, event.id, actor.id).await?;
@@ -642,6 +673,13 @@ pub async fn join_in_tx(
     .insert(tx)
     .await?;
 
+    crate::models::attendee_application_answers::Model::insert_batch_in_tx(
+        tx,
+        application.id,
+        &validated_answers,
+    )
+    .await?;
+
     let outbox_id = outbox::insert_waitlist_joined(tx, application.id, SOURCE_TYPE_DIRECT).await?;
     Ok((participation_row, application, event, outbox_id))
 }
@@ -656,6 +694,17 @@ pub async fn join(
     event_pid: &str,
     reason: &str,
 ) -> Result<(event_participations::Model, AttendeeAppModel, events::Model), AppError> {
+    join_with_answers(ctx, actor, event_pid, reason, &[]).await
+}
+
+/// Join the waiting list with intake answers (`API-65`, `Finding 29`).
+pub async fn join_with_answers(
+    ctx: &AppContext,
+    actor: &Actor,
+    event_pid: &str,
+    reason: &str,
+    intake_answers: &[crate::models::attendee_application_answers::IntakeAnswerInput],
+) -> Result<(event_participations::Model, AttendeeAppModel, events::Model), AppError> {
     match actor.status {
         AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
         status if !policies::can_join_waitlist(status) => return Err(AppError::AccountSuspended),
@@ -666,12 +715,13 @@ pub async fn join(
     let _ = parse_pid(event_pid)?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
-    let (participation_row, application, event, outbox_id) = join_in_tx(
+    let (participation_row, application, event, outbox_id) = join_with_answers_in_tx(
         &tx,
         actor,
         &settings.registration,
         event_pid,
         &cleaned_reason,
+        intake_answers,
     )
     .await?;
     tx.commit().await?;
@@ -782,6 +832,7 @@ impl WaitlistFilter {
 pub struct WaitlistRow {
     pub participation: event_participations::Model,
     pub application: Option<AttendeeAppModel>,
+    pub answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
     pub event: events::Model,
     pub applicant: users::Model,
     pub applicant_attendance: UserAttendanceSummary,
@@ -811,9 +862,8 @@ pub async fn admin_list(
     filter: WaitlistFilter,
     page: &PageParams,
 ) -> Result<PageResponse<WaitlistRow>, AppError> {
-    if !policies::can_manage_waitlist(actor.role, actor.status) {
-        return Err(AppError::Forbidden);
-    }
+    let scope =
+        event_staff::resolve_cross_event_list_scope(&ctx.db, actor, filter.event_id).await?;
     let settings = AppSettings::get(ctx)?;
 
     let mut select = event_participations::Entity::find()
@@ -825,7 +875,7 @@ pub async fn admin_list(
                 .eq(ParticipationType::Attendee.as_str()),
         )
         .filter(event_participations::Column::Status.eq(RegistrationStatus::Waitlisted.as_str()));
-    if let Some(event_pid) = filter.event_id {
+    if let Some(event_pid) = scope.as_ref().map(|(e, _)| e.pid).or(filter.event_id) {
         select = select.filter(events::Column::Pid.eq(event_pid));
     }
     match filter.lifecycle {
@@ -907,6 +957,12 @@ pub async fn admin_list(
         .collect();
     let part_ids: Vec<i64> = fetched.page.iter().map(|p| p.id).collect();
     let apps = AttendeeAppModel::find_map_by_participation_ids(&ctx.db, &part_ids).await?;
+    let app_ids: Vec<i64> = apps.values().map(|a| a.id).collect();
+    let mut answers_by_app_id =
+        crate::models::attendee_application_answers::Model::find_views_by_application_ids(
+            &ctx.db, &app_ids,
+        )
+        .await?;
     let source_pids = participation::source_submission_pids(&ctx.db, apps.values()).await?;
     let positions = fifo_positions_for_events(&ctx.db, &event_ids).await?;
     let eligible_general_pending_counts =
@@ -937,6 +993,10 @@ pub async fn admin_list(
             .copied()
             .unwrap_or_default();
         let application = apps.get(&part.id).cloned();
+        let answers = application
+            .as_ref()
+            .and_then(|a| answers_by_app_id.remove(&a.id))
+            .unwrap_or_default();
         let source_submission_pid = application
             .as_ref()
             .and_then(|a| a.source_speaker_submission_id)
@@ -980,6 +1040,7 @@ pub async fn admin_list(
             fifo_position,
             participation: part,
             application,
+            answers,
             event,
             applicant,
             applicant_attendance,
@@ -1076,9 +1137,7 @@ pub async fn promote(
     override_fifo: bool,
     override_reason: Option<&str>,
 ) -> Result<AdminApplicationRow, AppError> {
-    if !policies::can_manage_waitlist(admin.role, admin.status) {
-        return Err(AppError::Forbidden);
-    }
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
     let settings = AppSettings::get(ctx)?;
     let reason = if override_fifo {
         Some(normalize_override_reason(
@@ -1123,7 +1182,12 @@ async fn promote_in_tx(
         role: ctx.admin_row.role()?,
         status: ctx.admin_row.account_status()?,
     };
-    if !policies::can_promote_waitlist_entry(&fresh_admin, ctx.part.user_id) {
+    if !policies::can_promote_waitlist_entry_for_event(
+        &fresh_admin,
+        ctx.admin_row.email_verified_at.is_some(),
+        ctx.staff_role,
+        ctx.part.user_id,
+    ) {
         return Err(AppError::Forbidden);
     }
 
@@ -1276,9 +1340,7 @@ pub async fn promote_next(
     count: Option<i64>,
     confirm_over_capacity: bool,
 ) -> Result<PromoteNextOutcome, AppError> {
-    if !policies::can_manage_waitlist(admin.role, admin.status) {
-        return Err(AppError::Forbidden);
-    }
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
     let settings = AppSettings::get(ctx)?;
     let max = i64::try_from(settings.waitlist.max_batch_promote).unwrap_or(i64::MAX);
     let requested = count.unwrap_or(1);
@@ -1296,12 +1358,17 @@ pub async fn promote_next(
     let event = events::Model::find_by_pid_for_update(&tx, pid)
         .await?
         .ok_or(AppError::NotFound)?;
-    not_open_for_waitlist_action(&event)?;
+    if admin.role != Role::Admin && event.status_enum()? == EventStatus::Draft {
+        return Err(AppError::NotFound);
+    }
 
     let candidates = select_and_lock_fifo_candidates(&tx, event.id, requested).await?;
     let candidate_user_ids: Vec<i64> = candidates.iter().map(|c| c.user_id).collect();
     let part_ids: Vec<i64> = candidates.iter().map(|c| c.id).collect();
     let mut apps = lock_applications(&tx, &part_ids).await?;
+    let staff_role =
+        event_staff::lock_event_staff_role_in_tx(&tx, event.id, event.status_enum()?, admin)
+            .await?;
     let mut user_ids = candidate_user_ids.clone();
     user_ids.push(admin.id);
     let user_rows = crate::models::users::Model::find_by_ids_for_share(&tx, &user_ids).await?;
@@ -1315,7 +1382,17 @@ pub async fn promote_next(
         role: admin_row.role()?,
         status: admin_row.account_status()?,
     };
-    if !policies::can_promote_waitlist_batch(&fresh_admin, &candidate_user_ids) {
+    let admin_verified = admin_row.email_verified_at.is_some();
+    if !policies::can_manage_waitlist_for_event(&fresh_admin, admin_verified, staff_role) {
+        return Err(AppError::Forbidden);
+    }
+    not_open_for_waitlist_action(&event)?;
+    if !policies::can_promote_waitlist_batch_for_event(
+        &fresh_admin,
+        admin_verified,
+        staff_role,
+        &candidate_user_ids,
+    ) {
         return Err(AppError::Forbidden);
     }
     let user_pids: HashMap<i64, Uuid> = user_rows.iter().map(|u| (u.id, u.pid)).collect();
@@ -1436,9 +1513,7 @@ pub async fn reject(
     registration_pid: &str,
     review_note: &str,
 ) -> Result<AdminApplicationRow, AppError> {
-    if !policies::can_manage_waitlist(admin.role, admin.status) {
-        return Err(AppError::Forbidden);
-    }
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
     let settings = AppSettings::get(ctx)?;
     let note = normalize_required_review_note(review_note, &settings.registration)?;
     let pid = parse_pid(registration_pid)?;
@@ -1471,7 +1546,12 @@ async fn reject_in_tx(
         role: ctx.admin_row.role()?,
         status: ctx.admin_row.account_status()?,
     };
-    if !policies::can_reject_waitlist_entry(&fresh_admin, ctx.part.user_id) {
+    if !policies::can_reject_waitlist_entry_for_event(
+        &fresh_admin,
+        ctx.admin_row.email_verified_at.is_some(),
+        ctx.staff_role,
+        ctx.part.user_id,
+    ) {
         return Err(AppError::Forbidden);
     }
 

@@ -59,5 +59,8 @@ pub fn middleware_stack(ctx: &AppContext) -> Vec<Box<dyn MiddlewareLayer>> {
         "logger",
         Box::new(crate::request_log::SafeRequestLog::new(ctx)),
     );
+    // Finding 26: Loco applies middleware_stack LIFO, so pushing last makes HttpMetricsLayer
+    // outermost on the wire (capturing `catch_panic` 500s and `limit_payload` 413s).
+    stack.push(Box::new(crate::http_metrics::HttpMetricsLayer));
     stack
 }

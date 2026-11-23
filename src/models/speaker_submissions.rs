@@ -233,7 +233,7 @@ pub struct ProposalContentPatch {
     pub speaker_share_slides: Option<bool>,
 }
 
-/// Admin schedule slot and two-party slide-sharing persistence fields (`API-73`).
+/// Admin schedule slot, two-party slide-sharing, and post-event resource moderation (`API-73`).
 #[derive(Debug, Clone)]
 pub struct ScheduleAndSharingUpdate {
     pub session_starts_at: Option<DateTimeWithTimeZone>,
@@ -241,6 +241,9 @@ pub struct ScheduleAndSharingUpdate {
     pub session_room: Option<Option<String>>,
     pub display_order: Option<i32>,
     pub admin_share_slides_approved: Option<bool>,
+    pub recording_url: Option<Option<String>>,
+    pub repo_url: Option<Option<String>>,
+    pub resources_locked_by_admin: Option<bool>,
 }
 
 impl ActiveModel {
@@ -344,7 +347,27 @@ impl ActiveModel {
         self.touch_updated_at(db, now).await
     }
 
-    /// Persist admin schedule slot and slide-sharing approval changes (`API-73`).
+    /// Update owner `recording_url` and `repo_url` links (`API-129`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn set_owner_resources<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        recording_url: Option<Option<String>>,
+        repo_url: Option<Option<String>>,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        if let Some(val) = recording_url {
+            self.recording_url = sea_orm::ActiveValue::Set(val);
+        }
+        if let Some(val) = repo_url {
+            self.repo_url = sea_orm::ActiveValue::Set(val);
+        }
+        self.touch_updated_at(db, now).await
+    }
+
+    /// Persist admin schedule slot, slide-sharing approval, and resource moderation (`API-73`).
     ///
     /// # Errors
     /// A database error.
@@ -364,6 +387,15 @@ impl ActiveModel {
         }
         if let Some(approved) = update.admin_share_slides_approved {
             self.admin_share_slides_approved = sea_orm::ActiveValue::Set(approved);
+        }
+        if let Some(recording_url) = update.recording_url {
+            self.recording_url = sea_orm::ActiveValue::Set(recording_url);
+        }
+        if let Some(repo_url) = update.repo_url {
+            self.repo_url = sea_orm::ActiveValue::Set(repo_url);
+        }
+        if let Some(locked) = update.resources_locked_by_admin {
+            self.resources_locked_by_admin = sea_orm::ActiveValue::Set(locked);
         }
         self.touch_updated_at(db, now).await
     }

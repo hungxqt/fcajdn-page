@@ -41,6 +41,13 @@ mod m20261904_000001_add_user_speaker_profile_fields;
 mod m20261905_000001_add_user_totp_mfa;
 mod m20261906_000001_add_smtp_rate_limits;
 mod m20261907_000001_hard_delete_event_announcements;
+mod m20262001_000001_add_event_staff_assignments;
+mod m20262002_000001_add_email_suppressions_and_delivery_events;
+mod m20262003_000001_add_user_notifications;
+mod m20262004_000001_add_backup_runs_and_missing_indexes;
+mod m20262005_000001_add_knowledge_hub_and_certificates;
+mod m20262006_000001_add_http_rate_limits;
+mod m20262007_000001_add_event_intake_questions;
 
 pub struct Migrator;
 
@@ -87,6 +94,13 @@ impl MigratorTrait for Migrator {
             Box::new(m20261905_000001_add_user_totp_mfa::Migration),
             Box::new(m20261906_000001_add_smtp_rate_limits::Migration),
             Box::new(m20261907_000001_hard_delete_event_announcements::Migration),
+            Box::new(m20262001_000001_add_event_staff_assignments::Migration),
+            Box::new(m20262002_000001_add_email_suppressions_and_delivery_events::Migration),
+            Box::new(m20262003_000001_add_user_notifications::Migration),
+            Box::new(m20262004_000001_add_backup_runs_and_missing_indexes::Migration),
+            Box::new(m20262005_000001_add_knowledge_hub_and_certificates::Migration),
+            Box::new(m20262006_000001_add_http_rate_limits::Migration),
+            Box::new(m20262007_000001_add_event_intake_questions::Migration),
             // inject-above (do not remove this comment)
         ]
     }

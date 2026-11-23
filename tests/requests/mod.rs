@@ -45,5 +45,11 @@ pub mod lifecycle_emails;
 pub mod program_agenda_and_slides;
 
 pub mod announcements;
+pub mod certificates;
+pub mod email_suppressions;
+pub mod event_staff;
+pub mod intake_questions;
+pub mod metrics;
 pub mod seo;
 pub mod speakers;
+pub mod user_notifications;

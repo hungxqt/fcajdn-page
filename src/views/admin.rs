@@ -360,6 +360,10 @@ pub struct AdminOpsEmailHealthView {
     pub pending_stale_1h: i64,
     #[ts(type = "number")]
     pub expired_leases_5m: i64,
+    #[ts(type = "number")]
+    pub bounces_24h: i64,
+    #[ts(type = "number")]
+    pub complaints_24h: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -429,6 +433,15 @@ pub struct AdminOpsStorageCleanupHealthView {
     pub event_banners_retired_unpurged_24h: i64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AdminOpsBackupHealthView {
+    #[ts(type = "number | null")]
+    pub last_backup_age_secs: Option<i64>,
+    #[ts(type = "number | null")]
+    pub last_backup_size_bytes: Option<i64>,
+    pub healthy: bool,
+}
+
 /// `GET /api/v1/admin/ops/health` response (`API-101`, Finding 11).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct AdminOpsHealthView {
@@ -440,6 +453,7 @@ pub struct AdminOpsHealthView {
     pub queue: AdminOpsQueueHealthView,
     pub invariants: AdminOpsInvariantsHealthView,
     pub storage_cleanup: AdminOpsStorageCleanupHealthView,
+    pub backup: AdminOpsBackupHealthView,
 }
 
 impl AdminOpsHealthView {
@@ -464,6 +478,8 @@ impl AdminOpsHealthView {
                 failed_1h: s.email_failed_1h,
                 pending_stale_1h: s.email_pending_stale_1h,
                 expired_leases_5m: s.expired_email_leases_5m,
+                bounces_24h: s.email_bounces_24h,
+                complaints_24h: s.email_complaints_24h,
             },
             queue: AdminOpsQueueHealthView {
                 queued: s.queue_queued,
@@ -498,6 +514,11 @@ impl AdminOpsHealthView {
                 event_banners_stale_pending: s.event_banners_stale_pending,
                 event_banners_retired_unpurged_1h: s.event_banners_retired_unpurged_1h,
                 event_banners_retired_unpurged_24h: s.event_banners_retired_unpurged_24h,
+            },
+            backup: AdminOpsBackupHealthView {
+                last_backup_age_secs: s.last_backup_age_secs,
+                last_backup_size_bytes: s.last_backup_size_bytes,
+                healthy: !s.backup_stale && !s.backup_missing,
             },
         }
     }

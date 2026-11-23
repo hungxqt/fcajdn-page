@@ -10,7 +10,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::{
-    authz::{policies, Actor},
+    authz::{policies, Actor, EventStaffRole},
     errors::AppError,
     extractors::listing::{invalid_sort, PageParams},
     models::{
@@ -21,11 +21,11 @@ use crate::{
             users,
         },
         event_participations::{ParticipationType, SpeakerParticipationStatus},
-        speaker_profiles, speaker_submission_files,
+        events as events_model, speaker_profiles, speaker_submission_files,
         speaker_submissions as speaker_submissions_model,
     },
     services::{
-        fetch_page,
+        event_staff, fetch_page,
         participation::{self, TimeFilter},
     },
 };
@@ -258,9 +258,9 @@ pub async fn admin_list(
     )>,
     AppError,
 > {
-    if !admin.is_admin() {
-        return Err(AppError::Forbidden);
-    }
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
+    let filter_event_pid = filter.event_id.as_deref().map(parse_pid).transpose()?;
+    let scope = event_staff::resolve_cross_event_list_scope(&ctx.db, admin, filter_event_pid).await?;
 
     let mut select = speaker_submissions::Entity::find().join(
         JoinType::InnerJoin,
@@ -275,11 +275,10 @@ pub async fn admin_list(
             .filter(search_cond);
     }
 
-    if let Some(event_pid_str) = filter.event_id {
-        let event_pid = parse_pid(&event_pid_str)?;
-        let event = events::Entity::find()
-            .filter(events::Column::Pid.eq(event_pid))
-            .one(&ctx.db)
+    if let Some((event, _)) = scope {
+        select = select.filter(event_participations::Column::EventId.eq(event.id));
+    } else if let Some(pid) = filter_event_pid {
+        let event = events_model::Model::find_by_pid(&ctx.db, pid)
             .await?
             .ok_or(AppError::NotFound)?;
         select = select.filter(event_participations::Column::EventId.eq(event.id));
@@ -376,9 +375,7 @@ pub async fn admin_get(
     ),
     AppError,
 > {
-    if !admin.is_admin() {
-        return Err(AppError::Forbidden);
-    }
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
 
     let pid = parse_pid(submission_pid)?;
 
@@ -395,6 +392,14 @@ pub async fn admin_get(
         .one(&ctx.db)
         .await?
         .ok_or(AppError::NotFound)?;
+    let _ = event_staff::require_event_access(
+        &ctx.db,
+        event.id,
+        event.status_enum()?,
+        admin,
+        EventStaffRole::CoOrganizer,
+    )
+    .await?;
 
     let applicant = users::Entity::find_by_id(part.user_id)
         .one(&ctx.db)

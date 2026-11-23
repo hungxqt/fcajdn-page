@@ -18,7 +18,7 @@ use crate::{
     controllers::events::{EventListQuery, TITLE_MAX, TITLE_MIN},
     errors::AppError,
     extractors::{
-        current_user::RequireAdmin,
+        current_user::{RequireAdmin, StaffOrAdmin},
         listing::{lenient_u64, PageParams},
         valid_json::{
             double_option, https_required, multi_line, multi_line_nonempty_opt, multi_line_opt,
@@ -221,6 +221,21 @@ pub struct CancelParams {
     pub reason: String,
 }
 
+#[derive(Debug, Default, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct EventRecapParams {
+    #[serde(
+        default,
+        deserialize_with = "crate::extractors::valid_json::multi_line_nonempty_double_option"
+    )]
+    pub recap_markdown: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::extractors::valid_json::single_line_nonempty_double_option"
+    )]
+    pub recording_url: Option<Option<String>>,
+}
+
 #[derive(Debug, Deserialize, Validate)]
 pub struct AttendeesQuery {
     pub status: Option<String>,
@@ -368,7 +383,15 @@ async fn admin_event_view(
 ) -> Result<AdminEventView> {
     let counts = events::load_admin_event_counts(ctx, actor, event).await?;
     let banner = event_banners::Model::find_active_for_event(&ctx.db, event.id).await?;
-    Ok(AdminEventView::from_counts(event, counts).with_banner(banner.as_ref()))
+    let intake_questions =
+        crate::models::event_intake_questions::Model::find_active_for_event(&ctx.db, event.id)
+            .await?
+            .iter()
+            .map(crate::views::intake_questions::IntakeQuestionView::from)
+            .collect();
+    Ok(AdminEventView::from_counts(event, counts)
+        .with_banner(banner.as_ref())
+        .with_intake_questions(intake_questions))
 }
 
 /// `GET /api/v1/admin/events` (API-30): every event, drafts included.
@@ -587,6 +610,40 @@ async fn cancel(
     format::json(admin_event_view(&ctx, &admin.actor, &event).await?)
 }
 
+/// `PATCH /api/v1/admin/events/{event_id}/recap` (`API-128`, `StaffOrAdmin`: global Admin or
+/// event `co_organizer`).
+#[debug_handler]
+async fn update_recap(
+    State(ctx): State<AppContext>,
+    StaffOrAdmin(staff): StaffOrAdmin,
+    Path(event_id): Path<String>,
+    ValidJson(params): ValidJson<EventRecapParams>,
+) -> Result<Response> {
+    let event = events::update_recap(
+        &ctx,
+        &staff.actor,
+        &event_id,
+        events::EventRecapPatch {
+            recap_markdown: params.recap_markdown,
+            recording_url: params.recording_url,
+        },
+    )
+    .await?;
+    let counts = events::compute_admin_event_counts(&ctx, &event).await?;
+    let banner = event_banners::Model::find_active_for_event(&ctx.db, event.id).await?;
+    let intake_questions =
+        crate::models::event_intake_questions::Model::find_active_for_event(&ctx.db, event.id)
+            .await?
+            .iter()
+            .map(crate::views::intake_questions::IntakeQuestionView::from)
+            .collect();
+    format::json(
+        AdminEventView::from_counts(&event, counts)
+            .with_banner(banner.as_ref())
+            .with_intake_questions(intake_questions),
+    )
+}
+
 /// Body of `POST /admin/events/{event_id}/waitlist/promote-next` (API-68, design 8.24.3); `{}` is allowed.
 #[derive(Debug, Default, Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
@@ -602,7 +659,7 @@ pub struct PromoteNextParams {
 #[debug_handler]
 async fn promote_next(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(event_id): Path<String>,
     OptionalValidJson(params): OptionalValidJson<PromoteNextParams>,
 ) -> Result<Response> {
@@ -745,7 +802,7 @@ async fn list_extra_slots(
 #[debug_handler]
 async fn attendees(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(event_id): Path<String>,
     ValidQuery(query): ValidQuery<AttendeesQuery>,
 ) -> Result<Response> {
@@ -755,12 +812,9 @@ async fn attendees(
         query.stale_hours,
         query.sort.as_deref(),
     )?;
-    let (page, summary) =
-        registrations::list_attendees_v14(&ctx, &admin.actor, &event_id, filter, &query.page)
+    let (page, summary, event) =
+        registrations::list_attendees_v14_with_event(&ctx, &admin.actor, &event_id, filter, &query.page)
             .await?;
-    let event = events::get_for_viewer(&ctx, Some(&admin.actor), &event_id)
-        .await?
-        .event;
     let data = page
         .page
         .into_iter()
@@ -825,11 +879,25 @@ async fn roster_csv(
         participation_type,
     )
     .await?;
-    let csv = crate::views::roster_csv::render_roster_csv(
+    let active_questions =
+        crate::models::event_intake_questions::Model::find_active_for_event(&ctx.db, event.id)
+            .await?;
+    let answers_by_application = if active_questions.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        let app_ids: Vec<i64> = rows.iter().filter_map(|r| r.application_id).collect();
+        crate::models::attendee_application_answers::Model::find_views_by_application_ids(
+            &ctx.db, &app_ids,
+        )
+        .await?
+    };
+    let csv = crate::views::roster_csv::render_roster_csv_with_intake(
         &rows,
         event_status,
         event.starts_at,
         Utc::now(),
+        &active_questions,
+        &answers_by_application,
     );
     let disposition = format!(r#"attachment; filename="event-{}-roster.csv""#, event.pid);
 
@@ -846,6 +914,60 @@ async fn roster_csv(
         .into_response())
 }
 
+#[derive(Debug, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct PutIntakeQuestionsParams {
+    pub questions: Vec<crate::models::event_intake_questions::UpsertIntakeQuestionInput>,
+}
+
+fn render_intake_questions_response(
+    event_id: uuid::Uuid,
+    active: &[crate::models::event_intake_questions::AdminIntakeQuestionRow],
+    archived: &[crate::models::event_intake_questions::AdminIntakeQuestionRow],
+) -> crate::views::intake_questions::AdminIntakeQuestionsResponse {
+    use crate::views::intake_questions::{
+        AdminIntakeQuestionView, AdminIntakeQuestionsResponse, MAX_ACTIVE_INTAKE_QUESTIONS,
+    };
+    AdminIntakeQuestionsResponse {
+        event_id,
+        max_active_questions: MAX_ACTIVE_INTAKE_QUESTIONS,
+        active: active
+            .iter()
+            .map(|r| AdminIntakeQuestionView::from_model(&r.question, r.answer_count, r.can_change_type))
+            .collect(),
+        archived: archived
+            .iter()
+            .map(|r| AdminIntakeQuestionView::from_model(&r.question, r.answer_count, r.can_change_type))
+            .collect(),
+    }
+}
+
+/// `GET /api/v1/admin/events/{event_id}/intake-questions` (`API-132`, `StaffOrAdmin`: global
+/// `Admin` or email-verified event `co_organizer`).
+#[debug_handler]
+async fn get_intake_questions(
+    State(ctx): State<AppContext>,
+    StaffOrAdmin(admin): StaffOrAdmin,
+    Path(event_id): Path<String>,
+) -> Result<Response> {
+    let (event_pid, active, archived) =
+        events::get_intake_questions(&ctx, &admin.actor, &event_id).await?;
+    format::json(render_intake_questions_response(event_pid, &active, &archived))
+}
+
+/// `PUT /api/v1/admin/events/{event_id}/intake-questions` (`API-133`, `RequireAdmin`).
+#[debug_handler]
+async fn put_intake_questions(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(event_id): Path<String>,
+    ValidJson(params): ValidJson<PutIntakeQuestionsParams>,
+) -> Result<Response> {
+    let (event_pid, active, archived) =
+        events::put_intake_questions(&ctx, &admin.actor, &event_id, &params.questions).await?;
+    format::json(render_intake_questions_response(event_pid, &active, &archived))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/admin/events")
@@ -860,6 +982,16 @@ pub fn routes() -> Routes {
         .add(
             "/{event_id}",
             patch(update).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}/recap",
+            patch(update_recap).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}/intake-questions",
+            get(get_intake_questions)
+                .put(put_intake_questions)
+                .layer(axum::middleware::map_response(with_no_store)),
         )
         .add(
             "/{event_id}",

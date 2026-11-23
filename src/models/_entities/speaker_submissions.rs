@@ -36,6 +36,9 @@ pub struct Model {
     pub speaker_share_slides: bool,
     pub admin_share_slides_approved: bool,
     pub revision_count: i32,
+    pub recording_url: Option<String>,
+    pub repo_url: Option<String>,
+    pub resources_locked_by_admin: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

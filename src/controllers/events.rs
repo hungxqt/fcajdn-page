@@ -17,7 +17,7 @@ use crate::{
     errors::AppError,
     extractors::{
         current_user::{CurrentUser, OptionalUser},
-        listing::PageParams,
+        listing::{PageParams, PublicPageParams},
         valid_json::{single_line_opt, ValidQuery},
     },
     models::{event_banners, events::Model},
@@ -38,7 +38,7 @@ use crate::{
 pub const TITLE_MIN: u64 = 3;
 pub const TITLE_MAX: u64 = 200;
 
-/// Query parameters for event listings.
+/// Query parameters for admin event listings (`API-30`, allows up to `MAX_PAGE = 1_000_000`).
 #[derive(Debug, Deserialize, Validate)]
 pub struct EventListQuery {
     pub status: Option<String>,
@@ -76,6 +76,44 @@ impl EventListQuery {
     }
 }
 
+/// Bounded query parameters for public event discovery (`API-14`, `page <= MAX_PUBLIC_PAGE = 1_000`).
+#[derive(Debug, Deserialize, Validate)]
+pub struct PublicEventListQuery {
+    pub status: Option<String>,
+    pub date_mode: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub location_type: Option<String>,
+    #[serde(default, deserialize_with = "single_line_opt")]
+    #[validate(length(min = 2, max = 100, message = "q phải từ 2 đến 100 ký tự."))]
+    pub q: Option<String>,
+    pub sort: Option<String>,
+    #[serde(flatten)]
+    #[validate(nested)]
+    pub page: PublicPageParams,
+}
+
+impl PublicEventListQuery {
+    pub fn into_filter(
+        self,
+        scope: ListScope,
+    ) -> std::result::Result<(EventFilter, PageParams), AppError> {
+        let filter = EventFilter::parse(
+            scope,
+            RawEventFilter {
+                status: self.status,
+                date_mode: self.date_mode,
+                from: self.from,
+                to: self.to,
+                location_type: self.location_type,
+                q: self.q,
+                sort: self.sort,
+            },
+        )?;
+        Ok((filter, self.page.to_page_params()))
+    }
+}
+
 /// A page of event rows formatted as `{data: [EventSummaryView], meta}`; `waitlist_available` is
 /// resolved for the whole page with one query (v1.7).
 ///
@@ -101,14 +139,14 @@ pub async fn summary_list(
 pub struct ProgramQuery {
     #[serde(flatten)]
     #[validate(nested)]
-    pub page: PageParams,
+    pub page: PublicPageParams,
 }
 
 /// `GET /api/v1/events` (API-14): list published events.
 #[debug_handler]
 async fn index(
     State(ctx): State<AppContext>,
-    ValidQuery(query): ValidQuery<EventListQuery>,
+    ValidQuery(query): ValidQuery<PublicEventListQuery>,
 ) -> Result<Response> {
     let (filter, page) = query.into_filter(ListScope::Public)?;
     let rows = events::list_public(&ctx, filter, &page).await?;
@@ -124,6 +162,12 @@ async fn show(
 ) -> Result<Response> {
     let found = events::get_for_viewer(&ctx, viewer.as_ref().map(|c| &c.actor), &event_id).await?;
     let banner = event_banners::Model::find_active_for_event(&ctx.db, found.event.id).await?;
+    let intake_questions =
+        crate::models::event_intake_questions::Model::find_active_for_event(&ctx.db, found.event.id)
+            .await?
+            .iter()
+            .map(crate::views::intake_questions::IntakeQuestionView::from)
+            .collect();
     let etag = format!("\"banner-{}\"", found.event.banner_version);
     format::render().header("ETag", etag).json(
         EventView::new(
@@ -134,7 +178,9 @@ async fn show(
             found.waitlist_available,
             found.can_join_waitlist,
         )
-        .with_banner(banner.as_ref()),
+        .with_banner(banner.as_ref())
+        .with_staff_role(found.viewer_staff_role)
+        .with_intake_questions(intake_questions),
     )
 }
 
@@ -150,7 +196,7 @@ async fn program(
         &ctx,
         viewer.as_ref().map(|c| &c.actor),
         &event_id,
-        &query.page,
+        &query.page.to_page_params(),
     )
     .await?;
     let data: Vec<PublicProgramItemView> = page
@@ -183,6 +229,8 @@ async fn program(
                 size_bytes: s.size_bytes,
                 can_download: s.can_download,
             }),
+            recording_url: row.recording_url,
+            repo_url: row.repo_url,
         })
         .collect();
     let mut builder = format::render().header("Vary", "Authorization");

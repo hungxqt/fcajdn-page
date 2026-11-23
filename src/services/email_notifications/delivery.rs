@@ -5,7 +5,7 @@ use loco_rs::app::AppContext;
 use crate::{
     mailers::event_notifications::{EventNotificationMailer, OutboundEmail},
     settings::NotificationSettings,
-    workers::auth_email::{classify_send, SendOutcome},
+    workers::auth_email::{classify_send_with_diagnostic, SendOutcome},
 };
 
 /// What SMTP said, classified per design 10.8.
@@ -22,6 +22,22 @@ pub enum SendResult {
     Permanent(&'static str),
 }
 
+pub async fn send_with_diagnostic(
+    ctx: &AppContext,
+    s: &NotificationSettings,
+    email_notification_id: i64,
+    outbound: &OutboundEmail,
+) -> (SendResult, Option<String>) {
+    let timeout = Duration::from_secs(s.send_timeout_seconds);
+    let result = tokio::time::timeout(
+        timeout,
+        EventNotificationMailer::deliver_outbound(ctx, outbound),
+    )
+    .await;
+    let (outcome, diag) = classify_send_with_diagnostic(result);
+    (to_send_result(email_notification_id, outcome), diag)
+}
+
 /// Send the mail through `EventNotificationMailer::deliver_outbound`, bounded by `send_timeout`.
 /// Starts SMTP: call it only after `revalidate` returned `true`. `email_notification_id` is for
 /// logs only. There is no way to cancel once `DATA` went out.
@@ -31,13 +47,9 @@ pub async fn send(
     email_notification_id: i64,
     outbound: &OutboundEmail,
 ) -> SendResult {
-    let timeout = Duration::from_secs(s.send_timeout_seconds);
-    let result = tokio::time::timeout(
-        timeout,
-        EventNotificationMailer::deliver_outbound(ctx, outbound),
-    )
-    .await;
-    to_send_result(email_notification_id, classify_send(result))
+    send_with_diagnostic(ctx, s, email_notification_id, outbound)
+        .await
+        .0
 }
 
 /// Map the shared classification onto the notification vocabulary (6.10 / 10.8).

@@ -850,6 +850,16 @@ async fn dispatch_auth_operational(
 
     let recipient_email = user.email.clone();
     let user_id_num = user.id;
+    let suppression_target = match auth_kind {
+        AuthEmailKind::EmailChangeConfirm => user
+            .pending_email
+            .as_deref()
+            .unwrap_or(&user.email),
+        _ => &user.email,
+    };
+    if crate::models::email_suppressions::Model::is_suppressed(&tx, suppression_target).await? {
+        return Err(AppError::RecipientEmailSuppressed);
+    }
 
     let generation = match auth_kind {
         AuthEmailKind::Verification => {
@@ -1121,6 +1131,9 @@ async fn check_recipient_base_eligibility<C: ConnectionTrait>(
     if policy.require_email_ownership_for_event_emails && user.email_ownership_verified_at.is_none()
     {
         return Err(AppError::EmailOwnershipUnproven);
+    }
+    if crate::models::email_suppressions::Model::is_suppressed(db, &user.email).await? {
+        return Err(AppError::RecipientEmailSuppressed);
     }
     Ok(())
 }

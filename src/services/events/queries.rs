@@ -172,6 +172,8 @@ pub struct EventWithContext {
     /// `viewer.can_join_waitlist` (v1.7, D9): `waitlist_available`, no active participation and an
     /// `active` viewer.
     pub can_join_waitlist: bool,
+    /// Wave 4 (`Finding 23`): caller's active scoped staff role when eligible non-Admin.
+    pub viewer_staff_role: Option<crate::authz::EventStaffRole>,
 }
 
 /// Admin event list item including derived pending attendee application count (API-30, FR-EVT-11)
@@ -202,19 +204,19 @@ pub struct AdminEventCounts {
 ///
 /// # Errors
 /// `forbidden` for a non-admin, database errors.
-pub async fn load_admin_event_counts(
+pub async fn compute_admin_event_counts(
     ctx: &AppContext,
-    actor: &Actor,
     event: &Model,
 ) -> Result<AdminEventCounts, AppError> {
-    if !policies::can_manage_events(actor.role, actor.status) {
-        return Err(AppError::Forbidden);
-    }
     let settings = AppSettings::get(ctx)?;
     let pending_application_count =
         ParticipationModel::pending_application_count_for_event(&ctx.db, event.id).await?;
-    let (waitlisted_count, waitlist_available) =
-        waitlist_figures_for_admin(ctx, actor, event).await?;
+    let waitlisted_count = waitlist::waitlisted_counts_for_events(&ctx.db, &[event.id])
+        .await?
+        .get(&event.id)
+        .copied()
+        .unwrap_or(0);
+    let waitlist_available = waitlist::waitlist_available(&ctx.db, event).await?;
     let eligible_general_pending_count =
         ParticipationModel::eligible_general_pending_count_for_event(&ctx.db, event.id).await?;
     let stalled_map = AttendeeAppModel::stalled_pending_stats_by_event_ids(
@@ -240,6 +242,17 @@ pub async fn load_admin_event_counts(
         stalled_pending_count,
         stale_pending_count,
     })
+}
+
+pub async fn load_admin_event_counts(
+    ctx: &AppContext,
+    actor: &Actor,
+    event: &Model,
+) -> Result<AdminEventCounts, AppError> {
+    if !policies::can_manage_events(actor.role, actor.status) {
+        return Err(AppError::Forbidden);
+    }
+    compute_admin_event_counts(ctx, event).await
 }
 
 /// `GET /events` (#24). Drafts never appear.
@@ -421,10 +434,16 @@ pub async fn get_for_viewer(
                 } else {
                     None
                 };
+                let checked_in = crate::models::event_check_ins::Model::exists_for_event_user(
+                    &ctx.db, event.id, actor.id,
+                )
+                .await?;
                 Some(ViewerParticipationView {
                     kind: "attendee".to_string(),
                     status: p.status,
                     effective_status,
+                    participation_id: p.pid,
+                    checked_in,
                     registration_id: Some(p.pid),
                     submission_id: None,
                     waitlist_position,
@@ -434,10 +453,16 @@ pub async fn get_for_viewer(
                     .filter(speaker_submissions::Column::ParticipationId.eq(p.id))
                     .one(&ctx.db)
                     .await?;
+                let checked_in = crate::models::event_check_ins::Model::exists_for_event_user(
+                    &ctx.db, event.id, actor.id,
+                )
+                .await?;
                 Some(ViewerParticipationView {
                     kind: "speaker".to_string(),
                     status: p.status,
                     effective_status,
+                    participation_id: p.pid,
+                    checked_in,
                     registration_id: None,
                     submission_id: sub.map(|s| s.pid),
                     waitlist_position: None,
@@ -463,6 +488,26 @@ pub async fn get_for_viewer(
         && viewer_participation.is_none()
         && viewer.is_some_and(|a| policies::can_join_waitlist(a.status));
 
+    let viewer_staff_role = if !viewer_is_admin && event.status_enum()? != EventStatus::Draft {
+        if let Some(actor) = viewer {
+            if actor.status == AccountStatus::Active {
+                crate::models::event_staff_assignments::Model::verify_active_eligible_role(
+                    &ctx.db,
+                    event.id,
+                    actor.id,
+                    crate::authz::EventStaffRole::CheckInStaff,
+                )
+                .await?
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     Ok(EventWithContext {
         event,
         viewer_is_admin,
@@ -471,6 +516,7 @@ pub async fn get_for_viewer(
         pending_application_count,
         waitlist_available,
         can_join_waitlist,
+        viewer_staff_role,
     })
 }
 
@@ -503,6 +549,8 @@ pub struct PublicProgramRow {
     pub speaker_website_url: Option<String>,
     pub speaker_has_portfolio: bool,
     pub shared_slide: Option<PublicProgramSharedSlide>,
+    pub recording_url: Option<String>,
+    pub repo_url: Option<String>,
 }
 
 /// Public event program query (API-16).
@@ -669,6 +717,19 @@ pub async fn public_program(
             let speaker_has_portfolio =
                 event_status != EventStatus::Cancelled || portfolio_user_ids.contains(&user.id);
 
+            let include_resources =
+                matches!(event_status, EventStatus::Published | EventStatus::Completed);
+            let recording_url = if include_resources {
+                sub.recording_url
+            } else {
+                None
+            };
+            let repo_url = if include_resources {
+                sub.repo_url
+            } else {
+                None
+            };
+
             Some(PublicProgramRow {
                 submission_pid: sub.pid,
                 topic_title: sub.topic_title,
@@ -689,6 +750,8 @@ pub async fn public_program(
                 speaker_website_url: user.website_url.clone(),
                 speaker_has_portfolio,
                 shared_slide,
+                recording_url,
+                repo_url,
             })
         })
         .collect();

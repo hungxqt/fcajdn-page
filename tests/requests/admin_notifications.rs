@@ -1027,3 +1027,94 @@ async fn api47_status_all_and_notification_type_filter_across_all_13_types() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn api47_keyset_cursor_pagination_and_validation() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (boss, token) = admin(&request, &ctx, "cursor47-boss@example.com").await;
+        let user = create_user(&ctx, "cursor47-u@example.com", TEST_PASSWORD, true).await;
+        let event_pid = insert_event(&ctx, boss, "published", &[]).await;
+        let event_id = row(&ctx, &event_pid).await.id;
+
+        // Insert 5 failed rows sharing an identical `created_at` and `failed_at` timestamp to test `id DESC` tie-breaking.
+        let fixed_ts = "'2026-11-20T10:00:00Z'::timestamptz";
+        for i in 0..5 {
+            let dk = format!("'cursor47:{i}'");
+            email_row(
+                &ctx,
+                user.id,
+                event_id,
+                &format!("c{i}@example.com"),
+                &[
+                    ("dedupe_key", dk.as_str()),
+                    ("status", "'failed'"),
+                    ("attempts", "3"),
+                    ("created_at", fixed_ts),
+                    ("failed_at", fixed_ts),
+                    ("last_error_code", "'smtp_permanent'"),
+                    ("last_error", "'smtp_permanent'"),
+                ],
+            )
+            .await;
+        }
+
+        let (code, p1) = list(&request, &token, &[("page_size", "2")]).await;
+        assert_eq!(code, 200, "{p1}");
+        let cur1 = p1["next_cursor"].as_str().expect("p1 next_cursor").to_string();
+
+        // Walk page 2 and page 3 using cursor (skips COUNT(*), exposes meta.has_more).
+        let (code, p2) = list(&request, &token, &[("page_size", "2"), ("cursor", &cur1)]).await;
+        assert_eq!(code, 200, "{p2}");
+        assert_eq!(p2["meta"], json!({ "page_size": 2, "has_more": true }));
+        let cur2 = p2["next_cursor"].as_str().expect("p2 next_cursor").to_string();
+
+        let (code, p3) = list(&request, &token, &[("page_size", "2"), ("cursor", &cur2)]).await;
+        assert_eq!(code, 200, "{p3}");
+        assert_eq!(p3["meta"], json!({ "page_size": 2, "has_more": false }));
+        assert!(p3.get("next_cursor").is_none());
+
+        let mut seen = Vec::new();
+        for p in [&p1, &p2, &p3] {
+            for row in p["data"].as_array().unwrap() {
+                seen.push(row["id"].as_str().unwrap().to_string());
+            }
+        }
+        assert_eq!(seen.len(), 5);
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), 5, "zero duplicates or skipped rows across identical timestamps");
+
+        // Conflict with explicit `page > 1`, wrong sort cursor, and malformed cursor.
+        let (code, conflict) = list(
+            &request,
+            &token,
+            &[("cursor", &cur1), ("page", "2"), ("page_size", "2")],
+        )
+        .await;
+        assert_eq!(code, 400);
+        assert_eq!(conflict["errors"]["cursor"][0]["code"], "cursor_conflicts_with_page");
+
+        let (code, unsupported) = list(
+            &request,
+            &token,
+            &[("cursor", &cur1), ("sort", "-failed_at"), ("status", "all")],
+        )
+        .await;
+        assert_eq!(code, 400);
+        assert_eq!(
+            unsupported["errors"]["cursor"][0]["code"],
+            "cursor_unsupported_for_sort"
+        );
+
+        let (code, wrong_scope) = list(
+            &request,
+            &token,
+            &[("cursor", &cur1), ("sort", "-failed_at"), ("status", "failed")],
+        )
+        .await;
+        assert_eq!(code, 400);
+        assert_eq!(wrong_scope["errors"]["cursor"][0]["code"], "invalid_cursor");
+    })
+    .await;
+}

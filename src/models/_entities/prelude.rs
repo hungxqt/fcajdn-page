@@ -2,20 +2,28 @@
 
 pub use super::account_verification_audits::Entity as AccountVerificationAudits;
 pub use super::admin_audit_logs::Entity as AdminAuditLogs;
+pub use super::attendee_application_answers::Entity as AttendeeApplicationAnswers;
 pub use super::attendee_applications::Entity as AttendeeApplications;
 pub use super::attendee_approval_priority_audits::Entity as AttendeeApprovalPriorityAudits;
+pub use super::backup_runs::Entity as BackupRuns;
+pub use super::email_delivery_events::Entity as EmailDeliveryEvents;
 pub use super::email_notifications::Entity as EmailNotifications;
 pub use super::email_ownership_policies::Entity as EmailOwnershipPolicies;
 pub use super::email_ownership_policy_audits::Entity as EmailOwnershipPolicyAudits;
+pub use super::email_suppressions::Entity as EmailSuppressions;
 pub use super::event_announcements::Entity as EventAnnouncements;
 pub use super::event_banners::Entity as EventBanners;
 pub use super::event_capacity_audits::Entity as EventCapacityAudits;
+pub use super::event_certificates::Entity as EventCertificates;
 pub use super::event_check_ins::Entity as EventCheckIns;
 pub use super::event_extra_slot_allocations::Entity as EventExtraSlotAllocations;
 pub use super::event_feedbacks::Entity as EventFeedbacks;
+pub use super::event_intake_questions::Entity as EventIntakeQuestions;
 pub use super::event_participations::Entity as EventParticipations;
+pub use super::event_staff_assignments::Entity as EventStaffAssignments;
 pub use super::event_tickets::Entity as EventTickets;
 pub use super::events::Entity as Events;
+pub use super::http_rate_limits::Entity as HttpRateLimits;
 pub use super::notification_preferences::Entity as NotificationPreferences;
 pub use super::outbox_events::Entity as OutboxEvents;
 pub use super::smtp_rate_limits::Entity as SmtpRateLimits;
@@ -26,6 +34,7 @@ pub use super::speaker_submission_fallbacks::Entity as SpeakerSubmissionFallback
 pub use super::speaker_submission_files::Entity as SpeakerSubmissionFiles;
 pub use super::speaker_submissions::Entity as SpeakerSubmissions;
 pub use super::user_avatars::Entity as UserAvatars;
+pub use super::user_notifications::Entity as UserNotifications;
 pub use super::user_recovery_codes::Entity as UserRecoveryCodes;
 pub use super::user_totp_credentials::Entity as UserTotpCredentials;
 pub use super::users::Entity as Users;

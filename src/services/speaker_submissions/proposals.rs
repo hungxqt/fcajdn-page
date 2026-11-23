@@ -21,7 +21,8 @@ use crate::{
 use super::{
     fallback::{
         apply_fallback_patch, ensure_fallback_quota, ensure_fallback_window_open,
-        parse_edit_fallback, snapshot_of, validate_submit_fallback, FallbackSnapshot,
+        parse_edit_fallback, snapshot_of, validate_fallback_answers_json, validate_submit_fallback,
+        FallbackSnapshot,
     },
     parse_pid,
 };
@@ -38,6 +39,9 @@ pub struct NewProposalInput {
     /// Opt in to an attendee fallback application if this proposal is rejected (v1.7, D5).
     pub attendee_fallback_requested: Option<bool>,
     pub attendee_fallback_reason: Option<String>,
+    /// Finding 29: pre-validated answers stored onto `speaker_submission_fallbacks.intake_answers`.
+    pub attendee_fallback_answers:
+        Vec<crate::models::attendee_application_answers::IntakeAnswerInput>,
     /// Wave 1 Feature 2: speaker opt-in for post-start attendee slide sharing (defaults `false`).
     pub speaker_share_slides: Option<bool>,
     /// Wave 3 Finding 18: persist non-empty `speaker_bio` onto `users.default_speaker_bio`.
@@ -57,6 +61,9 @@ pub struct UpdateProposalInput {
     /// keeps it (v1.7, D5).
     pub attendee_fallback_requested: Option<bool>,
     pub attendee_fallback_reason: Option<String>,
+    /// `None` leaves existing `intake_answers` untouched on an already-requested fallback.
+    pub attendee_fallback_answers:
+        Option<Vec<crate::models::attendee_application_answers::IntakeAnswerInput>>,
     /// Wave 1 Feature 2: `None` leaves `speaker_share_slides` unchanged.
     pub speaker_share_slides: Option<bool>,
 }
@@ -90,6 +97,7 @@ pub async fn submit_proposal(
     let fallback_reason = validate_submit_fallback(
         input.attendee_fallback_requested,
         input.attendee_fallback_reason.as_deref(),
+        &input.attendee_fallback_answers,
         &settings.registration,
     )?;
 
@@ -123,6 +131,13 @@ pub async fn submit_proposal(
     if Utc::now() >= deadline {
         return Err(AppError::EventNotOpenForSpeakerApplications { reason: "closed" });
     }
+
+    // Validate intake answers under event lock when opting into attendee fallback.
+    let fallback_answers_json = if fallback_reason.is_some() {
+        Some(validate_fallback_answers_json(&tx, event.id, &input.attendee_fallback_answers).await?)
+    } else {
+        None
+    };
 
     // 2. Check active participation under event row lock
     let active_part = event_participations::Entity::find()
@@ -180,7 +195,15 @@ pub async fn submit_proposal(
     .await?;
 
     let fallback = match fallback_reason {
-        Some(reason) => Some(FallbackModel::insert_requested(&tx, submission.id, reason).await?),
+        Some(reason) => Some(
+            FallbackModel::insert_requested_with_answers(
+                &tx,
+                submission.id,
+                reason,
+                fallback_answers_json.unwrap_or_else(|| serde_json::Value::Array(Vec::new())),
+            )
+            .await?,
+        ),
         None => None,
     };
 
@@ -254,6 +277,7 @@ pub async fn edit_pending_proposal(
     let fallback_patch = parse_edit_fallback(
         patch.attendee_fallback_requested,
         patch.attendee_fallback_reason.as_deref(),
+        patch.attendee_fallback_answers,
         &settings.registration,
     )?;
 
@@ -695,6 +719,144 @@ pub async fn update_owner_slide_sharing(
         actor_pid = %actor.pid,
         speaker_share_slides,
         "speaker slide sharing preference updated"
+    );
+
+    Ok((updated_sub, part, event, snapshot))
+}
+
+/// Speaker owner session resources patch (`Finding 27`, `API-129`).
+#[derive(Debug, Default)]
+pub struct SpeakerResourcesPatch {
+    pub recording_url: Option<Option<String>>,
+    pub repo_url: Option<Option<String>>,
+}
+
+/// Speaker owner update of `recording_url` and/or `repo_url` (`API-129`).
+/// Enforces `BL-06` owner-only isolation (`404` for non-owners, including Admins!).
+pub async fn update_owner_resources(
+    ctx: &AppContext,
+    actor: &Actor,
+    submission_pid: &str,
+    patch: SpeakerResourcesPatch,
+) -> Result<
+    (
+        speaker_submissions::Model,
+        event_participations::Model,
+        events::Model,
+        FallbackSnapshot,
+    ),
+    AppError,
+> {
+    match actor.status {
+        AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+        AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+        AccountStatus::Active => {}
+    }
+
+    let pid = parse_pid(submission_pid)?;
+    let sub_pre = speaker_submissions::Model::find_by_pid(&ctx.db, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part_pre = event_participations::Entity::find_by_id(sub_pre.participation_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    if !policies::can_view_own_participation(actor.id, part_pre.user_id) {
+        return Err(AppError::NotFound);
+    }
+
+    if patch.recording_url.is_none() && patch.repo_url.is_none() {
+        return Err(AppError::validation(
+            "body",
+            "at_least_one_field_required",
+            "Cần cung cấp ít nhất một trường để cập nhật.",
+        ));
+    }
+
+    let recording_url = crate::extractors::valid_json::normalize_https_resource_url_patch(
+        "recording_url",
+        patch.recording_url,
+    )?;
+    let repo_url = crate::extractors::valid_json::normalize_https_resource_url_patch(
+        "repo_url",
+        patch.repo_url,
+    )?;
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    // Lock order: events FOR SHARE -> event_participations FOR SHARE -> speaker_submissions FOR UPDATE
+    // -> users FOR SHARE.
+    let event = events::Entity::find_by_id(part_pre.event_id)
+        .lock_shared()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part = event_participations::Entity::find_by_id(part_pre.id)
+        .lock_shared()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if !policies::can_view_own_participation(actor.id, part.user_id) {
+        return Err(AppError::NotFound);
+    }
+    let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let owner = users::Model::find_by_ids_for_share(&tx, &[part.user_id])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(AppError::NotFound)?;
+    match owner.account_status()? {
+        AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+        AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+        AccountStatus::Active => {}
+    }
+
+    let event_status = event.status_enum()?;
+    match event_status {
+        EventStatus::Draft => return Err(AppError::NotFound),
+        EventStatus::Cancelled => {
+            return Err(AppError::EventNotOpenForSpeakerApplications {
+                reason: "cancelled",
+            })
+        }
+        EventStatus::Published | EventStatus::Completed => {}
+    }
+
+    if part.participation_type != ParticipationType::Speaker.as_str() || part.status != "approved" {
+        return Err(AppError::SubmissionNotApproved);
+    }
+
+    if sub.resources_locked_by_admin {
+        return Err(AppError::SpeakerResourcesLocked);
+    }
+
+    if !policies::can_edit_speaker_session_resources(
+        actor,
+        part.user_id,
+        &part.participation_type,
+        &part.status,
+        event_status,
+        sub.resources_locked_by_admin,
+    ) {
+        return Err(AppError::Forbidden);
+    }
+
+    let updated_sub = sub
+        .into_active_model()
+        .set_owner_resources(&tx, recording_url, repo_url, Utc::now().fixed_offset())
+        .await?;
+
+    let fallback = FallbackModel::find_by_submission_id(&tx, updated_sub.id).await?;
+    let snapshot = snapshot_of(&tx, fallback).await?;
+
+    tx.commit().await?;
+
+    tracing::info!(
+        submission_pid = %updated_sub.pid,
+        actor_pid = %actor.pid,
+        "speaker session resources updated by owner"
     );
 
     Ok((updated_sub, part, event, snapshot))

@@ -200,6 +200,70 @@ async fn old_failed_queue_job_does_not_breach() {
 
 #[tokio::test]
 #[serial]
+async fn backup_runs_freshness_policy_and_unverified_ignore() {
+    use event_platform::settings::AppSettings;
+    use std::sync::Arc;
+
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+
+    // Empty backup_runs stays healthy when backup_freshness_required == false.
+    let snap_empty_optional = ops::collect_snapshot(ctx).await.unwrap();
+    assert!(!snap_empty_optional.backup_missing);
+    assert!(!snap_empty_optional.backup_stale);
+    assert!(snap_empty_optional.last_backup_age_secs.is_none());
+
+    // When backup_freshness_required == true and no verified row exists -> breach "backup_missing".
+    let mut custom = (*AppSettings::get(ctx).unwrap()).clone();
+    custom.metrics.backup_freshness_required = true;
+    ctx.shared_store.insert(Arc::new(custom.clone()));
+
+    let snap_missing = ops::collect_snapshot(ctx).await.unwrap();
+    assert!(snap_missing.backup_missing);
+    assert!(snap_missing.breaches().contains(&"backup_missing"));
+
+    // An unverified row (toc_verified = false) is ignored.
+    ctx.db
+        .execute_unprepared(
+            "INSERT INTO backup_runs (backup_kind, completed_at, size_bytes, sha256, toc_verified)
+             VALUES ('scheduled', now(), 1024, repeat('a', 64), false)",
+        )
+        .await
+        .unwrap();
+    let snap_unverified = ops::collect_snapshot(ctx).await.unwrap();
+    assert!(snap_unverified.backup_missing);
+    assert!(snap_unverified.last_backup_age_secs.is_none());
+
+    // Verified row aged 37h -> breaches "backup_stale".
+    ctx.db
+        .execute_unprepared(
+            "INSERT INTO backup_runs (backup_kind, completed_at, size_bytes, sha256, toc_verified)
+             VALUES ('scheduled', now() - interval '37 hours', 2048, repeat('b', 64), true)",
+        )
+        .await
+        .unwrap();
+    let snap_stale = ops::collect_snapshot(ctx).await.unwrap();
+    assert!(!snap_stale.backup_missing);
+    assert!(snap_stale.backup_stale);
+    assert!(snap_stale.breaches().contains(&"backup_stale"));
+
+    // Newer verified row aged 2h -> healthy!
+    ctx.db
+        .execute_unprepared(
+            "INSERT INTO backup_runs (backup_kind, completed_at, size_bytes, sha256, toc_verified)
+             VALUES ('manual', now() - interval '2 hours', 4096, repeat('c', 64), true)",
+        )
+        .await
+        .unwrap();
+    let snap_fresh = ops::collect_snapshot(ctx).await.unwrap();
+    assert!(!snap_fresh.backup_missing);
+    assert!(!snap_fresh.backup_stale);
+    assert_eq!(snap_fresh.last_backup_size_bytes, Some(4096));
+    assert!(snap_fresh.breaches().is_empty(), "{snap_fresh:?}");
+}
+
+#[tokio::test]
+#[serial]
 async fn recent_failed_queue_jobs_breach_above_threshold() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;

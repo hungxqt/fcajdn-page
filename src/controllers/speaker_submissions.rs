@@ -21,7 +21,10 @@ use crate::{
         },
     },
     services::{
-        speaker_submissions::{self, MySubmissionsFilter, NewProposalInput, UpdateProposalInput},
+        speaker_submissions::{
+            self, MySubmissionsFilter, NewProposalInput, SpeakerResourcesPatch,
+            UpdateProposalInput,
+        },
         submission_files::{self, InitUploadInput},
     },
     views::{
@@ -62,6 +65,11 @@ pub struct CreateSubmissionParams {
     /// v1.7: required when `attendee_fallback_requested` is `true`, validated by the service.
     #[serde(default, deserialize_with = "multi_line_opt")]
     pub attendee_fallback_reason: Option<String>,
+    /// Finding 29: answers to active per-event intake questions when `attendee_fallback_requested`
+    /// is `true`.
+    #[serde(default)]
+    pub attendee_fallback_answers:
+        Vec<crate::models::attendee_application_answers::IntakeAnswerInput>,
     /// Wave 1 Feature 2: speaker opt-in for post-start attendee slide sharing.
     #[serde(default)]
     pub speaker_share_slides: Option<bool>,
@@ -94,6 +102,11 @@ pub struct UpdateSubmissionParams {
     pub attendee_fallback_requested: Option<bool>,
     #[serde(default, deserialize_with = "multi_line_opt")]
     pub attendee_fallback_reason: Option<String>,
+    /// Finding 29: `None` leaves existing `intake_answers` intact when editing a `requested`
+    /// fallback; `Some(...)` replaces and re-validates against current active questions.
+    #[serde(default)]
+    pub attendee_fallback_answers:
+        Option<Vec<crate::models::attendee_application_answers::IntakeAnswerInput>>,
     /// Wave 1 Feature 2: speaker opt-in for post-start attendee slide sharing.
     #[serde(default)]
     pub speaker_share_slides: Option<bool>,
@@ -103,6 +116,21 @@ pub struct UpdateSubmissionParams {
 #[serde(deny_unknown_fields)]
 pub struct UpdateSlideSharingParams {
     pub speaker_share_slides: bool,
+}
+
+#[derive(Debug, Default, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateResourcesParams {
+    #[serde(
+        default,
+        deserialize_with = "crate::extractors::valid_json::single_line_nonempty_double_option"
+    )]
+    pub recording_url: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::extractors::valid_json::single_line_nonempty_double_option"
+    )]
+    pub repo_url: Option<Option<String>>,
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -161,14 +189,17 @@ async fn create(
             notes_to_admin: params.notes_to_admin,
             attendee_fallback_requested: params.attendee_fallback_requested,
             attendee_fallback_reason: params.attendee_fallback_reason,
+            attendee_fallback_answers: params.attendee_fallback_answers,
             speaker_share_slides: params.speaker_share_slides,
             save_as_default_bio: params.save_as_default_bio,
         },
     )
     .await?;
 
+    let fallback_view =
+        speaker_submissions::build_fallback_view(&ctx.db, &fallback, &event).await?;
     let view = SpeakerSubmissionView::new(&submission, &participation, &event)
-        .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event));
+        .with_fallback(fallback_view);
     format::render()
         .status(201)
         .header(
@@ -196,6 +227,8 @@ async fn index(
     let sub_ids: Vec<i64> = page.page.iter().map(|(s, _, _)| s.id).collect();
     let files_map = speaker_submissions::load_active_files_map(&ctx, &sub_ids).await?;
     let fallbacks = speaker_submissions::load_fallback_view_data(&ctx.db, &sub_ids).await?;
+    let mut fallback_answers =
+        speaker_submissions::load_fallback_answers_map(&ctx.db, &fallbacks).await?;
 
     format::json(ListResponse::from_page(page, |(sub, part, event)| {
         let active_file = files_map.get(&sub.id);
@@ -203,6 +236,7 @@ async fn index(
             .get(&sub.id)
             .map_or_else(AttendeeFallbackView::none, |(fb, activated)| {
                 AttendeeFallbackView::build(Some(fb), activated.as_ref(), &event)
+                    .with_answers(fallback_answers.remove(&sub.id).unwrap_or_default())
             });
         SpeakerSubmissionView::new(&sub, &part, &event)
             .with_file(active_file)
@@ -220,10 +254,13 @@ async fn show(
     let (sub, part, event) = speaker_submissions::get_mine(&ctx, &current.actor, &id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
     let fallbacks = speaker_submissions::load_fallback_view_data(&ctx.db, &[sub.id]).await?;
+    let mut fallback_answers =
+        speaker_submissions::load_fallback_answers_map(&ctx.db, &fallbacks).await?;
     let fallback = fallbacks
         .get(&sub.id)
         .map_or_else(AttendeeFallbackView::none, |(fb, activated)| {
             AttendeeFallbackView::build(Some(fb), activated.as_ref(), &event)
+                .with_answers(fallback_answers.remove(&sub.id).unwrap_or_default())
         });
     format::json(
         SpeakerSubmissionView::new(&sub, &part, &event)
@@ -294,16 +331,19 @@ async fn update(
             notes_to_admin: params.notes_to_admin,
             attendee_fallback_requested: params.attendee_fallback_requested,
             attendee_fallback_reason: params.attendee_fallback_reason,
+            attendee_fallback_answers: params.attendee_fallback_answers,
             speaker_share_slides: params.speaker_share_slides,
         },
     )
     .await?;
 
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
+    let fallback_view =
+        speaker_submissions::build_fallback_view(&ctx.db, &fallback, &event).await?;
     format::json(
         SpeakerSubmissionView::new(&sub, &part, &event)
             .with_file(active_file.as_ref())
-            .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+            .with_fallback(fallback_view),
     )
 }
 
@@ -323,14 +363,42 @@ async fn update_slide_sharing(
     )
     .await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
+    let fallback_view =
+        speaker_submissions::build_fallback_view(&ctx.db, &fallback, &event).await?;
     format::json(
         SpeakerSubmissionView::new(&sub, &part, &event)
             .with_file(active_file.as_ref())
-            .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+            .with_fallback(fallback_view),
     )
 }
 
-/// `POST /api/v1/me/speaker-submissions/{id}/withdraw` (API-25).
+/// `PATCH /api/v1/me/speaker-submissions/{id}/resources` (`API-129`).
+#[debug_handler]
+async fn update_resources(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    Path(id): Path<String>,
+    ValidJson(params): ValidJson<UpdateResourcesParams>,
+) -> Result<Response> {
+    let (sub, part, event, fallback) = speaker_submissions::update_owner_resources(
+        &ctx,
+        &current.actor,
+        &id,
+        SpeakerResourcesPatch {
+            recording_url: params.recording_url,
+            repo_url: params.repo_url,
+        },
+    )
+    .await?;
+    let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
+    let fallback_view =
+        speaker_submissions::build_fallback_view(&ctx.db, &fallback, &event).await?;
+    format::json(
+        SpeakerSubmissionView::new(&sub, &part, &event)
+            .with_file(active_file.as_ref())
+            .with_fallback(fallback_view),
+    )
+}
 #[debug_handler]
 async fn withdraw(
     State(ctx): State<AppContext>,
@@ -340,10 +408,12 @@ async fn withdraw(
     let (sub, part, event, fallback) =
         speaker_submissions::withdraw_proposal(&ctx, &current.actor, &id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
+    let fallback_view =
+        speaker_submissions::build_fallback_view(&ctx.db, &fallback, &event).await?;
     format::json(
         SpeakerSubmissionView::new(&sub, &part, &event)
             .with_file(active_file.as_ref())
-            .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+            .with_fallback(fallback_view),
     )
 }
 
@@ -357,10 +427,12 @@ async fn resubmit(
     let (sub, part, event, fallback) =
         speaker_submissions::resubmit_proposal(&ctx, &current.actor, &id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
+    let fallback_view =
+        speaker_submissions::build_fallback_view(&ctx.db, &fallback, &event).await?;
     format::render().header("Cache-Control", "no-store").json(
         SpeakerSubmissionView::new(&sub, &part, &event)
             .with_file(active_file.as_ref())
-            .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+            .with_fallback(fallback_view),
     )
 }
 
@@ -444,13 +516,14 @@ pub fn event_routes() -> Routes {
         .add("/{event_id}/speaker-submissions", post(create))
 }
 
-pub fn me_routes() -> Routes {
+    pub fn me_routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/me/speaker-submissions")
         .add("", get(index))
         .add("/{id}", get(show))
         .add("/{id}", patch(update))
         .add("/{id}/slide-sharing", patch(update_slide_sharing))
+        .add("/{id}/resources", patch(update_resources))
         .add("/{id}/withdraw", post(withdraw))
         .add("/{id}/resubmit", post(resubmit))
         .add("/{id}/files", post(init_upload))
