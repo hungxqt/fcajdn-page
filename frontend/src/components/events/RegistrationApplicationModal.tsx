@@ -2,12 +2,13 @@ import { useState, type FormEvent } from 'react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
-import { TextareaField, TextInput } from '../ui/FormFields';
+import { TextareaField } from '../ui/FormFields';
 import { countChars, REGISTRATION_REASON_MAX, REGISTRATION_REASON_MIN, validateRegistrationReason } from '../../lib/validation';
+import { ProfileIncompleteNotice } from './ProfileIncompleteNotice';
 import type { UserView } from '../../types/api';
 
 export function RegistrationApplicationModal({
-  open, eventTitle, user, isReapply = false, notice = null,
+  open, eventTitle, user, isReapply = false, notice = null, missingProfileItems = null, onUpdateProfile,
   submitting, formError, fieldErrors, onClose, onSubmit,
 }: {
   open: boolean;
@@ -15,6 +16,9 @@ export function RegistrationApplicationModal({
   user: UserView;
   isReapply?: boolean;
   notice?: string | null;
+  /** Set when the API reported `profile_incomplete`: shows the profile notice instead of navigating away. */
+  missingProfileItems?: string[] | null;
+  onUpdateProfile?: () => void;
   submitting: boolean;
   formError: string | null;
   fieldErrors: Record<string, string>;
@@ -55,10 +59,12 @@ export function RegistrationApplicationModal({
     >
       <form id="registration-apply-form" className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleSubmit} noValidate>
         <p className="ui-m-0 text-text-muted">Event: <strong className="text-text-strong">{eventTitle}</strong></p>
+        <p className="ui-m-0 text-sm text-text-muted">Registering as {user.name} ({user.email})</p>
+        {missingProfileItems && onUpdateProfile ? (
+          <ProfileIncompleteNotice missingItems={missingProfileItems} onUpdateProfile={onUpdateProfile} />
+        ) : null}
         {notice ? <Alert tone="warning">{notice}</Alert> : null}
         {formError ? <Alert tone="destructive">{formError}</Alert> : null}
-        <TextInput id="registration-name" label="Full name" value={user.name} readOnly />
-        <TextInput id="registration-email" label="Email" value={user.email} readOnly />
         <TextareaField
           autoFocus
           id="registration-reason"

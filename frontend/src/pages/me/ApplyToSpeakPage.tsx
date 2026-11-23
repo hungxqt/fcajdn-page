@@ -1,19 +1,21 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { LoadingState } from '../../components/ui/Feedback';
 import { SpeakerWizardStepper } from '../../components/events/SpeakerWizardStepper';
 import { useAuth } from '../../context/AuthContext';
-import { ApiError, apiFetch } from '../../lib/api';
+import { apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
-import { profileRedirectPath } from '../../lib/profile';
+import { isProfileIncompleteError, missingProfileItems, profileRedirectPath } from '../../lib/profile';
+import { ProfileIncompleteNotice } from '../../components/events/ProfileIncompleteNotice';
 import type { EventView, SpeakerSubmissionView, SubmissionPayload } from '../../types/api';
 
 export function ApplyToSpeakPage() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useAuth();
   const [event, setEvent] = useState<EventView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -21,6 +23,7 @@ export function ApplyToSpeakPage() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [missingProfile, setMissingProfile] = useState<string[] | null>(null);
 
   useEffect(() => {
     if (!eventId) return;
@@ -37,13 +40,15 @@ export function ApplyToSpeakPage() {
     setSubmitting(true);
     setFormError(null);
     setFieldErrors({});
+    setMissingProfile(null);
     try {
       const created = await apiFetch<SpeakerSubmissionView>(`/api/v1/events/${encodeURIComponent(eventId)}/speaker-submissions`, { method: 'POST', body: payload });
       navigate(`/me/submissions/${created.id}`, { replace: true });
       return true;
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'profile_incomplete') {
-        navigate(profileRedirectPath(`/events/${eventId}/apply`));
+      if (isProfileIncompleteError(error)) {
+        // Stay on the page so the drafted proposal is kept; the user opens the profile form on purpose.
+        setMissingProfile(missingProfileItems(error));
         return false;
       }
       setFieldErrors(extractFieldErrors(error));
@@ -80,6 +85,15 @@ export function ApplyToSpeakPage() {
           <Card><Alert tone="info" title="You already have a proposal for this event">Open your current proposal to view its status or edit it.</Alert><Button asChild className="ui-mt-6 text-text-inverse"><Link to={`/me/submissions/${participation.submission_id}`}>Open proposal</Link></Button></Card>
         ) : (
           <Card className="p-6">
+            {missingProfile ? (
+              <div className="ui-mb-4">
+                <ProfileIncompleteNotice
+                  actionLabel="submitting a talk"
+                  missingItems={missingProfile}
+                  onUpdateProfile={() => navigate(profileRedirectPath(`${location.pathname}${location.search}`))}
+                />
+              </div>
+            ) : null}
             <SpeakerWizardStepper
               eventId={event.id}
               userId={user.id}

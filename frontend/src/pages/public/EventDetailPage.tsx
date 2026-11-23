@@ -18,7 +18,7 @@ import { useAuth } from '../../context/AuthContext';
 import { ApiError, apiFetch } from '../../lib/api';
 import { downloadEventIcs } from '../../lib/calendarIcs';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
-import { profileRedirectPath } from '../../lib/profile';
+import { isProfileIncompleteError, missingProfileItems, profileRedirectPath } from '../../lib/profile';
 import type { EventView, ListResponse, PublicProgramItemView, RegistrationView } from '../../types/api';
 
 export function EventDetailPage() {
@@ -43,6 +43,7 @@ export function EventDetailPage() {
   const [applyModalOpen, setApplyModalOpen] = useState(false);
   const [applyFormError, setApplyFormError] = useState<string | null>(null);
   const [applyFieldErrors, setApplyFieldErrors] = useState<Record<string, string>>({});
+  const [applyMissingProfile, setApplyMissingProfile] = useState<string[] | null>(null);
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const [lastClosedReg, setLastClosedReg] = useState<RegistrationView | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -111,21 +112,22 @@ export function EventDetailPage() {
   };
 
   const openApplyModal = () => {
-    setParticipationModalOpen(false); setApplyFormError(null);
+    setParticipationModalOpen(false); setApplyFormError(null); setApplyMissingProfile(null);
     setApplyFieldErrors({}); setActionError(null); setActionSuccess(null); setApplyModalOpen(true);
   };
 
   const handleApplyAttendee = async (reason: string) => {
     if (!event) return;
-    setApplyFormError(null); setApplyFieldErrors({}); setActionError(null); setActionSuccess(null); setActionBusy(true);
+    setApplyFormError(null); setApplyMissingProfile(null); setApplyFieldErrors({}); setActionError(null); setActionSuccess(null); setActionBusy(true);
     try {
       await apiFetch<RegistrationView>(`/api/v1/events/${encodeURIComponent(event.id)}/registrations`, { method: 'POST', body: { reason } });
       setApplyModalOpen(false);
       setActionSuccess('Application submitted for admin review.');
       await loadEvent();
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'profile_incomplete') {
-        navigate(profileRedirectPath(`${location.pathname}${location.search}`));
+      if (isProfileIncompleteError(error)) {
+        // Stay in the modal so the typed reason is kept; the user opens the profile form on purpose.
+        setApplyMissingProfile(missingProfileItems(error));
       } else if (error instanceof ApiError && error.code === 'validation_failed') {
         setApplyFieldErrors(extractFieldErrors(error)); setApplyFormError(getFriendlyErrorMessage(error));
       } else if (error instanceof ApiError && ['participation_conflict', 'already_registered', 'already_applied', 'event_full', 'application_limit_reached', 'event_not_open_for_registration'].includes(error.code)) {
@@ -215,7 +217,7 @@ export function EventDetailPage() {
 
       <StickyRegisterBar status={mobileStatus}>{mobileAction}</StickyRegisterBar>
       <ParticipationModal open={participationModalOpen} eventTitle={event.title} canAttend={canAttend} canSpeak={canSpeak} registering={actionBusy} onClose={() => setParticipationModalOpen(false)} onRegisterAttendee={openApplyModal} onGoApplySpeaker={() => { setParticipationModalOpen(false); navigate(`/events/${event.id}/apply`); }} />
-      {applyModalOpen && user ? <RegistrationApplicationModal open={applyModalOpen} eventTitle={event.title} user={user} isReapply={Boolean(lastClosedReg?.status === 'cancelled')} submitting={actionBusy} formError={applyFormError} fieldErrors={applyFieldErrors} onClose={() => setApplyModalOpen(false)} onSubmit={handleApplyAttendee} /> : null}
+      {applyModalOpen && user ? <RegistrationApplicationModal open={applyModalOpen} eventTitle={event.title} user={user} isReapply={Boolean(lastClosedReg?.status === 'cancelled')} submitting={actionBusy} formError={applyFormError} fieldErrors={applyFieldErrors} missingProfileItems={applyMissingProfile} onUpdateProfile={() => navigate(profileRedirectPath(`${location.pathname}${location.search}`))} onClose={() => setApplyModalOpen(false)} onSubmit={handleApplyAttendee} /> : null}
       <CancelParticipationModal open={cancelConfirmOpen} eventTitle={event.title} busy={actionBusy} mode={attendeeParticipation?.status === 'registered' ? 'registered' : 'pending'} onClose={() => setCancelConfirmOpen(false)} onConfirm={handleCancelRegistration} />
     </div>
   );
