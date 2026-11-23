@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Calendar, ExternalLink, Info, MapPin, MessageSquare, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Calendar, Clock, ExternalLink, Info, MapPin, MessageSquare, RefreshCw } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { CancelRegistrationModal } from '../participations/CancelRegistrationModal';
 import { ActiveTicketHero } from '../tickets/ActiveTicketHero';
@@ -182,7 +182,7 @@ export function EventParticipationView() {
 
   const backButton = (
     <div>
-      <Button variant="secondary" size="sm" onClick={goBack}>
+      <Button variant="secondary" size="sm" className="min-h-ext-48" onClick={goBack}>
         <ArrowLeft className="size-ext-16" aria-hidden="true" />
         Back
       </Button>
@@ -229,10 +229,10 @@ export function EventParticipationView() {
             You have not applied to attend or speak at this event, or it is not in your account.
           </p>
           <div className="ui-flex ui-flex-wrap ui-gap-3">
-            <Button asChild>
+            <Button asChild className="min-h-ext-48 w-full sm:w-auto">
               <Link to={`/events/${encodeURIComponent(eventId)}`}>View event page</Link>
             </Button>
-            <Button asChild variant="outline">
+            <Button asChild variant="outline" className="min-h-ext-48 w-full sm:w-auto">
               <Link to="/me">My events</Link>
             </Button>
           </div>
@@ -288,22 +288,28 @@ export function EventParticipationView() {
         <h1 className="m-0 break-words text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-4xl">
           {event.title}
         </h1>
-        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-x-5 ui-gap-y-1 font-mono text-sm tabular-nums text-text-subtle">
-          <span className="ui-flex ui-items-center ui-gap-2">
+        <div className="flex flex-col gap-2 text-sm text-text-subtle">
+          <span className="flex items-center gap-2 font-mono tabular-nums" data-slot="event-date">
             <Calendar className="size-ext-16 shrink-0" aria-hidden="true" />
-            {dateLabel}, {formatEventTimeRange(event.starts_at, event.ends_at)} GMT+7
+            {dateLabel}
+          </span>
+          <span className="flex items-center gap-2 font-mono tabular-nums" data-slot="event-time">
+            <Clock className="size-ext-16 shrink-0" aria-hidden="true" />
+            <span className="sr-only">Time </span>
+            <span>{formatEventTimeRange(event.starts_at, event.ends_at)}</span>
+            <span className="text-xs">GMT+7</span>
           </span>
           {detail?.location ? (
-            <span className="ui-flex ui-items-center ui-gap-2 font-sans">
-              <MapPin className="size-ext-16 shrink-0" aria-hidden="true" />
-              {formatEventLocation(detail.location)}
+            <span className="flex items-start gap-2">
+              <MapPin className="mt-0.5 size-ext-16 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 break-words">{formatEventLocation(detail.location)}</span>
             </span>
           ) : null}
         </div>
         <div>
           <Link
             to={`/events/${encodeURIComponent(event.id)}`}
-            className="ui-flex min-h-7 w-fit ui-items-center ui-gap-2 text-sm font-medium text-text-strong underline underline-offset-2 outline-none focus-visible:shadow-focus"
+            className="ui-flex min-h-ext-48 w-fit ui-items-center ui-gap-2 text-sm font-medium text-text-strong underline underline-offset-2 outline-none focus-visible:shadow-focus"
           >
             View event page <ExternalLink className="size-ext-16" aria-hidden="true" />
           </Link>
@@ -318,7 +324,7 @@ export function EventParticipationView() {
           <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
             <h2 id="ticket-title" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">Your ticket</h2>
             {ticket.state.status === 'ready' ? (
-              <Button variant="secondary" size="sm" loading={ticket.revalidating} onClick={() => void ticket.reload(true)}>
+              <Button variant="secondary" size="sm" className="min-h-ext-48" loading={ticket.revalidating} onClick={() => void ticket.reload(true)}>
                 <RefreshCw className="size-ext-16" aria-hidden="true" />
                 Refresh status
               </Button>
@@ -360,15 +366,15 @@ export function EventParticipationView() {
               </div>
             ) : null}
             {canWithdraw || canCancel || canReapply ? (
-              <div className="ui-flex ui-flex-wrap ui-gap-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                 {canWithdraw && registration ? (
-                  <Button variant="destructive-outline" onClick={() => setCancelTarget(registration)}>Withdraw</Button>
+                  <Button variant="destructive-outline" className="min-h-ext-48 w-full sm:w-auto" onClick={() => setCancelTarget(registration)}>Withdraw</Button>
                 ) : null}
                 {canCancel && registration ? (
-                  <Button variant="destructive-outline" onClick={() => setCancelTarget(registration)}>Cancel registration</Button>
+                  <Button variant="destructive-outline" className="min-h-ext-48 w-full sm:w-auto" onClick={() => setCancelTarget(registration)}>Cancel registration</Button>
                 ) : null}
                 {canReapply ? (
-                  <Button asChild variant="outline">
+                  <Button asChild variant="outline" className="min-h-ext-48 w-full sm:w-auto">
                     <Link to={`/events/${encodeURIComponent(event.id)}`}>Apply again</Link>
                   </Button>
                 ) : null}
@@ -391,8 +397,8 @@ export function EventParticipationView() {
           <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
             <StatusPill tone={submissionTone(speaker.status)}>{speaker.label}</StatusPill>
           </div>
-          <div>
-            <Button asChild variant="outline">
+          <div className="flex flex-col sm:block">
+            <Button asChild variant="outline" className="min-h-ext-48 w-full sm:w-auto">
               <Link to={`/me/submissions/${encodeURIComponent(speaker.submission.id)}`}>Manage proposal and slides</Link>
             </Button>
           </div>
@@ -400,15 +406,15 @@ export function EventParticipationView() {
       ) : null}
 
       {canExportIcs || canGiveFeedback ? (
-        <div className="ui-flex ui-flex-wrap ui-gap-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
           {canExportIcs ? (
-            <Button variant="outline" loading={downloadingIcs} onClick={() => void downloadIcs()}>
+            <Button variant="outline" className="min-h-ext-48 w-full sm:w-auto" loading={downloadingIcs} onClick={() => void downloadIcs()}>
               <Calendar className="size-ext-16" aria-hidden="true" />
               Add to calendar
             </Button>
           ) : null}
           {canGiveFeedback ? (
-            <Button asChild variant="outline">
+            <Button asChild variant="outline" className="min-h-ext-48 w-full sm:w-auto">
               <Link to={`/events/${encodeURIComponent(event.id)}?tab=feedback`}>
                 <MessageSquare className="size-ext-16" aria-hidden="true" />
                 Rate event

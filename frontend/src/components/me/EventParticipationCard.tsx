@@ -54,14 +54,15 @@ export function EventParticipationCard({ entry, past }: { entry: MyEvent; past: 
           </Link>
         </h3>
 
-        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-x-4 ui-gap-y-1 font-mono text-sm tabular-nums text-text-subtle">
-          <span className="ui-flex ui-items-center ui-gap-2">
+        <div className="flex flex-col gap-1 font-mono text-sm tabular-nums text-text-subtle">
+          <span className="flex items-center gap-2" data-slot="event-date">
             <CalendarDays className="size-ext-16 shrink-0" aria-hidden="true" />
             {dateLabel}
           </span>
-          <span>
+          <span className="flex items-center gap-2 pl-6" data-slot="event-time">
             <span className="sr-only">Time </span>
-            {formatEventTimeRange(event.starts_at, event.ends_at)} <span className="text-xs">GMT+7</span>
+            <span>{formatEventTimeRange(event.starts_at, event.ends_at)}</span>
+            <span className="text-xs">GMT+7</span>
           </span>
         </div>
 
@@ -70,7 +71,7 @@ export function EventParticipationCard({ entry, past }: { entry: MyEvent; past: 
             {showTicket ? (
               <Link
                 to={`${eventPath}#ticket`}
-                className="ui-flex min-h-7 ui-items-center ui-gap-2 text-sm font-medium text-text-strong underline-offset-2 outline-none hover:underline focus-visible:shadow-focus"
+                className="ui-flex min-h-ext-48 ui-items-center ui-gap-2 text-sm font-medium text-text-strong underline-offset-2 outline-none hover:underline focus-visible:shadow-focus"
               >
                 <Ticket className="size-ext-16" aria-hidden="true" />
                 Show ticket<span className="sr-only"> for {event.title}</span>
@@ -79,7 +80,7 @@ export function EventParticipationCard({ entry, past }: { entry: MyEvent; past: 
             {speaker ? (
               <Link
                 to={`/me/submissions/${encodeURIComponent(speaker.submission.id)}`}
-                className="ui-flex min-h-7 ui-items-center text-sm font-medium text-text-strong underline underline-offset-2 outline-none focus-visible:shadow-focus"
+                className="ui-flex min-h-ext-48 ui-items-center text-sm font-medium text-text-strong underline underline-offset-2 outline-none focus-visible:shadow-focus"
               >
                 Manage proposal and slides<span className="sr-only"> for {event.title}</span>
               </Link>

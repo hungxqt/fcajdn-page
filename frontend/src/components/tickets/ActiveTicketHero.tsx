@@ -192,7 +192,7 @@ export function ActiveTicketHero({
                 </span>
               </span>
             </div>
-            <dl className="m-0 grid ui-gap-4 sm:grid-cols-3">
+            <dl className={embedded ? "m-0 grid ui-gap-4 lg:grid-cols-3" : "m-0 grid ui-gap-4 sm:grid-cols-3"}>
               <div>
                 <dt className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Participant</dt>
                 <dd className="ui-m-0 [margin-top:var(--spacing-1)] text-sm font-medium text-text-strong">{ticket.participant.name}</dd>
@@ -215,12 +215,12 @@ export function ActiveTicketHero({
                     <span key={block} className="whitespace-nowrap">{block}</span>
                   ))}
                 </code>
-                <Button variant="outline" size="sm" onClick={() => void copyCode()}>
+                <Button variant="outline" size="sm" className="min-h-ext-48" onClick={() => void copyCode()}>
                   {copyState === 'done' ? <Check className="size-ext-16" aria-hidden="true" /> : <Copy className="size-ext-16" aria-hidden="true" />}
                   {copyState === 'done' ? 'Copied' : 'Copy'}
                 </Button>
               </div>
-              <div role="status" aria-live="polite" className="ui-mt-2 min-h-5 text-xs text-text-muted">
+              <div role="status" aria-live="polite" className="text-xs text-text-muted empty:hidden ui-mt-2">
                 {copyState === 'done' ? 'Ticket code copied.' : copyState === 'error' ? 'Could not copy automatically. Select the ticket code and copy it manually.' : ''}
               </div>
             </div>

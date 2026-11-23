@@ -178,4 +178,18 @@ describe('EventParticipationView', () => {
     await user.click(await screen.findByRole('button', { name: 'Back' }));
     expect(await screen.findByText('My events list')).toBeInTheDocument();
   });
+
+  it('shows date, time and venue on separate lines without a sidebar', async () => {
+    mockMyEventsApi({ registrations: [registration('reg1', ev)] });
+    renderView();
+    await screen.findByRole('heading', { level: 1, name: 'Event ev1' });
+    const header = document.querySelector('[data-slot="event-view-header"]') as HTMLElement;
+    const date = header.querySelector('[data-slot="event-date"]') as HTMLElement;
+    const time = header.querySelector('[data-slot="event-time"]') as HTMLElement;
+    expect(date.textContent).toMatch(/\d{4}$/);
+    expect(time.textContent).toMatch(/GMT\+7$/);
+    expect(date.contains(time)).toBe(false);
+    expect(await screen.findByText('Hall A — Da Nang')).not.toBe(time);
+    expect(screen.queryByRole('navigation', { name: 'Account' })).toBeNull();
+  });
 });

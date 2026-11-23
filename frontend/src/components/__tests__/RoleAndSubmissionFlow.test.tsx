@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
@@ -1015,7 +1015,7 @@ describe('Role guards & slide uploader security', () => {
     expect(screen.queryByRole('button', { name: /Withdraw proposal/i })).not.toBeInTheDocument();
   });
 
-  it('loads every page of speaker proposals into My events and uses Account navigation (V46)', async () => {
+  it('loads every page of speaker proposals into My events without an account sidebar (V46)', async () => {
     saveSession('speaker-jwt', 3600);
     const requestedUrls: string[] = [];
 
@@ -1151,11 +1151,7 @@ describe('Role guards & slide uploader security', () => {
     expect(screen.getByRole('link', { name: 'Completed Conf' })).toHaveAttribute('href', '/me/events/ev-1');
     expect(screen.getByText('Speaker: Event completed')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Manage proposal and slides/ })).toHaveAttribute('href', '/me/submissions/sub-page-1');
-    expect(
-      within(screen.getByRole('navigation', { name: 'Account' })).getByRole('link', {
-        name: 'My events',
-      }),
-    ).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByRole('navigation', { name: 'Account' })).not.toBeInTheDocument();
     expect(requestedUrls.some((u) => u.includes('page=2'))).toBe(true);
     expect(requestedUrls.some((u) => u.includes('time=upcoming') || u.includes('time=past'))).toBe(false);
   });

@@ -180,4 +180,31 @@ describe('MyEventsPage', () => {
     await user.click(screen.getByRole('button', { name: /Try again/ }));
     expect(await screen.findByText('No upcoming events')).toBeInTheDocument();
   });
+
+  it('has no account sidebar and keeps each tab label and count on one line', async () => {
+    mockMyEventsApi(fixture());
+    renderPage();
+    await screen.findAllByRole('article');
+    expect(screen.queryByRole('navigation', { name: 'Account' })).toBeNull();
+    for (const [name, count] of [['Upcoming', '4'], ['Past', '1']]) {
+      const tab = screen.getByRole('tab', { name: new RegExp(name) });
+      const [label, badge] = Array.from(tab.children);
+      expect(label).toHaveTextContent(name);
+      expect(badge).toHaveTextContent(count);
+      expect(tab.className).toMatch(/whitespace-nowrap/);
+    }
+  });
+
+  it('puts the date and the time range of a card in separate elements', async () => {
+    mockMyEventsApi({ registrations: [registration('r1', pending)] });
+    renderPage();
+    await screen.findAllByRole('article');
+    const card = cardOf('Event pending-ev');
+    const date = card.querySelector('[data-slot="event-date"]') as HTMLElement;
+    const time = card.querySelector('[data-slot="event-time"]') as HTMLElement;
+    expect(date).not.toBe(time);
+    expect(date.textContent).toMatch(/\d{4}$/);
+    expect(time.textContent).toMatch(/^Time \d{2}:\d{2} [AP]M.\d{2}:\d{2} [AP]M.*GMT\+7$/);
+    expect(date.contains(time)).toBe(false);
+  });
 });

@@ -70,9 +70,13 @@ export function MyEventsPage() {
               </Alert>
             ) : null}
             <Tabs value={tab} onValueChange={selectTab}>
-              <TabsList aria-label="My events">
-                <TabsTrigger value="upcoming">Upcoming ({upcoming.length})</TabsTrigger>
-                <TabsTrigger value="past">Past ({past.length})</TabsTrigger>
+              <TabsList aria-label="My events" className="w-full sm:w-fit">
+                <TabsTrigger value="upcoming" className="min-h-ext-48 gap-2 whitespace-nowrap"><span>Upcoming</span>
+                  <span className="rounded-lg bg-surface-muted px-2 text-xs tabular-nums" data-slot="tab-count">{upcoming.length}</span>
+                </TabsTrigger>
+                <TabsTrigger value="past" className="min-h-ext-48 gap-2 whitespace-nowrap"><span>Past</span>
+                  <span className="rounded-lg bg-surface-muted px-2 text-xs tabular-nums" data-slot="tab-count">{past.length}</span>
+                </TabsTrigger>
               </TabsList>
               <TabsContent value="upcoming">
                 {upcoming.length === 0 ? (
