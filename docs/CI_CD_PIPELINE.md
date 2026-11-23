@@ -20,8 +20,8 @@ running the Docker Compose stack from `deploy/docker-compose.prod.yml`.
 
 ```mermaid
 flowchart LR
-  dev[push / PR] --> ci[CI workflow<br/>fmt · clippy · tests · frontend · audit]
-  ci -- "success on push to main<br/>(workflow_run)" --> plan
+  dev[pull request] --> ci[CI workflow<br/>fmt · clippy · tests · frontend · audit]
+  ci -- "merge to main<br/>(push, CI not repeated)" --> plan
   subgraph deploy.yml
     plan[plan<br/>diff vs last deployed SHA] -- "src changed" --> build
     plan -. "no src change" .-> stop((stop))
@@ -109,8 +109,8 @@ CI**. Use `deploy/remote-deploy.sh --with-infra` for those (§7).
 
 | Trigger | Behaviour |
 |---|---|
-| CI completes **successfully** for a `push` to `main` | `workflow_run` → plan → (build → deploy) if §3 matches |
-| CI fails / PR runs | Deploy workflow does nothing |
+| A `push` to `main` (a merged pull request) | plan → (build → deploy) if §3 matches. CI is **not** run again on `main`; the pull request's checks are the gate, so keep branch protection requiring them and an up-to-date branch |
+| Pull request runs | CI only; the Deploy workflow does nothing |
 | **Actions → Deploy → Run workflow** (`workflow_dispatch`, `main` only) | `ref` = commit to deploy (empty = `main` HEAD). Older commit = **rollback** (always deploys). `maintenance` = `release.sh --maintenance`. `force` = deploy even with no source change. |
 
 Concurrency group `deploy-production` serializes deploys and never cancels a running one.
