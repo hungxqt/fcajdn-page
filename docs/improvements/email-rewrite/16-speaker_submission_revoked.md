@@ -20,18 +20,21 @@ What this means
 Your speaker status and the QR ticket that came with it are no longer valid.
 
 What happens next?
-You can read the organizers' notes on your proposal page:
+{% if revoke_note %}Note from the organizers
+{{ revoke_note }}
+
+{% endif %}You can also see your proposal here:
 {{ submission_url }}
 
 We are sorry for the change and thank you for the time you put into your proposal.
 
-Questions? Contact us on the FCAJ Facebook page: https://www.facebook.com/groups/1829595901579920
+Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```
 
-**HTML notes:** headline "Your speaker slot was withdrawn", "What this means" block, button "View proposal and notes" -> `{{ submission_url }}`.
+**HTML notes:** headline "Your speaker slot was withdrawn", "What this means" block, button "View my proposal" (optional "Note from the organizers" quote block when `revoke_note` is set) -> `{{ submission_url }}`.
 
-**Variables:** `recipient_name`, `event.title`, `topic_title`, `submission_url`.
+**Variables:** `recipient_name`, `event.title`, `topic_title`, `submission_url`, `contact_url`.
 
-**[DECISION]** Same question as 12: mail the admin note? Today it is only visible in the app, which this draft keeps ("read the organizers' notes on your proposal page"). If the owner wants it in the mail: `[NEEDS NEW VARIABLE: revoke_note]`.
+**[NEEDS NEW VARIABLE: revoke_note]** the note the admin typed when withdrawing the talk; shown only when one was entered (same rule as 12). Today it is only visible in the app. Rust change to pass it in; the admin dialog should warn that the note is e-mailed.

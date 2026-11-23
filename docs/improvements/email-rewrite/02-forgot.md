@@ -12,22 +12,22 @@ Subject: `Đặt lại mật khẩu của bạn`
 
 **Text version**
 ```
-Hi {{ name }},   [DECISION: greet by name or plain "Hi,"?]
+Hi {{ name }},
 
 We received a request to reset the password for your FCAJ Da Nang account.
 
 Choose a new password:
 {{ link }}
 
-This link is valid for {{ ttl_minutes }} minutes and can be used once. [DECISION: confirm "can be used once" is true in the backend before keeping this sentence.]
+This link is valid for {{ ttl_minutes }} minutes.
 
 If you did not ask for this, you can ignore this e-mail. Your password will not change.
 
-Questions? Contact us on the FCAJ Facebook page: https://www.facebook.com/groups/1829595901579920
+Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```
 
 **HTML notes:** headline "Reset your password", button "Choose a new password", validity line, link fallback, footer.
 
-**Variables:** `name`, `link`, `ttl_minutes`.
+**Variables:** `name`, `link`, `ttl_minutes`, `contact_url`.

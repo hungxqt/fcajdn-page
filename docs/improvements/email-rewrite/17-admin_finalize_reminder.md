@@ -10,13 +10,13 @@ Subject: `[EventHub] Cần chốt danh sách tham dự: {{ event_title }}`
 ## New draft
 **Subject:** `Action needed: finalize the attendee list for {{ event_title }}`
 
-**[DECISION]** The old subject had a `[EventHub]` prefix, the only mail with it. Drop it (brand is FCAJ) or keep it for admin mail filtering?
+The old `[EventHub]` prefix is dropped (it was the only mail with it; the brand is FCAJ). Admins can filter on the subject text `Action needed: finalize`.
 
 **Text version**
 ```
 Hi {{ recipient_name }},
 
-Registration for {{ event_title }} has closed, but {{ pending_count }} application(s) are still waiting for review. The attendee list has not been finalized yet.
+Registration for {{ event_title }} has closed, but {% if pending_count == 1 %}1 application is{% else %}{{ pending_count }} applications are{% endif %} still waiting for review. The attendee list has not been finalized yet.
 
 What happens next?
 Review the pending applications and finalize the list. Applicants will receive their result by e-mail as soon as you finalize.
@@ -31,6 +31,4 @@ FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 
 **Variables:** `recipient_name`, `event_title` (flat, not `event.title`), `pending_count`, `review_queue_url`.
 
-**[DECISION]** This is an internal mail: the draft omits the "Questions? Contact us on the Facebook page" line because the recipients are the organizers. Add it if you want one footer everywhere.
-
-**[DECISION]** "application(s)": use `{{ pending_count }} application{% if pending_count != 1 %}s{% endif %}` for correct plural (small template change).
+This is an internal mail, so the "Questions? Contact us..." line is omitted (the recipients are the organizers). The singular/plural wording uses an `{% if pending_count == 1 %}` branch (small template change).

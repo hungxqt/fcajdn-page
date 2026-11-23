@@ -18,30 +18,34 @@ The date or location of {{ event.title }} has changed. Please check the new deta
 
 New time
 Starts: {{ event.starts_at_local }}
-Ends: {{ event.ends_at_local }}
+Ends: {{ event.ends_at_local }}{% if previous_starts_at_local %}
+Was: {{ previous_starts_at_local }}{% endif %}
 
 New location
 {{ event.location_label }}{% if event.venue_name %}
 {{ event.venue_name }}{% endif %}{% if event.venue_address %}
-{{ event.venue_address }}{% endif %}
+{{ event.venue_address }}{% endif %}{% if previous_venue_name %}
+Was: {{ previous_venue_name }}{% endif %}
 
-Your registration is still valid. If the new plan does not work for you, you can cancel your registration so someone else can take your place.
+Your registration and ticket are still valid. If the new plan does not work for you, please cancel early so someone else can take your place.
 
-View your event:
-{{ participations_url }}
+View your ticket:
+{{ ticket_url }}
 
 Event details:
 {{ event_url }}
 
-Questions? Contact us on the FCAJ Facebook page: https://www.facebook.com/groups/1829595901579920
+Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```
 
-**HTML notes:** headline "Event details updated", highlighted block "New time / New location", primary button "View my event" -> `{{ participations_url }}` (-> `/me/events/{eventId}` later), secondary link to the event page.
+**HTML notes:** headline "Event details updated", highlighted block "New time / New location", primary button "View my event" -> `{{ ticket_url }}`, secondary link to the event page.
 
-**Variables:** same as 07.
+**Variables:** same as 07, plus the optional `previous_starts_at_local` and `previous_venue_name`.
 
-**[NEEDS NEW VARIABLE: previous_starts_at_local, previous_venue_name]** optional, to show "Was: ..." next to the new value (Google style). Not required for the first release.
+**[NEEDS NEW VARIABLE: previous_starts_at_local, previous_venue_name]** to show "Was: ..." next to the new value (Google style). The "Was:" lines are wrapped in `{% if %}`, so the mail still renders correctly when the previous values are not known (it then shows only the new details). Needs Rust work to read the change history.
 
-**[DECISION]** "Your registration is still valid" assumes a schedule change never drops tickets. Confirm.
+A "Was:" line appears only for the part that changed (time, venue or both).
+
+The mail says the registration and ticket are still valid, because a schedule change does not cancel registrations. Backend check before release: confirm the schedule-change flow leaves registrations untouched.

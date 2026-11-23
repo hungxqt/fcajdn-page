@@ -21,12 +21,13 @@ If this was you, no action is needed.
 If this was not you, open your account now. You can cancel the request, change your password and sign out of all devices:
 {{ link }}
 
-Questions? Contact us on the FCAJ Facebook page: https://www.facebook.com/groups/1829595901579920
+Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```
 
 **HTML notes:** headline "E-mail change requested", warning-coloured block "Was this not you?" with button "Secure my account" -> `{{ link }}`, footer.
 
-**Variables:** `name`, `link`.
-**[DECISION]** The new address is not named in the mail (masking e.g. `n***@gmail.com` would help the user but needs `[NEEDS NEW VARIABLE: new_email_masked]`). Owner to decide whether it is worth it.
+**Variables:** `name`, `link`, `contact_url`.
+
+The new address is deliberately not named in the mail. Showing a masked address (e.g. `n***@gmail.com`) would help, but it needs `[NEEDS NEW VARIABLE: new_email_masked]` (Rust change); left out of the first release.

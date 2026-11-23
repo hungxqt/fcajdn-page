@@ -12,7 +12,7 @@ Subject: `Xác minh địa chỉ email của bạn`
 
 **Text version**
 ```
-Hi {{ name }},   [DECISION: `name` is already in the context but the old template never used it. Use it, or keep plain "Hi,"?]
+Hi {{ name }},
 
 Welcome to the FCAJ Da Nang community. Please verify your e-mail address to finish creating your account.
 
@@ -23,11 +23,11 @@ This link is valid for {{ ttl_hours }} hours.
 
 If you did not create an account, you can ignore this e-mail. Nothing will happen.
 
-Questions? Contact us on the FCAJ Facebook page: https://www.facebook.com/groups/1829595901579920
+Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```
 
-**HTML notes:** header band (existing style from `attendee_application_received/html.t`), headline "Verify your e-mail address", one primary button "Verify e-mail" -> `{{ link }}`, small grey line with validity, plain-text fallback of the link under the button, footer with fanpage link and signature. Current html.t is an unstyled 5-line page; it needs the styled layout.
+**HTML notes:** header band (existing style from `attendee_application_received/html.t`), headline "Verify your e-mail address", one primary button "Verify e-mail" -> `{{ link }}`, small grey line with validity, plain-text fallback of the link under the button, footer with the contact line and signature. Current html.t is an unstyled 5-line page; it needs the styled layout.
 
-**Variables:** `name`, `link`, `ttl_hours`. No new variables.
+**Variables:** `name`, `link`, `ttl_hours`, `contact_url`. `name` is already in the context (the old template never used it); the draft greets by name.

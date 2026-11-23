@@ -19,18 +19,18 @@ The organizers would like you to update your talk proposal "{{ topic_title }}" f
 What happens next?
 1. Open your proposal and read the organizers' notes.
 2. Update the description or your slides.
-3. Submit it for review again before the event starts.
+3. Submit it for review again.
 
 Open my proposal:
 {{ submission_url }}
 
-Questions? Contact us on the FCAJ Facebook page: https://www.facebook.com/groups/1829595901579920
+Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```
 
 **HTML notes:** headline "Changes requested", numbered "What happens next?" list, button "Review notes and update" -> `{{ submission_url }}`.
 
-**Variables:** `recipient_name`, `event.title`, `topic_title`, `submission_url`.
+**Variables:** `recipient_name`, `event.title`, `topic_title`, `submission_url`, `contact_url`.
 
-**[DECISION]** "before the event starts": the mail has no real deadline. If a revision deadline exists, add `[NEEDS NEW VARIABLE: revision_deadline_local]`; otherwise keep the vague wording.
+No deadline is stated, because no revision deadline exists in the system. If one is added later, show it with a new `revision_deadline_local` variable.

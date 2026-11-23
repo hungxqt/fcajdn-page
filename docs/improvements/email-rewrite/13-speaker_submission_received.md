@@ -21,16 +21,16 @@ Title: {{ topic_title }}
 Status: Waiting for review
 
 What happens next?
-The organizers will review your proposal and e-mail you the result. While you wait, you can upload your slides or manage your backup choice on the proposal page:
+The organizers will review your proposal and e-mail you the result. While you wait, you can upload your slides on the proposal page:
 {{ submission_url }}
 
-Questions? Contact us on the FCAJ Facebook page: https://www.facebook.com/groups/1829595901579920
+Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```
 
 **HTML notes:** headline "Proposal received", "Your proposal" block (title + status chip), button "Open my proposal" -> `{{ submission_url }}`.
 
-**Variables:** `recipient_name`, `event.title`, `topic_title`, `submission_url`.
+**Variables:** `recipient_name`, `event.title`, `topic_title`, `submission_url`, `contact_url`.
 
-**[DECISION]** "backup choice" = "lựa chọn dự phòng" in the current text. Confirm what the feature is called in the UI (e.g. "fallback attendee registration") and use the same words.
+The old text also mentioned a "backup choice" ("lựa chọn dự phòng"). No matching label exists in the frontend, so the draft drops it and mentions only the slide upload.

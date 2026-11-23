@@ -1,12 +1,12 @@
-# 21 - PROPOSED: optional reason in the registration rejection mail (owner decision)
+# 21 - DECIDED: no reason in the registration rejection mail
 
-Affects `11-attendee_application_reviewed.md`, rejected branch. Today the mail has fixed wording and no reason.
+Affects `11-attendee_application_reviewed.md`, rejected branch. Today the mail has fixed wording and no reason, and the final draft keeps it that way.
 
-## Recommendation
-Do NOT mail a free-text reason by default. Rejections in curated registration are mostly capacity-based; individual reasons invite disputes and the internal review note may be written for staff. Keep the fixed text. Offer an optional, attendee-facing reason only if the owner wants it.
+## Decision
+Do NOT mail a reason. Rejections in curated registration are mostly capacity-based; individual reasons invite disputes and the internal review note may be written for staff. The rejection mail stays short and polite: "Unfortunately we could not offer you a seat this time. Seats are limited."
 
-## If the owner says yes
-Rejected branch gains one block (text version):
+## Alternative (not adopted)
+An optional, attendee-facing note. The rejected branch would gain one block (text version):
 ```
 {% if rejection_reason %}Note from the organizers
 {{ rejection_reason }}
@@ -15,6 +15,4 @@ Rejected branch gains one block (text version):
 ```
 HTML: a grey quote block, `{{ rejection_reason | escape_html }}`.
 
-**[NEEDS NEW VARIABLE: rejection_reason]** a NEW attendee-facing field, separate from the internal `review_note`/`notes_to_admin` (which `event_notifications.rs` explicitly never mails). It needs an optional text input in the finalize/review UI and a DB column or reuse of an existing public-note field; render tests must assert the internal note never leaks.
-
-**[DECISION]** Mail a reason: no (default) / optional attendee-facing note / always required.
+This would need `[NEEDS NEW VARIABLE: rejection_reason]`: a NEW attendee-facing field, separate from the internal `review_note`/`notes_to_admin` (which `event_notifications.rs` explicitly never mails), an optional text input in the finalize/review UI, a DB column or an existing public-note field, and render tests asserting the internal note never leaks. Not part of the first release, so `rejection_reason` is not in the new-variables table.

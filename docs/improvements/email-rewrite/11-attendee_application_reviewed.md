@@ -9,9 +9,9 @@ Subject: `Kết quả đơn đăng ký tham dự: {{ event.title }}`
 > Rejected: "Đơn đăng ký ... {{ status_label }}. Rất tiếc lần này chúng tôi chưa thể mời bạn vì số lượng chỗ có hạn. Hy vọng được gặp bạn trong một sự kiện khác."
 
 ## New draft
-**Subject:** `{% if approved %}You are in: {{ event.title }}{% else %}Your registration for {{ event.title }}{% endif %}`
+**Subject:** `Your registration result: {{ event.title }}`
 
-**[DECISION]** One subject with a branch (as above) or a neutral one for both: `Your registration result: {{ event.title }}`. The branch tells the user the outcome before opening the mail; the neutral one is safer if you want rejections to be less blunt. Note: today `subject.t` has no branch, so a branch is a (small) template change.
+The subject is neutral for both outcomes, so it needs no template branch (today's `subject.t` has none) and a rejection is not announced bluntly in the inbox. The outcome is the first line of the mail.
 
 **Text version**
 ```
@@ -19,26 +19,26 @@ Hi {{ recipient_name }},
 
 {% if approved %}Good news: your registration for {{ event.title }} is approved. Your seat is confirmed.
 
-When?   [NEEDS NEW VARIABLE: event.starts_at_local, event.ends_at_local]
+When?
 Starts: {{ event.starts_at_local }}
 Ends: {{ event.ends_at_local }}
 
-Where?   [NEEDS NEW VARIABLE: event.location_label, event.venue_name, event.venue_address]
+Where?
 {{ event.location_label }}{% if event.venue_name %}
 {{ event.venue_name }}{% endif %}{% if event.venue_address %}
 {{ event.venue_address }}{% endif %}
 
 Your ticket
-Your ticket and, for online or hybrid events, the join link are on your event page. Please bring your ticket (QR code) to check-in.
-{{ registration_url }}
+Your QR ticket is on your event page. Please bring it to check-in. For online or hybrid events, the join link is there too.
+{{ ticket_url }}
 
 What happens next?
-We will send you a reminder about 24 hours before the event. If you can no longer come, please cancel your registration so someone else can take your place.
+We usually send a reminder about 24 hours before the event. If you can no longer come, please cancel early so someone else can take your place.
 
 Enjoy the event!
 {% else %}Thank you for your interest in {{ event.title }}.
 
-Unfortunately we could not offer you a seat this time. Seats are limited, and we had more applications than places.   [DECISION: confirm this wording is true for every rejection; see 21-proposed-rejection-reason.md]
+Unfortunately we could not offer you a seat this time. Seats are limited.
 
 We hope to see you at one of our next events.
 
@@ -46,7 +46,7 @@ Your application:
 {{ registration_url }}
 {% endif %}
 
-Questions? Contact us on the FCAJ Facebook page: https://www.facebook.com/groups/1829595901579920
+Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```
@@ -57,8 +57,6 @@ FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 
 **`status_label` must be removed from the text.** It is a Vietnamese string produced in `src/models/email_notifications.rs` ("đã được duyệt" / "không được chọn"); the draft does not use it, so no Rust change is needed except removing the now-unused insert.
 
-**[NEEDS NEW VARIABLE]** `event.starts_at_local`, `event.ends_at_local`, `event.location_label`, `event.venue_name`, `event.venue_address` (approved branch). `registration_url` -> `/me/events/{eventId}`.
+**[NEEDS NEW VARIABLE: event.starts_at_local, event.ends_at_local, event.location_label, event.venue_name, event.venue_address]** (approved branch), **[NEEDS NEW VARIABLE: ticket_url]** (= `{FRONTEND_URL}/me/events/{eventId}#ticket`, approved branch), `contact_url`. `registration_url` becomes `{FRONTEND_URL}/me/events/{eventId}` (rejected branch). Needs `event_pid` in the mail input. Rust changes.
 
-**[DECISION]** "bring your ticket (QR code)": the current text says "mang theo vé". Confirm the ticket is a QR code the attendee shows at check-in.
-
-**[DECISION]** The 24 h reminder sentence is true only if reminders are on for this event.
+Decisions in this draft: neutral subject; the rejection says only "Seats are limited" (true for every rejection) and gives no reason (see 21); the 24 h reminder is described as "usually", because it is only sent if reminders are on for the event; the ticket is described as a QR ticket to bring to check-in.

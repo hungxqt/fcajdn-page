@@ -17,28 +17,26 @@ Hi {{ recipient_name }},
 We are sorry to tell you that, after a new review, the organizers have withdrawn your seat for {{ event.title }}.
 
 What this means
-Your ticket (QR code) for this event is no longer valid.
-
-Reason   [NEEDS NEW VARIABLE: revoke_reason]  [DECISION: show a reason at all? see below]
-{{ revoke_reason }}
-
+Your QR ticket for this event is no longer valid.
+{% if revoke_note %}
+Note from the organizers
+{{ revoke_note }}
+{% endif %}
 What happens next?
-You do not need to do anything. You can see the current status of your registration here:
+You do not need to do anything. You can see the status of your registration here:
 {{ registration_url }}
 
 We are sorry for the change and thank you for your interest in the event. We hope to see you at a future one.
 
-Questions? Contact us on the FCAJ Facebook page: https://www.facebook.com/groups/1829595901579920
+Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```
 
-**HTML notes:** headline "Your seat was withdrawn" (neutral grey/red accent, not alarming), "What this means" block, optional "Reason" block shown only `{% if revoke_reason %}`, button "View my registration" -> `{{ registration_url }}`.
+**HTML notes:** headline "Your seat was withdrawn" (neutral grey/red accent, not alarming), "What this means" block, optional "Note from the organizers" quote block shown only `{% if revoke_note %}` (`{{ revoke_note | escape_html }}`), button "View my registration" -> `{{ registration_url }}`.
 
-**Variables today:** `recipient_name`, `event.title`, `registration_url`.
+**Variables today:** `recipient_name`, `event.title`, `registration_url` (becomes `{FRONTEND_URL}/me/events/{eventId}`), plus `contact_url`.
 
-**[NEEDS NEW VARIABLE: revoke_reason]** the admin-entered reason; today it is deliberately not mailed.
+**[NEEDS NEW VARIABLE: revoke_note]** the note the admin typed when revoking; the block appears only when a note was entered. Today it is deliberately not mailed (Rust change to pass it in). Because the text is sent verbatim, the revoke dialog should say "This note will be e-mailed to the attendee" (frontend change).
 
-**[DECISION]** Whether to send an admin-written reason to the attendee. Pros: fewer confused replies. Cons: free text written for internal use may be blunt; a revoke note may be sensitive. Suggested compromise: a separate, attendee-facing optional field filled in by the admin in the revoke dialog, never the internal note. Without it, delete the Reason block.
-
-**[DECISION]** "Ticket is no longer valid": confirm the QR is invalidated on revoke.
+Backend check before release: confirm the QR ticket is invalidated on revoke, otherwise "no longer valid" is not true.

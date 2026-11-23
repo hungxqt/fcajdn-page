@@ -20,23 +20,19 @@ Was scheduled for
 {{ event.starts_at_local }}
 
 What happens next?
-Your registration and ticket for this event are no longer valid. You do not need to do anything.
+Your ticket for this event is void. You do not need to do anything.
 We hope to see you at one of our next events.
 
 Event page:
 {{ event_url }}
 
-We are sorry for the inconvenience.
-
-Questions? Contact us on the FCAJ Facebook page: https://www.facebook.com/groups/1829595901579920
+Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```
 
 **HTML notes:** headline "Event cancelled" with a calm red accent, "Was scheduled for" block, button "View event page" -> `{{ event_url }}`.
 
-**Variables:** `recipient_name`, `event.title`, `event.starts_at_local`, `event_url`.
+**Variables:** `recipient_name`, `event.title`, `event.starts_at_local`, `event_url`, `contact_url`.
 
-**[DECISION]** "Your ticket is no longer valid" - confirm the backend also cancels the registrations.
-
-**[NEEDS NEW VARIABLE: cancellation_reason]** optional line "Reason: ...". The Rust doc says the reason is deliberately never put in the mail; the owner decides whether to change that.
+The cancellation reason is deliberately not mailed (as today). Backend check before release: confirm cancelling an event also cancels the registrations, otherwise "your ticket is void" is not true.

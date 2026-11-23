@@ -23,11 +23,11 @@ Please open the link while you are signed in to the same account. It is valid fo
 
 If you did not ask for this, you can ignore this e-mail. If you are worried about your account, change your password.
 
-Questions? Contact us on the FCAJ Facebook page: https://www.facebook.com/groups/1829595901579920
+Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```
 
 **HTML notes:** headline "Confirm your e-mail address", button "Confirm ownership", a highlighted note "Sign in to the same account first", footer.
 
-**Variables:** `name`, `link`, `ttl_hours`.
+**Variables:** `name`, `link`, `ttl_hours`, `contact_url`.

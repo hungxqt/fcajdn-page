@@ -12,7 +12,7 @@ Subject: `Xác nhận địa chỉ email mới`
 
 **Text version**
 ```
-Hi {{ name }},   [DECISION: this mail goes to the NEW address; `name` is the account name. Keep the greeting?]
+Hi {{ name }},
 
 You asked to use this e-mail address to sign in to your FCAJ Da Nang account.
 
@@ -23,11 +23,11 @@ Please open the link while you are signed in to that account. It is valid for {{
 
 If you did not ask for this, ignore this e-mail. The e-mail address on your account will not change.
 
-Questions? Contact us on the FCAJ Facebook page: https://www.facebook.com/groups/1829595901579920
+Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```
 
 **HTML notes:** headline "Confirm your new e-mail address", button "Confirm new e-mail", sign-in note, footer.
 
-**Variables:** `name`, `link`, `ttl_hours`.
+**Variables:** `name`, `link`, `ttl_hours`, `contact_url`.
