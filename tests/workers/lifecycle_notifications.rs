@@ -307,8 +307,8 @@ async fn speaker_submission_received_and_reviewed_idempotent_dispatch_recheck_an
         // Render checks: no private MARKER (`online_url`, `notes_to_admin`, `review_note`) and no List-Unsubscribe.
         for (em_id, expected_snippet) in [
             (em_rec, "Zero-Copy Async"),
-            (em_app, "đã được duyệt"),
-            (em_rej, "không được chọn"),
+            (em_app, "has been approved"),
+            (em_rej, "couldn't include your talk"),
         ] {
             let mail = ready(&w.ctx, em_id).await;
             assert!(mail.text.contains(expected_snippet), "{}", mail.text);
@@ -421,7 +421,11 @@ async fn event_cancelled_fans_out_across_batches_to_four_statuses_and_delivers_o
 
         // Recheck succeeds while events.status == 'cancelled' and never leaks cancellation_reason or online_url.
         let mail = ready(&w.ctx, created[0]).await;
-        assert!(mail.subject.contains("Sự kiện đã hủy"), "{}", mail.subject);
+        assert!(
+            mail.subject.starts_with("[FCAJ] Canceled: "),
+            "{}",
+            mail.subject
+        );
         assert!(!mail.text.contains(MARKER), "{}", mail.text);
         assert!(!mail.html.contains(MARKER), "{}", mail.html);
 
@@ -498,7 +502,8 @@ async fn event_schedule_changed_fans_out_to_confirmed_only_and_skips_superseded_
         );
         let mail = ready(&w.ctx, r2_emails[0]).await;
         assert!(
-            mail.subject.contains("Cập nhật lịch/địa điểm sự kiện"),
+            mail.subject
+                .starts_with("[FCAJ] Updated: date or location changed for "),
             "{}",
             mail.subject
         );

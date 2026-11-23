@@ -135,7 +135,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
         let p_auth = json_body(&prev_auth.text());
         assert_eq!(p_auth["family"], "auth");
         assert_eq!(p_auth["email_type"], "verification");
-        assert!(p_auth["subject"].as_str().unwrap().contains("[THỬ NGHIỆM]"));
+        assert!(p_auth["subject"].as_str().unwrap().contains("[TEST]"));
         assert!(!p_auth["html"]
             .as_str()
             .unwrap()
@@ -192,7 +192,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
         );
         let t_body = json_body(&test_self.text());
         assert_eq!(t_body["sent"], true);
-        assert!(t_body["subject"].as_str().unwrap().contains("[THỬ NGHIỆM]"));
+        assert!(t_body["subject"].as_str().unwrap().contains("[TEST]"));
         assert!(t_body["to_email_masked"].as_str().unwrap().contains("***@"));
         assert_eq!(deliveries_count(&ctx), before_test + 1);
 
