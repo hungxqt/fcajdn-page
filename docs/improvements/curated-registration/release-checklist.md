@@ -31,7 +31,7 @@ Ordered, manual steps for the production cutover of the curated-registration rel
 ## Smoke test list (after the cutover)
 
 - [ ] `deploy/smoke.sh` passes; `/_readiness` healthy; scheduler lists the 11 jobs of `config/production.yaml` (including `enqueue_finalize_reminders` and `event_banner_cleanup`, no `reconcile_waitlist`).
-- [ ] Existing account can log in (accounts survived the wipe). An account with an incomplete profile gets `409 profile_incomplete` when applying, then completes the profile at `/me/profile` and applies.
+- [ ] Existing account can log in (accounts survived the wipe). An account with an incomplete profile gets `409 profile_incomplete` when applying, then completes the applicant profile in account settings (`/settings/notifications#profile-details`; the old `/me/profile` URL redirects there) and applies. The registration modal shows a notice with an 'Update application profile' button instead of redirecting automatically.
 - [ ] A new application is `pending` (also on an event at or above its target `N`); the public event JSON (`GET /api/v1/events/{id}`) has `null` `registered_count`/`seats_remaining`, no room limit, `ETag` of the form `"banner-<version>-<hash>"` and `Cache-Control: private, no-cache`.
 - [ ] Admin review screen shows the applicant profile and links. Approving beyond the target returns `409 confirmation_required` until `confirm_over_limit` is sent; approval e-mail and ticket link arrive.
 - [ ] Reject is silent: the applicant still sees `pending` and no e-mail is sent. `finalize-preview` shows the counts; `finalize` closes attendee **and** speaker intake and sends exactly one rejection e-mail per un-notified rejected application; pressing it again sends nothing new.
@@ -54,5 +54,5 @@ Restore from the verified pre-migration backup together with the **previous** ap
 
 | Gate | Environment | Date | Migration ids applied | Commands and results | Result |
 |---|---|---|---|---|---|
-| 11.B local rehearsal | disposable local database | pending | pending | pending | pending |
+| 11.B local rehearsal | disposable local database seeded with legacy data on the `origin/main` schema (34 migrations) | 2026-11-22 | `m20261120_123145_curated_registration_phase1`, the three `m20261121_*` migrations, `m20261122_141653_curated_registration_phase2_contract` | Phase 1 refused without `EVENT_DATA_WIPE_CONFIRM` and changed nothing; with it the event domain was wiped and `users`/`admin_audit_logs` kept; Phase 2 refused with a live `waitlisted` row and succeeded after it was removed; dropped objects gone, `f_hard_delete_event` works, queries 16 and 18 return 0; `release.sh` gate test passes. Finding: the `event_data_wipe` log needs `RUST_LOG` (now documented). | pass |
 | 11.C staging rehearsal | staging copy | pending | pending | pending | pending |
