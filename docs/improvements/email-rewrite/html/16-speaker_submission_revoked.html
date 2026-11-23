@@ -5,37 +5,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
 <title>Your speaker slot has been withdrawn: {{ event.title | escape_html }}</title>
-<style>
-@media only screen and (max-width:480px){.px{padding-left:16px !important;padding-right:16px !important;}.h1{font-size:22px !important;line-height:28px !important;}}
-</style>
 </head>
-<body style="margin:0;padding:0;background-color:#f1f3f4;">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f1f3f4;">
-<tr><td align="center" style="padding:24px 12px;">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;width:100%;background-color:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #dadce0;">
-<tr><td class="px" style="background-color:#232f3e;padding:20px 24px;">
-<div style="font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:22px;font-weight:700;color:#ffffff;">AWS First Cloud AI Journey</div>
-<div style="font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:18px;color:#ff9900;font-weight:600;">FCAJ Da Nang</div>
-</td></tr>
-<tr><td class="px" style="padding:28px 24px 24px 24px;">
-<div style="font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:16px;letter-spacing:1px;text-transform:uppercase;color:#5f6368;font-weight:700;margin:0 0 8px 0;">Speaker slot withdrawn</div>
-<h1 class="h1" style="margin:0 0 20px 0;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:26px;line-height:32px;font-weight:700;color:#202124;">{{ event.title | escape_html }}</h1>
-<p style="margin:0 0 16px 0;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;color:#3c4043;margin-bottom:12px;">Hi {{ recipient_name | escape_html }},</p>
-<p style="margin:0 0 20px 0;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;color:#202124;">We're sorry to let you know that the organizers have withdrawn your talk &quot;{{ topic_title | escape_html }}&quot; at {{ event.title | escape_html }}.</p>
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 20px 0;"><tr><td style="background-color:#fce8e6;border-left:4px solid #c5221f;border-radius:8px;padding:14px 16px;"><div style="font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:16px;letter-spacing:0.8px;text-transform:uppercase;color:#8c1410;font-weight:700;margin:0 0 4px 0;">What this means</div><div style="font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;color:#8c1410;">Your speaker status and the QR ticket that came with it are no longer valid.</div></td></tr></table>
-{% if revoke_note %}<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 20px 0;"><tr><td><div style="font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:16px;letter-spacing:0.8px;text-transform:uppercase;color:#5f6368;font-weight:600;margin:0 0 4px 0;">Note from the organizers</div><div style="font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;color:#202124;">{{ revoke_note | escape_html }}</div></td></tr></table>
-{% endif %}<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 20px 0;"><tr><td><div style="font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:16px;letter-spacing:0.8px;text-transform:uppercase;color:#5f6368;font-weight:600;margin:0 0 4px 0;">Next steps</div><div style="font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;color:#202124;">You can also see your proposal here:</div></td></tr></table>
-<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:8px 0 12px 0;"><tr><td align="center" bgcolor="#0b57d0" style="background-color:#0b57d0;border-radius:24px;"><a href="{{ submission_url | escape_html }}" style="display:inline-block;min-height:20px;padding:14px 28px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:24px;">View your proposal</a></td></tr></table>
-<p style="margin:0 0 20px 0;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:20px;color:#5f6368;">Or copy this link into your browser: <a href="{{ submission_url | escape_html }}" style="color:#0b57d0;word-break:break-all;">{{ submission_url | escape_html }}</a></p>
-<p style="margin:0 0 16px 0;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;color:#3c4043;">We're sorry for the change and thank you for the time you put into your proposal.</p>
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td style="border-top:1px solid #dadce0;font-size:0;line-height:0;height:1px;padding:0;margin:0;">&nbsp;</td></tr></table>
-<p style="margin:0 0 16px 0;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;color:#3c4043;margin-top:20px;font-size:15px;">Message us in the FCAJ Da Nang Facebook group: <a href="{{ contact_url | escape_html }}" style="color:#0b57d0;word-break:break-all;">{{ contact_url | escape_html }}</a></p>
-<p style="margin:0 0 16px 0;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:24px;color:#3c4043;font-size:14px;color:#5f6368;margin-bottom:0;">FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang</p>
+<body style="margin:0;padding:0;background-color:#ffffff;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#ffffff;">
+<tr><td align="left" style="padding:24px 16px;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;width:100%;">
+<tr><td align="left" style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">
+<p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">Hi {{ recipient_name | escape_html }},</p>
+<p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">We're sorry to let you know that the organizers have <strong>withdrawn your talk</strong> &quot;<strong>{{ topic_title | escape_html }}</strong>&quot; at <strong>{{ event.title | escape_html }}</strong>.</p>
+<div style="margin:0 0 20px 0;"><div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;font-weight:bold;color:#202124;">What this means</div><div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">Your speaker status and the QR ticket that came with it are no longer valid.</div></div>
+{% if revoke_note %}<div style="margin:0 0 20px 0;"><div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;font-weight:bold;color:#202124;">Note from the organizers</div><div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">{{ revoke_note | escape_html }}</div></div>
+{% endif %}<div style="margin:0 0 20px 0;"><div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;font-weight:bold;color:#202124;">Next steps</div><div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">You can also see your proposal here:</div></div>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 20px 0;"><tr><td align="center" bgcolor="#1a73e8" style="background-color:#1a73e8;border-radius:6px;height:44px;"><a href="{{ submission_url | escape_html }}" style="display:inline-block;padding:12px 24px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;">View your proposal</a></td></tr></table>
+<p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">We're sorry for the change and thank you for the time you put into your proposal.</p>
+<p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">Message us in the <a href="{{ contact_url | escape_html }}" style="color:#1a73e8;text-decoration:underline;">FCAJ Da Nang Facebook group</a>.</p>
+<p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;margin-bottom:0;">FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang</p>
 </td></tr>
 </table>
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;width:100%;"><tr><td class="px" style="padding:16px 24px;font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#5f6368;text-align:center;">
-AWS First Cloud AI Journey - FCAJ Da Nang
-</td></tr></table>
 </td></tr></table>
 </body>
 </html>

@@ -125,7 +125,7 @@ body{margin:0;background:#e8eaed;font-family:'Segoe UI',Roboto,Arial,sans-serif;
 .inbox h2{margin:0 0 10px;font-size:20px;font-weight:600}
 .inbox .row{color:#5f6368;margin:2px 0}.inbox .row b{color:#202124;display:inline-block;width:56px}
 .inbox .sent{margin-top:10px;font-size:13px;color:#5f6368}
-.mail{border:1px solid #dadce0;border-top:0;background:#f1f3f4}
+.mail{border:1px solid #dadce0;border-top:0;background:#fff}
 details{background:#fff;border:1px solid #dadce0;border-top:0;border-radius:0 0 8px 8px;padding:12px 20px}
 summary{cursor:pointer;font-weight:600;font-size:14px}
 pre{white-space:pre-wrap;word-wrap:break-word;font:14px/1.5 Consolas,monospace;margin:12px 0 0}
