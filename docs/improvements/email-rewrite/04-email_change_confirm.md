@@ -1,16 +1,9 @@
 # 04 - email_change_confirm
 
-Template folder: `src/mailers/auth/email_change_confirm/` (`AuthEmailKind::EmailChangeConfirm`).
-Sent to the NEW address when a user asks to change the sign-in e-mail. Link `{FRONTEND_URL}/me/email-change?token=...`, valid `{{ ttl_hours }}` hours. The old address stays active until confirmation.
+**Sent:** Sent to the NEW address when a user asks to change the sign-in e-mail. Link `{FRONTEND_URL}/me/email-change?token=...`, valid `{{ ttl_hours }}` hours. The old address stays active until confirmation.
 
-## Current
-Subject: `Xác nhận địa chỉ email mới`
-> Bạn đã yêu cầu chuyển địa chỉ email đăng nhập cho tài khoản của mình sang địa chỉ email này. Để hoàn tất, hãy mở liên kết sau khi đang đăng nhập vào đúng tài khoản đó (hiệu lực {{ ttl_hours }} giờ) ... Nếu không yêu cầu, bỏ qua email này. Email hiện tại sẽ không bị thay đổi.
-
-## New draft
 **Subject:** `Confirm your new e-mail address`
 
-**Text version**
 ```
 Hi {{ name }},
 
@@ -27,7 +20,3 @@ Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```
-
-**HTML notes:** headline "Confirm your new e-mail address", button "Confirm new e-mail", sign-in note, footer.
-
-**Variables:** `name`, `link`, `ttl_hours`, `contact_url`.

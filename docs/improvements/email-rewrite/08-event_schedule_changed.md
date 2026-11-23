@@ -1,16 +1,9 @@
 # 08 - event_schedule_changed
 
-Template folder: `src/mailers/event_notifications/event_schedule_changed/`.
-Sent to registered users when the organizers change the event time or venue.
+**Sent:** Sent to registered users when the organizers change the event time or venue.
 
-## Current
-Subject: `Cập nhật lịch/địa điểm sự kiện: {{ event.title }}`
-> Thời gian hoặc địa điểm của sự kiện "{{ event.title }}" vừa được ban tổ chức cập nhật: Bắt đầu / Kết thúc / Hình thức / Địa điểm / Địa chỉ. Với sự kiện trực tuyến/kết hợp, vui lòng vào trang sự kiện hoặc Tham gia của tôi để xem liên kết. Trang sự kiện / Tham gia của tôi.
-
-## New draft
 **Subject:** `Updated: date or location changed for {{ event.title }}`
 
-**Text version**
 ```
 Hi {{ recipient_name }},
 
@@ -39,13 +32,3 @@ Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```
-
-**HTML notes:** headline "Event details updated", highlighted block "New time / New location", primary button "View my event" -> `{{ ticket_url }}`, secondary link to the event page.
-
-**Variables:** same as 07, plus the optional `previous_starts_at_local` and `previous_venue_name`.
-
-**[NEEDS NEW VARIABLE: previous_starts_at_local, previous_venue_name]** to show "Was: ..." next to the new value (Google style). The "Was:" lines are wrapped in `{% if %}`, so the mail still renders correctly when the previous values are not known (it then shows only the new details). Needs Rust work to read the change history.
-
-A "Was:" line appears only for the part that changed (time, venue or both).
-
-The mail says the registration and ticket are still valid, because a schedule change does not cancel registrations. Backend check before release: confirm the schedule-change flow leaves registrations untouched.

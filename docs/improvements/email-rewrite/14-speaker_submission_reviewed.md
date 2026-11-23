@@ -1,18 +1,9 @@
 # 14 - speaker_submission_reviewed
 
-Template folder: `src/mailers/event_notifications/speaker_submission_reviewed/`.
-Sent to the proposer when the organizers approve or reject a talk proposal. Branches: `{% if approved %}`, inside it optional `materials_closes_at_local` and `attendee_application_cancelled`; else-branch has optional `review_note`.
+**Sent:** Sent to the proposer when the organizers approve or reject a talk proposal. Branches: `{% if approved %}`, inside it optional `materials_closes_at_local` and `attendee_application_cancelled`; else-branch has optional `review_note`.
 
-## Current
-Subject: `Kết quả đề xuất trình bày: {{ event.title }}`
-> Đề xuất "{{ topic_title }}" tại "{{ event.title }}" {{ status_label }}. Approved: Chúc mừng bạn đã trở thành diễn giả. Hạn nộp tài liệu: {{ materials_closes_at_local }}. Vui lòng cập nhật tài liệu. Đơn đăng ký tham dự của bạn đã được hủy khi chuyển sang vai trò diễn giả. Rejected: Cảm ơn bạn đã gửi đề xuất ... Lý do: {{ review_note }}. Xem chi tiết: {{ submission_url }}
-
-## New draft
 **Subject:** `Your talk proposal result: {{ event.title }}`
 
-Neutral for both outcomes, same reasoning as 11 (no template branch, gentler for rejections).
-
-**Text version**
 ```
 Hi {{ recipient_name }},
 
@@ -40,11 +31,3 @@ Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```
-
-**HTML notes:** approved: green headline "Your talk is approved", block "What happens next?", deadline highlighted, button "Open my proposal". Rejected: neutral headline "Update on your proposal", optional "Feedback from the organizers" quote block (`{{ review_note | escape_html }}`), button "View my proposal".
-
-**Variables today:** `recipient_name`, `event.title`, `topic_title`, `approved`, `status_label` (Vietnamese: "đã được duyệt" / "bị từ chối"; not used by the new draft), `review_note`, `materials_closes_at_local`, `attendee_application_cancelled`, `submission_url`.
-
-No new variables except `contact_url`. `materials_closes_at_local` must use the new English date format.
-
-The text no longer promises a separate ticket; it only says the attendee registration was cancelled, as the current mail does. "We would love to see you propose again" stays for every rejection; the organizers' feedback (`review_note`) is shown when present.

@@ -1,16 +1,9 @@
 # 02 - forgot (password reset)
 
-Template folder: `src/mailers/auth/forgot/` (`AuthEmailKind::PasswordReset`).
-Sent when someone requests a password reset. Link `{FRONTEND_URL}/reset-password?token=...`, valid `{{ ttl_minutes }}` minutes.
+**Sent:** Sent when someone requests a password reset. Link `{FRONTEND_URL}/reset-password?token=...`, valid `{{ ttl_minutes }}` minutes.
 
-## Current
-Subject: `Đặt lại mật khẩu của bạn`
-> Chúng tôi nhận được yêu cầu đặt lại mật khẩu cho tài khoản của bạn. Dùng liên kết sau để đặt mật khẩu mới (có hiệu lực trong {{ ttl_minutes }} phút) ... Nếu bạn không yêu cầu, hãy bỏ qua email này. Mật khẩu của bạn sẽ không thay đổi.
-
-## New draft
 **Subject:** `Reset your FCAJ Da Nang password`
 
-**Text version**
 ```
 Hi {{ name }},
 
@@ -27,7 +20,3 @@ Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```
-
-**HTML notes:** headline "Reset your password", button "Choose a new password", validity line, link fallback, footer.
-
-**Variables:** `name`, `link`, `ttl_minutes`, `contact_url`.
