@@ -207,6 +207,7 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
                 "applied_at",
                 "can_cancel_until",
                 "cancelled_at",
+                "closed_reason",
                 "effective_status",
                 "event",
                 "id",
