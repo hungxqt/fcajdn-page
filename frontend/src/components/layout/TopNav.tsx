@@ -97,7 +97,7 @@ export function TopNav() {
                   <DropdownMenuItem asChild>
                     <Link to="/me">
                       <Ticket aria-hidden="true" className="size-ext-16" />
-                      My tickets
+                      My events
                     </Link>
                   </DropdownMenuItem>
                   {isAdmin ? (
@@ -174,10 +174,10 @@ export function TopNav() {
                       <Link
                         to="/me"
                         className={mobileLinkClass}
-                        aria-current={location.pathname === '/me' ? 'page' : undefined}
+                        aria-current={location.pathname === '/me' || location.pathname.startsWith('/me/events/') ? 'page' : undefined}
                       >
                         <Ticket aria-hidden="true" className="size-5" />
-                        My tickets
+                        My events
                       </Link>
                     </SheetClose>
                     {isAdmin ? (

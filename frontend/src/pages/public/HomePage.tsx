@@ -11,7 +11,6 @@ import { BecomeSpeakerSection } from '@/components/home/BecomeSpeakerSection';
 import { FaqSection } from '@/components/events/FaqSection';
 import { faqItems } from '@/content/faq';
 import { Button } from '@/components/ui/Button';
-import { HomeUpcomingTicket } from '@/components/tickets/HomeUpcomingTicket';
 import { HeroVideoSection } from '@/components/home/HeroVideoSection';
 
 const MEETING_CARDS = 3;
@@ -78,10 +77,6 @@ export function HomePage() {
     <>
       <HeroVideoSection />
       <div className="ui-flex ui-flex-col ui-gap-6 min-w-0">
-        <div data-slot="upcoming-ticket-banner">
-          <HomeUpcomingTicket />
-        </div>
-
         {error ? (
           <div role="alert" className="rounded-md border border-solid border-status-error-ring bg-status-error-surface p-5 text-sm text-status-error-text">
             <p className="ui-m-0 ui-mb-ext-16">Could not load meetings. Please try again.</p>

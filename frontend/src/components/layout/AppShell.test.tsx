@@ -53,21 +53,25 @@ describe('Phase 3 application shell', () => {
   });
 
   it('uses exact bottom-navigation matching and guest login destinations', () => {
-    renderShell('/me/registrations');
+    renderShell('/me');
 
     const quickNav = screen.getByRole('navigation', { name: 'Quick navigation' });
     expect(quickNav).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Tickets' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('link', { name: 'Tickets' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'My events' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'My events' })).toHaveAttribute(
       'href',
-      '/login?next=%2Fme%2Fparticipations',
+      '/login?next=%2Fme',
     );
     expect(screen.getByRole('link', { name: 'Profile' })).not.toHaveAttribute(
       'aria-current',
     );
+    expect(screen.getByRole('link', { name: 'Profile' })).toHaveAttribute(
+      'href',
+      '/login?next=%2Fsettings%2Fnotifications',
+    );
   });
 
-  it.each(['/events/event-1', '/events/event-1/apply', '/admin/events', '/me/participations/p-1/ticket'])(
+  it.each(['/events/event-1', '/events/event-1/apply', '/admin/events', '/me/events/event-1', '/me/participations/p-1/ticket'])(
     'hides the bottom navigation on %s',
     (pathname) => {
       renderShell(pathname);
@@ -114,7 +118,7 @@ describe('Phase 3 application shell', () => {
     expect(screen.queryByRole('button', { name: 'Open admin navigation' })).not.toBeInTheDocument();
   });
 
-  it('keeps My tickets in the account menu and marks the bottom Tickets link on participation routes', async () => {
+  it('keeps My events in the account menu and marks the bottom My events link on its routes', async () => {
     saveSession('user-token', 3600);
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
@@ -132,10 +136,11 @@ describe('Phase 3 application shell', () => {
       ),
     );
 
-    renderShell('/me/participations');
+    renderShell('/me');
     expect(await screen.findByRole('button', { name: 'Open account menu' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'My tickets' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Tickets' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'My events' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'My events' })).toHaveAttribute('href', '/me');
   });
 
   it('shows the QR shortcut in the admin mobile header', async () => {

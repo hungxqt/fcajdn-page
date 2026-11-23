@@ -3,33 +3,26 @@ import { Link, useLocation } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 
 const links = [
-  { label: 'My tickets', to: '/me', active: (path: string) => path === '/me' },
   {
-    label: 'Registrations',
-    to: '/me/participations',
-    active: (path: string, search: string) =>
-      (path === '/me/participations' || path === '/me/registrations') &&
-      !['history', 'submissions'].includes(new URLSearchParams(search).get('tab') ?? ''),
+    label: 'My events',
+    to: '/me',
+    active: (path: string) =>
+      path === '/me' ||
+      path.startsWith('/me/events/') ||
+      path.startsWith('/me/submissions/') ||
+      path.startsWith('/me/participations') ||
+      path === '/me/registrations',
   },
   {
-    label: 'My proposals',
-    to: '/me/participations?tab=submissions',
-    active: (path: string, search: string) =>
-      (path === '/me/participations' && new URLSearchParams(search).get('tab') === 'submissions') ||
-      path.startsWith('/me/submissions/'),
-  },
-  {
-    label: 'History',
-    to: '/me/participations?tab=history',
-    active: (path: string, search: string) =>
-      (path === '/me/participations' || path === '/me/registrations') &&
-      new URLSearchParams(search).get('tab') === 'history',
+    label: 'Profile',
+    to: '/settings/notifications',
+    active: (path: string) => path === '/settings/notifications',
   },
 ];
 
 /** Account pages: sticky vertical navigation on the left from md up, horizontal tabs on mobile. */
 export function AccountFrame({ children, showNavigation = true }: { children: ReactNode; showNavigation?: boolean }) {
-  const { pathname, search } = useLocation();
+  const { pathname } = useLocation();
 
   if (!showNavigation) {
     return <div className="mx-auto box-border ui-flex-col [gap:var(--spacing-7)] w-full max-w-(--layout-container-max)">{children}</div>;
@@ -40,7 +33,7 @@ export function AccountFrame({ children, showNavigation = true }: { children: Re
       <nav aria-label="Account" className="account-nav min-w-0 md:col-span-3">
         <div className="account-nav-list">
           {links.map((link) => {
-            const current = link.active(pathname, search);
+            const current = link.active(pathname);
             return (
               <Link
                 key={link.to}

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { AccountFrame } from '../../components/me/AccountFrame';
 import { StatusPill } from '../../components/ui/StatusPill';
-import { MeOverview } from '../../components/me/MeOverview';
 import { ApplicantProfileSection } from '../../components/account/ApplicantProfileSection';
 import { AvatarEditor } from '../../components/account/AvatarEditor';
 import { DeactivateAccountSection } from '../../components/account/DeactivateAccountSection';
@@ -29,7 +28,7 @@ import type {
   UserView,
 } from '../../types/api';
 
-function AccountSettingsPage() {
+export function AccountPage() {
   const { user, setUserDirectly, logoutAll } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -457,9 +456,4 @@ function AccountSettingsPage() {
       </div>
     </AccountFrame>
   );
-}
-
-export function AccountPage() {
-  const { pathname } = useLocation();
-  return pathname === '/me' ? <MeOverview /> : <AccountSettingsPage />;
 }
