@@ -309,6 +309,18 @@ export interface PublicProgramItemView {
   shared_slide?: PublicSharedSlideView | null;
 }
 
+/** Admin-entered agenda slot (`/events/{id}/agenda`, `/admin/events/{id}/agenda`). */
+export interface AgendaItemView {
+  id: string;
+  starts_at: string;
+  ends_at: string;
+  title: string;
+  description: string | null;
+  speaker_name: string | null;
+  room: string | null;
+  display_order: number;
+}
+
 export type RegistrationStatus = 'pending' | 'registered' | 'rejected' | 'cancelled';
 
 export interface RegistrationEventSummary {

@@ -28,6 +28,7 @@ use crate::{
     },
     views::{
         common::{rfc3339, ListResponse},
+        event_agenda::AgendaListView,
         events::{EventSummaryView, EventView},
         speaker_submissions::{
             DownloadUrlView, PublicProgramItemView, PublicProgramSpeakerView,
@@ -204,6 +205,13 @@ async fn program(
     })
 }
 
+/// `GET /api/v1/events/{event_id}/agenda`: admin-entered agenda items of a non-draft event.
+#[debug_handler]
+async fn agenda(State(ctx): State<AppContext>, Path(event_id): Path<String>) -> Result<Response> {
+    let items = events::public_agenda(&ctx, &event_id).await?;
+    format::json(AgendaListView::from_models(items))
+}
+
 /// `GET /api/v1/events/{event_id}/program/{submission_id}/slides/download-url` (API-75).
 #[debug_handler]
 async fn program_slide_download_url(
@@ -265,6 +273,7 @@ pub fn routes() -> Routes {
         .add("", get(index))
         .add("/{event_id}", get(show))
         .add("/{event_id}/program", get(program))
+        .add("/{event_id}/agenda", get(agenda))
         .add(
             "/{event_id}/program/{submission_id}/slides/download-url",
             get(program_slide_download_url),

@@ -1,53 +1,54 @@
-import { Clock3, Download, MapPin } from 'lucide-react';
-import { useRef, useState } from 'react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
-import { Card, Badge } from '../ui/Card';
-import { SafeMarkdown } from '../ui/SafeMarkdown';
-import { getFriendlyErrorMessage } from '../../lib/errors';
-import { formatFileSize, formatSessionTimeSlot } from '../../lib/format';
-import { extractPresignedDownloadUrl, getProgramSharedSlideDownloadUrl } from '../../lib/submissionFilesApi';
-import type { ListResponse, PublicProgramItemView } from '../../types/api';
+import { Card } from '../ui/Card';
+import { formatEventTime } from '../../lib/eventFormat';
+import type { AgendaItemView, ListResponse, PublicProgramItemView } from '../../types/api';
 
 interface AgendaListProps {
   eventId: string;
   program: ListResponse<PublicProgramItemView> | null;
+  agendaItems?: AgendaItemView[];
   loading: boolean;
   error: string | null;
   onRetry: () => void;
 }
 
-export function AgendaList({ eventId, program, loading, error, onRetry }: AgendaListProps) {
-  const downloadingRef = useRef(new Set<string>());
-  const [downloading, setDownloading] = useState<Set<string>>(new Set());
-  const [slideErrors, setSlideErrors] = useState<Record<string, string>>({});
+interface AgendaEntry {
+  key: string;
+  sortAt: number;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  title: string;
+}
 
-  const downloadSlide = async (item: PublicProgramItemView) => {
-    if (downloadingRef.current.has(item.submission_id)) return;
-    downloadingRef.current.add(item.submission_id);
-    setDownloading(new Set(downloadingRef.current));
-    setSlideErrors((current) => ({ ...current, [item.submission_id]: '' }));
-    try {
-      const response = await getProgramSharedSlideDownloadUrl(eventId, item.submission_id);
-      const url = extractPresignedDownloadUrl(response);
-      if (!url) throw new Error('The server did not return a presentation materials download link.');
-      window.open(url, '_blank', 'noopener,noreferrer');
-    } catch (downloadError) {
-      setSlideErrors((current) => ({
-        ...current,
-        [item.submission_id]: getFriendlyErrorMessage(downloadError),
-      }));
-    } finally {
-      downloadingRef.current.delete(item.submission_id);
-      setDownloading(new Set(downloadingRef.current));
-    }
-  };
+/** Admin slots and scheduled talks in one list by start time; unscheduled talks go last. */
+function mergeAgenda(program: PublicProgramItemView[], agendaItems: AgendaItemView[]): AgendaEntry[] {
+  const entries: AgendaEntry[] = [
+    ...agendaItems.map((item) => ({
+      key: `admin-${item.id}`,
+      sortAt: Date.parse(item.starts_at),
+      startsAt: item.starts_at,
+      endsAt: item.ends_at,
+      title: item.title,
+    })),
+    ...program.map((item) => ({
+      key: item.submission_id,
+      sortAt: item.session_starts_at ? Date.parse(item.session_starts_at) : Number.POSITIVE_INFINITY,
+      startsAt: item.session_starts_at,
+      endsAt: item.session_ends_at,
+      title: item.topic_title,
+    })),
+  ];
+  return entries.sort((a, b) => a.sortAt - b.sortAt);
+}
 
+/** Public agenda: one line per slot, time then title. */
+export function AgendaList({ program, agendaItems = [], loading, error, onRetry }: AgendaListProps) {
   if (loading && !program) {
     return (
       <div className="ui-flex ui-flex-col ui-gap-4" aria-label="Loading agenda">
         {[0, 1].map((item) => (
-          <div key={item} className="h-32 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
+          <div key={item} className="h-16 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
         ))}
       </div>
     );
@@ -64,56 +65,35 @@ export function AgendaList({ eventId, program, loading, error, onRetry }: Agenda
     );
   }
 
-  if (!program || program.data.length === 0) {
+  if ((!program || program.data.length === 0) && agendaItems.length === 0) {
     return <p className="ui-m-0 text-text-muted">The agenda will be announced soon.</p>;
   }
 
   return (
-    <ol className="ui-m-0 ui-flex list-none ui-flex-col ui-gap-4 p-0" data-slot="agenda-list">
-      {program.data.map((item) => {
-        const time = item.session_starts_at && item.session_ends_at
-          ? formatSessionTimeSlot(item.session_starts_at, item.session_ends_at, true)
-          : 'Time not scheduled';
-        return (
-          <li key={item.submission_id}>
-            <Card className="ui-flex ui-flex-col ui-gap-4">
-              <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2 text-sm text-text-muted">
-                <span className="ui-flex ui-items-center ui-gap-2 font-mono tabular-nums">
-                  <Clock3 className="size-ext-16" aria-hidden="true" />{time}
-                </span>
-                {item.session_room ? (
-                  <Badge tone="outline"><MapPin className="size-3" aria-hidden="true" />{item.session_room}</Badge>
-                ) : null}
-                {item.estimated_duration_minutes ? (
-                  <Badge tone="neutral">{item.estimated_duration_minutes} min</Badge>
-                ) : null}
-              </div>
-              <div>
-                <h3 className="ui-m-0 break-words text-lg font-semibold tracking-heading text-text-strong">{item.topic_title}</h3>
-              </div>
-              {item.topic_description ? <SafeMarkdown content={item.topic_description} /> : null}
-              {item.tags.length ? (
-                <div className="ui-flex ui-flex-wrap ui-gap-2">{item.tags.map((tag) => <Badge key={tag}>#{tag}</Badge>)}</div>
-              ) : null}
-              {item.shared_slide ? (
-                item.shared_slide.can_download ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="self-start"
-                    loading={downloading.has(item.submission_id)}
-                    onClick={() => void downloadSlide(item)}
-                  >
-                    <Download className="size-ext-16" aria-hidden="true" />
-                    Download materials ({item.shared_slide.file_kind.toUpperCase()} · {formatFileSize(item.shared_slide.size_bytes)})
-                  </Button>
-                ) : <p className="ui-m-0 text-sm text-text-muted">Presentation materials are available to confirmed attendees</p>
-              ) : null}
-              {slideErrors[item.submission_id] ? <Alert tone="destructive">{slideErrors[item.submission_id]}</Alert> : null}
-            </Card>
+    <Card>
+      <ol className="ui-m-0 list-none divide-y divide-border-hairline p-0" data-slot="agenda-list">
+        {mergeAgenda(program?.data ?? [], agendaItems).map((entry) => (
+          <li
+            key={entry.key}
+            className="grid grid-cols-1 ui-items-center gap-1 py-4 first:pt-0 last:pb-0 sm:grid-cols-[var(--spacing-ext-220)_minmax(0,1fr)] sm:gap-6"
+            data-slot="agenda-row"
+          >
+            <span className="font-mono text-base font-semibold tabular-nums text-text-strong">
+              {entry.startsAt && entry.endsAt ? (
+                <>
+                  {formatEventTime(entry.startsAt)}
+                  <span className="text-text-muted"> – {formatEventTime(entry.endsAt)}</span>
+                </>
+              ) : (
+                <span className="text-text-muted">TBA</span>
+              )}
+            </span>
+            <h3 className="ui-m-0 break-words text-lg font-semibold leading-heading tracking-heading text-text-strong">
+              {entry.title}
+            </h3>
           </li>
-        );
-      })}
-    </ol>
+        ))}
+      </ol>
+    </Card>
   );
 }

@@ -19,7 +19,7 @@ import { ApiError, apiFetch } from '../../lib/api';
 import { downloadEventIcs } from '../../lib/calendarIcs';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { isProfileIncompleteError, missingProfileItems, profileRedirectPath } from '../../lib/profile';
-import type { EventView, ListResponse, PublicProgramItemView, RegistrationView } from '../../types/api';
+import type { AgendaItemView, EventView, ListResponse, PublicProgramItemView, RegistrationView } from '../../types/api';
 
 export function EventDetailPage() {
   const { eventId } = useParams<{ eventId: string }>();
@@ -31,6 +31,7 @@ export function EventDetailPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [programPage, setProgramPage] = useState(1);
   const [program, setProgram] = useState<ListResponse<PublicProgramItemView> | null>(null);
+  const [agendaItems, setAgendaItems] = useState<AgendaItemView[]>([]);
   const [programLoading, setProgramLoading] = useState(false);
   const [programError, setProgramError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
@@ -83,7 +84,12 @@ export function EventDetailPage() {
     setProgramLoading(true);
     setProgramError(null);
     try {
-      setProgram(await apiFetch<ListResponse<PublicProgramItemView>>(`/api/v1/events/${encodeURIComponent(eventId)}/program`, { query: { page: programPage, page_size: 20 } }));
+      const [programRes, agendaRes] = await Promise.all([
+        apiFetch<ListResponse<PublicProgramItemView>>(`/api/v1/events/${encodeURIComponent(eventId)}/program`, { query: { page: programPage, page_size: 20 } }),
+        apiFetch<{ data: AgendaItemView[] }>(`/api/v1/events/${encodeURIComponent(eventId)}/agenda`).catch(() => ({ data: [] as AgendaItemView[] })),
+      ]);
+      setProgram(programRes);
+      setAgendaItems(agendaRes.data);
     } catch (error) { setProgramError(getFriendlyErrorMessage(error)); }
     finally { setProgramLoading(false); }
   }, [eventId, programPage]);
@@ -183,7 +189,7 @@ export function EventDetailPage() {
       className="event-detail-scroll-safe mx-auto grid w-full max-w-(--layout-container-max) grid-cols-4 ui-gap-4 pt-7 md:grid-cols-8 lg:grid-cols-12"
     >
       <header className="col-span-4 ui-flex ui-flex-col ui-gap-4 md:col-span-5 lg:col-span-7">
-        {event.viewer?.can_manage ? <div className="ui-flex ui-justify-end"><Button asChild variant="outline" size="sm"><Link to={`/admin/events/${event.id}`}><Shield className="size-ext-16" aria-hidden="true" />Manage event</Link></Button></div> : null}
+        {event.viewer?.can_manage && user?.role === 'admin' ? <div className="ui-flex ui-justify-end"><Button asChild variant="outline" size="sm"><Link to={`/admin/events/${event.id}`}><Shield className="size-ext-16" aria-hidden="true" />Manage event</Link></Button></div> : null}
         <EventBannerImage banner={event.banner} eventTitle={event.title} decorative eventStatus={event.status} rounded />
         {event.status !== 'published' ? <div className="ui-flex ui-flex-wrap ui-gap-2"><Badge tone="outline">{event.status === 'completed' ? 'Completed' : event.status === 'cancelled' ? 'Canceled' : 'Draft'}</Badge></div> : null}
         <h1 className="ui-m-0 break-words text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">{event.title}</h1>
@@ -208,9 +214,8 @@ export function EventDetailPage() {
         {!feedbackOnly ? <>
           {event.selection_criteria_note ? <section aria-labelledby="selection-criteria"><h2 id="selection-criteria" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">How applications are reviewed</h2><SafeMarkdown content={event.selection_criteria_note} /></section> : null}
           <section aria-labelledby="event-description"><h2 id="event-description" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">About this event</h2><SafeMarkdown content={event.description} /></section>
-          <section aria-labelledby="event-agenda"><h2 id="event-agenda" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Agenda</h2><ProgramTab eventId={event.id} eventStartsAt={event.starts_at} eventEndsAt={event.ends_at} program={program} loading={programLoading} error={programError} onRetry={() => void loadProgram()} onPageChange={setProgramPage} /></section>
-          <section aria-labelledby="event-speakers"><h2 id="event-speakers" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Speakers</h2>{programLoading && !program ? <div className="h-24 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" /> : uniqueSpeakers.length ? <div className="grid ui-gap-4 sm:grid-cols-2">{uniqueSpeakers.map((speaker) => <SpeakerCard key={speaker.id} speaker={speaker} />)}</div> : <p className="ui-m-0 text-text-muted">The agenda will be announced soon.</p>}</section>
-          <section aria-labelledby="event-venue"><h2 id="event-venue" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Location</h2><Card compact><p className="ui-m-0 font-medium text-text-strong">{event.location.type === 'online' ? 'Online' : event.location.venue_name || 'Location to be announced'}</p><p className="ui-mt-2 ui-m-0 break-words text-sm text-text-muted">{event.location.type === 'online' ? (event.location.online_url ? 'The online event link appears in the action card.' : 'Online — link available after approval') : event.location.venue_address || 'Address to be announced.'}</p></Card></section>
+          <section aria-labelledby="event-agenda"><h2 id="event-agenda" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Agenda</h2><ProgramTab eventId={event.id} eventStartsAt={event.starts_at} eventEndsAt={event.ends_at} program={program} agendaItems={agendaItems} loading={programLoading} error={programError} onRetry={() => void loadProgram()} onPageChange={setProgramPage} /></section>
+          <section aria-labelledby="event-speakers"><h2 id="event-speakers" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Speakers</h2>{programLoading && !program ? <div className="h-24 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" /> : uniqueSpeakers.length ? <div className="grid ui-gap-4 sm:grid-cols-2">{uniqueSpeakers.map((speaker) => <SpeakerCard key={speaker.id} speaker={speaker} />)}</div> : <p className="ui-m-0 text-text-muted">The speakers will be announced soon.</p>}</section>
         </> : null}
         {canAccessFeedback && (!feedbackOnly || program) ? <section aria-labelledby="event-feedback"><div className="ui-mb-4 ui-flex ui-items-center ui-justify-between ui-gap-3"><h2 id="event-feedback" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">Event and session feedback</h2><div role="tablist" aria-label="Event feedback"><Button role="tab" aria-selected="true" variant="secondary">Event feedback</Button></div></div><EventFeedbackPanel eventId={event.id} programItems={program?.data} currentUserId={user?.id ?? null} /></section> : null}
       </div>

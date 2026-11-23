@@ -137,7 +137,7 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
     await waitFor(() => {
       expect(screen.getByText('Async Rust Internals')).toBeInTheDocument();
     });
-    expect(screen.getByText('Minh Nguyen')).toBeInTheDocument();
+    expect(screen.getAllByText('Minh Nguyen').length).toBeGreaterThan(0);
     expect(screen.queryByText(/notes_to_admin/i)).not.toBeInTheDocument();
   });
 
