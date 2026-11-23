@@ -1,7 +1,14 @@
-Xin chào,
+Hi,
 
-Chúng tôi nhận được yêu cầu đặt lại mật khẩu cho tài khoản của bạn. Dùng liên kết sau để đặt mật khẩu mới (có hiệu lực trong {{ ttl_minutes }} phút):
+We received a request to reset the password for your FCAJ Da Nang account.
 
+Choose a new password:
 {{ link }}
 
-Nếu bạn không yêu cầu, hãy bỏ qua email này. Mật khẩu của bạn sẽ không thay đổi.
+This link is valid for {{ ttl_minutes }} minutes.
+
+If you didn't ask for this, you can ignore this email. Your password won't change.
+
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
+
+FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang

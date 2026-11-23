@@ -1,5 +1,15 @@
-Xin chào {{ recipient_name }},
+Hi {{ recipient_name }},
 
-Hệ thống đã nhận đề xuất trình bày "{{ topic_title }}" của bạn cho sự kiện "{{ event.title }}".
+Thanks for your proposal. We've received your talk for {{ event.title }}.
 
-Đề xuất hiện ở trạng thái Đang chờ duyệt. Bạn có thể tải lên tài liệu trình bày (slide) hoặc quản lý lựa chọn dự phòng tại trang chi tiết đề xuất: {{ submission_url }}
+Your proposal
+Title: {{ topic_title }}
+Status: Waiting for review
+
+Next steps
+The organizers will review your proposal and email you the result. While you wait, you can upload your slides on the proposal page:
+{{ submission_url }}
+
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
+
+FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang

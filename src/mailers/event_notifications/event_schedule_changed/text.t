@@ -1,13 +1,26 @@
-Xin chào {{ recipient_name }},
+Hi {{ recipient_name }},
 
-Thời gian hoặc địa điểm của sự kiện "{{ event.title }}" vừa được ban tổ chức cập nhật:
+The date or location of {{ event.title }} has changed. Please check the new details below.
 
-Bắt đầu: {{ event.starts_at_local }}
-Kết thúc: {{ event.ends_at_local }}
-Hình thức: {{ event.location_label }}
-{% if event.venue_name %}Địa điểm: {{ event.venue_name }}
-{% endif %}{% if event.venue_address %}Địa chỉ: {{ event.venue_address }}
-{% endif %}
-Đối với sự kiện trực tuyến hoặc kết hợp, vui lòng truy cập trang sự kiện hoặc mục Tham gia của tôi để xem liên kết tham dự.
-Trang sự kiện: {{ event_url }}
-Tham gia của tôi: {{ participations_url }}
+New time
+Starts: {{ event.starts_at_local }}
+Ends: {{ event.ends_at_local }}{% if previous_starts_at_local %}
+Was: {{ previous_starts_at_local }}{% endif %}
+
+New location
+{{ event.location_label }}{% if event.venue_name %}
+{{ event.venue_name }}{% endif %}{% if event.venue_address %}
+{{ event.venue_address }}{% endif %}{% if previous_venue_name %}
+Was: {{ previous_venue_name }}{% endif %}
+
+Your registration and ticket are still valid. If the new plan doesn't work for you, please cancel early so someone else can take your place.
+
+View your ticket:
+{{ ticket_url }}
+
+Event details:
+{{ event_url }}
+
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
+
+FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang

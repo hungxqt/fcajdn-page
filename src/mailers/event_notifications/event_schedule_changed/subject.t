@@ -1,1 +1,1 @@
-Cập nhật lịch/địa điểm sự kiện: {{ event.title }}
+[FCAJ] Updated: date or location changed for {{ event.title }}

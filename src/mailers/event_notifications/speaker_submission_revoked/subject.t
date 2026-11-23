@@ -1,1 +1,1 @@
-Bài trình bày tại sự kiện đã bị thu hồi: {{ event.title }}
+[FCAJ] Your speaker slot at {{ event.title }} has been withdrawn

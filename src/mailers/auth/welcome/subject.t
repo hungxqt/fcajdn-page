@@ -1,1 +1,1 @@
-Xác minh địa chỉ email của bạn
+[FCAJ] Verify your email address for FCAJ Da Nang

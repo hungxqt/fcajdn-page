@@ -1,1 +1,1 @@
-Nhắc lịch sự kiện sắp diễn ra: {{ event.title }}
+[FCAJ] Reminder: {{ event.title }}

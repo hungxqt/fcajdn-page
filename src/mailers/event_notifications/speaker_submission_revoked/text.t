@@ -1,5 +1,19 @@
-Xin chào {{ recipient_name }},
+Hi {{ recipient_name }},
 
-Bài trình bày "{{ topic_title }}" của bạn tại sự kiện "{{ event.title }}" đã bị ban tổ chức thu hồi.
+We're sorry to let you know that the organizers have withdrawn your talk "{{ topic_title }}" at {{ event.title }}.
 
-Quyền diễn giả và mã vé QR cho bài trình bày này không còn hiệu lực. Bạn có thể truy cập ứng dụng để xem thông tin chi tiết và ghi chú từ ban tổ chức: {{ submission_url }}
+What this means
+Your speaker status and the QR ticket that came with it are no longer valid.
+
+Next steps
+{% if revoke_note %}Note from the organizers
+{{ revoke_note }}
+
+{% endif %}You can also see your proposal here:
+{{ submission_url }}
+
+We're sorry for the change and thank you for the time you put into your proposal.
+
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
+
+FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang

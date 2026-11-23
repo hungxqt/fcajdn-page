@@ -1,1 +1,1 @@
-[EventHub] Cần chốt danh sách tham dự: {{ event_title }}
+[FCAJ] Action needed: finalize the attendee list for {{ event_title }}

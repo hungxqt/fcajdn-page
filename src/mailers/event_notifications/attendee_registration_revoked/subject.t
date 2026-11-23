@@ -1,1 +1,1 @@
-Thay đổi suất tham dự: {{ event.title }}
+[FCAJ] Your seat for {{ event.title }} has been withdrawn
