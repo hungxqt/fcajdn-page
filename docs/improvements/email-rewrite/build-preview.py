@@ -112,8 +112,8 @@ def ctx(over):
 
 
 def inline_md(s):
-    s = re.sub(r"\{\{\s*([\w.]+)\s*\}\}", r"", s)
-    s = re.sub(r"\{%\s*if\s+(\w+)\s*%\}", r"if ", s)
+    s = re.sub(r"\{\{\s*([\w.]+)\s*\}\}", lambda m: m.group(1), s)
+    s = re.sub(r"\{%\s*if\s+(\w+)\s*%\}", lambda m: "if " + m.group(1), s)
     s = htmllib.escape(s)
     return re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
 
