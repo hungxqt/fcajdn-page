@@ -1,5 +1,5 @@
 //! Wave 4 Finding 29: Custom per-event registration intake questions & workshop prerequisites
-//! (`event_intake_questions`, `attendee_application_answers`, `speaker_submission_fallbacks.intake_answers`),
+//! (`event_intake_questions`, `attendee_application_answers`),
 //! plus `public.f_hard_delete_event(bigint)` archival and answer cleanup.
 
 use sea_orm_migration::prelude::*;
@@ -97,16 +97,6 @@ CREATE TABLE attendee_application_answers (
 CREATE INDEX ix_attendee_application_answers_question
   ON attendee_application_answers (question_id);
 
--- 3. Speaker attendee-fallback pre-validated answers (materialized into attendee_application_answers on API-41)
-ALTER TABLE speaker_submission_fallbacks
-  ADD COLUMN intake_answers JSONB NOT NULL DEFAULT '[]'::jsonb;
-
-ALTER TABLE speaker_submission_fallbacks
-  ADD CONSTRAINT ck_speaker_submission_fallbacks_intake_answers_array
-    CHECK (jsonb_typeof(intake_answers) = 'array') NOT VALID;
-ALTER TABLE speaker_submission_fallbacks
-  VALIDATE CONSTRAINT ck_speaker_submission_fallbacks_intake_answers_array;
-
 -- Extend f_hard_delete_event to clean up attendee_application_answers (ON DELETE RESTRICT)
 -- and archive/detach event_intake_questions before deleting attendee_applications and events.
 CREATE OR REPLACE FUNCTION public.f_hard_delete_event(p_event_id bigint)
@@ -119,8 +109,6 @@ DECLARE
   v_participation_ids bigint[];
   v_application_ids   bigint[];
   v_submission_ids    bigint[];
-  v_fallback_ids      bigint[];
-  v_extra_slot_ids    bigint[];
   v_announcement_ids  bigint[];
   v_question_ids      bigint[];
 BEGIN
@@ -141,7 +129,6 @@ BEGIN
     SELECT aa.id
       FROM public.attendee_applications aa
      WHERE aa.participation_id = ANY(v_participation_ids)
-        OR aa.approval_skipped_head_participation_id = ANY(v_participation_ids)
      ORDER BY aa.id
      FOR UPDATE
   );
@@ -151,37 +138,6 @@ BEGIN
       FROM public.speaker_submissions ss
      WHERE ss.participation_id = ANY(v_participation_ids)
      ORDER BY ss.id
-     FOR UPDATE
-  );
-
-  v_application_ids := ARRAY(
-    SELECT DISTINCT x.id
-      FROM (
-        SELECT unnest(v_application_ids) AS id
-        UNION
-        SELECT aa.id
-          FROM public.attendee_applications aa
-         WHERE aa.source_speaker_submission_id = ANY(v_submission_ids)
-      ) x
-     ORDER BY x.id
-  );
-
-  v_fallback_ids := ARRAY(
-    SELECT fb.id
-      FROM public.speaker_submission_fallbacks fb
-     WHERE fb.submission_id = ANY(v_submission_ids)
-        OR fb.activated_participation_id = ANY(v_participation_ids)
-     ORDER BY fb.id
-     FOR UPDATE
-  );
-
-  v_extra_slot_ids := ARRAY(
-    SELECT es.id
-      FROM public.event_extra_slot_allocations es
-     WHERE es.event_id = p_event_id
-        OR es.participation_id = ANY(v_participation_ids)
-        OR es.application_id = ANY(v_application_ids)
-     ORDER BY es.id
      FOR UPDATE
   );
 
@@ -238,18 +194,6 @@ BEGIN
   DELETE FROM public.event_tickets
    WHERE participation_id = ANY(v_participation_ids);
 
-  DELETE FROM public.attendee_approval_priority_audits
-   WHERE event_id = p_event_id
-      OR selected_participation_id = ANY(v_participation_ids)
-      OR skipped_head_participation_id = ANY(v_participation_ids)
-      OR selected_application_id = ANY(v_application_ids);
-
-  DELETE FROM public.event_extra_slot_allocations
-   WHERE id = ANY(v_extra_slot_ids);
-
-  DELETE FROM public.speaker_submission_fallbacks
-   WHERE id = ANY(v_fallback_ids);
-
   DELETE FROM public.speaker_submission_files
    WHERE submission_id = ANY(v_submission_ids);
 
@@ -273,9 +217,7 @@ BEGIN
    WHERE (aggregate_type = 'event' AND aggregate_id = p_event_id)
       OR (aggregate_type = 'event_announcement' AND aggregate_id = ANY(v_announcement_ids))
       OR (aggregate_type = 'attendee_application' AND aggregate_id = ANY(v_application_ids))
-      OR (aggregate_type = 'speaker_submission' AND aggregate_id = ANY(v_submission_ids))
-      OR (aggregate_type = 'speaker_submission_fallback' AND aggregate_id = ANY(v_fallback_ids))
-      OR (aggregate_type = 'extra_slot_allocation' AND aggregate_id = ANY(v_extra_slot_ids));
+      OR (aggregate_type = 'speaker_submission' AND aggregate_id = ANY(v_submission_ids));
 
   DELETE FROM public.event_participations
    WHERE id = ANY(v_participation_ids);
@@ -321,8 +263,6 @@ DECLARE
   v_participation_ids bigint[];
   v_application_ids   bigint[];
   v_submission_ids    bigint[];
-  v_fallback_ids      bigint[];
-  v_extra_slot_ids    bigint[];
   v_announcement_ids  bigint[];
 BEGIN
   PERFORM 1 FROM public.events WHERE id = p_event_id FOR UPDATE;
@@ -342,7 +282,6 @@ BEGIN
     SELECT aa.id
       FROM public.attendee_applications aa
      WHERE aa.participation_id = ANY(v_participation_ids)
-        OR aa.approval_skipped_head_participation_id = ANY(v_participation_ids)
      ORDER BY aa.id
      FOR UPDATE
   );
@@ -352,37 +291,6 @@ BEGIN
       FROM public.speaker_submissions ss
      WHERE ss.participation_id = ANY(v_participation_ids)
      ORDER BY ss.id
-     FOR UPDATE
-  );
-
-  v_application_ids := ARRAY(
-    SELECT DISTINCT x.id
-      FROM (
-        SELECT unnest(v_application_ids) AS id
-        UNION
-        SELECT aa.id
-          FROM public.attendee_applications aa
-         WHERE aa.source_speaker_submission_id = ANY(v_submission_ids)
-      ) x
-     ORDER BY x.id
-  );
-
-  v_fallback_ids := ARRAY(
-    SELECT fb.id
-      FROM public.speaker_submission_fallbacks fb
-     WHERE fb.submission_id = ANY(v_submission_ids)
-        OR fb.activated_participation_id = ANY(v_participation_ids)
-     ORDER BY fb.id
-     FOR UPDATE
-  );
-
-  v_extra_slot_ids := ARRAY(
-    SELECT es.id
-      FROM public.event_extra_slot_allocations es
-     WHERE es.event_id = p_event_id
-        OR es.participation_id = ANY(v_participation_ids)
-        OR es.application_id = ANY(v_application_ids)
-     ORDER BY es.id
      FOR UPDATE
   );
 
@@ -431,18 +339,6 @@ BEGIN
   DELETE FROM public.event_tickets
    WHERE participation_id = ANY(v_participation_ids);
 
-  DELETE FROM public.attendee_approval_priority_audits
-   WHERE event_id = p_event_id
-      OR selected_participation_id = ANY(v_participation_ids)
-      OR skipped_head_participation_id = ANY(v_participation_ids)
-      OR selected_application_id = ANY(v_application_ids);
-
-  DELETE FROM public.event_extra_slot_allocations
-   WHERE id = ANY(v_extra_slot_ids);
-
-  DELETE FROM public.speaker_submission_fallbacks
-   WHERE id = ANY(v_fallback_ids);
-
   DELETE FROM public.speaker_submission_files
    WHERE submission_id = ANY(v_submission_ids);
 
@@ -462,9 +358,7 @@ BEGIN
    WHERE (aggregate_type = 'event' AND aggregate_id = p_event_id)
       OR (aggregate_type = 'event_announcement' AND aggregate_id = ANY(v_announcement_ids))
       OR (aggregate_type = 'attendee_application' AND aggregate_id = ANY(v_application_ids))
-      OR (aggregate_type = 'speaker_submission' AND aggregate_id = ANY(v_submission_ids))
-      OR (aggregate_type = 'speaker_submission_fallback' AND aggregate_id = ANY(v_fallback_ids))
-      OR (aggregate_type = 'extra_slot_allocation' AND aggregate_id = ANY(v_extra_slot_ids));
+      OR (aggregate_type = 'speaker_submission' AND aggregate_id = ANY(v_submission_ids));
 
   DELETE FROM public.event_participations
    WHERE id = ANY(v_participation_ids);
@@ -481,10 +375,6 @@ BEGIN
    WHERE id = p_event_id;
 END;
 $$;
-
-ALTER TABLE speaker_submission_fallbacks
-  DROP CONSTRAINT IF EXISTS ck_speaker_submission_fallbacks_intake_answers_array,
-  DROP COLUMN IF EXISTS intake_answers;
 
 DROP TABLE IF EXISTS attendee_application_answers;
 DROP TABLE IF EXISTS event_intake_questions;

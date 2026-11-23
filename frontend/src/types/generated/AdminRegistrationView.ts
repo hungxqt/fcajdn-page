@@ -2,12 +2,11 @@
 import type { AdminApplicantBrief } from "./AdminApplicantBrief";
 import type { AdminApplicationDetailView } from "./AdminApplicationDetailView";
 import type { AdminRegistrationEventBrief } from "./AdminRegistrationEventBrief";
-import type { AdminRegistrationExtraSlotBrief } from "./AdminRegistrationExtraSlotBrief";
 import type { AdminReviewHintsView } from "./AdminReviewHintsView";
 import type { ApplicantAttendanceBriefView } from "./ApplicantAttendanceBriefView";
 
 /**
  * Admin attendee registration/application view (`API-50`, `API-51`, `API-52`, `API-53`,
- * `API-67`, `API-69`, design 8.12, 8.24.3).
+ * design 8.12, 8.24.3).
  */
-export type AdminRegistrationView = { id: string, status: 'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled', effective_status: string, capacity_source: 'general' | 'targeted_extra' | null, queue_category: 'direct_pending' | 'promoted_waitlist' | 'targeted_extra', priority_rank: number | null, ahead_count: number, requires_priority_override: boolean, pending_since: string | null, pending_age_seconds: number | null, is_stalled: boolean, extra_slot: AdminRegistrationExtraSlotBrief | null, applied_at: string, registered_at: string | null, cancelled_at: string | null, applicant: AdminApplicantBrief, applicant_attendance: ApplicantAttendanceBriefView, event: AdminRegistrationEventBrief, application: AdminApplicationDetailView | null, review: AdminReviewHintsView, };
+export type AdminRegistrationView = { id: string, status: 'pending' | 'registered' | 'rejected' | 'cancelled', effective_status: string, pending_age_seconds: number | null, applied_at: string, registered_at: string | null, cancelled_at: string | null, applicant: AdminApplicantBrief, applicant_attendance: ApplicantAttendanceBriefView, event: AdminRegistrationEventBrief, application: AdminApplicationDetailView | null, review: AdminReviewHintsView, };

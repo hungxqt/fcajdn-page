@@ -1,10 +1,11 @@
 import { Pagination } from '../ui/Pagination';
 import { AgendaList } from './AgendaList';
-import type { ListResponse, PublicProgramItemView } from '../../types/api';
+import type { AgendaItemView, ListResponse, PublicProgramItemView } from '../../types/api';
 
 export function ProgramTab({
   eventId,
   program,
+  agendaItems,
   loading,
   error,
   onPageChange,
@@ -14,6 +15,7 @@ export function ProgramTab({
   eventStartsAt?: string | null;
   eventEndsAt?: string | null;
   program: ListResponse<PublicProgramItemView> | null;
+  agendaItems?: AgendaItemView[];
   loading: boolean;
   error: string | null;
   onPageChange: (page: number) => void;
@@ -24,6 +26,7 @@ export function ProgramTab({
       <AgendaList
         eventId={eventId ?? ''}
         program={program}
+        agendaItems={agendaItems}
         loading={loading}
         error={error}
         onRetry={onRetry ?? (() => undefined)}

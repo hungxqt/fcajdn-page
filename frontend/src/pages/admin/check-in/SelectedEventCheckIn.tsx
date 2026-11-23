@@ -140,7 +140,7 @@ export function SelectedEventCheckIn({ model }: { model: AdminCheckInModel }) {
               ))}
             </div>
           )}
-          {history ? <Pagination meta={history.meta} buttonSize="lg" onPageChange={setHistoryPage} /> : null}
+          {history && 'page' in history.meta ? <Pagination meta={history.meta} buttonSize="lg" onPageChange={setHistoryPage} /> : null}
         </section>
       </div>
     </div>

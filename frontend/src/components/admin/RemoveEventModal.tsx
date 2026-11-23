@@ -8,9 +8,9 @@ export type RemovableEvent = {
   id: string;
   title: string;
   status: EventStatus;
-  registered_count?: number;
-  approved_speaker_count?: number;
-  pending_application_count?: number;
+  registered_count?: number | null;
+  approved_speaker_count?: number | null;
+  pending_application_count?: number | null;
 };
 
 export function RemoveEventModal({

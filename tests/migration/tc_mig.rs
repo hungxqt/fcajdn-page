@@ -3,7 +3,6 @@ use std::{fs, net::SocketAddr, time::Instant};
 use event_platform::{
     app::App,
     models::{attendee_applications, email_ownership_policies},
-    services::ops,
 };
 use loco_rs::{app::Hooks, auth::jwt::JWT, boot::run_task, task, TestServer};
 use migration::{Migrator, MigratorTrait};
@@ -11,10 +10,11 @@ use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use serde_json::{Map, Value};
 use serial_test::serial;
 
+use crate::migration::harness::migrate_to_pre_curated;
 use crate::migration::harness::{
     boot_for_db, create_fresh_db, query_all, query_one, query_scalar_bool, query_scalar_i64,
-    query_scalar_string, repo_path, seed_v12_fixture, with_isolated_migration_db, DbCleanupGuard,
-    MIGRATION_PARITY_DB,
+    query_scalar_string, replace_db_in_url, repo_path, seed_v12_fixture,
+    with_isolated_migration_db, DbCleanupGuard, MIGRATION_PARITY_DB,
 };
 
 fn tv_claims(tv: i32) -> Map<String, Value> {
@@ -384,7 +384,7 @@ async fn tc_mig_02_m2_backfill_collision_and_non_replay() {
         .await
         .unwrap();
 
-        Migrator::up(&db, None).await.expect("remaining M3..M6 migrations succeed");
+        migrate_to_pre_curated(&db).await.expect("remaining M3..M6 migrations succeed");
         assert_eq!(
             query_scalar_i64(
                 &db,
@@ -480,8 +480,12 @@ async fn tc_mig_03_m3_roles_token_version_and_jwt_revocation() {
             3
         );
 
-        // Apply remaining M4..M6 so full v1.3 schema aligns with App handlers.
-        Migrator::up(&db, None).await.expect("M4..M6 succeed");
+        // Apply every remaining migration (the app now needs the curated columns on `users`;
+        // the wipe keeps users, which is all this part of the test uses).
+        std::env::set_var("EVENT_DATA_WIPE_CONFIRM", "yes");
+        let applied = Migrator::up(&db, None).await;
+        std::env::remove_var("EVENT_DATA_WIPE_CONFIRM");
+        applied.expect("remaining migrations succeed");
 
         let boot = boot_for_db(&db_url).await;
         let routes = boot.router.expect("router present");
@@ -603,7 +607,7 @@ async fn tc_mig_04_m4_speaker_submission_files_and_m6_index() {
         assert!(dup_active.is_err(), "uq_speaker_submission_files_one_active must block second active file in same submission");
 
         // Apply M5 and M6 (`m20261306_000001_add_participation_user_event_index`).
-        Migrator::up(&db, None).await.expect("M5..M6 succeed");
+        migrate_to_pre_curated(&db).await.expect("M5..M6 succeed");
         let idx_def = query_scalar_string(
             &db,
             "SELECT indexdef FROM pg_indexes \
@@ -661,7 +665,7 @@ async fn tc_mig_05_m5_precheck_and_non_destructive_state() {
         )
         .await
         .unwrap();
-        Migrator::up(&db, None).await.expect("M5..M6 succeed once reconciliation passes");
+        migrate_to_pre_curated(&db).await.expect("M5..M6 succeed once reconciliation passes");
 
         // Q50 / V50 Non-Destructive Invariant: legacy columns & tables stay physically intact.
         assert!(query_scalar_bool(
@@ -687,13 +691,13 @@ async fn tc_mig_05_m5_precheck_and_non_destructive_state() {
 #[tokio::test]
 #[serial]
 async fn tc_mig_06_fresh_vs_migrated_schema_parity_and_truncate() {
-    with_isolated_migration_db(|db, db_url, admin_url| async move {
+    with_isolated_migration_db(|db, _db_url, admin_url| async move {
         seed_v12_fixture(&db).await;
-        Migrator::up(&db, None).await.expect("v1.2 + M1..M6 succeed");
+        migrate_to_pre_curated(&db).await.expect("v1.2 + M1..M6 succeed");
 
         let mut parity_guard = DbCleanupGuard::new(admin_url.clone(), MIGRATION_PARITY_DB);
         let parity_db = create_fresh_db(&admin_url, MIGRATION_PARITY_DB).await;
-        Migrator::up(&parity_db, None)
+        migrate_to_pre_curated(&parity_db)
             .await
             .expect("fresh empty M0..M6 succeed");
 
@@ -729,55 +733,93 @@ async fn tc_mig_06_fresh_vs_migrated_schema_parity_and_truncate() {
             .collect();
         assert_eq!(idx_mig, idx_fresh, "index parity mismatch between v1.2->v1.3 and fresh schema");
 
-        drop(parity_db);
-        parity_guard.cleanup_now().await;
+        // Upgrade `parity_db` to head and verify `App::truncate` cleans all domain tables cleanly
+        // in child -> parent FK order.
+        Migrator::up(&parity_db, None)
+            .await
+            .expect("fresh parity db upgrades through all head migrations");
 
-        // `App::truncate` cleans all 11 domain tables cleanly in child -> parent FK order.
-        let sub_id = query_scalar_i64(
-            &db,
-            "SELECT s.id FROM speaker_submissions s LIMIT 1",
-        )
-        .await;
-        let pid = "60000000-0000-4000-8000-000000000001";
-        db.execute_unprepared(&format!(
-            "INSERT INTO speaker_submission_files \
-             (pid, submission_id, uploaded_by, object_key, original_filename, file_kind, content_type, \
-              declared_size_bytes, status, upload_expires_at) \
-             VALUES ('{pid}', {sub_id}, 2, 'submission-files/{pid}', 'talk.pdf', 'pdf', 'application/pdf', \
-                     512, 'pending', now() + interval '1 hour')"
-        ))
-        .await
-        .unwrap();
-
-        let att_part_id = query_scalar_i64(
-            &db,
-            "INSERT INTO event_participations \
-             (pid, event_id, user_id, participation_type, status, registered_at, created_at, updated_at) \
-             VALUES (gen_random_uuid(), 1, 6, 'attendee', 'pending', now(), now(), now()) \
+        let u_adm = query_scalar_i64(
+            &parity_db,
+            "INSERT INTO users (pid, email, password, api_key, name, role, status, email_verified_at) \
+             VALUES (gen_random_uuid(), 'trunc-adm@mig.test', 'x', gen_random_uuid()::text, 'Adm', 'admin', 'active', now()) \
              RETURNING id",
         )
         .await;
-        db.execute_unprepared(&format!(
-            "INSERT INTO attendee_applications (pid, participation_id, reason) \
-             VALUES (gen_random_uuid(), {att_part_id}, 'Testing truncate FK ordering on attendee_applications')"
-        ))
-        .await
-        .unwrap();
+        let u_att = query_scalar_i64(
+            &parity_db,
+            "INSERT INTO users (pid, email, password, api_key, name, role, status, email_verified_at) \
+             VALUES (gen_random_uuid(), 'trunc-att@mig.test', 'x', gen_random_uuid()::text, 'Att', 'user', 'active', now()) \
+             RETURNING id",
+        )
+        .await;
+        let ev_id = query_scalar_i64(
+            &parity_db,
+            &format!(
+                "{} RETURNING id",
+                crate::support::event_insert_sql(
+                    u_adm,
+                    &[("status", "'published'"), ("published_at", "now()")],
+                )
+            ),
+        )
+        .await;
+        let spk_part_id = query_scalar_i64(
+            &parity_db,
+            &format!(
+                "INSERT INTO event_participations \
+                 (pid, event_id, user_id, participation_type, status, registered_at, created_at, updated_at) \
+                 VALUES (gen_random_uuid(), {ev_id}, {u_adm}, 'speaker', 'approved', now(), now(), now()) \
+                 RETURNING id"
+            ),
+        )
+        .await;
+        let sub_id = query_scalar_i64(
+            &parity_db,
+            &format!(
+                "INSERT INTO speaker_submissions (pid, participation_id, topic_title) \
+                 VALUES (gen_random_uuid(), {spk_part_id}, 'Truncate Talk') \
+                 RETURNING id"
+            ),
+        )
+        .await;
+        let pid = "60000000-0000-4000-8000-000000000001";
+        parity_db
+            .execute_unprepared(&format!(
+                "INSERT INTO speaker_submission_files \
+                 (pid, submission_id, uploaded_by, object_key, original_filename, file_kind, content_type, \
+                  declared_size_bytes, status, upload_expires_at) \
+                 VALUES ('{pid}', {sub_id}, {u_adm}, 'submission-files/{pid}', 'talk.pdf', 'pdf', 'application/pdf', \
+                         512, 'pending', now() + interval '1 hour')"
+            ))
+            .await
+            .unwrap();
 
-        // v1.7: a fallback row and a fallback-sourced application (FKs to speaker_submissions).
-        db.execute_unprepared(&format!(
-            "INSERT INTO speaker_submission_fallbacks (pid, submission_id, attendee_reason)              VALUES (gen_random_uuid(), {sub_id}, 'Fallback reason for truncate FK order');              UPDATE attendee_applications SET source_type = 'speaker_fallback',                     source_speaker_submission_id = {sub_id} WHERE participation_id = {att_part_id};"
-        ))
-        .await
-        .unwrap();
+        let att_part_id = query_scalar_i64(
+            &parity_db,
+            &format!(
+                "INSERT INTO event_participations \
+                 (pid, event_id, user_id, participation_type, status, registered_at, created_at, updated_at) \
+                 VALUES (gen_random_uuid(), {ev_id}, {u_att}, 'attendee', 'pending', now(), now(), now()) \
+                 RETURNING id"
+            ),
+        )
+        .await;
+        parity_db
+            .execute_unprepared(&format!(
+                "INSERT INTO attendee_applications (pid, participation_id, reason) \
+                 VALUES (gen_random_uuid(), {att_part_id}, 'Testing truncate FK ordering on attendee_applications')"
+            ))
+            .await
+            .unwrap();
 
-        let boot = boot_for_db(&db_url).await;
+        let parity_url = replace_db_in_url(&admin_url, MIGRATION_PARITY_DB);
+        let boot = boot_for_db(&parity_url).await;
         App::truncate(&boot.app_context)
             .await
             .expect("App::truncate cleans all tables including attendee_applications and speaker_submission_files");
 
         for tbl in [
-            "speaker_submission_fallbacks",
             "speaker_submission_files",
             "speaker_submissions",
             "attendee_applications",
@@ -791,11 +833,15 @@ async fn tc_mig_06_fresh_vs_migrated_schema_parity_and_truncate() {
             "users",
         ] {
             assert_eq!(
-                query_scalar_i64(&db, &format!("SELECT count(*)::bigint FROM {tbl}")).await,
+                query_scalar_i64(&parity_db, &format!("SELECT count(*)::bigint FROM {tbl}")).await,
                 0,
                 "table `{tbl}` not truncated"
             );
         }
+
+        drop(boot);
+        drop(parity_db);
+        parity_guard.cleanup_now().await;
     })
     .await;
 }
@@ -805,7 +851,12 @@ async fn tc_mig_06_fresh_vs_migrated_schema_parity_and_truncate() {
 async fn tc_mig_07_and_08_monitoring_queries_and_ops_tasks() {
     with_isolated_migration_db(|db, db_url, _admin_url| async move {
         seed_v12_fixture(&db).await;
-        Migrator::up(&db, None).await.expect("all migrations succeed");
+        // The monitoring queries target the final schema (curated Phase 2): migrate fully. Phase 1
+        // wipes the seeded event domain (accounts are kept), so event-domain baselines start empty.
+        std::env::set_var("EVENT_DATA_WIPE_CONFIRM", "yes");
+        let migrated = Migrator::up(&db, None).await;
+        std::env::remove_var("EVENT_DATA_WIPE_CONFIRM");
+        migrated.expect("all migrations succeed");
 
         let boot = boot_for_db(&db_url).await;
         run_task::<App>(
@@ -865,14 +916,9 @@ async fn tc_mig_07_and_08_monitoring_queries_and_ops_tasks() {
         }
         tx.commit().await.unwrap();
 
-        // Query 16 (v1.7 waiting list & fallback reconciliation) is clean on the migrated DB.
+        // Query 16 (curated Phase 2 contraction: no legacy tables or columns) is clean on the migrated DB.
         let q16 = &results[15][0];
-        for col in [
-            "promotion_stall",
-            "fallback_stuck",
-            "fallback_link_mismatch",
-            "waitlisted_without_application",
-        ] {
+        for col in ["legacy_tables_present", "legacy_columns_present"] {
             assert_eq!(q16.try_get::<i64>("", col).unwrap(), 0, "query 16 {col}");
         }
 
@@ -889,24 +935,20 @@ async fn tc_mig_07_and_08_monitoring_queries_and_ops_tasks() {
             assert_eq!(q17.try_get::<i64>("", col).unwrap(), 0, "query 17 {col}");
         }
 
-        // Query 18 (v1.10 two-ledger capacity, extra-slot & priority-audit invariants) is clean on the migrated DB.
+        // Query 18 (curated ticket gating) is clean on the migrated DB.
         let q18 = &results[17][0];
-        for col in [
-            "unified_capacity_counter_drift_events",
-            "extra_slot_counter_drift_events",
-            "inconsistent_extra_slot_binding_rows",
-            "dangling_allocated_extra_slots_on_closed_events",
-            "priority_override_audit_mismatch_rows",
-            "premature_tickets_on_unconfirmed_rows",
-        ] {
-            assert_eq!(q18.try_get::<i64>("", col).unwrap(), 0, "query 18 {col}");
-        }
+        assert_eq!(
+            q18.try_get::<i64>("", "premature_tickets_on_unconfirmed_rows")
+                .unwrap(),
+            0,
+            "query 18 premature_tickets_on_unconfirmed_rows"
+        );
 
         // Assert baseline values across all monitoring Queries 1–8 on migrated FX-V12 DB:
         let q1 = &results[0][0];
         assert_eq!(q1.try_get::<i64>("", "outbox_pending").unwrap(), 0);
         assert_eq!(q1.try_get::<i64>("", "outbox_processing").unwrap(), 0);
-        assert_eq!(q1.try_get::<i64>("", "outbox_processed").unwrap(), 1);
+        assert_eq!(q1.try_get::<i64>("", "outbox_processed").unwrap(), 0);
         assert_eq!(q1.try_get::<i64>("", "outbox_failed").unwrap(), 0);
         assert_eq!(q1.try_get::<i64>("", "oldest_unfinished_age_secs").unwrap(), 0);
 
@@ -1055,7 +1097,11 @@ async fn tc_mig_07_and_08_monitoring_queries_and_ops_tasks() {
         );
 
         db.execute_unprepared(
-            "UPDATE events SET completed_at = now() - interval '32 days' WHERE id = 2; \
+            "INSERT INTO events (id, pid, title, description, starts_at, ends_at, location_type, venue_name, \
+                                 capacity, venue_capacity_limit, created_by, status, published_at, completed_at) \
+               VALUES (2, '70000000-0000-4000-8000-000000000089', 'Completed', 'D', now() - interval '33 days', \
+                       now() - interval '32 days 22 hours', 'in_person', 'V', 10, 10, \
+                       (SELECT min(id) FROM users), 'completed', now() - interval '40 days', now() - interval '32 days'); \
              INSERT INTO event_participations (id, pid, event_id, user_id, participation_type, status, registered_at, created_at, updated_at) \
                VALUES (90, '70000000-0000-4000-8000-000000000090', 2, 4, 'speaker', 'pending', now() - interval '35 days', now() - interval '35 days', now() - interval '35 days'); \
              INSERT INTO speaker_submissions (id, pid, participation_id, participation_type, topic_title, submitted_at, created_at, updated_at) \
@@ -1251,7 +1297,7 @@ async fn tc_mig_11_pre_v14_data_compatibility_and_reconciliation_v60() {
         .unwrap();
 
         // Apply `m20261401_000001_attendee_applications`.
-        Migrator::up(&db, None)
+        migrate_to_pre_curated(&db)
             .await
             .expect("m20261401 succeeds");
 
@@ -1271,8 +1317,10 @@ async fn tc_mig_11_pre_v14_data_compatibility_and_reconciliation_v60() {
         )
         .await
         .expect("check_registration_counters passes with legacy pre-cutover attendee rows");
-        let snap_before = ops::collect_snapshot(&boot.app_context).await.unwrap();
-        assert!(snap_before.breaches().is_empty(), "{snap_before:?}");
+        let inv_before = attendee_applications::Model::reconcile_invariants(&db)
+            .await
+            .unwrap();
+        assert!(inv_before.is_clean(), "{inv_before:?}");
 
         // Cancelling a legacy `registered` attendee row decrements `registered_count` once and stays clean.
         db.execute_unprepared(
@@ -1306,9 +1354,14 @@ async fn tc_mig_11_pre_v14_data_compatibility_and_reconciliation_v60() {
         ))
         .await
         .unwrap();
-        let snap_pending = ops::collect_snapshot(&boot.app_context).await.unwrap();
-        assert!(snap_pending.breaches().is_empty(), "{snap_pending:?}");
-        assert_eq!(snap_pending.pending_application_count, 1);
+        let inv_pending = attendee_applications::Model::reconcile_invariants(&db)
+            .await
+            .unwrap();
+        assert!(inv_pending.is_clean(), "{inv_pending:?}");
+        let metrics_pending = attendee_applications::Model::pending_queue_metrics(&db)
+            .await
+            .unwrap();
+        assert_eq!(metrics_pending.pending_application_count, 1);
 
         db.execute_unprepared(&format!(
             "UPDATE event_participations SET status = 'registered', capacity_source = 'general', updated_at = now() WHERE id = {post_pid_id}; \
@@ -1318,9 +1371,14 @@ async fn tc_mig_11_pre_v14_data_compatibility_and_reconciliation_v60() {
         ))
         .await
         .unwrap();
-        let snap_approved = ops::collect_snapshot(&boot.app_context).await.unwrap();
-        assert!(snap_approved.breaches().is_empty(), "{snap_approved:?}");
-        assert_eq!(snap_approved.pending_application_count, 0);
+        let inv_approved = attendee_applications::Model::reconcile_invariants(&db)
+            .await
+            .unwrap();
+        assert!(inv_approved.is_clean(), "{inv_approved:?}");
+        let metrics_approved = attendee_applications::Model::pending_queue_metrics(&db)
+            .await
+            .unwrap();
+        assert_eq!(metrics_approved.pending_application_count, 0);
 
         // Post-cutover attendee participation WITHOUT an `attendee_applications` row IS caught by §19.3.6 (1).
         db.execute_unprepared(
@@ -1354,14 +1412,14 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
     with_isolated_migration_db(|db, _db_url, admin_url| async move {
         // Path A: v1.2 -> M1..M6 -> v1.4 (m20261401, m20261402)
         seed_v12_fixture(&db).await;
-        Migrator::up(&db, None)
+        migrate_to_pre_curated(&db)
             .await
             .expect("v1.2 + v1.3 + v1.4 migrations succeed");
 
         // Path B: fresh empty DB -> full Migrator::up(None)
         let mut parity_guard = DbCleanupGuard::new(admin_url.clone(), MIGRATION_PARITY_DB);
         let parity_db = create_fresh_db(&admin_url, MIGRATION_PARITY_DB).await;
-        Migrator::up(&parity_db, None)
+        migrate_to_pre_curated(&parity_db)
             .await
             .expect("fresh empty M0..v1.4 migrations succeed");
 
@@ -1397,10 +1455,7 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
             assert_eq!(mig_sig, fresh_sig, "{label} parity mismatch between v1.3->v1.4 and fresh DB");
         }
 
-        drop(parity_db);
-        parity_guard.cleanup_now().await;
-
-        // Forward-only invariant: all 39 versions recorded in `seaql_migrations`, none modified or duplicated.
+        // Forward-only invariant: all 34 pre-curated versions recorded in `seaql_migrations`, none modified or duplicated.
         let expected_versions = [
             "m20220101_000001_users",
             "m20261201_000001_extend_users",
@@ -1436,11 +1491,6 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
             "m20261119_000001_add_email_change_and_account_deactivation",
             "m20261119_000001_speaker_revocation_and_revision_controls",
             "m20261120_000001_enable_full_event_removal",
-            "m20261903_000001_add_event_announcements",
-            "m20261904_000001_add_user_speaker_profile_fields",
-            "m20261905_000001_add_user_totp_mfa",
-            "m20261906_000001_add_smtp_rate_limits",
-            "m20261907_000001_hard_delete_event_announcements",
         ];
         let applied_versions: Vec<String> = query_all(
             &db,
@@ -1454,6 +1504,14 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
             expected_versions.iter().map(|s| (*s).to_string()).collect();
         sorted_expected.sort();
         assert_eq!(applied_versions, sorted_expected);
+
+        // Advance `parity_db` (empty event domain) to the full final schema so `harden.sql`
+        // and the curated+Wave 3/4 `f_hard_delete_event` function match production.
+        let parity_db = parity_db;
+        Migrator::up(&parity_db, None)
+            .await
+            .expect("advance parity_db to full final schema for harden.sql & f_hard_delete_event");
+        let db = parity_db;
 
         // Apply `deploy/postgres/harden.sql` using an ephemeral runtime role and verify `DELETE` is revoked
         // while `INSERT`/`UPDATE`/`SELECT` remain permitted on `attendee_applications`.
@@ -1622,36 +1680,7 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
             "app_runtime must retain INSERT privilege on email_ownership_policy_audits"
         );
 
-        assert!(
-            !query_scalar_bool(
-                &db,
-                &format!(
-                    "SELECT has_table_privilege('{runtime_role}', 'speaker_submission_fallbacks', 'DELETE')"
-                ),
-            )
-            .await,
-            "app_runtime must NOT have DELETE privilege on speaker_submission_fallbacks"
-        );
-        assert!(
-            query_scalar_bool(
-                &db,
-                &format!(
-                    "SELECT has_table_privilege('{runtime_role}', 'speaker_submission_fallbacks', 'INSERT')"
-                ),
-            )
-            .await
-                && query_scalar_bool(
-                    &db,
-                    &format!(
-                        "SELECT has_table_privilege('{runtime_role}', 'speaker_submission_fallbacks', 'UPDATE')"
-                    ),
-                )
-                .await,
-            "app_runtime must retain INSERT and UPDATE privileges on speaker_submission_fallbacks"
-        );
-
         for sql in [
-            "DELETE FROM speaker_submission_fallbacks WHERE id = -1",
             "DELETE FROM attendee_applications WHERE id = -1",
             "UPDATE account_verification_audits SET reason = 'tamper' WHERE id = -1",
             "DELETE FROM account_verification_audits WHERE id = -1",
@@ -1719,13 +1748,12 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
                 ("starts_at", "now() - interval '2 days'"),
                 ("ends_at", "now() - interval '2 days' + interval '2 hours'"),
                 ("registered_count", "1"),
-                ("general_registered_count", "1"),
             ],
         ))
         .await
         .unwrap();
         let fn_event_id = query_scalar_i64(&db, "SELECT id FROM events ORDER BY id DESC LIMIT 1").await;
-        let fn_event_pid = query_scalar_string(
+        let _fn_event_pid = query_scalar_string(
             &db,
             &format!("SELECT pid::text FROM events WHERE id = {fn_event_id}"),
         )
@@ -1733,8 +1761,8 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
         let fn_part_id = query_scalar_i64(
             &db,
             &format!(
-                "INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, registered_at, capacity_source) \
-                 VALUES (gen_random_uuid(), {fn_event_id}, {fn_att_id}, 'attendee', 'registered', now() - interval '2 days', 'general') \
+                "INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, registered_at) \
+                 VALUES (gen_random_uuid(), {fn_event_id}, {fn_att_id}, 'attendee', 'registered', now() - interval '2 days') \
                  RETURNING id"
             ),
         )
@@ -1749,15 +1777,10 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
         )
         .await;
         db.execute_unprepared(&format!(
-            "INSERT INTO attendee_applications (pid, participation_id, reason) \
-             VALUES (gen_random_uuid(), {fn_part_id}, 'Valid application reason text'); \
+            "INSERT INTO attendee_applications (pid, participation_id, participation_type, reason) \
+             VALUES (gen_random_uuid(), {fn_part_id}, 'attendee', 'Valid application reason text'); \
              INSERT INTO event_feedbacks (pid, event_id, participation_id, user_id, overall_rating, comment) \
              VALUES (gen_random_uuid(), {fn_event_id}, {fn_part_id}, {fn_att_id}, 5, 'Great'); \
-             INSERT INTO event_capacity_audits \
-               (pid, event_id, event_pid, actor_id, source_endpoint, previous_capacity, new_capacity, \
-                general_registered_count_snapshot, extra_registered_count_snapshot, allocated_extra_count_snapshot, \
-                auto_promoted_count, reason) \
-             VALUES (gen_random_uuid(), {fn_event_id}, '{fn_event_pid}'::uuid, {fn_admin_id}, 'event_update', 10, 20, 1, 0, 0, 0, 'Expand room'); \
              INSERT INTO outbox_events (event_type, aggregate_type, aggregate_id, dedupe_key, fanout_upper_bound) \
              VALUES ('event.published', 'event', {fn_event_id}, 'tc-mig-12:' || {fn_event_id}::text, 10), \
                     ('event.announcement', 'event_announcement', {fn_ann_id}, 'tc-mig-12-ann:' || {fn_ann_id}::text, 1); \
@@ -1835,15 +1858,6 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
             .await,
             0
         );
-        assert!(
-            query_scalar_bool(
-                &db,
-                &format!("SELECT event_id IS NULL FROM event_capacity_audits WHERE event_pid = '{fn_event_pid}'::uuid")
-            )
-            .await,
-            "event_capacity_audits must survive deletion with event_id = NULL"
-        );
-
         db.execute_unprepared(&format!(
             "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM {runtime_role}; \
              REVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public FROM {runtime_role}; \
@@ -1853,6 +1867,7 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
         .await
         .unwrap();
         drop(db);
+        parity_guard.cleanup_now().await;
         cleanup_roles(admin_url).await;
     })
     .await;
@@ -1888,7 +1903,7 @@ async fn tc_v15_mig_01_cutover_constraints_audits_and_avatars() {
         .await
         .unwrap();
 
-        Migrator::up(&db, None)
+        migrate_to_pre_curated(&db)
             .await
             .expect("v1.5 N1 and N2 migrations succeed");
 

@@ -538,6 +538,7 @@ async fn login_returns_token_and_public_user_view() {
                 "mfa_enabled_at",
                 "name",
                 "pending_email_change",
+                "profile",
                 "role",
                 "status",
                 "verification",

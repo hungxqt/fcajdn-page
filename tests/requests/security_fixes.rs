@@ -299,7 +299,12 @@ async fn huge_page_is_validation_failed_not_a_panic() {
         let ev_pid = crate::support::insert_event(&ctx, admin.id, "published", &[]).await;
 
         // Public endpoints cap OFFSET pagination at MAX_PUBLIC_PAGE = 1_000 (Finding 26).
-        for page in ["9223372036854775807", "18446744073709551615", "1000001", "1001"] {
+        for page in [
+            "9223372036854775807",
+            "18446744073709551615",
+            "1000001",
+            "1001",
+        ] {
             let response = request
                 .get(&format!("/api/v1/events?page={page}&page_size=100"))
                 .await;

@@ -909,30 +909,34 @@ async fn summary_excludes_attendee_application_emails_and_list_reports_notificat
 
 #[tokio::test]
 #[serial]
-async fn api47_status_all_and_notification_type_filter_across_all_13_types() {
+async fn api47_status_all_and_notification_type_filter_across_all_12_types() {
     request::<App, _, _>(|request, ctx| async move {
         let (boss, token) = admin(&request, &ctx, "api47-boss@example.com").await;
         let user = create_user(&ctx, "api47-rcpt@example.com", TEST_PASSWORD, true).await;
         let event_pid = insert_event(&ctx, boss, "published", &[]).await;
         let event_id = row(&ctx, &event_pid).await.id;
 
-        let all_11_types = [
+        let all_types = [
             ("event_published", "'sent'", "now()", "NULL"),
             ("attendee_application_received", "'sent'", "now()", "NULL"),
             ("attendee_application_reviewed", "'failed'", "NULL", "now()"),
-            ("waitlist_joined", "'pending'", "NULL", "NULL"),
-            ("waitlist_promoted", "'sending'", "NULL", "NULL"),
-            ("speaker_fallback_unavailable", "'skipped'", "NULL", "NULL"),
+            ("attendee_registration_revoked", "'pending'", "NULL", "NULL"),
+            ("speaker_submission_revoked", "'sending'", "NULL", "NULL"),
+            (
+                "speaker_submission_revision_requested",
+                "'skipped'",
+                "NULL",
+                "NULL",
+            ),
             ("speaker_submission_received", "'sent'", "now()", "NULL"),
             ("speaker_submission_reviewed", "'failed'", "NULL", "now()"),
             ("event_cancelled", "'sent'", "now()", "NULL"),
             ("event_schedule_changed", "'skipped'", "NULL", "NULL"),
             ("event_reminder_24h", "'sent'", "now()", "NULL"),
-            ("extra_slot_allocated", "'sent'", "now()", "NULL"),
-            ("admin_stalled_pending_alert", "'sent'", "now()", "NULL"),
+            ("admin_finalize_reminder", "'sent'", "now()", "NULL"),
         ];
 
-        for (i, (nt, st, sent_at, failed_at)) in all_11_types.iter().enumerate() {
+        for (i, (nt, st, sent_at, failed_at)) in all_types.iter().enumerate() {
             let nt_lit = format!("'{nt}'");
             let dk_lit = format!("'api47:{nt}:{i}'");
             let mut ov: Vec<(&str, &str)> = vec![
@@ -967,7 +971,7 @@ async fn api47_status_all_and_notification_type_filter_across_all_13_types() {
             assert_eq!(item["status"], "failed");
         }
 
-        // 2. `status=all` returns all 13 rows across every status, including NULL `failed_at` rows under `-failed_at`.
+        // 2. `status=all` returns all 12 rows across every status, including NULL `failed_at` rows under `-failed_at`.
         let (code, all_list) = list(
             &request,
             &token,
@@ -979,11 +983,11 @@ async fn api47_status_all_and_notification_type_filter_across_all_13_types() {
         )
         .await;
         assert_eq!(code, 200, "{all_list}");
-        assert_eq!(all_list["meta"]["total_items"], 13);
-        assert_eq!(all_list["data"].as_array().unwrap().len(), 13);
+        assert_eq!(all_list["meta"]["total_items"], 12);
+        assert_eq!(all_list["data"].as_array().unwrap().len(), 12);
 
-        // 3. `notification_type` filters cleanly for each of the 13 supported types.
-        for (nt, expected_status_lit, _, _) in &all_11_types {
+        // 3. `notification_type` filters cleanly for each of the 12 supported types.
+        for (nt, expected_status_lit, _, _) in &all_types {
             let (code, filtered) = list(
                 &request,
                 &token,
@@ -1016,6 +1020,26 @@ async fn api47_status_all_and_notification_type_filter_across_all_13_types() {
             bad_nt["errors"]["notification_type"][0]["code"],
             "invalid_notification_type"
         );
+        // Retired waitlist, fallback, extra-slot and stalled-alert types are no longer filters.
+        for retired in [
+            "waitlist_joined",
+            "waitlist_promoted",
+            "speaker_fallback_unavailable",
+            "extra_slot_allocated",
+            "admin_stalled_pending_alert",
+        ] {
+            let (code, body) = list(
+                &request,
+                &token,
+                &[("status", "all"), ("notification_type", retired)],
+            )
+            .await;
+            assert_eq!(code, 400, "{retired}: {body}");
+            assert_eq!(
+                body["errors"]["notification_type"][0]["code"], "invalid_notification_type",
+                "{retired}"
+            );
+        }
 
         // 5. `API-37` summary counts ONLY `event_published` (`total = 1`, `sent = 1`).
         let (code, sum) = summary(&request, &token, &event_pid).await;
@@ -1061,13 +1085,19 @@ async fn api47_keyset_cursor_pagination_and_validation() {
 
         let (code, p1) = list(&request, &token, &[("page_size", "2")]).await;
         assert_eq!(code, 200, "{p1}");
-        let cur1 = p1["next_cursor"].as_str().expect("p1 next_cursor").to_string();
+        let cur1 = p1["next_cursor"]
+            .as_str()
+            .expect("p1 next_cursor")
+            .to_string();
 
         // Walk page 2 and page 3 using cursor (skips COUNT(*), exposes meta.has_more).
         let (code, p2) = list(&request, &token, &[("page_size", "2"), ("cursor", &cur1)]).await;
         assert_eq!(code, 200, "{p2}");
         assert_eq!(p2["meta"], json!({ "page_size": 2, "has_more": true }));
-        let cur2 = p2["next_cursor"].as_str().expect("p2 next_cursor").to_string();
+        let cur2 = p2["next_cursor"]
+            .as_str()
+            .expect("p2 next_cursor")
+            .to_string();
 
         let (code, p3) = list(&request, &token, &[("page_size", "2"), ("cursor", &cur2)]).await;
         assert_eq!(code, 200, "{p3}");
@@ -1083,7 +1113,11 @@ async fn api47_keyset_cursor_pagination_and_validation() {
         assert_eq!(seen.len(), 5);
         seen.sort();
         seen.dedup();
-        assert_eq!(seen.len(), 5, "zero duplicates or skipped rows across identical timestamps");
+        assert_eq!(
+            seen.len(),
+            5,
+            "zero duplicates or skipped rows across identical timestamps"
+        );
 
         // Conflict with explicit `page > 1`, wrong sort cursor, and malformed cursor.
         let (code, conflict) = list(
@@ -1093,7 +1127,10 @@ async fn api47_keyset_cursor_pagination_and_validation() {
         )
         .await;
         assert_eq!(code, 400);
-        assert_eq!(conflict["errors"]["cursor"][0]["code"], "cursor_conflicts_with_page");
+        assert_eq!(
+            conflict["errors"]["cursor"][0]["code"],
+            "cursor_conflicts_with_page"
+        );
 
         let (code, unsupported) = list(
             &request,
@@ -1110,7 +1147,11 @@ async fn api47_keyset_cursor_pagination_and_validation() {
         let (code, wrong_scope) = list(
             &request,
             &token,
-            &[("cursor", &cur1), ("sort", "-failed_at"), ("status", "failed")],
+            &[
+                ("cursor", &cur1),
+                ("sort", "-failed_at"),
+                ("status", "failed"),
+            ],
         )
         .await;
         assert_eq!(code, 400);

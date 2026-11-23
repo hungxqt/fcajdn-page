@@ -88,11 +88,19 @@ pub struct OwnTicketBundle {
 }
 
 fn invalid_ticket_id() -> AppError {
-    AppError::validation("ticket_id", "invalid_ticket_id", "Mã vé không hợp lệ.")
+    AppError::validation(
+        "ticket_id",
+        "invalid_ticket_id",
+        "The ticket ID is invalid.",
+    )
 }
 
 fn invalid_qr_payload() -> AppError {
-    AppError::validation("qr_payload", "invalid_qr_payload", "Mã QR không hợp lệ.")
+    AppError::validation(
+        "qr_payload",
+        "invalid_qr_payload",
+        "The QR payload is invalid.",
+    )
 }
 
 fn is_upper_hex(s: &str) -> bool {

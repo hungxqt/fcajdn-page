@@ -1,7 +1,8 @@
 import { Check, X } from 'lucide-react';
+import { BatchReviewModal } from '../../../components/admin/BatchReviewModal';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
-import { QueueDialogs } from './QueueDialogs';
+import { Modal } from '../../../components/ui/Modal';
 import { QueueFilters } from './QueueFilters';
 import { QueueTable } from './QueueTable';
 import type { AdminRegistrationsQueueModel } from './useAdminRegistrationsQueue';
@@ -19,8 +20,11 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
     singleEventSummary,
     mixedEvents,
     selectedEventIds,
+    batchDecision,
     setBatchDecision,
     clearSelection,
+    handleBatchSuccess,
+    load,
   } = model;
 
   return (
@@ -29,8 +33,7 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
         <div>
           <h1 className="page-title">Attendee review queue</h1>
           <p className="page-subtitle">
-            Review the FIFO priority order and application sources, and approve or reject event registration
-            applications. Pending applications do not hold a seat until approved.
+            Review attendee applications and select participants manually. Pending applications do not hold a seat, and capacity warnings never prevent approval.
           </p>
         </div>
       </div>
@@ -52,8 +55,7 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
           }
         >
           There are <strong className="tabular-nums">{stalePendingCount}</strong> applications
-          pending review for over 48 hours — prioritize reviewing or batch processing them to
-          avoid blocking the waitlist.
+          pending review for over 48 hours — prioritize reviewing or batch processing them.
         </Alert>
       ) : null}
 
@@ -113,7 +115,30 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
         </div>
       ) : null}
 
-      <QueueDialogs model={model} />
+      <BatchReviewModal
+        open={Boolean(batchDecision && singleEventSummary)}
+        decision={batchDecision ?? 'approve'}
+        eventId={singleEventSummary?.id ?? ''}
+        eventTitle={singleEventSummary?.title ?? ''}
+        registrationIds={effectiveSelectedIds}
+        capacity={singleEventSummary?.capacity}
+        generalRegisteredCount={singleEventSummary?.registered_count}
+        onClose={() => setBatchDecision(null)}
+        onSuccess={(res) => void handleBatchSuccess(res)}
+        onConflictRefresh={() => void load()}
+      />
+
+      <Modal
+        open={Boolean(model.overLimitItem)}
+        title="Approve above the capacity target?"
+        onClose={() => { if (model.approvingId === null) model.setOverLimitItem(null); }}
+        footer={<>
+          <Button variant="secondary" disabled={model.approvingId !== null} onClick={() => model.setOverLimitItem(null)}>Cancel</Button>
+          <Button loading={model.approvingId !== null} onClick={() => { if (model.overLimitItem) void model.handleQuickApprove(model.overLimitItem, true); }}>Confirm approval</Button>
+        </>}
+      >
+        {model.overLimitItem ? <p className="ui-m-0">Approving <strong>{model.overLimitItem.applicant.name}</strong> for "{model.overLimitItem.event.title}" exceeds the event target or venue limit. Capacity is advisory; confirm only if the organizers accept the over-capacity warning.</p> : null}
+      </Modal>
     </div>
   );
 }

@@ -184,7 +184,7 @@ pub async fn update_admin_settings_in_tx(
         return Err(AppError::validation(
             "body",
             "at_least_one_setting_required",
-            "Cần cung cấp ít nhất một thiết lập để cập nhật.",
+            "Provide at least one setting to update.",
         ));
     }
 
@@ -314,7 +314,7 @@ pub async fn update_admin_settings(
         return Err(AppError::validation(
             "body",
             "at_least_one_setting_required",
-            "Cần cung cấp ít nhất một thiết lập để cập nhật.",
+            "Provide at least one setting to update.",
         ));
     }
     match actor.status {

@@ -12,9 +12,11 @@ use crate::{
     errors::AppError,
     models::{
         _entities::{attendee_applications, event_participations, events, users},
+        attendee_applications::applicant_visible_status,
         event_check_ins::UserAttendanceSummary,
-        event_extra_slot_allocations::Model as ExtraSlotModel,
-        event_participations::{effective_attendee_status, RegistrationStatus},
+        event_participations::{
+            effective_attendee_status, CancelledBy, RegistrationStatus, CONVERTED_TO_SPEAKER_REASON,
+        },
         events::EventStatus,
     },
     services::registrations::{
@@ -53,15 +55,7 @@ impl RegistrationEventBrief {
 pub struct MyRegistrationApplicationView {
     pub reason: String,
     pub answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
-    /// `direct` or `speaker_fallback` (v1.7).
-    #[ts(type = "'direct' | 'speaker_fallback'")]
-    pub source_type: String,
-    /// `pid` of the speaker submission a fallback application originates from (v1.7).
-    pub source_speaker_submission_id: Option<Uuid>,
-    pub waitlisted_at: Option<String>,
-    pub promoted_at: Option<String>,
     pub reviewed_at: Option<String>,
-    pub review_note: Option<String>,
 }
 
 /// Compute `registered_at` (confirmation timestamp, design 8.7.1 & 8.6.6):
@@ -79,19 +73,36 @@ fn confirmation_timestamp(
         (RegistrationStatus::Registered | RegistrationStatus::Cancelled, None) => {
             Some(rfc3339(part.registered_at))
         }
-        (
-            RegistrationStatus::Waitlisted
-            | RegistrationStatus::Pending
-            | RegistrationStatus::Rejected,
-            _,
-        ) => None,
+        (RegistrationStatus::Pending | RegistrationStatus::Rejected, _) => None,
+    }
+}
+
+/// Why a closed (cancelled or rejected) attendee row was closed, as the owner may see it.
+/// `None` for open rows and for system/unknown closures. Never carries admin notes.
+fn closed_reason(
+    reg_status: RegistrationStatus,
+    part: &event_participations::Model,
+) -> Option<&'static str> {
+    match reg_status {
+        RegistrationStatus::Rejected => Some("rejected_by_admin"),
+        RegistrationStatus::Cancelled => match part.cancelled_by.as_deref() {
+            Some(by) if by == CancelledBy::User.as_str() => Some("withdrawn"),
+            Some(by)
+                if by == CancelledBy::System.as_str()
+                    && part.cancel_reason.as_deref() == Some(CONVERTED_TO_SPEAKER_REASON) =>
+            {
+                Some("converted_to_speaker")
+            }
+            _ => None,
+        },
+        RegistrationStatus::Pending | RegistrationStatus::Registered => None,
     }
 }
 
 #[derive(Debug, Serialize, TS)]
 pub struct RegistrationView {
     pub id: Uuid,
-    #[ts(type = "'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled'")]
+    #[ts(type = "'pending' | 'registered' | 'rejected' | 'cancelled'")]
     pub status: String,
     pub effective_status: String,
     pub applied_at: String,
@@ -99,9 +110,8 @@ pub struct RegistrationView {
     pub cancelled_at: Option<String>,
     pub can_cancel_until: Option<String>,
     pub checked_in_at: Option<String>,
-    /// 1-based FIFO position of an own `waitlisted` row (v1.7, D7), otherwise `null`.
-    #[ts(type = "number | null")]
-    pub waitlist_position: Option<i64>,
+    /// `converted_to_speaker`, `withdrawn`, `rejected_by_admin` or `null`.
+    pub closed_reason: Option<&'static str>,
     pub application: Option<MyRegistrationApplicationView>,
     pub event: RegistrationEventBrief,
 }
@@ -113,35 +123,35 @@ impl RegistrationView {
         registration: &event_participations::Model,
         application: Option<&attendee_applications::Model>,
         event: &events::Model,
-        source_submission_pid: Option<Uuid>,
-        waitlist_position: Option<i64>,
         checked_in_at: Option<sea_orm::prelude::DateTimeWithTimeZone>,
     ) -> Result<Self, AppError> {
-        let reg_status: RegistrationStatus = registration.status.parse()?;
+        let stored_status: RegistrationStatus = registration.status.parse()?;
+        // INV-08: a rejection the applicant has not been e-mailed about is reported as pending.
+        let reg_status = applicant_visible_status(
+            stored_status,
+            application.and_then(|a| a.rejection_notified_at),
+        );
+        let masked = reg_status != stored_status;
         let event_status: EventStatus = event.status.parse()?;
+        // No cancellation deadline in the curated model: a person may cancel until the event starts.
         let can_cancel_until = match reg_status {
-            // A waitlisted entry can be left (API-20, T9) until the event starts, like T4.
-            RegistrationStatus::Waitlisted | RegistrationStatus::Pending => {
+            RegistrationStatus::Pending | RegistrationStatus::Registered => {
                 Some(rfc3339(event.starts_at))
             }
-            RegistrationStatus::Registered => Some(rfc3339(
-                event.cancellation_deadline.unwrap_or(event.starts_at),
-            )),
             RegistrationStatus::Rejected | RegistrationStatus::Cancelled => None,
         };
         let app_view = application.map(|app| MyRegistrationApplicationView {
             reason: app.reason.clone(),
             answers: Vec::new(),
-            source_type: app.source_type.clone(),
-            source_speaker_submission_id: source_submission_pid,
-            waitlisted_at: app.waitlisted_at.map(rfc3339),
-            promoted_at: app.promoted_at.map(rfc3339),
-            reviewed_at: app.reviewed_at.map(rfc3339),
-            review_note: app.review_note.clone(),
+            reviewed_at: if masked {
+                None
+            } else {
+                app.reviewed_at.map(rfc3339)
+            },
         });
         Ok(Self {
             id: registration.pid,
-            status: registration.status.clone(),
+            status: reg_status.as_str().to_string(),
             effective_status: effective_attendee_status(
                 reg_status,
                 event_status,
@@ -154,7 +164,7 @@ impl RegistrationView {
             cancelled_at: registration.cancelled_at.map(rfc3339),
             can_cancel_until,
             checked_in_at: checked_in_at.map(rfc3339),
-            waitlist_position,
+            closed_reason: closed_reason(reg_status, registration),
             application: app_view,
             event: RegistrationEventBrief::from_event(event),
         })
@@ -181,8 +191,6 @@ impl RegistrationView {
             &row.participation,
             row.application.as_ref(),
             &row.event,
-            row.source_submission_pid,
-            row.waitlist_position,
             row.checked_in_at,
         )?
         .with_answers(row.answers.clone()))
@@ -194,25 +202,6 @@ impl RegistrationView {
 pub struct AdminApplicationDetailView {
     pub reason: String,
     pub answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
-    /// `direct` or `speaker_fallback` (v1.7).
-    #[ts(type = "'direct' | 'speaker_fallback'")]
-    pub source_type: String,
-    pub source_speaker_submission_id: Option<Uuid>,
-    pub waitlisted_at: Option<String>,
-    pub promoted_at: Option<String>,
-    /// Admin who promoted the entry; `null` for auto-promotion or when never promoted (v1.7).
-    pub promoted_by: Option<ReviewerView>,
-    #[ts(
-        type = "'auto_fifo' | 'admin_fifo' | 'admin_override' | 'admin_batch' | 'targeted_extra' | null"
-    )]
-    pub promotion_mode: Option<String>,
-    #[ts(type = "number | null")]
-    pub original_waitlist_position: Option<i64>,
-    pub promotion_override_reason: Option<String>,
-    pub approval_priority_overridden: bool,
-    pub approval_override_reason: Option<String>,
-    #[ts(type = "number | null")]
-    pub approval_priority_rank_at_decision: Option<i64>,
     pub reviewed_by: Option<ReviewerView>,
     pub reviewed_at: Option<String>,
     pub review_note: Option<String>,
@@ -222,27 +211,11 @@ impl AdminApplicationDetailView {
     fn from_opt(
         application: Option<&attendee_applications::Model>,
         reviewer: Option<&users::Model>,
-        source_submission_pid: Option<Uuid>,
-        promoted_by: Option<&users::Model>,
         answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
     ) -> Option<Self> {
         application.map(|app| Self {
             reason: app.reason.clone(),
             answers,
-            source_type: app.source_type.clone(),
-            source_speaker_submission_id: source_submission_pid,
-            waitlisted_at: app.waitlisted_at.map(rfc3339),
-            promoted_at: app.promoted_at.map(rfc3339),
-            promoted_by: promoted_by.map(|u| ReviewerView {
-                id: u.pid,
-                name: u.name.clone(),
-            }),
-            promotion_mode: app.promotion_mode.clone(),
-            original_waitlist_position: app.original_waitlist_position,
-            promotion_override_reason: app.promotion_override_reason.clone(),
-            approval_priority_overridden: app.approval_priority_overridden,
-            approval_override_reason: app.approval_override_reason.clone(),
-            approval_priority_rank_at_decision: app.approval_priority_rank_at_decision,
             reviewed_by: reviewer.map(|u| ReviewerView {
                 id: u.pid,
                 name: u.name.clone(),
@@ -267,11 +240,9 @@ pub struct AttendeeBrief {
 #[derive(Debug, Serialize, TS)]
 pub struct AttendeeView {
     pub id: Uuid,
-    #[ts(type = "'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled'")]
+    #[ts(type = "'pending' | 'registered' | 'rejected' | 'cancelled'")]
     pub status: String,
     pub effective_status: String,
-    #[ts(type = "'general' | 'targeted_extra' | null")]
-    pub capacity_source: Option<String>,
     pub applied_at: String,
     pub registered_at: Option<String>,
     pub checked_in_at: Option<String>,
@@ -293,8 +264,6 @@ impl AttendeeView {
         let application = AdminApplicationDetailView::from_opt(
             row.application.as_ref(),
             row.reviewer.as_ref(),
-            row.source_submission_pid,
-            row.promoted_by_user.as_ref(),
             row.answers,
         );
         let (checked_in_at, check_in_method) = match row.check_in {
@@ -311,7 +280,6 @@ impl AttendeeView {
                 Utc::now(),
             )
             .to_string(),
-            capacity_source: row.participation.capacity_source,
             applied_at: rfc3339(row.participation.registered_at),
             registered_at,
             checked_in_at,
@@ -325,7 +293,6 @@ impl AttendeeView {
             application,
             review: AdminReviewHintsView {
                 can_approve: row.can_approve,
-                can_approve_with_priority_override: row.can_approve_with_priority_override,
                 can_reject: row.can_reject,
                 approve_blocked_reason: row
                     .approve_blocked_reason
@@ -339,8 +306,6 @@ impl AttendeeView {
 #[derive(Debug, Serialize, TS)]
 pub struct AttendeeSummaryView {
     #[ts(type = "number")]
-    pub waitlisted: i64,
-    #[ts(type = "number")]
     pub pending: i64,
     #[ts(type = "number")]
     pub registered: i64,
@@ -352,16 +317,6 @@ pub struct AttendeeSummaryView {
     pub cancelled: i64,
     pub capacity: i32,
     pub seats_remaining: i32,
-    pub base_capacity: i32,
-    pub general_registered: i32,
-    pub extra_registered: i32,
-    pub allocated_extra: i32,
-    pub active_allocated_extra: i32,
-    #[ts(type = "number")]
-    pub expired_extra: i64,
-    pub effective_capacity: i32,
-    #[ts(type = "number")]
-    pub stalled_pending: i64,
     #[ts(type = "number")]
     pub stale_pending_count: i64,
 }
@@ -369,7 +324,6 @@ pub struct AttendeeSummaryView {
 impl From<AttendeeSummary> for AttendeeSummaryView {
     fn from(s: AttendeeSummary) -> Self {
         Self {
-            waitlisted: s.waitlisted,
             pending: s.pending,
             registered: s.registered,
             checked_in: s.checked_in,
@@ -377,14 +331,6 @@ impl From<AttendeeSummary> for AttendeeSummaryView {
             cancelled: s.cancelled,
             capacity: s.capacity,
             seats_remaining: s.seats_remaining,
-            base_capacity: s.base_capacity,
-            general_registered: s.general_registered,
-            extra_registered: s.extra_registered,
-            allocated_extra: s.allocated_extra,
-            active_allocated_extra: s.active_allocated_extra,
-            expired_extra: s.expired_extra,
-            effective_capacity: s.effective_capacity,
-            stalled_pending: s.stalled_pending,
             stale_pending_count: s.stale_pending_count,
         }
     }
@@ -412,7 +358,7 @@ pub struct AdminRegistrationsListResponse {
 #[derive(Debug, Serialize, TS)]
 pub struct BatchReviewItemResultView {
     pub id: Uuid,
-    #[ts(type = "'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled'")]
+    #[ts(type = "'pending' | 'registered' | 'rejected' | 'cancelled'")]
     pub status: String,
     pub effective_status: String,
     #[ts(type = "'approved' | 'rejected' | 'already_registered' | 'already_rejected'")]
@@ -433,8 +379,6 @@ pub struct BatchReviewRegistrationsView {
     pub rejected_count: usize,
     #[ts(type = "number")]
     pub already_target_count: usize,
-    #[ts(type = "number")]
-    pub waitlist_promoted_count: usize,
     pub items: Vec<BatchReviewItemResultView>,
 }
 
@@ -448,7 +392,6 @@ impl BatchReviewRegistrationsView {
             approved_count: outcome.approved_count,
             rejected_count: outcome.rejected_count,
             already_target_count: outcome.already_target_count,
-            waitlist_promoted_count: outcome.waitlist_promoted_count,
             items: outcome
                 .items
                 .into_iter()
@@ -471,6 +414,14 @@ pub struct AdminApplicantBrief {
     pub email: String,
     #[ts(type = "'active' | 'suspended' | 'deactivated'")]
     pub status: String,
+    /// Selection profile, visible to Admins only (never to the applicant, public or speaker views).
+    pub occupation_status: Option<String>,
+    pub school_name: Option<String>,
+    pub job_title: Option<String>,
+    pub company_name: Option<String>,
+    pub cloud_experience_band: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub facebook_url: Option<String>,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -483,85 +434,28 @@ pub struct AdminRegistrationEventBrief {
     pub capacity: i32,
     pub registered_count: i32,
     pub seats_remaining: i32,
-    pub general_registered_count: i32,
-    pub extra_registered_count: i32,
-    pub total_registered_count: i32,
-    pub allocated_extra_count: i32,
-    pub active_allocated_extra_count: i32,
-    #[ts(type = "number")]
-    pub eligible_general_pending_count: i64,
-    #[ts(type = "number")]
-    pub open_general_review_slots: i64,
 }
 
 #[derive(Debug, Serialize, TS)]
 pub struct AdminReviewHintsView {
     pub can_approve: bool,
-    pub can_approve_with_priority_override: bool,
     pub can_reject: bool,
     #[ts(
-        type = "'own_application' | 'event_full' | 'event_not_open' | 'started' | 'applicant_not_active' | 'not_pending' | 'priority_ahead' | null"
+        type = "'own_application' | 'event_not_open' | 'started' | 'applicant_not_active' | 'not_pending' | null"
     )]
     pub approve_blocked_reason: Option<String>,
 }
 
-#[derive(Debug, Serialize, TS)]
-pub struct AdminRegistrationExtraSlotBrief {
-    pub allocation_id: Uuid,
-    #[ts(
-        type = "'allocated' | 'consumed' | 'revoked' | 'released_withdrawn' | 'released_rejected' | 'released_cancelled' | 'voided_event_cancelled' | 'expired'"
-    )]
-    pub status: String,
-    #[ts(
-        type = "'allocated' | 'consumed' | 'revoked' | 'released_withdrawn' | 'released_rejected' | 'released_cancelled' | 'voided_event_cancelled' | 'expired'"
-    )]
-    pub effective_status: String,
-    pub grant_reason: String,
-    pub granted_at: String,
-}
-
-impl AdminRegistrationExtraSlotBrief {
-    fn from_model(
-        esa: &ExtraSlotModel,
-        event: &events::Model,
-        event_status: EventStatus,
-        now: chrono::DateTime<Utc>,
-    ) -> Result<Self, AppError> {
-        let effective_status = esa
-            .effective_status_at(event_status, event.starts_at, now)?
-            .to_string();
-        Ok(Self {
-            allocation_id: esa.pid,
-            status: esa.status.clone(),
-            effective_status,
-            grant_reason: esa.grant_reason.clone(),
-            granted_at: rfc3339(esa.created_at),
-        })
-    }
-}
-
 /// Admin attendee registration/application view (`API-50`, `API-51`, `API-52`, `API-53`,
-/// `API-67`, `API-69`, design 8.12, 8.24.3).
+/// design 8.12, 8.24.3).
 #[derive(Debug, Serialize, TS)]
 pub struct AdminRegistrationView {
     pub id: Uuid,
-    #[ts(type = "'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled'")]
+    #[ts(type = "'pending' | 'registered' | 'rejected' | 'cancelled'")]
     pub status: String,
     pub effective_status: String,
-    #[ts(type = "'general' | 'targeted_extra' | null")]
-    pub capacity_source: Option<String>,
-    #[ts(type = "'direct_pending' | 'promoted_waitlist' | 'targeted_extra'")]
-    pub queue_category: String,
-    #[ts(type = "number | null")]
-    pub priority_rank: Option<i64>,
-    #[ts(type = "number")]
-    pub ahead_count: i64,
-    pub requires_priority_override: bool,
-    pub pending_since: Option<String>,
     #[ts(type = "number | null")]
     pub pending_age_seconds: Option<i64>,
-    pub is_stalled: bool,
-    pub extra_slot: Option<AdminRegistrationExtraSlotBrief>,
     pub applied_at: String,
     pub registered_at: Option<String>,
     pub cancelled_at: Option<String>,
@@ -583,12 +477,6 @@ impl AdminRegistrationView {
         let reg_status: RegistrationStatus = part.status.parse()?;
         let event_status: EventStatus = event.status_enum()?;
         let now = Utc::now();
-        let extra_slot = row
-            .extra_slot
-            .as_ref()
-            .map(|esa| AdminRegistrationExtraSlotBrief::from_model(esa, event, event_status, now))
-            .transpose()?;
-
         let _ = UserAttendanceSummary::default(); // keep import explicit for readability
         Ok(Self {
             id: part.pid,
@@ -600,15 +488,7 @@ impl AdminRegistrationView {
                 now,
             )
             .to_string(),
-            capacity_source: part.capacity_source.clone(),
-            queue_category: row.queue_category.as_str().to_string(),
-            priority_rank: row.priority_rank,
-            ahead_count: row.ahead_count,
-            requires_priority_override: row.requires_priority_override,
-            pending_since: row.pending_since.map(|dt| rfc3339(dt.fixed_offset())),
             pending_age_seconds: row.pending_age_seconds,
-            is_stalled: row.is_stalled,
-            extra_slot,
             applied_at: rfc3339(part.registered_at),
             registered_at: confirmation_timestamp(reg_status, part, application),
             cancelled_at: part.cancelled_at.map(rfc3339),
@@ -617,6 +497,13 @@ impl AdminRegistrationView {
                 name: applicant.name.clone(),
                 email: applicant.email.clone(),
                 status: applicant.status.clone(),
+                occupation_status: applicant.occupation_status.clone(),
+                school_name: applicant.school_name.clone(),
+                job_title: applicant.job_title.clone(),
+                company_name: applicant.company_name.clone(),
+                cloud_experience_band: applicant.cloud_experience_band.clone(),
+                linkedin_url: applicant.linkedin_url.clone(),
+                facebook_url: applicant.facebook_url.clone(),
             },
             applicant_attendance: row.applicant_attendance.into(),
             event: AdminRegistrationEventBrief {
@@ -625,26 +512,16 @@ impl AdminRegistrationView {
                 status: event.status.clone(),
                 starts_at: rfc3339(event.starts_at),
                 capacity: event.capacity,
-                registered_count: event.general_registered_count,
-                seats_remaining: event.general_seats_remaining(),
-                general_registered_count: event.general_registered_count,
-                extra_registered_count: event.extra_registered_count,
-                total_registered_count: event.registered_count,
-                allocated_extra_count: event.allocated_extra_count,
-                active_allocated_extra_count: event.active_allocated_extra_count_at(now),
-                eligible_general_pending_count: row.eligible_general_pending_count,
-                open_general_review_slots: row.open_general_review_slots,
+                registered_count: event.registered_count,
+                seats_remaining: (event.capacity - event.registered_count).max(0),
             },
             application: AdminApplicationDetailView::from_opt(
                 application,
                 row.reviewer.as_ref(),
-                row.source_submission_pid,
-                row.promoted_by_user.as_ref(),
                 row.answers.clone(),
             ),
             review: AdminReviewHintsView {
                 can_approve: row.can_approve,
-                can_approve_with_priority_override: row.can_approve_with_priority_override,
                 can_reject: row.can_reject,
                 approve_blocked_reason: row.approve_blocked_reason.map(|r| r.as_str().to_string()),
             },

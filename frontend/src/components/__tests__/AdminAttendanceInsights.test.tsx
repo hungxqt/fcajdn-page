@@ -5,7 +5,6 @@ import { AuthProvider } from '../../context/AuthContext';
 import { AdminUserDetailPage } from '../../pages/admin/AdminUserDetailPage';
 import { AdminRegistrationDetailPage } from '../../pages/admin/AdminRegistrationDetailPage';
 import { AdminRegistrationsQueuePage } from '../../pages/admin/AdminRegistrationsQueuePage';
-import { AdminWaitlistPage } from '../../pages/admin/AdminWaitlistPage';
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { clearAvatarCache } from '../../lib/avatarCache';
 import { clearSession, saveSession } from '../../lib/storage';
@@ -41,6 +40,17 @@ function makeAdminMe(): AdminUserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
   };
 }
 
@@ -88,6 +98,17 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
       github_url: null,
       linkedin_url: null,
       website_url: null,
+      profile: {
+        occupation_status: null,
+        school_name: null,
+        cloud_experience_band: null,
+        job_title: null,
+        company_name: null,
+        linkedin_url: null,
+        facebook_url: null,
+        complete: false,
+        missing_fields: [],
+      },
       registration_count: 7,
       pending_application_count: 1,
       speaker_submission_count: 2,
@@ -98,6 +119,8 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
         checked_in_speaker_count: 1,
         tracked_completed_registered_count: 5,
         no_show_count: 1,
+        cancelled_after_approval: 0,
+        admin_revoked: 0,
         last_checked_in_at: '2026-11-10T12:15:00Z',
       },
     };
@@ -294,7 +317,7 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
     expect(container.querySelector('[style]')).toBeNull();
   });
 
-  it('renders accessible reliability badges linking to /admin/users/:id across Queue, Detail, and Waitlist pages without auto-disabling approval', async () => {
+  it('renders accessible reliability badges linking to /admin/users/:id across the Queue and Detail pages without auto-disabling approval', async () => {
     const adminMe = makeAdminMe();
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -417,43 +440,6 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
           { status: 200 },
         );
       }
-      if (url.startsWith('/api/v1/admin/waitlist')) {
-        return new Response(
-          JSON.stringify({
-            data: [
-              {
-                id: 'wl-1',
-                event_id: 'ev-1',
-                event_title: 'Systems Meetup',
-                event_starts_at: '2026-12-25T12:00:00Z',
-                event_status: 'published',
-                event_capacity: 50,
-                event_registered_count: 50,
-                seats_remaining: 0,
-                active_pending_count: 0,
-                user: { id: 'u-wl', name: 'Ứng Viên Chờ', email: 'wl@example.com', status: 'active' },
-                applicant_attendance: {
-                  checked_in_count: 3,
-                  tracked_completed_registered_count: 4,
-                  no_show_count: 1,
-                },
-                status: 'waitlisted',
-                effective_status: 'waitlisted',
-                reason: 'Mong có cơ hội tham dự khi có chỗ trống.',
-                source_type: 'direct',
-                source_speaker_submission_id: null,
-                waitlisted_at: '2026-12-02T09:00:00Z',
-                fifo_position: 1,
-                is_eligible_for_auto_promote: true,
-                can_promote_fifo: true,
-                can_promote_with_override: true,
-              },
-            ],
-            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
-          }),
-          { status: 200 },
-        );
-      }
       return new Response('{}', { status: 404 });
     });
 
@@ -468,16 +454,19 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
       </MemoryRouter>,
     );
 
-    const neutralBadge = await screen.findByRole('link', { name: /No check-in history/i });
-    expect(neutralBadge).toHaveAttribute('href', '/admin/users/u-new');
-
-    const positiveBadge = screen.getByRole('link', { name: /Check-ins: 5 · 0 no-shows/i });
-    expect(positiveBadge).toHaveAttribute('href', '/admin/users/u-good');
-
-    const warningBadge = screen.getByRole('link', {
-      name: /Check-ins: 2 · No-shows: 3\/5 events/i,
-    });
-    expect(warningBadge).toHaveAttribute('href', '/admin/users/u-warn');
+    const profileButtons = await screen.findAllByTitle('View applicant profile');
+    const attendanceHref = async (index: number, name: RegExp) => {
+      fireEvent.click(profileButtons[index]);
+      const dialog = await screen.findByRole('dialog', { name: 'Applicant profile' });
+      const href = within(dialog).getByRole('link', { name }).getAttribute('href');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Applicant profile' })).toBeNull());
+      return href;
+    };
+    // Attendance reliability now lives in the applicant profile dialog, not in the table.
+    expect(await attendanceHref(0, /No check-in history/i)).toBe('/admin/users/u-new');
+    expect(await attendanceHref(1, /Check-ins: 5 · 0 no-shows/i)).toBe('/admin/users/u-good');
+    expect(await attendanceHref(2, /Check-ins: 2 · No-shows: 3\/5 events/i)).toBe('/admin/users/u-warn');
 
     // Informational only: quick approve stays enabled even when no_show_count > 0!
     const quickApproveButtons = screen.getAllByRole('button', { name: /Quick approve/i });
@@ -507,29 +496,12 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
     expect(detailRender.container.querySelector('[style]')).toBeNull();
     detailRender.unmount();
 
-    // 3. AdminWaitlistPage
-    const waitlistRender = render(
-      <MemoryRouter initialEntries={['/admin/waitlist']}>
-        <AuthProvider>
-          <Routes>
-            <Route path="/admin/waitlist" element={<AdminWaitlistPage />} />
-          </Routes>
-        </AuthProvider>
-      </MemoryRouter>,
-    );
-
-    const wlBadge = await screen.findByRole('link', {
-      name: /Check-ins: 3 · No-shows: 1\/4 events/i,
-    });
-    expect(wlBadge).toHaveAttribute('href', '/admin/users/u-wl');
-    expect(screen.getByRole('button', { name: /Move to review/i })).toBeEnabled();
-    expect(waitlistRender.container.querySelector('[style]')).toBeNull();
   });
 
   it('displays summary.checked_in and per-attendee check-in timestamp & method in AdminEventDetailPage roster', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/events/ev-roster') {
+      if (url === '/api/v1/events/ev-roster' || url === '/api/v1/admin/events/ev-roster') {
         return new Response(
           JSON.stringify({
             id: 'ev-roster',
@@ -544,7 +516,6 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
             registered_count: 25,
             seats_remaining: 15,
             registration_closes_at: null,
-            cancellation_deadline: null,
             speaker_application_window: { enabled: false, closes_at: null, is_open: false },
             speaker_materials_closes_at: null,
             max_speakers: null,

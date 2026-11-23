@@ -15,7 +15,6 @@ import {
 } from "../ui/shadcn/table";
 import {
   computeEffectiveSubmissionStatus,
-  fallbackStatusLabel,
   formatDateRange,
   formatEventDateTime,
   submissionStatusBadgeTone,
@@ -98,16 +97,6 @@ export function AdminEventSubmissionsTab({
                         : "No time slot set"
                       : `Submitted at ${formatEventDateTime(sub.submitted_at)}`}
                   </div>
-                  {sub.attendee_fallback &&
-                  (sub.attendee_fallback.requested ||
-                    sub.attendee_fallback.intent_status !== null) ? (
-                    <Badge tone="outline">
-                      {fallbackStatusLabel(
-                        sub.attendee_fallback.effective_status ??
-                          sub.attendee_fallback.intent_status,
-                      )}
-                    </Badge>
-                  ) : null}
                 </div>
               }
               actions={actions(sub, true)}
@@ -163,16 +152,6 @@ export function AdminEventSubmissionsTab({
                       <Badge tone={submissionStatusBadgeTone(state(sub))}>
                         {submissionStatusLabel(state(sub))}
                       </Badge>
-                      {sub.attendee_fallback &&
-                      (sub.attendee_fallback.requested ||
-                        sub.attendee_fallback.intent_status !== null) ? (
-                        <Badge tone="outline">
-                          {fallbackStatusLabel(
-                            sub.attendee_fallback.effective_status ??
-                              sub.attendee_fallback.intent_status,
-                          )}
-                        </Badge>
-                      ) : null}
                     </div>
                   </TableCell>
                   <TableCell>{sub.has_file ? "Has file" : "None"}</TableCell>

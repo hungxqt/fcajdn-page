@@ -4,7 +4,6 @@ import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
 import { Badge, Card } from '../../../components/ui/Card';
 import { SafeMarkdown } from '../../../components/ui/SafeMarkdown';
-import { FallbackStatus } from '../../../components/submissions/FallbackStatus';
 import {
   formatEventDateTime,
   formatFileSize,
@@ -167,7 +166,6 @@ export function SubmissionOverview({
             <p className="mt-1 pre-line m-0">{submission.notes_to_admin}</p>
           </div>
         ) : null}
-        <FallbackStatus fallback={submission.attendee_fallback} audience="admin" />
       </div>
     </Card>
 

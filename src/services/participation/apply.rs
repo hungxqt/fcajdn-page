@@ -8,67 +8,79 @@ use crate::{
     authz::{policies, AccountStatus, Actor},
     errors::AppError,
     models::{
-        _entities::speaker_submissions,
+        _entities::{speaker_submissions, users},
         attendee_applications::{Model as AttendeeAppModel, NewAttendeeApplicationRow},
         event_participations::{self, ParticipationType, RegistrationStatus},
         events::{self, EventStatus},
     },
-    services::{begin_locking_tx, outbox, waitlist},
+    services::{begin_locking_tx, outbox},
     settings::{AppSettings, RegistrationSettings},
 };
 
 use super::validation::{normalize_reason, not_open_reason, parse_pid};
 
-/// Per-user conflict checks of API-17 / API-65 over all locked `(event, user)` rows, in
-/// ascending id order: `already_registered`, `already_applied`, `already_waitlisted` (v1.7) and
-/// `participation_conflict` (speaker `pending`/`approved`). Returns the number of attendee rows
-/// (all statuses) for the `max_applications_per_event` quota.
-pub(crate) async fn check_attendee_conflicts(
+/// Per-user conflict checks of API-17 over all locked `(event, user)` rows (plan 2.3).
+///
+/// - an `approved` speaker row refuses the application (`INV-04`, `participation_conflict`);
+/// - a `registered` attendee row answers `already_registered`, a `pending` one `already_applied`;
+/// - a `rejected` row, masked or not, answers `already_applied`: a rejected person cannot apply
+///   again (`BR-06`) and must not learn about the rejection before the finalize e-mail;
+/// - once the person withdrew `max_applications_per_event` times the cap answers
+///   `application_limit_reached`.
+///
+/// A `pending` speaker row never blocks the attendee application (the two roles are independent).
+pub(crate) async fn check_curated_attendee_conflicts(
     tx: &DatabaseTransaction,
     participations: &[event_participations::Model],
-) -> Result<u64, AppError> {
-    let mut attendee_attempts: u64 = 0;
+    max_applications: u64,
+) -> Result<(), AppError> {
     for p in participations {
-        if p.participation_type == ParticipationType::Attendee.as_str() {
-            attendee_attempts += 1;
-        }
-        match (p.participation_type.as_str(), p.status.as_str()) {
-            ("attendee", "registered") => {
-                return Err(AppError::AlreadyRegistered {
-                    registration_id: Some(p.pid),
-                });
-            }
-            ("attendee", "pending") => {
-                return Err(AppError::AlreadyApplied {
-                    registration_id: Some(p.pid),
-                });
-            }
-            ("attendee", "waitlisted") => {
-                return Err(AppError::AlreadyWaitlisted {
-                    registration_id: Some(p.pid),
-                });
-            }
-            ("speaker", "pending" | "approved") => {
-                let sub = speaker_submissions::Entity::find()
-                    .filter(speaker_submissions::Column::ParticipationId.eq(p.id))
-                    .one(tx)
-                    .await?;
-                return Err(AppError::ParticipationConflict {
-                    participation_type: Some("speaker"),
-                    registration_id: None,
-                    submission_id: sub.map(|s| s.pid),
-                });
-            }
-            _ => {}
+        if p.participation_type == ParticipationType::Speaker.as_str() && p.status == "approved" {
+            let sub = speaker_submissions::Entity::find()
+                .filter(speaker_submissions::Column::ParticipationId.eq(p.id))
+                .one(tx)
+                .await?;
+            return Err(AppError::ParticipationConflict {
+                participation_type: Some("speaker"),
+                registration_id: None,
+                submission_id: sub.map(|s| s.pid),
+            });
         }
     }
-    Ok(attendee_attempts)
+    let attendee_rows = || {
+        participations
+            .iter()
+            .filter(|p| p.participation_type == ParticipationType::Attendee.as_str())
+    };
+    if let Some(p) = attendee_rows().find(|p| p.status == RegistrationStatus::Registered.as_str()) {
+        return Err(AppError::AlreadyRegistered {
+            registration_id: Some(p.pid),
+        });
+    }
+    if let Some(p) = attendee_rows().find(|p| {
+        p.status == RegistrationStatus::Pending.as_str()
+            || p.status == RegistrationStatus::Rejected.as_str()
+    }) {
+        return Err(AppError::AlreadyApplied {
+            registration_id: Some(p.pid),
+        });
+    }
+    let withdrawn = attendee_rows()
+        .filter(|p| p.status == RegistrationStatus::Cancelled.as_str())
+        .count() as u64;
+    if withdrawn >= max_applications {
+        return Err(AppError::ApplicationLimitReached {
+            limit: max_applications,
+        });
+    }
+    Ok(())
 }
 
 /// Submit a new attendee registration application inside an existing transaction (design 6.11.8, T1).
 ///
 /// Lock order: `events FOR UPDATE` -> `event_participations FOR UPDATE` -> outbox insert (leaf).
-/// Does NOT modify `events` or hold a seat (`registered_count` is untouched).
+/// Does NOT modify `events` or hold a seat (`registered_count` is untouched); capacity is
+/// advisory, so there is no capacity check.
 pub async fn apply_in_tx(
     tx: &DatabaseTransaction,
     actor: &Actor,
@@ -142,16 +154,38 @@ pub async fn apply_with_answers_in_tx_with_outbox(
         }
         EventStatus::Published => {}
     }
+    if event.finalized_at.is_some() {
+        return Err(AppError::EventNotOpenForRegistration {
+            reason: "registration_closed",
+        });
+    }
 
+    // Registration window: `registration_opens_at <= now < registration_closes_at`.
+    let now_utc = Utc::now();
+    if event
+        .registration_opens_at
+        .is_some_and(|opens_at| now_utc < opens_at)
+    {
+        return Err(AppError::EventNotOpenForRegistration {
+            reason: "not_yet_open",
+        });
+    }
     let closes_at = event.registration_closes_at.unwrap_or(event.starts_at);
-    if Utc::now() >= closes_at {
+    if now_utc >= closes_at {
         return Err(AppError::EventNotOpenForRegistration {
             reason: not_open_reason(event_status),
         });
     }
 
-    // 1b. Validate custom intake questions under the event lock before checking seat/list state
-    // so stale forms return 422 `invalid_intake_questions` and missing prerequisites return 400.
+    // 1b. Profile gate (plan 2.3): a complete applicant profile is required before any row exists.
+    let applicant = users::Entity::find_by_id(actor.id)
+        .one(tx)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+    applicant.ensure_profile_complete()?;
+
+    // 1c. Validate custom intake questions under the event lock so stale forms return
+    // 422 `invalid_intake_questions` and missing prerequisites return 400.
     let active_questions =
         crate::models::event_intake_questions::Model::find_active_for_event(tx, event.id).await?;
     let validated_answers =
@@ -165,28 +199,12 @@ pub async fn apply_with_answers_in_tx_with_outbox(
     let participations =
         event_participations::Model::find_all_for_update(tx, event.id, actor.id).await?;
 
-    // 3. Exclusivity, active-status, and per-event application limit checks
-    let attendee_attempts = check_attendee_conflicts(tx, &participations).await?;
-
-    if attendee_attempts >= settings.max_applications_per_event {
-        return Err(AppError::ApplicationLimitReached {
-            limit: settings.max_applications_per_event,
-        });
-    }
-
-    // Capacity check (no seat held, Q53) plus the v1.7 Bypass Guard: a direct application never
-    // overtakes a non-empty (eligible) waiting list (D2, v1.10 `FR-FAIR-03`).
-    if event.general_registered_count >= event.capacity
-        || waitlist::eligible_waitlist_count(tx, event.id).await? > 0
-    {
-        return Err(AppError::EventFull {
-            capacity: Some(event.capacity),
-            waitlist_available: Some(true),
-        });
-    }
+    // 3. Exclusivity (approved speaker), duplicate, rejection and withdrawal-cap checks
+    check_curated_attendee_conflicts(tx, &participations, settings.max_applications_per_event)
+        .await?;
 
     // 4. Insert NEW pending participation and 1:1 attendee_application (never reactivate)
-    let now = Utc::now().fixed_offset();
+    let now = now_utc.fixed_offset();
     let participation = event_participations::Model::insert_attendee(
         tx,
         event.id,
@@ -202,9 +220,6 @@ pub async fn apply_with_answers_in_tx_with_outbox(
             participation_id: participation.id,
             reason: cleaned_reason,
             submitted_at: now,
-            source_type: None,
-            source_speaker_submission_id: None,
-            waitlisted_at: None,
         },
     )
     .await?;

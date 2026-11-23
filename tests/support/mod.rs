@@ -21,16 +21,48 @@ use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, EntityTrait, 
 
 pub const TEST_PASSWORD: &str = "correct horse battery staple";
 
-/// Insert a user directly (no API, no email). `verified` sets `email_verified_at`,
-/// `account_verification_method = 'email_link'`, and `email_ownership_verified_at`.
+/// Complete applicant profile (`occupation_status = working`) so fixtures can apply as attendee
+/// or submit a speaker proposal; use the `*_without_profile` fixtures to test the gate itself.
+fn with_complete_profile(mut am: users::ActiveModel) -> users::ActiveModel {
+    am.occupation_status = Set(Some("working".to_string()));
+    am.cloud_experience_band = Set(Some("1_3".to_string()));
+    am.job_title = Set(Some("Cloud Engineer".to_string()));
+    am.linkedin_url = Set(Some("https://www.linkedin.com/in/test-user".to_string()));
+    am.facebook_url = Set(Some("https://www.facebook.com/test.user".to_string()));
+    am
+}
+
+/// Insert a user directly (no API, no email) with a complete profile. `verified` sets
+/// `email_verified_at`, `account_verification_method = 'email_link'`, and
+/// `email_ownership_verified_at`.
 pub async fn create_user(
     ctx: &AppContext,
     email: &str,
     password: &str,
     verified: bool,
 ) -> users::Model {
+    insert_user(ctx, email, password, verified, with_complete_profile).await
+}
+
+/// Like [`create_user`] but the profile columns stay NULL (as after signup).
+pub async fn create_user_without_profile(
+    ctx: &AppContext,
+    email: &str,
+    password: &str,
+    verified: bool,
+) -> users::Model {
+    insert_user(ctx, email, password, verified, |am| am).await
+}
+
+async fn insert_user(
+    ctx: &AppContext,
+    email: &str,
+    password: &str,
+    verified: bool,
+    profile: impl FnOnce(users::ActiveModel) -> users::ActiveModel,
+) -> users::Model {
     let now = Utc::now().fixed_offset();
-    users::ActiveModel {
+    profile(users::ActiveModel {
         email: Set(email.to_string()),
         password: Set(hash::hash_password(password).expect("hash password")),
         name: Set("Test User".to_string()),
@@ -40,7 +72,7 @@ pub async fn create_user(
         account_verification_method: Set(verified.then(|| "email_link".to_string())),
         email_ownership_verified_at: Set(verified.then_some(now)),
         ..Default::default()
-    }
+    })
     .insert(&ctx.db)
     .await
     .expect("insert user")
@@ -53,7 +85,7 @@ pub async fn create_manual_verified_user(
     password: &str,
 ) -> users::Model {
     let now = Utc::now().fixed_offset();
-    users::ActiveModel {
+    with_complete_profile(users::ActiveModel {
         email: Set(email.to_string()),
         password: Set(hash::hash_password(password).expect("hash password")),
         name: Set("Manual User".to_string()),
@@ -63,7 +95,7 @@ pub async fn create_manual_verified_user(
         account_verification_method: Set(Some("admin_manual".to_string())),
         email_ownership_verified_at: Set(None),
         ..Default::default()
-    }
+    })
     .insert(&ctx.db)
     .await
     .expect("insert manual-verified user")
@@ -76,7 +108,7 @@ pub async fn create_legacy_verified_user(
     password: &str,
 ) -> users::Model {
     let now = Utc::now().fixed_offset();
-    users::ActiveModel {
+    with_complete_profile(users::ActiveModel {
         email: Set(email.to_string()),
         password: Set(hash::hash_password(password).expect("hash password")),
         name: Set("Legacy User".to_string()),
@@ -86,7 +118,7 @@ pub async fn create_legacy_verified_user(
         account_verification_method: Set(None),
         email_ownership_verified_at: Set(None),
         ..Default::default()
-    }
+    })
     .insert(&ctx.db)
     .await
     .expect("insert legacy-verified user")
@@ -203,6 +235,20 @@ pub async fn create_admin(ctx: &AppContext, email: &str) -> users::Model {
 /// tomorrow). `overrides` replaces a column's SQL literal or adds a column, so a test states only
 /// what it cares about. Raw SQL on purpose: it bypasses model hooks and API rules.
 pub fn event_insert_sql(created_by: i64, overrides: &[(&str, &str)]) -> String {
+    build_event_insert_sql(created_by, overrides, true)
+}
+
+/// [`event_insert_sql`] without the `venue_capacity_limit` default, for migration suites that run
+/// against a schema older than `m20261901` (the column does not exist there yet).
+pub fn event_insert_sql_without_venue_limit(created_by: i64, overrides: &[(&str, &str)]) -> String {
+    build_event_insert_sql(created_by, overrides, false)
+}
+
+fn build_event_insert_sql(
+    created_by: i64,
+    overrides: &[(&str, &str)],
+    default_venue_limit: bool,
+) -> String {
     let created = created_by.to_string();
     let mut cols: Vec<(String, String)> = [
         ("pid", "gen_random_uuid()"),
@@ -226,17 +272,10 @@ pub fn event_insert_sql(created_by: i64, overrides: &[(&str, &str)]) -> String {
             cols.push(((*col).to_string(), (*value).to_string()));
         }
     }
-    let has_reg = cols.iter().any(|(c, _)| c == "registered_count");
-    let has_gen = cols.iter().any(|(c, _)| c == "general_registered_count");
-    let has_ext = cols.iter().any(|(c, _)| c == "extra_registered_count");
-    if has_reg && !has_gen && !has_ext {
-        let reg_val = cols
-            .iter()
-            .find(|(c, _)| c == "registered_count")
-            .unwrap()
-            .1
-            .clone();
-        cols.push(("general_registered_count".to_string(), reg_val));
+    // `venue_capacity_limit` is NOT NULL (curated registration). The column maximum keeps the
+    // behaviour the old NULL had: the global `max_venue_capacity` setting is the effective limit.
+    if default_venue_limit && !cols.iter().any(|(c, _)| c == "venue_capacity_limit") {
+        cols.push(("venue_capacity_limit".to_string(), "100000".to_string()));
     }
     let names: Vec<&str> = cols.iter().map(|(c, _)| c.as_str()).collect();
     let values: Vec<&str> = cols.iter().map(|(_, v)| v.as_str()).collect();
@@ -346,20 +385,6 @@ pub fn registration_insert_sql(event_id: i64, user_id: i64, overrides: &[(&str, 
         } else {
             cols.push(((*col).to_string(), (*value).to_string()));
         }
-    }
-    let ptype = cols
-        .iter()
-        .find(|(c, _)| c == "participation_type")
-        .map(|(_, v)| v.as_str())
-        .unwrap_or("'attendee'");
-    let pstatus = cols
-        .iter()
-        .find(|(c, _)| c == "status")
-        .map(|(_, v)| v.as_str())
-        .unwrap_or("'registered'");
-    let has_cap_source = cols.iter().any(|(c, _)| c == "capacity_source");
-    if !has_cap_source && ptype == "'attendee'" && pstatus == "'registered'" {
-        cols.push(("capacity_source".to_string(), "'general'".to_string()));
     }
     let names: Vec<&str> = cols.iter().map(|(c, _)| c.as_str()).collect();
     let values: Vec<&str> = cols.iter().map(|(_, v)| v.as_str()).collect();

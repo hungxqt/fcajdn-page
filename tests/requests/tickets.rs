@@ -146,7 +146,7 @@ async fn owner_attendee_and_speaker_ticket_contract_and_submission_participation
             sorted_keys(&sub_body),
             [
                 "admin_share_slides_approved",
-                "attendee_fallback",
+                "attendee_application_result",
                 "can_edit",
                 "can_manage_files",
                 "display_order",
@@ -157,6 +157,9 @@ async fn owner_attendee_and_speaker_ticket_contract_and_submission_participation
                 "id",
                 "notes_to_admin",
                 "participation_id",
+                "recording_url",
+                "repo_url",
+                "resources_locked_by_admin",
                 "review_note",
                 "reviewed_at",
                 "session_ends_at",

@@ -618,8 +618,9 @@ async fn events_create_and_update_with_speaker_never_deadlock_against_change_rol
             },
             capacity: 25,
             venue_capacity_limit: None,
+            registration_opens_at: None,
             registration_closes_at: None,
-            cancellation_deadline: None,
+            selection_criteria_note: None,
             speaker_id: None,
         },
     )
@@ -668,8 +669,9 @@ async fn events_create_and_update_with_speaker_never_deadlock_against_change_rol
                         },
                         capacity: 30,
                         venue_capacity_limit: None,
+                        registration_opens_at: None,
                         registration_closes_at: None,
-                        cancellation_deadline: None,
+                        selection_criteria_note: None,
                         speaker_id: Some(speaker_pid),
                     },
                 )

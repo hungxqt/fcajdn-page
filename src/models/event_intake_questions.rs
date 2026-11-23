@@ -17,7 +17,7 @@ use serde_json::{json, Value as JsonValue};
 use uuid::Uuid;
 
 pub use super::_entities::event_intake_questions::{ActiveModel, Column, Entity, Model};
-use super::attendee_application_answers::{IntakeAnswerInput, StoredFallbackAnswer, ValidatedAnswer};
+use super::attendee_application_answers::{IntakeAnswerInput, ValidatedAnswer};
 use super::events::{self, EventStatus};
 use crate::{
     errors::AppError,
@@ -127,11 +127,6 @@ struct CleanQuestionSpec {
 struct QuestionAnswerCountRow {
     question_id: i64,
     answer_count: i64,
-}
-
-#[derive(Debug, FromQueryResult)]
-struct FallbackAnswersJsonRow {
-    intake_answers: JsonValue,
 }
 
 fn push_field_error(
@@ -329,11 +324,10 @@ fn validate_question_specs(
 impl ActiveModelBehavior for ActiveModel {}
 
 impl Model {
-    #[must_use]
     pub fn field_type_enum(&self) -> Result<IntakeFieldType, AppError> {
-        self.field_type
-            .parse::<IntakeFieldType>()
-            .map_err(|()| AppError::Internal(format!("unknown intake field_type: {}", self.field_type)))
+        self.field_type.parse::<IntakeFieldType>().map_err(|()| {
+            AppError::Internal(format!("unknown intake field_type: {}", self.field_type))
+        })
     }
 
     /// Fetch active questions of one event in canonical display order (`API-15`, validation, CSV).
@@ -355,57 +349,29 @@ impl Model {
 
     async fn response_counts_by_question_id<C: ConnectionTrait>(
         db: &C,
-        event_id: i64,
         question_ids: &[i64],
-    ) -> Result<(HashMap<i64, i64>, HashMap<i64, i64>), AppError> {
+    ) -> Result<HashMap<i64, i64>, AppError> {
         if question_ids.is_empty() {
-            return Ok((HashMap::new(), HashMap::new()));
+            return Ok(HashMap::new());
         }
 
-        let answer_rows = QuestionAnswerCountRow::find_by_statement(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT question_id, COUNT(*)::bigint AS answer_count
+        let answer_rows =
+            QuestionAnswerCountRow::find_by_statement(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT question_id, COUNT(*)::bigint AS answer_count
                FROM attendee_application_answers
               WHERE question_id = ANY($1::bigint[])
               GROUP BY question_id",
-            vec![Value::from(question_ids.to_vec())],
-        ))
-        .all(db)
-        .await?;
+                vec![Value::from(question_ids.to_vec())],
+            ))
+            .all(db)
+            .await?;
         let mut answer_counts = HashMap::with_capacity(answer_rows.len());
         for row in answer_rows {
             answer_counts.insert(row.question_id, row.answer_count);
         }
 
-        let fb_rows = FallbackAnswersJsonRow::find_by_statement(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT f.intake_answers
-               FROM speaker_submission_fallbacks f
-               JOIN speaker_submissions s ON s.id = f.submission_id
-               JOIN event_participations p ON p.id = s.participation_id
-              WHERE p.event_id = $1::bigint
-                AND p.participation_type = 'speaker'
-                AND f.intent_status = 'requested'
-                AND jsonb_array_length(f.intake_answers) > 0",
-            vec![event_id.into()],
-        ))
-        .all(db)
-        .await?;
-
-        let mut pending_fb_counts: HashMap<i64, i64> = HashMap::new();
-        for row in fb_rows {
-            if let Ok(items) = serde_json::from_value::<Vec<StoredFallbackAnswer>>(row.intake_answers)
-            {
-                let mut per_fb_seen = HashSet::new();
-                for item in items {
-                    if per_fb_seen.insert(item.question_id) {
-                        *pending_fb_counts.entry(item.question_id).or_insert(0) += 1;
-                    }
-                }
-            }
-        }
-
-        Ok((answer_counts, pending_fb_counts))
+        Ok(answer_counts)
     }
 
     /// Load active and archived questions with per-question response counts (`API-132`, `API-133`).
@@ -424,15 +390,13 @@ impl Model {
             .await?;
 
         let all_ids: Vec<i64> = all.iter().map(|q| q.id).collect();
-        let (answer_counts, pending_fb_counts) =
-            Self::response_counts_by_question_id(db, event_id, &all_ids).await?;
+        let answer_counts = Self::response_counts_by_question_id(db, &all_ids).await?;
 
         let mut active = Vec::new();
         let mut archived = Vec::new();
         for q in all {
             let answer_count = answer_counts.get(&q.id).copied().unwrap_or(0);
-            let pending_fb = pending_fb_counts.get(&q.id).copied().unwrap_or(0);
-            let can_change_type = answer_count == 0 && pending_fb == 0;
+            let can_change_type = answer_count == 0;
             let row = AdminIntakeQuestionRow {
                 question: q,
                 answer_count,
@@ -495,8 +459,7 @@ impl Model {
         }
 
         let locked_ids: Vec<i64> = active_by_pid.values().map(|q| q.id).collect();
-        let (answer_counts, pending_fb_counts) =
-            Self::response_counts_by_question_id(tx, event.id, &locked_ids).await?;
+        let answer_counts = Self::response_counts_by_question_id(tx, &locked_ids).await?;
 
         let now = Utc::now().fixed_offset();
         let mut active_remaining = active_by_pid;
@@ -524,8 +487,7 @@ impl Model {
                     .await?;
                 }
                 Some(existing) => {
-                    let has_responses = answer_counts.get(&existing.id).copied().unwrap_or(0) > 0
-                        || pending_fb_counts.get(&existing.id).copied().unwrap_or(0) > 0;
+                    let has_responses = answer_counts.get(&existing.id).copied().unwrap_or(0) > 0;
                     if existing.field_type != spec.field_type.as_str() && has_responses {
                         let mut archive_am = existing.into_active_model();
                         archive_am.status =

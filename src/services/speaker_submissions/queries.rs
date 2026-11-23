@@ -117,7 +117,7 @@ impl MySubmissionsFilter {
         let status = status
             .map(|raw| {
                 SpeakerParticipationStatus::from_str(raw).map_err(|_| {
-                    AppError::validation("status", "invalid_status", "Giá trị status không hợp lệ.")
+                    AppError::validation("status", "invalid_status", "The status value is invalid.")
                 })
             })
             .transpose()?;
@@ -128,7 +128,7 @@ impl MySubmissionsFilter {
                     AppError::validation(
                         "event_id",
                         "invalid_event_id",
-                        "Giá trị event_id không hợp lệ.",
+                        "The event_id value is invalid.",
                     )
                 })
             })
@@ -260,7 +260,8 @@ pub async fn admin_list(
 > {
     event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
     let filter_event_pid = filter.event_id.as_deref().map(parse_pid).transpose()?;
-    let scope = event_staff::resolve_cross_event_list_scope(&ctx.db, admin, filter_event_pid).await?;
+    let scope =
+        event_staff::resolve_cross_event_list_scope(&ctx.db, admin, filter_event_pid).await?;
 
     let mut select = speaker_submissions::Entity::find().join(
         JoinType::InnerJoin,

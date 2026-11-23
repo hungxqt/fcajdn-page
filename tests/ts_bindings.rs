@@ -5,17 +5,18 @@ use std::{
 };
 
 use event_platform::{
+    authz::EventStaffRole,
     errors::BatchStateConflict,
     models::event_announcements::AnnouncementAudience,
     views::{
         admin::{
             AdminAuditActorView, AdminAuditLogView, AdminAuditTargetView,
-            AdminEmailOwnershipSettingsView, AdminOpsEmailHealthView, AdminOpsHealthView,
-            AdminOpsInvariantsHealthView, AdminOpsOutboxHealthView, AdminOpsQueueHealthView,
-            AdminOpsStorageCleanupHealthView, AdminUserDetailView, AdminUserView,
-            AdminVerifyAccountView, ApplicantAttendanceBriefView, EmailOwnershipPolicyAuditView,
-            UserAttendanceEventBriefView, UserAttendanceHistoryItemView, UserAttendanceSummaryView,
-            VerificationAuditView,
+            AdminEmailOwnershipSettingsView, AdminOpsBackupHealthView, AdminOpsEmailHealthView,
+            AdminOpsHealthView, AdminOpsInvariantsHealthView, AdminOpsOutboxHealthView,
+            AdminOpsQueueHealthView, AdminOpsStorageCleanupHealthView, AdminUserDetailView,
+            AdminUserView, AdminVerifyAccountView, ApplicantAttendanceBriefView,
+            EmailOwnershipPolicyAuditView, UserAttendanceEventBriefView,
+            UserAttendanceHistoryItemView, UserAttendanceSummaryView, VerificationAuditView,
         },
         announcements::{
             AdminAnnouncementView, AnnouncementDeliveryView, ParticipantAnnouncementView,
@@ -28,15 +29,11 @@ use event_platform::{
             CheckInActorView, CheckInHistoryItemView, CheckInHistoryResponse,
             CheckInParticipantView, CheckInReceiptView, CheckInResponseView, CheckInSummaryView,
         },
-        common::{ListResponse, PageMeta},
+        common::{CursorListResponse, CursorPageMeta, ListMeta, ListResponse, PageMeta},
         events::{
-            AdminEventCapacityView, AdminEventSummaryView, AdminEventView, EventBannerView,
-            EventCapacityAuditView, EventSummaryView, EventView, LocationView,
-            RegistrationWindowView, SpeakerApplicationWindowView, ViewerParticipationView,
-            ViewerView,
-        },
-        extra_slots::{
-            ExtraSlotAllocationView, ExtraSlotBeneficiaryView, GrantExtraSlotsResponseView,
+            AdminEventSummaryView, AdminEventView, EventBannerView, EventSummaryView, EventView,
+            LocationView, RegistrationWindowView, SpeakerApplicationWindowView,
+            ViewerParticipationView, ViewerView,
         },
         feedback::{
             AdminEventFeedbackSummaryView, AdminFeedbackAttendeeBriefView, AdminFeedbackItemView,
@@ -45,22 +42,26 @@ use event_platform::{
             MyEventFeedbackStateView, OwnEventFeedbackView, OwnSessionFeedbackView,
             SpeakerOwnFeedbackSummaryView,
         },
+        intake_questions::{
+            AdminIntakeQuestionView, AdminIntakeQuestionsResponse, ApplicationAnswerView,
+            IntakeQuestionView,
+        },
         notifications::{
             AdminEmailView, EmailEventView, NotificationSummaryView, PreferenceView,
             PreferencesResponse, UnsubscribeView,
         },
         registrations::{
             AdminApplicantBrief, AdminApplicationDetailView, AdminRegistrationEventBrief,
-            AdminRegistrationExtraSlotBrief, AdminRegistrationView, AdminRegistrationsListResponse,
-            AdminReviewHintsView, AttendeeBrief, AttendeeSummaryView, AttendeeView,
-            AttendeesListResponse, BatchReviewItemResultView, BatchReviewRegistrationsView,
-            MyRegistrationApplicationView, RegistrationEventBrief, RegistrationView,
+            AdminRegistrationView, AdminRegistrationsListResponse, AdminReviewHintsView,
+            AttendeeBrief, AttendeeSummaryView, AttendeeView, AttendeesListResponse,
+            BatchReviewItemResultView, BatchReviewRegistrationsView, MyRegistrationApplicationView,
+            RegistrationEventBrief, RegistrationView,
         },
         speaker_submissions::{
             AdminSpeakerSubmissionSummaryView, AdminSpeakerSubmissionView, ApplicantView,
-            AttendeeFallbackSummaryView, AttendeeFallbackView, DownloadUrlView, InitUploadView,
-            PublicProgramItemView, PublicProgramSpeakerView, ReviewerView, SharedSlideProgramView,
-            SpeakerSubmissionView, SubmissionEventView, SubmissionFileView, UploadTargetView,
+            DownloadUrlView, InitUploadView, PublicProgramItemView, PublicProgramSpeakerView,
+            ReviewerView, SharedSlideProgramView, SpeakerSubmissionView, SubmissionEventView,
+            SubmissionFileView, UploadTargetView,
         },
         speakers::{
             PublicSpeakerProfileView, SpeakerPortfolioEventView, SpeakerPortfolioTalkView,
@@ -70,9 +71,8 @@ use event_platform::{
         users::{
             AccountVerificationView, AvatarUploadStatusView, AvatarView,
             EmailChangeRequestResponse, EmailOwnershipConfirmResponse, EmailOwnershipPolicyView,
-            EmailOwnershipView, PendingEmailChangeView, UserView,
+            EmailOwnershipView, PendingEmailChangeView, ProfileView, UserView,
         },
-        waitlist::{PromoteNextView, PromotedEntryView, WaitlistItemView, WaitlistUserView},
     },
 };
 use ts_rs::{Config, TS};
@@ -114,7 +114,10 @@ fn export_bindings() {
 
     // views::common
     export_type::<PageMeta>(&cfg, &mut expected_files);
+    export_type::<CursorPageMeta>(&cfg, &mut expected_files);
+    export_type::<ListMeta>(&cfg, &mut expected_files);
     export_type::<ListResponse<()>>(&cfg, &mut expected_files);
+    export_type::<CursorListResponse<()>>(&cfg, &mut expected_files);
 
     // views::auth
     export_type::<LoginResponse>(&cfg, &mut expected_files);
@@ -131,8 +134,12 @@ fn export_bindings() {
     export_type::<AvatarUploadStatusView>(&cfg, &mut expected_files);
     export_type::<EmailOwnershipPolicyView>(&cfg, &mut expected_files);
     export_type::<PendingEmailChangeView>(&cfg, &mut expected_files);
+    export_type::<ProfileView>(&cfg, &mut expected_files);
     export_type::<UserView>(&cfg, &mut expected_files);
     export_type::<EmailChangeRequestResponse>(&cfg, &mut expected_files);
+
+    // authz
+    export_type::<EventStaffRole>(&cfg, &mut expected_files);
 
     // views::admin
     export_type::<UserAttendanceSummaryView>(&cfg, &mut expected_files);
@@ -150,6 +157,7 @@ fn export_bindings() {
     export_type::<AdminOpsQueueHealthView>(&cfg, &mut expected_files);
     export_type::<AdminOpsInvariantsHealthView>(&cfg, &mut expected_files);
     export_type::<AdminOpsStorageCleanupHealthView>(&cfg, &mut expected_files);
+    export_type::<AdminOpsBackupHealthView>(&cfg, &mut expected_files);
     export_type::<AdminOpsHealthView>(&cfg, &mut expected_files);
     export_type::<AdminAuditActorView>(&cfg, &mut expected_files);
     export_type::<AdminAuditTargetView>(&cfg, &mut expected_files);
@@ -166,13 +174,12 @@ fn export_bindings() {
     export_type::<EventSummaryView>(&cfg, &mut expected_files);
     export_type::<AdminEventView>(&cfg, &mut expected_files);
     export_type::<AdminEventSummaryView>(&cfg, &mut expected_files);
-    export_type::<EventCapacityAuditView>(&cfg, &mut expected_files);
-    export_type::<AdminEventCapacityView>(&cfg, &mut expected_files);
 
-    // views::extra_slots
-    export_type::<ExtraSlotBeneficiaryView>(&cfg, &mut expected_files);
-    export_type::<ExtraSlotAllocationView>(&cfg, &mut expected_files);
-    export_type::<GrantExtraSlotsResponseView>(&cfg, &mut expected_files);
+    // views::intake_questions
+    export_type::<IntakeQuestionView>(&cfg, &mut expected_files);
+    export_type::<AdminIntakeQuestionView>(&cfg, &mut expected_files);
+    export_type::<AdminIntakeQuestionsResponse>(&cfg, &mut expected_files);
+    export_type::<ApplicationAnswerView>(&cfg, &mut expected_files);
 
     // views::announcements (+ AnnouncementAudience enum)
     export_type::<AnnouncementAudience>(&cfg, &mut expected_files);
@@ -209,7 +216,6 @@ fn export_bindings() {
     export_type::<AdminApplicantBrief>(&cfg, &mut expected_files);
     export_type::<AdminRegistrationEventBrief>(&cfg, &mut expected_files);
     export_type::<AdminReviewHintsView>(&cfg, &mut expected_files);
-    export_type::<AdminRegistrationExtraSlotBrief>(&cfg, &mut expected_files);
     export_type::<AdminRegistrationView>(&cfg, &mut expected_files);
 
     // views::speaker_submissions
@@ -218,8 +224,6 @@ fn export_bindings() {
     export_type::<InitUploadView>(&cfg, &mut expected_files);
     export_type::<DownloadUrlView>(&cfg, &mut expected_files);
     export_type::<SubmissionEventView>(&cfg, &mut expected_files);
-    export_type::<AttendeeFallbackView>(&cfg, &mut expected_files);
-    export_type::<AttendeeFallbackSummaryView>(&cfg, &mut expected_files);
     export_type::<SpeakerSubmissionView>(&cfg, &mut expected_files);
     export_type::<ApplicantView>(&cfg, &mut expected_files);
     export_type::<ReviewerView>(&cfg, &mut expected_files);
@@ -228,12 +232,6 @@ fn export_bindings() {
     export_type::<PublicProgramSpeakerView>(&cfg, &mut expected_files);
     export_type::<SharedSlideProgramView>(&cfg, &mut expected_files);
     export_type::<PublicProgramItemView>(&cfg, &mut expected_files);
-
-    // views::waitlist
-    export_type::<WaitlistUserView>(&cfg, &mut expected_files);
-    export_type::<WaitlistItemView>(&cfg, &mut expected_files);
-    export_type::<PromotedEntryView>(&cfg, &mut expected_files);
-    export_type::<PromoteNextView>(&cfg, &mut expected_files);
 
     // views::tickets
     export_type::<TicketParticipantView>(&cfg, &mut expected_files);
@@ -338,23 +336,23 @@ fn export_bindings() {
     assert!(notif_summary.contains("fanout_upper_bound: number | null"));
 
     let admin_ev_summary = read_gen("AdminEventSummaryView.ts");
-    assert!(admin_ev_summary.contains("waitlisted_count: number"));
+    assert!(admin_ev_summary.contains("venue_capacity_limit: number"));
     assert!(admin_ev_summary.contains("pending_application_count: number"));
 
     let admin_ev = read_gen("AdminEventView.ts");
-    assert!(admin_ev.contains("waitlisted_count: number"));
+    assert!(admin_ev.contains("venue_capacity_limit: number"));
     assert!(admin_ev.contains("pending_application_count: number"));
 
     let pub_ev_summary = read_gen("EventSummaryView.ts");
     assert!(!pub_ev_summary.contains("pending_application_count"));
-    assert!(!pub_ev_summary.contains("waitlisted_count"));
+    assert!(!pub_ev_summary.contains("venue_capacity_limit"));
 
     let pub_ev = read_gen("EventView.ts");
     assert!(!pub_ev.contains("pending_application_count"));
-    assert!(!pub_ev.contains("waitlisted_count"));
+    assert!(!pub_ev.contains("venue_capacity_limit"));
 
-    let admin_sub_summary = read_gen("AdminSpeakerSubmissionSummaryView.ts");
-    assert!(admin_sub_summary.contains("attendee_fallback: AttendeeFallbackSummaryView"));
+    let user_view = read_gen("UserView.ts");
+    assert!(user_view.contains("profile: ProfileView"));
 
     let download_url = read_gen("DownloadUrlView.ts");
     assert!(download_url.contains("url: string"));

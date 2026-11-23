@@ -208,16 +208,15 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
                 "can_cancel_until",
                 "cancelled_at",
                 "checked_in_at",
+                "closed_reason",
                 "effective_status",
                 "event",
                 "id",
                 "registered_at",
-                "status",
-                "waitlist_position"
+                "status"
             ]
         );
         assert_eq!(body["status"], "pending");
-        assert_eq!(body["waitlist_position"], Value::Null);
         assert_eq!(body["effective_status"], "pending");
         assert!(body["applied_at"].as_str().unwrap().ends_with('Z'));
         assert_eq!(body["registered_at"], Value::Null);
@@ -230,12 +229,7 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
             json!({
                 "reason": VALID_REASON,
                 "answers": [],
-                "source_type": "direct",
-                "source_speaker_submission_id": null,
-                "waitlisted_at": null,
-                "promoted_at": null,
-                "reviewed_at": null,
-                "review_note": null
+                "reviewed_at": null
             })
         );
         let mut event_keys: Vec<&str> = body["event"]
@@ -260,8 +254,8 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
             .await;
         assert_eq!(ev_resp.status_code(), 200);
         let ev_body = json_body(&ev_resp.text());
-        assert_eq!(ev_body["registered_count"], 0);
-        assert_eq!(ev_body["seats_remaining"], 5);
+        assert!(ev_body["registered_count"].is_null());
+        assert!(ev_body["seats_remaining"].is_null());
         assert_eq!(ev_body["viewer"]["participation"]["status"], "pending");
         assert_eq!(ev_body["viewer"]["participation"]["registration_id"], id);
 
@@ -386,15 +380,11 @@ async fn tc_app_03_pending_applications_may_exceed_capacity_without_affecting_co
 
 #[tokio::test]
 #[serial]
-async fn can_cancel_until_switches_from_starts_at_to_cancellation_deadline_after_approval() {
+async fn can_cancel_until_stays_the_event_start_after_approval() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, token) = user(&request, &ctx, "an@example.com").await;
         let (_, admin_token) = admin(&request, &ctx, "rev@example.com").await;
-        let event = published(
-            &ctx,
-            &[("cancellation_deadline", "now() + interval '12 hours'")],
-        )
-        .await;
+        let event = published(&ctx, &[]).await;
         let pending = apply(&request, &token, &event).await;
         assert_eq!(pending.status, 201, "{}", pending.body);
         assert_eq!(
@@ -413,7 +403,8 @@ async fn can_cancel_until_switches_from_starts_at_to_cancellation_deadline_after
         assert_eq!(show.status_code(), 200);
         let body = json_body(&show.text());
         assert_eq!(body["status"], "registered");
-        let want = row(&ctx, &event).await.cancellation_deadline.unwrap();
+        // No cancellation deadline in the curated model: the limit stays the event start.
+        let want = row(&ctx, &event).await.starts_at;
         assert_eq!(
             body["can_cancel_until"],
             want.to_utc()
@@ -522,7 +513,7 @@ async fn applying_twice_reports_already_applied_then_already_registered_with_id(
 
 #[tokio::test]
 #[serial]
-async fn a_full_event_rejects_new_applications_and_active_conflicts_win_over_event_full() {
+async fn a_full_event_still_accepts_applications_and_duplicates_conflict() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, t1) = user(&request, &ctx, "a1@example.com").await;
         let (_, t2) = user(&request, &ctx, "a2@example.com").await;
@@ -548,9 +539,10 @@ async fn a_full_event_rejects_new_applications_and_active_conflicts_win_over_eve
             200
         );
 
-        // t3 (fresh) hits event_full.
+        // Capacity is advisory: a fresh applicant is accepted as pending even when the target is reached.
         let full = apply(&request, &t3, &event).await;
-        assert_eq!((full.status, code(&full)), (409, "event_full"));
+        assert_eq!(full.status, 201, "{}", full.body);
+        assert_eq!(full.body["status"], "pending");
 
         // t1 (registered) hits already_registered and t2 (pending) hits already_applied before event_full.
         let dup_reg = apply(&request, &t1, &event).await;
@@ -592,7 +584,7 @@ async fn tc_app_13_reapplying_after_withdraw_reject_or_legacy_cancel_creates_new
         assert_eq!(r1_again.body["status"], "pending");
         assert_ne!(r1_again.body["id"], id1);
 
-        // u2 is rejected, then reapplies.
+        // u2 is rejected (masked as pending): a rejected person cannot apply again (BR-06).
         let r2 = apply(&request, &t2, &event).await;
         let id2 = r2.body["id"].as_str().unwrap();
         assert_eq!(
@@ -602,9 +594,8 @@ async fn tc_app_13_reapplying_after_withdraw_reject_or_legacy_cancel_creates_new
             200
         );
         let r2_again = apply(&request, &t2, &event).await;
-        assert_eq!(r2_again.status, 201, "{}", r2_again.body);
-        assert_eq!(r2_again.body["status"], "pending");
-        assert_ne!(r2_again.body["id"], id2);
+        assert_eq!((r2_again.status, code(&r2_again)), (409, "already_applied"));
+        assert_eq!(r2_again.body["errors"]["registration_id"], id2);
 
         // u3 has a pre-v1.4 cancelled registration without attendee_applications row, then applies.
         execute(
@@ -630,7 +621,7 @@ async fn tc_app_13_reapplying_after_withdraw_reject_or_legacy_cancel_creates_new
         assert_ne!(r3_again.body["id"], legacy_pid);
 
         assert_eq!(count_of(&ctx, &event).await, 0);
-        assert_eq!(registrations_of(&ctx, &event).await.len(), 6);
+        assert_eq!(registrations_of(&ctx, &event).await.len(), 5);
         assert_invariant(&ctx).await;
     })
     .await;
@@ -642,15 +633,18 @@ async fn tc_app_13_reapplying_after_withdraw_reject_or_legacy_cancel_creates_new
 async fn tc_app_14_reapplication_limit_blocks_sixth_application() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, t1) = user(&request, &ctx, "limit@example.com").await;
-        let (_, admin_token) = admin(&request, &ctx, "rev@example.com").await;
         let event = published(&ctx, &[]).await;
 
         for attempt in 0..5 {
             let applied = apply(&request, &t1, &event).await;
             assert_eq!(applied.status, 201, "attempt {attempt}: {}", applied.body);
             let id = applied.body["id"].as_str().unwrap();
-            let rejected = reject(&request, &admin_token, id, "Retry with more details.").await;
-            assert_eq!(rejected.status, 200, "attempt {attempt}: {}", rejected.body);
+            let withdrawn = cancel(&request, &t1, id).await;
+            assert_eq!(
+                withdrawn.status, 200,
+                "attempt {attempt}: {}",
+                withdrawn.body
+            );
         }
 
         let sixth = apply(&request, &t1, &event).await;
@@ -665,10 +659,10 @@ async fn tc_app_14_reapplication_limit_blocks_sixth_application() {
     .await;
 }
 
-/// TC-APP-15: cross-role conflicts with speaker submissions while rejected speaker submissions do not block.
+/// TC-APP-15: attendee applications and speaker proposals are independent while pending.
 #[tokio::test]
 #[serial]
-async fn tc_app_15_speaker_attendee_conflict_and_nonblocking_rejected_speaker() {
+async fn tc_app_15_attendee_and_speaker_applications_are_independent() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, t1) = user(&request, &ctx, "sp1@example.com").await;
         let (_, t2) = user(&request, &ctx, "att2@example.com").await;
@@ -691,16 +685,13 @@ async fn tc_app_15_speaker_attendee_conflict_and_nonblocking_rejected_speaker() 
         assert_eq!(sub_resp.status_code(), 201, "{}", sub_resp.text());
         let sub_pid = json_body(&sub_resp.text())["id"].as_str().unwrap().to_string();
 
-        // u1 cannot apply as attendee while speaker proposal is pending.
-        let conflict1 = apply(&request, &t1, &event).await;
-        assert_eq!(
-            (conflict1.status, code(&conflict1)),
-            (409, "participation_conflict")
-        );
-        assert_eq!(conflict1.body["errors"]["participation_type"], "speaker");
-        assert_eq!(conflict1.body["errors"]["submission_id"], sub_pid);
+        // A pending speaker proposal no longer blocks the attendee application (independent roles).
+        let both = apply(&request, &t1, &event).await;
+        assert_eq!(both.status, 201, "{}", both.body);
+        assert_eq!(both.body["status"], "pending");
+        let _ = &sub_pid;
 
-        // u2 applies as attendee -> cannot submit a speaker proposal while pending.
+        // A pending attendee application does not block a speaker proposal.
         let reg2 = apply(&request, &t2, &event).await;
         assert_eq!(reg2.status, 201);
         let reg2_pid = reg2.body["id"].as_str().unwrap();
@@ -715,11 +706,9 @@ async fn tc_app_15_speaker_attendee_conflict_and_nonblocking_rejected_speaker() 
                 "estimated_duration_minutes": 30
             }))
             .await;
-        assert_eq!(conflict2.status_code(), 409, "{}", conflict2.text());
-        let c2_body = json_body(&conflict2.text());
-        assert_eq!(c2_body["error"], "participation_conflict");
-        assert_eq!(c2_body["errors"]["participation_type"], "attendee");
-        assert_eq!(c2_body["errors"]["registration_id"], reg2_pid);
+        assert_eq!(conflict2.status_code(), 201, "{}", conflict2.text());
+        assert_eq!(json_body(&conflict2.text())["status"], "pending");
+        assert_ne!(json_body(&conflict2.text())["participation_id"], reg2_pid);
 
         // u3 with rejected speaker submission can apply as attendee.
         execute(
@@ -927,6 +916,14 @@ async fn cancel_rejected_application_is_409_registration_not_active() {
                 .status,
             200
         );
+        // A rejection the applicant was told about (finalize e-mail sent) cannot be withdrawn;
+        // a masked one can (covered by CR-A10).
+        execute(
+            &ctx,
+            "UPDATE attendee_applications SET rejection_notified_at = now()",
+            vec![],
+        )
+        .await;
 
         let reply = cancel(&request, &token, id).await;
         assert_eq!(
@@ -987,7 +984,7 @@ async fn cancel_on_a_cancelled_or_completed_event_reports_the_reason() {
             execute(&ctx, &registration_insert_sql(e.id, uid, &[]), vec![]).await;
             execute(
                 &ctx,
-                "UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = $1",
+                "UPDATE events SET registered_count = 1 WHERE id = $1",
                 vec![e.id.into()],
             )
             .await;
@@ -1013,15 +1010,9 @@ async fn cancel_after_the_window_is_rejected() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, token) = user(&request, &ctx, "an@example.com").await;
         let (_, admin_token) = admin(&request, &ctx, "rev@example.com").await;
-        let by_deadline = published(&ctx, &[]).await;
         let by_start = published(&ctx, &[]).await;
         let pending_started = published(&ctx, &[]).await;
 
-        let id_a = apply(&request, &token, &by_deadline).await.body["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        assert_eq!(approve(&request, &admin_token, &id_a, None).await.status, 200);
         let id_b = apply(&request, &token, &by_start).await.body["id"]
             .as_str()
             .unwrap()
@@ -1034,18 +1025,12 @@ async fn cancel_after_the_window_is_rejected() {
 
         execute(
             &ctx,
-            "UPDATE events SET cancellation_deadline = now() - interval '1 minute' WHERE pid = $1::uuid",
-            vec![by_deadline.clone().into()],
-        )
-        .await;
-        execute(
-            &ctx,
             "UPDATE events SET starts_at = now() - interval '1 hour', ends_at = now() + interval '1 hour' WHERE pid = $1::uuid OR pid = $2::uuid",
             vec![by_start.clone().into(), pending_started.clone().into()],
         )
         .await;
 
-        for (event, id) in [(&by_deadline, &id_a), (&by_start, &id_b)] {
+        for (event, id) in [(&by_start, &id_b)] {
             let reply = cancel(&request, &token, id).await;
             assert_eq!(
                 (reply.status, code(&reply)),
@@ -1137,7 +1122,6 @@ async fn counter_follows_a_mixed_sequence() {
             .to_string();
         assert_eq!(approve(&request, &admin_token, &ra, None).await.status, 200);
         assert_eq!(approve(&request, &admin_token, &rb, None).await.status, 200);
-        assert_eq!(code(&apply(&request, &c, &event).await), "event_full");
         assert_eq!(count_of(&ctx, &event).await, 2);
 
         assert_eq!(cancel(&request, &a, &ra).await.status, 200);
@@ -1149,9 +1133,9 @@ async fn counter_follows_a_mixed_sequence() {
             .to_string();
         assert_eq!(approve(&request, &admin_token, &rc, None).await.status, 200);
         let again = apply(&request, &a, &event).await;
-        assert_eq!((again.status, code(&again)), (409, "event_full"));
+        assert_eq!(again.status, 201, "{}", again.body);
         assert_eq!(count_of(&ctx, &event).await, 2);
-        assert_eq!(registrations_of(&ctx, &event).await.len(), 3);
+        assert_eq!(registrations_of(&ctx, &event).await.len(), 4);
         assert_invariant(&ctx).await;
     })
     .await;
@@ -1163,13 +1147,9 @@ async fn an_already_cancelled_registration_cancels_to_200_whatever_the_event_sta
     request::<App, _, _>(|request, ctx| async move {
         let (uid, token) = user(&request, &ctx, "an@example.com").await;
         let owner = create_admin(&ctx, "owner@example.com").await;
-        let cases: [(&str, &[(&str, &str)]); 4] = [
+        let cases: [(&str, &[(&str, &str)]); 3] = [
             ("cancelled", &[]),
             ("completed", &[]),
-            (
-                "published",
-                &[("cancellation_deadline", "now() - interval '1 hour'")],
-            ),
             (
                 "published",
                 &[

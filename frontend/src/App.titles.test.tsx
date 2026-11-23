@@ -104,7 +104,9 @@ function installFetchMock(role: 'guest' | 'user' | 'admin') {
 
     if (url === '/api/v1/events/ev-pub-1') return jsonResp(PUBLIC_EVENT);
     if (url === '/api/v1/events/ev-canc-1') return jsonResp(CANCELLED_EVENT);
-    if (url === '/api/v1/events/ev-admin-1') return jsonResp(ADMIN_EVENT);
+    if (url === '/api/v1/events/ev-admin-1' || url === '/api/v1/admin/events/ev-admin-1') {
+      return jsonResp(ADMIN_EVENT);
+    }
     if (url === '/api/v1/events/ev-missing') {
       return jsonResp({ error: 'not_found', description: 'Không tìm thấy' }, 404);
     }
@@ -503,7 +505,6 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     ['/admin/check-in', 'Event check-in — FCAJ Da Nang'],
     ['/admin/registrations', 'Attendee review queue — FCAJ Da Nang'],
     ['/admin/registrations/reg-1', 'Application: Trần Thảo Vy — FCAJ Da Nang'],
-    ['/admin/waitlist', 'Waitlist management — FCAJ Da Nang'],
     ['/admin/review', 'Speaker review queue — FCAJ Da Nang'],
     ['/admin/submissions/sub-admin-1', 'Review speaker: Loco Framework Patterns — FCAJ Da Nang'],
     ['/admin/users', 'Manage users — FCAJ Da Nang'],

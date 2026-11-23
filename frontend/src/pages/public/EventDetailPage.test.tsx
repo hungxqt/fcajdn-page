@@ -28,6 +28,17 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
     ...overrides,
   };
 }
@@ -37,6 +48,7 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     id: 'ev-1',
     title: 'Rust Summit Hanoi',
     description: '# Tổng quan\nNội dung **Markdown** và <script>alert(1)</script>',
+    selection_criteria_note: null,
     status: 'published',
     starts_at: '2026-12-20T02:00:00Z',
     ends_at: '2026-12-20T09:00:00Z',
@@ -50,12 +62,12 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     capacity: 50,
     registered_count: 10,
     seats_remaining: 40,
+    registration_opens_at: null,
     registration_closes_at: '2026-12-19T16:59:00Z',
-    cancellation_deadline: '2026-12-19T16:59:00Z',
     registration_window: {
+      opens_at: null,
       closes_at: '2026-12-19T16:59:00Z',
       is_open: true,
-      waitlist_available: false,
     },
     speaker_application_window: {
       enabled: true,
@@ -78,12 +90,19 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     published_at: '2026-11-05T00:00:00Z',
     cancelled_at: null,
     cancellation_reason: null,
+    has_recap: false,
+    has_recording: false,
+    recap_markdown: null,
+    recording_url: null,
+    intake_questions: [],
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-17T08:00:00Z',
     viewer: {
       participation: null,
+      attendee_participation: null,
+      speaker_participation: null,
       can_manage: false,
-      can_join_waitlist: true,
+      staff_role: null,
     },
     ...overrides,
   };
@@ -178,10 +197,11 @@ describe('EventDetailPage characterization suite', () => {
 
     // Program content is visible in the decision-first detail flow.
     expect(await screen.findByText('Async Rust Internals')).toBeInTheDocument();
-    expect(screen.getByText('Tokio').tagName).toBe('STRONG');
+    // The public agenda shows time and title only; talk descriptions stay off the list.
+    expect(screen.queryByText('Tokio')).not.toBeInTheDocument();
   });
 
-  it('reveals online_url for confirmed attendee, handles apply -> waitlist 409 transition, and cancels registration', async () => {
+  it('accepts an attendee application at target capacity and keeps it independent from approval', async () => {
     saveSession('user-jwt', 3600);
     let currentEvent = makeEvent();
 
@@ -207,47 +227,41 @@ describe('EventDetailPage characterization suite', () => {
         );
       }
       if (url === '/api/v1/events/ev-1/registrations' && method === 'POST') {
-        return new Response(
-          JSON.stringify({
-            error: 'event_full',
-            description: 'Full',
-            errors: { waitlist_available: true },
-          }),
-          { status: 409 },
-        );
-      }
-      if (url === '/api/v1/events/ev-1/waitlist' && method === 'POST') {
         currentEvent = makeEvent({
+          capacity: 10,
+          registered_count: 10,
+          seats_remaining: 0,
           viewer: {
-            participation: {
+            can_manage: false,
+            staff_role: null,
+            participation: null,
+            attendee_participation: {
               type: 'attendee',
-              status: 'registered',
-              effective_status: 'registered',
+              status: 'pending',
+              effective_status: 'pending',
               registration_id: 'reg-1',
               submission_id: null,
-              waitlist_position: null,
+              participation_id: 'part-1',
+              checked_in: false,
             },
-            can_manage: false,
-            can_join_waitlist: false,
+            speaker_participation: null,
           },
         });
         return new Response(
           JSON.stringify({
             id: 'reg-1',
-            event_id: 'ev-1',
-            status: 'waitlisted',
-            effective_status: 'waitlisted',
-            waitlist_position: 2,
+            status: 'pending',
+            effective_status: 'pending',
           }),
           { status: 201 },
         );
       }
       if (url === '/api/v1/me/registrations/reg-1/cancel' && method === 'POST') {
         currentEvent = makeEvent({
-          viewer: { participation: null, can_manage: false, can_join_waitlist: false },
+          viewer: { participation: null, attendee_participation: null, speaker_participation: null, can_manage: false, staff_role: null },
         });
         return new Response(
-          JSON.stringify({ id: 'reg-1', status: 'cancelled', registered_at: '2026-11-17T09:00:00Z' }),
+          JSON.stringify({ id: 'reg-1', status: 'cancelled', registered_at: null }),
           { status: 200 },
         );
       }
@@ -264,7 +278,7 @@ describe('EventDetailPage characterization suite', () => {
       </AuthProvider>,
     );
 
-    const applyBtn = (await screen.findAllByRole('button', { name: 'Register' }))[0];
+    const applyBtn = (await screen.findAllByRole('button', { name: 'Register to attend' }))[0];
     fireEvent.click(applyBtn);
 
     const reasonInput = await screen.findByLabelText(/Reason for attending/i);
@@ -274,18 +288,12 @@ describe('EventDetailPage characterization suite', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Submit registration' }));
 
-    // 409 event_full transitions modal into waitlist mode preserving the reason
-    expect(
-      await screen.findByText(/The event just filled up or already has a waitlist/),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Join waitlist' }));
+    expect(await screen.findByText('Application submitted for admin review.')).toBeInTheDocument();
+    expect(screen.getByText(/does not reserve a seat or provide a ticket/i)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Online event link/i })).not.toBeInTheDocument();
 
-    // Reloaded confirmed attendee sees online_url and cancel modal
-    const onlineLink = await screen.findByRole('link', { name: /Online event link/i });
-    expect(onlineLink).toHaveAttribute('href', 'https://meet.example.com/rust-hanoi');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel registration' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Confirm cancellation' }));
-    expect(await screen.findByText('Event registration canceled.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw application' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm withdrawal' }));
+    expect(await screen.findByText('Registration application withdrawn.')).toBeInTheDocument();
   });
 });

@@ -98,6 +98,9 @@ elif command -v psql.exe >/dev/null 2>&1 && command -v pg_dump.exe >/dev/null 2>
 else
   docker_cli="docker"
   command -v docker >/dev/null 2>&1 || docker_cli="docker.exe"
+  # Absolute path: the release.sh mock below puts a stub `docker` first on PATH, which must not
+  # intercept the psql/pg_dump shims (they use `docker exec`).
+  docker_cli="$(command -v "$docker_cli")"
   pg_container="$("$docker_cli" ps --format '{{.Names}}' 2>/dev/null | grep -E 'postgres' | head -n1 || true)"
   if [ -z "$pg_container" ]; then
     if [ "${M5_REHEARSAL_ALLOW_SKIP_DB:-0}" = "1" ]; then
@@ -414,7 +417,7 @@ case "\$act" in
       exec "$M5_PG_RESTORE_BIN" "\$@"
     elif [ "\$svc" = "migrate" ]; then
       echo "STEP_MIGRATE" >> "$mock_log"
-      "$M5_PSQL_BIN" "$rehearsal_db_url" -X -v ON_ERROR_STOP=1 -c "CREATE SCHEMA IF NOT EXISTS loco_queue; CREATE TABLE IF NOT EXISTS loco_queue.pg_loco_queue (id int); INSERT INTO seaql_migrations (version, applied_at) VALUES ('m20261305_000001_contract_legacy_speaker', 11), ('m20261401_000001_attendee_applications', 12) ON CONFLICT DO NOTHING;" >/dev/null
+      "$M5_PSQL_BIN" "$rehearsal_db_url" -X -v ON_ERROR_STOP=1 -c "CREATE SCHEMA IF NOT EXISTS loco_queue; CREATE TABLE IF NOT EXISTS loco_queue.pg_loco_queue (id int); INSERT INTO seaql_migrations (version, applied_at) VALUES ('m20261305_000001_contract_legacy_speaker', 11), ('m20261401_000001_attendee_applications', 12), ('m20261120_123145_curated_registration_phase1', 13), ('m20261122_141653_curated_registration_phase2_contract', 14) ON CONFLICT DO NOTHING;" >/dev/null
     elif [ "\$svc" = "db-grants" ]; then
       echo "STEP_DB_GRANTS" >> "$mock_log"
     elif [ "\$svc" = "doctor" ]; then
@@ -497,4 +500,17 @@ assert_succeeds "V56 v1.3 -> v1.4 maintenance release succeeds with stop -> drai
 v14_applied="$("$M5_PSQL_BIN" "$rehearsal_db_url" -X -tAc "SELECT EXISTS (SELECT 1 FROM seaql_migrations WHERE version = 'm20261401_000001_attendee_applications')" | tr -d '[:space:]')"
 [ "$v14_applied" = "t" ] || fail "V56 rehearsal expected m20261401_000001_attendee_applications to be recorded"
 
-log "ALL TC-MIG-05 (a..h), TC-MIG-09, and V56 v1.4 host rehearsal checks PASSED!"
+# Curated registration (plan gate 10.D): Phase 1 (event-domain wipe) and Phase 2 (legacy schema
+# drop) are irreversible, so an unattended release must fail closed while either is pending.
+for curated in m20261120_123145_curated_registration_phase1 m20261122_141653_curated_registration_phase2_contract; do
+  grep -q "'$curated'" deploy/release.sh || fail "release.sh pending_non_compat VALUES list is missing $curated"
+  grep -qE ",$curated[,\"]" deploy/release.sh || fail "release.sh cold-database pending_non_compat list is missing $curated"
+  [ "$("$M5_PSQL_BIN" "$rehearsal_db_url" -X -tAc "SELECT EXISTS (SELECT 1 FROM seaql_migrations WHERE version = '$curated')" | tr -d '[:space:]')" = "t" ]     || fail "mock maintenance migrate should have recorded $curated"
+  "$M5_PSQL_BIN" "$rehearsal_db_url" -X -v ON_ERROR_STOP=1 -c "DELETE FROM seaql_migrations WHERE version = '$curated';" >/dev/null
+  assert_fails_matching "non-backward-compatible migration.*$curated"     "curated registration non-maintenance release refuses pending $curated"     env PATH="$mock_bin:$PATH" "$BASH" deploy/release.sh --env-file "$mock_env" --s3 --skip-smoke --m5-dir "$m5_ok" --backup-dir "$mock_backups"
+  : > "$mock_log"
+  assert_succeeds "curated registration maintenance release with pending $curated succeeds in the maintenance window"     env PATH="$mock_bin:$PATH" RELEASE_DRAIN_WAIT_SECS=0     "$BASH" deploy/release.sh --maintenance --env-file "$mock_env" --s3 --skip-smoke --m5-dir "$m5_ok" --backup-dir "$mock_backups"
+  grep -q '^STEP_MIGRATE$' "$mock_log" || fail "maintenance release must run migrate for pending $curated"
+done
+
+log "ALL TC-MIG-05 (a..h), TC-MIG-09, V56 v1.4 and curated-registration host rehearsal checks PASSED!"

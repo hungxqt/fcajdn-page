@@ -3,7 +3,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { AdminRegistrationsQueuePage } from '../../pages/admin/AdminRegistrationsQueuePage';
 import { AdminReviewQueuePage } from '../../pages/admin/AdminReviewQueuePage';
-import { AdminWaitlistPage } from '../../pages/admin/AdminWaitlistPage';
 
 function LocationProbe() {
   const loc = useLocation();
@@ -148,45 +147,4 @@ describe('Finding 6 Admin queue ?q= debounced search & URL sync', () => {
     );
   });
 
-  it('AdminWaitlistPage passes ?q= to /api/v1/admin/waitlist and clears cleanly', async () => {
-    const requestedUrls: string[] = [];
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      requestedUrls.push(url);
-      return emptyListResponse();
-    });
-
-    render(
-      <MemoryRouter initialEntries={['/admin/waitlist?q=hanh']}>
-        <Routes>
-          <Route
-            path="/admin/waitlist"
-            element={
-              <>
-                <AdminWaitlistPage />
-                <LocationProbe />
-              </>
-            }
-          />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    const searchInput = screen.getByLabelText('Search by name, email, or event');
-    expect(searchInput).toHaveValue('hanh');
-
-    await waitFor(() => {
-      expect(
-        requestedUrls.some((u) => u.includes('/api/v1/admin/waitlist') && u.includes('q=hanh')),
-      ).toBe(true);
-    });
-
-    fireEvent.change(searchInput, { target: { value: '' } });
-    await waitFor(
-      () => {
-        expect(screen.getByTestId('location-search').textContent).not.toContain('q=');
-      },
-      { timeout: 1500 },
-    );
-  });
 });

@@ -240,12 +240,14 @@ pub async fn assign_or_update_staff(
 
     // Unlocked target pre-resolution so locking follows canonical order.
     let target_pre_id: i64 = match &target {
-        StaffTargetIdentifier::UserId(uid) => users_entity::Entity::find()
-            .filter(users_entity::Column::Pid.eq(*uid))
-            .one(&ctx.db)
-            .await?
-            .ok_or(AppError::UserNotFound)?
-            .id,
+        StaffTargetIdentifier::UserId(uid) => {
+            users_entity::Entity::find()
+                .filter(users_entity::Column::Pid.eq(*uid))
+                .one(&ctx.db)
+                .await?
+                .ok_or(AppError::UserNotFound)?
+                .id
+        }
         StaffTargetIdentifier::Email(email) => {
             let normalized = email.trim().to_ascii_lowercase();
             users_entity::Entity::find()
@@ -577,17 +579,14 @@ pub async fn list_my_staff_events(
     co_organizer_event_ids.sort_unstable();
     co_organizer_event_ids.dedup();
 
-    let (pending_counts, waitlisted_counts) = if co_organizer_event_ids.is_empty() {
-        (HashMap::new(), HashMap::new())
+    let pending_counts = if co_organizer_event_ids.is_empty() {
+        HashMap::new()
     } else {
-        let p = ParticipationModel::pending_application_counts_by_event_ids(
+        ParticipationModel::pending_application_counts_by_event_ids(
             &ctx.db,
             &co_organizer_event_ids,
         )
-        .await?;
-        let w = ParticipationModel::waitlisted_counts_by_event_ids(&ctx.db, &co_organizer_event_ids)
-            .await?;
-        (p, w)
+        .await?
     };
 
     let mut items = Vec::with_capacity(rows.len());
@@ -600,15 +599,11 @@ pub async fn list_my_staff_events(
             .cloned()
             .ok_or_else(|| AppError::Internal("staff assignment missing event row".into()))?;
         let staff_role = row.role_enum()?;
-        let (pending_application_count, waitlisted_count) =
-            if staff_role == EventStaffRole::CoOrganizer {
-                (
-                    Some(pending_counts.get(&eid).copied().unwrap_or(0)),
-                    Some(waitlisted_counts.get(&eid).copied().unwrap_or(0)),
-                )
-            } else {
-                (None, None)
-            };
+        let pending_application_count = if staff_role == EventStaffRole::CoOrganizer {
+            Some(pending_counts.get(&eid).copied().unwrap_or(0))
+        } else {
+            None
+        };
         let banner = banners.get(&eid).cloned();
         items.push(MyStaffEventItem {
             row: MyStaffEventRow {
@@ -616,7 +611,6 @@ pub async fn list_my_staff_events(
                 staff_role,
                 assigned_at: row.created_at.to_utc(),
                 pending_application_count,
-                waitlisted_count,
             },
             banner,
         });
@@ -654,7 +648,9 @@ pub async fn require_event_access<C: ConnectionTrait>(
     if event_status == EventStatus::Draft {
         return Err(AppError::NotFound);
     }
-    let Some(role) = EsaModel::verify_active_eligible_role(db, event_id, actor.id, required_role).await? else {
+    let Some(role) =
+        EsaModel::verify_active_eligible_role(db, event_id, actor.id, required_role).await?
+    else {
         return Err(AppError::Forbidden);
     };
     Ok(Some(role))

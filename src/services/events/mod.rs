@@ -16,21 +16,22 @@ pub use crate::models::events::{
     RawEventFilter,
 };
 
+mod agenda;
 mod lifecycle;
 mod queries;
 mod validation;
 
+pub use agenda::{admin_agenda, public_agenda, replace_agenda, AgendaItemInput};
+
 pub use lifecycle::{
-    adjust_capacity, admin_increase_capacity, apply_capacity_adjustment_in_tx, cancel, clone_event,
-    create, delete, get_intake_questions, publish, publish_in_tx, put_intake_questions, update,
-    update_recap, EventRecapPatch, Guarded,
+    cancel, clone_event, create, delete, get_intake_questions, publish, publish_in_tx,
+    put_intake_questions, update, update_recap, EventRecapPatch, Guarded,
 };
 pub use queries::{
-    build_capacity_breakdown, compute_admin_event_counts, export_calendar_ics,
-    get_capacity_breakdown, get_for_viewer, list_admin, list_admin_with_pending_counts,
-    list_public, load_admin_event_counts, pending_application_count_for_admin, public_program,
-    waitlist_figures_for_admin, AdminEventCounts, AdminEventRow, EventCapacityBreakdown,
-    EventWithContext, PublicProgramRow, PublicProgramSharedSlide, RECENT_CAPACITY_AUDITS_LIMIT,
+    compute_admin_event_counts, export_calendar_ics, get_for_viewer, list_admin,
+    list_admin_with_pending_counts, list_public, load_admin_event_counts,
+    pending_application_count_for_admin, public_program, AdminEventCounts, AdminEventRow,
+    EventWithContext, PublicProgramRow, PublicProgramSharedSlide,
 };
 pub use validation::{EventPatch, LocationInput, NewEvent};
 

@@ -247,52 +247,52 @@ impl Model {
             });
         }
 
-        let (role_kind, topic_title_snapshot, has_check_in) =
-            match part.participation_type.as_str() {
-                "attendee" => {
-                    if part.status != "registered" {
-                        return Err(AppError::CertificateIneligible {
-                            reason: "registration_not_confirmed",
-                        });
-                    }
-                    let checked_in =
-                        event_check_ins::Model::exists_for_event_user(&tx, event.id, part.user_id)
-                            .await?;
-                    if !checked_in {
-                        return Err(AppError::AttendanceNotVerified);
-                    }
-                    (CertificateRoleKind::Attendee, None, true)
+        let (role_kind, topic_title_snapshot, has_check_in) = match part.participation_type.as_str()
+        {
+            "attendee" => {
+                if part.status != "registered" {
+                    return Err(AppError::CertificateIneligible {
+                        reason: "registration_not_confirmed",
+                    });
                 }
-                "speaker" => {
-                    if part.status != "approved" {
-                        return Err(AppError::CertificateIneligible {
-                            reason: "submission_not_approved",
-                        });
-                    }
-                    let sub = speaker_submissions::Entity::find()
-                        .filter(speaker_submissions::Column::ParticipationId.eq(part.id))
-                        .one(&tx)
-                        .await?
-                        .ok_or_else(|| {
-                            AppError::Internal(format!(
-                                "approved speaker participation {} missing speaker_submissions row",
-                                part.id
-                            ))
-                        })?;
-                    let topic: String = sub.topic_title.trim().chars().take(200).collect();
-                    if topic.is_empty() {
-                        return Err(AppError::Internal(
-                            "approved speaker submission has empty topic_title".into(),
-                        ));
-                    }
-                    (CertificateRoleKind::Speaker, Some(topic), false)
+                let checked_in =
+                    event_check_ins::Model::exists_for_event_user(&tx, event.id, part.user_id)
+                        .await?;
+                if !checked_in {
+                    return Err(AppError::AttendanceNotVerified);
                 }
-                other => {
-                    return Err(AppError::Internal(format!(
-                        "unknown participation_type on certificate issuance: {other}"
-                    )));
+                (CertificateRoleKind::Attendee, None, true)
+            }
+            "speaker" => {
+                if part.status != "approved" {
+                    return Err(AppError::CertificateIneligible {
+                        reason: "submission_not_approved",
+                    });
                 }
-            };
+                let sub = speaker_submissions::Entity::find()
+                    .filter(speaker_submissions::Column::ParticipationId.eq(part.id))
+                    .one(&tx)
+                    .await?
+                    .ok_or_else(|| {
+                        AppError::Internal(format!(
+                            "approved speaker participation {} missing speaker_submissions row",
+                            part.id
+                        ))
+                    })?;
+                let topic: String = sub.topic_title.trim().chars().take(200).collect();
+                if topic.is_empty() {
+                    return Err(AppError::Internal(
+                        "approved speaker submission has empty topic_title".into(),
+                    ));
+                }
+                (CertificateRoleKind::Speaker, Some(topic), false)
+            }
+            other => {
+                return Err(AppError::Internal(format!(
+                    "unknown participation_type on certificate issuance: {other}"
+                )));
+            }
+        };
 
         if !policies::can_issue_certificate(
             &crate::authz::Actor {

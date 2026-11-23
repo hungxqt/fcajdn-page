@@ -231,6 +231,12 @@ services:
       <<: *app-env
       # Only the owner role may run DDL.
       DATABASE_URL: postgres://app_owner:${APP_OWNER_PASSWORD:?set APP_OWNER_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}
+      # m20261120_123145_curated_registration_phase1 wipes the event domain and refuses to run on a
+      # non-empty one unless this is exactly `yes`. Set it for that single release, after the backup.
+      EVENT_DATA_WIPE_CONFIRM: ${EVENT_DATA_WIPE_CONFIRM:-}
+      # The Phase 1 wipe logs orphaned object keys under the `event_data_wipe` tracing target, which the
+      # default logger filter hides. Release runbook: set RUST_LOG to capture them.
+      RUST_LOG: ${RUST_LOG:-}
     depends_on:
       postgres: {condition: service_healthy}
 

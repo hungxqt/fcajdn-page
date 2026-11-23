@@ -148,7 +148,6 @@ async fn backfill_dry_run_live_batches_skip_ineligible_and_reconcile() {
     let skipped_suspended =
         seed_participation_sql(ctx, upcoming.id, susp_uid, "attendee", "registered").await;
     let _ = seed_participation_sql(ctx, upcoming.id, user_ids[206], "attendee", "pending").await;
-    let _ = seed_participation_sql(ctx, upcoming.id, user_ids[207], "attendee", "waitlisted").await;
     let _ = seed_participation_sql(ctx, upcoming.id, user_ids[208], "attendee", "rejected").await;
     let _ = seed_participation_sql(ctx, upcoming.id, user_ids[209], "attendee", "cancelled").await;
     let _ = seed_participation_sql(ctx, ongoing.id, user_ids[210], "speaker", "pending").await;
@@ -313,7 +312,7 @@ async fn backfill_interrupted_restart_cancellation_and_concurrent_approval() {
     .await;
     execute(
         ctx,
-        "UPDATE events SET registered_count = 4, general_registered_count = 4 WHERE id = $1",
+        "UPDATE events SET registered_count = 4 WHERE id = $1",
         vec![ev.id.into()],
     )
     .await;
@@ -350,7 +349,7 @@ async fn backfill_interrupted_restart_cancellation_and_concurrent_approval() {
         seed_participation_sql(ctx, ev.id, extra_user.id, "attendee", "registered").await;
     execute(
         ctx,
-        "UPDATE events SET registered_count = registered_count + 1, general_registered_count = general_registered_count + 1 WHERE id = $1",
+        "UPDATE events SET registered_count = registered_count + 1 WHERE id = $1",
         vec![ev.id.into()],
     )
     .await;

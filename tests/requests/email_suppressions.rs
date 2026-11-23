@@ -5,7 +5,10 @@ use chrono::{Duration, Utc};
 use event_platform::{
     app::App,
     models::{
-        _entities::{email_delivery_events, email_notifications, email_suppressions, notification_preferences},
+        _entities::{
+            email_delivery_events, email_notifications, email_suppressions,
+            notification_preferences,
+        },
         email_suppressions as suppressions_model,
     },
     services::{
@@ -80,18 +83,23 @@ async fn webhook_hmac_verification_ses_ingestion_and_duplicate_lift_safety() {
         let res = request
             .post("/api/v1/webhooks/email/delivery-events")
             .add_header(
-                WEBHOOK_SIGNATURE_HEADER.parse::<header::HeaderName>().unwrap(),
+                WEBHOOK_SIGNATURE_HEADER
+                    .parse::<header::HeaderName>()
+                    .unwrap(),
                 expired_sig.parse::<header::HeaderValue>().unwrap(),
             )
             .text(String::from_utf8_lossy(bad_body))
             .await;
         assert_eq!(res.status_code(), 401);
 
-        let wrong_sig = sign_webhook_payload("wrong-secret-0123456789abcdef0123456789", now, bad_body);
+        let wrong_sig =
+            sign_webhook_payload("wrong-secret-0123456789abcdef0123456789", now, bad_body);
         let res = request
             .post("/api/v1/webhooks/email/delivery-events")
             .add_header(
-                WEBHOOK_SIGNATURE_HEADER.parse::<header::HeaderName>().unwrap(),
+                WEBHOOK_SIGNATURE_HEADER
+                    .parse::<header::HeaderName>()
+                    .unwrap(),
                 wrong_sig.parse::<header::HeaderValue>().unwrap(),
             )
             .text(String::from_utf8_lossy(bad_body))
@@ -110,7 +118,9 @@ async fn webhook_hmac_verification_ses_ingestion_and_duplicate_lift_safety() {
         let res = request
             .post("/api/v1/webhooks/email/delivery-events")
             .add_header(
-                WEBHOOK_SIGNATURE_HEADER.parse::<header::HeaderName>().unwrap(),
+                WEBHOOK_SIGNATURE_HEADER
+                    .parse::<header::HeaderName>()
+                    .unwrap(),
                 soft_sig.parse::<header::HeaderValue>().unwrap(),
             )
             .bytes(soft_json.into_bytes().into())
@@ -166,7 +176,9 @@ async fn webhook_hmac_verification_ses_ingestion_and_duplicate_lift_safety() {
         let res = request
             .post("/api/v1/webhooks/email/delivery-events")
             .add_header(
-                WEBHOOK_SIGNATURE_HEADER.parse::<header::HeaderName>().unwrap(),
+                WEBHOOK_SIGNATURE_HEADER
+                    .parse::<header::HeaderName>()
+                    .unwrap(),
                 sig.parse::<header::HeaderValue>().unwrap(),
             )
             .bytes(batch_body.as_bytes().to_vec().into())
@@ -190,11 +202,7 @@ async fn webhook_hmac_verification_ses_ingestion_and_duplicate_lift_safety() {
             .as_deref()
             .unwrap()
             .contains("<redacted>"));
-        assert!(!hard_ev
-            .diagnostic_code
-            .as_deref()
-            .unwrap()
-            .contains('@'));
+        assert!(!hard_ev.diagnostic_code.as_deref().unwrap().contains('@'));
 
         // Complaint automatically opted out event_published while preserving consented_at.
         let pref = notification_preferences::Entity::find()
@@ -217,7 +225,9 @@ async fn webhook_hmac_verification_ses_ingestion_and_duplicate_lift_safety() {
         let res = request
             .post("/api/v1/webhooks/email/delivery-events")
             .add_header(
-                WEBHOOK_SIGNATURE_HEADER.parse::<header::HeaderName>().unwrap(),
+                WEBHOOK_SIGNATURE_HEADER
+                    .parse::<header::HeaderName>()
+                    .unwrap(),
                 sub_sig.parse::<header::HeaderValue>().unwrap(),
             )
             .bytes(sub_confirm.into_bytes().into())
@@ -281,7 +291,9 @@ async fn webhook_hmac_verification_ses_ingestion_and_duplicate_lift_safety() {
         let replay_res = request
             .post("/api/v1/webhooks/email/delivery-events")
             .add_header(
-                WEBHOOK_SIGNATURE_HEADER.parse::<header::HeaderName>().unwrap(),
+                WEBHOOK_SIGNATURE_HEADER
+                    .parse::<header::HeaderName>()
+                    .unwrap(),
                 replay_sig.parse::<header::HeaderValue>().unwrap(),
             )
             .bytes(batch_body.into_bytes().into())

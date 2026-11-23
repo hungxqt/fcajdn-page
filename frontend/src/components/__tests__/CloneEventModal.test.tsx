@@ -6,6 +6,7 @@ import { AdminEventsPage } from '../../pages/admin/AdminEventsPage';
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { clearSession, saveSession } from '../../lib/storage';
 import type { EventStatus, EventView } from '../../types/api';
+import { changeDateTime24 } from '../../test/dateTime24';
 
 function LocationEcho() {
   const loc = useLocation();
@@ -17,6 +18,7 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     id: 'ev-src-1',
     title: 'Hội thảo Rust Hệ thống',
     description: 'Chi tiết hội thảo Rust.',
+    selection_criteria_note: null,
     status: 'published',
     starts_at: '2026-06-15T02:00:00Z',
     ends_at: '2026-06-15T05:00:00Z',
@@ -30,9 +32,13 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     capacity: 120,
     registered_count: 85,
     seats_remaining: 35,
+    registration_opens_at: null,
     registration_closes_at: null,
-    registration_window: { closes_at: null, is_open: true, waitlist_available: false },
-    cancellation_deadline: null,
+    registration_window: {
+      opens_at: null,
+      closes_at: null,
+      is_open: true,
+    },
     speaker_application_window: {
       enabled: true,
       closes_at: null,
@@ -46,6 +52,11 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     published_at: '2026-05-01T00:00:00Z',
     cancelled_at: null,
     cancellation_reason: null,
+    has_recap: false,
+    has_recording: false,
+    recap_markdown: null,
+    recording_url: null,
+    intake_questions: [],
     created_at: '2026-04-01T00:00:00Z',
     updated_at: '2026-05-01T00:00:00Z',
     viewer: null,
@@ -118,8 +129,8 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
 
     // Validation: invalid ends_at <= starts_at
     const endsInput = screen.getByLabelText(/New end time/i) as HTMLInputElement;
-    fireEvent.change(startsInput, { target: { value: '2027-03-10T10:00' } });
-    fireEvent.change(endsInput, { target: { value: '2027-03-10T09:00' } });
+    changeDateTime24(startsInput, '2027-03-10T10:00');
+    changeDateTime24(endsInput, '2027-03-10T09:00');
     fireEvent.click(screen.getByRole('button', { name: /Create copy/i }));
 
     expect(
@@ -128,7 +139,7 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
     expect(fetchMock).not.toHaveBeenCalled();
 
     // Fix ends_at (clear to preserve original 3h duration) and submit
-    fireEvent.change(endsInput, { target: { value: '' } });
+    changeDateTime24(endsInput, '');
     fireEvent.change(titleInput, { target: { value: 'Hội thảo Rust Hệ thống mùa 2' } });
     fireEvent.click(screen.getByRole('button', { name: /Create copy/i }));
 
@@ -150,9 +161,9 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
       jsonResponse(
         {
           error: 'validation_failed',
-          description: 'Dữ liệu nhân bản không hợp lệ.',
+          description: 'Invalid clone data.',
           errors: {
-            starts_at: [{ code: 'invalid_time', message: 'Thời gian bắt đầu phải ở tương lai.' }],
+            starts_at: [{ code: 'invalid_time', message: 'The start time must be in the future.' }],
           },
         },
         400,
@@ -205,38 +216,8 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
       const ev = makeEvent({ id: `ev-${status}`, status });
       vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
         const url = typeof input === 'string' ? input : input.toString();
-        if (url.endsWith(`/api/v1/events/${ev.id}`)) {
+        if (url.endsWith(`/api/v1/events/${ev.id}`) || url.endsWith(`/api/v1/admin/events/${ev.id}`)) {
           return jsonResponse(ev);
-        }
-        if (url.includes('/capacity')) {
-          return jsonResponse({
-            event_id: ev.id,
-            event_status: status,
-            is_expired: false,
-            base_capacity: 120,
-            venue_capacity_limit: null,
-            effective_venue_limit: 120,
-            general_registered_count: 0,
-            general_seats_remaining: 120,
-            eligible_general_pending_count: 0,
-            open_general_review_slots: 120,
-            over_staged_general_pending_count: 0,
-            targeted_pending_count: 0,
-            allocated_extra_count: 0,
-            active_allocated_extra_count: 0,
-            consumed_extra_count: 0,
-            expired_extra_count: 0,
-            released_extra_count: 0,
-            active_extra_capacity: 0,
-            effective_capacity: 120,
-            total_registered_count: 0,
-            eligible_waitlist_count: 0,
-            stalled_pending_count: 0,
-            oldest_pending_age_seconds: null,
-            pending_review_threshold_hours: 24,
-            auto_promoted_count: 0,
-            recent_audits: [],
-          });
         }
         return jsonResponse({
           data: [],

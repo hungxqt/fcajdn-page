@@ -60,12 +60,20 @@ pub struct Model {
     pub mfa_enabled_at: Option<DateTimeWithTimeZone>,
     pub mfa_challenge_token_hash: Option<String>,
     pub mfa_challenge_expires_at: Option<DateTimeWithTimeZone>,
+    pub occupation_status: Option<String>,
+    pub school_name: Option<String>,
+    pub cloud_experience_band: Option<String>,
+    pub job_title: Option<String>,
+    pub company_name: Option<String>,
+    pub facebook_url: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
     #[sea_orm(has_many = "super::admin_audit_logs::Entity")]
     AdminAuditLogs,
+    #[sea_orm(has_many = "super::attendee_applications::Entity")]
+    AttendeeApplications,
     #[sea_orm(has_many = "super::email_notifications::Entity")]
     EmailNotifications,
     #[sea_orm(has_many = "super::email_ownership_policies::Entity")]
@@ -78,8 +86,6 @@ pub enum Relation {
     EventAnnouncements,
     #[sea_orm(has_many = "super::event_banners::Entity")]
     EventBanners,
-    #[sea_orm(has_many = "super::event_capacity_audits::Entity")]
-    EventCapacityAudits,
     #[sea_orm(has_many = "super::event_certificates::Entity")]
     EventCertificates,
     #[sea_orm(has_many = "super::event_feedbacks::Entity")]
@@ -120,6 +126,12 @@ impl Related<super::admin_audit_logs::Entity> for Entity {
     }
 }
 
+impl Related<super::attendee_applications::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AttendeeApplications.def()
+    }
+}
+
 impl Related<super::email_notifications::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EmailNotifications.def()
@@ -153,12 +165,6 @@ impl Related<super::event_announcements::Entity> for Entity {
 impl Related<super::event_banners::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EventBanners.def()
-    }
-}
-
-impl Related<super::event_capacity_audits::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::EventCapacityAudits.def()
     }
 }
 

@@ -14,9 +14,7 @@ pub use super::_entities::event_staff_assignments::{ActiveModel, Column, Entity,
 pub type EventStaffAssignments = Entity;
 
 use crate::{
-    authz::EventStaffRole,
-    errors::AppError,
-    extractors::listing::PageParams,
+    authz::EventStaffRole, errors::AppError, extractors::listing::PageParams,
     models::events::EventStatus,
 };
 
@@ -106,12 +104,10 @@ impl sea_orm::ActiveModelBehavior for ActiveModel {
 }
 
 impl Model {
-    #[must_use]
     pub fn role_enum(&self) -> Result<EventStaffRole, AppError> {
         EventStaffRole::from_str(&self.staff_role)
     }
 
-    #[must_use]
     pub fn status_enum(&self) -> Result<StaffAssignmentStatus, AppError> {
         StaffAssignmentStatus::from_str(&self.status)
     }
@@ -327,11 +323,13 @@ impl Model {
         ))
         .one(db)
         .await?;
-        Ok(row.map_or_else(StaffEventCounts::default, |r| StaffEventCounts {
-            active_check_in_staff: r.active_check_in_staff,
-            active_co_organizers: r.active_co_organizers,
-            revoked: r.revoked,
-        }))
+        Ok(
+            row.map_or_else(StaffEventCounts::default, |r| StaffEventCounts {
+                active_check_in_staff: r.active_check_in_staff,
+                active_co_organizers: r.active_co_organizers,
+                revoked: r.revoked,
+            }),
+        )
     }
 
     /// Fetch paginated staff assignment history for `event_id` (newest first).
@@ -440,5 +438,4 @@ pub struct MyStaffEventRow {
     pub staff_role: EventStaffRole,
     pub assigned_at: DateTime<Utc>,
     pub pending_application_count: Option<i64>,
-    pub waitlisted_count: Option<i64>,
 }

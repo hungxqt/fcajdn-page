@@ -46,9 +46,9 @@ CREATE INDEX ix_email_notifications_created_id
 CREATE INDEX ix_event_check_ins_checked_in_by
   ON event_check_ins (checked_in_by);
 
-CREATE INDEX ix_attendee_applications_promoted_by
-  ON attendee_applications (promoted_by)
-  WHERE promoted_by IS NOT NULL;
+CREATE INDEX ix_events_finalized_by
+  ON events (finalized_by)
+  WHERE finalized_by IS NOT NULL;
 
 CREATE INDEX ix_event_feedbacks_user_id
   ON event_feedbacks (user_id);
@@ -74,7 +74,7 @@ SET LOCAL lock_timeout = '5s';
 DROP INDEX IF EXISTS ix_speaker_session_feedbacks_participation_id;
 DROP INDEX IF EXISTS ix_speaker_session_feedbacks_user_id;
 DROP INDEX IF EXISTS ix_event_feedbacks_user_id;
-DROP INDEX IF EXISTS ix_attendee_applications_promoted_by;
+DROP INDEX IF EXISTS ix_events_finalized_by;
 DROP INDEX IF EXISTS ix_event_check_ins_checked_in_by;
 DROP INDEX IF EXISTS ix_email_notifications_created_id;
 DROP INDEX IF EXISTS ix_outbox_events_processed_purge;

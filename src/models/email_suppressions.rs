@@ -16,11 +16,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use crate::{
-    errors::AppError,
-    extractors::listing::PageParams,
-    services::fetch_page,
-};
+use crate::{errors::AppError, extractors::listing::PageParams, services::fetch_page};
 
 pub use super::_entities::email_suppressions::{ActiveModel, Column, Entity, Model};
 pub type EmailSuppressions = Entity;
@@ -260,7 +256,14 @@ RETURNING *",
         db: &C,
         filter: &SuppressionFilter,
         page: PageParams,
-    ) -> Result<(Vec<Self>, loco_rs::controller::views::pagination::PagerMeta, u64), AppError> {
+    ) -> Result<
+        (
+            Vec<Self>,
+            loco_rs::controller::views::pagination::PagerMeta,
+            u64,
+        ),
+        AppError,
+    > {
         let mut select = Entity::find();
         match filter.status {
             Some(SuppressionStatusFilter::Active) => {

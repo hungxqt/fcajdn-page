@@ -249,12 +249,8 @@ async fn test_b16_02_upload_init_past_materials_closes_at_fails_409() {
         let user = create_test_user(&ctx, "user").await;
 
         let past = Utc::now() - chrono::Duration::hours(1);
-        let params = CreateTestEventParams::default().with_deadlines(
-            None,
-            None,
-            None,
-            Some(past.to_rfc3339()),
-        );
+        let params =
+            CreateTestEventParams::default().with_deadlines(None, None, Some(past.to_rfc3339()));
         let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;
 
         let user_client = TestClient::new(&server, Some(&user.token));

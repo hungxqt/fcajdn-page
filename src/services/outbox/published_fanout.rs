@@ -1,5 +1,5 @@
 use crate::{
-    models::{attendee_applications, outbox_events},
+    models::outbox_events,
     services::{
         email_ownership_policies,
         outbox::{classify_fan_out_error, renew_lease, stmt, BatchStep, FanOutResult, Progress},
@@ -255,7 +255,6 @@ struct TypedFanoutRenewed {
     fanout_cursor: i64,
     fanout_upper_bound: i64,
     schedule_revision: Option<i32>,
-    cooldown_bucket: Option<i64>,
 }
 
 async fn renew_typed_fanout_lease<C: ConnectionTrait>(
@@ -273,8 +272,7 @@ RETURNING event_type,
           aggregate_id,
           fanout_cursor,
           fanout_upper_bound,
-          (payload ->> 'schedule_revision')::integer AS schedule_revision,
-          (payload ->> 'cooldown_bucket')::bigint AS cooldown_bucket",
+          (payload ->> 'schedule_revision')::integer AS schedule_revision",
             vec![
                 (s.outbox_lease_seconds as f64).into(),
                 id.into(),
@@ -291,7 +289,6 @@ RETURNING event_type,
         fanout_upper_bound: upper
             .ok_or_else(|| DbErr::Custom("outbox:fanout_upper_bound_missing".to_string()))?,
         schedule_revision: r.try_get("", "schedule_revision")?,
-        cooldown_bucket: r.try_get("", "cooldown_bucket")?,
     }))
 }
 
@@ -349,7 +346,7 @@ async fn fan_out_event_participants_batch_in_tx(
             }
             (
                 "event_cancelled",
-                "((ep.participation_type = 'attendee' AND ep.status IN ('registered', 'pending', 'waitlisted')) OR (ep.participation_type = 'speaker' AND ep.status = 'approved'))",
+                "((ep.participation_type = 'attendee' AND (ep.status IN ('registered', 'pending') OR (ep.status = 'rejected' AND EXISTS (SELECT 1 FROM attendee_applications aa WHERE aa.participation_id = ep.id AND aa.rejection_notified_at IS NULL)))) OR (ep.participation_type = 'speaker' AND ep.status = 'approved'))",
                 "$7::text || ':' || $4::bigint::text || ':' || b.user_id::text",
                 "Event cancelled",
                 format!("{display_title} has been cancelled."),
@@ -538,23 +535,18 @@ pub async fn fan_out_event_participants(
     }
 }
 
-async fn fan_out_admin_stalled_alert_batch_in_tx(
+async fn fan_out_admin_finalize_batch_in_tx(
     tx: &DatabaseTransaction,
     s: &NotificationSettings,
-    pending_review_threshold_hours: i64,
     outbox_id: i64,
     token: Uuid,
 ) -> Result<BatchStep, DbErr> {
     let Some(st) = renew_typed_fanout_lease(tx, s, outbox_id, token).await? else {
         return Ok(BatchStep::LeaseLost);
     };
-    let cooldown_bucket = st
-        .cooldown_bucket
-        .ok_or_else(|| DbErr::Custom("outbox:invalid_cooldown_bucket_payload".to_string()))?;
-
     let event_row = tx
         .query_one_raw(stmt(
-            "SELECT status, (starts_at <= now()) AS already_started FROM events WHERE id = $1::bigint",
+            "SELECT status, finalized_at, registration_closes_at FROM events WHERE id = $1::bigint",
             vec![st.aggregate_id.into()],
         ))
         .await?;
@@ -562,23 +554,28 @@ async fn fan_out_admin_stalled_alert_batch_in_tx(
         return Ok(BatchStep::Done);
     };
     let status: String = ev.try_get("", "status")?;
-    let already_started: bool = ev.try_get("", "already_started")?;
-    if status != "published" || already_started {
+    if status != "published" {
+        return Ok(BatchStep::Done);
+    }
+    if ev
+        .try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "finalized_at")?
+        .is_some()
+        || ev
+            .try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>(
+                "",
+                "registration_closes_at",
+            )?
+            .is_none_or(|d| d > chrono::Utc::now().fixed_offset())
+    {
         return Ok(BatchStep::Done);
     }
 
-    let stats_map = attendee_applications::Model::stalled_pending_stats_by_event_ids(
-        tx,
-        &[st.aggregate_id],
-        pending_review_threshold_hours,
-    )
-    .await
-    .map_err(|err| DbErr::Custom(err.to_string()))?;
-    if stats_map
-        .get(&st.aggregate_id)
-        .map_or(0, |st| st.stalled_pending_count)
-        <= 0
-    {
+    let row = tx.query_one_raw(stmt("SELECT count(*) AS n FROM event_participations WHERE event_id = $1::bigint AND participation_type = 'attendee' AND status = 'pending'", vec![st.aggregate_id.into()])).await?;
+    let pending = row
+        .map(|r| r.try_get::<i64>("", "n"))
+        .transpose()?
+        .unwrap_or(0);
+    if pending <= 0 {
         return Ok(BatchStep::Done);
     }
 
@@ -607,9 +604,9 @@ ins AS (
     INSERT INTO email_notifications
            (pid, notification_type, user_id, event_id, outbox_event_id,
             recipient_email, dedupe_key, status, available_at, queued_at)
-    SELECT gen_random_uuid(), 'admin_stalled_pending_alert', b.user_id, $4::bigint, $5::bigint,
+    SELECT gen_random_uuid(), $7::text, b.user_id, $4::bigint, $5::bigint,
            b.email,
-           'admin.stalled_pending_alert:' || $4::bigint::text || ':' || $7::bigint::text || ':' || b.user_id::text,
+           $8::text || b.user_id::text,
            'pending', now(), now()
       FROM batch b
     ON CONFLICT (dedupe_key) DO NOTHING
@@ -625,7 +622,8 @@ SELECT (SELECT count(*)     FROM batch) AS selected_count,
                 st.aggregate_id.into(),
                 outbox_id.into(),
                 policy.require_email_ownership_for_event_emails.into(),
-                cooldown_bucket.into(),
+                "admin_finalize_reminder".into(),
+                format!("admin.finalize_reminder:{}:", st.aggregate_id).into(),
             ],
         ))
         .await?
@@ -667,10 +665,9 @@ SELECT (SELECT count(*)     FROM batch) AS selected_count,
     }))
 }
 
-async fn fan_out_admin_stalled_alert_batch(
+async fn fan_out_admin_finalize_batch(
     db: &DatabaseConnection,
     s: &NotificationSettings,
-    pending_review_threshold_hours: i64,
     outbox_id: i64,
     token: Uuid,
 ) -> Result<BatchStep, DbErr> {
@@ -682,14 +679,7 @@ async fn fan_out_admin_stalled_alert_batch(
         s.fanout_statement_timeout_seconds
     ))
     .await?;
-    let step = fan_out_admin_stalled_alert_batch_in_tx(
-        &tx,
-        s,
-        pending_review_threshold_hours,
-        outbox_id,
-        token,
-    )
-    .await?;
+    let step = fan_out_admin_finalize_batch_in_tx(&tx, s, outbox_id, token).await?;
     if step == BatchStep::LeaseLost {
         tx.rollback().await?;
     } else {
@@ -698,24 +688,15 @@ async fn fan_out_admin_stalled_alert_batch(
     Ok(step)
 }
 
-/// Fan out `admin.stalled_pending_alert` to active verified admins in keyset batches.
-pub async fn fan_out_admin_stalled_alert(
+/// Fan out `admin.finalize_reminder` to active verified admins in keyset batches.
+pub async fn fan_out_admin_finalize_reminder(
     ctx: &AppContext,
     s: &NotificationSettings,
-    pending_review_threshold_hours: i64,
     outbox_id: i64,
     token: Uuid,
 ) -> FanOutResult {
     loop {
-        match fan_out_admin_stalled_alert_batch(
-            &ctx.db,
-            s,
-            pending_review_threshold_hours,
-            outbox_id,
-            token,
-        )
-        .await
-        {
+        match fan_out_admin_finalize_batch(&ctx.db, s, outbox_id, token).await {
             Ok(BatchStep::Done) => return FanOutResult::Done,
             Ok(BatchStep::LeaseLost) => return FanOutResult::LeaseLost,
             Ok(BatchStep::Progress(p)) => {

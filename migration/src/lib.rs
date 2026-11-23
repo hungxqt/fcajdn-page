@@ -10,7 +10,6 @@ mod m20261118_140000_add_vietnamese_trgm_search;
 mod m20261118_150000_add_etag_to_speaker_submission_files;
 mod m20261119_000001_add_email_change_and_account_deactivation;
 mod m20261119_000001_speaker_revocation_and_revision_controls;
-mod m20261120_000001_enable_full_event_removal;
 mod m20261201_000001_extend_users;
 mod m20261215_000001_speakers;
 mod m20261220_000001_events;
@@ -49,6 +48,13 @@ mod m20262005_000001_add_knowledge_hub_and_certificates;
 mod m20262006_000001_add_http_rate_limits;
 mod m20262007_000001_add_event_intake_questions;
 
+mod m20261120_000001_enable_full_event_removal;
+mod m20261120_123145_curated_registration_phase1;
+mod m20261121_000001_add_event_agenda_items;
+mod m20261121_000001_allow_admin_revocation_tracking;
+mod m20261121_000002_allow_revoked_cancel_timestamp;
+mod m20261121_000003_preserve_speaker_withdrawal_timestamps;
+mod m20261122_141653_curated_registration_phase2_contract;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -89,6 +95,12 @@ impl MigratorTrait for Migrator {
             Box::new(m20261119_000001_add_email_change_and_account_deactivation::Migration),
             Box::new(m20261119_000001_speaker_revocation_and_revision_controls::Migration),
             Box::new(m20261120_000001_enable_full_event_removal::Migration),
+            Box::new(m20261120_123145_curated_registration_phase1::Migration),
+            Box::new(m20261121_000001_allow_admin_revocation_tracking::Migration),
+            Box::new(m20261121_000002_allow_revoked_cancel_timestamp::Migration),
+            Box::new(m20261121_000003_preserve_speaker_withdrawal_timestamps::Migration),
+            Box::new(m20261121_000001_add_event_agenda_items::Migration),
+            Box::new(m20261122_141653_curated_registration_phase2_contract::Migration),
             Box::new(m20261903_000001_add_event_announcements::Migration),
             Box::new(m20261904_000001_add_user_speaker_profile_fields::Migration),
             Box::new(m20261905_000001_add_user_totp_mfa::Migration),

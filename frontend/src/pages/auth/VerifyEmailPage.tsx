@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Card } from '../../components/ui/Card';
 import { Alert } from '../../components/ui/Alert';
@@ -23,24 +23,30 @@ export function VerifyEmailPage() {
   const [resending, setResending] = useState(false);
   const [resendSent, setResendSent] = useState(false);
 
+  // React StrictMode runs effects twice in development; the single-use token must only be submitted once.
+  const verification = useRef<{ token: string; promise: Promise<void> } | null>(null);
   useEffect(() => {
     if (!token) return;
-    let active = true;
-    (async () => {
-      try {
-        await apiFetch('/api/v1/auth/verify-email', {
+    if (verification.current?.token !== token) {
+      verification.current = {
+        token,
+        promise: apiFetch<unknown>('/api/v1/auth/verify-email', {
           method: 'POST',
           body: { token },
           skipAuthRedirect: true,
-        });
-        if (active) setStatus('verified');
-      } catch (err) {
+        }).then(() => undefined),
+      };
+    }
+    let active = true;
+    verification.current.promise.then(
+      () => { if (active) setStatus('verified'); },
+      (err: unknown) => {
         if (active) {
           setStatus('error');
           setErrorMsg(getFriendlyErrorMessage(err));
         }
-      }
-    })();
+      },
+    );
     return () => {
       active = false;
     };

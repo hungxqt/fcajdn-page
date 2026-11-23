@@ -24,10 +24,7 @@ use crate::{
     authz::{policies, AccountStatus, Actor, Role},
     errors::{db_sqlstate, AppError},
     models::{
-        _entities::{
-            event_participations, events, speaker_submission_fallbacks, speaker_submissions,
-            user_avatars as user_avatars_entity, users,
-        },
+        _entities::{event_participations, events, user_avatars as user_avatars_entity, users},
         account_verification_audits::{
             self, AuditWithActor, EventKind, NewAudit, VerificationMethod, VerificationSource,
             REASON_MAX_LENGTH,
@@ -36,13 +33,14 @@ use crate::{
         event_participations::ACTIVE_STATUSES,
         events::EventStatus,
         notification_preferences::{Model as NotificationPreference, NotificationType},
-        speaker_submission_fallbacks::{IntentStatus, OutcomeReason},
         user_avatars::{self, AvatarRetiredReason, AvatarStatus},
         user_recovery_codes,
         user_totp_credentials::{self, TotpStatus},
-        users::{Model, RegisterParams, VerificationPurpose},
+        users::{
+            profile_violations_error, Model, ProfilePatch, RegisterParams, VerificationPurpose,
+        },
     },
-    services::{begin_locking_tx, email_ownership_policies, outbox, participation, tokens},
+    services::{begin_locking_tx, email_ownership_policies, participation, tokens},
     settings::AppSettings,
     workers::auth_email::{enqueue_auth_email, AuthEmailArgs, AuthEmailKind},
 };
@@ -113,7 +111,7 @@ fn normalize_audit_reason(reason: Option<&str>) -> Result<Option<String>, AppErr
         return Err(AppError::validation(
             "reason",
             "invalid_reason",
-            "Lý do không được chứa ký tự điều khiển.",
+            "The reason must not contain control characters.",
         ));
     }
     let trimmed = raw.trim();
@@ -124,7 +122,7 @@ fn normalize_audit_reason(reason: Option<&str>) -> Result<Option<String>, AppErr
         return Err(AppError::validation(
             "reason",
             "reason_too_long",
-            "Lý do tối đa 1000 ký tự.",
+            "The reason must not exceed 1,000 characters.",
         ));
     }
     Ok(Some(trimmed.to_string()))
@@ -810,7 +808,7 @@ pub async fn change_password(
         return Err(AppError::validation(
             "new_password",
             "same_as_current",
-            "Mật khẩu mới phải khác mật khẩu hiện tại.",
+            "The new password must differ from the current password.",
         ));
     }
     let password_hash = hash_blocking(new.to_string()).await?;
@@ -874,25 +872,21 @@ pub async fn logout_all(ctx: &AppContext, actor: &Actor) -> Result<(), AppError>
 ///
 /// # Errors
 /// `Unauthorized` when the user vanished; database failures.
-/// Patchable profile fields on `PATCH /api/v1/me` (`API-09`).
+/// Patchable speaker profile fields on `PATCH /api/v1/me` (`API-09`).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct ProfilePatch {
-    pub name: Option<String>,
+pub struct SpeakerProfilePatch {
     pub headline: Option<Option<String>>,
     pub default_speaker_bio: Option<Option<String>>,
     pub github_url: Option<Option<String>>,
-    pub linkedin_url: Option<Option<String>>,
     pub website_url: Option<Option<String>>,
 }
 
-impl ProfilePatch {
+impl SpeakerProfilePatch {
     #[must_use]
     pub const fn is_noop(&self) -> bool {
-        self.name.is_none()
-            && self.headline.is_none()
+        self.headline.is_none()
             && self.default_speaker_bio.is_none()
             && self.github_url.is_none()
-            && self.linkedin_url.is_none()
             && self.website_url.is_none()
     }
 }
@@ -910,9 +904,11 @@ fn canonicalize_optional_https_url(url: Option<String>) -> Option<String> {
 pub async fn update_profile(
     ctx: &AppContext,
     actor: &Actor,
-    patch: ProfilePatch,
+    name: Option<String>,
+    profile: &ProfilePatch,
+    speaker: &SpeakerProfilePatch,
 ) -> Result<Model, AppError> {
-    if patch.is_noop() {
+    if name.is_none() && profile.is_empty() && speaker.is_noop() {
         let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
             return Err(AppError::Unauthorized);
         };
@@ -926,23 +922,26 @@ pub async fn update_profile(
     };
     ensure_active_status(user.account_status()?)?;
 
+    let violations = profile.violations(&user);
+    if !violations.is_empty() {
+        return Err(profile_violations_error(&violations));
+    }
+
     let mut am = user.into_active_model();
-    if let Some(name) = patch.name {
+    if let Some(name) = name {
         am.name = Set(name);
     }
-    if let Some(headline) = patch.headline {
+    profile.apply(&mut am);
+    if let Some(headline) = speaker.headline.clone() {
         am.headline = Set(headline);
     }
-    if let Some(default_speaker_bio) = patch.default_speaker_bio {
+    if let Some(default_speaker_bio) = speaker.default_speaker_bio.clone() {
         am.default_speaker_bio = Set(default_speaker_bio);
     }
-    if let Some(github_url) = patch.github_url {
+    if let Some(github_url) = speaker.github_url.clone() {
         am.github_url = Set(canonicalize_optional_https_url(github_url));
     }
-    if let Some(linkedin_url) = patch.linkedin_url {
-        am.linkedin_url = Set(canonicalize_optional_https_url(linkedin_url));
-    }
-    if let Some(website_url) = patch.website_url {
+    if let Some(website_url) = speaker.website_url.clone() {
         am.website_url = Set(canonicalize_optional_https_url(website_url));
     }
 
@@ -1412,7 +1411,7 @@ pub async fn request_email_change(
         return Err(AppError::validation(
             "new_email",
             "same_as_current",
-            "Email mới phải khác địa chỉ email hiện tại của bạn.",
+            "The new email address must differ from your current email address.",
         ));
     }
 
@@ -1435,7 +1434,7 @@ pub async fn request_email_change(
         return Err(AppError::validation(
             "new_email",
             "same_as_current",
-            "Email mới phải khác địa chỉ email hiện tại của bạn.",
+            "The new email address must differ from your current email address.",
         ));
     }
 
@@ -1617,21 +1616,6 @@ async fn withdraw_speaker_participation_in_tx(
     part: event_participations::Model,
     tx_now: chrono::DateTime<chrono::FixedOffset>,
 ) -> Result<(), AppError> {
-    let sub = speaker_submissions::Entity::find()
-        .filter(speaker_submissions::Column::ParticipationId.eq(part.id))
-        .lock_exclusive()
-        .one(tx)
-        .await?;
-    let fallback = if let Some(ref s) = sub {
-        speaker_submission_fallbacks::Entity::find()
-            .filter(speaker_submission_fallbacks::Column::SubmissionId.eq(s.id))
-            .lock_exclusive()
-            .one(tx)
-            .await?
-    } else {
-        None
-    };
-
     let is_approved = part.status == "approved";
     if is_approved {
         let res = events::Entity::update_many()
@@ -1658,20 +1642,6 @@ async fn withdraw_speaker_participation_in_tx(
     part_am.cancelled_at = Set(Some(tx_now));
     part_am.updated_at = Set(tx_now);
     part_am.update(tx).await?;
-
-    if !is_approved {
-        if let Some(fb) = fallback {
-            if fb.intent_status == IntentStatus::Requested.as_str() {
-                let mut fb_am = fb.into_active_model();
-                fb_am.intent_status = Set(IntentStatus::Cancelled.as_str().to_string());
-                fb_am.outcome_reason =
-                    Set(Some(OutcomeReason::SpeakerWithdrawn.as_str().to_string()));
-                fb_am.resolved_at = Set(Some(tx_now));
-                fb_am.updated_at = Set(tx_now);
-                fb_am.update(tx).await?;
-            }
-        }
-    }
 
     Ok(())
 }
@@ -1724,7 +1694,6 @@ pub async fn deactivate_account(
         };
 
         // Step B: Cancel/withdraw active participations on upcoming published events (`starts_at > tx_now`).
-        let mut outbox_ids = Vec::new();
         for mut ev in locked_events {
             if ev.status != EventStatus::Published.as_str() || ev.starts_at <= tx_now_utc {
                 continue;
@@ -1740,11 +1709,10 @@ pub async fn deactivate_account(
             for part in active_parts {
                 match part.participation_type.as_str() {
                     "attendee" => {
-                        let promoted = participation::deactivate_attendee_participation_in_tx(
-                            &tx, &mut ev, part, tx_now_utc, tx_now,
+                        participation::deactivate_attendee_participation_in_tx(
+                            &tx, &mut ev, part, tx_now_utc,
                         )
                         .await?;
-                        outbox_ids.extend(promoted);
                     }
                     "speaker" => {
                         withdraw_speaker_participation_in_tx(&tx, &mut ev, part, tx_now).await?;
@@ -1903,9 +1871,6 @@ pub async fn deactivate_account(
         am.update(&tx).await?;
 
         tx.commit().await?;
-        for outbox_id in outbox_ids {
-            outbox::enqueue_after_commit(ctx, outbox_id).await;
-        }
         return Ok(());
     }
 

@@ -3,4 +3,4 @@
 /**
  * Cutover-safe & unscanned-event-safe attendance summary on `AdminUserDetailView` (`API-44`).
  */
-export type UserAttendanceSummaryView = { checked_in_attendee_count: number, checked_in_speaker_count: number, tracked_completed_registered_count: number, no_show_count: number, last_checked_in_at: string | null, };
+export type UserAttendanceSummaryView = { checked_in_attendee_count: number, checked_in_speaker_count: number, tracked_completed_registered_count: number, no_show_count: number, cancelled_after_approval: number, admin_revoked: number, last_checked_in_at: string | null, };

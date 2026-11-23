@@ -1,6 +1,6 @@
 import type { ManualEmailType } from '../../../types/api';
 
-type EmailCatalogGroup = 'auth' | 'event' | 'participation' | 'system';
+type EmailCatalogGroup = 'auth' | 'event' | 'participation';
 
 export interface ManualEmailTypeSpec {
   value: ManualEmailType;
@@ -9,13 +9,11 @@ export interface ManualEmailTypeSpec {
   precondition: string;
   requiresEvent: boolean;
   supportsAudience: boolean;
-  previewOnly?: boolean;
   optionalSubmission?: boolean;
   hasDecisionVariant?: boolean;
-  hasFallbackVariant?: boolean;
   hasLocationVariant?: boolean;
   hasTopicVariant?: boolean;
-  hasOutcomeVariant?: boolean;
+  previewOnly?: boolean;
 }
 
 export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
@@ -81,7 +79,7 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
     group: 'event',
     label: 'Event cancellation notice (event_cancelled)',
     precondition:
-      'Database requirement: the event is canceled (cancelled). The recipient must have a valid participation (registered/approved/pending/waitlisted).',
+      'Database requirement: the event is canceled (cancelled). The recipient must have a valid participation (registered/approved/pending).',
     requiresEvent: true,
     supportsAudience: true,
     hasLocationVariant: true,
@@ -116,16 +114,25 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
     supportsAudience: false,
     previewOnly: true,
   },
-  // 3. Registrations / Waitlist / Speakers (7)
+  {
+    value: 'admin_finalize_reminder',
+    group: 'event',
+    label: 'Finalize event reminder for admins (admin_finalize_reminder)',
+    precondition:
+      'Sent automatically to admins when registration closes with pending applications remaining. Preview and test send only.',
+    requiresEvent: true,
+    supportsAudience: false,
+    previewOnly: true,
+  },
+  // 3. Registrations / Speakers (7)
   {
     value: 'attendee_application_received',
     group: 'participation',
     label: 'Attendance application received (attendee_application_received)',
     precondition:
-      'Database requirement: the event is published; the recipient has an attendance application in pending status that has not been promoted from the waitlist.',
+      'Database requirement: the event is published; the recipient has an attendance application in pending status.',
     requiresEvent: true,
     supportsAudience: false,
-    hasFallbackVariant: true,
     hasLocationVariant: true,
   },
   {
@@ -137,41 +144,17 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
     requiresEvent: true,
     supportsAudience: false,
     hasDecisionVariant: true,
-    hasFallbackVariant: true,
     hasLocationVariant: true,
   },
   {
-    value: 'waitlist_joined',
+    value: 'attendee_registration_revoked',
     group: 'participation',
-    label: 'Waitlist confirmation (waitlist_joined)',
+    label: 'Registration revocation notice (attendee_registration_revoked)',
     precondition:
-      'Database requirement: the event is published; the recipient is on the waitlist (waitlisted).',
+      'Database requirement: the event is published; the recipient had a confirmed registration revoked by an admin.',
     requiresEvent: true,
     supportsAudience: false,
     hasLocationVariant: true,
-  },
-  {
-    value: 'waitlist_promoted',
-    group: 'participation',
-    label: 'Waitlist promotion notice (waitlist_promoted)',
-    precondition:
-      'Database requirement: the event is published; the recipient has a pending application that was promoted from the waitlist (promoted_at IS NOT NULL).',
-    requiresEvent: true,
-    supportsAudience: false,
-    hasLocationVariant: true,
-  },
-  {
-    value: 'speaker_fallback_unavailable',
-    group: 'participation',
-    label: 'Fallback attendee slot unavailable (speaker_fallback_unavailable)',
-    precondition:
-      'Database requirement: the speaker has a fallback record (speaker_submission_fallbacks) in unavailable status with an outcome reason.',
-    requiresEvent: true,
-    supportsAudience: false,
-    optionalSubmission: true,
-    hasLocationVariant: true,
-    hasTopicVariant: true,
-    hasOutcomeVariant: true,
   },
   {
     value: 'speaker_submission_received',
@@ -220,33 +203,11 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
     optionalSubmission: true,
     hasTopicVariant: true,
   },
-  // 4. Automatic system notifications (2, preview and test send only)
-  {
-    value: 'extra_slot_allocated',
-    group: 'system',
-    label: 'Extra review slot allocated (extra_slot_allocated)',
-    precondition:
-      'Email sent automatically by the system when an admin allocates a targeted extra slot. Preview and test send only.',
-    requiresEvent: true,
-    supportsAudience: false,
-    previewOnly: true,
-  },
-  {
-    value: 'admin_stalled_pending_alert',
-    group: 'system',
-    label: 'Overdue pending application alert (admin_stalled_pending_alert)',
-    precondition:
-      'Email sent automatically by a scheduled task to admins when pending applications exceed the threshold. Preview and test send only.',
-    requiresEvent: true,
-    supportsAudience: false,
-    previewOnly: true,
-  },
 ];
 
 export const AUTH_SPECS = MANUAL_EMAIL_CATALOG.filter((s) => s.group === 'auth');
 export const EVENT_SPECS = MANUAL_EMAIL_CATALOG.filter((s) => s.group === 'event');
 export const PARTICIPATION_SPECS = MANUAL_EMAIL_CATALOG.filter((s) => s.group === 'participation');
-export const SYSTEM_SPECS = MANUAL_EMAIL_CATALOG.filter((s) => s.group === 'system');
 
 export function getSpec(emailType: ManualEmailType): ManualEmailTypeSpec {
   return (

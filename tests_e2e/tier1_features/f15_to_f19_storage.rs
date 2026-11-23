@@ -316,7 +316,7 @@ async fn test_f16_05_upload_window_deadline_enforced() {
 
         let now = chrono::Utc::now();
         let past = (now - chrono::Duration::hours(1)).to_rfc3339();
-        let params = CreateTestEventParams::default().with_deadlines(None, None, None, Some(past));
+        let params = CreateTestEventParams::default().with_deadlines(None, None, Some(past));
         let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;
 
         let user_client = TestClient::new(&server, Some(&user.token));

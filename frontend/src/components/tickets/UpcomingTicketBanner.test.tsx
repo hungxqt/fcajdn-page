@@ -13,7 +13,8 @@ function registration(startsAt: string, endsAt: string, status: RegistrationView
     registered_at: status === 'registered' ? '2026-11-01T00:00:00Z' : null,
     cancelled_at: null,
     can_cancel_until: null,
-    waitlist_position: null,
+    checked_in_at: null,
+    closed_reason: null,
     application: null,
     event: {
       id: 'event-1',

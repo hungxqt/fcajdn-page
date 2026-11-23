@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, Calendar, MessageSquare, Ticket } from 'lucide-react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
-import { Badge, Card } from '../ui/Card';
+import { Card } from '../ui/Card';
 import { EmptyState, LoadingState } from '../ui/Feedback';
 import { Pagination } from '../ui/Pagination';
 import { NativeSelect } from '../ui/NativeSelect';
@@ -11,11 +11,10 @@ import { inMonth, monthOptions, sortByEventStart, sortUpcomingThenPast } from '.
 import { registrationTone } from '../../lib/statusTone';
 import { StatusPill } from '../ui/StatusPill';
 import { formatEventCardDate, formatEventTime } from '../../lib/eventFormat';
-import type { ListResponse, MyRegistrationApplicationView, RegistrationView } from '../../types/api';
+import type { ListResponse, RegistrationView } from '../../types/api';
 
 export type RegistrationFilterStatus =
   | 'all'
-  | 'waitlisted'
   | 'pending'
   | 'registered'
   | 'rejected'
@@ -34,8 +33,6 @@ export type RegistrationSortOption =
 
 function registrationStatusLabel(effectiveStatus: string, rawStatus?: RegistrationView['status']): string {
   switch (effectiveStatus) {
-    case 'waitlisted': return 'Waitlisted';
-    case 'waitlist_expired': return 'Waitlist expired';
     case 'pending': return 'Pending review';
     case 'registered': return 'Approved';
     case 'rejected': return 'Rejected';
@@ -101,7 +98,6 @@ export function RegistrationsTab({
             onChange={(e) => onStatusChange(e.target.value as RegistrationFilterStatus)}
           >
             <option value="all">All statuses</option>
-            <option value="waitlisted">Waitlisted</option>
             <option value="pending">Pending review</option>
             <option value="registered">Approved</option>
             <option value="rejected">Rejected</option>
@@ -175,23 +171,6 @@ export function RegistrationsTab({
                 reg.event.status === 'published' &&
                 (!reg.can_cancel_until ||
                   new Date(reg.can_cancel_until).getTime() > nowMs);
-              const canLeaveWaitlist =
-                reg.status === 'waitlisted' &&
-                effective === 'waitlisted' &&
-                reg.event.status === 'published' &&
-                (!reg.can_cancel_until ||
-                  new Date(reg.can_cancel_until).getTime() > nowMs);
-              const fromFallback = reg.application?.source_type === 'speaker_fallback';
-              const promoted = Boolean(reg.application?.promoted_at);
-              const hasTargetedExtraPending = Boolean(
-                (reg as RegistrationView & { has_targeted_extra_slot?: boolean })
-                  .has_targeted_extra_slot ||
-                  (
-                    reg.application as
-                      | (MyRegistrationApplicationView & { promotion_mode?: string | null })
-                      | null
-                  )?.promotion_mode === 'targeted_extra',
-              );
               const canCancelConfirmed =
                 reg.status === 'registered' &&
                 effective === 'registered' &&
@@ -199,13 +178,16 @@ export function RegistrationsTab({
                 (!reg.can_cancel_until ||
                   new Date(reg.can_cancel_until).getTime() > nowMs);
               const eventStartsMs = new Date(reg.event.starts_at).getTime();
+              const converted = reg.closed_reason === 'converted_to_speaker';
               const canReapply =
+                !converted &&
                 (reg.status === 'rejected' || reg.status === 'cancelled') &&
                 reg.event.status === 'published' &&
                 (!Number.isFinite(eventStartsMs) || eventStartsMs > nowMs);
               const canViewTicket =
-                reg.status === 'registered' ||
-                (reg.status === 'cancelled' && Boolean(reg.registered_at));
+                !converted &&
+                (reg.status === 'registered' ||
+                  (reg.status === 'cancelled' && Boolean(reg.registered_at)));
               const canExportRowIcs =
                 reg.status === 'registered' &&
                 (reg.event.status === 'published' ||
@@ -222,23 +204,11 @@ export function RegistrationsTab({
               const past = effective === 'event_completed' || effective === 'event_cancelled' || (Number.isFinite(eventEndsMs) && nowMs >= eventEndsMs);
               const date = formatEventCardDate(reg.event.starts_at);
               const note =
-                effective === 'waitlisted'
-                  ? reg.waitlist_position
-                    ? `You are #${reg.waitlist_position} on the waitlist. You move to review when a spot opens`
-                    : 'You move to review when a spot opens'
-                  : effective === 'pending' && hasTargetedExtraPending
-                    ? 'Extra slot granted, waiting for organizer review'
-                    : effective === 'pending' && promoted
-                      ? 'Promoted from the waitlist, waiting for organizer review'
-                      : effective === 'pending'
-                        ? 'Waiting for organizer review'
-                        : effective === 'waitlist_expired'
-                          ? 'The event started while you were on the waitlist'
-                          : effective === 'application_expired'
-                            ? 'The event started before your application was reviewed'
-                            : reg.status === 'rejected' && reg.application?.review_note
-                              ? reg.application.review_note
-                              : null;
+                effective === 'pending'
+                  ? 'Waiting for organizer review'
+                  : effective === 'application_expired'
+                    ? 'The event started before your application was reviewed'
+                    : null;
 
               return (
                 <Card key={reg.id} compact data-slot="registration-card" data-phase={past ? 'past' : 'upcoming'}>
@@ -251,10 +221,13 @@ export function RegistrationsTab({
 
                     <div className="ui-flex ui-flex-col ui-gap-2 min-w-0 md:col-span-6">
                       <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-                        <StatusPill tone={registrationTone(effective)}>
-                          {registrationStatusLabel(effective, reg.status)}
-                        </StatusPill>
-                        {fromFallback ? <Badge tone="outline">From speaker proposal</Badge> : null}
+                        {converted ? (
+                          <StatusPill tone="info">Converted to speaker</StatusPill>
+                        ) : (
+                          <StatusPill tone={registrationTone(effective)}>
+                            {registrationStatusLabel(effective, reg.status)}
+                          </StatusPill>
+                        )}
                       </div>
                       <Link
                         to={`/events/${reg.event.id}`}
@@ -268,6 +241,12 @@ export function RegistrationsTab({
                         <span><span className="sr-only">Ends </span>{formatEventTime(reg.event.ends_at)}</span>
                         <span className="text-xs font-normal text-text-muted">GMT+7</span>
                       </span>
+                      {converted ? (
+                        <p className="ui-m-0 text-sm text-text-muted" role="note">
+                          You are a speaker at this event. Your speaker ticket is under{' '}
+                          <Link to="/me/participations?tab=submissions" className="underline">My proposals</Link>.
+                        </p>
+                      ) : null}
                       {note ? (
                         <p className={`ui-m-0 text-sm ${reg.status === 'rejected' ? 'text-status-error-text' : 'text-text-muted'}`} role="note">{note}</p>
                       ) : null}
@@ -307,9 +286,6 @@ export function RegistrationsTab({
                       ) : null}
                       {canWithdrawPending ? (
                         <Button variant="destructive-outline" size="sm" onClick={() => onRequestCancel(reg)}>Withdraw</Button>
-                      ) : null}
-                      {canLeaveWaitlist ? (
-                        <Button variant="destructive-outline" size="sm" onClick={() => onRequestCancel(reg)}>Leave waitlist</Button>
                       ) : null}
                       {canCancelConfirmed ? (
                         <Button variant="destructive-outline" size="sm" onClick={() => onRequestCancel(reg)}>Cancel</Button>

@@ -26,7 +26,6 @@ import {
   TableRow,
 } from "../ui/shadcn/table";
 import {
-  capacitySourceLabel,
   computeEffectiveRegistrationStatus,
   formatCheckInRosterStatus,
   formatEventDateTime,
@@ -110,17 +109,6 @@ export function AdminEventAttendeesTab({
     () => (showSelection ? selectedIds.filter((id) => selectableById.has(id)) : []),
     [selectedIds, selectableById, showSelection],
   );
-  const selectedRows = useMemo(
-    () =>
-      effectiveSelectedIds
-        .map((id) => selectableById.get(id))
-        .filter((row): row is AttendeeListResponse["data"][number] => Boolean(row)),
-    [effectiveSelectedIds, selectableById],
-  );
-  const extraSlotSelectedCount = selectedRows.filter(
-    (row) => row.capacity_source === "targeted_extra",
-  ).length;
-  const generalSelectedCount = selectedRows.length - extraSlotSelectedCount;
   const allVisibleSelected =
     selectableRows.length > 0 &&
     selectableRows.every((row) => effectiveSelectedIds.includes(row.id));
@@ -131,35 +119,36 @@ export function AdminEventAttendeesTab({
   };
 
   const setRowSelected = (id: string, checked: boolean) => {
-    setBatchSuccessMsg(null);
-    if (!checked) {
-      setSelectedIds((prev) => prev.filter((item) => item !== id));
-      setSelectionNotice(null);
-      return;
-    }
-    if (effectiveSelectedIds.includes(id)) return;
-    if (effectiveSelectedIds.length >= MAX_BATCH_REVIEW) {
-      setSelectionNotice(`Each batch review supports at most ${MAX_BATCH_REVIEW} applications.`);
-      return;
-    }
-    setSelectedIds([...effectiveSelectedIds, id]);
     setSelectionNotice(null);
+    setSelectedIds((prev) => {
+      const filtered = prev.filter((item) => selectableById.has(item));
+      if (!checked) {
+        return filtered.filter((item) => item !== id);
+      }
+      if (filtered.includes(id)) return filtered;
+      if (filtered.length >= MAX_BATCH_REVIEW) {
+        setSelectionNotice(
+          `Batch review accepts at most ${MAX_BATCH_REVIEW} applications at a time.`,
+        );
+        return filtered;
+      }
+      return [...filtered, id];
+    });
   };
 
   const handleSelectAll = (checked: boolean) => {
-    setBatchSuccessMsg(null);
-    if (!checked || allVisibleSelected) {
+    setSelectionNotice(null);
+    if (!checked) {
       setSelectedIds([]);
-      setSelectionNotice(null);
       return;
     }
-    const nextIds = selectableRows.slice(0, MAX_BATCH_REVIEW).map((row) => row.id);
-    setSelectedIds(nextIds);
+    const next = selectableRows.slice(0, MAX_BATCH_REVIEW).map((row) => row.id);
     if (selectableRows.length > MAX_BATCH_REVIEW) {
-      setSelectionNotice(`Selected up to ${MAX_BATCH_REVIEW} applications for this batch.`);
-    } else {
-      setSelectionNotice(null);
+      setSelectionNotice(
+        `Selected the first ${MAX_BATCH_REVIEW} applications (batch limit is ${MAX_BATCH_REVIEW}).`,
+      );
     }
+    setSelectedIds(next);
   };
 
   const handleBatchSuccess = async (res: BatchReviewRegistrationsView) => {
@@ -178,12 +167,8 @@ export function AdminEventAttendeesTab({
         res.already_target_count > 0
           ? ` (${res.already_target_count} already rejected)`
           : "";
-      const promotedNote =
-        res.waitlist_promoted_count > 0
-          ? `; auto-promoted ${res.waitlist_promoted_count} from waitlist`
-          : "";
       setBatchSuccessMsg(
-        `Batch rejected ${res.rejected_count}/${res.processed_count} applications${alreadyNote}${promotedNote}.`,
+        `Batch rejected ${res.rejected_count}/${res.processed_count} applications${alreadyNote}.`,
       );
     }
     await onBatchRefresh();
@@ -226,11 +211,6 @@ export function AdminEventAttendeesTab({
               onStatusChange(e.target.value as RegistrationStatus);
             }}
           >
-            {attendees?.summary?.waitlisted !== undefined ? (
-              <option value="waitlisted">
-                Waitlisted ({attendees.summary.waitlisted})
-              </option>
-            ) : null}
             <option value="pending">
               Pending review
               {attendees?.summary ? ` (${attendees.summary.pending})` : ""}
@@ -390,11 +370,6 @@ export function AdminEventAttendeesTab({
                             ? `Submitted: ${formatEventDateTime(row.applied_at)}`
                             : "Submitted: —"}
                         </div>
-                        {row.capacity_source === "targeted_extra" ? (
-                          <Badge tone="outline">
-                            {capacitySourceLabel(row.capacity_source)}
-                          </Badge>
-                        ) : null}
                       </div>
                     }
                     actions={
@@ -512,12 +487,6 @@ export function AdminEventAttendeesTab({
               <div className="text-sm text-text-strong">
                 Selected <strong className="tabular-nums">{effectiveSelectedIds.length}</strong>{" "}
                 {effectiveSelectedIds.length === 1 ? "application" : "applications"}
-                {extraSlotSelectedCount > 0 ? (
-                  <span className="text-text-muted">
-                    {" "}
-                    · {generalSelectedCount} general + {extraSlotSelectedCount} extra slot
-                  </span>
-                ) : null}
               </div>
               <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
                 <Button
@@ -559,8 +528,6 @@ export function AdminEventAttendeesTab({
         eventId={event.id}
         eventTitle={event.title}
         registrationIds={effectiveSelectedIds}
-        generalSelectedCount={generalSelectedCount}
-        extraSlotSelectedCount={extraSlotSelectedCount}
         capacity={event.capacity}
         generalRegisteredCount={generalRegisteredCount}
         onClose={() => setBatchDecision(null)}

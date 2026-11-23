@@ -122,7 +122,10 @@ pub fn format_prometheus(
         "event_platform_snapshot_age_seconds",
         "Age in seconds of the cached operational PostgreSQL snapshot.",
     );
-    let _ = writeln!(out, "event_platform_snapshot_age_seconds {snapshot_age_secs}");
+    let _ = writeln!(
+        out,
+        "event_platform_snapshot_age_seconds {snapshot_age_secs}"
+    );
 
     // Outbox
     push_gauge_header(
@@ -250,38 +253,30 @@ pub fn format_prometheus(
         "Detected domain data invariant violations.",
     );
     for (label, value) in [
-        ("registration_counter_drift", snapshot.registration_counter_drift),
+        (
+            "registration_counter_drift",
+            snapshot.registration_counter_drift,
+        ),
         (
             "approved_speaker_count_drift",
             snapshot.approved_speaker_count_drift,
         ),
-        ("published_without_outbox", snapshot.published_without_outbox),
+        (
+            "published_without_outbox",
+            snapshot.published_without_outbox,
+        ),
         (
             "attendee_without_application",
             snapshot.attendee_without_application,
         ),
-        ("attendee_decision_mismatch", snapshot.attendee_decision_mismatch),
+        (
+            "attendee_decision_mismatch",
+            snapshot.attendee_decision_mismatch,
+        ),
         ("attendee_self_review", snapshot.attendee_self_review),
         (
             "active_participation_duplicates",
             snapshot.active_participation_duplicates,
-        ),
-        (
-            "waitlisted_with_active_conflict",
-            snapshot.waitlisted_with_active_conflict,
-        ),
-        (
-            "waitlisted_without_application",
-            snapshot.waitlisted_without_application,
-        ),
-        ("orphan_requested_fallbacks", snapshot.orphan_requested_fallbacks),
-        (
-            "activated_fallback_mismatch",
-            snapshot.activated_fallback_mismatch,
-        ),
-        (
-            "v110_capacity_invariant_drift",
-            snapshot.v110_capacity_invariant_drift,
         ),
     ] {
         let _ = writeln!(

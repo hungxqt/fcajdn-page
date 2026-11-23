@@ -238,7 +238,7 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
     expect(partRender.container.querySelector('[style]')).toBeNull();
     partRender.unmount();
 
-    // 2. EventDetailPage visibility gating (guest, pending, waitlisted, upcoming -> hidden & zero API-78 calls)
+    // 2. EventDetailPage visibility gating (guest, pending, upcoming -> hidden & zero API-78 calls)
     vi.restoreAllMocks();
     let myFeedbackGets = 0;
     let eventOverallPuts = 0;
@@ -270,6 +270,8 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
         session_room: null,
         display_order: 1,
         shared_slide: null,
+        recording_url: null,
+        repo_url: null,
         speaker: {
           id: 'u-other-spk',
           name: 'Trần Diễn Giả',
@@ -293,6 +295,8 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
         session_room: null,
         display_order: 2,
         shared_slide: null,
+        recording_url: null,
+        repo_url: null,
         speaker: {
           id: 'u-att',
           name: 'Attendee One',
@@ -354,7 +358,6 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
               registered_count: 50,
               seats_remaining: 50,
               registration_closes_at: null,
-              cancellation_deadline: null,
               speaker_application_window: { enabled: false, closes_at: null, is_open: false },
               speaker_materials_closes_at: null,
               max_speakers: null,
@@ -452,9 +455,9 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
     expect(myFeedbackGets).toBe(0);
     guestRender.unmount();
 
-    // 2b. Signed-in pending / waitlisted / upcoming -> hidden
+    // 2b. Signed-in pending / upcoming -> hidden
     saveSession('attendee-token', 3600);
-    for (const st of ['pending', 'waitlisted'] as const) {
+    for (const st of ['pending'] as const) {
       currentViewer = {
         can_manage: false,
         participation: { type: 'attendee', status: st, registration_id: 'r-1', submission_id: null },
@@ -758,7 +761,7 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/events/ev-adm-fb') {
+      if (url === '/api/v1/events/ev-adm-fb' || url === '/api/v1/admin/events/ev-adm-fb') {
         return new Response(
           JSON.stringify({
             id: 'ev-adm-fb',
@@ -773,7 +776,6 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
             registered_count: 40,
             seats_remaining: 20,
             registration_closes_at: null,
-            cancellation_deadline: null,
             speaker_application_window: { enabled: false, closes_at: null, is_open: false },
             speaker_materials_closes_at: null,
             max_speakers: null,

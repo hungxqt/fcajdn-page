@@ -118,8 +118,7 @@ where
             }
             return Ok(Self(current));
         }
-        if current.actor.status != AccountStatus::Active
-            || current.user.email_verified_at.is_none()
+        if current.actor.status != AccountStatus::Active || current.user.email_verified_at.is_none()
         {
             return Err(AppError::Forbidden.into());
         }

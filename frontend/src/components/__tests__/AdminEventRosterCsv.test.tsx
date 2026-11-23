@@ -12,6 +12,7 @@ function makeEvent(): EventView {
     id: 'ev-roster-1',
     title: 'Hội nghị AI & Rust',
     description: 'Mô tả sự kiện.',
+    selection_criteria_note: null,
     status: 'published',
     starts_at: '2027-04-10T02:00:00Z',
     ends_at: '2027-04-10T05:00:00Z',
@@ -25,9 +26,9 @@ function makeEvent(): EventView {
     capacity: 100,
     registered_count: 10,
     seats_remaining: 90,
+    registration_opens_at: null,
     registration_closes_at: null,
-    registration_window: { closes_at: null, is_open: true, waitlist_available: false },
-    cancellation_deadline: null,
+    registration_window: { opens_at: null, closes_at: null, is_open: true },
     speaker_application_window: { enabled: true, closes_at: null, is_open: true },
     speaker_materials_closes_at: null,
     max_speakers: 5,
@@ -37,6 +38,11 @@ function makeEvent(): EventView {
     published_at: '2027-01-01T00:00:00Z',
     cancelled_at: null,
     cancellation_reason: null,
+    has_recap: false,
+    has_recording: false,
+    recap_markdown: null,
+    recording_url: null,
+    intake_questions: [],
     created_at: '2026-12-01T00:00:00Z',
     updated_at: '2027-01-01T00:00:00Z',
     viewer: null,
@@ -69,6 +75,17 @@ function makeDeactivatedUser(): AdminUserDetailView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
     registration_count: 2,
     speaker_submission_count: 0,
     pending_application_count: 0,
@@ -78,6 +95,8 @@ function makeDeactivatedUser(): AdminUserDetailView {
       checked_in_speaker_count: 0,
       tracked_completed_registered_count: 0,
       no_show_count: 0,
+      cancelled_after_approval: 0,
+      admin_revoked: 0,
       last_checked_in_at: null,
     },
     ownership_audit: {
@@ -120,7 +139,7 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
       if (url.includes('/roster.csv')) {
         return csvHandler(url, init);
       }
-      if (url.endsWith(`/api/v1/events/${ev.id}`)) {
+      if (url.endsWith(`/api/v1/events/${ev.id}`) || url.endsWith(`/api/v1/admin/events/${ev.id}`)) {
         return jsonResponse(ev);
       }
       if (url.includes('/registrations')) {
@@ -128,7 +147,6 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
         return jsonResponse({
           data: [],
           summary: {
-            waitlisted: 0,
             pending: 0,
             registered: 0,
             checked_in: 0,
@@ -138,36 +156,6 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
             seats_remaining: 100,
           },
           meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 },
-        });
-      }
-      if (url.includes('/capacity')) {
-        return jsonResponse({
-          event_id: ev.id,
-          event_status: 'published',
-          is_expired: false,
-          base_capacity: 100,
-          venue_capacity_limit: null,
-          effective_venue_limit: 100,
-          general_registered_count: 10,
-          general_seats_remaining: 90,
-          eligible_general_pending_count: 0,
-          open_general_review_slots: 90,
-          over_staged_general_pending_count: 0,
-          targeted_pending_count: 0,
-          allocated_extra_count: 0,
-          active_allocated_extra_count: 0,
-          consumed_extra_count: 0,
-          expired_extra_count: 0,
-          released_extra_count: 0,
-          active_extra_capacity: 0,
-          effective_capacity: 100,
-          total_registered_count: 10,
-          eligible_waitlist_count: 0,
-          stalled_pending_count: 0,
-          oldest_pending_age_seconds: null,
-          pending_review_threshold_hours: 24,
-          auto_promoted_count: 0,
-          recent_audits: [],
         });
       }
       if (url.includes('/notification-summary')) {
@@ -263,7 +251,7 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
   it('surfaces JSON error Alert on CSV export failure without creating Blob URL, supports ?q= search and ManualEmailModal', async () => {
     const attendeeQueries: string[] = [];
     mockEventDetailFetch(
-      () => jsonResponse({ error: 'service_unavailable', description: 'Tải cao tạm thời.' }, 503),
+      () => jsonResponse({ error: 'service_unavailable', description: 'Temporary high load.' }, 503),
       attendeeQueries,
     );
     const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:unused');

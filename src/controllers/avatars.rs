@@ -93,11 +93,11 @@ fn map_avatar_err(err: AvatarError) -> Result<Response> {
         AvatarError::InvalidIfMatch => Ok(error_detail_response(
             StatusCode::BAD_REQUEST,
             "invalid_request",
-            "Yêu cầu không hợp lệ.",
+            "The request is invalid.",
             Some(json!({
                 "if_match": [{
                     "code": "invalid_precondition",
-                    "message": "Tiêu đề If-Match không hợp lệ."
+                    "message": "The If-Match header is invalid."
                 }]
             })),
             None,
@@ -107,7 +107,7 @@ fn map_avatar_err(err: AvatarError) -> Result<Response> {
         } => Ok(error_detail_response(
             StatusCode::TOO_MANY_REQUESTS,
             "too_many_requests",
-            "Bạn thao tác quá nhanh. Vui lòng chờ một lát rồi thử lại.",
+            "You are doing that too quickly. Wait a moment and try again.",
             None,
             Some(retry_after_seconds.max(1).to_string()),
         )),

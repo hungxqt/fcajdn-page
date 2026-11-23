@@ -45,7 +45,7 @@ fn validate_rating(field: &'static str, rating: i64) -> Result<i16, AppError> {
         return Err(AppError::validation_with_params(
             field,
             "out_of_range",
-            "Số sao đánh giá phải từ 1 đến 5.",
+            "The rating must be between 1 and 5 stars.",
             json!({ "min": 1, "max": 5 }),
         ));
     }
@@ -53,7 +53,7 @@ fn validate_rating(field: &'static str, rating: i64) -> Result<i16, AppError> {
         AppError::validation_with_params(
             field,
             "out_of_range",
-            "Số sao đánh giá phải từ 1 đến 5.",
+            "The rating must be between 1 and 5 stars.",
             json!({ "min": 1, "max": 5 }),
         )
     })
@@ -70,7 +70,7 @@ fn normalize_optional_comment(
         AppError::validation(
             "comment",
             "contains_nul",
-            "Nhận xét không được chứa ký tự NUL.",
+            "The comment must not contain a NUL character.",
         )
     })?;
     if cleaned.is_empty() {
@@ -80,7 +80,7 @@ fn normalize_optional_comment(
         return Err(AppError::validation_with_params(
             "comment",
             "length",
-            &format!("Nhận xét tối đa {max_length} ký tự."),
+            &format!("The comment must not exceed {max_length} characters."),
             json!({ "max": max_length }),
         ));
     }
@@ -750,7 +750,7 @@ impl AdminFeedbackScope {
             Some(_) => Err(AppError::validation(
                 "scope",
                 "invalid_scope",
-                "Giá trị scope không hợp lệ.",
+                "The scope value is invalid.",
             )),
         }
     }
@@ -771,14 +771,14 @@ fn parse_optional_rating_filter(raw: Option<&str>) -> Result<Option<i16>, AppErr
         AppError::validation(
             "rating",
             "invalid_rating",
-            "Giá trị rating phải từ 1 đến 5.",
+            "The rating value must be between 1 and 5.",
         )
     })?;
     if !(1..=5).contains(&parsed) {
         return Err(AppError::validation_with_params(
             "rating",
             "invalid_rating",
-            "Giá trị rating phải từ 1 đến 5.",
+            "The rating value must be between 1 and 5.",
             json!({ "min": 1, "max": 5 }),
         ));
     }
@@ -791,7 +791,7 @@ fn parse_optional_submission_pid(raw: Option<&str>) -> Result<Option<Uuid>, AppE
             AppError::validation(
                 "submission_id",
                 "invalid_submission_id",
-                "Giá trị submission_id không hợp lệ.",
+                "The submission_id value is invalid.",
             )
         })
     })
@@ -826,7 +826,7 @@ pub async fn admin_list_event_feedback(
         return Err(AppError::validation(
             "submission_id",
             "invalid_submission_id",
-            "Chỉ lọc theo submission_id khi scope=sessions.",
+            "Filter by submission_id only when scope=sessions.",
         ));
     }
 

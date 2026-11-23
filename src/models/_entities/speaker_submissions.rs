@@ -39,12 +39,12 @@ pub struct Model {
     pub recording_url: Option<String>,
     pub repo_url: Option<String>,
     pub resources_locked_by_admin: bool,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub private_notes: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
-    #[sea_orm(has_many = "super::attendee_applications::Entity")]
-    AttendeeApplications,
     #[sea_orm(
         belongs_to = "super::event_participations::Entity",
         from = "(Column::ParticipationId, Column::ParticipationType)",
@@ -55,8 +55,6 @@ pub enum Relation {
     EventParticipations,
     #[sea_orm(has_many = "super::speaker_session_feedbacks::Entity")]
     SpeakerSessionFeedbacks,
-    #[sea_orm(has_one = "super::speaker_submission_fallbacks::Entity")]
-    SpeakerSubmissionFallbacks,
     #[sea_orm(has_many = "super::speaker_submission_files::Entity")]
     SpeakerSubmissionFiles,
     #[sea_orm(
@@ -69,12 +67,6 @@ pub enum Relation {
     Users,
 }
 
-impl Related<super::attendee_applications::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::AttendeeApplications.def()
-    }
-}
-
 impl Related<super::event_participations::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EventParticipations.def()
@@ -84,12 +76,6 @@ impl Related<super::event_participations::Entity> for Entity {
 impl Related<super::speaker_session_feedbacks::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpeakerSessionFeedbacks.def()
-    }
-}
-
-impl Related<super::speaker_submission_fallbacks::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::SpeakerSubmissionFallbacks.def()
     }
 }
 

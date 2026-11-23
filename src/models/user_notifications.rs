@@ -14,10 +14,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::{
-    authz::policies,
-    errors::AppError,
-    extractors::listing::PageParams,
-    models::_entities::events,
+    authz::policies, errors::AppError, extractors::listing::PageParams, models::_entities::events,
     services::fetch_page,
 };
 
@@ -93,7 +90,14 @@ impl Model {
         user_id: i64,
         unread_only: bool,
         page: PageParams,
-    ) -> Result<(Vec<UserNotificationRow>, loco_rs::controller::views::pagination::PagerMeta, i64), AppError> {
+    ) -> Result<
+        (
+            Vec<UserNotificationRow>,
+            loco_rs::controller::views::pagination::PagerMeta,
+            i64,
+        ),
+        AppError,
+    > {
         let mut select = Entity::find().filter(Column::UserId.eq(user_id));
         if unread_only {
             select = select.filter(Column::ReadAt.is_null());

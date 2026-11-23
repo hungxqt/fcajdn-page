@@ -54,7 +54,7 @@ fn parse_rfc3339_opt(
             AppError::validation(
                 field,
                 "invalid_datetime",
-                "Định dạng thời gian RFC3339 không hợp lệ.",
+                "The timestamp must use valid RFC 3339 format.",
             )
         })
 }
@@ -76,7 +76,7 @@ impl AuditLogFilter {
         let action = match action.map(str::trim).filter(|s| !s.is_empty()) {
             None => None,
             Some(v) => Some(AuditAction::from_str(v).map_err(|_| {
-                AppError::validation("action", "invalid_action", "Giá trị action không hợp lệ.")
+                AppError::validation("action", "invalid_action", "The action value is invalid.")
             })?),
         };
         let target_type = match target_type.map(str::trim).filter(|s| !s.is_empty()) {
@@ -85,14 +85,14 @@ impl AuditLogFilter {
                 AppError::validation(
                     "target_type",
                     "invalid_target_type",
-                    "Giá trị target_type không hợp lệ.",
+                    "The target_type value is invalid.",
                 )
             })?),
         };
         let actor_id = match actor_id.map(str::trim).filter(|s| !s.is_empty()) {
             None => None,
             Some(v) => Some(Uuid::parse_str(v).map_err(|_| {
-                AppError::validation("actor_id", "invalid_uuid", "actor_id phải là UUID hợp lệ.")
+                AppError::validation("actor_id", "invalid_uuid", "actor_id must be a valid UUID.")
             })?),
         };
         let target_id = match target_id.map(str::trim).filter(|s| !s.is_empty()) {
@@ -101,7 +101,7 @@ impl AuditLogFilter {
                 AppError::validation(
                     "target_id",
                     "invalid_uuid",
-                    "target_id phải là UUID hợp lệ.",
+                    "target_id must be a valid UUID.",
                 )
             })?),
         };
@@ -112,7 +112,7 @@ impl AuditLogFilter {
                 return Err(AppError::validation(
                     "to",
                     "after_from",
-                    "Thời điểm kết thúc phải lớn hơn hoặc bằng thời điểm bắt đầu.",
+                    "The end time must be greater than or equal to the start time.",
                 ));
             }
         }
@@ -400,8 +400,8 @@ pub async fn list_with_cursor(
         };
 
         for p in parts {
-            let user_name = p_users.get(&p.user_id).map_or("Người dùng", String::as_str);
-            let event_title = p_events.get(&p.event_id).map_or("Sự kiện", String::as_str);
+            let user_name = p_users.get(&p.user_id).map_or("User", String::as_str);
+            let event_title = p_events.get(&p.event_id).map_or("Event", String::as_str);
             reg_display_by_pid.insert(p.pid, format!("{user_name} — {event_title}"));
         }
     }
@@ -417,15 +417,15 @@ pub async fn list_with_cursor(
             match AuditTargetType::from_str(&audit.target_type) {
                 Ok(AuditTargetType::User) => match users_by_pid.get(&audit.target_pid) {
                     Some(u) => (u.name.clone(), true),
-                    None => ("Người dùng không còn tồn tại".to_string(), false),
+                    None => ("User no longer exists".to_string(), false),
                 },
                 Ok(AuditTargetType::Event) => match events_by_pid.get(&audit.target_pid) {
                     Some(e) => (e.title.clone(), true),
                     None => {
                         let default_label = if audit.action == "event.draft_deleted" {
-                            "Bản nháp đã xóa"
+                            "Deleted draft"
                         } else {
-                            "Sự kiện đã xóa"
+                            "Deleted event"
                         };
                         let fallback = audit
                             .metadata
@@ -439,11 +439,11 @@ pub async fn list_with_cursor(
                 Ok(AuditTargetType::Registration) => {
                     match reg_display_by_pid.get(&audit.target_pid) {
                         Some(label) => (label.clone(), true),
-                        None => ("Đăng ký không còn tồn tại".to_string(), false),
+                        None => ("Registration no longer exists".to_string(), false),
                     }
                 }
                 Ok(AuditTargetType::Policy) => (
-                    "Chính sách sở hữu email".to_string(),
+                    "Email ownership policy".to_string(),
                     audit.target_pid == EMAIL_OWNERSHIP_POLICY_TARGET_PID,
                 ),
                 Err(_) => (audit.target_pid.to_string(), false),

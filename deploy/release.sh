@@ -152,11 +152,13 @@ fi
 
 events_exists="$(psql_owner -tAc "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'events')" | tr -d '[:space:]')"
 migrations_exists="$(psql_owner -tAc "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'seaql_migrations')" | tr -d '[:space:]')"
+# Curated registration (Phase 1 wipes the event domain, Phase 2 drops the legacy waitlist schema):
+# both are irreversible, so they must only run in a --maintenance window (verified backup first).
 pending_non_compat=""
 m5_pending=f
 if [ "$events_exists" = "t" ]; then
   if [ "$migrations_exists" != "t" ]; then
-    pending_non_compat="m20261301_000001_event_participations,m20261302_000001_backfill_speakers,m20261303_000001_transition_user_roles,m20261305_000001_contract_legacy_speaker,m20261401_000001_attendee_applications,m20261402_000001_attendee_notification_types"
+    pending_non_compat="m20261301_000001_event_participations,m20261302_000001_backfill_speakers,m20261303_000001_transition_user_roles,m20261305_000001_contract_legacy_speaker,m20261401_000001_attendee_applications,m20261402_000001_attendee_notification_types,m20261120_123145_curated_registration_phase1,m20261122_141653_curated_registration_phase2_contract"
     m5_pending=t
   else
     pending_non_compat="$(psql_owner -tAc "
@@ -167,7 +169,9 @@ if [ "$events_exists" = "t" ]; then
         ('m20261303_000001_transition_user_roles'),
         ('m20261305_000001_contract_legacy_speaker'),
         ('m20261401_000001_attendee_applications'),
-        ('m20261402_000001_attendee_notification_types')
+        ('m20261402_000001_attendee_notification_types'),
+        ('m20261120_123145_curated_registration_phase1'),
+        ('m20261122_141653_curated_registration_phase2_contract')
       ) AS req(v)
       WHERE NOT EXISTS (SELECT 1 FROM public.seaql_migrations m WHERE m.version = req.v)
     " | tr -d '[:space:]')"

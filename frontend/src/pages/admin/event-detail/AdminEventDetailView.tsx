@@ -3,6 +3,7 @@ import { useRef } from "react";
 import { ScrollText } from "lucide-react";
 import { AdminPage } from "../../../components/admin/AdminPage";
 import { AdminEventAttendeesTab } from "../../../components/admin/AdminEventAttendeesTab";
+import { AdminEventAgendaTab } from "../../../components/admin/AdminEventAgendaTab";
 import { AdminEventHeaderStats } from "../../../components/admin/AdminEventHeaderStats";
 import { AdminEventLifecycleModals } from "../../../components/admin/AdminEventLifecycleModals";
 import { AdminEventNotificationsTab } from "../../../components/admin/AdminEventNotificationsTab";
@@ -11,6 +12,7 @@ import { AdminEventAnnouncementsSection } from "../../../components/announcement
 import { CloneEventModal } from "../../../components/admin/CloneEventModal";
 import { ManualEmailModal } from "../../../components/admin/ManualEmailModal";
 import { AdminEventFeedbackTab } from "../../../components/feedback/AdminEventFeedbackTab";
+import { CuratedRegistrationControls } from "./CuratedRegistrationControls";
 import { Alert } from "../../../components/ui/Alert";
 import { Button } from "../../../components/ui/Button";
 import { Toggle } from "../../../components/ui/Toggle";
@@ -24,8 +26,6 @@ export function AdminEventDetailView({
   model: AdminEventDetailModel;
 }) {
   const {
-    user,
-    nowMs,
     event,
     activeTab,
     setActiveTab,
@@ -40,6 +40,8 @@ export function AdminEventDetailView({
     setAttendeePage,
     attendees,
     attendeesLoading,
+    loadAttendees,
+    loadEvent,
     csvInclude,
     setCsvInclude,
     exportingCsv,
@@ -70,49 +72,12 @@ export function AdminEventDetailView({
     handleCancelEvent,
     handleDeleteDraft,
     refreshAfterBatchReview,
-    capacityBreakdown,
-    capacityError,
-    adjustOpen,
-    setAdjustOpen,
-    adjustCapacityInput,
-    setAdjustCapacityInput,
-    adjustVenueLimitInput,
-    setAdjustVenueLimitInput,
-    adjustReasonInput,
-    setAdjustReasonInput,
-    adjustFieldErrors,
-    setAdjustFieldErrors,
-    adjustFormError,
-    adjustSubmitting,
-    extraSlotFilter,
-    setExtraSlotFilter,
-    setExtraSlotsPage,
-    extraSlots,
-    extraSlotsLoading,
-    extraSlotsError,
-    revokeTarget,
-    setRevokeTarget,
-    revokeReason,
-    setRevokeReason,
-    revokeError,
-    setRevokeError,
-    revoking,
-    openAdjustModal,
-    handleAdjustCapacitySubmit,
-    openRevokeModal,
-    handleRevokeSubmit,
   } = model;
   const cloneTriggerRef = useRef<HTMLButtonElement | null>(null);
   if (!event) return null;
-  const eventStalledCount =
-    'stalled_pending_count' in event ? event.stalled_pending_count : 0;
-  const eventStaleCount =
-    'stale_pending_count' in event ? event.stale_pending_count : 0;
   const stalePendingCount =
-    capacityBreakdown?.stalled_pending_count ??
     attendees?.summary?.stale_pending_count ??
-    eventStalledCount ??
-    eventStaleCount ??
+    event.stale_pending_count ??
     0;
   return (
     <AdminPage>
@@ -141,25 +106,6 @@ export function AdminEventDetailView({
       <AdminEventHeaderStats
         event={event}
         attendeeSummary={attendees?.summary}
-        user={user}
-        nowMs={nowMs}
-        capacityBreakdown={capacityBreakdown}
-        capacityError={capacityError}
-        extraSlots={extraSlots}
-        extraSlotsLoading={extraSlotsLoading}
-        extraSlotsError={extraSlotsError}
-        extraSlotFilter={extraSlotFilter}
-        adjustOpen={adjustOpen}
-        adjustCapacityInput={adjustCapacityInput}
-        adjustVenueLimitInput={adjustVenueLimitInput}
-        adjustReasonInput={adjustReasonInput}
-        adjustFieldErrors={adjustFieldErrors}
-        adjustFormError={adjustFormError}
-        adjustSubmitting={adjustSubmitting}
-        revokeTarget={revokeTarget}
-        revokeReason={revokeReason}
-        revokeError={revokeError}
-        revoking={revoking}
         onOpenClone={(trigger) => {
           cloneTriggerRef.current = trigger;
           setCloneOpen(true);
@@ -170,42 +116,12 @@ export function AdminEventDetailView({
           setDeleteOpen(true);
         }}
         onOpenCancel={() => setCancelOpen(true)}
-        onOpenAdjustModal={openAdjustModal}
-        onCloseAdjustModal={() => setAdjustOpen(false)}
-        onAdjustCapacityInputChange={(val) => {
-          setAdjustCapacityInput(val);
-          if (adjustFieldErrors.capacity) {
-            setAdjustFieldErrors((prev) => ({ ...prev, capacity: "" }));
-          }
-        }}
-        onAdjustVenueLimitInputChange={(val) => {
-          setAdjustVenueLimitInput(val);
-          if (adjustFieldErrors.venue_capacity_limit) {
-            setAdjustFieldErrors((prev) => ({
-              ...prev,
-              venue_capacity_limit: "",
-            }));
-          }
-        }}
-        onAdjustReasonInputChange={(val) => {
-          setAdjustReasonInput(val);
-          if (adjustFieldErrors.reason) {
-            setAdjustFieldErrors((prev) => ({ ...prev, reason: "" }));
-          }
-        }}
-        onSubmitAdjustCapacity={(e) => void handleAdjustCapacitySubmit(e)}
-        onExtraSlotFilterChange={(filter) => {
-          setExtraSlotFilter(filter);
-          setExtraSlotsPage(1);
-        }}
-        onExtraSlotsPageChange={setExtraSlotsPage}
-        onOpenRevokeModal={openRevokeModal}
-        onCloseRevokeModal={() => setRevokeTarget(null)}
-        onRevokeReasonChange={(val) => {
-          setRevokeReason(val);
-          if (revokeError) setRevokeError(null);
-        }}
-        onSubmitRevoke={(e) => void handleRevokeSubmit(e)}
+      />
+
+      <CuratedRegistrationControls
+        eventId={event.id}
+        eventStatus={event.status}
+        onUpdated={() => Promise.all([loadEvent(), loadAttendees()]).then(() => undefined)}
       />
 
       <div
@@ -227,6 +143,15 @@ export function AdminEventDetailView({
             onClick={() => setActiveTab("attendees")}
           >
             Attendees ({attendees?.meta.total_items ?? 0})
+          </Toggle>
+          <Toggle
+            role="tab"
+            variant="tab"
+            selected={activeTab === "agenda"}
+            aria-selected={activeTab === "agenda"}
+            onClick={() => setActiveTab("agenda")}
+          >
+            Agenda
           </Toggle>
           <Toggle
             role="tab"
@@ -301,9 +226,7 @@ export function AdminEventDetailView({
           csvInclude={csvInclude}
           exportingCsv={exportingCsv}
           generalRegisteredCount={
-            attendees?.summary?.general_registered ??
-            capacityBreakdown?.general_registered_count ??
-            event.registered_count
+            event.registered_count ?? 0
           }
           onSearchInputChange={setAttendeeSearchInput}
           onStatusChange={(status) => {
@@ -331,6 +254,7 @@ export function AdminEventDetailView({
           onBatchRefresh={refreshAfterBatchReview}
         />
       ) : null}
+      {activeTab === "agenda" ? <AdminEventAgendaTab event={event} /> : null}
       {activeTab === "submissions" ? (
         <AdminEventSubmissionsTab
           event={event}

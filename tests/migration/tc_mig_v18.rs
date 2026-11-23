@@ -80,7 +80,7 @@ async fn tc_mig_16_ticket_and_check_in_schema_constraints_and_down_up_round_trip
              RETURNING id",
         )
         .await;
-        db.execute_unprepared(&crate::support::event_insert_sql(
+        db.execute_unprepared(&crate::support::event_insert_sql_without_venue_limit(
             admin,
             &[("status", "'published'"), ("published_at", "now()")],
         ))

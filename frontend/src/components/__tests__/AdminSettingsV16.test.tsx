@@ -41,6 +41,17 @@ function makeAdminUser(): UserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
   };
 }
 
@@ -69,6 +80,17 @@ function makeUnprovenMember(overrides: Partial<UserView> = {}): UserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
     ...overrides,
   };
 }
@@ -168,7 +190,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
           return new Response(
             JSON.stringify({
               error: 'service_unavailable',
-              description: 'DB tạm thời không khả dụng.',
+              description: 'Database temporarily unavailable.',
             }),
             { status: 503, headers: { 'retry-after': '0' } },
           );
@@ -381,7 +403,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
         return new Response(
           JSON.stringify({
             error: 'service_unavailable',
-            description: 'Không thể cập nhật chính sách.',
+            description: 'Unable to update the policy.',
           }),
           { status: 503 },
         );
@@ -447,6 +469,17 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
       github_url: null,
       linkedin_url: null,
       website_url: null,
+      profile: {
+        occupation_status: null,
+        school_name: null,
+        cloud_experience_band: null,
+        job_title: null,
+        company_name: null,
+        linkedin_url: null,
+        facebook_url: null,
+        complete: false,
+        missing_fields: [],
+      },
       registration_count: 1,
       pending_application_count: 0,
       speaker_submission_count: 0,
@@ -457,6 +490,8 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
         checked_in_speaker_count: 0,
         tracked_completed_registered_count: 0,
         no_show_count: 0,
+        cancelled_after_approval: 0,
+        admin_revoked: 0,
         last_checked_in_at: null,
       },
     };
@@ -627,7 +662,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
           return new Response(
             JSON.stringify({
               error: 'service_unavailable',
-              description: 'Không đọc được chính sách.',
+              description: 'Unable to read the policy.',
             }),
             { status: 503, headers: { 'retry-after': '0' } },
           );

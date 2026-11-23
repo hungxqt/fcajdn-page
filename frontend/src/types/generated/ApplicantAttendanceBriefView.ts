@@ -4,4 +4,4 @@
  * Top-level applicant attendance reliability summary on `AdminRegistrationView` (`API-50..53`)
  * and `WaitlistItemView` (`API-66`).
  */
-export type ApplicantAttendanceBriefView = { checked_in_count: number, tracked_completed_registered_count: number, no_show_count: number, };
+export type ApplicantAttendanceBriefView = { checked_in_count: number, tracked_completed_registered_count: number, no_show_count: number, cancelled_after_approval: number, admin_revoked: number, };

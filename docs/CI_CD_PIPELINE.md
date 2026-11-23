@@ -165,6 +165,8 @@ Track it in Actions → Deploy; the job summary shows the plan and the deployed 
 non-backward-compatible migrations without `--maintenance`). Re-run with
 Actions → Deploy → Run workflow, `maintenance = true`. See `docs/runbooks/release.md` §2.
 
+**Curated-registration release (Phase 1 wipe + Phase 2 contraction):** merging it to `main` auto-triggers this workflow, and `release.sh` fails closed for `m20261120_123145_curated_registration_phase1` and `m20261122_141653_curated_registration_phase2_contract` without `--maintenance` (expected red run, nothing is stopped or migrated). The production cutover is manual with `maintenance = true` after a verified backup, with `EVENT_DATA_WIPE_CONFIRM=yes` set in the host env file for that one release: `docs/runbooks/release.md` §4 and `docs/improvements/curated-registration/release-checklist.md`. Rollback is restore from backup; down migrations are forward-only.
+
 **Rollback (code only)**: Run workflow with `ref = <previous good SHA>`. The image is reused from
 ECR and nothing is rebuilt. Schema rollbacks still follow `docs/runbooks/release.md` §3.2.
 

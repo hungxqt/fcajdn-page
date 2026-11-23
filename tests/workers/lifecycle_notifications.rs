@@ -112,7 +112,7 @@ async fn seed_submission(w: &World, user_id: i64, status: &str, title: &str) -> 
         "NULL"
     };
     let review_note = if status == "rejected" {
-        format!("'REJECT-NOTE {MARKER}'")
+        "'REJECT-NOTE shared with the applicant'".to_string()
     } else if status == "approved" {
         format!("'APPROVE-NOTE {MARKER}'")
     } else {
@@ -316,6 +316,9 @@ async fn speaker_submission_received_and_reviewed_idempotent_dispatch_recheck_an
         ] {
             let mail = ready(&w.ctx, em_id).await;
             assert!(mail.text.contains(expected_snippet), "{}", mail.text);
+            if em_id == em_rej {
+                assert!(mail.text.contains("REJECT-NOTE shared with the applicant"));
+            }
             assert!(!mail.text.contains(MARKER), "leaked marker in text: {}", mail.text);
             assert!(!mail.html.contains(MARKER), "leaked marker in html: {}", mail.html);
             assert!(!mail.text.contains("unsubscribe"));
@@ -360,7 +363,6 @@ async fn event_cancelled_fans_out_across_batches_to_four_statuses_and_delivers_o
         let u_reg = create_user(&w.ctx, "c-reg@lc.test", TEST_PASSWORD, true).await;
         let u_app = create_user(&w.ctx, "c-app@lc.test", TEST_PASSWORD, true).await;
         let u_pend = create_user(&w.ctx, "c-pend@lc.test", TEST_PASSWORD, true).await;
-        let u_wait = create_user(&w.ctx, "c-wait@lc.test", TEST_PASSWORD, true).await;
         let u_canc = create_user(&w.ctx, "c-canc@lc.test", TEST_PASSWORD, true).await;
         let u_with = create_user(&w.ctx, "c-with@lc.test", TEST_PASSWORD, true).await;
         let u_rej = create_user(&w.ctx, "c-rej@lc.test", TEST_PASSWORD, true).await;
@@ -368,10 +370,19 @@ async fn event_cancelled_fans_out_across_batches_to_four_statuses_and_delivers_o
         seed_participation(&w, u_reg.id, "attendee", "registered").await;
         seed_participation(&w, u_app.id, "speaker", "approved").await;
         seed_participation(&w, u_pend.id, "attendee", "pending").await;
-        seed_participation(&w, u_wait.id, "attendee", "waitlisted").await;
         seed_participation(&w, u_canc.id, "attendee", "cancelled").await;
         seed_participation(&w, u_with.id, "speaker", "withdrawn").await;
         seed_participation(&w, u_rej.id, "attendee", "rejected").await;
+        // A rejection not yet e-mailed (masked as pending for the applicant) still gets the
+        // cancellation mail (T-09).
+        sql(
+            &w.ctx,
+            &format!(
+                "INSERT INTO attendee_applications (pid, participation_id, participation_type, reason, submitted_at) \n                 SELECT gen_random_uuid(), id, 'attendee', 'masked rejected applicant', now() \n                   FROM event_participations WHERE user_id = {} AND event_id = {}",
+                u_rej.id, w.event_id
+            ),
+        )
+        .await;
 
         // Cancel the event with a private cancellation_reason carrying MARKER.
         sql(
@@ -391,7 +402,11 @@ async fn event_cancelled_fans_out_across_batches_to_four_statuses_and_delivers_o
             .expect("event.cancelled outbox");
 
         let created = dispatch(&w.ctx, ob_id).await;
-        assert_eq!(created.len(), 4, "exactly registered, approved, pending, waitlisted");
+        assert_eq!(
+            created.len(),
+            4,
+            "exactly registered, approved, pending and masked-rejected"
+        );
         let ob = outbox_row(&w.ctx, ob_id).await;
         assert_eq!(ob.status, "processed");
         assert_eq!(ob.recipients_created, 4);
@@ -405,7 +420,7 @@ async fn event_cancelled_fans_out_across_batches_to_four_statuses_and_delivers_o
         .await;
         assert_eq!(
             recipient_uids,
-            vec![u_reg.id, u_app.id, u_pend.id, u_wait.id]
+            vec![u_reg.id, u_app.id, u_pend.id, u_rej.id]
         );
 
         // Recheck succeeds while events.status == 'cancelled' and never leaks cancellation_reason or online_url.
@@ -435,13 +450,11 @@ async fn event_schedule_changed_fans_out_to_confirmed_only_and_skips_superseded_
         let u_reg = create_user(&w.ctx, "sc-reg@lc.test", TEST_PASSWORD, true).await;
         let u_app = create_user(&w.ctx, "sc-app@lc.test", TEST_PASSWORD, true).await;
         let u_pend = create_user(&w.ctx, "sc-pend@lc.test", TEST_PASSWORD, true).await;
-        let u_wait = create_user(&w.ctx, "sc-wait@lc.test", TEST_PASSWORD, true).await;
         let u_canc = create_user(&w.ctx, "sc-canc@lc.test", TEST_PASSWORD, true).await;
 
         seed_participation(&w, u_reg.id, "attendee", "registered").await;
         seed_participation(&w, u_app.id, "speaker", "approved").await;
         seed_participation(&w, u_pend.id, "attendee", "pending").await;
-        seed_participation(&w, u_wait.id, "attendee", "waitlisted").await;
         seed_participation(&w, u_canc.id, "attendee", "cancelled").await;
 
         let ev_uuid = Uuid::parse_str(&w.event_pid).unwrap();

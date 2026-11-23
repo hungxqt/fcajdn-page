@@ -1,15 +1,13 @@
 //! Authenticated user in-app notification endpoints (`API-125..127`, Wave 4 Finding 25).
 
-use loco_rs::prelude::{debug_handler, format, get, post, AppContext, Path, Response, Result, Routes, State};
+use loco_rs::prelude::{
+    debug_handler, format, get, post, AppContext, Path, Response, Result, Routes, State,
+};
 use serde::Deserialize;
 use validator::Validate;
 
 use crate::{
-    extractors::{
-        current_user::CurrentUser,
-        listing::PageParams,
-        valid_json::ValidQuery,
-    },
+    extractors::{current_user::CurrentUser, listing::PageParams, valid_json::ValidQuery},
     services::user_notifications,
     views::tickets::with_no_store,
 };
@@ -30,8 +28,9 @@ async fn index(
     current: CurrentUser,
     ValidQuery(query): ValidQuery<MyNotificationsQuery>,
 ) -> Result<Response> {
-    let res = user_notifications::list_for_actor(&ctx, &current.actor, query.unread_only, query.page)
-        .await?;
+    let res =
+        user_notifications::list_for_actor(&ctx, &current.actor, query.unread_only, query.page)
+            .await?;
     format::json(res)
 }
 
@@ -48,10 +47,7 @@ async fn mark_read(
 
 /// `POST /api/v1/me/notifications/read-all` (`API-127`).
 #[debug_handler]
-async fn mark_all_read(
-    State(ctx): State<AppContext>,
-    current: CurrentUser,
-) -> Result<Response> {
+async fn mark_all_read(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Response> {
     let res = user_notifications::mark_all_read(&ctx, &current.actor).await?;
     format::json(res)
 }

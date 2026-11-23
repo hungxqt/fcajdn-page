@@ -21,8 +21,8 @@ async fn mint_or_get(
     current: CurrentUser,
     Path(participation_id): Path<String>,
 ) -> Result<Response> {
-    let outcome = CertificateModel::mint_or_get_for_owner(&ctx, &current.actor, &participation_id)
-        .await?;
+    let outcome =
+        CertificateModel::mint_or_get_for_owner(&ctx, &current.actor, &participation_id).await?;
     let view = CertificateOwnerView::from_models(
         &outcome.certificate,
         outcome.participation_pid,

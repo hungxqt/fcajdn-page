@@ -55,7 +55,6 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
             registered_count: 10,
             seats_remaining: 90,
             registration_closes_at: null,
-            cancellation_deadline: null,
             speaker_application_window: {
               enabled: true,
               closes_at: '2026-12-05T00:00:00Z',
@@ -122,7 +121,7 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
       expect(screen.getByText('Rust Conf Vietnam')).toBeInTheDocument();
     });
 
-    const registerBtn = screen.getAllByRole('button', { name: /^Register$/i })[0];
+    const registerBtn = screen.getAllByRole('button', { name: /Register to attend/i })[0];
     fireEvent.click(registerBtn);
 
     const reasonInput = await screen.findByLabelText(/Reason for attending/i);
@@ -132,13 +131,13 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
     fireEvent.click(screen.getByRole('button', { name: /Submit registration/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/have only one role, attendee or speaker/i)).toBeInTheDocument();
+      expect(screen.getByText(/active application of this type already exists/i)).toBeInTheDocument();
     });
 
     await waitFor(() => {
       expect(screen.getByText('Async Rust Internals')).toBeInTheDocument();
     });
-    expect(screen.getAllByText('Minh Nguyen').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Minh Nguyen').length).toBeGreaterThan(0);
     expect(screen.queryByText(/notes_to_admin/i)).not.toBeInTheDocument();
   });
 

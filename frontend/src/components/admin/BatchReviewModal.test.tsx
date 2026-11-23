@@ -54,7 +54,7 @@ describe('BatchReviewModal (Wave 3 Finding 20 / API-116)', () => {
       screen.getByRole('progressbar', { name: 'Projected general capacity usage' }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Selecting 2 general applications exceeds the 1 remaining general seats/i),
+      screen.getByText(/Approving 2 applications exceeds the target by 1/i),
     ).toBeInTheDocument();
 
     rerender(
@@ -74,7 +74,7 @@ describe('BatchReviewModal (Wave 3 Finding 20 / API-116)', () => {
     );
 
     expect(
-      screen.queryByText(/Selecting 2 general applications exceeds/i),
+      screen.queryByText(/exceeds the target by/i),
     ).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText(/Approval note/i), {

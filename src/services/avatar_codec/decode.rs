@@ -48,7 +48,7 @@ fn check_predecode_limits<D: ImageDecoder>(
     if decoder.total_bytes() > max_decode_bytes {
         return Err(file_validation_error(
             "invalid_image",
-            "Ảnh vượt quá giới hạn bộ nhớ giải mã cho phép.",
+            "The image exceeds the allowed decoding memory limit.",
         ));
     }
     Ok(())
@@ -60,10 +60,13 @@ pub(super) fn map_image_decode_err(err: ImageError, spec: &ImageDecodeSpec) -> A
             image::error::LimitErrorKind::DimensionError => dimensions_error(spec),
             _ => file_validation_error(
                 "invalid_image",
-                "Ảnh vượt quá giới hạn bộ nhớ giải mã cho phép.",
+                "The image exceeds the allowed decoding memory limit.",
             ),
         },
-        _ => file_validation_error("invalid_image", "Tệp ảnh bị hỏng hoặc không thể giải mã."),
+        _ => file_validation_error(
+            "invalid_image",
+            "The image file is corrupted or cannot be decoded.",
+        ),
     }
 }
 

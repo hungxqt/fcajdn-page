@@ -86,9 +86,12 @@ ALTER TABLE admin_audit_logs ADD CONSTRAINT ck_admin_audit_logs_action CHECK (
     'event.cancelled',
     'event.draft_deleted',
     'event.deleted',
+    'event.finalized',
     'event.staff_assigned',
     'event.staff_revoked',
     'waitlist.promoted',
+    'attendee.manually_added',
+    'attendee.revoked',
     'policy.email_ownership_updated'
   )
 ) NOT VALID;
@@ -97,8 +100,8 @@ ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_action;
 ALTER TABLE admin_audit_logs DROP CONSTRAINT ck_admin_audit_logs_action_target_pair;
 ALTER TABLE admin_audit_logs ADD CONSTRAINT ck_admin_audit_logs_action_target_pair CHECK (
   (action IN ('user.role_changed', 'user.suspended', 'user.reactivated', 'user.verified_by_admin') AND target_type = 'user')
-  OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.deleted', 'event.staff_assigned', 'event.staff_revoked') AND target_type = 'event')
-  OR (action = 'waitlist.promoted' AND target_type = 'registration')
+  OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.deleted', 'event.finalized', 'event.staff_assigned', 'event.staff_revoked') AND target_type = 'event')
+  OR (action IN ('waitlist.promoted', 'attendee.manually_added', 'attendee.revoked') AND target_type = 'registration')
   OR (action = 'policy.email_ownership_updated' AND target_type = 'policy')
 ) NOT VALID;
 ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_action_target_pair;
@@ -113,8 +116,6 @@ DECLARE
   v_participation_ids bigint[];
   v_application_ids   bigint[];
   v_submission_ids    bigint[];
-  v_fallback_ids      bigint[];
-  v_extra_slot_ids    bigint[];
   v_announcement_ids  bigint[];
 BEGIN
   PERFORM 1 FROM public.events WHERE id = p_event_id FOR UPDATE;
@@ -134,7 +135,6 @@ BEGIN
     SELECT aa.id
       FROM public.attendee_applications aa
      WHERE aa.participation_id = ANY(v_participation_ids)
-        OR aa.approval_skipped_head_participation_id = ANY(v_participation_ids)
      ORDER BY aa.id
      FOR UPDATE
   );
@@ -144,38 +144,6 @@ BEGIN
       FROM public.speaker_submissions ss
      WHERE ss.participation_id = ANY(v_participation_ids)
      ORDER BY ss.id
-     FOR UPDATE
-  );
-
-  -- Also include any attendee applications linked via speaker fallback source submission.
-  v_application_ids := ARRAY(
-    SELECT DISTINCT x.id
-      FROM (
-        SELECT unnest(v_application_ids) AS id
-        UNION
-        SELECT aa.id
-          FROM public.attendee_applications aa
-         WHERE aa.source_speaker_submission_id = ANY(v_submission_ids)
-      ) x
-     ORDER BY x.id
-  );
-
-  v_fallback_ids := ARRAY(
-    SELECT fb.id
-      FROM public.speaker_submission_fallbacks fb
-     WHERE fb.submission_id = ANY(v_submission_ids)
-        OR fb.activated_participation_id = ANY(v_participation_ids)
-     ORDER BY fb.id
-     FOR UPDATE
-  );
-
-  v_extra_slot_ids := ARRAY(
-    SELECT es.id
-      FROM public.event_extra_slot_allocations es
-     WHERE es.event_id = p_event_id
-        OR es.participation_id = ANY(v_participation_ids)
-        OR es.application_id = ANY(v_application_ids)
-     ORDER BY es.id
      FOR UPDATE
   );
 
@@ -220,18 +188,6 @@ BEGIN
   DELETE FROM public.event_tickets
    WHERE participation_id = ANY(v_participation_ids);
 
-  DELETE FROM public.attendee_approval_priority_audits
-   WHERE event_id = p_event_id
-      OR selected_participation_id = ANY(v_participation_ids)
-      OR skipped_head_participation_id = ANY(v_participation_ids)
-      OR selected_application_id = ANY(v_application_ids);
-
-  DELETE FROM public.event_extra_slot_allocations
-   WHERE id = ANY(v_extra_slot_ids);
-
-  DELETE FROM public.speaker_submission_fallbacks
-   WHERE id = ANY(v_fallback_ids);
-
   DELETE FROM public.speaker_submission_files
    WHERE submission_id = ANY(v_submission_ids);
 
@@ -251,9 +207,7 @@ BEGIN
    WHERE (aggregate_type = 'event' AND aggregate_id = p_event_id)
       OR (aggregate_type = 'event_announcement' AND aggregate_id = ANY(v_announcement_ids))
       OR (aggregate_type = 'attendee_application' AND aggregate_id = ANY(v_application_ids))
-      OR (aggregate_type = 'speaker_submission' AND aggregate_id = ANY(v_submission_ids))
-      OR (aggregate_type = 'speaker_submission_fallback' AND aggregate_id = ANY(v_fallback_ids))
-      OR (aggregate_type = 'extra_slot_allocation' AND aggregate_id = ANY(v_extra_slot_ids));
+      OR (aggregate_type = 'speaker_submission' AND aggregate_id = ANY(v_submission_ids));
 
   DELETE FROM public.event_participations
    WHERE id = ANY(v_participation_ids);
@@ -293,8 +247,6 @@ DECLARE
   v_participation_ids bigint[];
   v_application_ids   bigint[];
   v_submission_ids    bigint[];
-  v_fallback_ids      bigint[];
-  v_extra_slot_ids    bigint[];
   v_announcement_ids  bigint[];
 BEGIN
   PERFORM 1 FROM public.events WHERE id = p_event_id FOR UPDATE;
@@ -314,7 +266,6 @@ BEGIN
     SELECT aa.id
       FROM public.attendee_applications aa
      WHERE aa.participation_id = ANY(v_participation_ids)
-        OR aa.approval_skipped_head_participation_id = ANY(v_participation_ids)
      ORDER BY aa.id
      FOR UPDATE
   );
@@ -324,37 +275,6 @@ BEGIN
       FROM public.speaker_submissions ss
      WHERE ss.participation_id = ANY(v_participation_ids)
      ORDER BY ss.id
-     FOR UPDATE
-  );
-
-  v_application_ids := ARRAY(
-    SELECT DISTINCT x.id
-      FROM (
-        SELECT unnest(v_application_ids) AS id
-        UNION
-        SELECT aa.id
-          FROM public.attendee_applications aa
-         WHERE aa.source_speaker_submission_id = ANY(v_submission_ids)
-      ) x
-     ORDER BY x.id
-  );
-
-  v_fallback_ids := ARRAY(
-    SELECT fb.id
-      FROM public.speaker_submission_fallbacks fb
-     WHERE fb.submission_id = ANY(v_submission_ids)
-        OR fb.activated_participation_id = ANY(v_participation_ids)
-     ORDER BY fb.id
-     FOR UPDATE
-  );
-
-  v_extra_slot_ids := ARRAY(
-    SELECT es.id
-      FROM public.event_extra_slot_allocations es
-     WHERE es.event_id = p_event_id
-        OR es.participation_id = ANY(v_participation_ids)
-        OR es.application_id = ANY(v_application_ids)
-     ORDER BY es.id
      FOR UPDATE
   );
 
@@ -393,18 +313,6 @@ BEGIN
   DELETE FROM public.event_tickets
    WHERE participation_id = ANY(v_participation_ids);
 
-  DELETE FROM public.attendee_approval_priority_audits
-   WHERE event_id = p_event_id
-      OR selected_participation_id = ANY(v_participation_ids)
-      OR skipped_head_participation_id = ANY(v_participation_ids)
-      OR selected_application_id = ANY(v_application_ids);
-
-  DELETE FROM public.event_extra_slot_allocations
-   WHERE id = ANY(v_extra_slot_ids);
-
-  DELETE FROM public.speaker_submission_fallbacks
-   WHERE id = ANY(v_fallback_ids);
-
   DELETE FROM public.speaker_submission_files
    WHERE submission_id = ANY(v_submission_ids);
 
@@ -424,9 +332,7 @@ BEGIN
    WHERE (aggregate_type = 'event' AND aggregate_id = p_event_id)
       OR (aggregate_type = 'event_announcement' AND aggregate_id = ANY(v_announcement_ids))
       OR (aggregate_type = 'attendee_application' AND aggregate_id = ANY(v_application_ids))
-      OR (aggregate_type = 'speaker_submission' AND aggregate_id = ANY(v_submission_ids))
-      OR (aggregate_type = 'speaker_submission_fallback' AND aggregate_id = ANY(v_fallback_ids))
-      OR (aggregate_type = 'extra_slot_allocation' AND aggregate_id = ANY(v_extra_slot_ids));
+      OR (aggregate_type = 'speaker_submission' AND aggregate_id = ANY(v_submission_ids));
 
   DELETE FROM public.event_participations
    WHERE id = ANY(v_participation_ids);
@@ -450,7 +356,10 @@ ALTER TABLE admin_audit_logs ADD CONSTRAINT ck_admin_audit_logs_action CHECK (
     'event.cancelled',
     'event.draft_deleted',
     'event.deleted',
+    'event.finalized',
     'waitlist.promoted',
+    'attendee.manually_added',
+    'attendee.revoked',
     'policy.email_ownership_updated'
   )
 ) NOT VALID;
@@ -459,8 +368,8 @@ ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_action;
 ALTER TABLE admin_audit_logs DROP CONSTRAINT IF EXISTS ck_admin_audit_logs_action_target_pair;
 ALTER TABLE admin_audit_logs ADD CONSTRAINT ck_admin_audit_logs_action_target_pair CHECK (
   (action IN ('user.role_changed', 'user.suspended', 'user.reactivated', 'user.verified_by_admin') AND target_type = 'user')
-  OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.deleted') AND target_type = 'event')
-  OR (action = 'waitlist.promoted' AND target_type = 'registration')
+  OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.deleted', 'event.finalized') AND target_type = 'event')
+  OR (action IN ('waitlist.promoted', 'attendee.manually_added', 'attendee.revoked') AND target_type = 'registration')
   OR (action = 'policy.email_ownership_updated' AND target_type = 'policy')
 ) NOT VALID;
 ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_action_target_pair;

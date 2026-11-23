@@ -202,12 +202,12 @@ async fn list_has_the_pinned_shape_and_all_four_effective_statuses() {
                 "can_cancel_until",
                 "cancelled_at",
                 "checked_in_at",
+                "closed_reason",
                 "effective_status",
                 "event",
                 "id",
                 "registered_at",
-                "status",
-                "waitlist_position"
+                "status"
             ]
         );
         assert_eq!(
@@ -631,23 +631,14 @@ async fn attendees_admin_sees_registered_list_with_emails() {
         assert_eq!(
             sorted_keys(&body["summary"]),
             [
-                "active_allocated_extra",
-                "allocated_extra",
-                "base_capacity",
                 "cancelled",
                 "capacity",
                 "checked_in",
-                "effective_capacity",
-                "expired_extra",
-                "extra_registered",
-                "general_registered",
                 "pending",
                 "registered",
                 "rejected",
                 "seats_remaining",
-                "stale_pending_count",
-                "stalled_pending",
-                "waitlisted"
+                "stale_pending_count"
             ]
         );
         assert_eq!(body["summary"]["checked_in"], 0);
@@ -659,7 +650,6 @@ async fn attendees_admin_sees_registered_list_with_emails() {
                 "application",
                 "applied_at",
                 "attendee",
-                "capacity_source",
                 "check_in_method",
                 "checked_in_at",
                 "effective_status",
@@ -860,11 +850,19 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                     "participation_id": reg,
                     "checked_in": false,
                     "registration_id": reg,
-                    "submission_id": null,
-                    "waitlist_position": null
+                    "submission_id": null
                 },
+                "attendee_participation": {
+                    "type": "attendee",
+                    "status": "registered",
+                    "effective_status": "registered",
+                    "registration_id": reg,
+                    "participation_id": reg,
+                    "submission_id": null,
+                    "checked_in": false
+                },
+                "speaker_participation": null,
                 "can_manage": false,
-                "can_join_waitlist": false,
                 "staff_role": null
             })
         );
@@ -873,8 +871,9 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
             body["viewer"],
             serde_json::json!({
                 "participation": null,
+                "attendee_participation": null,
+                "speaker_participation": null,
                 "can_manage": false,
-                "can_join_waitlist": false,
                 "staff_role": null
             })
         );
@@ -883,8 +882,9 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
             body["viewer"],
             serde_json::json!({
                 "participation": null,
+                "attendee_participation": null,
+                "speaker_participation": null,
                 "can_manage": false,
-                "can_join_waitlist": false,
                 "staff_role": null
             })
         );
@@ -949,9 +949,9 @@ async fn tc_az_08_registered_viewer_sees_the_online_url_and_lists_never_do() {
         assert!(pend_body["location"]["online_url"].is_null());
         assert!(!pend_body.to_string().contains("meet.example.com"));
 
-        // Rejected user has viewer.participation = null and NEVER online_url.
+        // A rejected user (rejection already notified) sees `rejected` and NEVER online_url.
         let (_, rej_body) = get(&request, Some(&t_rejected), &path, &[]).await;
-        assert!(rej_body["viewer"]["participation"].is_null());
+        assert_eq!(rej_body["viewer"]["participation"]["status"], "rejected");
         assert!(rej_body["location"]["online_url"].is_null());
 
         for token in [&t_cancelled, &t_none] {
@@ -1109,7 +1109,7 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
         let ev1 = row(&ctx, &e1).await;
         execute(
             &ctx,
-            "UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = $1",
+            "UPDATE events SET registered_count = 1 WHERE id = $1",
             vec![ev1.id.into()],
         )
         .await;
@@ -1123,9 +1123,8 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
         assert_eq!(r_rej.status_code(), 201);
         let r_rej_id = json_body(&r_rej.text())["id"].as_str().unwrap().to_string();
         let rej_resp = request
-            .post(&format!("/api/v1/admin/registrations/{r_rej_id}/reject"))
-            .authorization_bearer(&admin_token)
-            .json(&serde_json::json!({ "review_note": "Add more context please." }))
+            .post(&format!("/api/v1/me/registrations/{r_rej_id}/cancel"))
+            .authorization_bearer(&u1_token)
             .await;
         assert_eq!(rej_resp.status_code(), 200);
 
@@ -1150,11 +1149,7 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
         let app_resp = request
             .post(&format!("/api/v1/admin/registrations/{r_u2_id}/approve"))
             .authorization_bearer(&admin_token)
-            .json(&serde_json::json!({
-                "review_note": "Approved for E2.",
-                "override_priority": true,
-                "override_reason": "test: approve u2 before u1 second application"
-            }))
+            .json(&serde_json::json!({ "review_note": "Approved for E2." }))
             .await;
         assert_eq!(app_resp.status_code(), 200);
 
@@ -1172,13 +1167,10 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
             body["data"][0]["application"]["reason"],
             "Second try with detailed motivation."
         );
-        // Rejected has application.review_note and null registered_at.
-        assert_eq!(body["data"][1]["status"], "rejected");
+        // The withdrawn first try is cancelled with a null registered_at and no review note.
+        assert_eq!(body["data"][1]["status"], "cancelled");
         assert!(body["data"][1]["registered_at"].is_null());
-        assert_eq!(
-            body["data"][1]["application"]["review_note"],
-            "Add more context please."
-        );
+        assert!(body["data"][1]["application"].get("review_note").is_none());
         // Legacy E1 row has application = null and non-null registered_at.
         assert_eq!(body["data"][2]["status"], "registered");
         assert!(body["data"][2]["application"].is_null());
@@ -1207,22 +1199,13 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
         assert_eq!(
             reg_tab["summary"],
             serde_json::json!({
-                "waitlisted": 0,
                 "pending": 1,
                 "registered": 1,
                 "checked_in": 0,
-                "rejected": 1,
-                "cancelled": 0,
+                "rejected": 0,
+                "cancelled": 1,
                 "capacity": 10,
                 "seats_remaining": 9,
-                "base_capacity": 10,
-                "general_registered": 1,
-                "extra_registered": 0,
-                "allocated_extra": 0,
-                "active_allocated_extra": 0,
-                "expired_extra": 0,
-                "effective_capacity": 10,
-                "stalled_pending": 0,
                 "stale_pending_count": 0
             })
         );
@@ -1239,14 +1222,10 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
             &request,
             Some(&admin_token),
             &path_e2,
-            &[("status", "rejected")],
+            &[("status", "cancelled")],
         )
         .await;
         assert_eq!(ids(&rej_tab), [r_rej_id]);
-        assert_eq!(
-            rej_tab["data"][0]["application"]["review_note"],
-            "Add more context please."
-        );
 
         let (_, pend_tab) = get(
             &request,

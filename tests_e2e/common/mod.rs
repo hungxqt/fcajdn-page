@@ -12,7 +12,7 @@ use event_platform::{
     models::users::{ActiveModel as UserActiveModel, Model as UserModel},
 };
 use loco_rs::{app::AppContext, testing::prelude::*};
-use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DatabaseBackend, Statement};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -70,6 +70,12 @@ pub async fn create_user(ctx: &AppContext, role: &str) -> (UserModel, String) {
         role: Set(role.to_string()),
         status: Set("active".to_string()),
         email_verified_at: Set(Some(now)),
+        // Complete applicant profile: API-17 and API-21 answer 409 profile_incomplete otherwise.
+        occupation_status: Set(Some("working".to_string())),
+        cloud_experience_band: Set(Some("1_3".to_string())),
+        job_title: Set(Some("Cloud Engineer".to_string())),
+        linkedin_url: Set(Some("https://www.linkedin.com/in/test-user".to_string())),
+        facebook_url: Set(Some("https://www.facebook.com/test.user".to_string())),
         ..Default::default()
     };
 
@@ -120,8 +126,6 @@ pub struct CreateTestEventParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub registration_closes_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub cancellation_deadline: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub speaker_application_closes_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speaker_materials_closes_at: Option<String>,
@@ -149,7 +153,6 @@ impl Default for CreateTestEventParams {
             }),
             capacity: 50,
             registration_closes_at: Some((starts - chrono::Duration::hours(2)).to_rfc3339()),
-            cancellation_deadline: Some((starts - chrono::Duration::hours(24)).to_rfc3339()),
             speaker_application_closes_at: Some((starts - chrono::Duration::days(2)).to_rfc3339()),
             speaker_materials_closes_at: Some((starts - chrono::Duration::days(1)).to_rfc3339()),
             max_speakers: Some(5),
@@ -187,12 +190,10 @@ impl CreateTestEventParams {
     pub fn with_deadlines(
         mut self,
         registration_closes_at: Option<String>,
-        cancellation_deadline: Option<String>,
         speaker_application_closes_at: Option<String>,
         speaker_materials_closes_at: Option<String>,
     ) -> Self {
         self.registration_closes_at = registration_closes_at;
-        self.cancellation_deadline = cancellation_deadline;
         self.speaker_application_closes_at = speaker_application_closes_at;
         self.speaker_materials_closes_at = speaker_materials_closes_at;
         self
@@ -502,6 +503,22 @@ pub async fn reject_registration(
 }
 
 /// Applies (asserting `201 pending`) and returns the registration id.
+/// Approves a pending application past the `N` target or room limit (API-50 with
+/// `confirm_over_limit`).
+pub async fn approve_registration_confirmed(
+    server: &TestServer,
+    registration_id: &str,
+    admin_token: &str,
+) -> TestResponse {
+    send_post(
+        server,
+        &format!("/api/v1/admin/registrations/{registration_id}/approve"),
+        &json!({ "confirm_over_limit": true }),
+        Some(admin_token),
+    )
+    .await
+}
+
 pub async fn apply_pending(server: &TestServer, event_pid: &str, token: &str) -> String {
     let res = apply_registration(server, event_pid, token).await;
     assert_status_code(&res, 201);
@@ -532,12 +549,21 @@ pub async fn apply_and_approve(
     id
 }
 
-/// Reads `registered_count` from the public event detail (API-15).
-pub async fn registered_count(server: &TestServer, event_pid: &str) -> i64 {
-    let res = send_get(server, &format!("/api/v1/events/{event_pid}"), None).await;
-    assert_status_code(&res, 200);
-    let body: Value = res.json();
-    body["registered_count"]
-        .as_i64()
-        .expect("registered_count in EventView")
+/// Reads the internal event counter directly because public API-15 deliberately masks it.
+pub async fn registered_count(ctx: &AppContext, event_pid: &str) -> i64 {
+    let stmt = Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "SELECT registered_count::bigint FROM events WHERE pid = $1",
+        vec![Uuid::parse_str(event_pid)
+            .expect("event pid is a UUID")
+            .into()],
+    );
+    let row = ctx
+        .db
+        .query_one_raw(stmt)
+        .await
+        .expect("read event registration counters")
+        .expect("event exists");
+    let registered: i64 = row.try_get_by_index(0).expect("registered_count column");
+    registered
 }

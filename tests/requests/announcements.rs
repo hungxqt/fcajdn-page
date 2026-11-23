@@ -77,8 +77,6 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         let pending = create_user(&ctx, "ann-pend@example.test", TEST_PASSWORD, true).await;
         let pending_token = login(&request, "ann-pend@example.test", TEST_PASSWORD).await;
 
-        let waitlisted = create_user(&ctx, "ann-wait@example.test", TEST_PASSWORD, true).await;
-        let waitlisted_token = login(&request, "ann-wait@example.test", TEST_PASSWORD).await;
 
         let rejected = create_user(&ctx, "ann-rej@example.test", TEST_PASSWORD, true).await;
         let rejected_token = login(&request, "ann-rej@example.test", TEST_PASSWORD).await;
@@ -109,7 +107,6 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         insert_participation(&ctx, ev.id, att_ok.id, "attendee", "registered").await;
         insert_participation(&ctx, ev.id, spk_ok.id, "speaker", "approved").await;
         insert_participation(&ctx, ev.id, pending.id, "attendee", "pending").await;
-        insert_participation(&ctx, ev.id, waitlisted.id, "attendee", "waitlisted").await;
         insert_participation(&ctx, ev.id, rejected.id, "attendee", "rejected").await;
         insert_participation(&ctx, ev.id, cancelled.id, "attendee", "cancelled").await;
         insert_participation(&ctx, ev.id, revoked_spk.id, "speaker", "revoked").await;
@@ -324,7 +321,6 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         // 5. Participant visibility (API-109)
         for token in [
             &pending_token,
-            &waitlisted_token,
             &rejected_token,
             &cancelled_token,
             &revoked_spk_token,

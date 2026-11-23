@@ -65,9 +65,7 @@ export function PreviewEmailPanel({
 
       {c.previewSpec.hasDecisionVariant ||
         c.previewSpec.hasLocationVariant ||
-        c.previewSpec.hasFallbackVariant ||
-        c.previewSpec.hasTopicVariant ||
-        c.previewSpec.hasOutcomeVariant ? (
+        c.previewSpec.hasTopicVariant ? (
         <Card compact>
           <div className="flex flex-col gap-3">
             <span className="field-label m-0">Template display variants</span>
@@ -107,27 +105,7 @@ export function PreviewEmailPanel({
                   onChange={(e) => c.setVariantTopicTitle(e.target.value)}
                 />
               ) : null}
-
-              {c.previewSpec.hasOutcomeVariant ? (
-                <TextInput
-                  id={`${c.baseId}-var-outcome`}
-                  label="Fallback reason code (outcome_reason)"
-                  value={c.variantOutcomeReason}
-                  onChange={(e) => c.setVariantOutcomeReason(e.target.value)}
-                />
-              ) : null}
             </div>
-
-            {c.previewSpec.hasFallbackVariant ? (
-              <label className="flex items-center gap-2 text-sm cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={c.variantFallbackSource}
-                  onChange={(e) => c.setVariantFallbackSource(e.target.checked)}
-                />
-                <span>Application created from the speaker's fallback attendee slot (fallback_source)</span>
-              </label>
-            ) : null}
           </div>
         </Card>
       ) : null}

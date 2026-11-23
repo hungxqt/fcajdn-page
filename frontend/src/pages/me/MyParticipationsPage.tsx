@@ -213,14 +213,11 @@ export function MyParticipationsPage({
           method: 'POST',
         },
       );
-      const wasWaitlisted = cancelTarget.status === 'waitlisted';
       setCancelTarget(null);
       setRegSuccess(
-        wasWaitlisted
-          ? 'You left the waitlist.'
-          : res.registered_at
-            ? 'Registration canceled.'
-            : 'Registration application withdrawn.',
+        res.registered_at
+          ? 'Registration canceled.'
+          : 'Registration application withdrawn.',
       );
       await loadRegistrations();
     } catch (err) {

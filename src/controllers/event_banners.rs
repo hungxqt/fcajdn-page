@@ -96,11 +96,11 @@ fn map_banner_err(err: EventBannerError) -> Result<Response> {
         EventBannerError::InvalidIfMatch => Ok(error_detail_response(
             StatusCode::BAD_REQUEST,
             "invalid_request",
-            "Yêu cầu không hợp lệ.",
+            "The request is invalid.",
             Some(json!({
                 "if_match": [{
                     "code": "invalid_precondition",
-                    "message": "Tiêu đề If-Match không hợp lệ."
+                    "message": "The If-Match header is invalid."
                 }]
             })),
             None,
@@ -108,7 +108,7 @@ fn map_banner_err(err: EventBannerError) -> Result<Response> {
         EventBannerError::PreconditionFailed { current_version } => Ok(error_detail_response(
             StatusCode::PRECONDITION_FAILED,
             "precondition_failed",
-            "Phiên bản ảnh bìa sự kiện đã thay đổi. Vui lòng tải lại trang và thử lại.",
+            "The event cover image has changed. Reload the page and try again.",
             Some(json!({
                 "banner_version": current_version.to_string(),
             })),
@@ -120,7 +120,7 @@ fn map_banner_err(err: EventBannerError) -> Result<Response> {
         } => Ok(error_detail_response(
             StatusCode::CONFLICT,
             "concurrent_upload_in_progress",
-            "Đang có một lần tải ảnh bìa sự kiện khác chưa hoàn tất.",
+            "Another event cover image upload is already in progress.",
             Some(json!({
                 "upload": {
                     "attempt_id": attempt_id,
@@ -132,7 +132,7 @@ fn map_banner_err(err: EventBannerError) -> Result<Response> {
         EventBannerError::UploadExpired { attempt_id } => Ok(error_detail_response(
             StatusCode::CONFLICT,
             "banner_upload_expired",
-            "Phiên tải ảnh bìa sự kiện đã hết hạn.",
+            "The event cover image upload has expired.",
             attempt_id.map(|id| {
                 json!({
                     "upload": {
@@ -147,14 +147,14 @@ fn map_banner_err(err: EventBannerError) -> Result<Response> {
         EventBannerError::UploadRetired => Ok(error_detail_response(
             StatusCode::CONFLICT,
             "banner_upload_retired",
-            "Phiên tải ảnh bìa sự kiện này đã kết thúc và không thể tiếp tục.",
+            "This event cover image upload has ended and cannot be resumed.",
             None,
             None,
         )),
         EventBannerError::BannerUnavailable => Ok(error_detail_response(
             StatusCode::NOT_FOUND,
             "banner_unavailable",
-            "Ảnh bìa sự kiện hiện không khả dụng.",
+            "The event cover image is currently unavailable.",
             None,
             None,
         )),
@@ -163,7 +163,7 @@ fn map_banner_err(err: EventBannerError) -> Result<Response> {
         } => Ok(error_detail_response(
             StatusCode::TOO_MANY_REQUESTS,
             "too_many_requests",
-            "Bạn thao tác quá nhanh. Vui lòng chờ một lát rồi thử lại.",
+            "You are doing that too quickly. Wait a moment and try again.",
             None,
             Some(retry_after_seconds.max(1).to_string()),
         )),
@@ -229,12 +229,14 @@ async fn upload(
 
     let counts =
         events_service::load_admin_event_counts(&ctx, &current.actor, &result.event).await?;
-    let intake_questions =
-        crate::models::event_intake_questions::Model::find_active_for_event(&ctx.db, result.event.id)
-            .await?
-            .iter()
-            .map(crate::views::intake_questions::IntakeQuestionView::from)
-            .collect();
+    let intake_questions = crate::models::event_intake_questions::Model::find_active_for_event(
+        &ctx.db,
+        result.event.id,
+    )
+    .await?
+    .iter()
+    .map(crate::views::intake_questions::IntakeQuestionView::from)
+    .collect();
     let view = AdminEventView::from_counts(&result.event, counts)
         .with_banner(Some(&result.banner))
         .with_intake_questions(intake_questions);
@@ -277,12 +279,14 @@ async fn remove(
 
     let counts =
         events_service::load_admin_event_counts(&ctx, &current.actor, &result.event).await?;
-    let intake_questions =
-        crate::models::event_intake_questions::Model::find_active_for_event(&ctx.db, result.event.id)
-            .await?
-            .iter()
-            .map(crate::views::intake_questions::IntakeQuestionView::from)
-            .collect();
+    let intake_questions = crate::models::event_intake_questions::Model::find_active_for_event(
+        &ctx.db,
+        result.event.id,
+    )
+    .await?
+    .iter()
+    .map(crate::views::intake_questions::IntakeQuestionView::from)
+    .collect();
     let view = AdminEventView::from_counts(&result.event, counts)
         .with_banner(None)
         .with_intake_questions(intake_questions);

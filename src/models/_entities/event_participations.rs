@@ -19,15 +19,18 @@ pub struct Model {
     pub updated_at: DateTimeWithTimeZone,
     #[sea_orm(unique_key = "uq_event_participations_id_type")]
     pub participation_type: String,
-    pub capacity_source: Option<String>,
+    pub cancelled_from_status: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub cancel_reason: Option<String>,
+    pub cancelled_by: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::attendee_applications::Entity")]
+    AttendeeApplications,
     #[sea_orm(has_one = "super::event_certificates::Entity")]
     EventCertificates,
-    #[sea_orm(has_many = "super::event_extra_slot_allocations::Entity")]
-    EventExtraSlotAllocations,
     #[sea_orm(has_one = "super::event_feedbacks::Entity")]
     EventFeedbacks,
     #[sea_orm(has_one = "super::event_tickets::Entity")]
@@ -42,8 +45,6 @@ pub enum Relation {
     Events,
     #[sea_orm(has_many = "super::speaker_session_feedbacks::Entity")]
     SpeakerSessionFeedbacks,
-    #[sea_orm(has_many = "super::speaker_submission_fallbacks::Entity")]
-    SpeakerSubmissionFallbacks,
     #[sea_orm(has_many = "super::speaker_submissions::Entity")]
     SpeakerSubmissions,
     #[sea_orm(
@@ -62,9 +63,9 @@ impl Related<super::event_certificates::Entity> for Entity {
     }
 }
 
-impl Related<super::event_extra_slot_allocations::Entity> for Entity {
+impl Related<super::attendee_applications::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::EventExtraSlotAllocations.def()
+        Relation::AttendeeApplications.def()
     }
 }
 
@@ -89,12 +90,6 @@ impl Related<super::events::Entity> for Entity {
 impl Related<super::speaker_session_feedbacks::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpeakerSessionFeedbacks.def()
-    }
-}
-
-impl Related<super::speaker_submission_fallbacks::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::SpeakerSubmissionFallbacks.def()
     }
 }
 

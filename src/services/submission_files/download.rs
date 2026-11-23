@@ -293,19 +293,12 @@ pub async fn presign_shared_program_slide(
     let viewer_part = if actor.role == Role::Admin {
         None
     } else {
-        event_participations::Entity::find()
-            .filter(event_participations::Column::EventId.eq(event.id))
-            .filter(event_participations::Column::UserId.eq(actor.id))
-            .filter(
-                event_participations::Column::Status
-                    .is_in(crate::models::event_participations::ACTIVE_STATUSES),
-            )
-            .one(&ctx.db)
-            .await?
+        // A person can hold an attendee and a speaker row at once: the admitting one decides.
+        event_participations::Model::find_viewer_admission_pair(&ctx.db, event.id, actor.id).await?
     };
     let viewer_part_pair = viewer_part
         .as_ref()
-        .map(|p| (p.participation_type.as_str(), p.status.as_str()));
+        .map(|(kind, status)| (kind.as_str(), status.as_str()));
 
     if !can_download_shared_program_slide(
         actor,

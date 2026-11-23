@@ -394,7 +394,12 @@ fn nul_field(message: &str) -> Option<String> {
 }
 
 fn nul_error(field: &str) -> Error {
-    AppError::validation(field, "contains_nul", "Giá trị không được chứa ký tự NUL.").into()
+    AppError::validation(
+        field,
+        "contains_nul",
+        "The value must not contain a NUL character.",
+    )
+    .into()
 }
 
 /// serde `deserialize_with`: trim and lowercase an email address.
@@ -421,7 +426,7 @@ pub fn https_required(url: &str) -> Result<(), validator::ValidationError> {
         Ok(())
     } else {
         let mut e = validator::ValidationError::new("https_required");
-        e.message = Some("URL phải dùng https.".into());
+        e.message = Some("The URL must use HTTPS.".into());
         Err(e)
     }
 }

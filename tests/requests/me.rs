@@ -8,8 +8,8 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    create_legacy_verified_user, create_manual_verified_user, create_user, login,
-    plant_reset_token, reload, TEST_PASSWORD,
+    create_legacy_verified_user, create_manual_verified_user, create_user,
+    create_user_without_profile, login, plant_reset_token, reload, TEST_PASSWORD,
 };
 
 fn json_body(text: &str) -> Value {
@@ -348,7 +348,9 @@ async fn me_login_and_password_change_include_active_avatar_and_verification_bad
 #[serial]
 async fn patch_me_updates_clears_and_normalizes_speaker_profile_fields() {
     request::<App, _, _>(|request, ctx| async move {
-        let user = create_user(&ctx, "speaker-profile@example.com", TEST_PASSWORD, true).await;
+        let user =
+            create_user_without_profile(&ctx, "speaker-profile@example.com", TEST_PASSWORD, true)
+                .await;
         let token = login(&request, "speaker-profile@example.com", TEST_PASSWORD).await;
 
         let (st, initial_me) = me(&request, &token).await;

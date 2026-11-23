@@ -88,7 +88,14 @@ pub fn render_roster_csv(
     event_starts_at: DateTimeWithTimeZone,
     now: DateTime<Utc>,
 ) -> String {
-    render_roster_csv_with_intake(rows, event_status, event_starts_at, now, &[], &HashMap::new())
+    render_roster_csv_with_intake(
+        rows,
+        event_status,
+        event_starts_at,
+        now,
+        &[],
+        &HashMap::new(),
+    )
 }
 
 pub fn render_roster_csv_with_intake(

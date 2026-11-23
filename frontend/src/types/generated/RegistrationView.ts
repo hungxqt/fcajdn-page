@@ -2,8 +2,8 @@
 import type { MyRegistrationApplicationView } from "./MyRegistrationApplicationView";
 import type { RegistrationEventBrief } from "./RegistrationEventBrief";
 
-export type RegistrationView = { id: string, status: 'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled', effective_status: string, applied_at: string, registered_at: string | null, cancelled_at: string | null, can_cancel_until: string | null, 
+export type RegistrationView = { id: string, status: 'pending' | 'registered' | 'rejected' | 'cancelled', effective_status: string, applied_at: string, registered_at: string | null, cancelled_at: string | null, can_cancel_until: string | null, checked_in_at: string | null, 
 /**
- * 1-based FIFO position of an own `waitlisted` row (v1.7, D7), otherwise `null`.
+ * `converted_to_speaker`, `withdrawn`, `rejected_by_admin` or `null`.
  */
-waitlist_position: number | null, application: MyRegistrationApplicationView | null, event: RegistrationEventBrief, };
+closed_reason: string | null, application: MyRegistrationApplicationView | null, event: RegistrationEventBrief, };

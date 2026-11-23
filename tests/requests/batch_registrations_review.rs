@@ -27,18 +27,6 @@ async fn apply_reg(request: &TestServer, token: &str, event_pid: &str) -> String
     reply.body["id"].as_str().unwrap().to_string()
 }
 
-async fn apply_waitlist(request: &TestServer, token: &str, event_pid: &str) -> String {
-    let reply = post(
-        request,
-        Some(token),
-        &format!("/api/v1/events/{event_pid}/waitlist"),
-        Some(json!({ "reason": REASON })),
-    )
-    .await;
-    assert_eq!(reply.status, 201, "waitlist join failed: {}", reply.body);
-    reply.body["id"].as_str().unwrap().to_string()
-}
-
 async fn assert_all_clean(ctx: &loco_rs::app::AppContext) {
     assert_invariant(ctx).await;
     let app_rep = AttendeeAppModel::reconcile_invariants(&ctx.db)
@@ -49,7 +37,7 @@ async fn assert_all_clean(ctx: &loco_rs::app::AppContext) {
 
 #[tokio::test]
 #[serial]
-async fn batch_approve_happy_path_tickets_extra_slots_and_no_pii_logs() {
+async fn batch_approve_happy_path_tickets_over_limit_confirm_and_no_pii_logs() {
     let boot = boot_test::<App>().await.unwrap();
     let server = app_server(&boot);
     let ctx = &boot.app_context;
@@ -64,17 +52,7 @@ async fn batch_approve_happy_path_tickets_extra_slots_and_no_pii_logs() {
 
     let p1 = apply_reg(&server, &u1_tok, &event_pid).await;
     let p2 = apply_reg(&server, &u2_tok, &event_pid).await;
-
-    // Put u3 into waitlist first, then grant targeted extra slot (`capacity=2` is filled by p1+p2!).
-    // First approve p1 & wait — actually grant extra slot to a waitlisted u3 directly!
-    // To join waitlist when general seats == 0, or grant extra slot to p3 created on waitlist:
-    // Notice waitlist requires event full or waitlisted row; insert waitlisted row or fill temporarily?
-    // Even simpler: apply u3 while capacity=2 is open, or grant extra slot after filling? Wait:
-    // `grant_extra_slots` requires either waitlisted (if event full) OR pending/waitlisted with general cap full.
-    // Let's temporarily fill 2 seats or grant extra slot after p1+p2 fill general seats!
-    // Actually let's set u3 waitlisted by seeding a registered user, NO — we can join p1, p2, then approve p1 & p2 later;
-    // Wait: let's test general batch [p1, p2] first, THEN grant extra slot to waitlisted u3 and batch-approve [p3] while general is full!
-    let _ = &u3_tok;
+    let p3 = apply_reg(&server, &u3_tok, &event_pid).await;
 
     let note = "Super-secret review note PII check XYZ-987";
     log_capture::start();
@@ -105,7 +83,6 @@ async fn batch_approve_happy_path_tickets_extra_slots_and_no_pii_logs() {
     assert_eq!(body["approved_count"], 2);
     assert_eq!(body["rejected_count"], 0);
     assert_eq!(body["already_target_count"], 0);
-    assert_eq!(body["waitlist_promoted_count"], 0);
 
     // Order matches request `registration_ids`: [p2, p1]
     assert_eq!(body["items"][0]["id"], p2);
@@ -119,8 +96,6 @@ async fn batch_approve_happy_path_tickets_extra_slots_and_no_pii_logs() {
     assert_eq!(body["items"][1]["ticket_issued"], true);
 
     let ev = event_row(ctx, &event_pid).await;
-    assert_eq!(ev.general_registered_count, 2);
-    assert_eq!(ev.extra_registered_count, 0);
     assert_eq!(ev.registered_count, 2);
 
     assert_eq!(outbox_count(ctx, "attendee_application.reviewed").await, 2);
@@ -145,45 +120,44 @@ async fn batch_approve_happy_path_tickets_extra_slots_and_no_pii_logs() {
     assert!(!captured_logs.contains("XYZ-987"));
     assert!(captured_logs.contains("batch_review completed"));
 
-    // Now event is full (`2/2`); u3 joins waitlist -> admin grants targeted extra slot -> batch approve [p3] succeeds!
-    let w3 = apply_waitlist(&server, &u3_tok, &event_pid).await;
-    let grant = post(
-        &server,
-        Some(&admin_tok),
-        &format!("/api/v1/admin/events/{event_pid}/extra-slots"),
-        Some(json!({
-            "registration_ids": [w3],
-            "grant_reason": "VIP guest allocation"
-        })),
-    )
-    .await;
-    assert_eq!(grant.status, 201, "grant extra slot failed: {}", grant.body);
-
-    let extra_res = post(
+    // Event is at target N (`2/2`); approving [p3] without confirm_over_limit hits 409 confirmation_required,
+    // then repeating with confirm_over_limit = true succeeds!
+    let unconfirmed = post(
         &server,
         Some(&admin_tok),
         &format!("/api/v1/admin/events/{event_pid}/registrations/batch-review"),
         Some(json!({
             "decision": "approve",
-            "registration_ids": [w3],
+            "registration_ids": [p3],
         })),
     )
     .await;
-    assert_eq!(extra_res.status, 200, "extra approve: {}", extra_res.body);
-    assert_eq!(extra_res.body["approved_count"], 1);
-    assert_eq!(extra_res.body["items"][0]["ticket_issued"], true);
+    assert_eq!(unconfirmed.status, 409, "{}", unconfirmed.body);
+    assert_eq!(unconfirmed.code(), "confirmation_required");
+
+    let over_res = post(
+        &server,
+        Some(&admin_tok),
+        &format!("/api/v1/admin/events/{event_pid}/registrations/batch-review"),
+        Some(json!({
+            "decision": "approve",
+            "registration_ids": [p3],
+            "confirm_over_limit": true,
+        })),
+    )
+    .await;
+    assert_eq!(over_res.status, 200, "over approve: {}", over_res.body);
+    assert_eq!(over_res.body["approved_count"], 1);
+    assert_eq!(over_res.body["items"][0]["ticket_issued"], true);
 
     let ev_after = event_row(ctx, &event_pid).await;
-    assert_eq!(ev_after.general_registered_count, 2);
-    assert_eq!(ev_after.extra_registered_count, 1);
-    assert_eq!(ev_after.allocated_extra_count, 0);
     assert_eq!(ev_after.registered_count, 3);
     assert_all_clean(ctx).await;
 }
 
 #[tokio::test]
 #[serial]
-async fn batch_reject_promotes_waitlist_once_handles_extra_slots_and_post_start_cleanup() {
+async fn batch_reject_stores_deferred_rejection_and_handles_post_start_cleanup() {
     let boot = boot_test::<App>().await.unwrap();
     let server = app_server(&boot);
     let ctx = &boot.app_context;
@@ -196,9 +170,7 @@ async fn batch_reject_promotes_waitlist_once_handles_extra_slots_and_post_start_
     let (_, _, w2_tok) = user(&server, ctx, "rej-w2@example.test").await;
     let (_, _, w3_tok) = user(&server, ctx, "rej-w3@example.test").await;
     let (_, _, w4_tok) = user(&server, ctx, "rej-w4@example.test").await;
-    let (_, _, w5_tok) = user(&server, ctx, "rej-w5@example.test").await;
 
-    // Fill the single general seat so waitlist opens (`1/1`).
     let r1 = apply_reg(&server, &r1_tok, &event_pid).await;
     let approve_r1 = post(
         &server,
@@ -209,49 +181,15 @@ async fn batch_reject_promotes_waitlist_once_handles_extra_slots_and_post_start_
     .await;
     assert_eq!(approve_r1.status, 200, "{}", approve_r1.body);
 
-    let w1 = apply_waitlist(&server, &w1_tok, &event_pid).await;
-    let w2 = apply_waitlist(&server, &w2_tok, &event_pid).await;
-    let w3 = apply_waitlist(&server, &w3_tok, &event_pid).await;
-    let w4 = apply_waitlist(&server, &w4_tok, &event_pid).await;
-    let w5 = apply_waitlist(&server, &w5_tok, &event_pid).await;
+    let w1 = apply_reg(&server, &w1_tok, &event_pid).await;
+    let w2 = apply_reg(&server, &w2_tok, &event_pid).await;
+    let w3 = apply_reg(&server, &w3_tok, &event_pid).await;
+    let w4 = apply_reg(&server, &w4_tok, &event_pid).await;
 
-    // Enforce deterministic FIFO waitlisted_at ordering w1 < w2 < w3 < w4 < w5.
-    for (idx, pid) in [&w1, &w2, &w3, &w4, &w5].iter().enumerate() {
-        let mins_ago = 60 - (idx * 10);
-        exec(
-            ctx,
-            &format!(
-                "UPDATE event_participations SET registered_at = now() - interval '{mins_ago} minutes' WHERE pid = '{pid}'"
-            ),
-        )
-        .await;
-        exec(
-            ctx,
-            &format!(
-                "UPDATE attendee_applications SET waitlisted_at = now() - interval '{mins_ago} minutes' \
-                 WHERE participation_id = (SELECT id FROM event_participations WHERE pid = '{pid}')"
-            ),
-        )
-        .await;
-    }
+    let reviewed_outbox_before = outbox_count(ctx, "attendee_application.reviewed").await;
+    let rej_emails_before = email_count(ctx, "attendee_application_reviewed").await;
 
-    // Increase capacity 1 -> 3 via API-84 => auto-promotes w1, w2 to `pending`, leaving w3..w5 `waitlisted`.
-    let cap_bump = super::v17_kit::patch(
-        &server,
-        &admin_tok,
-        &format!("/api/v1/admin/events/{event_pid}/capacity"),
-        json!({ "capacity": 3, "reason": "Add seats for staging test" }),
-    )
-    .await;
-    assert_eq!(cap_bump.status, 200, "{}", cap_bump.body);
-    assert_eq!(status_of(ctx, &w1).await, "pending");
-    assert_eq!(status_of(ctx, &w2).await, "pending");
-    assert_eq!(status_of(ctx, &w3).await, "waitlisted");
-
-    let promoted_outbox_before = outbox_count(ctx, "waitlist.promoted").await;
-    let promoted_emails_before = email_count(ctx, "waitlist_promoted").await;
-
-    // Batch reject [w1, w2] -> frees 2 general staging slots -> single pass promotes w3 & w4; w5 stays waitlisted!
+    // Batch reject [w1, w2] -> stores internal rejection without sending immediate email (BR-04).
     let rej = post(
         &server,
         Some(&admin_tok),
@@ -267,7 +205,6 @@ async fn batch_reject_promotes_waitlist_once_handles_extra_slots_and_post_start_
     assert_eq!(rej.body["decision"], "reject");
     assert_eq!(rej.body["processed_count"], 2);
     assert_eq!(rej.body["rejected_count"], 2);
-    assert_eq!(rej.body["waitlist_promoted_count"], 2);
     assert_eq!(rej.body["items"][0]["outcome"], "rejected");
     assert_eq!(rej.body["items"][0]["ticket_issued"], false);
 
@@ -275,68 +212,18 @@ async fn batch_reject_promotes_waitlist_once_handles_extra_slots_and_post_start_
     assert_eq!(status_of(ctx, &w2).await, "rejected");
     assert_eq!(status_of(ctx, &w3).await, "pending");
     assert_eq!(status_of(ctx, &w4).await, "pending");
-    assert_eq!(status_of(ctx, &w5).await, "waitlisted");
     assert_eq!(
-        outbox_count(ctx, "waitlist.promoted").await,
-        promoted_outbox_before + 2
+        outbox_count(ctx, "attendee_application.reviewed").await,
+        reviewed_outbox_before
     );
     assert_eq!(
-        scalar(
-            ctx,
-            "SELECT count(*)::bigint FROM outbox_events WHERE event_type = 'waitlist.promoted' AND status = 'pending'"
-        )
-        .await,
-        0
-    );
-    assert_eq!(
-        email_count(ctx, "waitlist_promoted").await,
-        promoted_emails_before + 2
+        email_count(ctx, "attendee_application_reviewed").await,
+        rej_emails_before
     );
     assert_all_clean(ctx).await;
 
-    // Release targeted extra slot on batch reject without triggering spurious waitlist promotion:
-    // Re-promote w5 via extra slot grant -> pending (`allocated`), then batch reject `[w5]`!
-    let grant = post(
-        &server,
-        Some(&admin_tok),
-        &format!("/api/v1/admin/events/{event_pid}/extra-slots"),
-        Some(json!({
-            "registration_ids": [w5],
-            "grant_reason": "Extra seat test"
-        })),
-    )
-    .await;
-    assert_eq!(grant.status, 201, "{}", grant.body);
-    let rej_extra = post(
-        &server,
-        Some(&admin_tok),
-        &format!("/api/v1/admin/events/{event_pid}/registrations/batch-review"),
-        Some(json!({
-            "decision": "reject",
-            "registration_ids": [w5],
-            "review_note": "Cancelling extra allocation"
-        })),
-    )
-    .await;
-    assert_eq!(rej_extra.status, 200, "{}", rej_extra.body);
-    assert_eq!(rej_extra.body["rejected_count"], 1);
-    assert_eq!(rej_extra.body["waitlist_promoted_count"], 0);
-    assert_eq!(event_row(ctx, &event_pid).await.allocated_extra_count, 0);
-    assert_eq!(
-        scalar(
-            ctx,
-            &format!(
-                "SELECT count(*)::bigint FROM event_extra_slot_allocations esa \
-                 JOIN event_participations ep ON ep.id = esa.participation_id \
-                 WHERE ep.pid = '{w5}' AND esa.status = 'released_rejected'"
-            )
-        )
-        .await,
-        1
-    );
-
     // Post-starts_at cleanup (Q57): move event start 1 hour in the past -> approve returns 409 started,
-    // reject [w3, w4] SUCCEEDS cleanly with waitlist_promoted_count = 0.
+    // reject [w3, w4] SUCCEEDS cleanly.
     exec(
         ctx,
         &format!(
@@ -372,7 +259,6 @@ async fn batch_reject_promotes_waitlist_once_handles_extra_slots_and_post_start_
     .await;
     assert_eq!(post_start_reject.status, 200, "{}", post_start_reject.body);
     assert_eq!(post_start_reject.body["rejected_count"], 2);
-    assert_eq!(post_start_reject.body["waitlist_promoted_count"], 0);
     assert_eq!(
         post_start_reject.body["items"][0]["effective_status"],
         "rejected"
@@ -636,7 +522,7 @@ async fn batch_review_precedence_and_validation_guards() {
     .await;
     assert_eq!(cross_event.status, 404);
 
-    // 403 self-review across ENTIRE batch BEFORE 409 event_full (`capacity = 1`, requested = 2)!
+    // 403 self-review across ENTIRE batch BEFORE 409 confirmation_required (`capacity = 1`, requested = 2)!
     let self_batch = post(
         &server,
         Some(&admin_tok),
@@ -647,7 +533,7 @@ async fn batch_review_precedence_and_validation_guards() {
     assert_eq!(self_batch.status, 403);
     assert_eq!(self_batch.code(), "cannot_review_own_submission");
 
-    // 409 event_full (`capacity=1, registered=0, seats_remaining=1, requested_count=2`) -> rollback both!
+    // 409 confirmation_required (`capacity=1, registered=0, requested=2`) -> rollback both!
     let full = post(
         &server,
         Some(&admin_tok),
@@ -656,16 +542,8 @@ async fn batch_review_precedence_and_validation_guards() {
     )
     .await;
     assert_eq!(full.status, 409);
-    assert_eq!(full.code(), "event_full");
-    assert_eq!(
-        full.body["errors"],
-        json!({
-            "capacity": 1,
-            "registered_count": 0,
-            "seats_remaining": 1,
-            "requested_count": 2,
-        })
-    );
+    assert_eq!(full.code(), "confirmation_required");
+    assert!(full.body["errors"]["warnings"].is_array());
     assert_eq!(status_of(ctx, &p1).await, "pending");
     assert_eq!(status_of(ctx, &p2).await, "pending");
 
@@ -775,10 +653,9 @@ async fn concurrent_batch_approvals_preserve_capacity_and_invariants() {
     statuses.sort_unstable();
     assert_eq!(statuses, [200, 409], "r1={} r2={}", r1.body, r2.body);
     let failed = if r1.status == 409 { &r1 } else { &r2 };
-    assert_eq!(failed.code(), "event_full");
+    assert_eq!(failed.code(), "confirmation_required");
 
     let ev = event_row(ctx, &event_pid).await;
-    assert_eq!(ev.general_registered_count, 2);
     assert_eq!(ev.registered_count, 2);
     assert_all_clean(ctx).await;
 
@@ -817,7 +694,6 @@ async fn concurrent_batch_approvals_preserve_capacity_and_invariants() {
     assert_eq!(jr1.status, 200, "{}", jr1.body);
     assert_eq!(jr2.status, 200, "{}", jr2.body);
     let ev2 = event_row(ctx, &event2_pid).await;
-    assert_eq!(ev2.general_registered_count, 3);
     assert_eq!(ev2.registered_count, 3);
     assert_all_clean(ctx).await;
 
@@ -887,30 +763,14 @@ async fn stale_hours_filter_and_stale_pending_count_across_admin_endpoints() {
     exec(
         ctx,
         &format!(
-            "UPDATE event_participations SET registered_at = now() - interval '60 hours' WHERE pid = '{p_old_direct}'"
+            "UPDATE event_participations SET registered_at = now() - interval '60 hours' WHERE pid IN ('{p_old_direct}', '{p_old_promoted}')"
         ),
     )
     .await;
     exec(
         ctx,
         &format!(
-            "UPDATE event_participations SET registered_at = now() - interval '90 hours' WHERE pid IN ('{p_old_promoted}', '{p_recent_promoted}')"
-        ),
-    )
-    .await;
-    exec(
-        ctx,
-        &format!(
-            "UPDATE attendee_applications SET waitlisted_at = now() - interval '90 hours', promoted_at = now() - interval '60 hours' \
-             WHERE participation_id = (SELECT id FROM event_participations WHERE pid = '{p_old_promoted}')"
-        ),
-    )
-    .await;
-    exec(
-        ctx,
-        &format!(
-            "UPDATE attendee_applications SET waitlisted_at = now() - interval '90 hours', promoted_at = now() - interval '12 hours' \
-             WHERE participation_id = (SELECT id FROM event_participations WHERE pid = '{p_recent_promoted}')"
+            "UPDATE event_participations SET registered_at = now() - interval '12 hours' WHERE pid = '{p_recent_promoted}'"
         ),
     )
     .await;

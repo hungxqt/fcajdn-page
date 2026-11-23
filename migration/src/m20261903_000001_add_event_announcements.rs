@@ -66,7 +66,9 @@ ALTER TABLE outbox_events ADD CONSTRAINT ck_outbox_events_type CHECK (
         'speaker_submission.revoked',
         'speaker_submission.revision_requested',
         'extra_slot.allocated',
-        'admin.stalled_pending_alert'
+        'admin.stalled_pending_alert',
+        'admin.finalize_reminder',
+        'attendee_registration.revoked'
     )
 ) NOT VALID;
 ALTER TABLE outbox_events VALIDATE CONSTRAINT ck_outbox_events_type;
@@ -79,7 +81,8 @@ ALTER TABLE outbox_events ADD CONSTRAINT ck_outbox_events_fanout_bound CHECK (
         'event.schedule_changed',
         'event.reminder_24h',
         'event.announcement',
-        'admin.stalled_pending_alert'
+        'admin.stalled_pending_alert',
+        'admin.finalize_reminder'
     )
     OR (fanout_upper_bound IS NOT NULL AND fanout_upper_bound >= 0)
 ) NOT VALID;
@@ -103,7 +106,9 @@ ALTER TABLE email_notifications ADD CONSTRAINT ck_email_notifications_type CHECK
         'speaker_submission_revoked',
         'speaker_submission_revision_requested',
         'extra_slot_allocated',
-        'admin_stalled_pending_alert'
+        'admin_stalled_pending_alert',
+        'admin_finalize_reminder',
+        'attendee_registration_revoked'
     )
 ) NOT VALID;
 ALTER TABLE email_notifications VALIDATE CONSTRAINT ck_email_notifications_type;",
@@ -141,7 +146,9 @@ ALTER TABLE email_notifications ADD CONSTRAINT ck_email_notifications_type CHECK
         'speaker_submission_revoked',
         'speaker_submission_revision_requested',
         'extra_slot_allocated',
-        'admin_stalled_pending_alert'
+        'admin_stalled_pending_alert',
+        'admin_finalize_reminder',
+        'attendee_registration_revoked'
     )
 ) NOT VALID;
 ALTER TABLE email_notifications VALIDATE CONSTRAINT ck_email_notifications_type;
@@ -153,7 +160,8 @@ ALTER TABLE outbox_events ADD CONSTRAINT ck_outbox_events_fanout_bound CHECK (
         'event.cancelled',
         'event.schedule_changed',
         'event.reminder_24h',
-        'admin.stalled_pending_alert'
+        'admin.stalled_pending_alert',
+        'admin.finalize_reminder'
     )
     OR (fanout_upper_bound IS NOT NULL AND fanout_upper_bound >= 0)
 ) NOT VALID;
@@ -176,7 +184,9 @@ ALTER TABLE outbox_events ADD CONSTRAINT ck_outbox_events_type CHECK (
         'speaker_submission.revoked',
         'speaker_submission.revision_requested',
         'extra_slot.allocated',
-        'admin.stalled_pending_alert'
+        'admin.stalled_pending_alert',
+        'admin.finalize_reminder',
+        'attendee_registration.revoked'
     )
 ) NOT VALID;
 ALTER TABLE outbox_events VALIDATE CONSTRAINT ck_outbox_events_type;",

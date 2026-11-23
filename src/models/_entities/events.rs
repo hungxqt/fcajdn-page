@@ -23,7 +23,6 @@ pub struct Model {
     pub capacity: i32,
     pub registered_count: i32,
     pub registration_closes_at: Option<DateTimeWithTimeZone>,
-    pub cancellation_deadline: Option<DateTimeWithTimeZone>,
     pub speaker_id: Option<i64>,
     pub created_by: i64,
     pub status: String,
@@ -40,34 +39,31 @@ pub struct Model {
     pub max_speakers: Option<i32>,
     pub approved_speaker_count: i32,
     pub schedule_revision: i32,
-    pub venue_capacity_limit: Option<i32>,
-    pub general_registered_count: i32,
-    pub extra_registered_count: i32,
-    pub allocated_extra_count: i32,
+    pub venue_capacity_limit: i32,
     pub banner_version: i64,
     #[sea_orm(column_type = "Text", nullable)]
     pub recap_markdown: Option<String>,
     pub recording_url: Option<String>,
+    pub registration_opens_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub selection_criteria_note: Option<String>,
+    pub finalized_at: Option<DateTimeWithTimeZone>,
+    pub finalized_by: Option<i64>,
+    pub finalize_reminder_sent_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
-    #[sea_orm(has_many = "super::attendee_approval_priority_audits::Entity")]
-    AttendeeApprovalPriorityAudits,
     #[sea_orm(has_many = "super::email_notifications::Entity")]
     EmailNotifications,
     #[sea_orm(has_many = "super::event_announcements::Entity")]
     EventAnnouncements,
     #[sea_orm(has_many = "super::event_banners::Entity")]
     EventBanners,
-    #[sea_orm(has_many = "super::event_capacity_audits::Entity")]
-    EventCapacityAudits,
     #[sea_orm(has_many = "super::event_certificates::Entity")]
     EventCertificates,
     #[sea_orm(has_many = "super::event_check_ins::Entity")]
     EventCheckIns,
-    #[sea_orm(has_many = "super::event_extra_slot_allocations::Entity")]
-    EventExtraSlotAllocations,
     #[sea_orm(has_many = "super::event_feedbacks::Entity")]
     EventFeedbacks,
     #[sea_orm(has_many = "super::event_intake_questions::Entity")]
@@ -87,6 +83,14 @@ pub enum Relation {
         on_update = "NoAction",
         on_delete = "Restrict"
     )]
+    Users3,
+    #[sea_orm(
+        belongs_to = "super::users::Entity",
+        from = "Column::FinalizedBy",
+        to = "super::users::Column::Id",
+        on_update = "NoAction",
+        on_delete = "Restrict"
+    )]
     Users2,
     #[sea_orm(
         belongs_to = "super::users::Entity",
@@ -96,12 +100,6 @@ pub enum Relation {
         on_delete = "Restrict"
     )]
     Users1,
-}
-
-impl Related<super::attendee_approval_priority_audits::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::AttendeeApprovalPriorityAudits.def()
-    }
 }
 
 impl Related<super::email_notifications::Entity> for Entity {
@@ -122,12 +120,6 @@ impl Related<super::event_banners::Entity> for Entity {
     }
 }
 
-impl Related<super::event_capacity_audits::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::EventCapacityAudits.def()
-    }
-}
-
 impl Related<super::event_certificates::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EventCertificates.def()
@@ -137,12 +129,6 @@ impl Related<super::event_certificates::Entity> for Entity {
 impl Related<super::event_check_ins::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EventCheckIns.def()
-    }
-}
-
-impl Related<super::event_extra_slot_allocations::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::EventExtraSlotAllocations.def()
     }
 }
 
@@ -175,7 +161,6 @@ impl Related<super::speaker_session_feedbacks::Entity> for Entity {
         Relation::SpeakerSessionFeedbacks.def()
     }
 }
-
 impl Related<super::user_notifications::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::UserNotifications.def()

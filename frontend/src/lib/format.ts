@@ -1,15 +1,10 @@
 import { replaceControlCharsWithSpace } from './search';
 import type {
   ApproveBlockedReason,
-  CapacitySource,
   EmailNotificationType,
   EventStatus,
-  ExtraSlotStatus,
-  LifecycleFilter,
   LocationType,
   LocationView,
-  PromotionMode,
-  QueueCategory,
   RegistrationStatus,
   SubmissionStatus,
 } from '../types/api';
@@ -225,14 +220,14 @@ export function computeEffectiveRegistrationStatus(
   nowMs = Date.now(),
 ): string {
   if (provided) return provided;
-  if ((status === 'pending' || status === 'registered' || status === 'waitlisted') &&
+  if ((status === 'pending' || status === 'registered') &&
       (eventStatus === 'cancelled' || eventStatus === 'completed')) {
     return `event_${eventStatus}`;
   }
-  if ((status === 'pending' || status === 'waitlisted') && eventStatus === 'published' && startsAt) {
+  if (status === 'pending' && eventStatus === 'published' && startsAt) {
     const startMs = new Date(startsAt).getTime();
     if (!Number.isNaN(startMs) && startMs <= nowMs) {
-      return status === 'waitlisted' ? 'waitlist_expired' : 'application_expired';
+      return 'application_expired';
     }
   }
   return status;
@@ -240,8 +235,6 @@ export function computeEffectiveRegistrationStatus(
 
 export function registrationStatusLabel(effectiveStatus: string, rawStatus?: RegistrationStatus): string {
   switch (effectiveStatus) {
-    case 'waitlisted': return 'Waitlisted';
-    case 'waitlist_expired': return 'Waitlist expired';
     case 'pending': return 'Pending review';
     case 'registered': return 'Approved';
     case 'rejected': return 'Rejected';
@@ -261,9 +254,9 @@ export function registrationStatusBadgeTone(effectiveStatus: string): StatusBadg
     case 'rejected':
     case 'event_cancelled': return 'destructive';
     case 'cancelled':
-    case 'event_completed':
     case 'application_expired':
-    case 'waitlist_expired': return 'outline';
+    case 'event_completed':
+      return 'outline';
     default: return 'neutral';
   }
 }
@@ -279,135 +272,14 @@ export function speakerApplicationStatusLabel(status: string): string {
   }
 }
 
-export function fallbackStatusLabel(
-  effectiveStatus: string | null,
-  participationStatus?: string | null,
-): string {
-  switch (effectiveStatus) {
-    case 'requested': return 'Fallback requested';
-    case 'activated':
-      switch (participationStatus) {
-        case 'waitlisted': return 'Waitlisted';
-        case 'pending': return 'Fallback pending review';
-        case 'registered': return 'Approved';
-        case 'rejected': return 'Rejected';
-        case 'cancelled': return 'Canceled';
-        default: return 'Fallback registration created';
-      }
-    case 'unavailable': return 'Registration unavailable';
-    case 'cancelled': return 'Fallback canceled';
-    case 'superseded_approved': return 'Fallback not needed (talk approved)';
-    default: return 'No fallback requested';
-  }
-}
-
-export function fallbackOutcomeLabel(outcome: string | null): string | null {
-  switch (outcome) {
-    case 'event_started': return 'The event started before the proposal was reviewed.';
-    case 'event_cancelled': return 'The event was canceled.';
-    case 'event_completed': return 'The event has ended.';
-    case 'applicant_not_active': return 'Your account was suspended when the application was reviewed.';
-    case 'application_limit_reached': return 'You reached the registration application limit for this event.';
-    case 'active_conflict': return 'You already have another participation role for this event.';
-    case 'user_unchecked': return 'You opted out of attendee fallback.';
-    case 'speaker_withdrawn': return 'The fallback was not activated because you withdrew your talk.';
-    case 'created_waitlisted': return 'The event is full, so you were added to the waitlist.';
-    case 'created_pending': return 'A fallback registration was created and is pending admin review.';
-    default: return null;
-  }
-}
-
-export const WAITLIST_NOTICE =
-  'Joining the waitlist does not guarantee attendance. When space opens, your application moves to admin review. Your place is confirmed only after approval.';
-export const PROMOTION_NOTICE =
-  'Moving from the waitlist to review does not mean approval and does not reserve a place. Your place is confirmed only after admin approval.';
-export const EXTRA_SLOT_PENDING_NOTICE =
-  'An extra review slot has been assigned to this application. Attendance is not confirmed and no ticket is issued until an admin approves it.';
-
 export function approveBlockedReasonLabel(reason: ApproveBlockedReason): string | null {
   switch (reason) {
     case 'own_application': return 'You cannot approve your own application.';
-    case 'event_full': return 'The event has reached maximum capacity.';
     case 'event_not_open': return 'The event is no longer published.';
-    case 'started':
-    case 'event_started': return 'The event has started, so this application cannot be approved.';
+    case 'started': return 'The event has started, so this application cannot be approved.';
     case 'applicant_not_active': return 'The applicant account is suspended.';
     case 'not_pending': return 'The application is no longer pending review.';
-    case 'priority_ahead': return 'An eligible earlier applicant is still pending review for general capacity.';
     default: return null;
-  }
-}
-
-export function extraSlotStatusLabel(status: ExtraSlotStatus | string): string {
-  switch (status) {
-    case 'allocated': return 'Open for review';
-    case 'consumed': return 'Confirmed (used)';
-    case 'revoked': return 'Revoked';
-    case 'released_withdrawn': return 'Released (applicant withdrew)';
-    case 'released_rejected': return 'Released (application rejected)';
-    case 'released_cancelled': return 'Released (registration canceled)';
-    case 'voided_event_cancelled': return 'Voided (event canceled)';
-    case 'expired': return 'Expired unused';
-    default: return status;
-  }
-}
-
-export function extraSlotStatusBadgeTone(status: ExtraSlotStatus | string): StatusBadgeTone {
-  switch (status) {
-    case 'consumed': return 'ink';
-    case 'allocated': return 'neutral';
-    case 'revoked':
-    case 'voided_event_cancelled':
-    case 'released_rejected': return 'destructive';
-    case 'expired':
-    case 'released_withdrawn':
-    case 'released_cancelled': return 'outline';
-    default: return 'neutral';
-  }
-}
-
-export function queueCategoryLabel(category: QueueCategory | string | undefined): string {
-  switch (category) {
-    case 'targeted_extra': return 'Targeted extra slot';
-    case 'promoted_waitlist': return 'Promoted from waitlist';
-    case 'direct_pending': return 'Direct application';
-    default: return 'Direct application';
-  }
-}
-
-export function promotionModeLabel(mode: PromotionMode | string | null | undefined): string | null {
-  switch (mode) {
-    case 'auto_fifo': return 'Automatic FIFO';
-    case 'admin_fifo': return 'Admin FIFO promotion';
-    case 'admin_override': return 'Admin priority override';
-    case 'admin_batch': return 'Admin batch FIFO promotion';
-    case 'targeted_extra': return 'Targeted extra slot';
-    default: return null;
-  }
-}
-
-export function capacitySourceLabel(source: CapacitySource | string | null | undefined): string | null {
-  switch (source) {
-    case 'targeted_extra': return 'Targeted extra slot';
-    case 'general': return 'General capacity';
-    default: return null;
-  }
-}
-
-export function lifecycleFilterLabel(filter: LifecycleFilter): string {
-  switch (filter) {
-    case 'active': return 'Active';
-    case 'expired': return 'Expired / Closed';
-    case 'all':
-    default: return 'All time';
-  }
-}
-
-export function capacityAuditSourceLabel(source: string): string {
-  switch (source) {
-    case 'capacity_patch': return 'Capacity adjustment';
-    case 'event_update': return 'Event update';
-    default: return source;
   }
 }
 
@@ -447,11 +319,10 @@ export function submissionStatusBadgeTone(effectiveStatus: string): StatusBadgeT
 
 export const EMAIL_NOTIFICATION_TYPES: readonly EmailNotificationType[] = [
   'event_published', 'attendee_application_received', 'attendee_application_reviewed',
-  'waitlist_joined', 'waitlist_promoted', 'extra_slot_allocated',
-  'speaker_fallback_unavailable', 'speaker_submission_received', 'speaker_submission_reviewed',
+  'attendee_registration_revoked', 'speaker_submission_received', 'speaker_submission_reviewed',
   'speaker_submission_revoked', 'speaker_submission_revision_requested', 'event_cancelled',
-  'event_schedule_changed', 'event_reminder_24h', 'admin_stalled_pending_alert',
-  'event_announcement',
+  'event_schedule_changed', 'event_reminder_24h', 'event_announcement',
+  'admin_finalize_reminder',
 ];
 
 export function emailNotificationTypeLabel(type: EmailNotificationType | string): string {
@@ -459,10 +330,7 @@ export function emailNotificationTypeLabel(type: EmailNotificationType | string)
     case 'event_published': return 'New event published';
     case 'attendee_application_received': return 'Registration application received';
     case 'attendee_application_reviewed': return 'Registration decision';
-    case 'waitlist_joined': return 'Added to waitlist';
-    case 'waitlist_promoted': return 'Moved from waitlist to review';
-    case 'extra_slot_allocated': return 'Extra review slot assigned';
-    case 'speaker_fallback_unavailable': return 'Attendee fallback unavailable';
+    case 'attendee_registration_revoked': return 'Registration revoked';
     case 'speaker_submission_received': return 'Speaker proposal received';
     case 'speaker_submission_reviewed': return 'Speaker proposal decision';
     case 'speaker_submission_revoked': return 'Talk revoked';
@@ -470,8 +338,8 @@ export function emailNotificationTypeLabel(type: EmailNotificationType | string)
     case 'event_cancelled': return 'Event canceled';
     case 'event_schedule_changed': return 'Event schedule or location updated';
     case 'event_reminder_24h': return 'Event reminder (24 hr)';
-    case 'admin_stalled_pending_alert': return 'Overdue applications alert (admin)';
     case 'event_announcement': return 'Organizer announcement';
+    case 'admin_finalize_reminder': return 'Finalize event reminder (admin)';
     default: return type;
   }
 }
@@ -561,9 +429,7 @@ export function emailSkippedReasonLabel(reason: string | null | undefined): stri
     case 'participation_status_changed':
     case 'submission_status_changed': return 'Registration or proposal status changed';
     case 'application_status_changed': return 'Registration status changed';
-    case 'fallback_status_changed': return 'Fallback status changed';
-    case 'allocation_status_changed': return 'Extra slot status changed';
-    case 'stalled_backlog_cleared': return 'No overdue applications remain';
+    case 'finalize_backlog_cleared': return 'No pending applications remain';
     default: return reason;
   }
 }

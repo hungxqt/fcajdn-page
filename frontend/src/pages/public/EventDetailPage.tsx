@@ -19,9 +19,9 @@ import { useAuth } from '../../context/AuthContext';
 import { ApiError, apiFetch, listEventAnnouncements } from '../../lib/api';
 import { downloadEventIcs } from '../../lib/calendarIcs';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
-import { computeEffectiveRegistrationStatus, WAITLIST_NOTICE } from '../../lib/format';
+import { isProfileIncompleteError, missingProfileItems, profileRedirectPath } from '../../lib/profile';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
-import type { EventView, ListResponse, ParticipantAnnouncementView, PublicProgramItemView, RegistrationView, ViewerView } from '../../types/api';
+import type { AgendaItemView, EventView, ListResponse, ParticipantAnnouncementView, PublicProgramItemView, RegistrationView } from '../../types/api';
 
 export function EventDetailPage() {
   const { eventId } = useParams<{ eventId: string }>();
@@ -33,6 +33,7 @@ export function EventDetailPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [programPage, setProgramPage] = useState(1);
   const [program, setProgram] = useState<ListResponse<PublicProgramItemView> | null>(null);
+  const [agendaItems, setAgendaItems] = useState<AgendaItemView[]>([]);
   const [programLoading, setProgramLoading] = useState(false);
   const [programError, setProgramError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
@@ -43,10 +44,9 @@ export function EventDetailPage() {
   const icsAbortRef = useRef<AbortController | null>(null);
   const [participationModalOpen, setParticipationModalOpen] = useState(false);
   const [applyModalOpen, setApplyModalOpen] = useState(false);
-  const [applyMode, setApplyMode] = useState<'apply' | 'waitlist'>('apply');
-  const [applyNotice, setApplyNotice] = useState<string | null>(null);
   const [applyFormError, setApplyFormError] = useState<string | null>(null);
   const [applyFieldErrors, setApplyFieldErrors] = useState<Record<string, string>>({});
+  const [applyMissingProfile, setApplyMissingProfile] = useState<string[] | null>(null);
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
   const [lastClosedReg, setLastClosedReg] = useState<RegistrationView | null>(null);
   const [announcements, setAnnouncements] = useState<ListResponse<ParticipantAnnouncementView> | null>(null);
@@ -57,11 +57,10 @@ export function EventDetailPage() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const loadReqIdRef = useRef(0);
 
-  const participationForEffects = event?.viewer?.participation ?? null;
-  const isConfirmedForAnnouncements =
-    participationForEffects?.type === 'attendee' && participationForEffects.status === 'registered';
-  const isApprovedSpeakerForAnnouncements =
-    participationForEffects?.type === 'speaker' && participationForEffects.status === 'approved';
+  const attendeeForAnnouncements = event?.viewer?.attendee_participation ?? (event?.viewer?.participation?.type === 'attendee' ? event.viewer.participation : null);
+  const speakerForAnnouncements = event?.viewer?.speaker_participation ?? (event?.viewer?.participation?.type === 'speaker' ? event.viewer.participation : null);
+  const isConfirmedForAnnouncements = attendeeForAnnouncements?.status === 'registered';
+  const isApprovedSpeakerForAnnouncements = speakerForAnnouncements?.status === 'approved';
   const canAccessAnnouncements = Boolean(
     user &&
       event &&
@@ -132,7 +131,7 @@ export function EventDetailPage() {
       if (requestId !== loadReqIdRef.current) return;
       setEvent(loadedEvent);
       setNowMs(Date.now());
-      if (user && !loadedEvent.viewer?.participation) {
+      if (user && !loadedEvent.viewer?.attendee_participation && loadedEvent.viewer?.participation?.type !== 'attendee') {
         apiFetch<ListResponse<RegistrationView>>('/api/v1/me/registrations', { query: { event_id: loadedEvent.id, sort: '-applied_at', page: 1, page_size: 1 } })
           .then((response) => {
             if (requestId !== loadReqIdRef.current) return;
@@ -153,7 +152,12 @@ export function EventDetailPage() {
     setProgramLoading(true);
     setProgramError(null);
     try {
-      setProgram(await apiFetch<ListResponse<PublicProgramItemView>>(`/api/v1/events/${encodeURIComponent(eventId)}/program`, { query: { page: programPage, page_size: 20 } }));
+      const [programRes, agendaRes] = await Promise.all([
+        apiFetch<ListResponse<PublicProgramItemView>>(`/api/v1/events/${encodeURIComponent(eventId)}/program`, { query: { page: programPage, page_size: 20 } }),
+        apiFetch<{ data: AgendaItemView[] }>(`/api/v1/events/${encodeURIComponent(eventId)}/agenda`).catch(() => ({ data: [] as AgendaItemView[] })),
+      ]);
+      setProgram(programRes);
+      setAgendaItems(agendaRes.data);
     } catch (error) { setProgramError(getFriendlyErrorMessage(error)); }
     finally { setProgramLoading(false); }
   }, [eventId, programPage]);
@@ -181,40 +185,33 @@ export function EventDetailPage() {
     finally { downloadingIcsRef.current = false; setDownloadingIcs(false); if (icsAbortRef.current === controller) icsAbortRef.current = null; }
   };
 
-  const openApplyModal = (mode: 'apply' | 'waitlist' = 'apply') => {
-    setApplyMode(mode); setApplyNotice(null); setParticipationModalOpen(false); setApplyFormError(null);
+  const openApplyModal = () => {
+    setParticipationModalOpen(false); setApplyFormError(null); setApplyMissingProfile(null);
     setApplyFieldErrors({}); setActionError(null); setActionSuccess(null); setApplyModalOpen(true);
   };
 
   const handleApplyAttendee = async (reason: string) => {
     if (!event) return;
-    setApplyFormError(null); setApplyFieldErrors({}); setActionError(null); setActionSuccess(null); setActionBusy(true);
+    setApplyFormError(null); setApplyMissingProfile(null); setApplyFieldErrors({}); setActionError(null); setActionSuccess(null); setActionBusy(true);
     try {
-      if (applyMode === 'waitlist') {
-        const joined = await apiFetch<RegistrationView>(`/api/v1/events/${encodeURIComponent(event.id)}/waitlist`, { method: 'POST', body: { reason } });
-        setApplyModalOpen(false);
-        setActionSuccess(`You joined the waitlist${joined.waitlist_position ? ` at position #${joined.waitlist_position}` : ''}. ${WAITLIST_NOTICE}`);
-      } else {
-        await apiFetch<RegistrationView>(`/api/v1/events/${encodeURIComponent(event.id)}/registrations`, { method: 'POST', body: { reason } });
-        setApplyModalOpen(false);
-        setActionSuccess('Registration submitted. We will email you when a decision is made.');
-      }
+      await apiFetch<RegistrationView>(`/api/v1/events/${encodeURIComponent(event.id)}/registrations`, { method: 'POST', body: { reason } });
+      setApplyModalOpen(false);
+      setActionSuccess('Application submitted for admin review.');
       await loadEvent();
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'event_full' && error.errors?.waitlist_available === true && applyMode === 'apply') {
-        setApplyMode('waitlist'); setApplyNotice('The event just filled up or already has a waitlist. You can join the waitlist with the same reason.');
-      } else if (error instanceof ApiError && error.code === 'event_not_full' && applyMode === 'waitlist') {
-        setApplyMode('apply'); setApplyNotice('The event still has space. You can submit a registration application directly.');
+      if (isProfileIncompleteError(error)) {
+        // Stay in the modal so the typed reason is kept; the user opens the profile form on purpose.
+        setApplyMissingProfile(missingProfileItems(error));
       } else if (error instanceof ApiError && error.code === 'validation_failed') {
         setApplyFieldErrors(extractFieldErrors(error)); setApplyFormError(getFriendlyErrorMessage(error));
-      } else if (error instanceof ApiError && ['participation_conflict', 'already_registered', 'already_applied', 'already_waitlisted', 'event_full', 'application_limit_reached', 'event_not_open_for_registration'].includes(error.code)) {
+      } else if (error instanceof ApiError && ['participation_conflict', 'already_registered', 'already_applied', 'event_full', 'application_limit_reached', 'event_not_open_for_registration'].includes(error.code)) {
         setApplyModalOpen(false); setActionError(getFriendlyErrorMessage(error)); await loadEvent();
       } else setApplyFormError(getFriendlyErrorMessage(error));
     } finally { setActionBusy(false); }
   };
 
   const handleCancelRegistration = async () => {
-    const registrationId = event?.viewer?.participation?.registration_id;
+    const registrationId = event?.viewer?.attendee_participation?.registration_id ?? event?.viewer?.participation?.registration_id;
     if (!registrationId) return;
     setActionError(null); setActionSuccess(null); setActionBusy(true);
     try {
@@ -241,40 +238,20 @@ export function EventDetailPage() {
   const isPublished = event.status === 'published';
   const canExportIcs = ['published', 'completed', 'cancelled'].includes(event.status);
   const registrationOpen = event.registration_window?.is_open ?? (isPublished && new Date(event.registration_closes_at ?? event.starts_at).getTime() > nowMs);
-  const cancelWindowClosed = new Date(event.cancellation_deadline ?? event.starts_at).getTime() <= nowMs;
-  const withdrawWindowClosed = new Date(event.starts_at).getTime() <= nowMs;
-  const speakerQuotaFull = event.max_speakers !== null && event.approved_speaker_count >= event.max_speakers;
-  const waitlistAvailable = event.registration_window?.waitlist_available ?? false;
-  const viewerWithAttendeeFlag = event.viewer as
-    | (ViewerView & { can_register_as_attendee?: boolean })
-    | null
-    | undefined;
-  const canAttend = isPublished && event.seats_remaining > 0 && registrationOpen && !waitlistAvailable && (viewerWithAttendeeFlag?.can_register_as_attendee ?? true);
-  const canJoinWaitlist = isPublished && registrationOpen && waitlistAvailable && (event.viewer?.can_join_waitlist ?? true);
-  const canSpeak = isPublished && event.speaker_application_window.is_open && !speakerQuotaFull;
-  const participation = event.viewer?.participation ?? null;
-  const hasConfirmedAttendee = participation?.type === 'attendee' && participation.status === 'registered';
-  const hasPendingAttendee = participation?.type === 'attendee' && participation.status === 'pending';
-  const hasWaitlisted = participation?.type === 'attendee' && participation.status === 'waitlisted';
-  const hasActiveSpeaker = participation?.type === 'speaker';
-  const confirmedEffectiveStatus = hasConfirmedAttendee ? computeEffectiveRegistrationStatus('registered', event.status, event.starts_at, participation.effective_status, nowMs) : 'registered';
-  const waitlistEffectiveStatus = hasWaitlisted ? computeEffectiveRegistrationStatus('waitlisted', event.status, event.starts_at, participation.effective_status, nowMs) : 'waitlisted';
-  const pendingEffectiveStatus = hasPendingAttendee ? computeEffectiveRegistrationStatus('pending', event.status, event.starts_at, participation.effective_status, nowMs) : 'pending';
+  const canAttend = isPublished && registrationOpen && !event.viewer?.attendee_participation && event.viewer?.participation?.type !== 'attendee';
+  const canSpeak = isPublished && event.speaker_application_window.is_open && !event.viewer?.speaker_participation && event.viewer?.participation?.type !== 'speaker';
+  const attendeeParticipation = event.viewer?.attendee_participation ?? (event.viewer?.participation?.type === 'attendee' ? event.viewer.participation : null);
+  const speakerParticipation = event.viewer?.speaker_participation ?? (event.viewer?.participation?.type === 'speaker' ? event.viewer.participation : null);
+  const hasConfirmedAttendee = attendeeParticipation?.status === 'registered';
   const eventEnded = event.status === 'completed' || new Date(event.ends_at).getTime() <= nowMs;
   const canAccessFeedback = Boolean(user) && hasConfirmedAttendee && ['published', 'completed'].includes(event.status) && eventEnded;
   const tabParam = new URLSearchParams(location.search).get('tab');
   const feedbackOnly = canAccessFeedback && tabParam === 'feedback';
   const announcementsOnly = canAccessAnnouncements && tabParam === 'announcements';
-  const cancelModalMode = hasWaitlisted ? 'waitlisted' : hasPendingAttendee ? 'pending' : 'registered';
   const uniqueSpeakers = Array.from(new Map((program?.data ?? []).map((item) => [item.speaker.id, item.speaker])).values());
 
-  let mobileStatus = 'Registration';
-  let mobileAction = user ? <Button size="lg" onClick={() => openApplyModal(canJoinWaitlist ? 'waitlist' : 'apply')}>{canJoinWaitlist ? 'Join waitlist' : 'Register'}</Button> : <Button asChild size="lg"><Link to="/login" state={{ from: `${location.pathname}${location.search}` }}>Sign in</Link></Button>;
-  if (hasConfirmedAttendee) { mobileStatus = 'Approved'; mobileAction = <Button asChild size="lg"><Link to="/me/participations">View QR ticket</Link></Button>; }
-  else if (hasPendingAttendee) { mobileStatus = 'Pending review'; mobileAction = <Button size="lg" disabled aria-disabled="true">Pending review</Button>; }
-  else if (hasWaitlisted) { mobileStatus = `Waitlist position: ${participation?.waitlist_position ?? '—'}`; mobileAction = <Button size="lg" variant="outline" onClick={() => setCancelConfirmOpen(true)}>Leave waitlist</Button>; }
-  else if (hasActiveSpeaker && participation?.submission_id) { mobileStatus = participation.status === 'approved' ? 'Talk approved' : 'Your submission'; mobileAction = <Button asChild size="lg"><Link to={`/me/submissions/${participation.submission_id}`}>{participation.status === 'approved' ? 'View QR ticket' : participation.status === 'revision_requested' ? 'Edit submission' : participation.status === 'rejected' ? 'View feedback' : 'Talk pending review'}</Link></Button>; }
-  else if (!canAttend && !canJoinWaitlist) { mobileStatus = event.status === 'cancelled' ? 'Event canceled' : eventEnded ? 'Event completed' : 'Closed'; mobileAction = <Button size="lg" disabled aria-disabled="true">{mobileStatus}</Button>; }
+  const mobileStatus = attendeeParticipation?.status === 'pending' ? 'Attendee application pending' : speakerParticipation ? `Speaker proposal: ${speakerParticipation.status}` : attendeeParticipation?.status === 'registered' ? 'Attendee approved' : 'Choose a role';
+  const mobileAction = canAttend && speakerParticipation?.status !== 'approved' ? <Button size="lg" onClick={openApplyModal}>Register to attend</Button> : canSpeak ? <Button asChild size="lg"><Link to={`/events/${event.id}/apply`}>Submit a speaker proposal</Link></Button> : <Button size="lg" disabled aria-disabled="true">{mobileStatus}</Button>;
 
   return (
     <div
@@ -282,7 +259,7 @@ export function EventDetailPage() {
       className="event-detail-scroll-safe mx-auto grid w-full max-w-(--layout-container-max) grid-cols-4 ui-gap-4 pt-7 md:grid-cols-8 lg:grid-cols-12"
     >
       <header className="col-span-4 ui-flex ui-flex-col ui-gap-4 md:col-span-5 lg:col-span-7">
-        {event.viewer?.can_manage ? <div className="ui-flex ui-justify-end"><Button asChild variant="outline" size="sm"><Link to={`/admin/events/${event.id}`}><Shield className="size-ext-16" aria-hidden="true" />Manage event</Link></Button></div> : null}
+        {event.viewer?.can_manage && user?.role === 'admin' ? <div className="ui-flex ui-justify-end"><Button asChild variant="outline" size="sm"><Link to={`/admin/events/${event.id}`}><Shield className="size-ext-16" aria-hidden="true" />Manage event</Link></Button></div> : null}
         <EventBannerImage banner={event.banner} eventTitle={event.title} decorative eventStatus={event.status} rounded />
         {event.status !== 'published' ? <div className="ui-flex ui-flex-wrap ui-gap-2"><Badge tone="outline">{event.status === 'completed' ? 'Completed' : event.status === 'cancelled' ? 'Canceled' : 'Draft'}</Badge></div> : null}
         <h1 className="ui-m-0 break-words text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">{event.title}</h1>
@@ -292,15 +269,10 @@ export function EventDetailPage() {
         <EventParticipationSidebar
           event={event} user={user} locationPathWithSearch={`${location.pathname}${location.search}`}
           canExportIcs={canExportIcs} downloadingIcs={downloadingIcs} isPublished={isPublished}
-          cancelWindowClosed={cancelWindowClosed} withdrawWindowClosed={withdrawWindowClosed}
-          speakerQuotaFull={speakerQuotaFull} canAttend={canAttend} canJoinWaitlist={canJoinWaitlist}
-          canSpeak={canSpeak} actionBusy={actionBusy} participation={participation}
-          hasConfirmedAttendee={hasConfirmedAttendee} confirmedEffectiveStatus={confirmedEffectiveStatus}
-          hasWaitlisted={hasWaitlisted} waitlistEffectiveStatus={waitlistEffectiveStatus}
-          hasPendingAttendee={hasPendingAttendee} pendingEffectiveStatus={pendingEffectiveStatus}
-          hasActiveSpeaker={hasActiveSpeaker} lastClosedReg={lastClosedReg}
+          canAttend={canAttend} canSpeak={canSpeak} actionBusy={actionBusy}
+          attendee={attendeeParticipation} speaker={speakerParticipation} lastClosedReg={lastClosedReg}
           onDownloadIcs={handleDownloadIcs} onOpenApplyModal={openApplyModal}
-          onOpenCancelConfirm={() => setCancelConfirmOpen(true)} onOpenParticipationCompare={() => setParticipationModalOpen(true)}
+          onCancelAttendee={() => setCancelConfirmOpen(true)}
         />
       </div>
 
@@ -310,10 +282,10 @@ export function EventDetailPage() {
         {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
         {actionSuccess ? <Alert tone="success">{actionSuccess}</Alert> : null}
         {!feedbackOnly && !announcementsOnly ? <>
+          {event.selection_criteria_note ? <section aria-labelledby="selection-criteria"><h2 id="selection-criteria" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">How applications are reviewed</h2><SafeMarkdown content={event.selection_criteria_note} /></section> : null}
           <section aria-labelledby="event-description"><h2 id="event-description" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">About this event</h2><SafeMarkdown content={event.description} /></section>
-          <section aria-labelledby="event-agenda"><h2 id="event-agenda" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Agenda</h2><ProgramTab eventId={event.id} eventStartsAt={event.starts_at} eventEndsAt={event.ends_at} program={program} loading={programLoading} error={programError} onRetry={() => void loadProgram()} onPageChange={setProgramPage} /></section>
-          <section aria-labelledby="event-speakers"><h2 id="event-speakers" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Speakers</h2>{programLoading && !program ? <div className="h-24 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" /> : uniqueSpeakers.length ? <div className="grid ui-gap-4 sm:grid-cols-2">{uniqueSpeakers.map((speaker) => <SpeakerCard key={speaker.id} speaker={speaker} />)}</div> : <p className="ui-m-0 text-text-muted">The agenda will be announced soon.</p>}</section>
-          <section aria-labelledby="event-venue"><h2 id="event-venue" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Location</h2><Card compact><p className="ui-m-0 font-medium text-text-strong">{event.location.type === 'online' ? 'Online' : event.location.venue_name || 'Location to be announced'}</p><p className="ui-mt-2 ui-m-0 break-words text-sm text-text-muted">{event.location.type === 'online' ? (event.location.online_url ? 'The online event link appears in the action card.' : 'Online — link available after approval') : event.location.venue_address || 'Address to be announced.'}</p></Card></section>
+          <section aria-labelledby="event-agenda"><h2 id="event-agenda" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Agenda</h2><ProgramTab eventId={event.id} eventStartsAt={event.starts_at} eventEndsAt={event.ends_at} program={program} agendaItems={agendaItems} loading={programLoading} error={programError} onRetry={() => void loadProgram()} onPageChange={setProgramPage} /></section>
+          <section aria-labelledby="event-speakers"><h2 id="event-speakers" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Speakers</h2>{programLoading && !program ? <div className="h-24 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" /> : uniqueSpeakers.length ? <div className="grid ui-gap-4 sm:grid-cols-2">{uniqueSpeakers.map((speaker) => <SpeakerCard key={speaker.id} speaker={speaker} />)}</div> : <p className="ui-m-0 text-text-muted">The speakers will be announced soon.</p>}</section>
         </> : null}
         {canAccessAnnouncements && !feedbackOnly ? (
           <section aria-labelledby="event-announcements">
@@ -341,9 +313,9 @@ export function EventDetailPage() {
       </div>
 
       <StickyRegisterBar status={mobileStatus}>{mobileAction}</StickyRegisterBar>
-      <ParticipationModal open={participationModalOpen} eventTitle={event.title} canAttend={canAttend} canSpeak={canSpeak} registering={actionBusy} onClose={() => setParticipationModalOpen(false)} onRegisterAttendee={() => openApplyModal('apply')} onGoApplySpeaker={() => { setParticipationModalOpen(false); navigate(`/events/${event.id}/apply`); }} />
-      {applyModalOpen && user ? <RegistrationApplicationModal open={applyModalOpen} eventTitle={event.title} user={user} isReapply={Boolean(lastClosedReg)} mode={applyMode} notice={applyNotice} submitting={actionBusy} formError={applyFormError} fieldErrors={applyFieldErrors} onClose={() => setApplyModalOpen(false)} onSubmit={handleApplyAttendee} /> : null}
-      <CancelParticipationModal open={cancelConfirmOpen} eventTitle={event.title} busy={actionBusy} mode={cancelModalMode} onClose={() => setCancelConfirmOpen(false)} onConfirm={handleCancelRegistration} />
+      <ParticipationModal open={participationModalOpen} eventTitle={event.title} canAttend={canAttend} canSpeak={canSpeak} registering={actionBusy} onClose={() => setParticipationModalOpen(false)} onRegisterAttendee={openApplyModal} onGoApplySpeaker={() => { setParticipationModalOpen(false); navigate(`/events/${event.id}/apply`); }} />
+      {applyModalOpen && user ? <RegistrationApplicationModal open={applyModalOpen} eventTitle={event.title} user={user} isReapply={Boolean(lastClosedReg?.status === 'cancelled')} submitting={actionBusy} formError={applyFormError} fieldErrors={applyFieldErrors} missingProfileItems={applyMissingProfile} onUpdateProfile={() => navigate(profileRedirectPath(`${location.pathname}${location.search}`))} onClose={() => setApplyModalOpen(false)} onSubmit={handleApplyAttendee} /> : null}
+      <CancelParticipationModal open={cancelConfirmOpen} eventTitle={event.title} busy={actionBusy} mode={attendeeParticipation?.status === 'registered' ? 'registered' : 'pending'} onClose={() => setCancelConfirmOpen(false)} onConfirm={handleCancelRegistration} />
     </div>
   );
 }

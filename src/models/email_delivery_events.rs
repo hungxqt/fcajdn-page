@@ -224,7 +224,10 @@ mod tests {
         assert!(sanitized.contains("<redacted>"));
 
         let long = "x".repeat(200);
-        assert_eq!(sanitize_diagnostic_code(&long).unwrap().chars().count(), 128);
+        assert_eq!(
+            sanitize_diagnostic_code(&long).unwrap().chars().count(),
+            128
+        );
         assert_eq!(sanitize_diagnostic_code("  \r\n\t "), None);
     }
 

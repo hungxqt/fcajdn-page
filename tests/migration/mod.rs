@@ -1,6 +1,8 @@
 pub mod harness;
 pub mod tc_mig;
 pub mod tc_mig_agenda_sharing;
+pub mod tc_mig_curated_phase1;
+pub mod tc_mig_curated_phase2;
 pub mod tc_mig_feedback;
 pub mod tc_mig_v110;
 pub mod tc_mig_v17;

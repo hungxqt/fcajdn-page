@@ -6,7 +6,7 @@ import { Card } from '../ui/Card';
 import { Input } from '../ui/Input';
 import { Label } from '../ui/Label';
 import { TextareaField, TextInput } from '../ui/FormFields';
-import { parseTagsInput, validateRegistrationReason } from '../../lib/validation';
+import { parseTagsInput } from '../../lib/validation';
 import type { SubmissionPayload } from '../../types/api';
 
 interface DraftState {
@@ -16,15 +16,13 @@ interface DraftState {
   estimated_duration_minutes: string;
   speaker_bio: string;
   speaker_share_slides: boolean;
-  attendee_fallback_requested: boolean;
-  attendee_fallback_reason: string;
+  apply_as_attendee: boolean;
   notes_to_admin: string;
 }
 
 const EMPTY_DRAFT: DraftState = {
   topic_title: '', topic_description: '', tagsRaw: '', estimated_duration_minutes: '',
-  speaker_bio: '', speaker_share_slides: false, attendee_fallback_requested: false,
-  attendee_fallback_reason: '', notes_to_admin: '',
+  speaker_bio: '', speaker_share_slides: false, apply_as_attendee: false, notes_to_admin: '',
 };
 
 function formatDeadline(value: string | null): string {
@@ -130,10 +128,6 @@ export function SpeakerWizardStepper({
     }
     if (targetStep === 2 || targetStep === 3) {
       if (draft.speaker_bio.trim().length > 2000) errors.speaker_bio = 'Speaker bio must be no more than 2,000 characters.';
-      if (draft.attendee_fallback_requested) {
-        const fallbackError = validateRegistrationReason(draft.attendee_fallback_reason);
-        if (fallbackError) errors.attendee_fallback_reason = fallbackError;
-      }
     }
     if ((targetStep === 3) && draft.notes_to_admin.trim().length > 2000) errors.notes_to_admin = 'Notes must be no more than 2,000 characters.';
     if (targetStep === 3 && !consent) errors.consent = 'Confirm the information before submitting your proposal.';
@@ -167,8 +161,7 @@ export function SpeakerWizardStepper({
       ...(showSaveAsDefaultBio && saveAsDefaultBio && draft.speaker_bio.trim()
         ? { save_as_default_bio: true }
         : {}),
-      attendee_fallback_requested: draft.attendee_fallback_requested,
-      attendee_fallback_reason: draft.attendee_fallback_requested ? draft.attendee_fallback_reason.trim() : null,
+      apply_as_attendee: draft.apply_as_attendee && registrationOpen,
       notes_to_admin: draft.notes_to_admin.trim() || null,
     });
     if (submitted) localStorage.removeItem(storageKey);
@@ -240,9 +233,9 @@ export function SpeakerWizardStepper({
           ) : null}
           <Card compact className="ui-flex ui-flex-col ui-gap-4">
             <div className="ui-flex ui-items-start ui-gap-3"><Input type="checkbox" className="size-7 min-w-7 shrink-0 p-0 w-auto accent-action-primary" id="speaker_share_slides" checked={draft.speaker_share_slides} onChange={(event) => update('speaker_share_slides', event.target.checked)} /><Label htmlFor="speaker_share_slides">Share slides with confirmed attendees</Label></div>
-            <div className="ui-flex ui-items-start ui-gap-3"><Input type="checkbox" className="size-7 min-w-7 shrink-0 p-0 w-auto accent-action-primary" id="attendee_fallback_requested" checked={draft.attendee_fallback_requested} disabled={!registrationOpen} onChange={(event) => update('attendee_fallback_requested', event.target.checked)} /><Label htmlFor="attendee_fallback_requested">Request attendee fallback if my talk is rejected</Label></div>
-            {!registrationOpen ? <p className="ui-m-0 text-sm text-text-muted">Registration is closed, so attendee fallback is unavailable.</p> : null}
-            {draft.attendee_fallback_requested ? <TextareaField id="attendee_fallback_reason" label="Attendee fallback reason" required rows={3} value={draft.attendee_fallback_reason} onChange={(event) => update('attendee_fallback_reason', event.target.value)} error={errors.attendee_fallback_reason} /> : null}
+            <div className="ui-flex ui-items-start ui-gap-3"><Input type="checkbox" className="size-7 min-w-7 shrink-0 p-0 w-auto accent-action-primary" id="apply_as_attendee" checked={draft.apply_as_attendee} disabled={!registrationOpen} onChange={(event) => update('apply_as_attendee', event.target.checked)} /><Label htmlFor="apply_as_attendee">Also apply to attend this event</Label></div>
+            <p className="ui-m-0 text-sm text-text-muted">This creates a separate attendee application for admin review now. Its outcome is independent of your speaker proposal.</p>
+            {!registrationOpen ? <p className="ui-m-0 text-sm text-text-muted">The attendee application window is closed.</p> : null}
           </Card>
         </div>
       ) : (
@@ -256,7 +249,7 @@ export function SpeakerWizardStepper({
               <div><dt className="font-medium">Duration</dt><dd className="ui-m-0 text-text-muted">{draft.estimated_duration_minutes ? `${draft.estimated_duration_minutes} min` : 'Not selected'}</dd></div>
               <div><dt className="font-medium">Speaker profile</dt><dd className="ui-m-0 whitespace-pre-wrap break-words text-text-muted">{draft.speaker_bio || 'None'}</dd></div>
               <div><dt className="font-medium">Share slides</dt><dd className="ui-m-0 text-text-muted">{draft.speaker_share_slides ? 'Yes' : 'No'}</dd></div>
-              <div><dt className="font-medium">Attendee fallback</dt><dd className="ui-m-0 text-text-muted">{draft.attendee_fallback_requested ? `Yes — ${draft.attendee_fallback_reason}` : 'No'}</dd></div>
+              <div><dt className="font-medium">Also apply to attend</dt><dd className="ui-m-0 text-text-muted">{draft.apply_as_attendee ? 'Yes' : 'No'}</dd></div>
               <div><dt className="font-medium">Notes to organizers</dt><dd className="ui-m-0 whitespace-pre-wrap break-words text-text-muted">{draft.notes_to_admin || 'None'}</dd></div>
             </dl>
           </Card>

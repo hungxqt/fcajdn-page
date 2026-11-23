@@ -199,10 +199,7 @@ mod tests {
     fn event_staff_role_round_trips_and_orders() {
         for role in [EventStaffRole::CheckInStaff, EventStaffRole::CoOrganizer] {
             assert_eq!(role.as_str().parse::<EventStaffRole>().unwrap(), role);
-            assert_eq!(
-                EventStaffRole::parse_input(role.as_str()).unwrap(),
-                role
-            );
+            assert_eq!(EventStaffRole::parse_input(role.as_str()).unwrap(), role);
         }
         assert!(EventStaffRole::CoOrganizer >= EventStaffRole::CheckInStaff);
         assert!(EventStaffRole::CheckInStaff < EventStaffRole::CoOrganizer);

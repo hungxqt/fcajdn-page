@@ -1553,6 +1553,30 @@ async fn an_unknown_event_type_fails_permanently_at_the_worker() {
     .await;
 }
 
+/// Plan section 2.10: a queued job whose outbox row no longer exists (a wiped event domain) ends
+/// `Ok` as a no-op, twice in a row, and creates no outbox row or e-mail.
+#[tokio::test]
+#[serial]
+async fn dispatch_job_for_a_missing_outbox_row_is_a_no_op() {
+    within(async {
+        let boot = boot_test::<App>().await.unwrap();
+        let ctx = boot.app_context.clone();
+        let outbox_before = int(&ctx, "SELECT count(*) FROM outbox_events").await;
+        let email_before = int(&ctx, "SELECT count(*) FROM email_notifications").await;
+        perform(&queue_down(&ctx), 987_654_321).await;
+        perform(&queue_down(&ctx), 987_654_321).await;
+        assert_eq!(
+            int(&ctx, "SELECT count(*) FROM outbox_events").await,
+            outbox_before
+        );
+        assert_eq!(
+            int(&ctx, "SELECT count(*) FROM email_notifications").await,
+            email_before
+        );
+    })
+    .await;
+}
+
 /// `perform` returns `Err` when the result write fails on all 3 tries (200 ms and 1 s pauses):
 /// the row keeps its lease and its fan-out work, and after the lease expires the sweep and a
 /// second run finish it.
@@ -1723,7 +1747,7 @@ async fn single_recipient_dispatch_creates_one_email_for_received_and_reviewed_w
         let ob_approve1 = ob_approve1.unwrap();
 
         let tx = begin_locking_tx(&ctx.db).await.unwrap();
-        let (_, ob_reject2) = participation::reject_in_tx_with_outbox(
+        participation::reject_in_tx(
             &tx,
             &admin,
             &reg_settings,
@@ -1733,17 +1757,16 @@ async fn single_recipient_dispatch_creates_one_email_for_received_and_reviewed_w
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        let ob_reject2 = ob_reject2.unwrap();
 
         perform(&queue_down(ctx), ob_approve1).await;
-        perform(&queue_down(ctx), ob_reject2).await;
 
         let emails = email_notifications::Entity::find()
             .filter(email_notifications::Column::EventId.eq(event_id))
             .all(&ctx.db)
             .await
             .unwrap();
-        assert_eq!(emails.len(), 4);
+        // received x2 + approved; the rejection enqueues no e-mail (deferred to finalize).
+        assert_eq!(emails.len(), 3);
         let keys: Vec<&str> = emails.iter().map(|e| e.dedupe_key.as_str()).collect();
         assert!(keys
             .iter()
@@ -1754,7 +1777,7 @@ async fn single_recipient_dispatch_creates_one_email_for_received_and_reviewed_w
         assert!(keys
             .iter()
             .any(|&k| k == format!("attendee_application_reviewed:{}:approved", app1.id)));
-        assert!(keys
+        assert!(!keys
             .iter()
             .any(|&k| k == format!("attendee_application_reviewed:{}:rejected", app2.id)));
         assert!(emails

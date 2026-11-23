@@ -54,7 +54,8 @@ impl MetricsSettings {
                 "settings.metrics.cache_ttl_seconds must be between 0 and {MAX_METRICS_CACHE_TTL_SECONDS}"
             ));
         }
-        if !(MIN_BACKUP_MAX_AGE_HOURS..=MAX_BACKUP_MAX_AGE_HOURS).contains(&self.backup_max_age_hours)
+        if !(MIN_BACKUP_MAX_AGE_HOURS..=MAX_BACKUP_MAX_AGE_HOURS)
+            .contains(&self.backup_max_age_hours)
         {
             return Err(format!(
                 "settings.metrics.backup_max_age_hours must be between {MIN_BACKUP_MAX_AGE_HOURS} and {MAX_BACKUP_MAX_AGE_HOURS}"

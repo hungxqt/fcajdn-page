@@ -6,7 +6,9 @@ use std::{
     time::Instant,
 };
 
-use axum::{extract::Request, http::Method, middleware::Next, response::Response, Router as AXRouter};
+use axum::{
+    extract::Request, http::Method, middleware::Next, response::Response, Router as AXRouter,
+};
 use loco_rs::{app::AppContext, controller::middleware::MiddlewareLayer, Result};
 
 pub const HTTP_METHODS: [&str; 6] = ["GET", "POST", "PUT", "PATCH", "DELETE", "OTHER"];

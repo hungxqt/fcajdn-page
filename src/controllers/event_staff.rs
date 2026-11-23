@@ -139,7 +139,11 @@ async fn assign_event_staff(
     } else {
         StatusCode::OK
     };
-    Ok((status, AxumJson(AdminEventStaffView::from_item(outcome.item))).into_response())
+    Ok((
+        status,
+        AxumJson(AdminEventStaffView::from_item(outcome.item)),
+    )
+        .into_response())
 }
 
 /// `POST /api/v1/admin/events/{event_id}/staff/{staff_id}/revoke` (`API-120`).

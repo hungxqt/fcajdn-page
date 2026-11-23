@@ -162,8 +162,6 @@ pub struct StaffEventSummaryView {
     pub assigned_at: String,
     #[ts(type = "number | null")]
     pub pending_application_count: Option<i64>,
-    #[ts(type = "number | null")]
-    pub waitlisted_count: Option<i64>,
 }
 
 impl StaffEventSummaryView {
@@ -191,7 +189,6 @@ impl StaffEventSummaryView {
             staff_role: item.row.staff_role,
             assigned_at: rfc3339(item.row.assigned_at.fixed_offset()),
             pending_application_count: item.row.pending_application_count,
-            waitlisted_count: item.row.waitlisted_count,
         }
     }
 }

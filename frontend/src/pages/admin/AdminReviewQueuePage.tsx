@@ -8,13 +8,13 @@ import { ApplicantInspectorPanel } from '../../components/admin/workbench/Applic
 import { ApprovalSplitWorkbench } from '../../components/admin/workbench/ApprovalSplitWorkbench';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
-import { Badge, Card } from '../../components/ui/Card';
+import { Card } from '../../components/ui/Card';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
 import { NativeSelect } from '../../components/ui/NativeSelect';
 import { StatusBadge } from '../../components/ui/status-badge';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
-import { computeEffectiveSubmissionStatus, fallbackStatusLabel, formatEventDateTime, submissionStatusLabel } from '../../lib/format';
+import { computeEffectiveSubmissionStatus, formatEventDateTime, submissionStatusLabel } from '../../lib/format';
 import { hasMinSearchTermLength } from '../../lib/search';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { AdminSpeakerSubmissionSummaryView, ListResponse } from '../../types/api';
@@ -75,7 +75,7 @@ export function AdminReviewQueuePage() {
   const columns = useMemo<ColumnDef<AdminSpeakerSubmissionSummaryView>[]>(() => [
     { accessorKey: 'topic_title', header: 'Topic', enableSorting: false, cell: ({ row }) => <div className="max-w-72 whitespace-normal"><strong>{row.original.topic_title}</strong><div className="ui-mt-2 text-xs text-text-muted">{row.original.event.title}{row.original.has_file ? ' · Has slides' : ''}</div></div> },
     { accessorKey: 'applicant.name', header: 'Applicant', enableSorting: false, cell: ({ row }) => <div><strong>{row.original.applicant.name}</strong><div className="break-all text-xs text-text-muted">{row.original.applicant.email}</div></div> },
-    { accessorKey: 'status', header: 'Status', enableSorting: false, cell: ({ row }) => { const effective = computeEffectiveSubmissionStatus(row.original.status, row.original.event.status, row.original.effective_status); const fb = row.original.attendee_fallback; return <div className="ui-flex ui-flex-col ui-items-start ui-gap-1"><StatusBadge status={row.original.status} effectiveStatus={row.original.effective_status} state={effective.includes('cancel') ? 'canceled' : effective.includes('completed') || effective.includes('expired') ? 'past' : undefined} className={effective.includes('cancel') ? 'badge badge-destructive' : effective.includes('completed') || effective.includes('expired') ? 'badge badge-outline' : 'badge badge-neutral'} label={submissionStatusLabel(effective)} />{fb && (fb.requested || fb.intent_status !== null) ? <Badge tone="outline">{fallbackStatusLabel(fb.effective_status ?? fb.intent_status)}</Badge> : null}</div>; } },
+    { accessorKey: 'status', header: 'Status', enableSorting: false, cell: ({ row }) => { const effective = computeEffectiveSubmissionStatus(row.original.status, row.original.event.status, row.original.effective_status); return <div className="ui-flex ui-flex-col ui-items-start ui-gap-1"><StatusBadge status={row.original.status} effectiveStatus={row.original.effective_status} state={effective.includes('cancel') ? 'canceled' : effective.includes('completed') || effective.includes('expired') ? 'past' : undefined} className={effective.includes('cancel') ? 'badge badge-destructive' : effective.includes('completed') || effective.includes('expired') ? 'badge badge-outline' : 'badge badge-neutral'} label={submissionStatusLabel(effective)} /></div>; } },
     { accessorKey: 'submitted_at', header: 'Submitted', cell: ({ row }) => <span className="font-mono text-xs text-text-muted tabular-nums">{formatEventDateTime(row.original.submitted_at)}</span> },
     { id: 'actions', header: 'Actions', enableSorting: false, cell: ({ row }) => <div className="ui-flex ui-items-center ui-gap-2" onClick={(event) => event.stopPropagation()}><Button asChild size="sm" variant={canReview(row.original) ? 'primary' : 'outline'}><Link to={`/admin/submissions/${row.original.id}`}>{canReview(row.original) ? 'View and review' : 'View details'}</Link></Button></div> },
   ], [canReview]);

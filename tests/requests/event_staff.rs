@@ -5,8 +5,8 @@ use event_platform::{
     app::App,
     models::{
         _entities::{
-            admin_audit_logs, event_feedbacks, event_participations,
-            event_staff_assignments, event_tickets, speaker_submissions,
+            admin_audit_logs, event_feedbacks, event_participations, event_staff_assignments,
+            event_tickets, speaker_submissions,
         },
         events::EventStatus,
     },
@@ -18,12 +18,13 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    auth_header, create_admin, create_user, execute, insert_event, login, reload,
-    row as event_row, TEST_PASSWORD,
+    auth_header, create_admin, create_user, execute, insert_event, login, reload, row as event_row,
+    TEST_PASSWORD,
 };
 
 const BOGUS_TICKET: &str = "00000000000000000000";
 
+#[allow(clippy::too_many_arguments)]
 async fn issue_ticket_for_attendee(
     request: &axum_test::TestServer,
     admin_k: &axum::http::header::HeaderName,
@@ -276,7 +277,6 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
         assert_eq!(my_a_body["data"][0]["id"], pub_pid);
         assert_eq!(my_a_body["data"][0]["staff_role"], "co_organizer");
         assert!(my_a_body["data"][0]["pending_application_count"].is_number());
-        assert!(my_a_body["data"][0]["waitlisted_count"].is_number());
 
         let my_b = request
             .get("/api/v1/me/staff-events")
@@ -285,7 +285,6 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
         assert_eq!(my_b.status_code(), 200);
         assert_eq!(my_b.json::<Value>()["data"][0]["staff_role"], "check_in_staff");
         assert!(my_b.json::<Value>()["data"][0]["pending_application_count"].is_null());
-        assert!(my_b.json::<Value>()["data"][0]["waitlisted_count"].is_null());
 
         let my_unverified = request
             .get("/api/v1/me/staff-events")
@@ -625,14 +624,22 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
             &ctx,
             admin.id,
             EventStatus::Published.as_str(),
-            &[("capacity", "1"), ("starts_at", "now() + interval '1 day'"), ("ends_at", "now() + interval '2 days'")],
+            &[
+                ("capacity", "1"),
+                ("starts_at", "now() + interval '1 day'"),
+                ("ends_at", "now() + interval '2 days'"),
+            ],
         )
         .await;
         let ev_b_pid = insert_event(
             &ctx,
             admin.id,
             EventStatus::Published.as_str(),
-            &[("capacity", "5"), ("starts_at", "now() + interval '1 day'"), ("ends_at", "now() + interval '2 days'")],
+            &[
+                ("capacity", "5"),
+                ("starts_at", "now() + interval '1 day'"),
+                ("ends_at", "now() + interval '2 days'"),
+            ],
         )
         .await;
         let ev_a = event_row(&ctx, &ev_a_pid).await;
@@ -673,7 +680,10 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
             .json(&json!({ "reason": "Excited to join Event A as attendee!" }))
             .await;
         assert_eq!(reg_a_app.status_code(), 201);
-        let reg_a_app_pid = reg_a_app.json::<Value>()["id"].as_str().unwrap().to_string();
+        let reg_a_app_pid = reg_a_app.json::<Value>()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         let reg_a_self = request
             .post(&format!("/api/v1/events/{ev_a_pid}/registrations"))
@@ -681,28 +691,20 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
             .json(&json!({ "reason": "Co-organizer also registered to test self-review." }))
             .await;
         assert_eq!(reg_a_self.status_code(), 201);
-        let reg_a_self_pid = reg_a_self.json::<Value>()["id"].as_str().unwrap().to_string();
+        let reg_a_self_pid = reg_a_self.json::<Value>()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
-        // Seed waitlist row on Event A via full capacity.
-        execute(
-            &ctx,
-            "UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = $1",
-            vec![ev_a.id.into()],
-        )
-        .await;
+        // Seed second pending application on Event A for CoOrganizer approval testing.
         let wait_res = request
-            .post(&format!("/api/v1/events/{ev_a_pid}/waitlist"))
+            .post(&format!("/api/v1/events/{ev_a_pid}/registrations"))
             .add_header(wk.clone(), wv.clone())
-            .json(&json!({ "reason": "Waitlist entry for Event A promotion testing." }))
+            .json(&json!({ "reason": "Second pending application for Event A approval testing." }))
             .await;
         assert_eq!(wait_res.status_code(), 201, "{}", wait_res.text());
         let wait_a_pid = wait_res.json::<Value>()["id"].as_str().unwrap().to_string();
-        execute(
-            &ctx,
-            "UPDATE events SET registered_count = 0, general_registered_count = 0, capacity = 5 WHERE id = $1",
-            vec![ev_a.id.into()],
-        )
-        .await;
+        let _ = ev_a.id;
 
         // Seed speaker submission on Event A (for API-38..41/73) and Event B (cross-event isolation).
         let sub_a_res = request
@@ -711,15 +713,26 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
             .json(&json!({ "topic_title": "Rust Zero-Copy Networking Talk" }))
             .await;
         assert_eq!(sub_a_res.status_code(), 201, "{}", sub_a_res.text());
-        let sub_a_pid = sub_a_res.json::<Value>()["id"].as_str().unwrap().to_string();
+        let sub_a_pid = sub_a_res.json::<Value>()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         let sub_a_self_res = request
             .post(&format!("/api/v1/events/{ev_a_pid}/speaker-submissions"))
             .add_header(csk.clone(), csv.clone())
             .json(&json!({ "topic_title": "Co-org Own Talk Submission" }))
             .await;
-        assert_eq!(sub_a_self_res.status_code(), 201, "{}", sub_a_self_res.text());
-        let sub_a_self_pid = sub_a_self_res.json::<Value>()["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            sub_a_self_res.status_code(),
+            201,
+            "{}",
+            sub_a_self_res.text()
+        );
+        let sub_a_self_pid = sub_a_self_res.json::<Value>()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         let reg_b_res = request
             .post(&format!("/api/v1/events/{ev_b_pid}/registrations"))
@@ -727,7 +740,10 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
             .json(&json!({ "reason": "Event B registration isolated from Event A." }))
             .await;
         assert_eq!(reg_b_res.status_code(), 201);
-        let reg_b_pid = reg_b_res.json::<Value>()["id"].as_str().unwrap().to_string();
+        let reg_b_pid = reg_b_res.json::<Value>()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         let sub_b_res = request
             .post(&format!("/api/v1/events/{ev_b_pid}/speaker-submissions"))
@@ -735,13 +751,15 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
             .json(&json!({ "topic_title": "Event B Talk Isolated" }))
             .await;
         assert_eq!(sub_b_res.status_code(), 201);
-        let sub_b_pid = sub_b_res.json::<Value>()["id"].as_str().unwrap().to_string();
+        let sub_b_pid = sub_b_res.json::<Value>()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         // 1. CheckInStaff & plain user get 403 on every organizer endpoint.
         for (k, v) in [(&pk, &pv), (&cik, &civ)] {
             for path in [
                 "/api/v1/admin/registrations",
-                "/api/v1/admin/waitlist",
                 "/api/v1/admin/speaker-submissions",
                 &format!("/api/v1/admin/events/{ev_a_pid}/registrations"),
                 &format!("/api/v1/admin/registrations/{reg_a_app_pid}"),
@@ -750,15 +768,18 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
                 &format!("/api/v1/admin/events/{ev_a_pid}/feedback"),
             ] {
                 assert_eq!(
-                    request.get(path).add_header(k.clone(), v.clone()).await.status_code(),
+                    request
+                        .get(path)
+                        .add_header(k.clone(), v.clone())
+                        .await
+                        .status_code(),
                     403,
                     "GET {path}"
                 );
             }
             for path in [
                 format!("/api/v1/admin/registrations/{reg_a_app_pid}/approve"),
-                format!("/api/v1/admin/waitlist/{wait_a_pid}/promote"),
-                format!("/api/v1/admin/events/{ev_a_pid}/waitlist/promote-next"),
+                format!("/api/v1/admin/registrations/{wait_a_pid}/approve"),
                 format!("/api/v1/admin/speaker-submissions/{sub_a_pid}/approve"),
             ] {
                 assert_eq!(
@@ -777,14 +798,18 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         // 2. CoOrganizer omitting ?event_id= on cross-event lists gets 400 event_id_required; Event B -> 403; Event A -> 200.
         for list_path in [
             "/api/v1/admin/registrations",
-            "/api/v1/admin/waitlist",
             "/api/v1/admin/speaker-submissions",
         ] {
             let missing = request
                 .get(list_path)
                 .add_header(ck.clone(), cv.clone())
                 .await;
-            assert_eq!(missing.status_code(), 400, "{list_path}: {}", missing.text());
+            assert_eq!(
+                missing.status_code(),
+                400,
+                "{list_path}: {}",
+                missing.text()
+            );
             assert_eq!(
                 missing.json::<Value>()["errors"]["event_id"][0]["code"],
                 "event_id_required"
@@ -835,7 +860,9 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         );
         assert_eq!(
             request
-                .post(&format!("/api/v1/admin/speaker-submissions/{sub_b_pid}/approve"))
+                .post(&format!(
+                    "/api/v1/admin/speaker-submissions/{sub_b_pid}/approve"
+                ))
                 .add_header(ck.clone(), cv.clone())
                 .json(&json!({}))
                 .await
@@ -854,7 +881,9 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         // Self-review blocks on Event A for CoOrganizer!
         assert_eq!(
             request
-                .post(&format!("/api/v1/admin/registrations/{reg_a_self_pid}/approve"))
+                .post(&format!(
+                    "/api/v1/admin/registrations/{reg_a_self_pid}/approve"
+                ))
                 .add_header(ck.clone(), cv.clone())
                 .json(&json!({}))
                 .await
@@ -862,7 +891,9 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
             403
         );
         let self_sub = request
-            .post(&format!("/api/v1/admin/speaker-submissions/{sub_a_self_pid}/approve"))
+            .post(&format!(
+                "/api/v1/admin/speaker-submissions/{sub_a_self_pid}/approve"
+            ))
             .add_header(csk.clone(), csv.clone())
             .json(&json!({}))
             .await;
@@ -884,7 +915,9 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         // CoOrganizer approves Event A application & speaker submission, lists Event A attendees, promotes waitlist, updates schedule, reads feedback.
         assert_eq!(
             request
-                .post(&format!("/api/v1/admin/registrations/{reg_a_app_pid}/approve"))
+                .post(&format!(
+                    "/api/v1/admin/registrations/{reg_a_app_pid}/approve"
+                ))
                 .add_header(ck.clone(), cv.clone())
                 .json(&json!({}))
                 .await
@@ -899,7 +932,18 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         assert!(co_att_list.text().contains(&applicant.email));
         assert_eq!(
             request
-                .post(&format!("/api/v1/admin/waitlist/{wait_a_pid}/promote"))
+                .post(&format!("/api/v1/admin/registrations/{wait_a_pid}/approve"))
+                .add_header(ck.clone(), cv.clone())
+                .json(&json!({ "confirm_over_limit": true }))
+                .await
+                .status_code(),
+            200
+        );
+        assert_eq!(
+            request
+                .post(&format!(
+                    "/api/v1/admin/speaker-submissions/{sub_a_pid}/approve"
+                ))
                 .add_header(ck.clone(), cv.clone())
                 .json(&json!({}))
                 .await
@@ -908,16 +952,9 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         );
         assert_eq!(
             request
-                .post(&format!("/api/v1/admin/speaker-submissions/{sub_a_pid}/approve"))
-                .add_header(ck.clone(), cv.clone())
-                .json(&json!({}))
-                .await
-                .status_code(),
-            200
-        );
-        assert_eq!(
-            request
-                .patch(&format!("/api/v1/admin/speaker-submissions/{sub_a_pid}/schedule"))
+                .patch(&format!(
+                    "/api/v1/admin/speaker-submissions/{sub_a_pid}/schedule"
+                ))
                 .add_header(ck.clone(), cv.clone())
                 .json(&json!({ "display_order": 1 }))
                 .await
@@ -952,9 +989,9 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         );
         assert_eq!(
             request
-                .patch(&format!("/api/v1/admin/events/{ev_a_pid}/capacity"))
+                .patch(&format!("/api/v1/admin/events/{ev_a_pid}"))
                 .add_header(ck.clone(), cv.clone())
-                .json(&json!({ "capacity": 10, "reason": "Test co-org blocked" }))
+                .json(&json!({ "capacity": 10 }))
                 .await
                 .status_code(),
             403
@@ -975,7 +1012,12 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
                 .status_code(),
             403
         );
-        let _ = (speaker_submissions::Entity::find(), event_feedbacks::Entity::find(), Utc::now(), Duration::hours(1));
+        let _ = (
+            speaker_submissions::Entity::find(),
+            event_feedbacks::Entity::find(),
+            Utc::now(),
+            Duration::hours(1),
+        );
     })
     .await;
 }

@@ -9,12 +9,12 @@ use axum::{
     http::{HeaderMap, StatusCode},
     Json as AxumJson,
 };
-use loco_rs::prelude::{debug_handler, post, AppContext, IntoResponse, Response, Result, Routes, State};
+use loco_rs::prelude::{
+    debug_handler, post, AppContext, IntoResponse, Response, Result, Routes, State,
+};
 
 use crate::{
-    services::email_deliverability::{
-        self, MAX_WEBHOOK_BODY_BYTES, WEBHOOK_SIGNATURE_HEADER,
-    },
+    services::email_deliverability::{self, MAX_WEBHOOK_BODY_BYTES, WEBHOOK_SIGNATURE_HEADER},
     views::tickets::with_no_store,
 };
 
@@ -34,12 +34,10 @@ async fn delivery_events(
 
 #[must_use]
 pub fn routes() -> Routes {
-    Routes::new()
-        .prefix("/api/v1/webhooks/email")
-        .add(
-            "/delivery-events",
-            post(delivery_events)
-                .layer(DefaultBodyLimit::max(MAX_WEBHOOK_BODY_BYTES))
-                .layer(axum::middleware::map_response(with_no_store)),
-        )
+    Routes::new().prefix("/api/v1/webhooks/email").add(
+        "/delivery-events",
+        post(delivery_events)
+            .layer(DefaultBodyLimit::max(MAX_WEBHOOK_BODY_BYTES))
+            .layer(axum::middleware::map_response(with_no_store)),
+    )
 }

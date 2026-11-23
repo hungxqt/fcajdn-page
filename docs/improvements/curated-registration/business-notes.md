@@ -1,5 +1,22 @@
 # Ghi chú: Logic đăng ký Diễn giả & Người tham dự
 
+> **Implementation status (2026-11-23):** The curated-registration rules below are implemented on the integration branch through Task 10 (PR #38, merge `e757237`); the Phase 2 schema contraction is in `migration/src/m20261122_141653_curated_registration_phase2_contract.rs`. Local release rehearsal (11.B), staging (11.C) and production release are **pending**; this document is not a release sign-off. Sections 4 to 6 below are the original design notes (Vietnamese). Where a line contradicts the final rules, it is marked **SUPERSEDED** and the final rules summary applies.
+
+## Final rules summary (authoritative, English)
+
+1. **All attendee applications are `pending`**, at any event size. There is no waiting list, no `waitlisted` status, no auto-FIFO promotion, no approval-priority guard, no extra slots (`M`), no attendee fallback after a speaker rejection.
+2. **Capacity is advisory.** `capacity` is the public target `N`; `venue_capacity_limit` is a required room limit (also counts web-registered speakers). Approving, manual adding and approving a speaker are never blocked: when a limit would be exceeded the API answers `409 confirmation_required` with warnings and the admin confirms (`confirm_over_limit`). No reason is required.
+3. **Manual approval.** Admin approves a `pending` application (approval e-mail with ticket link is sent at once).
+4. **Silent reject until finalize.** Reject records `rejected` plus an internal note and sends nothing; the applicant still sees `pending`, and never sees the review note. Rejection reasons are sent only to speakers.
+5. **Finalize** ("Chot va gui ket qua", later "Gui ket qua bo sung"): closes attendee **and speaker** intake immediately (decided 2026-11-20), optionally rejects all remaining `pending`, and sends **one rejection e-mail per rejected application not yet notified**. It can be repeated and only works while the event is `published`. Admins get one reminder e-mail when the registration deadline has passed with pending applications left. At event start unfinalized pending applications are left untouched.
+6. **Admin manual add and revoke.** Admin can add any existing account (including someone previously rejected) at any time; the person gets the approval e-mail and QR immediately, and a stale rejection mail is suppressed. Revoke turns a `registered` attendee into `rejected`, **frees exactly one seat, promotes nobody**, sends a dedicated e-mail and counts in cancellation tracking.
+7. **Required profile** (one shared profile on the user, needed for attendee and speaker applications): occupation (`student` with school, or `working` with job title), cloud experience band (`lt_1`, `1_3`, `3_5`, `gt_5`), LinkedIn and Facebook links (https), optional company. Admins see it (with links) on the review screens; it is never public. Missing fields give `409 profile_incomplete`.
+8. **Speaker and attendee are independent rows.** A person may hold both. Approving the speaker cancels the live attendee row (frees the seat) and leaves the speaker QR as the only valid ticket. Rejecting the speaker changes nothing for the attendee row. Revoking an approved speaker does not restore the attendee row.
+9. **Cancel** is allowed until the event starts (no cancellation deadline). One live application per person and event; re-applying after a withdrawal is allowed up to the limit (default 5 attempts); a rejected person cannot re-apply and needs an admin manual add.
+10. **Tracking page** (admin only, read-only): cancellations after approval (own cancellations plus admin revokes), admin revokes, no-shows (attendees and web-registered speakers); pending withdrawals and the system role-transfer cancellation do not count; no blocking.
+11. **Wipe policy.** The test-era event data was cleared by the Phase 1 migration (needs `EVENT_DATA_WIPE_CONFIRM=yes` when rows exist); accounts and `admin_audit_logs` are kept; the Loco queue and object storage are not touched. Rollback is restore from backup (see `docs/runbooks/release.md` section 4).
+12. Public pages show the target `N` and the registration window ("Opens on X" before opening); never the number of applications, seats left or the room limit.
+
 > Ghi chú thiết kế (chưa phải spec chính thức). Ngày: 2026-11-19.
 
 ## 1. Tách bạch Diễn giả và Người tham dự
@@ -26,6 +43,8 @@
 
 ## 3. Việc cần làm (gợi ý)
 
+> Status: the profile fields, admin profile display, independent attendee/speaker states and the reject-to-attendee fallback idea were decided differently or implemented as described in the final rules summary; the speaker-reject-to-attendee option below is **SUPERSEDED** (rejecting a speaker never creates an attendee row) and the link-priority sorting is implemented as ordering only.
+
 - [ ] Trường profile bắt buộc/khuyến khích: link Facebook, LinkedIn, ...
 - [ ] Hiển thị profile + link ngay trên màn hình duyệt của admin.
 - [ ] Tách trạng thái đăng ký diễn giả và tham dự trong DB.
@@ -36,7 +55,9 @@
 
 ## 4. Điểm cần đổi bổ sung (ghi 2026-11-19)
 
-### 4.1. Hàng đợi không giới hạn số người, không cần ưu tiên chặt
+> **SUPERSEDED:** the whole waiting-list / priority discussion in this section no longer applies. The waiting list, auto-FIFO and `approval_priority_violation` were removed; see final rules 1 to 3.
+
+### 4.1. Hàng đợi không giới hạn số người, không cần ưu tiên chặt *(SUPERSEDED: no waiting list exists; final rules 1 to 3)*
 
 - Vào hàng đợi (waiting list) **không giới hạn số người**.
 - **Không cần ưu tiên thứ tự chặt** (FIFO bắt buộc), vì mọi đơn đều **duyệt thủ công**: admin tự cân nhắc ai được vào.
@@ -67,14 +88,14 @@
 
 ### 5.2. Người tham dự
 
-- Mọi đơn đều vào `pending`, kể cả khi sự kiện đã đủ số lượng. Bỏ trạng thái hàng chờ (`waitlisted`) và auto-FIFO.
+- Mọi đơn đều vào `pending`, kể cả khi sự kiện đã đủ số lượng. Bỏ trạng thái hàng chờ (`waitlisted`) và auto-FIFO. *(Implemented.)*
 - Có thể ẩn số ghế còn lại trên UI, chỉ hiện tổng số slot. (Cần kiểm tra API có còn trả số ghế còn lại không.)
-- Admin cấu hình N người, dự trù N + M vị trí. (Cần chốt: `capacity = N+M`, hay N + suất bổ sung cho M.)
+- ~~Admin cấu hình N người, dự trù N + M vị trí.~~ **SUPERSEDED:** `M` and extra slots were removed; only `N` and the room limit remain (final rule 2).
 - Duyệt hoàn toàn thủ công. Duyệt một đơn `pending` thì slot trống giảm 1.
-- Bỏ chặn thứ tự duyệt (`approval_priority_violation`). Thứ tự `registered_at` chỉ dùng để sắp xếp gợi ý.
+- Bỏ chặn thứ tự duyệt (`approval_priority_violation`). Thứ tự `registered_at` chỉ dùng để sắp xếp gợi ý. *(Implemented; the priority audit table was dropped.)*
 - Sắp xếp danh sách duyệt: ưu tiên hồ sơ có Facebook + LinkedIn chất lượng, sau đó theo thời gian đăng ký.
-- Bộ tiêu chí cơ cấu (ví dụ 20 người: tối thiểu 10 sinh viên, 2-3 senior, còn lại junior/mid): cần thêm trường cấp độ vào profile, màn hình duyệt hiển thị bộ đếm theo nhóm. Chỉ cảnh báo mềm, không chặn cứng.
-- Người quan trọng bị bỏ sót: admin thêm trực tiếp vào, bỏ qua hạn đăng ký, ghi lý do. (Hiện chưa có chức năng này; suất bổ sung hiện chỉ dùng cho người đã có đơn.)
+- ~~Bộ tiêu chí cơ cấu với bộ đếm theo nhóm~~ **SUPERSEDED (see section 6):** the criteria are a free-text reference note (`selection_criteria_note`); the system does no counting or warning.
+- Người quan trọng bị bỏ sót: admin thêm trực tiếp vào, bỏ qua hạn đăng ký. **Implemented** as manual add (final rule 6); a reason is optional, extra slots no longer exist.
 - Người hủy trước hạn mà không có lý do: ghi nhận vào danh sách theo dõi và thống kê để lần sau tham khảo khi duyệt. (Cần chốt: chỉ gắn cờ hay chặn tự động; nên chỉ gắn cờ.)
 - Khi một người hủy: file nguồn không còn yêu cầu riêng (dòng về nhãn "đăng ký hàng đợi" đã bị bỏ). Hủy đơn `pending` không đổi bộ đếm; hủy đơn `registered` trả lại 1 ghế; không tự thay người.
 
@@ -98,11 +119,11 @@ Nếu duyệt diễn giả **sau** khi đơn tham dự đã `registered`: đơn 
 - Vé và QR tham dự đã phát phải bị vô hiệu và thay bằng QR diễn giả, tránh một người có hai QR. (Chưa kiểm tra `event_tickets` xử lý thế nào khi hủy đơn.)
 - Ghế trống phát sinh sau khi đóng đơn: xem mục chưa chốt ở 5.5.
 
-Cơ chế tham dự dự phòng (fallback) hiện có sẽ không còn cần dùng; có thể để nằm đó, chưa cần xóa.
+**SUPERSEDED:** the attendee fallback mechanism was removed (code and `speaker_submission_fallbacks` table); a speaker rejection leaves the attendee row untouched.
 
 ### 5.4. Ràng buộc hiện tại cần sửa để thực hiện 5.3
 
-- **DB:** unique index `uq_event_participations_active` trên `(event_id, user_id)` cho các trạng thái active, không phân biệt loại, nên một người không thể có hai dòng active. Cần migration đổi thành `(event_id, user_id, participation_type)`.
+- *(Implemented as two partial unique indexes per participation type.)* **DB:** unique index `uq_event_participations_active` trên `(event_id, user_id)` cho các trạng thái active, không phân biệt loại, nên một người không thể có hai dòng active. Cần migration đổi thành `(event_id, user_id, participation_type)`.
 - **`services/participation/apply.rs`:** đang chặn đăng ký tham dự khi người đó có đơn diễn giả `pending` hoặc `approved` (`ParticipationConflict`). Cần bỏ chặn khi `pending`; giữ chặn khi đã `approved` diễn giả (đã có vé).
 - **`services/speaker_submissions/proposals.rs`:** đang chặn nộp đề xuất khi người đó có đơn tham dự active. Cần bỏ chặn này.
 - **`services/speaker_submissions/admin_review.rs` (`admin_approve`):** thêm bước hủy đơn tham dự active của người đó và trả ghế đúng loại (chung hay suất bổ sung). `admin_approve` hiện chỉ khóa dòng diễn giả; cần khóa toàn bộ dòng của `(event, user)` như `admin_reject` đang làm, theo đúng thứ tự khóa của hệ thống để tránh deadlock.
@@ -110,7 +131,7 @@ Cơ chế tham dự dự phòng (fallback) hiện có sẽ không còn cần dù
 
 **Hệ quả chấp nhận:** nếu thu hồi diễn giả đã duyệt (`revoke`) thì đơn tham dự trước đó đã bị hủy, người đó mất chỗ tham dự (mặc định chấp nhận, chưa xác nhận lại).
 
-### 5.5. Còn cần chốt
+### 5.5. Còn cần chốt *(all items were answered in sections 6 to 6.2 and in the final rules summary; the open checkboxes below are historical and obsolete)*
 
 - [ ] Đặt `capacity` bằng N hay N+M.
 - [ ] Người hủy sau khi đóng đơn: ghế trống xử lý thế nào.

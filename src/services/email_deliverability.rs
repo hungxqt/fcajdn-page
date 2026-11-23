@@ -205,9 +205,7 @@ fn normalize_canonical(ev: CanonicalEventInput) -> Result<NormalizedWebhookEvent
         }
     };
     let email_normalized = normalize_email(&ev.email);
-    if email_normalized.len() < 3
-        || email_normalized.len() > 320
-        || !email_normalized.contains('@')
+    if email_normalized.len() < 3 || email_normalized.len() > 320 || !email_normalized.contains('@')
     {
         return Err(AppError::validation(
             "email",
@@ -494,8 +492,7 @@ pub async fn ingest_webhook_events(
 
     let tx = begin_locking_tx(&ctx.db).await?;
     for ev in events {
-        let email_notif_id =
-            resolve_email_notification_id(&tx, ev.message_id.as_deref()).await?;
+        let email_notif_id = resolve_email_notification_id(&tx, ev.message_id.as_deref()).await?;
         let inserted = email_delivery_events::Model::insert_event_if_new_in_tx(
             &tx,
             &ev.provider_event_id,
@@ -573,10 +570,7 @@ pub async fn record_smtp_permanent_bounce(
     let diagnostic = raw_diagnostic
         .and_then(sanitize_diagnostic_code)
         .or_else(|| Some("smtp_permanent".to_string()));
-    let provider_event_id: String = format!("smtp_5xx:{event_key}")
-        .chars()
-        .take(128)
-        .collect();
+    let provider_event_id: String = format!("smtp_5xx:{event_key}").chars().take(128).collect();
 
     let tx = begin_locking_tx(db).await?;
     let notif_id = match email_notification_id {
@@ -618,7 +612,9 @@ pub async fn list_suppressions(
     raw_q: Option<&str>,
     page: PageParams,
 ) -> Result<EmailSuppressionListResponse, AppError> {
-    let status = raw_status.map(str::parse::<SuppressionStatusFilter>).transpose()?;
+    let status = raw_status
+        .map(str::parse::<SuppressionStatusFilter>)
+        .transpose()?;
     let reason = raw_reason
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -718,8 +714,7 @@ pub async fn lift_suppression(
     let row = email_suppressions::Model::find_by_pid_for_update(&tx, pid)
         .await?
         .ok_or(AppError::NotFound)?;
-    let updated =
-        email_suppressions::Model::lift_in_tx(&tx, row, admin.id, clean_reason).await?;
+    let updated = email_suppressions::Model::lift_in_tx(&tx, row, admin.id, clean_reason).await?;
     let lifted_actor = users::Entity::find_by_id(admin.id)
         .one(&tx)
         .await?
@@ -757,7 +752,13 @@ mod tests {
         ));
         // Wrong secret
         assert!(matches!(
-            verify_webhook_signature("other-secret-that-is-32-bytes-long", Some(&sig), body, now, 300),
+            verify_webhook_signature(
+                "other-secret-that-is-32-bytes-long",
+                Some(&sig),
+                body,
+                now,
+                300
+            ),
             Err(AppError::InvalidWebhookSignature)
         ));
         // Missing header
@@ -774,11 +775,7 @@ mod tests {
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].email_normalized, "alice@example.com");
         assert_eq!(parsed[0].event_type, DeliveryEventType::HardBounce);
-        assert!(!parsed[0]
-            .diagnostic_code
-            .as_deref()
-            .unwrap()
-            .contains('@'));
+        assert!(!parsed[0].diagnostic_code.as_deref().unwrap().contains('@'));
 
         let sns = br#"{
           "Type": "Notification",
@@ -796,7 +793,8 @@ mod tests {
             Some("<en-123@example.test>")
         );
 
-        let sub_confirm = br#"{"Type":"SubscriptionConfirmation","SubscribeURL":"https://evil.internal/ssrf"}"#;
+        let sub_confirm =
+            br#"{"Type":"SubscriptionConfirmation","SubscribeURL":"https://evil.internal/ssrf"}"#;
         assert!(parse_webhook_events(sub_confirm).unwrap().is_empty());
     }
 }

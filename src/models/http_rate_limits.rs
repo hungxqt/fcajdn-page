@@ -1,5 +1,5 @@
+pub use super::_entities::http_rate_limits::{ActiveModel, Entity, Model};
 use sea_orm::entity::prelude::*;
-pub use super::_entities::http_rate_limits::{ActiveModel, Model, Entity};
 pub type HttpRateLimits = Entity;
 
 #[async_trait::async_trait]

@@ -144,22 +144,16 @@ async fn admin_creates_a_draft() {
         assert_eq!(
             keys,
             [
-                "active_allocated_extra_count",
-                "allocated_extra_count",
                 "approved_speaker_count",
                 "banner",
                 "banner_version",
-                "cancellation_deadline",
                 "cancellation_reason",
                 "cancelled_at",
                 "capacity",
                 "created_at",
                 "description",
-                "effective_capacity",
-                "eligible_general_pending_count",
                 "ends_at",
-                "extra_registered_count",
-                "general_registered_count",
+                "finalized_at",
                 "has_recap",
                 "has_recording",
                 "id",
@@ -172,21 +166,20 @@ async fn admin_creates_a_draft() {
                 "recording_url",
                 "registered_count",
                 "registration_closes_at",
+                "registration_opens_at",
                 "registration_window",
                 "seats_remaining",
+                "selection_criteria_note",
                 "speaker_application_window",
                 "speaker_materials_closes_at",
                 "stale_pending_count",
-                "stalled_pending_count",
                 "starts_at",
                 "status",
                 "timezone",
                 "title",
-                "total_registered_count",
                 "updated_at",
                 "venue_capacity_limit",
-                "viewer",
-                "waitlisted_count"
+                "viewer"
             ]
         );
         assert_eq!(body["pending_application_count"], 0);
@@ -198,16 +191,8 @@ async fn admin_creates_a_draft() {
         assert_eq!(body["capacity"], 50);
         assert_eq!(body["registered_count"], 0);
         assert_eq!(body["seats_remaining"], 50);
-        // v1.10 new fields on a fresh draft.
-        assert_eq!(body["venue_capacity_limit"], Value::Null);
-        assert_eq!(body["general_registered_count"], 0);
-        assert_eq!(body["extra_registered_count"], 0);
-        assert_eq!(body["total_registered_count"], 0);
-        assert_eq!(body["allocated_extra_count"], 0);
-        assert_eq!(body["active_allocated_extra_count"], 0);
-        assert_eq!(body["effective_capacity"], 50);
-        assert_eq!(body["eligible_general_pending_count"], 0);
-        assert_eq!(body["stalled_pending_count"], 0);
+        // NOT NULL since the curated registration migration: no explicit limit stores the global maximum.
+        assert_eq!(body["venue_capacity_limit"], 100_000);
         assert_eq!(body["stale_pending_count"], 0);
         assert_eq!(body["published_at"], Value::Null);
         assert_eq!(body["registration_closes_at"], Value::Null);
@@ -223,7 +208,13 @@ async fn admin_creates_a_draft() {
         assert_eq!(body["location"]["online_url"], Value::Null);
         assert_eq!(
             body["viewer"],
-            json!({"participation": null, "can_manage": true, "can_join_waitlist": false, "staff_role": null})
+            json!({
+                "participation": null,
+                "attendee_participation": null,
+                "speaker_participation": null,
+                "can_manage": true,
+                "staff_role": null
+            })
         );
         assert!(body["starts_at"].as_str().unwrap().ends_with('Z'));
         assert!(body["created_at"].as_str().unwrap().ends_with('Z'));
@@ -316,11 +307,6 @@ async fn create_validation_rules() {
             (
                 json!({"registration_closes_at": in_days(8)}),
                 "registration_closes_at",
-                "deadline_after_start",
-            ),
-            (
-                json!({"cancellation_deadline": in_days(8)}),
-                "cancellation_deadline",
                 "deadline_after_start",
             ),
             (json!({"capacity": 0}), "capacity", "range"),
@@ -465,7 +451,6 @@ async fn create_normalizes_location_timezone_and_offsets() {
         body["starts_at"] = json!("2099-12-20T09:00:00+07:00");
         body["ends_at"] = json!("2099-12-20T11:30:00+07:00");
         body["registration_closes_at"] = json!("2099-12-20T00:00:00+07:00");
-        body["cancellation_deadline"] = json!("2099-12-19T20:00:00-05:00");
         body.as_object_mut().unwrap().remove("timezone");
         body["location"] = json!({
             "type": "in_person",
@@ -479,7 +464,10 @@ async fn create_normalizes_location_timezone_and_offsets() {
         assert_eq!(resp["starts_at"], "2099-12-20T02:00:00Z");
         assert_eq!(resp["ends_at"], "2099-12-20T04:30:00Z");
         assert_eq!(resp["registration_closes_at"], "2099-12-19T17:00:00Z");
-        assert_eq!(resp["cancellation_deadline"], "2099-12-20T01:00:00Z");
+        assert!(
+            resp.get("cancellation_deadline").is_none(),
+            "the cancellation deadline is retired"
+        );
         assert_eq!(resp["timezone"], "UTC");
         assert_eq!(resp["location"]["venue_name"], "Room 1");
         assert_eq!(resp["location"]["venue_address"], Value::Null);
@@ -608,6 +596,74 @@ async fn demoted_admin_loses_event_management_with_existing_token() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// GET /admin/events/{id}
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn admin_reads_one_event_with_admin_numbers_drafts_included() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, token) = admin(&request, &ctx, "lan@example.com").await;
+        let mut create_body = valid_event_body();
+        create_body["selection_criteria_note"] = json!("Prefer hands-on cloud experience");
+        let id = create_via_api(&request, &token, &create_body).await;
+
+        let response = request
+            .get(&format!("{BASE}/{id}"))
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(response.status_code(), 200, "{}", response.text());
+        assert_eq!(
+            response.header("cache-control").to_str().unwrap(),
+            "no-store"
+        );
+        let body = json_body(&response.text());
+        assert_eq!(body["id"], id);
+        assert_eq!(body["status"], "draft");
+        assert_eq!(body["venue_capacity_limit"], 100_000);
+        assert_eq!(
+            body["selection_criteria_note"],
+            "Prefer hands-on cloud experience"
+        );
+        for key in [
+            "registration_opens_at",
+            "registered_count",
+            "pending_application_count",
+            "finalized_at",
+        ] {
+            assert!(body.get(key).is_some(), "missing {key}: {body}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn reading_one_admin_event_requires_admin_and_an_existing_id() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (boss, token) = admin(&request, &ctx, "boss@example.com").await;
+        let id = insert_event(&ctx, boss.id, "draft", &[]).await;
+        create_user(&ctx, "plain@example.com", TEST_PASSWORD, true).await;
+        let plain = login(&request, "plain@example.com", TEST_PASSWORD).await;
+
+        let response = request
+            .get(&format!("{BASE}/{id}"))
+            .authorization_bearer(&plain)
+            .await;
+        assert_eq!(response.status_code(), 403, "{}", response.text());
+        assert_eq!(json_body(&response.text())["error"], "forbidden");
+
+        let missing = "00000000-0000-4000-8000-000000000000";
+        let response = request
+            .get(&format!("{BASE}/{missing}"))
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(response.status_code(), 404, "{}", response.text());
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
 // PATCH
 // ---------------------------------------------------------------------------------------------
 
@@ -630,8 +686,7 @@ async fn patch_draft_accepts_every_field() {
                 "online_url": "https://meet.example.com/new"
             },
             "capacity": 7,
-            "registration_closes_at": "2099-01-10T00:00:00+07:00",
-            "cancellation_deadline": "2099-01-09T00:00:00+07:00"
+            "registration_closes_at": "2099-01-10T00:00:00+07:00"
         });
         let (status, resp) = patch(&request, &token, &id, &body).await;
         assert_eq!(status, 200, "{resp}");
@@ -660,7 +715,6 @@ async fn patch_draft_accepts_every_field() {
             event.registration_closes_at.unwrap().to_utc().to_rfc3339(),
             "2099-01-09T17:00:00+00:00"
         );
-        assert!(event.cancellation_deadline.is_some());
         assert_eq!(event.status, "draft");
         assert_eq!(event.published_at, None);
     })
@@ -680,8 +734,7 @@ async fn patch_published_allows_content_time_location_capacity_and_deadlines() {
             "ends_at": "2099-03-01T12:00:00Z",
             "location": {"type": "online", "online_url": "https://meet.example.com/p"},
             "capacity": 20,
-            "registration_closes_at": "2099-02-28T10:00:00Z",
-            "cancellation_deadline": "2099-02-27T10:00:00Z"
+            "registration_closes_at": "2099-02-28T10:00:00Z"
         });
         let (status, resp) = patch(&request, &token, &id, &body).await;
         assert_eq!(status, 200, "{resp}");
@@ -798,16 +851,10 @@ async fn patch_validates_the_merged_times() {
             &ctx,
             lan.id,
             "draft",
-            &[
-                (
-                    "registration_closes_at",
-                    "now() + interval '1 day' - interval '1 hour'",
-                ),
-                (
-                    "cancellation_deadline",
-                    "now() + interval '1 day' - interval '1 hour'",
-                ),
-            ],
+            &[(
+                "registration_closes_at",
+                "now() + interval '1 day' - interval '1 hour'",
+            )],
         )
         .await;
         let before = row(&ctx, &id).await;
@@ -832,11 +879,6 @@ async fn patch_validates_the_merged_times() {
             (
                 json!({"starts_at": in_hours(22), "ends_at": in_hours(23)}),
                 "registration_closes_at",
-                "deadline_after_start",
-            ),
-            (
-                json!({"starts_at": in_hours(22), "ends_at": in_hours(23)}),
-                "cancellation_deadline",
                 "deadline_after_start",
             ),
             // a new deadline after the stored start.
@@ -892,8 +934,8 @@ async fn patch_absent_versus_null() {
                     "now() + interval '1 day' - interval '1 hour'",
                 ),
                 (
-                    "cancellation_deadline",
-                    "now() + interval '1 day' - interval '2 hours'",
+                    "registration_opens_at",
+                    "now() + interval '1 day' - interval '2 days'",
                 ),
             ],
         )
@@ -905,7 +947,7 @@ async fn patch_absent_versus_null() {
         assert_eq!(status, 200, "{resp}");
         let after = row(&ctx, &id).await;
         assert_eq!(after.registration_closes_at, before.registration_closes_at);
-        assert_eq!(after.cancellation_deadline, before.cancellation_deadline);
+        assert_eq!(after.registration_opens_at, before.registration_opens_at);
         assert_eq!(after.title, before.title);
 
         // `null` clears only the named nullable field.
@@ -918,20 +960,20 @@ async fn patch_absent_versus_null() {
         .await;
         assert_eq!(status, 200, "{resp}");
         assert_eq!(resp["registration_closes_at"], Value::Null);
-        assert!(resp["cancellation_deadline"].is_string());
+        assert!(resp["registration_opens_at"].is_string());
         let after = row(&ctx, &id).await;
         assert_eq!(after.registration_closes_at, None);
-        assert_eq!(after.cancellation_deadline, before.cancellation_deadline);
+        assert_eq!(after.registration_opens_at, before.registration_opens_at);
 
         let (status, _) = patch(
             &request,
             &token,
             &id,
-            &json!({"cancellation_deadline": null}),
+            &json!({"registration_opens_at": null}),
         )
         .await;
         assert_eq!(status, 200);
-        assert_eq!(row(&ctx, &id).await.cancellation_deadline, None);
+        assert_eq!(row(&ctx, &id).await.registration_opens_at, None);
 
         // `null` on a field that cannot be cleared: invalid_request, nothing applied.
         for key in [
@@ -1196,7 +1238,6 @@ async fn delete_populated_event_cascades_all_relations_retires_banner_and_keeps_
         let (admin_user, token) = admin(&request, &ctx, "cascade-admin@example.com").await;
         let att_reg = create_user(&ctx, "att-reg@example.com", TEST_PASSWORD, true).await;
         let att_head = create_user(&ctx, "att-head@example.com", TEST_PASSWORD, true).await;
-        let att_extra = create_user(&ctx, "att-extra@example.com", TEST_PASSWORD, true).await;
         let spk_user = create_user(&ctx, "spk-user@example.com", TEST_PASSWORD, true).await;
 
         let ev_pid_str = insert_event(
@@ -1208,9 +1249,6 @@ async fn delete_populated_event_cascades_all_relations_retires_banner_and_keeps_
                 ("capacity", "2"),
                 ("venue_capacity_limit", "5"),
                 ("registered_count", "1"),
-                ("general_registered_count", "1"),
-                ("extra_registered_count", "0"),
-                ("allocated_extra_count", "1"),
                 ("approved_speaker_count", "1"),
                 ("starts_at", "now() - interval '2 days'"),
                 ("ends_at", "now() - interval '2 days' + interval '2 hours'"),
@@ -1222,7 +1260,7 @@ async fn delete_populated_event_cascades_all_relations_retires_banner_and_keeps_
         let ev_id = ev.id;
         let ev_pid = ev.pid;
 
-        // Participations: registered attendee, pending queue head, pending extra-slot nominee, approved speaker.
+        // Participations: registered attendee, pending attendee, approved speaker.
         let p_head = scalar_i64(
             &ctx,
             &format!(
@@ -1246,8 +1284,8 @@ async fn delete_populated_event_cascades_all_relations_retires_banner_and_keeps_
             &ctx,
             &format!(
                 "INSERT INTO event_participations \
-                 (pid, event_id, user_id, participation_type, status, registered_at, capacity_source) \
-                 VALUES (gen_random_uuid(), {ev_id}, {}, 'attendee', 'registered', now() - interval '3 days', 'general') RETURNING id",
+                 (pid, event_id, user_id, participation_type, status, registered_at) \
+                 VALUES (gen_random_uuid(), {ev_id}, {}, 'attendee', 'registered', now() - interval '3 days') RETURNING id",
                 att_reg.id
             ),
         )
@@ -1256,38 +1294,9 @@ async fn delete_populated_event_cascades_all_relations_retires_banner_and_keeps_
             &ctx,
             &format!(
                 "INSERT INTO attendee_applications \
-                 (pid, participation_id, reason, reviewed_by, reviewed_at, approval_priority_overridden, approval_override_reason, approval_skipped_head_participation_id, approval_priority_rank_at_decision) \
-                 VALUES (gen_random_uuid(), {p_reg}, 'Priority attendee reason', {}, now() - interval '3 days', true, 'Priority guest override', {p_head}, 2) RETURNING id",
+                 (pid, participation_id, reason, reviewed_by, reviewed_at) \
+                 VALUES (gen_random_uuid(), {p_reg}, 'Reviewed attendee reason', {}, now() - interval '3 days') RETURNING id",
                 admin_user.id
-            ),
-        )
-        .await;
-
-        let p_extra = scalar_i64(
-            &ctx,
-            &format!(
-                "INSERT INTO event_participations \
-                 (pid, event_id, user_id, participation_type, status, registered_at) \
-                 VALUES (gen_random_uuid(), {ev_id}, {}, 'attendee', 'pending', now() - interval '3 days') RETURNING id",
-                att_extra.id
-            ),
-        )
-        .await;
-        let app_extra = scalar_i64(
-            &ctx,
-            &format!(
-                "INSERT INTO attendee_applications (pid, participation_id, reason) \
-                 VALUES (gen_random_uuid(), {p_extra}, 'Extra slot attendee reason') RETURNING id"
-            ),
-        )
-        .await;
-        let extra_alloc_id = scalar_i64(
-            &ctx,
-            &format!(
-                "INSERT INTO event_extra_slot_allocations \
-                 (pid, event_id, participation_id, application_id, beneficiary_user_id, status, granted_by, grant_reason) \
-                 VALUES (gen_random_uuid(), {ev_id}, {p_extra}, {app_extra}, {}, 'allocated', {}, 'Partner representative') RETURNING id",
-                att_extra.id, admin_user.id
             ),
         )
         .await;
@@ -1311,15 +1320,6 @@ async fn delete_populated_event_cascades_all_relations_retires_banner_and_keeps_
             ),
         )
         .await;
-        let fb_id = scalar_i64(
-            &ctx,
-            &format!(
-                "INSERT INTO speaker_submission_fallbacks \
-                 (pid, submission_id, attendee_reason, intent_status, outcome_reason, resolved_at) \
-                 VALUES (gen_random_uuid(), {sub_id}, 'Join as attendee if rejected', 'superseded_approved', 'speaker_approved', now() - interval '4 days') RETURNING id"
-            ),
-        )
-        .await;
         let file_pid = Uuid::new_v4();
         execute(
             &ctx,
@@ -1333,7 +1333,7 @@ async fn delete_populated_event_cascades_all_relations_retires_banner_and_keeps_
         )
         .await;
 
-        // Tickets, check-ins, priority audit, capacity audit, feedback, session feedback, banner, outbox, email.
+        // Tickets, check-ins, feedback, session feedback, banner, outbox, email.
         let ticket_id = scalar_i64(
             &ctx,
             &format!(
@@ -1346,21 +1346,11 @@ async fn delete_populated_event_cascades_all_relations_retires_banner_and_keeps_
             .execute_unprepared(&format!(
                 "INSERT INTO event_check_ins (pid, event_id, ticket_id, user_id, checked_in_by, method) \
                  VALUES (gen_random_uuid(), {ev_id}, {ticket_id}, {}, {}, 'qr'); \
-                 INSERT INTO attendee_approval_priority_audits \
-                 (pid, event_id, selected_participation_id, selected_application_id, selected_user_id, selected_registered_at, selected_queue_category, priority_rank, ahead_count, skipped_head_participation_id, skipped_head_user_id, skipped_head_registered_at, general_seats_remaining_before, actor_id, override_reason) \
-                 VALUES (gen_random_uuid(), {ev_id}, {p_reg}, {app_reg}, {}, now() - interval '3 days', 'direct_pending', 2, 1, {p_head}, {}, now() - interval '4 days', 1, {}, 'Priority override'); \
-                 INSERT INTO event_capacity_audits \
-                 (pid, event_id, event_pid, actor_id, source_endpoint, previous_capacity, new_capacity, general_registered_count_snapshot, extra_registered_count_snapshot, allocated_extra_count_snapshot, auto_promoted_count, reason) \
-                 VALUES (gen_random_uuid(), {ev_id}, '{ev_pid}', {}, 'event_update', 1, 2, 1, 0, 1, 0, 'Room expanded'); \
                  INSERT INTO event_feedbacks (pid, event_id, participation_id, user_id, overall_rating, comment) \
                  VALUES (gen_random_uuid(), {ev_id}, {p_reg}, {}, 5, 'Excellent event'); \
                  INSERT INTO speaker_session_feedbacks (pid, event_id, submission_id, attendee_participation_id, user_id, rating, comment) \
                  VALUES (gen_random_uuid(), {ev_id}, {sub_id}, {p_reg}, {}, 5, 'Great talk');",
                 att_reg.id,
-                admin_user.id,
-                att_reg.id,
-                att_head.id,
-                admin_user.id,
                 admin_user.id,
                 att_reg.id,
                 att_reg.id
@@ -1398,8 +1388,7 @@ async fn delete_populated_event_cascades_all_relations_retires_banner_and_keeps_
                         ('event.announcement', 'event_announcement', {ann_id}, 'event.announcement:{ann_id}', 'pending', NULL, 1), \
                         ('attendee_application.received', 'attendee_application', {app_head}, 'attendee_application_received:{app_head}', 'pending', NULL, 0), \
                         ('speaker_submission.received', 'speaker_submission', {sub_id}, 'speaker_submission_received:{sub_id}', 'pending', NULL, 0), \
-                        ('speaker_fallback.unavailable', 'speaker_submission_fallback', {fb_id}, 'speaker_fallback_unavailable:{fb_id}', 'pending', NULL, 0), \
-                        ('extra_slot.allocated', 'extra_slot_allocation', {extra_alloc_id}, 'extra_slot_allocated:{extra_alloc_id}', 'pending', NULL, 0); \
+                        ('attendee_application.received', 'attendee_application', {app_reg}, 'attendee_application_received:{app_reg}', 'pending', NULL, 0); \
                  INSERT INTO email_notifications (pid, notification_type, user_id, event_id, recipient_email, dedupe_key) \
                  VALUES (gen_random_uuid(), 'event_published', {}, {ev_id}, '{}', 'email:{ev_id}:1');",
                 att_reg.id, att_reg.email
@@ -1420,24 +1409,21 @@ async fn delete_populated_event_cascades_all_relations_retires_banner_and_keeps_
         );
         for check_sql in [
             format!("SELECT count(*)::bigint FROM event_participations WHERE event_id = {ev_id}"),
-            format!("SELECT count(*)::bigint FROM attendee_applications WHERE id IN ({app_head}, {app_reg}, {app_extra})"),
+            format!("SELECT count(*)::bigint FROM attendee_applications WHERE id IN ({app_head}, {app_reg})"),
             format!("SELECT count(*)::bigint FROM speaker_submissions WHERE id = {sub_id}"),
             format!("SELECT count(*)::bigint FROM speaker_submission_files WHERE submission_id = {sub_id}"),
-            format!("SELECT count(*)::bigint FROM speaker_submission_fallbacks WHERE id = {fb_id}"),
             format!("SELECT count(*)::bigint FROM event_tickets WHERE id = {ticket_id}"),
             format!("SELECT count(*)::bigint FROM event_check_ins WHERE event_id = {ev_id}"),
             format!("SELECT count(*)::bigint FROM event_feedbacks WHERE event_id = {ev_id}"),
             format!("SELECT count(*)::bigint FROM speaker_session_feedbacks WHERE event_id = {ev_id}"),
-            format!("SELECT count(*)::bigint FROM attendee_approval_priority_audits WHERE event_id = {ev_id}"),
-            format!("SELECT count(*)::bigint FROM event_extra_slot_allocations WHERE event_id = {ev_id}"),
             format!("SELECT count(*)::bigint FROM event_announcements WHERE event_id = {ev_id}"),
             format!("SELECT count(*)::bigint FROM email_notifications WHERE event_id = {ev_id}"),
-            format!("SELECT count(*)::bigint FROM outbox_events WHERE (aggregate_type = 'event' AND aggregate_id = {ev_id}) OR (aggregate_type = 'event_announcement' AND aggregate_id = {ann_id}) OR (aggregate_type = 'attendee_application' AND aggregate_id = {app_head}) OR (aggregate_type = 'speaker_submission' AND aggregate_id = {sub_id}) OR (aggregate_type = 'speaker_submission_fallback' AND aggregate_id = {fb_id}) OR (aggregate_type = 'extra_slot_allocation' AND aggregate_id = {extra_alloc_id})"),
+            format!("SELECT count(*)::bigint FROM outbox_events WHERE (aggregate_type = 'event' AND aggregate_id = {ev_id}) OR (aggregate_type = 'event_announcement' AND aggregate_id = {ann_id}) OR (aggregate_type = 'attendee_application' AND aggregate_id = {app_head}) OR (aggregate_type = 'speaker_submission' AND aggregate_id = {sub_id}) OR (aggregate_type = 'attendee_application' AND aggregate_id = {app_reg})"),
         ] {
             assert_eq!(count_sql(&ctx, &check_sql).await, 0, "expected 0 for: {check_sql}");
         }
 
-        // Banner is retired and unlinked for async cleanup; capacity audit history survives with event_id = NULL.
+        // Banner is retired and unlinked for async cleanup.
         let banner = event_banners::Entity::find()
             .filter(event_banners::Column::Pid.eq(banner_pid))
             .one(&ctx.db)
@@ -1448,22 +1434,13 @@ async fn delete_populated_event_cascades_all_relations_retires_banner_and_keeps_
         assert_eq!(banner.retired_reason.as_deref(), Some("event_deleted"));
         assert!(banner.event_id.is_none());
 
-        assert_eq!(
-            count_sql(
-                &ctx,
-                &format!("SELECT count(*)::bigint FROM event_capacity_audits WHERE event_pid = '{ev_pid}' AND event_id IS NULL")
-            )
-            .await,
-            1
-        );
-
         // Ops invariants remain completely clean after full event removal.
         let snap = ops::collect_snapshot(&ctx).await.unwrap();
         assert_eq!(snap.outbox_failed, 0);
         assert_eq!(snap.registration_counter_drift, 0);
         assert_eq!(snap.approved_speaker_count_drift, 0);
         assert_eq!(snap.published_without_outbox, 0);
-        assert!(EventModel::reconcile_v110_invariants(&ctx.db).await.unwrap().is_clean());
+        assert!(EventModel::reconcile_ticket_gating(&ctx.db).await.unwrap().is_clean());
     })
     .await;
 }

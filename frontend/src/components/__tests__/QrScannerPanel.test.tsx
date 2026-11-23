@@ -347,7 +347,6 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
       registered_count: 10,
       seats_remaining: 40,
       registration_closes_at: null,
-      cancellation_deadline: null,
       speaker_application_window: { enabled: false, closes_at: null, is_open: false },
       speaker_materials_closes_at: null,
       max_speakers: null,

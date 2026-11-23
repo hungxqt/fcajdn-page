@@ -3,16 +3,16 @@
 //! `API-36`, `API-39..41`, `API-50..53`, `API-65..69`, `API-96`, `API-97`).
 
 use chrono::{Duration, Utc};
-use event_platform::{app::App, models::_entities::event_intake_questions, models::events::EventStatus};
+use event_platform::{
+    app::App, models::_entities::event_intake_questions, models::events::EventStatus,
+};
 use loco_rs::testing::prelude::*;
 use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use serde_json::{json, Value};
 use serial_test::serial;
 use uuid::Uuid;
 
-use crate::support::{
-    auth_header, create_admin, create_user, insert_event, login, TEST_PASSWORD,
-};
+use crate::support::{auth_header, create_admin, create_user, insert_event, login, TEST_PASSWORD};
 
 #[tokio::test]
 #[serial]
@@ -408,48 +408,51 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
             200
         );
 
-        // Waitlist join (API-65) validates & attaches answers on API-66 WaitlistItemView.
+        // Second user can still apply when capacity = 1 under curated registration; answers are validated & attached.
         let wl_res = request
-            .post(&format!("/api/v1/events/{ev_pid}/waitlist"))
+            .post(&format!("/api/v1/events/{ev_pid}/registrations"))
             .add_header(wk, wv)
             .json(&json!({
-                "reason": "Joining waitlist after workshop filled to single seat.",
+                "reason": "Applying after workshop already has 1 confirmed seat.",
                 "answers": [
+                    { "question_id": q_text_id, "value": "BKHCM" },
                     { "question_id": q_multi_id, "value": ["Docker"] },
                     { "question_id": q_bool_id, "value": true }
                 ]
             }))
             .await;
-        assert_eq!(wl_res.status_code(), 201);
-        assert_eq!(wl_res.json::<Value>()["application"]["answers"].as_array().unwrap().len(), 2);
+        assert_eq!(wl_res.status_code(), 201, "{}", wl_res.text());
+        let wl_reg_pid = wl_res.json::<Value>()["id"].as_str().unwrap().to_string();
+        assert_eq!(wl_res.json::<Value>()["application"]["answers"].as_array().unwrap().len(), 3);
 
-        let wl_list = request
-            .get(&format!("/api/v1/admin/waitlist?event_id={ev_pid}"))
+        let reg_detail_before = request
+            .get(&format!("/api/v1/admin/registrations/{wl_reg_pid}"))
             .add_header(ak.clone(), av.clone())
             .await;
-        assert_eq!(wl_list.status_code(), 200);
-        assert_eq!(wl_list.json::<Value>()["data"][0]["answers"].as_array().unwrap().len(), 2);
+        assert_eq!(reg_detail_before.status_code(), 200);
+        assert_eq!(
+            reg_detail_before.json::<Value>()["application"]["answers"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
 
-        // Speaker submits proposal with attendee fallback answers (`API-21`).
+        // Speaker submits proposal opting in as attendee (`API-21`).
         let spk_sub = request
             .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
             .add_header(sk.clone(), sv.clone())
             .json(&json!({
                 "topic_title": "Async Rust Pitfalls",
-                "attendee_fallback_requested": true,
-                "attendee_fallback_reason": "Would love to still join as an attendee if slot is full.",
-                "attendee_fallback_answers": [
-                    { "question_id": q_text_id, "value": "BKHCM" },
-                    { "question_id": q_multi_id, "value": ["Rust", "Docker"] },
-                    { "question_id": q_bool_id, "value": true }
-                ]
+                "apply_as_attendee": true,
+                "attendee_reason": "Would love to still join as an attendee if speaker slot is full."
             }))
             .await;
         assert_eq!(spk_sub.status_code(), 201, "{}", spk_sub.text());
         let sub_pid = spk_sub.json::<Value>()["id"].as_str().unwrap().to_string();
         assert_eq!(
-            spk_sub.json::<Value>()["attendee_fallback"]["answers"].as_array().unwrap().len(),
-            3
+            spk_sub.json::<Value>()["attendee_application_result"],
+            "created"
         );
 
         // Verify OWASP formula escaping on BOTH dynamic intake header (`=SUM(A1)`) and answer (`+cmd|...`)
@@ -463,8 +466,8 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
         assert!(early_csv_text.contains(",\"'=SUM(A1)\",Skills,Skills (#2)\r\n"));
         assert!(early_csv_text.contains(",\"'+cmd|' /C calc'\",Rust; SQL,true\r\n"));
 
-        // Admin archives q_text_id & adds a NEW required question -> speaker edits topic_title omitting
-        // `attendee_fallback_answers` (`API-24`) AND Admin rejects (`API-41`) cleanly with grandfathering!
+        // Admin archives q_text_id & adds a NEW required question -> speaker edits topic_title AND Admin
+        // approves grandfathered `wl_reg_pid` over capacity without re-answering the new required question!
         let put_v2 = request
             .put(&format!("/api/v1/admin/events/{ev_pid}/intake-questions"))
             .add_header(ak.clone(), av.clone())
@@ -478,29 +481,24 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
             .await;
         assert_eq!(put_v2.status_code(), 200);
 
-        // Speaker edits proposal title without re-sending fallback answers -> succeeds & keeps old answers!
+        // Speaker edits proposal title cleanly -> succeeds!
         let spk_edit = request
             .patch(&format!("/api/v1/me/speaker-submissions/{sub_pid}"))
             .add_header(sk, sv)
             .json(&json!({
-                "topic_title": "Async Rust Deep Dive Updated",
-                "attendee_fallback_requested": true
+                "topic_title": "Async Rust Deep Dive Updated"
             }))
             .await;
         assert_eq!(spk_edit.status_code(), 200, "{}", spk_edit.text());
 
-        // Reject via API-41 -> fallback activates despite mid-event edits, materializes archived Q too!
-        let reject_res = request
-            .post(&format!("/api/v1/admin/speaker-submissions/{sub_pid}/reject"))
+        // Approve grandfathered pending application over capacity (`confirm_over_limit: true`)!
+        let approve_wl_res = request
+            .post(&format!("/api/v1/admin/registrations/{wl_reg_pid}/approve"))
             .add_header(ak.clone(), av.clone())
-            .json(&json!({ "review_note": "Full speaker lineup this time." }))
+            .json(&json!({ "confirm_over_limit": true }))
             .await;
-        assert_eq!(reject_res.status_code(), 200, "{}", reject_res.text());
-        let activated_reg_id = reject_res.json::<Value>()["attendee_fallback"]
-            ["activated_registration_id"]
-            .as_str()
-            .unwrap()
-            .to_string();
+        assert_eq!(approve_wl_res.status_code(), 200, "{}", approve_wl_res.text());
+        let activated_reg_id = wl_reg_pid;
 
         let admin_reg_detail = request
             .get(&format!("/api/v1/admin/registrations/{activated_reg_id}"))
@@ -526,13 +524,12 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
         let csv_text = csv_res.text();
         assert!(csv_text.contains(",Skills,Skills (#2),Added later required\r\n"));
         assert!(csv_text.contains(",Rust; SQL,true,\r\n"));
-        assert_eq!(
+        assert!(
             event_platform::models::_entities::attendee_application_answers::Entity::find()
                 .count(&ctx.db)
                 .await
                 .unwrap()
-                >= 6,
-            true
+                >= 6
         );
     })
     .await;

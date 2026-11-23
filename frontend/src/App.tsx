@@ -1,5 +1,5 @@
-import { Suspense, useEffect } from 'react';
-import { Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { lazy, Suspense, useEffect } from 'react';
+import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { AppShell } from './components/layout/AppShell';
 import { GuestOnly, RequireAdmin, RequireAuth } from './components/layout/Guards';
@@ -89,10 +89,6 @@ const AdminRegistrationsQueuePage = lazyNamed(
   () => import('./pages/admin/AdminRegistrationsQueuePage'),
   'AdminRegistrationsQueuePage',
 );
-const AdminWaitlistPage = lazyNamed(
-  () => import('./pages/admin/AdminWaitlistPage'),
-  'AdminWaitlistPage',
-);
 const AdminReviewQueuePage = lazyNamed(
   () => import('./pages/admin/AdminReviewQueuePage'),
   'AdminReviewQueuePage',
@@ -116,6 +112,11 @@ const AdminNotificationsPage = lazyNamed(
 const AdminSettingsPage = lazyNamed(
   () => import('./pages/admin/AdminSettingsPage'),
   'AdminSettingsPage',
+);
+const AdminParticipationTrackingPage = lazy(() =>
+  import('./pages/admin/AdminParticipationTrackingPage').then((module) => ({
+    default: module.AdminParticipationTrackingPage,
+  })),
 );
 const AdminHealthPage = lazyNamed(
   () => import('./pages/admin/AdminHealthPage'),
@@ -141,6 +142,12 @@ function ClearChunkReloadOnMount({ pathname }: { pathname: string }) {
     clearChunkReloadMarker(pathname);
   }, [pathname]);
   return null;
+}
+
+/** The applicant profile now lives in the account settings page; keep the old URL working. */
+function ProfileRedirect() {
+  const { search } = useLocation();
+  return <Navigate replace to={{ pathname: '/settings/notifications', search, hash: '#profile-details' }} />;
 }
 
 function RouteGroup() {
@@ -199,6 +206,10 @@ export function AppRoutes() {
                 <AccountPage />
               </RequireAuth>
             }
+          />
+          <Route
+            path="/me/profile"
+            element={<ProfileRedirect />}
           />
           <Route
             path="/me/email-ownership"
@@ -316,10 +327,10 @@ export function AppRoutes() {
             }
           />
           <Route
-            path="/admin/waitlist"
+            path="/admin/participation-tracking"
             element={
               <RequireAdmin>
-                <AdminWaitlistPage />
+                <AdminParticipationTrackingPage />
               </RequireAdmin>
             }
           />

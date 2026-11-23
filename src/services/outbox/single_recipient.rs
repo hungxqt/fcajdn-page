@@ -3,16 +3,15 @@ use crate::{
         email_notifications::{
             self as email_model, ApplicationDecision, SpeakerReviewDecision,
             TYPE_ATTENDEE_APPLICATION_RECEIVED, TYPE_ATTENDEE_APPLICATION_REVIEWED,
-            TYPE_EXTRA_SLOT_ALLOCATED, TYPE_SPEAKER_FALLBACK_UNAVAILABLE,
-            TYPE_SPEAKER_SUBMISSION_RECEIVED, TYPE_SPEAKER_SUBMISSION_REVIEWED,
-            TYPE_SPEAKER_SUBMISSION_REVISION_REQUESTED, TYPE_SPEAKER_SUBMISSION_REVOKED,
-            TYPE_WAITLIST_JOINED, TYPE_WAITLIST_PROMOTED,
+            TYPE_ATTENDEE_REGISTRATION_REVOKED, TYPE_SPEAKER_SUBMISSION_RECEIVED,
+            TYPE_SPEAKER_SUBMISSION_REVIEWED, TYPE_SPEAKER_SUBMISSION_REVISION_REQUESTED,
+            TYPE_SPEAKER_SUBMISSION_REVOKED,
         },
         outbox_events::{
-            ATTENDEE_APPLICATION_RECEIVED, ATTENDEE_APPLICATION_REVIEWED, EXTRA_SLOT_ALLOCATED,
-            SPEAKER_FALLBACK_UNAVAILABLE, SPEAKER_SUBMISSION_RECEIVED, SPEAKER_SUBMISSION_REVIEWED,
-            SPEAKER_SUBMISSION_REVISION_REQUESTED, SPEAKER_SUBMISSION_REVOKED, WAITLIST_JOINED,
-            WAITLIST_PROMOTED,
+            ATTENDEE_APPLICATION_RECEIVED, ATTENDEE_APPLICATION_REVIEWED,
+            ATTENDEE_REGISTRATION_REVOKED, SPEAKER_SUBMISSION_RECEIVED,
+            SPEAKER_SUBMISSION_REVIEWED, SPEAKER_SUBMISSION_REVISION_REQUESTED,
+            SPEAKER_SUBMISSION_REVOKED,
         },
     },
     services::{
@@ -87,17 +86,9 @@ fn single_recipient_spec(st: &SingleRecipientRenewed) -> Result<(&'static str, S
                 email_model::attendee_application_reviewed_dedupe_key(st.aggregate_id, decision),
             ))
         }
-        WAITLIST_JOINED => Ok((
-            TYPE_WAITLIST_JOINED,
-            email_model::waitlist_joined_dedupe_key(st.aggregate_id),
-        )),
-        WAITLIST_PROMOTED => Ok((
-            TYPE_WAITLIST_PROMOTED,
-            email_model::waitlist_promoted_dedupe_key(st.aggregate_id),
-        )),
-        SPEAKER_FALLBACK_UNAVAILABLE => Ok((
-            TYPE_SPEAKER_FALLBACK_UNAVAILABLE,
-            email_model::speaker_fallback_unavailable_dedupe_key(st.aggregate_id),
+        ATTENDEE_REGISTRATION_REVOKED => Ok((
+            TYPE_ATTENDEE_REGISTRATION_REVOKED,
+            format!("attendee_registration_revoked:{}", st.aggregate_id),
         )),
         SPEAKER_SUBMISSION_RECEIVED => Ok((
             TYPE_SPEAKER_SUBMISSION_RECEIVED,
@@ -131,10 +122,6 @@ fn single_recipient_spec(st: &SingleRecipientRenewed) -> Result<(&'static str, S
                 ),
             ))
         }
-        EXTRA_SLOT_ALLOCATED => Ok((
-            TYPE_EXTRA_SLOT_ALLOCATED,
-            email_model::extra_slot_allocated_dedupe_key(st.aggregate_id),
-        )),
         _ => Err(DbErr::Custom("outbox:unknown_event_type".to_string())),
     }
 }
@@ -156,24 +143,6 @@ const TARGET_FROM_APPLICATION: &str = r"SELECT p.user_id, p.event_id, u.email, e
       JOIN users u ON u.id = p.user_id
      WHERE a.id = $1::bigint";
 
-const TARGET_FROM_FALLBACK: &str = r"SELECT p.user_id, p.event_id, u.email, e.title AS event_title,
-           (u.status = 'active' AND u.email_verified_at IS NOT NULL) AS in_app_eligible,
-           (u.status = 'active'
-            AND u.email_verified_at IS NOT NULL
-            AND (NOT $5::boolean OR u.email_ownership_verified_at IS NOT NULL)
-            AND NOT EXISTS (
-                SELECT 1
-                  FROM email_suppressions es
-                 WHERE es.email_normalized = lower(btrim(u.email))
-                   AND es.active = true
-            )) AS email_eligible
-      FROM speaker_submission_fallbacks f
-      JOIN speaker_submissions s ON s.id = f.submission_id
-      JOIN event_participations p ON p.id = s.participation_id
-      JOIN events e ON e.id = p.event_id
-      JOIN users u ON u.id = p.user_id
-     WHERE f.id = $1::bigint";
-
 const TARGET_FROM_SUBMISSION: &str = r"SELECT p.user_id, p.event_id, u.email, e.title AS event_title,
            (u.status = 'active' AND u.email_verified_at IS NOT NULL) AS in_app_eligible,
            (u.status = 'active'
@@ -190,22 +159,6 @@ const TARGET_FROM_SUBMISSION: &str = r"SELECT p.user_id, p.event_id, u.email, e.
       JOIN events e ON e.id = p.event_id
       JOIN users u ON u.id = p.user_id
      WHERE s.id = $1::bigint";
-
-const TARGET_FROM_EXTRA_SLOT_ALLOCATION: &str = r"SELECT esa.beneficiary_user_id AS user_id, esa.event_id, u.email, e.title AS event_title,
-           (u.status = 'active' AND u.email_verified_at IS NOT NULL) AS in_app_eligible,
-           (u.status = 'active'
-            AND u.email_verified_at IS NOT NULL
-            AND (NOT $5::boolean OR u.email_ownership_verified_at IS NOT NULL)
-            AND NOT EXISTS (
-                SELECT 1
-                  FROM email_suppressions es
-                 WHERE es.email_normalized = lower(btrim(u.email))
-                   AND es.active = true
-            )) AS email_eligible
-      FROM event_extra_slot_allocations esa
-      JOIN events e ON e.id = esa.event_id
-      JOIN users u ON u.id = esa.beneficiary_user_id
-     WHERE esa.id = $1::bigint";
 
 fn in_app_copy_for_single_recipient(
     event_type: &str,
@@ -229,25 +182,10 @@ fn in_app_copy_for_single_recipient(
                 " was not approved.",
             ),
         },
-        WAITLIST_JOINED => (
-            "Added to waitlist",
-            "You joined the waitlist for ",
-            ".",
-        ),
-        WAITLIST_PROMOTED => (
-            "Promoted from waitlist",
-            "A spot opened up for ",
-            ". Your application is now pending review.",
-        ),
-        EXTRA_SLOT_ALLOCATED => (
-            "Extra capacity slot allocated",
-            "An extra capacity slot was allocated to your application for ",
-            ".",
-        ),
-        SPEAKER_FALLBACK_UNAVAILABLE => (
-            "Speaker fallback unavailable",
-            "The attendee fallback for your speaker proposal at ",
-            " could not be activated.",
+        ATTENDEE_REGISTRATION_REVOKED => (
+            "Registration revoked",
+            "Your registration for ",
+            " was revoked.",
         ),
         SPEAKER_SUBMISSION_RECEIVED => (
             "Speaker proposal received",
@@ -276,14 +214,9 @@ fn in_app_copy_for_single_recipient(
             "Organizers requested revisions to your speaker proposal for ",
             ".",
         ),
-        _ => (
-            "Event notification",
-            "You have an update regarding ",
-            ".",
-        ),
+        _ => ("Event notification", "You have an update regarding ", "."),
     }
 }
-
 #[doc(hidden)]
 pub async fn create_single_recipient_in_tx(
     tx: &DatabaseTransaction,
@@ -305,13 +238,8 @@ pub async fn create_single_recipient_in_tx(
             | SPEAKER_SUBMISSION_REVOKED
             | SPEAKER_SUBMISSION_REVISION_REQUESTED
     );
-    let is_extra_slot = st.event_type == EXTRA_SLOT_ALLOCATED;
-    let target_sql = if st.event_type == SPEAKER_FALLBACK_UNAVAILABLE {
-        TARGET_FROM_FALLBACK
-    } else if is_submission {
+    let target_sql = if is_submission {
         TARGET_FROM_SUBMISSION
-    } else if is_extra_slot {
-        TARGET_FROM_EXTRA_SLOT_ALLOCATION
     } else {
         TARGET_FROM_APPLICATION
     };
@@ -366,8 +294,6 @@ SELECT (SELECT count(*) FROM target) AS target_count,
     if target_count == 0 {
         return Err(DbErr::Custom(if is_submission {
             "outbox:submission_not_found".to_string()
-        } else if is_extra_slot {
-            "outbox:extra_slot_allocation_not_found".to_string()
         } else {
             "outbox:application_not_found".to_string()
         }));

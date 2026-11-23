@@ -26,9 +26,9 @@ function makeEvent(overrides: Partial<EventSummaryView> = {}): EventSummaryView 
     capacity: 100,
     registered_count: 42,
     seats_remaining: 58,
+    registration_opens_at: null,
     registration_closes_at: null,
-    registration_window: { closes_at: null, is_open: true, waitlist_available: false },
-    cancellation_deadline: null,
+    registration_window: { opens_at: null, closes_at: null, is_open: true },
     speaker_application_window: { enabled: true, closes_at: null, is_open: false },
     speaker_materials_closes_at: null,
     max_speakers: 5,
@@ -38,6 +38,8 @@ function makeEvent(overrides: Partial<EventSummaryView> = {}): EventSummaryView 
     published_at: '2026-11-01T00:00:00Z',
     cancelled_at: null,
     cancellation_reason: null,
+    has_recap: false,
+    has_recording: false,
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-01T00:00:00Z',
     ...overrides,
@@ -60,6 +62,7 @@ function emptyHistory(overrides: Partial<CheckInHistoryResponse> = {}): CheckInH
   return {
     data: [],
     meta: { page: 1, page_size: 20, total_pages: 0, total_items: 0 },
+    next_cursor: null,
     summary: {
       checked_in_total: 0,
       checked_in_attendees: 0,
@@ -123,7 +126,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
       if (url === '/api/v1/me') {
         return new Response(JSON.stringify(makeAdminUser()), { status: 200 });
       }
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify({ ...ev1, description: 'Chi tiết sự kiện', viewer: null }),
           { status: 200 },
@@ -208,7 +211,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify({ ...ev1, description: 'Desc', viewer: null }),
           { status: 200 },
@@ -373,13 +376,13 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-cancelled') {
+      if (url === '/api/v1/events/ev-cancelled' || url === '/api/v1/admin/events/ev-cancelled') {
         return new Response(
           JSON.stringify({ ...cancelledEvent, description: 'Desc', viewer: null }),
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-early') {
+      if (url === '/api/v1/events/ev-early' || url === '/api/v1/admin/events/ev-early') {
         return new Response(
           JSON.stringify({ ...earlyEvent, description: 'Desc', viewer: null }),
           { status: 200 },
@@ -464,7 +467,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify({ ...ev1, description: 'Desc', viewer: null }),
           { status: 200 },
@@ -563,13 +566,13 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify({ ...ev1, description: 'Alpha', viewer: null }),
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-2') {
+      if (url === '/api/v1/events/ev-2' || url === '/api/v1/admin/events/ev-2') {
         return new Response(
           JSON.stringify({ ...ev2, description: 'Beta', viewer: null }),
           { status: 200 },

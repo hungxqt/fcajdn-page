@@ -95,11 +95,7 @@ impl PageParams {
 #[derive(Debug, Clone, Copy, Deserialize, Validate)]
 pub struct PublicPageParams {
     #[serde(default = "default_page", deserialize_with = "lenient_u64")]
-    #[validate(range(
-        min = 1,
-        max = 1_000,
-        message = "page must be between 1 and 1000."
-    ))]
+    #[validate(range(min = 1, max = 1_000, message = "page must be between 1 and 1000."))]
     pub page: u64,
     #[serde(default = "default_page_size", deserialize_with = "lenient_u64")]
     #[validate(range(min = 1, max = 100, message = "page_size must be between 1 and 100."))]
@@ -164,17 +160,14 @@ impl TimeIdCursor {
     /// wrong version, out-of-range timestamp/id, or bound to a different endpoint/sort scope.
     pub fn decode(raw: &str, expected_scope: CursorScope) -> Result<Self, AppError> {
         let trimmed = raw.trim();
-        let invalid = || {
-            AppError::validation(
-                "cursor",
-                "invalid_cursor",
-                "Giá trị cursor không hợp lệ.",
-            )
-        };
+        let invalid =
+            || AppError::validation("cursor", "invalid_cursor", "Giá trị cursor không hợp lệ.");
         if trimmed.len() != CURSOR_ENCODED_LEN {
             return Err(invalid());
         }
-        let decoded = URL_SAFE_NO_PAD.decode(trimmed.as_bytes()).map_err(|_| invalid())?;
+        let decoded = URL_SAFE_NO_PAD
+            .decode(trimmed.as_bytes())
+            .map_err(|_| invalid())?;
         if decoded.len() != CURSOR_BYTES_LEN {
             return Err(invalid());
         }
@@ -201,10 +194,7 @@ impl TimeIdCursor {
 ///
 /// # Errors
 /// Returns `400 validation_failed` on `"cursor"` (`code = "cursor_conflicts_with_page"`).
-pub fn reject_cursor_with_explicit_page(
-    cursor: Option<&str>,
-    page: u64,
-) -> Result<(), AppError> {
+pub fn reject_cursor_with_explicit_page(cursor: Option<&str>, page: u64) -> Result<(), AppError> {
     if cursor.is_some() && page > 1 {
         return Err(AppError::validation(
             "cursor",
@@ -303,7 +293,7 @@ pub fn parse_vn_search_patterns(raw_q: &str) -> Result<(String, String), AppErro
         return Err(AppError::validation(
             "q",
             "length",
-            "q phải từ 2 đến 100 ký tự.",
+            "The search query must be between 2 and 100 characters.",
         ));
     }
     Ok((
@@ -315,7 +305,7 @@ pub fn parse_vn_search_patterns(raw_q: &str) -> Result<(String, String), AppErro
 /// Error for an unknown `sort` value (`validation_failed`, field `sort`).
 #[must_use]
 pub fn invalid_sort() -> AppError {
-    AppError::validation("sort", "invalid_sort", "Giá trị sort không hợp lệ.")
+    AppError::validation("sort", "invalid_sort", "The sort value is invalid.")
 }
 
 #[cfg(test)]

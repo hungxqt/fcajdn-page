@@ -19,7 +19,8 @@ function makeRegistration(overrides: Partial<RegistrationView> = {}): Registrati
     registered_at: '2026-11-02T09:00:00Z',
     cancelled_at: null,
     can_cancel_until: '2027-06-01T00:00:00Z',
-    waitlist_position: null,
+    checked_in_at: null,
+    closed_reason: null,
     application: null,
     event: {
       id: 'ev-reg-1',
@@ -53,6 +54,7 @@ function makeSubmission(overrides: Partial<SpeakerSubmissionView> = {}): Speaker
     status: 'approved',
     effective_status: 'approved',
     review_note: null,
+    attendee_application_result: null,
     can_edit: false,
     can_manage_files: true,
     file: null,
@@ -63,17 +65,9 @@ function makeSubmission(overrides: Partial<SpeakerSubmissionView> = {}): Speaker
     speaker_share_slides: false,
     admin_share_slides_approved: false,
     slides_shared_publicly: false,
-    attendee_fallback: {
-      requested: false,
-      reason: null,
-      intent_status: null,
-      effective_status: null,
-      outcome_reason: null,
-      requested_at: null,
-      resolved_at: null,
-      activated_registration_id: null,
-      activated_participation_status: null,
-    },
+    recording_url: null,
+    repo_url: null,
+    resources_locked_by_admin: false,
     submitted_at: '2026-11-03T10:00:00Z',
     reviewed_at: '2026-11-04T11:00:00Z',
     updated_at: '2026-11-04T11:00:00Z',
@@ -177,7 +171,7 @@ describe('MyParticipationsPage characterization suite', () => {
     expect(subRequests.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('opens CancelRegistrationModal for pending/waitlisted/registered rows and cancels registration', async () => {
+  it('opens CancelRegistrationModal for registered rows and cancels registration', async () => {
     let items: RegistrationView[] = [
       makeRegistration({
         id: 'reg-cancel-1',

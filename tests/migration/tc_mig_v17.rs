@@ -12,6 +12,7 @@ use migration::{Migrator, MigratorTrait};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use serial_test::serial;
 
+use crate::migration::harness::migrate_to_pre_curated;
 use crate::migration::harness::{
     boot_for_db, create_fresh_db, query_all, query_scalar_bool, query_scalar_i64,
     query_scalar_string, seed_v12_fixture, with_isolated_migration_db, DbCleanupGuard,
@@ -377,7 +378,7 @@ async fn tc_mig_13_v17_upgrade_from_v16_preserves_data_and_validates_constraints
 #[allow(clippy::too_many_lines)]
 async fn tc_mig_14_v17_constraints_unique_indexes_and_notification_types() {
     with_isolated_migration_db(|db, _db_url, _admin_url| async move {
-        Migrator::up(&db, None)
+        migrate_to_pre_curated(&db)
             .await
             .expect("all migrations succeed");
 
@@ -954,7 +955,7 @@ async fn tc_mig_15_v17_reconciliation_clean_and_dev_only_down_round_trip() {
         let admin = insert_user(&db, "adm15@v17.test", "admin").await;
         let ua = insert_user(&db, "a15@v17.test", "user").await;
         let ub = insert_user(&db, "b15@v17.test", "user").await;
-        db.execute_unprepared(&crate::support::event_insert_sql(
+        db.execute_unprepared(&crate::support::event_insert_sql_without_venue_limit(
             admin,
             &[
                 ("status", "'published'"),

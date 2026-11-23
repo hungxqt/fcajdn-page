@@ -254,7 +254,12 @@ WHERE (u.email IN ('load-speaker@loadtest.local', 'load-admin@loadtest.local', '
   AND u.account_verification_method = 'email_link'
   AND u.email_verified_at IS NOT NULL
   AND u.email_ownership_verified_at IS NOT NULL
-ON CONFLICT (target_user_id, event_kind) DO NOTHING;
+  -- The table has no unique key on (target_user_id, event_kind): `account_verified` is unique per
+  -- user through a partial index and `ownership_established` may repeat, so guard the re-run here.
+  AND NOT EXISTS (
+    SELECT 1 FROM account_verification_audits a
+    WHERE a.target_user_id = u.id AND a.event_kind = k.event_kind
+  );
 
 INSERT INTO notification_preferences (
   user_id, notification_type, email_enabled, consented_at, created_at, updated_at
@@ -277,7 +282,7 @@ ON CONFLICT (user_id, notification_type) DO UPDATE
 INSERT INTO events (
   pid, title, description, starts_at, ends_at, timezone,
   location_type, venue_name, venue_address, online_url,
-  capacity, registered_count, registration_closes_at, cancellation_deadline,
+  capacity, registered_count, registration_closes_at, venue_capacity_limit,
   speaker_applications_enabled, approved_speaker_count,
   speaker_id, created_by, status, published_at, created_at, updated_at
 )
@@ -295,7 +300,7 @@ SELECT
   500,
   0,
   now() + ((7 + i)::text || ' days')::interval,
-  now() + ((6 + i)::text || ' days')::interval,
+  500,
   true,
   1,
   NULL,
@@ -355,7 +360,7 @@ WHERE ep.participation_type = 'speaker'
 INSERT INTO events (
   pid, title, description, starts_at, ends_at, timezone,
   location_type, venue_name, venue_address, online_url,
-  capacity, registered_count, registration_closes_at, cancellation_deadline,
+  capacity, registered_count, registration_closes_at, venue_capacity_limit,
   speaker_id, created_by, status, published_at, created_at, updated_at
 )
 SELECT
@@ -372,7 +377,7 @@ SELECT
   25,
   0,
   now() + interval '10 days',
-  now() + interval '9 days',
+  25,
   NULL,
   adm.id,
   'published',
@@ -385,7 +390,7 @@ FROM (SELECT id FROM users WHERE pid = '00000000-0000-4000-8200-000000000001'::u
 INSERT INTO events (
   pid, title, description, starts_at, ends_at, timezone,
   location_type, venue_name, venue_address, online_url,
-  capacity, registered_count, registration_closes_at, cancellation_deadline,
+  capacity, registered_count, registration_closes_at, venue_capacity_limit,
   speaker_id, created_by, status, published_at, created_at, updated_at
 )
 SELECT
@@ -402,7 +407,7 @@ SELECT
   100,
   0,
   now() + interval '14 days',
-  now() + interval '13 days',
+  100,
   NULL,
   adm.id,
   'draft',
@@ -415,7 +420,7 @@ FROM (SELECT id FROM users WHERE pid = '00000000-0000-4000-8200-000000000001'::u
 INSERT INTO events (
   pid, title, description, starts_at, ends_at, timezone,
   location_type, venue_name, venue_address, online_url,
-  capacity, registered_count, registration_closes_at, cancellation_deadline,
+  capacity, registered_count, registration_closes_at, venue_capacity_limit,
   speaker_applications_enabled, speaker_application_closes_at,
   max_speakers, approved_speaker_count,
   speaker_id, created_by, status, published_at, created_at, updated_at
@@ -434,7 +439,7 @@ SELECT
   100,
   0,
   now() + interval '14 days',
-  now() + interval '13 days',
+  100,
   true,
   now() + interval '12 days',
   5,
@@ -494,7 +499,7 @@ WHERE ep.participation_type = 'speaker'
 INSERT INTO events (
   pid, title, description, starts_at, ends_at, timezone,
   location_type, venue_name, venue_address, online_url,
-  capacity, registered_count, registration_closes_at, cancellation_deadline,
+  capacity, registered_count, registration_closes_at, venue_capacity_limit,
   speaker_applications_enabled, speaker_application_closes_at, speaker_materials_closes_at,
   approved_speaker_count,
   speaker_id, created_by, status, published_at, created_at, updated_at
@@ -513,7 +518,7 @@ SELECT
   100,
   0,
   now() + interval '12 days',
-  now() + interval '11 days',
+  100,
   true,
   now() + interval '10 days',
   now() + interval '10 days',
@@ -574,7 +579,7 @@ WHERE ep.participation_type = 'speaker'
 INSERT INTO events (
   pid, title, description, starts_at, ends_at, timezone,
   location_type, venue_name, venue_address, online_url,
-  capacity, registered_count, registration_closes_at, cancellation_deadline,
+  capacity, registered_count, registration_closes_at, venue_capacity_limit,
   speaker_id, created_by, status, published_at, created_at, updated_at
 )
 SELECT
@@ -591,7 +596,7 @@ SELECT
   25,
   0,
   now() + interval '11 days',
-  now() + interval '10 days',
+  25,
   NULL,
   adm.id,
   'published',

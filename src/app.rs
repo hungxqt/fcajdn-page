@@ -17,15 +17,14 @@ use crate::{
     controllers,
     models::_entities::{
         account_verification_audits, admin_audit_logs, attendee_application_answers,
-        attendee_applications, attendee_approval_priority_audits, backup_runs,
-        email_delivery_events, email_notifications, email_ownership_policies,
-        email_ownership_policy_audits, email_suppressions, event_announcements, event_banners,
-        event_capacity_audits, event_certificates, event_check_ins, event_extra_slot_allocations,
-        event_feedbacks, event_intake_questions, event_participations, event_staff_assignments,
-        event_tickets, events, http_rate_limits, notification_preferences, outbox_events,
-        speaker_applications, speaker_profiles, speaker_session_feedbacks,
-        speaker_submission_fallbacks, speaker_submission_files, speaker_submissions, user_avatars,
-        user_notifications, user_recovery_codes, user_totp_credentials, users,
+        attendee_applications, backup_runs, email_delivery_events, email_notifications,
+        email_ownership_policies, email_ownership_policy_audits, email_suppressions,
+        event_agenda_items, event_announcements, event_banners, event_certificates,
+        event_check_ins, event_feedbacks, event_intake_questions, event_participations,
+        event_staff_assignments, event_tickets, events, http_rate_limits, notification_preferences,
+        outbox_events, speaker_applications, speaker_profiles, speaker_session_feedbacks,
+        speaker_submission_files, speaker_submissions, user_avatars, user_notifications,
+        user_recovery_codes, user_totp_credentials, users,
     },
     services::{ops::QueueMonitorPool, rate_limiter::RateLimiter},
     settings::AppSettings,
@@ -77,8 +76,9 @@ impl Hooks for App {
                 settings.notifications.smtp_burst,
             )));
         ctx.shared_store.insert(std::sync::Arc::new(settings));
-        ctx.shared_store
-            .insert(std::sync::Arc::new(crate::services::metrics::MetricsSnapshotCache::default()));
+        ctx.shared_store.insert(std::sync::Arc::new(
+            crate::services::metrics::MetricsSnapshotCache::default(),
+        ));
         let spa_shell = crate::services::seo::SpaShellTemplate::load_for_boot(&ctx)?;
         ctx.shared_store.insert(std::sync::Arc::new(spa_shell));
         Ok(ctx)
@@ -100,6 +100,7 @@ impl Hooks for App {
             .add_route(controllers::webhooks::routes())
             .add_route(controllers::admin_audit_logs::routes())
             .add_route(controllers::admin_ops::routes())
+            .add_route(controllers::admin_participation_tracking::routes())
             .add_route(controllers::event_banners::routes(ctx))
             .add_route(controllers::admin_check_ins::routes())
             .add_route(controllers::admin_feedback::routes())
@@ -111,9 +112,8 @@ impl Hooks for App {
             .add_route(controllers::admin_notifications::routes())
             .add_route(controllers::notification_preferences::routes())
             .add_route(controllers::admin_events::routes())
-            .add_route(controllers::admin_extra_slots::routes())
             .add_route(controllers::admin_registrations::routes())
-            .add_route(controllers::admin_waitlist::routes())
+            .add_route(controllers::admin_registrations::people_lookup_routes())
             .add_route(controllers::events::routes())
             .add_route(controllers::registrations::event_routes())
             .add_route(controllers::registrations::me_routes())
@@ -126,6 +126,7 @@ impl Hooks for App {
             .add_route(controllers::auth::routes())
             .add_route(controllers::me::routes())
             .add_route(controllers::avatars::routes(ctx))
+            .add_route(controllers::brand::routes())
             .add_route(api_fallback_routes())
     }
 
@@ -168,7 +169,7 @@ impl Hooks for App {
     fn register_tasks(tasks: &mut Tasks) {
         tasks.register(tasks::backfill_event_tickets::BackfillEventTickets);
         tasks.register(tasks::enqueue_event_reminders::EnqueueEventReminders);
-        tasks.register(tasks::reconcile_waitlist::ReconcileWaitlist);
+        tasks.register(tasks::enqueue_finalize_reminders::EnqueueFinalizeReminders);
         // tasks-inject (do not remove)
         tasks.register(tasks::create_admin::CreateAdmin);
         tasks.register(tasks::complete_past_events::CompletePastEvents);
@@ -184,9 +185,8 @@ impl Hooks for App {
     }
     async fn truncate(ctx: &AppContext) -> Result<()> {
         // FK order (child before parent, design 6.13, 15.5):
-        // 0. speaker_submission_fallbacks references speaker_submissions and event_participations
         // 1. speaker_submission_files references speaker_submissions and users
-        // 2. attendee_applications references event_participations, speaker_submissions, and users
+        // 2. attendee_applications references event_participations and users
         // 3. speaker_submissions references event_participations and users
         // 4. email_notifications references events, users, outbox_events
         // 5. outbox_events referenced by email_notifications
@@ -205,11 +205,8 @@ impl Hooks for App {
         truncate_table(&ctx.db, event_feedbacks::Entity).await?;
         truncate_table(&ctx.db, event_check_ins::Entity).await?;
         truncate_table(&ctx.db, event_tickets::Entity).await?;
-        truncate_table(&ctx.db, attendee_approval_priority_audits::Entity).await?;
-        truncate_table(&ctx.db, event_extra_slot_allocations::Entity).await?;
-        truncate_table(&ctx.db, event_capacity_audits::Entity).await?;
         truncate_table(&ctx.db, attendee_application_answers::Entity).await?;
-        truncate_table(&ctx.db, speaker_submission_fallbacks::Entity).await?;
+        truncate_table(&ctx.db, event_agenda_items::Entity).await?;
         truncate_table(&ctx.db, speaker_submission_files::Entity).await?;
         truncate_table(&ctx.db, attendee_applications::Entity).await?;
         truncate_table(&ctx.db, speaker_submissions::Entity).await?;

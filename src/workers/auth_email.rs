@@ -314,9 +314,7 @@ pub fn classify_send_with_diagnostic(
                 SendOutcome::Permanent("smtp_permanent"),
                 Some(e.to_string()),
             ),
-            Error::Smtp(e) if e.is_transient() => {
-                (SendOutcome::Transient("smtp_transient"), None)
-            }
+            Error::Smtp(e) if e.is_transient() => (SendOutcome::Transient("smtp_transient"), None),
             Error::Smtp(e) if e.is_timeout() => (SendOutcome::Transient("smtp_timeout"), None),
             Error::Smtp(e) if e.is_tls() => (SendOutcome::Transient("smtp_tls"), None),
             Error::Smtp(_) => (SendOutcome::Transient("smtp_connection"), None),

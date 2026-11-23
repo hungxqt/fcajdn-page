@@ -82,7 +82,7 @@ export function HomePage() {
           <>
             {featured ? <FeaturedMeetingCard event={featured} /> : null}
 
-            <section aria-labelledby="meetings-title" className="pt-6 md:pt-8">
+            <section aria-labelledby="meetings-title" className="py-6 md:py-8">
               <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-4 pb-5">
                 <h2 id="meetings-title" className="ui-m-0 text-balance text-2xl font-semibold leading-heading tracking-heading text-text-strong">
                   Events

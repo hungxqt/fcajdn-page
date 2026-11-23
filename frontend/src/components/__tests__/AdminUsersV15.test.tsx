@@ -38,6 +38,17 @@ function makeAdminMe(): AdminUserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
   };
 }
 
@@ -67,6 +78,17 @@ function makeUnverifiedUser(overrides: Partial<AdminUserView> = {}): AdminUserVi
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
     ...overrides,
   };
 }
@@ -101,6 +123,17 @@ function makeLegacyVerifiedUser(overrides: Partial<AdminUserView> = {}): AdminUs
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
     ...overrides,
   };
 }
@@ -577,7 +610,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
         return new Response(
           JSON.stringify({
             error: 'forbidden',
-            description: 'Bạn không có quyền thực hiện thao tác này.',
+            description: 'You do not have permission to perform this action.',
           }),
           { status: 403 },
         );
@@ -631,7 +664,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
         return new Response(
           JSON.stringify({
             error: 'service_unavailable',
-            description: 'Dịch vụ tạm thời không khả dụng.',
+            description: 'Service temporarily unavailable.',
           }),
           { status: 503, headers: { 'retry-after': '0' } },
         );
@@ -703,6 +736,17 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
       github_url: null,
       linkedin_url: null,
       website_url: null,
+      profile: {
+        occupation_status: null,
+        school_name: null,
+        cloud_experience_band: null,
+        job_title: null,
+        company_name: null,
+        linkedin_url: null,
+        facebook_url: null,
+        complete: false,
+        missing_fields: [],
+      },
       registration_count: 3,
       pending_application_count: 1,
       speaker_submission_count: 2,
@@ -713,6 +757,8 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
         checked_in_speaker_count: 0,
         tracked_completed_registered_count: 0,
         no_show_count: 0,
+        cancelled_after_approval: 0,
+        admin_revoked: 0,
         last_checked_in_at: null,
       },
     };
@@ -812,6 +858,8 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
         checked_in_speaker_count: 0,
         tracked_completed_registered_count: 0,
         no_show_count: 0,
+        cancelled_after_approval: 0,
+        admin_revoked: 0,
         last_checked_in_at: null,
       },
     };

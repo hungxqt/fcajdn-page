@@ -103,7 +103,11 @@ async fn outbox_bridges_suppressed_and_unproven_users_and_owner_inbox_apis_work(
                 .all(&ctx.db)
                 .await
                 .unwrap();
-            assert_eq!(in_app.len(), 1, "expected 1 in-app notification for user {uid}");
+            assert_eq!(
+                in_app.len(),
+                1,
+                "expected 1 in-app notification for user {uid}"
+            );
             assert!(!in_app[0].body.contains("secret-room-link"));
             assert!(!in_app[0].body.contains("example.test"));
             assert_eq!(in_app[0].target_path, format!("/events/{ev_pid}"));
@@ -119,7 +123,10 @@ async fn outbox_bridges_suppressed_and_unproven_users_and_owner_inbox_apis_work(
             }))
             .await;
         assert_eq!(apply_res.status_code(), 201, "{}", apply_res.text());
-        let reg_id = apply_res.json::<Value>()["id"].as_str().unwrap().to_string();
+        let reg_id = apply_res.json::<Value>()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         // Suppressed user now has 2 unread in-app notifications (`event_published` + `attendee_application_received`).
         let inbox = request
@@ -144,7 +151,10 @@ async fn outbox_bridges_suppressed_and_unproven_users_and_owner_inbox_apis_work(
             .as_str()
             .unwrap()
             .contains("Rust & Cloud Native Sharing"));
-        assert!(!app_notif["body"].as_str().unwrap().contains("secret-room-link"));
+        assert!(!app_notif["body"]
+            .as_str()
+            .unwrap()
+            .contains("secret-room-link"));
 
         let notif_pid = app_notif["id"].as_str().unwrap().to_string();
 

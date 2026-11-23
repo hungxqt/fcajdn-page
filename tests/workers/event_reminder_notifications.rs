@@ -134,7 +134,6 @@ async fn event_reminder_24h_fans_out_to_confirmed_participants_and_enforces_stal
         let u_reg: users::Model = create_user(&w.ctx, "rem-reg@rem.test", TEST_PASSWORD, true).await;
         let u_spk: users::Model = create_user(&w.ctx, "rem-spk@rem.test", TEST_PASSWORD, true).await;
         let u_pend: users::Model = create_user(&w.ctx, "rem-pend@rem.test", TEST_PASSWORD, true).await;
-        let u_wait: users::Model = create_user(&w.ctx, "rem-wait@rem.test", TEST_PASSWORD, true).await;
         let u_rej: users::Model = create_user(&w.ctx, "rem-rej@rem.test", TEST_PASSWORD, true).await;
         let u_canc: users::Model = create_user(&w.ctx, "rem-canc@rem.test", TEST_PASSWORD, true).await;
         let u_with: users::Model = create_user(&w.ctx, "rem-with@rem.test", TEST_PASSWORD, true).await;
@@ -151,7 +150,6 @@ async fn event_reminder_24h_fans_out_to_confirmed_participants_and_enforces_stal
         let p_reg = seed_participation(&w, u_reg.id, "attendee", "registered").await;
         seed_participation(&w, u_spk.id, "speaker", "approved").await;
         seed_participation(&w, u_pend.id, "attendee", "pending").await;
-        seed_participation(&w, u_wait.id, "attendee", "waitlisted").await;
         seed_participation(&w, u_rej.id, "attendee", "rejected").await;
         seed_participation(&w, u_canc.id, "attendee", "cancelled").await;
         seed_participation(&w, u_with.id, "speaker", "withdrawn").await;

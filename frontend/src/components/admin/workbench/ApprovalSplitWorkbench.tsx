@@ -1,4 +1,4 @@
-import { Keyboard, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
@@ -12,13 +12,12 @@ function isTypingTarget(target: EventTarget | null) {
 
 export interface WorkbenchShortcuts {
   approve?: () => void;
-  waitlist?: () => void;
   reject?: () => void;
   next?: () => void;
   previous?: () => void;
 }
 
-export function ApprovalSplitWorkbench({ list, inspector, hasSelection, inspectorOpen, onInspectorOpenChange, shortcuts, announcement }: { list: ReactNode; inspector: ReactNode; hasSelection: boolean; inspectorOpen: boolean; onInspectorOpenChange: (open: boolean) => void; shortcuts: WorkbenchShortcuts; announcement?: string }) {
+export function ApprovalSplitWorkbench({ list, inspector, hasSelection, showInspector = true, inspectorOpen, onInspectorOpenChange, shortcuts, announcement }: { list: ReactNode; inspector: ReactNode; hasSelection: boolean; showInspector?: boolean; inspectorOpen: boolean; onInspectorOpenChange: (open: boolean) => void; shortcuts: WorkbenchShortcuts; announcement?: string }) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const drawerOpenerRef = useRef<HTMLElement | null>(null);
   const drawerWasOpenRef = useRef(false);
@@ -27,8 +26,9 @@ export function ApprovalSplitWorkbench({ list, inspector, hasSelection, inspecto
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
+      if (event.key === '?' && !isTypingTarget(event.target) && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); setShortcutsOpen(true); return; }
       if (!enabled || !hasSelection || isTypingTarget(event.target) || (event.target instanceof HTMLElement && event.target.closest('[role="dialog"], dialog')) || event.altKey || event.ctrlKey || event.metaKey) return;
-      const action = ({ a: shortcuts.approve, w: shortcuts.waitlist, r: shortcuts.reject, j: shortcuts.next, k: shortcuts.previous } as const)[event.key.toLowerCase() as 'a'];
+      const action = ({ a: shortcuts.approve, r: shortcuts.reject, j: shortcuts.next, k: shortcuts.previous } as const)[event.key.toLowerCase() as 'a'];
       if (action) { event.preventDefault(); action(); }
     };
     document.addEventListener('keydown', handleKey);
@@ -63,12 +63,11 @@ export function ApprovalSplitWorkbench({ list, inspector, hasSelection, inspecto
       onFocusCapture={(event) => { if (!inspectorOpen && event.target instanceof HTMLElement) drawerOpenerRef.current = event.target; }}
       onClickCapture={(event) => { if (!inspectorOpen && event.target instanceof HTMLElement) drawerOpenerRef.current = event.target.closest('button, tr, a') as HTMLElement | null; }}
     >
-      <div className="ui-flex ui-justify-end"><Button className="ui-touch-target" size="sm" variant="outline" onClick={() => setShortcutsOpen(true)}><Keyboard className="size-ext-16" aria-hidden="true" /> Shortcuts</Button></div>
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="min-w-0 lg:col-span-9">{list}</div>
-        <div className="hidden lg:col-span-3 lg:block"><div className="sticky top-20 max-h-screen overflow-y-auto overscroll-contain">{hasSelection ? inspector : <div className="rounded-md border border-dashed border-border-default bg-surface-base p-6 text-sm text-text-muted">Select an applicant to see details.</div>}</div></div>
+        <div className={hasSelection && showInspector ? 'min-w-0 lg:col-span-9' : 'min-w-0 lg:col-span-12'}>{list}</div>
+        {hasSelection && showInspector ? <div className="hidden lg:col-span-3 lg:block"><div className="sticky top-20 max-h-screen overflow-y-auto overscroll-contain">{inspector}</div></div> : null}
       </div>
-      <Drawer open={inspectorOpen && hasSelection} onOpenChange={onInspectorOpenChange}>
+      <Drawer open={inspectorOpen && hasSelection && showInspector} onOpenChange={onInspectorOpenChange}>
         <DrawerContent className="lg:hidden">
           <DrawerHeader><DrawerTitle>Applicant details</DrawerTitle><DrawerDescription>View information and process the selected applicant.</DrawerDescription></DrawerHeader>
           <DrawerClose asChild><Button ref={closeButtonRef} className="absolute right-4 top-4" size="lg" variant="outline"><X className="size-ext-16" aria-hidden="true" /><span className="sr-only">Close</span></Button></DrawerClose>
@@ -78,7 +77,7 @@ export function ApprovalSplitWorkbench({ list, inspector, hasSelection, inspecto
       <Modal open={shortcutsOpen} title="Shortcuts" onClose={() => setShortcutsOpen(false)} footer={<Button onClick={() => setShortcutsOpen(false)}>Close guide</Button>}>
         <div className="ui-flex ui-flex-col ui-gap-4">
           <Button variant={enabled ? 'primary' : 'outline'} onClick={toggleEnabled} aria-pressed={enabled}>{enabled ? 'Turn off shortcuts' : 'Turn on shortcuts'}</Button>
-          <dl className="ui-m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm"><dt className="font-mono">J / K</dt><dd className="ui-m-0">Next / previous applicant</dd><dt className="font-mono">A</dt><dd className="ui-m-0">Approve applicant</dd><dt className="font-mono">W</dt><dd className="ui-m-0">Move to review (waitlist)</dd><dt className="font-mono">R</dt><dd className="ui-m-0">Reject applicant</dd></dl>
+          <dl className="ui-m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm"><dt className="font-mono">J / K</dt><dd className="ui-m-0">Next / previous applicant</dd><dt className="font-mono">A</dt><dd className="ui-m-0">Approve applicant</dd><dt className="font-mono">R</dt><dd className="ui-m-0">Reject applicant</dd></dl>
           <p className="ui-m-0 text-sm text-text-muted">Shortcuts only work in this area and stop while you type text.</p>
         </div>
       </Modal>

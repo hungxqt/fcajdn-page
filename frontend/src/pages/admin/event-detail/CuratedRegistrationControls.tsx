@@ -1,0 +1,205 @@
+import { useState } from 'react';
+import { Alert } from '../../../components/ui/Alert';
+import { Button } from '../../../components/ui/Button';
+import { Card } from '../../../components/ui/Card';
+import { Input } from '../../../components/ui/Input';
+import { Modal } from '../../../components/ui/Modal';
+import { apiFetch, ApiError } from '../../../lib/api';
+import { getFriendlyErrorMessage } from '../../../lib/errors';
+
+interface FinalizePreview {
+  pending_count: number;
+  unnotified_rejected_count: number;
+  already_finalized: boolean;
+}
+
+interface PersonMatch {
+  user_id: string;
+  name: string;
+  email: string;
+  event_status: string;
+  occupation_status: string | null;
+  school_name: string | null;
+  cloud_experience_band: string | null;
+  job_title: string | null;
+}
+
+export function CuratedRegistrationControls({
+  eventId,
+  eventStatus,
+  onUpdated,
+}: {
+  eventId: string;
+  eventStatus: string;
+  onUpdated: () => Promise<void>;
+}) {
+  const [finalizePreview, setFinalizePreview] = useState<FinalizePreview | null>(null);
+  const [rejectPending, setRejectPending] = useState(false);
+  const [finalizeError, setFinalizeError] = useState<string | null>(null);
+  const [finalizeBusy, setFinalizeBusy] = useState(false);
+  const [query, setQuery] = useState('');
+  const [matches, setMatches] = useState<PersonMatch[]>([]);
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<PersonMatch | null>(null);
+  const [confirmOverLimit, setConfirmOverLimit] = useState(false);
+  const [addBusy, setAddBusy] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  const previewFinalize = async () => {
+    setFinalizeError(null);
+    try {
+      setFinalizePreview(await apiFetch<FinalizePreview>(
+        `/api/v1/admin/events/${encodeURIComponent(eventId)}/finalize-preview`,
+      ));
+    } catch (error) {
+      setFinalizeError(getFriendlyErrorMessage(error));
+    }
+  };
+
+  const submitFinalize = async () => {
+    setFinalizeBusy(true);
+    setFinalizeError(null);
+    try {
+      await apiFetch(`/api/v1/admin/events/${encodeURIComponent(eventId)}/finalize`, {
+        method: 'POST',
+        body: { reject_all_pending: rejectPending },
+      });
+      await onUpdated();
+      setFinalizePreview(null);
+      setSuccess(rejectPending
+        ? 'The event was finalized and pending applications were rejected and notified.'
+        : 'The event was finalized. Pending applications remain unchanged.');
+    } catch (error) {
+      setFinalizeError(getFriendlyErrorMessage(error));
+    } finally {
+      setFinalizeBusy(false);
+    }
+  };
+
+  const searchPeople = async () => {
+    setLookupBusy(true);
+    setLookupError(null);
+    setSuccess(null);
+    try {
+      const result = await apiFetch<{ data: PersonMatch[] }>(
+        `/api/v1/admin/events/${encodeURIComponent(eventId)}/people-lookup`,
+        { query: { q: query.trim() } },
+      );
+      setMatches(result.data);
+    } catch (error) {
+      setLookupError(getFriendlyErrorMessage(error));
+    } finally {
+      setLookupBusy(false);
+    }
+  };
+
+  const addAttendee = async () => {
+    if (!selected) return;
+    setAddBusy(true);
+    setAddError(null);
+    try {
+      await apiFetch(`/api/v1/admin/events/${encodeURIComponent(eventId)}/attendees`, {
+        method: 'POST',
+        body: { user_id: selected.user_id, confirm_over_limit: confirmOverLimit },
+      });
+      await onUpdated();
+      setSuccess(`${selected.name} was added as an attendee.`);
+      setSelected(null);
+      setConfirmOverLimit(false);
+      setMatches((current) => current.map((person) => person.user_id === selected.user_id
+        ? { ...person, event_status: 'registered' }
+        : person));
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'confirmation_required' && !confirmOverLimit) {
+        setConfirmOverLimit(true);
+      } else {
+        setAddError(getFriendlyErrorMessage(error));
+      }
+    } finally {
+      setAddBusy(false);
+    }
+  };
+
+  return (
+    <Card className="ui-flex ui-flex-col ui-gap-4">
+      <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
+        <div>
+          <h2 className="ui-m-0 text-lg font-semibold text-text-strong">Curated registration</h2>
+          <p className="ui-m-0 pt-1 text-sm text-text-muted">Applications need an admin decision. Capacity is an advisory target.</p>
+        </div>
+        {eventStatus === 'published' ? <Button variant="outline" onClick={() => void previewFinalize()}>Finalize selection</Button> : null}
+      </div>
+
+      {success ? <Alert tone="success">{success}</Alert> : null}
+      {lookupError ? <Alert tone="destructive">{lookupError}</Alert> : null}
+      {addError ? <Alert tone="destructive">{addError}</Alert> : null}
+      {finalizeError ? <Alert tone="destructive">{finalizeError}</Alert> : null}
+
+      <div className="ui-flex flex-col ui-gap-3 sm:flex-row">
+        <Input
+          aria-label="Find a person to add as an attendee"
+          placeholder="Search by name or email"
+          maxLength={100}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void searchPeople(); } }}
+        />
+        <Button variant="secondary" loading={lookupBusy} onClick={() => void searchPeople()}>Search people</Button>
+      </div>
+
+      {matches.length > 0 ? <ul className="ui-m-0 ui-flex list-none ui-flex-col ui-gap-2 p-0">
+        {matches.map((person) => {
+          const isAlreadyRegistered = person.event_status === 'registered';
+          const isApprovedSpeaker = person.event_status === 'speaker_approved';
+          return <li key={person.user_id} className="ui-flex flex-col ui-items-start ui-justify-between ui-gap-3 rounded-md border border-border-hairline p-3 sm:flex-row sm:ui-items-center">
+            <div>
+              <strong>{person.name}</strong>
+              <div className="text-sm text-text-muted">{person.email}</div>
+              <div className="text-xs text-text-subtle">{[person.occupation_status, person.school_name, person.job_title, person.cloud_experience_band ? `Cloud experience: ${person.cloud_experience_band}` : null].filter(Boolean).join(' | ')}</div>
+              <div className="text-xs text-text-subtle">Current event status: {person.event_status.replaceAll('_', ' ')}</div>
+            </div>
+            {isAlreadyRegistered
+              ? <Button variant="outline" disabled>Already attending</Button>
+              : <Button variant="secondary" disabled={isApprovedSpeaker} onClick={() => { setSelected(person); setConfirmOverLimit(false); setAddError(null); }}>Add as attendee</Button>}
+          </li>;
+        })}
+      </ul> : null}
+
+      <Modal
+        open={Boolean(finalizePreview)}
+        title="Finalize attendee selection"
+        onClose={() => { if (!finalizeBusy) setFinalizePreview(null); }}
+        footer={<>
+          <Button variant="secondary" disabled={finalizeBusy} onClick={() => setFinalizePreview(null)}>Cancel</Button>
+          <Button loading={finalizeBusy} onClick={() => void submitFinalize()}>{finalizePreview?.already_finalized ? 'Process pending notifications' : 'Finalize event'}</Button>
+        </>}
+      >
+        {finalizePreview ? <div className="ui-flex ui-flex-col ui-gap-4">
+          <p className="ui-m-0">There are <strong>{finalizePreview.pending_count}</strong> pending attendee applications and <strong>{finalizePreview.unnotified_rejected_count}</strong> rejected applications awaiting notification.</p>
+          <label className="ui-flex ui-items-start ui-gap-3 text-sm">
+            <input type="checkbox" checked={rejectPending} onChange={(event) => setRejectPending(event.target.checked)} />
+            <span>Reject all pending applications now and send the applicants their decision emails.</span>
+          </label>
+          {!rejectPending && finalizePreview.pending_count > 0 ? <Alert tone="info">Pending applications will stay pending. You can review or add attendees and finalize again later.</Alert> : null}
+        </div> : null}
+      </Modal>
+
+      <Modal
+        open={Boolean(selected)}
+        title={confirmOverLimit ? 'Confirm over-capacity addition' : 'Add attendee'}
+        onClose={() => { if (!addBusy) { setSelected(null); setConfirmOverLimit(false); } }}
+        footer={<>
+          <Button variant="secondary" disabled={addBusy} onClick={() => { setSelected(null); setConfirmOverLimit(false); }}>Cancel</Button>
+          <Button loading={addBusy} onClick={() => void addAttendee()}>{confirmOverLimit ? 'Confirm and add attendee' : 'Add attendee'}</Button>
+        </>}
+      >
+        {selected ? <div className="ui-flex ui-flex-col ui-gap-3">
+          <p className="ui-m-0">Add <strong>{selected.name}</strong> ({selected.email}) as an approved attendee and send the admission email.</p>
+          {confirmOverLimit ? <Alert tone="warning">This addition exceeds the event target or venue limit. Confirm only if the organizers accept the over-capacity warning.</Alert> : null}
+        </div> : null}
+      </Modal>
+    </Card>
+  );
+}

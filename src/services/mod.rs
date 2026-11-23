@@ -22,6 +22,7 @@ pub mod notification_preferences;
 pub mod ops;
 pub mod outbox;
 pub mod participation;
+pub mod participation_tracking;
 pub mod rate_limiter;
 pub mod registrations;
 pub mod seo;
@@ -32,9 +33,10 @@ pub mod tokens;
 pub mod totp_mfa;
 pub mod unsubscribe_tokens;
 pub mod user_notifications;
-pub mod waitlist;
 
-use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, QuerySelect, TransactionTrait};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, QuerySelect, TransactionTrait,
+};
 
 use crate::errors::AppError;
 

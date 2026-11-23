@@ -15,6 +15,7 @@ function makeEvent(status: EventStatus = 'draft'): EventView {
     id: 'ev-admin-1',
     title: 'Workshop Kiến Trúc Loco',
     description: 'Chi tiết workshop.',
+    selection_criteria_note: null,
     status,
     starts_at: '2027-08-15T02:00:00Z',
     ends_at: '2027-08-15T06:00:00Z',
@@ -28,9 +29,9 @@ function makeEvent(status: EventStatus = 'draft'): EventView {
     capacity: 80,
     registered_count: 15,
     seats_remaining: 65,
+    registration_opens_at: null,
     registration_closes_at: null,
-    registration_window: { closes_at: null, is_open: true, waitlist_available: false },
-    cancellation_deadline: null,
+    registration_window: { opens_at: null, closes_at: null, is_open: true },
     speaker_application_window: {
       enabled: true,
       closes_at: null,
@@ -44,6 +45,11 @@ function makeEvent(status: EventStatus = 'draft'): EventView {
     published_at: status === 'draft' ? null : '2027-01-10T00:00:00Z',
     cancelled_at: status === 'cancelled' ? '2027-01-11T00:00:00Z' : null,
     cancellation_reason: null,
+    has_recap: false,
+    has_recording: false,
+    recap_markdown: null,
+    recording_url: null,
+    intake_questions: [],
     created_at: '2027-01-01T00:00:00Z',
     updated_at: '2027-01-05T00:00:00Z',
     viewer: null,
@@ -77,7 +83,7 @@ describe('AdminEventDetailPage characterization suite', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url.endsWith(`/api/v1/events/${ev.id}`) && (!init?.method || init.method === 'GET')) {
+      if (url.endsWith(`/api/v1/admin/events/${ev.id}`) && (!init?.method || init.method === 'GET')) {
         return jsonResponse(ev);
       }
       if (url.endsWith(`/api/v1/admin/events/${ev.id}/publish`) && init?.method === 'POST') {
@@ -88,36 +94,6 @@ describe('AdminEventDetailPage characterization suite', () => {
       if (url.endsWith(`/api/v1/admin/events/${ev.id}`) && init?.method === 'DELETE') {
         deleteCalls += 1;
         return Promise.resolve(new Response(null, { status: 204 }));
-      }
-      if (url.includes('/capacity')) {
-        return jsonResponse({
-          event_id: ev.id,
-          event_status: ev.status,
-          is_expired: false,
-          base_capacity: 80,
-          venue_capacity_limit: null,
-          effective_venue_limit: 80,
-          general_registered_count: 15,
-          general_seats_remaining: 65,
-          eligible_general_pending_count: 3,
-          open_general_review_slots: 65,
-          over_staged_general_pending_count: 0,
-          targeted_pending_count: 0,
-          allocated_extra_count: 0,
-          active_allocated_extra_count: 0,
-          consumed_extra_count: 0,
-          expired_extra_count: 0,
-          released_extra_count: 0,
-          active_extra_capacity: 0,
-          effective_capacity: 80,
-          total_registered_count: 15,
-          eligible_waitlist_count: 0,
-          stalled_pending_count: 0,
-          oldest_pending_age_seconds: null,
-          pending_review_threshold_hours: 24,
-          auto_promoted_count: 0,
-          recent_audits: [],
-        });
       }
       if (url.includes('/registrations')) {
         return jsonResponse({
@@ -200,7 +176,7 @@ describe('AdminEventDetailPage characterization suite', () => {
       'href',
       '/admin/check-in?event_id=ev-admin-1',
     );
-    expect(screen.getByText('15 / 80')).toBeInTheDocument();
+    expect(screen.getByText('15 / 80 target')).toBeInTheDocument();
     expect(await screen.findByText('Phạm Bảo Anh')).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
 
@@ -249,7 +225,7 @@ describe('AdminEventDetailPage characterization suite', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url.endsWith(`/api/v1/events/${ev.id}`) && (!init?.method || init.method === 'GET')) {
+      if (url.endsWith(`/api/v1/admin/events/${ev.id}`) && (!init?.method || init.method === 'GET')) {
         return jsonResponse(ev);
       }
       if (url.endsWith(`/api/v1/admin/events/${ev.id}/cancel`) && init?.method === 'POST') {
@@ -311,7 +287,7 @@ describe('AdminEventDetailPage characterization suite', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url.endsWith(`/api/v1/events/${ev.id}`) && (!init?.method || init.method === 'GET')) {
+      if (url.endsWith(`/api/v1/admin/events/${ev.id}`) && (!init?.method || init.method === 'GET')) {
         return jsonResponse(ev);
       }
       if (url.endsWith(`/api/v1/admin/events/${ev.id}`) && init?.method === 'DELETE') {

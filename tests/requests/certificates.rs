@@ -59,8 +59,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
             ],
         )
         .await;
-        let cancel_pid =
-            insert_event(&ctx, admin.id, EventStatus::Cancelled.as_str(), &[]).await;
+        let cancel_pid = insert_event(&ctx, admin.id, EventStatus::Cancelled.as_str(), &[]).await;
 
         // Assign co_organizer & check_in_staff on pub_pid.
         assert_eq!(
@@ -92,7 +91,9 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         let sub_pid = sub_res.json::<Value>()["id"].as_str().unwrap().to_string();
         assert_eq!(
             request
-                .post(&format!("/api/v1/admin/speaker-submissions/{sub_pid}/approve"))
+                .post(&format!(
+                    "/api/v1/admin/speaker-submissions/{sub_pid}/approve"
+                ))
                 .add_header(ak.clone(), av.clone())
                 .json(&json!({}))
                 .await
@@ -198,7 +199,10 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         let co_body: Value = co_recap.json();
         assert_eq!(co_body["has_recap"], true);
         assert_eq!(co_body["has_recording"], true);
-        assert_eq!(co_body["recording_url"], "https://youtube.com/watch?v=fcaj1");
+        assert_eq!(
+            co_body["recording_url"],
+            "https://youtube.com/watch?v=fcaj1"
+        );
         assert_eq!(event_row(&ctx, &pub_pid).await.schedule_revision, 0);
 
         // Verify list vs detail projection (list has boolean badges only, no recap_markdown).
@@ -218,7 +222,9 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         // 2. Speaker resources API-129 & BL-06 non-owner isolation + pending rejection.
         assert_eq!(
             request
-                .patch(&format!("/api/v1/me/speaker-submissions/{sub_pid}/resources"))
+                .patch(&format!(
+                    "/api/v1/me/speaker-submissions/{sub_pid}/resources"
+                ))
                 .add_header(ak.clone(), av.clone())
                 .json(&json!({ "repo_url": "https://github.com/fcaj/demo" }))
                 .await
@@ -227,7 +233,9 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         );
         assert_eq!(
             request
-                .patch(&format!("/api/v1/me/speaker-submissions/{pend_pid}/resources"))
+                .patch(&format!(
+                    "/api/v1/me/speaker-submissions/{pend_pid}/resources"
+                ))
                 .add_header(pk, pv)
                 .json(&json!({ "repo_url": "https://github.com/fcaj/pending" }))
                 .await
@@ -235,7 +243,9 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
             409
         );
         let spk_res = request
-            .patch(&format!("/api/v1/me/speaker-submissions/{sub_pid}/resources"))
+            .patch(&format!(
+                "/api/v1/me/speaker-submissions/{sub_pid}/resources"
+            ))
             .add_header(sk.clone(), sv.clone())
             .json(&json!({
                 "recording_url": "https://youtu.be/talk-replay",
@@ -261,7 +271,9 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
             prog.json::<Value>()["data"][0]["repo_url"],
             "https://github.com/fcaj/rust-talk"
         );
-        let portfolio = request.get(&format!("/api/v1/speakers/{}", speaker.pid)).await;
+        let portfolio = request
+            .get(&format!("/api/v1/speakers/{}", speaker.pid))
+            .await;
         assert_eq!(portfolio.status_code(), 200);
         assert_eq!(
             portfolio.json::<Value>()["talks"][0]["repo_url"],
@@ -325,7 +337,9 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         assert_eq!(mod_lock.json::<Value>()["resources_locked_by_admin"], true);
 
         let locked_edit = request
-            .patch(&format!("/api/v1/me/speaker-submissions/{sub_pid}/resources"))
+            .patch(&format!(
+                "/api/v1/me/speaker-submissions/{sub_pid}/resources"
+            ))
             .add_header(sk.clone(), sv.clone())
             .json(&json!({ "recording_url": "https://youtu.be/override" }))
             .await;
@@ -349,7 +363,9 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         );
         assert_eq!(
             request
-                .patch(&format!("/api/v1/me/speaker-submissions/{sub_pid}/resources"))
+                .patch(&format!(
+                    "/api/v1/me/speaker-submissions/{sub_pid}/resources"
+                ))
                 .add_header(sk, sv)
                 .json(&json!({ "recording_url": "https://youtu.be/restored" }))
                 .await
