@@ -44,7 +44,7 @@ Confirmed by code reading: when the event is `Applications closed`, the label co
 
 ### 3.1 One list of events: "My events"
 
-- Replace the three sibling areas (My tickets, Registrations, My proposals) by one page, route `/me` (keep the old paths as redirects: `/me/participations`, `/me/participations?tab=...`, `/me/submissions/...`, `/me/participations/{id}/ticket`).
+- Replace the three sibling areas (My tickets, Registrations, My proposals) by one page, route `/me` (keep the old list/ticket paths as redirects: `/me/participations`, `/me/participations?tab=...`, `/me/participations/{id}/ticket`). **`/me/submissions/{submissionId}` is NOT redirected and not changed:** it stays the page where a speaker edits the proposal, uploads slides (`SlideUploader`), toggles slide sharing and withdraws (`MySubmissionDetailPage.tsx`); `/events/{id}/apply` (speaker wizard) is untouched too.
 - The list shows **events**, tabs `Upcoming` | `Past`. One card per event: title, date and time, venue, and role chips: `Attendee: Pending | Approved | Not selected | Canceled` and `Speaker: Pending | Approved | ...`. Cards are compact, so many events stay readable.
 - A card with a valid ticket shows a small "Show ticket" affordance; clicking the card opens the event participation view (3.2). No hero, no automatic default ticket.
 - Pending applications live on the same card (status chip), not in a separate block.
@@ -57,14 +57,14 @@ Route `/me/events/{eventId}` (also embeddable in the sidebar of `/events/{id}`).
 1. **Header:** event title, date/time/venue, link "View event page".
 2. **Your ticket** (only if a valid ticket exists): QR, ticket code, check-in opening time or "Checked in" if known, "Download ticket". If both roles somehow exist, the speaker ticket is shown (it is the only valid one).
 3. **Attendee registration:** status and the reason submitted; pending -> `Withdraw`; registered -> `Cancel registration` (see P5); rejected only after finalize; converted -> one line "Converted to speaker".
-4. **Speaker proposal:** status, topic, edit/withdraw actions that exist today, "Share slides" etc. unchanged.
+4. **Speaker proposal:** status, topic and a summary, plus a single button **Manage proposal and slides** that opens the existing `/me/submissions/{submissionId}` page (edit, slide upload, slide sharing, withdraw all stay exactly as they are today). Nothing about proposal editing or file upload is re-implemented in the event view.
 5. Add to calendar, Rate event (only after the event), as today.
 
 No ticket QR is fetched for the list; it is fetched when the view opens (one request per event view).
 
 ### 3.3 Single destination for "ticket"
 
-Every "View ticket" / "View attendee ticket" / "View speaker ticket" link in the app goes to `/me/events/{eventId}` (anchor `#ticket`). The standalone ticket page stays only as a redirect to it. The ticket view uses real navigation history for Back.
+Every "View ticket" / "View attendee ticket" / "View speaker ticket" link in the app goes to `/me/events/{eventId}` (anchor `#ticket`); the speaker's former "View speaker ticket" link to `/me/submissions/{id}` becomes this link, while "Manage proposal and slides" keeps pointing at `/me/submissions/{id}`. The standalone ticket page stays only as a redirect to it. The ticket view uses real navigation history for Back.
 
 ## 4. Phases
 
@@ -82,6 +82,7 @@ File: `components/events/FeaturedMeetingCard.tsx` (+ its test, `lib/seatState.ts
 ### Phase B - "My events" with existing endpoints (frontend only)
 
 - New components: `MyEventsPage`, `EventParticipationCard`, `EventParticipationView` (in `frontend/src/components/me/` and `pages/me/`), built from `GET /me/registrations` + `GET /me/speaker-submissions`, grouped by `event.id` in the client; ticket fetched on open via `GET /me/participations/{participation_id}/ticket`.
+- Do not touch: `pages/me/MySubmissionDetailPage.tsx`, `components/submissions/*` (`SlideUploader`, `SubmissionForm`), `pages/me/ApplyToSpeakPage.tsx` and `SpeakerWizardStepper`. Only the proposal **list** (`SubmissionsTab`) is replaced by the event list; its row links point to the event view and to `/me/submissions/{id}`.
 - Remove: the hero and second selection rule (`MeOverview` hero, `findUpcomingTicketRegistration` banner logic; keep a banner only if a single ticket is within 72 h and it links to its event view), `RegistrationsTab` ticket buttons, per-tab duplication, History's confusing "View ticket" (rename to "Check-in details" or drop).
 - Route table and redirects as in 3.1 / 3.3; update `AppShell` / `MobileBottomNav` / `AccountFrame` navigation items (`My events`, `History` if kept).
 - Sidebar on `/events/{id}` (`EventParticipationSidebar.tsx`): show the same compact participation block, with the QR inline when a valid ticket exists, and never an `Apply again` for a converted row (already fixed).
@@ -109,7 +110,8 @@ Frontend: `components/events/FeaturedMeetingCard.tsx`, `lib/seatState.ts`, `comp
 4. Pending and (before finalize) rejected applications show no QR and no `review_note`.
 5. Every old URL still works (redirects); Back from the event view returns to the previous page.
 6. 1280 px and 375 px: no horizontal scroll, no clipped buttons, no console errors, dialogs fit.
-7. Vitest, lint, `tsc -b` green; Playwright pass recorded; docs updated (`docs/SYSTEM_DESIGN.md` UI section and `docs/improvements/curated-registration/release-checklist.md` smoke list wording).
+7. The speaker flow is unchanged: submit a proposal through the wizard, edit it, upload a slide, toggle slide sharing, withdraw, admin approve/reject. Existing tests for `MySubmissionDetailPage`, `SlideUploader` and the wizard stay green and a Playwright pass walks the flow end to end (including opening the proposal from the new event view).
+8. Vitest, lint, `tsc -b` green; Playwright pass recorded; docs updated (`docs/SYSTEM_DESIGN.md` UI section and `docs/improvements/curated-registration/release-checklist.md` smoke list wording).
 
 ## 7. Risks and how they are handled
 
