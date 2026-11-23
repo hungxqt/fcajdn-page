@@ -216,7 +216,7 @@ async fn public_events_render_seo_opengraph_and_json_ld_without_secret_leaks() {
         assert_eq!(html.matches("og:title").count(), 1);
         assert_eq!(html.matches(r#"rel="canonical""#).count(), 1);
         assert!(html
-            .contains("<title>Hội thảo Rust &amp; Security &lt;2026&gt; — FCAJ Sharing</title>"));
+            .contains("<title>Hội thảo Rust &amp; Security &lt;2026&gt; — FCAJ Da Nang</title>"));
         assert!(html.contains(r#"<meta property="og:type" content="website" />"#));
         assert!(html.contains(r#"<meta name="twitter:card" content="summary" />"#));
         assert!(!html.contains("og:image"));
@@ -261,12 +261,12 @@ async fn public_events_render_seo_opengraph_and_json_ld_without_secret_leaks() {
             .unwrap()
             .ends_with(&format!("/events/{comp_pid}")));
 
-        // 3. Cancelled hybrid event -> `[Đã hủy] ` prefix + EventCancelled + Mixed locations
+        // 3. Cancelled hybrid event -> `[Canceled] ` prefix + EventCancelled + Mixed locations
         let canc_res = request.get(&format!("/events/{canc_pid}")).await;
         assert_eq!(canc_res.status_code(), 200);
         let canc_html = canc_res.text();
-        assert!(canc_html.contains("<title>[Đã hủy] Hybrid Cancelled — FCAJ Sharing</title>"));
-        assert!(canc_html.contains(r#"content="[Đã hủy] "#));
+        assert!(canc_html.contains("<title>[Canceled] Hybrid Cancelled — FCAJ Da Nang</title>"));
+        assert!(canc_html.contains(r#"content="[Canceled] "#));
         assert!(!canc_html.contains("teams.secret.invalid"));
         assert!(!canc_html.contains("PRIVATE_CANCELLATION_REASON"));
         let canc_ld = extract_json_ld(&canc_html);
@@ -439,10 +439,14 @@ async fn robots_txt_and_sitemap_xml_enforce_directives_xml_escaping_and_draft_ex
         let allow_pos = robots_body
             .find("Allow: /api/v1/events/*/banner/")
             .expect("banner allow directive");
+        let allow_avatar_pos = robots_body
+            .find("Allow: /api/v1/speakers/*/avatar/")
+            .expect("speaker avatar allow directive");
         let disallow_pos = robots_body
             .find("Disallow: /api/")
             .expect("api disallow directive");
         assert!(allow_pos < disallow_pos);
+        assert!(allow_avatar_pos < disallow_pos);
         assert!(robots_body.contains("Disallow: /admin/\n"));
         assert!(robots_body.contains("Disallow: /me/\n"));
         assert!(robots_body.contains("Sitemap: "));
@@ -460,6 +464,7 @@ async fn robots_txt_and_sitemap_xml_enforce_directives_xml_escaping_and_draft_ex
         );
         let xml = sitemap.text();
         assert!(xml.starts_with(r#"<?xml version="1.0" encoding="UTF-8"?>"#));
+        assert!(xml.contains("</loc>") && xml.contains("/</loc>"));
         assert!(xml.contains("/events</loc>"));
         assert!(xml.contains(&format!("/events/{pub_pid}</loc>")));
         assert!(xml.contains(&format!("/events/{comp_pid}</loc>")));
@@ -504,11 +509,11 @@ async fn static_assets_and_production_secure_headers_coexistence() {
         std::fs::create_dir_all(&assets_dir).expect("create temp dist/assets");
 
         let dist_index_html = r#"<!doctype html>
-<html lang="vi">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <!-- fcaj-seo:start -->
-    <title>FCAJ Sharing — Cộng đồng chia sẻ kỹ thuật</title>
+    <title>FCAJ Da Nang</title>
     <meta name="description" content="Default desc" />
     <meta property="og:title" content="Default OG" />
     <!-- fcaj-seo:end -->
@@ -607,7 +612,7 @@ async fn static_assets_and_production_secure_headers_coexistence() {
         assert!(
             ev_html.contains(r#"<script type="module" crossorigin src="/assets/app.js"></script>"#)
         );
-        assert!(ev_html.contains("<title>Coexistence Event — FCAJ Sharing</title>"));
+        assert!(ev_html.contains("<title>Coexistence Event — FCAJ Da Nang</title>"));
         assert!(ev_html.contains(r#"<script type="application/ld+json">"#));
 
         // 5. `GET /events/{draft_pid}` returns exact unmodified dist/index.html

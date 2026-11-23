@@ -162,9 +162,9 @@ settings:
     test_max_per_window: 10
     test_window_seconds: 600
   seo:
-    site_name: "FCAJ Sharing"
-    default_title: "FCAJ Sharing — Cộng đồng chia sẻ kỹ thuật"
-    default_description: "Khám phá, đăng ký tham dự và gửi đề xuất diễn giả cho các sự kiện chia sẻ kỹ thuật của cộng đồng FCAJ."
+    site_name: "FCAJ Da Nang"
+    default_title: "FCAJ Da Nang"
+    default_description: "Events, registration, and tickets for AWS First Cloud AI Journey Da Nang."
     sitemap_max_events: 1000
   announcements:
     enabled: true

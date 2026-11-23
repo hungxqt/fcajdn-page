@@ -76,9 +76,11 @@ pub struct SeoSettings {
 impl Default for SeoSettings {
     fn default() -> Self {
         Self {
-            site_name: "FCAJ Sharing".to_string(),
-            default_title: "FCAJ Sharing — Cộng đồng chia sẻ kỹ thuật".to_string(),
-            default_description: "Khám phá, đăng ký tham dự và gửi đề xuất diễn giả cho các sự kiện chia sẻ kỹ thuật của cộng đồng FCAJ.".to_string(),
+            site_name: "FCAJ Da Nang".to_string(),
+            default_title: "FCAJ Da Nang".to_string(),
+            default_description:
+                "Events, registration, and tickets for AWS First Cloud AI Journey Da Nang."
+                    .to_string(),
             sitemap_max_events: 1000,
         }
     }
@@ -404,7 +406,7 @@ mod tests {
         assert_eq!(s.waitlist.max_venue_capacity, 100_000);
         assert_eq!(s.feedback.window_days, 30);
         assert!(!s.admin_manual_email.test_allow_any_recipient);
-        assert_eq!(s.seo.site_name, "FCAJ Sharing");
+        assert_eq!(s.seo.site_name, "FCAJ Da Nang");
         assert_eq!(s.seo.sitemap_max_events, 1000);
         assert!(s.seo.validate().is_ok());
         assert_eq!(s.auth.mfa_issuer, "EventHub");

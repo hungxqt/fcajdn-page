@@ -31,21 +31,21 @@ pub const JSON_LD_DESCRIPTION_MAX_CHARS: usize = 1000;
 /// Embedded fallback SPA shell for `Development` and `Test` environments when neither
 /// `frontend/dist/index.html` nor `frontend/index.html` is present on disk.
 pub const FALLBACK_DEV_INDEX_HTML: &str = r#"<!doctype html>
-<html lang="vi">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <!-- fcaj-seo:start -->
-    <title>FCAJ Sharing — Cộng đồng chia sẻ kỹ thuật</title>
-    <meta name="description" content="Khám phá, đăng ký tham dự và gửi đề xuất diễn giả cho các sự kiện chia sẻ kỹ thuật của cộng đồng FCAJ." />
-    <meta property="og:site_name" content="FCAJ Sharing" />
-    <meta property="og:locale" content="vi_VN" />
+    <title>FCAJ Da Nang</title>
+    <meta name="description" content="Events, registration, and tickets for AWS First Cloud AI Journey Da Nang." />
+    <meta property="og:site_name" content="FCAJ Da Nang" />
+    <meta property="og:locale" content="en_US" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="FCAJ Sharing — Cộng đồng chia sẻ kỹ thuật" />
-    <meta property="og:description" content="Khám phá, đăng ký tham dự và gửi đề xuất diễn giả cho các sự kiện chia sẻ kỹ thuật của cộng đồng FCAJ." />
+    <meta property="og:title" content="FCAJ Da Nang" />
+    <meta property="og:description" content="Events, registration, and tickets for AWS First Cloud AI Journey Da Nang." />
     <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="FCAJ Sharing — Cộng đồng chia sẻ kỹ thuật" />
-    <meta name="twitter:description" content="Khám phá, đăng ký tham dự và gửi đề xuất diễn giả cho các sự kiện chia sẻ kỹ thuật của cộng đồng FCAJ." />
+    <meta name="twitter:title" content="FCAJ Da Nang" />
+    <meta name="twitter:description" content="Events, registration, and tickets for AWS First Cloud AI Journey Da Nang." />
     <!-- fcaj-seo:end -->
   </head>
   <body>
@@ -819,16 +819,16 @@ pub fn build_event_meta_description(event: &PublicEventSeoRow) -> String {
         .filter(|s| !s.is_empty());
 
     let location_label = match event.location_type.as_str() {
-        "online" => "Trực tuyến".to_string(),
+        "online" => "Online".to_string(),
         "hybrid" => match venue_clean {
-            Some(v) => format!("{v} · Kết hợp"),
-            None => "Kết hợp".to_string(),
+            Some(v) => format!("{v} · Hybrid"),
+            None => "Hybrid".to_string(),
         },
-        _ => venue_clean.unwrap_or("Trực tiếp").to_string(),
+        _ => venue_clean.unwrap_or("In-person").to_string(),
     };
 
     let status_prefix = if event.status == "cancelled" {
-        "[Đã hủy] "
+        "[Canceled] "
     } else {
         ""
     };
@@ -945,7 +945,7 @@ pub fn render_event_shell(
     let site_name = clean_single_line_text(&seo.site_name);
     let clean_title = clean_single_line_text(&event.title);
     let page_title = if event.status == "cancelled" {
-        format!("[Đã hủy] {clean_title} — {site_name}")
+        format!("[Canceled] {clean_title} — {site_name}")
     } else {
         format!("{clean_title} — {site_name}")
     };
@@ -971,7 +971,7 @@ pub fn render_event_shell(
             .as_deref()
             .map(clean_single_line_text)
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "Trực tiếp".to_string());
+            .unwrap_or_else(|| "In-person".to_string());
         let address = event
             .venue_address
             .as_deref()
@@ -1049,7 +1049,7 @@ pub fn render_event_shell(
     head_block.push_str(&format!(
         "    <meta property=\"og:site_name\" content=\"{escaped_site_name}\" />\n"
     ));
-    head_block.push_str("    <meta property=\"og:locale\" content=\"vi_VN\" />\n");
+    head_block.push_str("    <meta property=\"og:locale\" content=\"en_US\" />\n");
     head_block.push_str("    <meta property=\"og:type\" content=\"website\" />\n");
     head_block.push_str(&format!(
         "    <meta property=\"og:title\" content=\"{escaped_page_title}\" />\n"
@@ -1114,6 +1114,7 @@ pub fn render_robots_txt(frontend_url: &str) -> String {
         "User-agent: *\n\
          Allow: /\n\
          Allow: /api/v1/events/*/banner/\n\
+         Allow: /api/v1/speakers/*/avatar/\n\
          Disallow: /api/\n\
          Disallow: /admin/\n\
          Disallow: /me/\n\
@@ -1136,19 +1137,22 @@ pub fn render_sitemap_xml(frontend_url: &str, events: &[SitemapEventRow]) -> Str
         .filter(|c| !c.is_ascii_control())
         .collect::<String>();
     let base = base.trim().trim_end_matches('/');
+    let escaped_home_loc = escape_xml(&format!("{base}/"));
     let escaped_events_loc = escape_xml(&format!("{base}/events"));
     let max_updated = events.iter().map(|e| e.updated_at).max();
 
-    let mut xml = String::with_capacity(256 + events.len() * 160);
+    let mut xml = String::with_capacity(320 + events.len() * 160);
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     xml.push_str("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
-    xml.push_str("  <url>\n");
-    xml.push_str(&format!("    <loc>{escaped_events_loc}</loc>\n"));
-    if let Some(latest) = max_updated {
-        let escaped_lastmod = escape_xml(&rfc3339(latest));
-        xml.push_str(&format!("    <lastmod>{escaped_lastmod}</lastmod>\n"));
+    for loc in [&escaped_home_loc, &escaped_events_loc] {
+        xml.push_str("  <url>\n");
+        xml.push_str(&format!("    <loc>{loc}</loc>\n"));
+        if let Some(latest) = max_updated {
+            let escaped_lastmod = escape_xml(&rfc3339(latest));
+            xml.push_str(&format!("    <lastmod>{escaped_lastmod}</lastmod>\n"));
+        }
+        xml.push_str("  </url>\n");
     }
-    xml.push_str("  </url>\n");
 
     for ev in events {
         let loc = escape_xml(&format!("{base}/events/{}", ev.pid));
@@ -1236,7 +1240,7 @@ let pool = connect();
         );
         let desc = build_event_meta_description(&ev);
         assert!(
-            desc.starts_with("20/12/2026 09:00 · Hội trường FPT · Kết hợp — Tiêu đề chính"),
+            desc.starts_with("20/12/2026 09:00 · Hội trường FPT · Hybrid — Tiêu đề chính"),
             "unexpected description prefix: {desc}"
         );
         assert!(
@@ -1247,12 +1251,12 @@ let pool = connect();
         assert!(desc.ends_with('…'));
         assert!(!desc.contains('\u{FFFD}'));
 
-        // Cancelled online event prepends `[Đã hủy] ` and uses `Trực tuyến`.
+        // Cancelled online event prepends `[Canceled] ` and uses `Online`.
         let cancelled_online = sample_seo_event("cancelled", "online");
         let cancelled_desc = build_event_meta_description(&cancelled_online);
         assert_eq!(
             cancelled_desc,
-            "[Đã hủy] 20/12/2026 09:00 · Trực tuyến — Chia sẻ kỹ thuật chuyên sâu tại Đà Nẵng."
+            "[Canceled] 20/12/2026 09:00 · Online — Chia sẻ kỹ thuật chuyên sâu tại Đà Nẵng."
         );
     }
 
@@ -1273,11 +1277,11 @@ let pool = connect();
 
         // 1. Sentinel-wrapped template
         let sentinel_html = r#"<!doctype html>
-<html lang="vi">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <!-- fcaj-seo:start -->
-    <title>FCAJ Sharing — Cộng đồng chia sẻ kỹ thuật</title>
+    <title>FCAJ Da Nang</title>
     <meta name="description" content="Default desc" />
     <meta property="og:title" content="Default OG" />
     <!-- fcaj-seo:end -->
@@ -1391,7 +1395,9 @@ let pool = connect();
         assert!(dev_tpl.default_html().contains("<div id=\"root\"></div>"));
 
         let robots = render_robots_txt("https://events.example.com/");
-        assert!(robots.contains("Allow: /api/v1/events/*/banner/\nDisallow: /api/\n"));
+        assert!(robots.contains(
+            "Allow: /api/v1/events/*/banner/\nAllow: /api/v1/speakers/*/avatar/\nDisallow: /api/\n"
+        ));
         assert!(robots.contains("Sitemap: https://events.example.com/sitemap.xml\n"));
 
         let t1 = Utc
@@ -1417,6 +1423,7 @@ let pool = connect();
             &rows,
         );
         assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"));
+        assert!(xml.contains("&amp;b=&quot;2&quot;&apos;&lt;3&gt;/</loc>"));
         assert!(xml.contains("&amp;b=&quot;2&quot;&apos;&lt;3&gt;/events</loc>"));
         assert!(xml.contains("<lastmod>2026-11-18T12:30:00Z</lastmod>"));
         assert!(!xml.contains('\u{0007}'));
