@@ -1,6 +1,8 @@
 # Continuous delivery to the production EC2 host (docs/CI_CD_PIPELINE.md).
 #
-#   CI (ci.yaml) green on main ──► plan ──► build (ECR) ──► deploy (SSM ► release.sh) ──► record SHA
+#   merge to main ──► plan ──► build (ECR) ──► deploy (SSM ► release.sh) ──► record SHA
+#
+# CI (ci.yaml) runs on pull requests only and is not repeated on main; this workflow starts on the push.
 #
 # Builds and deploys ONLY when backend or frontend source changed since the last successful deploy
 # (deploy/ci/deploy-paths.sh). Docs/tests/CI/deploy-script-only pushes stop at `plan`.
@@ -9,9 +11,7 @@
 name: Deploy
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
+  push:
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -44,11 +44,9 @@ env:
 jobs:
   plan:
     name: Plan
-    # Auto path: only a successful CI run for a push to main. Manual path: main only.
+    # Auto path: every push to main (checks ran on the pull request). Manual path: main only.
     if: >-
-      (github.event_name == 'workflow_run' &&
-       github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push') ||
+      github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions:
@@ -67,10 +65,9 @@ jobs:
       - name: Resolve target commit
         id: resolve
         env:
-          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
           INPUT_REF: ${{ inputs.ref }}
         run: |
-          target="${RUN_SHA:-${INPUT_REF:-$GITHUB_SHA}}"
+          target="${INPUT_REF:-$GITHUB_SHA}"
           sha="$(git rev-parse --verify "${target}^{commit}")"
           git merge-base --is-ancestor "$sha" origin/main \
             || { echo "::error::$sha is not on main"; exit 1; }
