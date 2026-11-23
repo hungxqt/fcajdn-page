@@ -5,6 +5,7 @@ mod admin_registrations;
 mod admin_users;
 mod auth;
 mod avatars;
+mod brand;
 mod client_ip;
 mod curated_registration;
 mod curated_speaker;

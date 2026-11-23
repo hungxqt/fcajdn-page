@@ -106,6 +106,7 @@ impl Hooks for App {
             .add_route(controllers::auth::routes())
             .add_route(controllers::me::routes())
             .add_route(controllers::avatars::routes(ctx))
+            .add_route(controllers::brand::routes())
             .add_route(api_fallback_routes())
     }
 

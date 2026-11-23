@@ -9,6 +9,7 @@ pub mod admin_speaker_submissions;
 pub mod admin_users;
 pub mod auth;
 pub mod avatars;
+pub mod brand;
 pub mod event_banners;
 pub mod events;
 pub mod me;
