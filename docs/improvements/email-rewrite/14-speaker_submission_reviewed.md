@@ -1,22 +1,22 @@
 # 14 - speaker_submission_reviewed
 
-**Sent:** Sent to the proposer when the organizers approve or reject a talk proposal. Branches: `{% if approved %}`, inside it optional `materials_closes_at_local` and `attendee_application_cancelled`; else-branch has optional `review_note`.
+**Sent:** Sent to the proposer when the organizers approve or reject a talk proposal. Branches: `{% if approved %}`, inside it optional `materials_closes_at_local` and `attendee_application_canceled`; else-branch has optional `review_note`.
 
 **Subject:** `Your talk proposal result: {{ event.title }}`
 
 ```
 Hi {{ recipient_name }},
 
-{% if approved %}Congratulations! Your talk "{{ topic_title }}" has been approved for {{ event.title }}. You are now a speaker.
+{% if approved %}Congratulations! Your talk "{{ topic_title }}" has been approved for {{ event.title }}. We're excited to have you as a speaker.
 
-What happens next?
+Next steps
 {% if materials_closes_at_local %}Please upload your slides by {{ materials_closes_at_local }}.
 {% else %}Please upload your slides on the proposal page.
-{% endif %}{% if attendee_application_cancelled %}Your attendee registration was cancelled because you are now a speaker. You do not need to register as an attendee.
+{% endif %}{% if attendee_application_canceled %}Your attendee registration was canceled because you're now a speaker. You don't need to register as an attendee.
 {% endif %}
 Open your proposal:
 {{ submission_url }}
-{% else %}Thank you for proposing "{{ topic_title }}" for {{ event.title }}. We are sorry, but we could not include your talk this time.
+{% else %}Thank you for proposing "{{ topic_title }}" for {{ event.title }}. We're sorry, but we couldn't include your talk this time.
 {% if review_note %}
 Feedback from the organizers
 {{ review_note }}
@@ -27,7 +27,7 @@ View your proposal:
 {{ submission_url }}
 {% endif %}
 
-Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```

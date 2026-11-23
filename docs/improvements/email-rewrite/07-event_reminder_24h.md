@@ -9,11 +9,11 @@ Hi {{ recipient_name }},
 
 {{ event.title }} is coming up soon. We look forward to seeing you!
 
-When?
+When
 Starts: {{ event.starts_at_local }}
 Ends: {{ event.ends_at_local }}
 
-Where?
+Where
 {{ event.location_label }}{% if event.venue_name %}
 {{ event.venue_name }}{% endif %}{% if event.venue_address %}
 {{ event.venue_address }}{% endif %}
@@ -29,7 +29,7 @@ If you can no longer come, please cancel early so someone else can take your pla
 
 Enjoy the event!
 
-Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```

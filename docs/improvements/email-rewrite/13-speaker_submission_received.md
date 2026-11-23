@@ -7,17 +7,17 @@
 ```
 Hi {{ recipient_name }},
 
-Thanks for your proposal. We have received your talk for {{ event.title }}.
+Thanks for your proposal. We've received your talk for {{ event.title }}.
 
 Your proposal
 Title: {{ topic_title }}
 Status: Waiting for review
 
-What happens next?
-The organizers will review your proposal and e-mail you the result. While you wait, you can upload your slides on the proposal page:
+Next steps
+The organizers will review your proposal and email you the result. While you wait, you can upload your slides on the proposal page:
 {{ submission_url }}
 
-Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```

@@ -1,22 +1,22 @@
-# 01 - welcome (verify e-mail address)
+# 01 - welcome (verify email address)
 
-**Sent:** Sent right after sign-up to the new account's e-mail address. Link: `{{ link }}` = `{FRONTEND_URL}/verify-email?token=...`. Valid `{{ ttl_hours }}` hours.
+**Sent:** Sent right after sign-up to the new account's email address. Link: `{{ link }}` = `{FRONTEND_URL}/verify-email?token=...`. Valid `{{ ttl_hours }}` hours.
 
-**Subject:** `Verify your e-mail address for FCAJ Da Nang`
+**Subject:** `Verify your email address for FCAJ Da Nang`
 
 ```
 Hi {{ name }},
 
-Welcome to the FCAJ Da Nang community. Please verify your e-mail address to finish creating your account.
+Welcome to the FCAJ Da Nang community. Please verify your email address to finish creating your account.
 
-Verify your e-mail:
+Verify your email:
 {{ link }}
 
 This link is valid for {{ ttl_hours }} hours.
 
-If you did not create an account, you can ignore this e-mail. Nothing will happen.
+If you didn't create an account, you can ignore this email. No account will be activated.
 
-Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```

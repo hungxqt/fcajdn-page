@@ -1,25 +1,25 @@
-# 09 - event_cancelled
+# 09 - event_canceled
 
 **Sent:** Sent to registered users when the organizers cancel an event. Never includes `cancellation_reason` today.
 
-**Subject:** `Cancelled: {{ event.title }}`
+**Subject:** `Canceled: {{ event.title }}`
 
 ```
 Hi {{ recipient_name }},
 
-We are sorry to tell you that {{ event.title }} has been cancelled.
+We're sorry to let you know that {{ event.title }} has been canceled.
 
 Was scheduled for
 {{ event.starts_at_local }}
 
-What happens next?
-Your ticket for this event is void. You do not need to do anything.
+Next steps
+Your ticket for this event is void. You don't need to do anything.
 We hope to see you at one of our next events.
 
 Event page:
 {{ event_url }}
 
-Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```

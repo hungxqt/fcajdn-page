@@ -9,21 +9,21 @@ Hi {{ recipient_name }},
 
 A new FCAJ Da Nang event has been announced: {{ event.title }}
 
-When?
+When
 {{ event.starts_at_local }}
 
-Where?
+Where
 {{ event.location_label }}{% if event.venue_name %}
 {{ event.venue_name }}{% endif %}
 
 See the details and register here:
 {{ event_url }}
 
-Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 
-You are receiving this e-mail because you turned on notifications for new events.
+You're receiving this email because you turned on notifications for new events.
 Manage notifications: {{ preferences_url }}
 Unsubscribe: {{ unsubscribe_url }}
 ```

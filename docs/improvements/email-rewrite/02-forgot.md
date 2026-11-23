@@ -14,9 +14,9 @@ Choose a new password:
 
 This link is valid for {{ ttl_minutes }} minutes.
 
-If you did not ask for this, you can ignore this e-mail. Your password will not change.
+If you didn't ask for this, you can ignore this email. Your password won't change.
 
-Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```

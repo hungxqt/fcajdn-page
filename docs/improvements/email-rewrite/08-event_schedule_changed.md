@@ -20,7 +20,7 @@ New location
 {{ event.venue_address }}{% endif %}{% if previous_venue_name %}
 Was: {{ previous_venue_name }}{% endif %}
 
-Your registration and ticket are still valid. If the new plan does not work for you, please cancel early so someone else can take your place.
+Your registration and ticket are still valid. If the new plan doesn't work for you, please cancel early so someone else can take your place.
 
 View your ticket:
 {{ ticket_url }}
@@ -28,7 +28,7 @@ View your ticket:
 Event details:
 {{ event_url }}
 
-Questions? Contact us on the FCAJ Facebook community: {{ contact_url }}
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
 ```
