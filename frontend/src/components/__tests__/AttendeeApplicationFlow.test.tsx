@@ -3,7 +3,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
 import { ApplyToSpeakPage } from '../../pages/me/ApplyToSpeakPage';
-import { MyParticipationsPage } from '../../pages/me/MyParticipationsPage';
+import { MyEventsPage } from '../../pages/me/MyEventsPage';
+import { EventParticipationView } from '../me/EventParticipationView';
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { AdminRegistrationsQueuePage } from '../../pages/admin/AdminRegistrationsQueuePage';
 import { AdminRegistrationDetailPage } from '../../pages/admin/AdminRegistrationDetailPage';
@@ -272,7 +273,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     expect(screen.queryByText(/attendee application pending review for this event/i)).not.toBeInTheDocument();
   });
 
-  it('renders MyParticipationsPage history, plain-text XSS protection, filters, legacy records, and withdraw vs cancel labels', async () => {
+  it('renders My events and the event view: plain-text reason (XSS), legacy records, and withdraw vs cancel labels', async () => {
     const requestedUrls: string[] = [];
     const xssPayload = '<script>alert("xss")</script> Tôi muốn học Loco';
 
@@ -338,30 +339,47 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
       return new Response(JSON.stringify({ error: 'not_found' }), { status: 404 });
     });
 
-    const { container } = render(
-      <MemoryRouter initialEntries={['/me/participations']}>
+    const list = render(
+      <MemoryRouter initialEntries={['/me']}>
         <Routes>
-          <Route path="/me/participations" element={<MyParticipationsPage />} />
+          <Route path="/me" element={<MyEventsPage />} />
         </Routes>
       </MemoryRouter>,
     );
 
     expect(await screen.findByText('Rust & React Workshop')).toBeInTheDocument();
-    // Registration cards no longer expose application reasons; the payload must remain absent from the DOM.
+    // The list shows no application reasons; the payload must stay out of the DOM there.
     expect(screen.queryByText(xssPayload)).not.toBeInTheDocument();
-    expect(container.querySelector('script')).toBeNull();
+    expect(list.container.querySelector('script')).toBeNull();
     expect(screen.getByText('Legacy Confirmed Event')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Cancel$/i })).toBeInTheDocument();
+    list.unmount();
 
-    fireEvent.change(screen.getByLabelText(/Filter registration status/i), {
-      target: { value: 'rejected' },
-    });
-    await waitFor(() => {
-      expect(requestedUrls.some((u) => u.includes('status=rejected'))).toBe(true);
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: /^Withdraw$/i }));
+    // Pending row: the reason is rendered as plain text, and the action is Withdraw.
+    const pendingView = render(
+      <MemoryRouter initialEntries={['/me/events/ev-1']}>
+        <Routes>
+          <Route path="/me/events/:eventId" element={<EventParticipationView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(xssPayload)).toBeInTheDocument();
+    expect(pendingView.container.querySelector('script')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel registration' })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /^Withdraw$/i }));
     expect(await screen.findByText(/Confirm withdrawal/i)).toBeInTheDocument();
+    pendingView.unmount();
+
+    // Legacy confirmed row (no application): Cancel registration, never Withdraw.
+    render(
+      <MemoryRouter initialEntries={['/me/events/ev-2']}>
+        <Routes>
+          <Route path="/me/events/:eventId" element={<EventParticipationView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('button', { name: 'Cancel registration' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Withdraw$/i })).not.toBeInTheDocument();
+    expect(requestedUrls.some((u) => u.startsWith('/api/v1/me/registrations'))).toBe(true);
   });
 
   it('shows AdminEventDetailPage separated counts, 4-status filter, and AdminRegistrationsQueuePage + DetailPage review actions', async () => {

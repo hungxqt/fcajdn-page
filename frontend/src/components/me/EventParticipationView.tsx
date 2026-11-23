@@ -262,10 +262,11 @@ export function EventParticipationView() {
   const canCancel =
     attendee?.kind === 'registered' && registration?.status === 'registered' && published && cancelWindowOpen && ticketKnown && !checkedIn;
   const canReapply = attendee?.kind === 'canceled' && published && Number.isFinite(startsMs) && startsMs > nowMs;
+  // Same rules as the old list rows: attendees only for upcoming events, approved speakers also afterwards.
+  const icsEventStatusOk =
+    event.status === 'published' || event.status === 'completed' || event.status === 'cancelled';
   const canExportIcs =
-    attendee?.kind === 'registered' &&
-    !past &&
-    (event.status === 'published' || event.status === 'completed' || event.status === 'cancelled');
+    icsEventStatusOk && ((attendee?.kind === 'registered' && !past) || speaker?.submission.status === 'approved');
   const canGiveFeedback =
     attendee?.kind === 'registered' &&
     (event.status === 'published' || event.status === 'completed') &&
@@ -292,7 +293,7 @@ export function EventParticipationView() {
             <Calendar className="size-ext-16 shrink-0" aria-hidden="true" />
             {dateLabel}, {formatEventTimeRange(event.starts_at, event.ends_at)} GMT+7
           </span>
-          {detail ? (
+          {detail?.location ? (
             <span className="ui-flex ui-items-center ui-gap-2 font-sans">
               <MapPin className="size-ext-16 shrink-0" aria-hidden="true" />
               {formatEventLocation(detail.location)}

@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import { AdminSubmissionDetailPage } from '../../pages/admin/AdminSubmissionDetailPage';
 import { MySubmissionDetailPage } from '../../pages/me/MySubmissionDetailPage';
-import { MyParticipationsPage } from '../../pages/me/MyParticipationsPage';
+import { MyEventsPage } from '../../pages/me/MyEventsPage';
 import { clearSession, saveSession } from '../../lib/storage';
 import type { AdminSpeakerSubmissionView, SpeakerSubmissionView } from '../../types/api';
 
@@ -337,7 +337,7 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
     });
   });
 
-  it('renders revision_requested alert + edit + API-100 resubmit and revoked alert + ticket link on MySubmissionDetailPage and MyParticipationsPage', async () => {
+  it('renders revision_requested alert + edit + API-100 resubmit and revoked alert + ticket link on MySubmissionDetailPage, and the My events entry', async () => {
     saveSession('speaker-jwt', 3600);
     let mySub = makeOwnerSub({ status: 'revision_requested', effective_status: 'revision_requested' });
     let resubmitCalls = 0;
@@ -460,33 +460,23 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
     expect(ticketLink).toHaveAttribute('href', '/me/participations/part-spk-1/ticket');
     revokedView.unmount();
 
-    // 3. MyParticipationsPage supports revision_requested & revoked filters and shows ticket link for revoked
+    // 3. My events: the revoked proposal is a speaker entry with a manage link, and its review note stays off the list.
     render(
-      <MemoryRouter initialEntries={['/me/participations?tab=submissions']}>
+      <MemoryRouter initialEntries={['/me']}>
         <AuthProvider>
           <Routes>
-            <Route path="/me/participations" element={<MyParticipationsPage />} />
+            <Route path="/me" element={<MyEventsPage />} />
           </Routes>
         </AuthProvider>
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Revoked Talk')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /View ticket/i })).toHaveAttribute(
+    expect(await screen.findByText('Speaker: Revoked')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Manage proposal and slides/i })).toHaveAttribute(
       'href',
-      '/me/participations/part-spk-revoked/ticket',
+      '/me/submissions/sub-revoked',
     );
-
-    const statusSelect = screen.getByLabelText('Filter proposal status') as HTMLSelectElement;
-    const optionValues = Array.from(statusSelect.options).map((o) => o.value);
-    expect(optionValues).toContain('revision_requested');
-    expect(optionValues).toContain('revoked');
-
-    fireEvent.change(statusSelect, { target: { value: 'revision_requested' } });
-    await waitFor(() => {
-      expect(
-        requestedUrls.some((u) => u.includes('/api/v1/me/speaker-submissions') && u.includes('status=revision_requested')),
-      ).toBe(true);
-    });
+    expect(screen.queryByText('Thay đổi chương trình.')).not.toBeInTheDocument();
+    expect(requestedUrls.some((u) => u.includes('/api/v1/me/speaker-submissions') && u.includes('page=1'))).toBe(true);
   });
 });

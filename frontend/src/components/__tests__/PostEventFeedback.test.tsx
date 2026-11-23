@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import { StarRatingInput } from '../feedback/StarRatingInput';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
-import { MyParticipationsPage } from '../../pages/me/MyParticipationsPage';
+import { EventParticipationView } from '../me/EventParticipationView';
 import { MySubmissionDetailPage } from '../../pages/me/MySubmissionDetailPage';
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { ApiError } from '../../lib/api';
@@ -136,8 +136,8 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
     expect(container.querySelector('[style]')).toBeNull();
   });
 
-  it('gates EventFeedbackPanel strictly to attendee/registered after ends_at, supports ?tab=feedback deep link from MyParticipationsPage, guards double submits on API-79/80, blocks self-rating, and switches to read-only when can_submit === false', async () => {
-    // 1. MyParticipationsPage renders "Event feedback" -> /events/:id?tab=feedback only within 30d window
+  it('gates EventFeedbackPanel strictly to attendee/registered after ends_at, supports ?tab=feedback deep link from the My events event view, guards double submits on API-79/80, blocks self-rating, and switches to read-only when can_submit === false', async () => {
+    // 1. The event view renders "Rate event" -> /events/:id?tab=feedback only within the 30d window
     saveSession('attendee-token', 3600);
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -219,24 +219,39 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
       return new Response('{}', { status: 404 });
     });
 
-    const partRender = render(
-      <MemoryRouter initialEntries={['/me/participations']}>
-        <AuthProvider>
-          <Routes>
-            <Route path="/me/participations" element={<MyParticipationsPage />} />
-          </Routes>
-        </AuthProvider>
-      </MemoryRouter>,
-    );
+    const openView = (eventId: string) =>
+      render(
+        <MemoryRouter initialEntries={[`/me/events/${eventId}`]}>
+          <AuthProvider>
+            <Routes>
+              <Route path="/me/events/:eventId" element={<EventParticipationView />} />
+            </Routes>
+          </AuthProvider>
+        </MemoryRouter>,
+      );
 
-    expect(await screen.findByText('Ended Rust Meetup')).toBeInTheDocument();
-    const feedbackLinks = screen.getAllByRole('link', { name: /Rate event/i });
+    const endedView = openView('ev-ended');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Ended Rust Meetup' })).toBeInTheDocument();
+    const feedbackLinks = await screen.findAllByRole('link', { name: /Rate event/i });
     expect(feedbackLinks).toHaveLength(1);
     expect(feedbackLinks[0]).toHaveAttribute('href', '/events/ev-ended?tab=feedback');
-    // Past registration cards intentionally omit calendar actions; only the upcoming row exposes one.
-    expect(screen.getAllByRole('button', { name: /Add to calendar/i })).toHaveLength(1);
-    expect(partRender.container.querySelector('[style]')).toBeNull();
-    partRender.unmount();
+    // Past registrations intentionally omit calendar actions.
+    expect(screen.queryByRole('button', { name: /Add to calendar/i })).toBeNull();
+    expect(endedView.container.querySelector('[style]')).toBeNull();
+    endedView.unmount();
+
+    // Outside the 30-day window: no feedback link.
+    const oldView = openView('ev-old');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Old Meetup Over 30 Days' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Rate event/i })).toBeNull();
+    oldView.unmount();
+
+    // Upcoming event: calendar download only, no feedback yet.
+    const upcomingView = openView('ev-upcoming');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Upcoming Rust Meetup' })).toBeInTheDocument();
+    expect(await screen.findAllByRole('button', { name: /Add to calendar/i })).toHaveLength(1);
+    expect(screen.queryByRole('link', { name: /Rate event/i })).toBeNull();
+    upcomingView.unmount();
 
     // 2. EventDetailPage visibility gating (guest, pending, upcoming -> hidden & zero API-78 calls)
     vi.restoreAllMocks();

@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
-import { MyParticipationsPage } from '../../pages/me/MyParticipationsPage';
+import { EventParticipationView } from '../me/EventParticipationView';
 import { clearSession, saveSession } from '../../lib/storage';
 
 function makeEvent(status: 'draft' | 'published' | 'completed' | 'cancelled') {
@@ -148,7 +148,7 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
     expect(pubView.container.querySelector('[style]')).toBeNull();
   });
 
-  it('renders per-row "Download calendar (.ics)" on MyParticipationsPage ONLY for registered attendees and approved speakers across published, completed, and cancelled events', async () => {
+  it('renders "Add to calendar" in the event view ONLY for registered attendees and approved speakers across published, completed, and cancelled events', async () => {
     saveSession('participant-token', 3600);
     const downloadedUrls: string[] = [];
 
@@ -348,37 +348,56 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
       return new Response('{}', { status: 404 });
     });
 
-    const { container } = render(
-      <MemoryRouter initialEntries={['/me/participations']}>
-        <AuthProvider>
-          <Routes>
-            <Route path="/me/participations" element={<MyParticipationsPage />} />
-          </Routes>
-        </AuthProvider>
-      </MemoryRouter>,
-    );
+    const openView = (eventId: string) =>
+      render(
+        <MemoryRouter initialEntries={[`/me/events/${eventId}`]}>
+          <AuthProvider>
+            <Routes>
+              <Route path="/me/events/:eventId" element={<EventParticipationView />} />
+            </Routes>
+          </AuthProvider>
+        </MemoryRouter>,
+      );
+    const calendarButtons = () => screen.queryAllByRole('button', { name: /Add to calendar/i });
 
-    expect(await screen.findByText('Confirmed Published Event')).toBeInTheDocument();
-    // Out of 5 attendee rows, ONLY reg-ok (published, upcoming) renders "Add to calendar"; the completed
-    // event is past (owner decision: no calendar button on past rows), and pending, rejected
-    // and cancelled rows never show it.
-    const regIcsButtons = screen.getAllByRole('button', { name: /Add to calendar/i });
-    expect(regIcsButtons).toHaveLength(1);
-    fireEvent.click(regIcsButtons[0]);
-
+    // Attendee rows: only the registered, upcoming, published event offers the calendar download. The completed
+    // event is past (owner decision: no calendar action on past attendee rows); pending, rejected and cancelled rows never do.
+    const registeredView = openView('ev-reg-pub');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Confirmed Published Event' })).toBeInTheDocument();
+    const registeredButtons = await screen.findAllByRole('button', { name: /Add to calendar/i });
+    expect(registeredButtons).toHaveLength(1);
+    fireEvent.click(registeredButtons[0]);
     await waitFor(() => {
       expect(downloadedUrls).toEqual(['/api/v1/events/ev-reg-pub/calendar.ics']);
     });
+    registeredView.unmount();
 
-    // Switch to speaker submissions tab: out of 3 rows, sub-app-pub and sub-app-comp render "Download calendar (.ics)"
-    // while pending speaker submission does NOT!
-    const participationNavigation = screen.getByRole('navigation', { name: 'Account' });
-    fireEvent.click(within(participationNavigation).getByRole('link', { name: /My proposals/i }));
-    expect(await screen.findByText('Approved Talk')).toBeInTheDocument();
-    const subIcsButtons = screen.getAllByRole('button', { name: /Add to calendar \(\.ics\)/i });
-    expect(subIcsButtons).toHaveLength(2);
-    fireEvent.click(subIcsButtons[0]);
-    fireEvent.click(subIcsButtons[1]);
+    for (const [eventId, title] of [
+      ['ev-pending', 'Pending Event'],
+      ['ev-rej', 'Rejected Event'],
+      ['ev-canc', 'Cancelled Reg Event'],
+      ['ev-comp', 'Completed Event'],
+      ['ev-spk-pend', 'Pending Speaker Event'],
+    ] as const) {
+      const view = openView(eventId);
+      expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
+      expect(calendarButtons()).toHaveLength(0);
+      view.unmount();
+    }
+
+    // Approved speakers: published and completed events both offer the calendar download.
+    const speakerPub = openView('ev-spk-pub');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Approved Speaker Published Event' })).toBeInTheDocument();
+    const speakerPubButtons = await screen.findAllByRole('button', { name: /Add to calendar/i });
+    expect(speakerPubButtons).toHaveLength(1);
+    fireEvent.click(speakerPubButtons[0]);
+    speakerPub.unmount();
+
+    const speakerComp = openView('ev-spk-comp');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Completed Speaker Event' })).toBeInTheDocument();
+    const speakerCompButtons = await screen.findAllByRole('button', { name: /Add to calendar/i });
+    expect(speakerCompButtons).toHaveLength(1);
+    fireEvent.click(speakerCompButtons[0]);
 
     await waitFor(() => {
       expect(downloadedUrls).toEqual([
@@ -388,6 +407,7 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
       ]);
     });
 
+    const container = speakerComp.container;
     expect(container.querySelector('[style]')).toBeNull();
   });
 });
