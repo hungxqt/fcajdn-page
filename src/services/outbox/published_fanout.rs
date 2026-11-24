@@ -8,7 +8,9 @@ use crate::{
     workers::send_email_notification::{SendEmailArgs, SendEmailNotificationWorker},
 };
 use loco_rs::{app::AppContext, bgworker::BackgroundWorker};
-use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, TransactionTrait};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, TransactionTrait, Value,
+};
 use uuid::Uuid;
 
 /// One batch inside an open transaction: renew (b), event status check, select + insert CTE,
@@ -37,7 +39,7 @@ pub async fn fan_out_batch_in_tx(
     // 2. cancelled (or otherwise unpublished) event: the run is over
     let ev_row = tx
         .query_one_raw(stmt(
-            "SELECT status, pid, title FROM events WHERE id = $1::bigint",
+            "SELECT status, pid, title, series_id, topic_tags FROM events WHERE id = $1::bigint",
             vec![st.aggregate_id.into()],
         ))
         .await?;
@@ -50,6 +52,8 @@ pub async fn fan_out_batch_in_tx(
     }
     let event_pid: Uuid = ev_row.try_get("", "pid")?;
     let event_title: String = ev_row.try_get("", "title")?;
+    let event_series_id: Option<i64> = ev_row.try_get("", "series_id")?;
+    let event_topic_tags: Vec<String> = ev_row.try_get("", "topic_tags")?;
     let safe_title: String = event_title
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -74,18 +78,24 @@ pub async fn fan_out_batch_in_tx(
     let row = tx
         .query_one_raw(stmt(
             r"WITH batch AS (
-    SELECT p.user_id,
+    SELECT DISTINCT ON (p.user_id)
+           p.user_id,
            u.email,
            (u.email_ownership_verified_at IS NOT NULL) AS ownership_verified
       FROM notification_preferences p
       JOIN users u ON u.id = p.user_id
      WHERE p.notification_type = 'event_published'
        AND p.email_enabled
+       AND (
+           (p.series_id IS NULL AND p.topic_tag IS NULL)
+           OR ($9::bigint IS NOT NULL AND p.series_id = $9::bigint)
+           OR (p.topic_tag IS NOT NULL AND p.topic_tag = ANY($10::text[]))
+       )
        AND u.status = 'active'
        AND u.email_verified_at IS NOT NULL
        AND p.user_id >  $1::bigint
        AND p.user_id <= $2::bigint
-     ORDER BY p.user_id ASC
+     ORDER BY p.user_id ASC, p.id ASC
      LIMIT $3::bigint
 ),
 ins_in_app AS (
@@ -128,6 +138,8 @@ SELECT (SELECT count(*)     FROM batch) AS selected_count,
                 policy.require_email_ownership_for_event_emails.into(),
                 in_app_body.into(),
                 in_app_target_path.into(),
+                event_series_id.into(),
+                Value::from(event_topic_tags),
             ],
         ))
         .await?

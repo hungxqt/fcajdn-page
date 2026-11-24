@@ -993,7 +993,7 @@ impl Model {
                 r"SELECT
                     COUNT(*)::bigint AS checked_in_total,
                     COUNT(*) FILTER (WHERE ep.participation_type = 'attendee')::bigint AS checked_in_attendees,
-                    COUNT(*) FILTER (WHERE ep.participation_type = 'speaker')::bigint AS checked_in_speakers
+                    COUNT(*) FILTER (WHERE ep.participation_type IN ('speaker', 'co_speaker'))::bigint AS checked_in_speakers
                   FROM event_check_ins ci
                   JOIN event_tickets et ON et.id = ci.ticket_id
                   JOIN event_participations ep ON ep.id = et.participation_id
@@ -1180,7 +1180,7 @@ reg_outcomes AS (
            ON ci.event_id = ep.event_id AND ci.user_id = ep.user_id
    WHERE ep.user_id = ANY($1::bigint[])
      AND ((ep.participation_type = 'attendee' AND ep.status = 'registered')
-       OR (ep.participation_type = 'speaker' AND ep.status = 'approved'))
+       OR (ep.participation_type IN ('speaker', 'co_speaker') AND ep.status = 'approved'))
    GROUP BY ep.user_id
 ),
 cancel_outcomes AS (
@@ -1189,18 +1189,18 @@ cancel_outcomes AS (
            (participation_type = 'attendee' AND (
              (status = 'cancelled' AND cancelled_from_status = 'registered' AND cancelled_by IN ('user','admin'))
              OR status = 'revoked'))
-           OR (participation_type = 'speaker' AND status = 'revoked'))::bigint AS cancelled_after_approval,
+           OR (participation_type IN ('speaker', 'co_speaker') AND status = 'revoked'))::bigint AS cancelled_after_approval,
          COUNT(*) FILTER (WHERE
            (participation_type = 'attendee' AND (
              status = 'revoked'
              OR (status = 'cancelled' AND cancelled_from_status = 'registered' AND cancelled_by = 'admin')))
-           OR (participation_type = 'speaker' AND status = 'revoked'))::bigint AS admin_revoked
+           OR (participation_type IN ('speaker', 'co_speaker') AND status = 'revoked'))::bigint AS admin_revoked
     FROM event_participations WHERE user_id = ANY($1::bigint[]) GROUP BY user_id
 ),
 checkin_totals AS (
   SELECT ci.user_id,
          COUNT(*) FILTER (WHERE ep.participation_type = 'attendee')::bigint AS checked_in_attendee_count,
-         COUNT(*) FILTER (WHERE ep.participation_type = 'speaker')::bigint  AS checked_in_speaker_count,
+         COUNT(*) FILTER (WHERE ep.participation_type IN ('speaker', 'co_speaker'))::bigint  AS checked_in_speaker_count,
          MAX(ci.checked_in_at) AS last_checked_in_at
     FROM event_check_ins ci
     JOIN event_tickets t ON t.id = ci.ticket_id
@@ -1314,7 +1314,7 @@ SELECT tu.user_id,
                     ci.id IS NOT NULL
                     OR (
                       ((ep.participation_type = 'attendee' AND ep.status = 'registered')
-                        OR (ep.participation_type = 'speaker' AND ep.status = 'approved'))
+                        OR (ep.participation_type IN ('speaker', 'co_speaker') AND ep.status = 'approved'))
                       AND e.status = 'completed'
                       AND EXISTS (SELECT 1 FROM event_tickets t WHERE t.participation_id = ep.id)
                       AND EXISTS (SELECT 1 FROM event_check_ins ci_any WHERE ci_any.event_id = e.id)
@@ -1326,7 +1326,7 @@ SELECT tu.user_id,
                 r"(
                     ci.id IS NULL
                     AND ((ep.participation_type = 'attendee' AND ep.status = 'registered')
-                      OR (ep.participation_type = 'speaker' AND ep.status = 'approved'))
+                      OR (ep.participation_type IN ('speaker', 'co_speaker') AND ep.status = 'approved'))
                     AND e.status = 'completed'
                     AND EXISTS (SELECT 1 FROM event_tickets t WHERE t.participation_id = ep.id)
                     AND EXISTS (SELECT 1 FROM event_check_ins ci_any WHERE ci_any.event_id = e.id)
@@ -1343,7 +1343,7 @@ SELECT tu.user_id,
                AND e.status <> 'draft'
                AND (
                  (ep.participation_type = 'attendee' AND ep.status = 'registered')
-                 OR (ep.participation_type = 'speaker' AND ep.status = 'approved')
+                 OR (ep.participation_type IN ('speaker', 'co_speaker') AND ep.status = 'approved')
                )
                AND {outcome_predicate}"
         );
@@ -1573,7 +1573,7 @@ SELECT tu.user_id,
                  AND u.status = 'active'
                  AND (
                    (ep.participation_type = 'attendee' AND ep.status = 'registered')
-                   OR (ep.participation_type = 'speaker' AND ep.status = 'approved')
+                   OR (ep.participation_type IN ('speaker', 'co_speaker') AND ep.status = 'approved')
                  )
                ORDER BY t.id ASC",
             [event.id.into()],

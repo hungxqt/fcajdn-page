@@ -1,10 +1,10 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { CalendarDays, List, RotateCcw, Search } from 'lucide-react';
-import { apiFetch } from '@/lib/api';
+import { CalendarDays, CalendarPlus, List, RotateCcw, Search } from 'lucide-react';
+import { apiFetch, buildPublicCalendarFeedUrl } from '@/lib/api';
 import { eventDateKey } from '@/lib/eventFormat';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
-import type { EventSummaryView, ListResponse, LocationType } from '@/types/api';
+import type { EventSeriesSummaryView, EventSummaryView, ListResponse, LocationType } from '@/types/api';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
@@ -82,12 +82,15 @@ export function EventsDiscoveryPage() {
     : '';
   const availableOnly = searchParams.get('available') === '1';
   const cfpOnly = searchParams.get('cfp') === '1' || searchParams.get('tab') === 'cfp';
+  const seriesFilter = searchParams.get('series') || '';
+  const tagFilter = searchParams.get('tag') || '';
 
   const [events, setEvents] = useState<EventSummaryView[]>([]);
   const [meta, setMeta] = useState<ListResponse<EventSummaryView>['meta'] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [feedCopied, setFeedCopied] = useState(false);
 
   useEffect(() => {
     if (view === 'calendar') return;
@@ -123,6 +126,16 @@ export function EventsDiscoveryPage() {
     return () => controller.abort();
   }, [page, retry, view]);
 
+  const seriesOptions = useMemo(() => {
+    const bySlug = new Map<string, EventSeriesSummaryView>();
+    for (const ev of events) {
+      if (ev.series && !bySlug.has(ev.series.slug)) {
+        bySlug.set(ev.series.slug, ev.series);
+      }
+    }
+    return Array.from(bySlug.values()).sort((a, b) => a.title.localeCompare(b.title));
+  }, [events]);
+
   const visibleEvents = useMemo(() => {
     const query = search.trim().toLocaleLowerCase('en-US');
     return events.filter((event) => {
@@ -130,14 +143,29 @@ export function EventsDiscoveryPage() {
       if (cfpOnly && !event.speaker_application_window.is_open) return false;
       if (locationFilter && event.location.type !== locationFilter) return false;
       if (availableOnly && !event.registration_window?.is_open) return false;
+      if (seriesFilter && event.series?.id !== seriesFilter && event.series?.slug !== seriesFilter) {
+        return false;
+      }
+      if (
+        tagFilter &&
+        !(event.topic_tags ?? []).some((t) => t.toLocaleLowerCase('en-US') === tagFilter.toLocaleLowerCase('en-US'))
+      ) {
+        return false;
+      }
       if (!query) return true;
-      const searchable = [event.title, event.location.venue_name, event.location.venue_address]
+      const searchable = [
+        event.title,
+        event.location.venue_name,
+        event.location.venue_address,
+        event.series?.title,
+        ...(event.topic_tags ?? []),
+      ]
         .filter(Boolean)
         .join(' ')
         .toLocaleLowerCase('en-US');
       return searchable.includes(query);
     });
-  }, [availableOnly, cfpOnly, events, locationFilter, month, search]);
+  }, [availableOnly, cfpOnly, events, locationFilter, month, search, seriesFilter, tagFilter]);
 
   const updateParams = (
     updates: Record<string, string | null>,
@@ -153,9 +181,34 @@ export function EventsDiscoveryPage() {
     setSearchParams(next, { replace: options.replace });
   };
 
-  const clearFilters = () => updateParams({ q: null, location_type: null, available: null, cfp: null, month: null }, { resetPage: true });
+  const clearFilters = () => updateParams({ q: null, location_type: null, available: null, cfp: null, month: null, series: null, tag: null }, { resetPage: true });
 
-  const hasFilters = search.trim().length > 0 || Boolean(locationFilter) || availableOnly || cfpOnly || Boolean(month);
+  const hasFilters =
+    search.trim().length > 0 ||
+    Boolean(locationFilter) ||
+    availableOnly ||
+    cfpOnly ||
+    Boolean(month) ||
+    Boolean(seriesFilter) ||
+    Boolean(tagFilter);
+
+  const handleCopyFeedUrl = async () => {
+    const relative = buildPublicCalendarFeedUrl({
+      series: seriesFilter || undefined,
+      tag: tagFilter || undefined,
+    });
+    const fullUrl =
+      typeof window !== 'undefined' && window.location?.origin
+        ? `${window.location.origin}${relative}`
+        : relative;
+    try {
+      await navigator.clipboard?.writeText(fullUrl);
+      setFeedCopied(true);
+      window.setTimeout(() => setFeedCopied(false), 2500);
+    } catch {
+      window.open(fullUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
   const calendarMonth = MONTH_PATTERN.test(month) ? month : monthNow();
   const months = monthOptions(month);
 
@@ -169,13 +222,25 @@ export function EventsDiscoveryPage() {
               Discover events
             </h1>
           </div>
-          <div className="view-toggle" role="group" aria-label="View mode" data-slot="view-toggle">
-            <button type="button" className="view-toggle-option" data-slot="view-toggle-option" aria-pressed={view === 'list'} onClick={() => updateParams({ view: null })}>
-              <List className="size-ext-16" aria-hidden="true" /> List
-            </button>
-            <button type="button" className="view-toggle-option" data-slot="view-toggle-option" aria-pressed={view === 'calendar'} onClick={() => updateParams({ view: 'calendar' })}>
-              <CalendarDays className="size-ext-16" aria-hidden="true" /> Calendar
-            </button>
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="min-h-ext-48"
+              onClick={() => void handleCopyFeedUrl()}
+            >
+              <CalendarPlus className="size-ext-16" aria-hidden="true" />
+              {feedCopied ? 'Feed URL copied' : 'Subscribe (.ics)'}
+            </Button>
+            <div className="view-toggle" role="group" aria-label="View mode" data-slot="view-toggle">
+              <button type="button" className="view-toggle-option" data-slot="view-toggle-option" aria-pressed={view === 'list'} onClick={() => updateParams({ view: null })}>
+                <List className="size-ext-16" aria-hidden="true" /> List
+              </button>
+              <button type="button" className="view-toggle-option" data-slot="view-toggle-option" aria-pressed={view === 'calendar'} onClick={() => updateParams({ view: 'calendar' })}>
+                <CalendarDays className="size-ext-16" aria-hidden="true" /> Calendar
+              </button>
+            </div>
           </div>
         </header>
 
@@ -219,6 +284,36 @@ export function EventsDiscoveryPage() {
                 {locationOptions.map((option) => <option key={option.label} value={option.value}>{option.label}</option>)}
               </NativeSelect>
             </label>
+            {seriesOptions.length > 0 || seriesFilter ? (
+              <label className="ui-flex ui-flex-col ui-gap-1 min-w-0 lg:col-span-2">
+                <span className="sr-only">Series</span>
+                <NativeSelect
+                  className="filter-select min-h-ext-48 ui-w-full"
+                  value={seriesFilter}
+                  onChange={(event) => updateParams({ series: event.target.value || null }, { resetPage: true })}
+                >
+                  <option value="">All series</option>
+                  {seriesOptions.map((item) => (
+                    <option key={item.id} value={item.slug}>{item.title}</option>
+                  ))}
+                  {seriesFilter && !seriesOptions.some((item) => item.slug === seriesFilter || item.id === seriesFilter) ? (
+                    <option value={seriesFilter}>{seriesFilter}</option>
+                  ) : null}
+                </NativeSelect>
+              </label>
+            ) : null}
+            {tagFilter ? (
+              <div className="ui-flex ui-items-center lg:col-span-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => updateParams({ tag: null }, { resetPage: true })}
+                >
+                  Tag: #{tagFilter} ×
+                </Button>
+              </div>
+            ) : null}
             <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-4 min-h-ext-48 md:col-span-2 lg:col-span-4" data-slot="event-checkbox-filters">
               <label className="ui-flex ui-items-center ui-gap-2 cursor-pointer text-sm font-medium text-text-strong">
                 <Checkbox

@@ -1,0 +1,174 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Archive, Layers, Plus } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { AdminPage, AdminPageHeader } from '../../components/admin/AdminPage';
+import { Alert } from '../../components/ui/Alert';
+import { Button } from '../../components/ui/Button';
+import { Badge, Card } from '../../components/ui/Card';
+import { LoadingState } from '../../components/ui/Feedback';
+import { TextareaField, TextInput } from '../../components/ui/FormFields';
+import { createAdminSeries, listAdminSeries, updateAdminSeries } from '../../lib/api';
+import { getFriendlyErrorMessage } from '../../lib/errors';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
+import type { EventSeriesView } from '../../types/api';
+
+export function AdminSeriesPage() {
+  useDocumentTitle('Event series management');
+  const [series, setSeries] = useState<EventSeriesView[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [slug, setSlug] = useState('');
+  const [title, setTitle] = useState('');
+  const [region, setRegion] = useState('');
+  const [description, setDescription] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async (signal?: AbortSignal) => {
+    await Promise.resolve();
+    if (signal?.aborted) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await listAdminSeries(signal);
+      setSeries(Array.isArray(res?.data) ? res.data : []);
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        setError(getFriendlyErrorMessage(err));
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        void load(controller.signal);
+      }
+    });
+    return () => controller.abort();
+  }, [load]);
+
+  const handleCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!slug.trim() || !title.trim() || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const created = await createAdminSeries({
+        slug: slug.trim().toLowerCase(),
+        title: title.trim(),
+        region: region.trim() || null,
+        description: description.trim() || null,
+      });
+      setSeries((prev) => [created, ...prev]);
+      setSlug('');
+      setTitle('');
+      setRegion('');
+      setDescription('');
+    } catch (err) {
+      setError(getFriendlyErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleArchive = async (item: EventSeriesView) => {
+    try {
+      const updated = await updateAdminSeries(item.id, { is_archived: !item.is_archived });
+      setSeries((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    } catch (err) {
+      setError(getFriendlyErrorMessage(err));
+    }
+  };
+
+  return (
+    <AdminPage>
+      <AdminPageHeader
+        title="Event series & chapters"
+        description="Organize recurring community tracks and enable series-level email subscriptions and .ics feeds."
+        actions={
+          <Button asChild variant="outline">
+            <Link to="/topic-bank">Moderate topic bank</Link>
+          </Button>
+        }
+      />
+
+      {error ? <Alert tone="destructive">{error}</Alert> : null}
+
+      <Card>
+        <h2 className="section-title mb-3 flex items-center gap-2">
+          <Plus className="size-ext-16" aria-hidden="true" />
+          Create event series
+        </h2>
+        <form className="form-stack" onSubmit={handleCreate} noValidate>
+          <div className="grid grid-cols-1 ui-gap-4 sm:grid-cols-3">
+            <TextInput
+              id="admin-series-title"
+              label="Series title"
+              required
+              placeholder="e.g. AWS User Group Da Nang"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+            <TextInput
+              id="admin-series-slug"
+              label="URL slug"
+              required
+              placeholder="aws-ug-danang"
+              value={slug}
+              onChange={(e) => setSlug(e.target.value)}
+            />
+            <TextInput
+              id="admin-series-region"
+              label="Region / Chapter (optional)"
+              placeholder="Da Nang"
+              value={region}
+              onChange={(e) => setRegion(e.target.value)}
+            />
+          </div>
+          <TextareaField
+            id="admin-series-description"
+            label="Description (optional)"
+            rows={2}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+          <div className="ui-flex justify-end">
+            <Button type="submit" loading={saving}>Create series</Button>
+          </div>
+        </form>
+      </Card>
+
+      {loading ? (
+        <LoadingState label="Loading event series..." />
+      ) : (
+        <div className="ui-flex ui-flex-col ui-gap-3">
+          {series.map((item) => (
+            <Card compact key={item.id} className="ui-flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="ui-flex flex-wrap items-center gap-2">
+                  <Layers className="size-ext-16" aria-hidden="true" />
+                  <Link to={`/series/${encodeURIComponent(item.slug)}`} className="font-semibold text-text-strong underline">
+                    {item.title}
+                  </Link>
+                  <Badge tone="outline">/{item.slug}</Badge>
+                  {item.is_archived ? <Badge tone="destructive">Archived</Badge> : null}
+                </div>
+                <p className="ui-m-0 mt-1 text-xs text-text-muted tabular-nums">
+                  {item.public_event_count} events ({item.upcoming_event_count} upcoming)
+                  {item.region ? ` · ${item.region}` : ''}
+                </p>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => void handleToggleArchive(item)}>
+                <Archive className="size-ext-16" aria-hidden="true" />
+                {item.is_archived ? 'Restore' : 'Archive'}
+              </Button>
+            </Card>
+          ))}
+        </div>
+      )}
+    </AdminPage>
+  );
+}

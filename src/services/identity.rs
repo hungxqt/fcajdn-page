@@ -15,7 +15,7 @@ use loco_rs::{app::AppContext, hash, model::ModelError};
 use sea_orm::{
     sea_query::Expr, ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait,
     DatabaseTransaction, DbBackend, EntityTrait, ExprTrait, IntoActiveModel, QueryFilter,
-    QueryOrder, QuerySelect, Statement, TransactionTrait,
+    QueryOrder, QuerySelect, Statement,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
@@ -320,13 +320,63 @@ pub async fn register_in_tx(
 ) -> Result<Option<AuthEmailArgs>, AppError> {
     // Hash before looking the email up, so a new and an existing address cost the same time
     // (no enumeration by timing) and no lock is held while Argon2 runs.
+    let settings = AppSettings::get(ctx)?;
     let password_hash = hash_blocking(p.password.clone()).await?;
 
-    let tx = ctx.db.begin().await?;
-    match Model::find_by_email(&tx, &p.email).await {
-        Ok(_) => return Ok(None),
-        Err(ModelError::EntityNotFound) => {}
-        Err(e) => return Err(e.into()),
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let tx_now = db_now(&tx).await?;
+    if let Some(existing) = Model::find_by_email_for_update(&tx, &p.email).await? {
+        // SEC-18: Reclaim stale unverified active account after the unclaimed verification TTL
+        // elapses so an email squatter cannot permanently DoS the real address holder.
+        let stale_after = Duration::minutes(settings.auth.unverified_reclaim_after_minutes);
+        let ref_ts = existing
+            .email_verification_requested_at
+            .unwrap_or(existing.created_at);
+        let can_reclaim = existing.email_verified_at.is_none()
+            && existing.account_status()? == AccountStatus::Active
+            && existing.locked_until.is_none()
+            && ref_ts + stale_after <= tx_now;
+        if !can_reclaim {
+            return Ok(None);
+        }
+
+        let next_tv = checked_next_i32(existing.token_version, "token_version")?;
+        let next_gen = checked_next_i32(
+            existing.email_verification_generation,
+            "email_verification_generation",
+        )?;
+        let user_id = existing.id;
+        let mut am = existing.into_active_model();
+        am.pid = Set(Uuid::new_v4());
+        am.password = Set(password_hash);
+        am.name = Set(p.name.clone());
+        am.token_version = Set(next_tv);
+        am.email_verification_token = Set(None);
+        am.email_verification_sent_at = Set(None);
+        am.email_verification_generation = Set(next_gen);
+        am.email_verification_purpose = Set(Some(
+            VerificationPurpose::AccountVerification
+                .as_str()
+                .to_string(),
+        ));
+        am.email_verification_requested_at = Set(Some(tx_now));
+        am.updated_at = Set(tx_now);
+        am.update(&tx).await?;
+
+        NotificationPreference::upsert(
+            &tx,
+            user_id,
+            NotificationType::EventPublished,
+            p.subscribe_event_announcements,
+        )
+        .await?;
+        tx.commit().await?;
+
+        return Ok(Some(AuthEmailArgs {
+            user_id,
+            kind: AuthEmailKind::Verification,
+            generation: next_gen,
+        }));
     }
 
     let insert = users::ActiveModel {
@@ -341,7 +391,7 @@ pub async fn register_in_tx(
                 .as_str()
                 .to_string(),
         )),
-        email_verification_requested_at: Set(Some(now())),
+        email_verification_requested_at: Set(Some(tx_now)),
         ..Default::default()
     }
     .insert(&tx)
@@ -580,14 +630,81 @@ pub async fn verify_email(ctx: &AppContext, raw_token: &str) -> Result<(), AppEr
 // login
 // ---------------------------------------------------------------------------------------------
 
+pub struct RenewSessionResult {
+    pub user: Model,
+    pub avatar: Option<user_avatars::Model>,
+    pub csrf_token: String,
+    pub expires_in: u64,
+    pub expires_at: chrono::DateTime<chrono::FixedOffset>,
+    pub max_expires_at: chrono::DateTime<chrono::FixedOffset>,
+    pub can_renew: bool,
+}
+
+/// Derive a concise, safe device label from the request `User-Agent` header.
+#[must_use]
+pub fn parse_device_label(user_agent: Option<&str>) -> Option<String> {
+    let raw = user_agent?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let ua = raw.to_ascii_lowercase();
+    let browser = if ua.contains("edg/") {
+        "Edge"
+    } else if ua.contains("firefox/") {
+        "Firefox"
+    } else if ua.contains("chrome/") || ua.contains("crios/") {
+        "Chrome"
+    } else if ua.contains("safari/") {
+        "Safari"
+    } else if ua.contains("curl/") {
+        "curl"
+    } else {
+        "Browser"
+    };
+    let os = if ua.contains("windows") {
+        "Windows"
+    } else if ua.contains("iphone") || ua.contains("ipad") || ua.contains("ios") {
+        "iOS"
+    } else if ua.contains("android") {
+        "Android"
+    } else if ua.contains("mac os") || ua.contains("macintosh") {
+        "macOS"
+    } else if ua.contains("linux") {
+        "Linux"
+    } else {
+        "Web"
+    };
+    Some(format!("{browser} on {os}"))
+}
+
 pub(crate) async fn issue_session_in_conn<C: ConnectionTrait>(
     conn: &C,
     ctx: &AppContext,
     user: Model,
 ) -> Result<LoginResult, AppError> {
+    issue_session_in_conn_with_meta(conn, ctx, user, user_sessions::AUTH_METHOD_PASSWORD, None)
+        .await
+}
+
+pub(crate) async fn issue_session_in_conn_with_meta<C: ConnectionTrait>(
+    conn: &C,
+    ctx: &AppContext,
+    user: Model,
+    auth_method: &str,
+    device_label: Option<&str>,
+) -> Result<LoginResult, AppError> {
     let settings = AppSettings::get(ctx)?;
     let ttl = settings.auth_session.ttl_seconds;
-    let created = user_sessions::create(conn, user.id, ttl).await?;
+    let max_lifetime = settings.auth_session.max_lifetime_seconds;
+    let created = user_sessions::create_with_meta(
+        conn,
+        user.id,
+        ttl,
+        max_lifetime,
+        auth_method,
+        device_label,
+    )
+    .await?;
     let csrf_token = csrf::issue_session_token(
         settings.auth_session.csrf_secret.expose(),
         created.session.pid,
@@ -600,6 +717,62 @@ pub(crate) async fn issue_session_in_conn<C: ConnectionTrait>(
         csrf_token,
         expires_in: ttl,
     })
+}
+
+/// Sliding-extend the current active session up to `max_expires_at` (`Finding 35`).
+///
+/// # Errors
+/// `Unauthorized`, `AccountSuspended`/`AccountDeactivated`, or `SessionCannotRenew`.
+pub async fn renew_current_session(
+    ctx: &AppContext,
+    session_id: i64,
+    user_id: i64,
+) -> Result<RenewSessionResult, AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let (session, expires_in) =
+        user_sessions::renew_session(&ctx.db, session_id, settings.auth_session.ttl_seconds)
+            .await?;
+    let user = users::Entity::find_by_id(user_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+    ensure_active_status(user.account_status()?)?;
+    let avatar = user_avatars::Model::find_active_for_user(&ctx.db, user.id).await?;
+    let csrf_token =
+        csrf::issue_session_token(settings.auth_session.csrf_secret.expose(), session.pid);
+    let can_renew = session.expires_at < session.max_expires_at;
+    Ok(RenewSessionResult {
+        user,
+        avatar,
+        csrf_token,
+        expires_in,
+        expires_at: session.expires_at,
+        max_expires_at: session.max_expires_at,
+        can_renew,
+    })
+}
+
+/// Verify an active actor's current password outside a transaction (used by self-service data export).
+///
+/// # Errors
+/// `Unauthorized`, `AccountSuspended`/`AccountDeactivated`, or `InvalidCredentials`.
+pub async fn verify_current_password(
+    ctx: &AppContext,
+    actor: &Actor,
+    current_password: &str,
+) -> Result<Model, AppError> {
+    let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
+        return Err(AppError::Unauthorized);
+    };
+    ensure_active_status(user.account_status()?)?;
+    if user.locked_until.is_some_and(|until| until > now()) {
+        dummy_verify(current_password.to_string()).await?;
+        return Err(AppError::InvalidCredentials);
+    }
+    if !verify_blocking(current_password.to_string(), user.password.clone()).await? {
+        return Err(AppError::InvalidCredentials);
+    }
+    Ok(user)
 }
 
 /// One atomic statement: increments the counter and, on reaching the limit, locks the account
@@ -639,6 +812,21 @@ pub async fn login(
     email: &str,
     password: &str,
     replaced_session_hash: Option<&str>,
+) -> Result<LoginOutcome, AppError> {
+    login_with_device(ctx, email, password, replaced_session_hash, None).await
+}
+
+/// Authenticate and create a backend-managed HttpOnly session recording `device_label` and
+/// rotating out `replaced_session_hash`.
+///
+/// # Errors
+/// `InvalidCredentials`, `EmailNotVerified`, `AccountSuspended`, `AccountDeactivated`.
+pub async fn login_with_device(
+    ctx: &AppContext,
+    email: &str,
+    password: &str,
+    replaced_session_hash: Option<&str>,
+    device_label: Option<&str>,
 ) -> Result<LoginOutcome, AppError> {
     let settings = AppSettings::get(ctx)?;
 
@@ -717,7 +905,14 @@ pub async fn login(
         user_sessions::revoke_by_token_hash(&tx, old_hash, user_sessions::REASON_LOGIN_REPLACED)
             .await?;
     }
-    let result = issue_session_in_conn(&tx, ctx, user).await?;
+    let result = issue_session_in_conn_with_meta(
+        &tx,
+        ctx,
+        user,
+        user_sessions::AUTH_METHOD_PASSWORD,
+        device_label,
+    )
+    .await?;
     tx.commit().await?;
     Ok(LoginOutcome::Authenticated(Box::new(result)))
 }
@@ -1923,6 +2118,11 @@ pub async fn deactivate_account(
             user_sessions::REASON_ACCOUNT_DEACTIVATED,
         )
         .await?;
+        crate::models::user_passkeys::Model::revoke_all_for_user(&tx, actor.id).await?;
+        crate::models::_entities::user_calendar_feeds::Entity::delete_many()
+            .filter(crate::models::_entities::user_calendar_feeds::Column::UserId.eq(actor.id))
+            .exec(&tx)
+            .await?;
 
         tx.commit().await?;
         return Ok(());

@@ -46,6 +46,9 @@ pub enum RateLimitScope {
     RegistrationsAndSubmissions,
     Feedback,
     CheckInInvalid,
+    LiveReaction,
+    CalendarFeedIp,
+    CalendarFeedRotate,
 }
 
 impl RateLimitScope {
@@ -65,6 +68,9 @@ impl RateLimitScope {
             Self::RegistrationsAndSubmissions => "registrations_and_submissions",
             Self::Feedback => "feedback",
             Self::CheckInInvalid => "check_in_invalid",
+            Self::LiveReaction => "live_reaction",
+            Self::CalendarFeedIp => "calendar_feed_ip",
+            Self::CalendarFeedRotate => "calendar_feed_rotate",
         }
     }
 
@@ -83,6 +89,9 @@ impl RateLimitScope {
             Self::RegistrationsAndSubmissions => settings.registrations_and_submissions,
             Self::Feedback => settings.feedback,
             Self::CheckInInvalid => settings.check_in_invalid,
+            Self::LiveReaction => settings.live_reactions,
+            Self::CalendarFeedIp => settings.certificate_verify,
+            Self::CalendarFeedRotate => settings.sensitive_account,
         }
     }
 }

@@ -153,6 +153,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
         },
         recording_url: null,
         repo_url: null,
+        co_speakers: [],
       },
       {
         submission_id: 'sub-2',
@@ -183,6 +184,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
         },
         recording_url: null,
         repo_url: null,
+        co_speakers: [],
       },
       {
         submission_id: 'sub-3',
@@ -208,6 +210,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
         shared_slide: null,
         recording_url: null,
         repo_url: null,
+        co_speakers: [],
       },
     ];
 

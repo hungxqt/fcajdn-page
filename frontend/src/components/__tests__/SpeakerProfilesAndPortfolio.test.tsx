@@ -372,6 +372,7 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
         shared_slide: null,
         recording_url: null,
         repo_url: null,
+        co_speakers: [],
       },
       {
         submission_id: 'sub-2',
@@ -397,6 +398,7 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
         shared_slide: null,
         recording_url: null,
         repo_url: null,
+        co_speakers: [],
       },
     ];
 

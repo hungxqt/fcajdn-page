@@ -129,7 +129,7 @@ pub struct EmailEventView {
 pub struct AdminEmailView {
     pub id: Uuid,
     #[ts(
-        type = "'event_published' | 'attendee_application_received' | 'attendee_application_reviewed' | 'attendee_registration_revoked' | 'speaker_submission_received' | 'speaker_submission_reviewed' | 'speaker_submission_revoked' | 'speaker_submission_revision_requested' | 'event_cancelled' | 'event_schedule_changed' | 'event_reminder_24h' | 'event_announcement' | 'admin_finalize_reminder'"
+        type = "'event_published' | 'attendee_application_received' | 'attendee_application_reviewed' | 'attendee_registration_revoked' | 'speaker_submission_received' | 'speaker_submission_reviewed' | 'speaker_submission_revoked' | 'speaker_submission_revision_requested' | 'event_cancelled' | 'event_schedule_changed' | 'event_reminder_24h' | 'event_announcement' | 'admin_finalize_reminder' | 'co_speaker_invited'"
     )]
     pub notification_type: String,
     pub status: String,
@@ -161,6 +161,61 @@ impl AdminEmailView {
             sent_at: email.sent_at.map(rfc3339),
             failed_at: email.failed_at.map(rfc3339),
             skipped_reason: email.skipped_reason.clone(),
+        }
+    }
+}
+
+/// Scoped series or topic-tag notification subscription preference (`Finding 34`).
+#[derive(Debug, Clone, serde::Serialize, ts_rs::TS)]
+pub struct SubscriptionPreferenceView {
+    pub id: String,
+    pub kind: String,
+    pub series_id: Option<uuid::Uuid>,
+    pub series_slug: Option<String>,
+    pub series_title: Option<String>,
+    pub topic_tag: Option<String>,
+    pub email_enabled: bool,
+    pub consented_at: Option<String>,
+}
+
+impl From<crate::models::notification_preferences::ScopedSubscriptionRow>
+    for SubscriptionPreferenceView
+{
+    fn from(row: crate::models::notification_preferences::ScopedSubscriptionRow) -> Self {
+        let (id, kind) = if let Some(series_id) = row.series_pid {
+            (format!("series:{series_id}"), "series".to_string())
+        } else {
+            let tag = row.topic_tag.clone().unwrap_or_default();
+            (format!("tag:{tag}"), "topic_tag".to_string())
+        };
+        Self {
+            id,
+            kind,
+            series_id: row.series_pid,
+            series_slug: row.series_slug,
+            series_title: row.series_title,
+            topic_tag: row.topic_tag,
+            email_enabled: row.email_enabled,
+            consented_at: row.consented_at.map(crate::views::common::rfc3339),
+        }
+    }
+}
+
+/// Collection of scoped series/topic-tag notification subscriptions (`Finding 34`).
+#[derive(Debug, serde::Serialize, ts_rs::TS)]
+pub struct SubscriptionsResponse {
+    pub data: Vec<SubscriptionPreferenceView>,
+}
+
+impl SubscriptionsResponse {
+    #[must_use]
+    pub fn new(rows: &[crate::models::notification_preferences::ScopedSubscriptionRow]) -> Self {
+        Self {
+            data: rows
+                .iter()
+                .cloned()
+                .map(SubscriptionPreferenceView::from)
+                .collect(),
         }
     }
 }

@@ -1,0 +1,1 @@
+[FCAJ] You've been invited as a co-speaker for {{ event.title }}

@@ -3,13 +3,13 @@ use crate::{
         email_notifications::{
             self as email_model, ApplicationDecision, SpeakerReviewDecision,
             TYPE_ATTENDEE_APPLICATION_RECEIVED, TYPE_ATTENDEE_APPLICATION_REVIEWED,
-            TYPE_ATTENDEE_REGISTRATION_REVOKED, TYPE_SPEAKER_SUBMISSION_RECEIVED,
-            TYPE_SPEAKER_SUBMISSION_REVIEWED, TYPE_SPEAKER_SUBMISSION_REVISION_REQUESTED,
-            TYPE_SPEAKER_SUBMISSION_REVOKED,
+            TYPE_ATTENDEE_REGISTRATION_REVOKED, TYPE_CO_SPEAKER_INVITED,
+            TYPE_SPEAKER_SUBMISSION_RECEIVED, TYPE_SPEAKER_SUBMISSION_REVIEWED,
+            TYPE_SPEAKER_SUBMISSION_REVISION_REQUESTED, TYPE_SPEAKER_SUBMISSION_REVOKED,
         },
         outbox_events::{
             ATTENDEE_APPLICATION_RECEIVED, ATTENDEE_APPLICATION_REVIEWED,
-            ATTENDEE_REGISTRATION_REVOKED, SPEAKER_SUBMISSION_RECEIVED,
+            ATTENDEE_REGISTRATION_REVOKED, CO_SPEAKER_INVITED, SPEAKER_SUBMISSION_RECEIVED,
             SPEAKER_SUBMISSION_REVIEWED, SPEAKER_SUBMISSION_REVISION_REQUESTED,
             SPEAKER_SUBMISSION_REVOKED,
         },
@@ -122,6 +122,10 @@ fn single_recipient_spec(st: &SingleRecipientRenewed) -> Result<(&'static str, S
                 ),
             ))
         }
+        CO_SPEAKER_INVITED => Ok((
+            TYPE_CO_SPEAKER_INVITED,
+            email_model::co_speaker_invited_dedupe_key(st.aggregate_id),
+        )),
         _ => Err(DbErr::Custom("outbox:unknown_event_type".to_string())),
     }
 }
@@ -159,6 +163,22 @@ const TARGET_FROM_SUBMISSION: &str = r"SELECT p.user_id, p.event_id, u.email, e.
       JOIN events e ON e.id = p.event_id
       JOIN users u ON u.id = p.user_id
      WHERE s.id = $1::bigint";
+
+const TARGET_FROM_CO_SPEAKER: &str = r"SELECT cs.user_id, cs.event_id, u.email, e.title AS event_title,
+           (u.status = 'active' AND u.email_verified_at IS NOT NULL) AS in_app_eligible,
+           (u.status = 'active'
+            AND u.email_verified_at IS NOT NULL
+            AND (NOT $5::boolean OR u.email_ownership_verified_at IS NOT NULL)
+            AND NOT EXISTS (
+                SELECT 1
+                  FROM email_suppressions es
+                 WHERE es.email_normalized = lower(btrim(u.email))
+                   AND es.active = true
+            )) AS email_eligible
+      FROM speaker_submission_co_speakers cs
+      JOIN events e ON e.id = cs.event_id
+      JOIN users u ON u.id = cs.user_id
+     WHERE cs.id = $1::bigint";
 
 fn in_app_copy_for_single_recipient(
     event_type: &str,
@@ -214,6 +234,11 @@ fn in_app_copy_for_single_recipient(
             "Organizers requested revisions to your speaker proposal for ",
             ".",
         ),
+        CO_SPEAKER_INVITED => (
+            "Co-speaker invitation received",
+            "You have been invited as a co-speaker for ",
+            ".",
+        ),
         _ => ("Event notification", "You have an update regarding ", "."),
     }
 }
@@ -238,10 +263,18 @@ pub async fn create_single_recipient_in_tx(
             | SPEAKER_SUBMISSION_REVOKED
             | SPEAKER_SUBMISSION_REVISION_REQUESTED
     );
-    let target_sql = if is_submission {
+    let is_co_speaker = st.event_type.as_str() == CO_SPEAKER_INVITED;
+    let target_sql = if is_co_speaker {
+        TARGET_FROM_CO_SPEAKER
+    } else if is_submission {
         TARGET_FROM_SUBMISSION
     } else {
         TARGET_FROM_APPLICATION
+    };
+    let in_app_target_path = if is_co_speaker {
+        "'/me/submissions'"
+    } else {
+        "'/me/participations'"
     };
 
     let row = tx
@@ -257,7 +290,7 @@ ins_in_app AS (
     SELECT gen_random_uuid(), t.user_id, t.event_id, $3::bigint, $2::text, $4::text,
            $6::text,
            $7::text || COALESCE(NULLIF(left(btrim(regexp_replace(t.event_title, E'[\r\n\t]+', ' ', 'g')), 140), ''), 'this event') || $8::text,
-           '/me/participations', now(), now()
+           {in_app_target_path}, now(), now()
       FROM target t
      WHERE t.in_app_eligible
     ON CONFLICT (dedupe_key) DO NOTHING

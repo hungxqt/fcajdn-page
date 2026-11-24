@@ -504,9 +504,98 @@ pub struct PublicProgramItemView {
     pub session_room: Option<String>,
     pub display_order: i32,
     pub speaker: PublicProgramSpeakerView,
+    pub co_speakers: Vec<PublicProgramSpeakerView>,
     pub shared_slide: Option<SharedSlideProgramView>,
     pub recording_url: Option<String>,
     pub repo_url: Option<String>,
+}
+
+/// Co-speaker entry attached to an author/admin submission view (`Finding 31`).
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct CoSpeakerInviteView {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub name: String,
+    pub email: String,
+    #[ts(type = "'pending' | 'accepted' | 'declined' | 'revoked'")]
+    pub status: String,
+    pub speaker_bio: Option<String>,
+    pub invited_by_name: String,
+    pub responded_at: Option<String>,
+    pub created_at: String,
+}
+
+impl CoSpeakerInviteView {
+    #[must_use]
+    pub fn from_row(
+        row: &crate::services::speaker_submissions::co_speakers::SubmissionCoSpeakerRow,
+    ) -> Self {
+        Self {
+            id: row.invite.pid,
+            user_id: row.user.pid,
+            name: row.user.name.clone(),
+            email: row.user.email.clone(),
+            status: row.invite.status.clone(),
+            speaker_bio: row.invite.speaker_bio.clone(),
+            invited_by_name: row.invited_by.name.clone(),
+            responded_at: row.invite.responded_at.map(rfc3339),
+            created_at: rfc3339(row.invite.created_at),
+        }
+    }
+}
+
+/// Co-speaker invitation addressed to the signed-in user (`Finding 31`).
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct MyCoSpeakerInvitationView {
+    pub id: Uuid,
+    #[ts(type = "'pending' | 'accepted' | 'declined' | 'revoked'")]
+    pub status: String,
+    pub speaker_bio: Option<String>,
+    pub submission_id: Uuid,
+    pub topic_title: String,
+    pub submission_status: String,
+    pub session_starts_at: Option<String>,
+    pub session_ends_at: Option<String>,
+    pub session_room: Option<String>,
+    pub event_id: Uuid,
+    pub event_title: String,
+    pub event_status: String,
+    pub event_starts_at: String,
+    pub event_ends_at: String,
+    pub invited_by_id: Uuid,
+    pub invited_by_name: String,
+    pub participation_id: Option<Uuid>,
+    pub responded_at: Option<String>,
+    pub created_at: String,
+}
+
+impl MyCoSpeakerInvitationView {
+    #[must_use]
+    pub fn from_row(
+        row: &crate::models::speaker_submission_co_speakers::MyCoSpeakerInvitationRow,
+    ) -> Self {
+        Self {
+            id: row.invite_pid,
+            status: row.invite_status.clone(),
+            speaker_bio: row.speaker_bio.clone(),
+            submission_id: row.submission_pid,
+            topic_title: row.submission_topic_title.clone(),
+            submission_status: row.submission_status.clone(),
+            session_starts_at: row.session_starts_at.map(rfc3339),
+            session_ends_at: row.session_ends_at.map(rfc3339),
+            session_room: row.session_room.clone(),
+            event_id: row.event_pid,
+            event_title: row.event_title.clone(),
+            event_status: row.event_status.clone(),
+            event_starts_at: rfc3339(row.event_starts_at),
+            event_ends_at: rfc3339(row.event_ends_at),
+            invited_by_id: row.invited_by_pid,
+            invited_by_name: row.invited_by_name.clone(),
+            participation_id: row.co_speaker_participation_pid,
+            responded_at: row.responded_at.map(rfc3339),
+            created_at: rfc3339(row.created_at),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -553,6 +642,10 @@ mod tests {
             banner_version: 0,
             recap_markdown: None,
             recording_url: None,
+            series_id: None,
+            topic_tags: Vec::new(),
+            qa_enabled: true,
+            qa_require_check_in: false,
             created_at: now,
             updated_at: now,
         }
@@ -634,6 +727,7 @@ mod tests {
             repo_url: None,
             resources_locked_by_admin: false,
             private_notes: None,
+            topic_request_id: None,
             submitted_at: now,
             created_at: now,
             updated_at: now,
@@ -723,6 +817,7 @@ mod tests {
             repo_url: None,
             resources_locked_by_admin: false,
             private_notes: None,
+            topic_request_id: None,
             submitted_at: now,
             created_at: now,
             updated_at: now,

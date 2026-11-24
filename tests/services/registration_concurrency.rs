@@ -1670,6 +1670,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             attendee_reason: None,
             speaker_share_slides: None,
             save_as_default_bio: None,
+            topic_request_id: None,
         },
     )
     .await
@@ -1701,6 +1702,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             attendee_reason: None,
             speaker_share_slides: None,
             save_as_default_bio: None,
+            topic_request_id: None,
         },
     )
     .await
@@ -1731,6 +1733,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             attendee_reason: None,
             speaker_share_slides: None,
             save_as_default_bio: None,
+            topic_request_id: None,
         },
     )
     .await
@@ -1760,6 +1763,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             attendee_reason: None,
             speaker_share_slides: None,
             save_as_default_bio: None,
+            topic_request_id: None,
         },
     )
     .await

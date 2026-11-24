@@ -65,6 +65,8 @@ static speaker_submission_revoked: Dir<'_> =
 static speaker_submission_revision_requested: Dir<'_> = include_dir!(
     "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/speaker_submission_revision_requested"
 );
+static co_speaker_invited: Dir<'_> =
+    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/co_speaker_invited");
 static event_cancelled: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_cancelled");
 static event_schedule_changed: Dir<'_> =
@@ -292,6 +294,17 @@ pub struct AdminFinalizeReminderMail<'a> {
     pub event_pid: Uuid,
     pub event_title: &'a str,
     pub pending_count: i64,
+}
+
+/// Transactional co-speaker invitation email (`co_speaker_invited`, Wave 5 Finding 31).
+#[derive(Debug)]
+pub struct CoSpeakerInvitedMail<'a> {
+    pub to: &'a str,
+    pub recipient_name: &'a str,
+    pub email_pid: Uuid,
+    pub event_title: &'a str,
+    pub topic_title: &'a str,
+    pub inviter_name: &'a str,
 }
 
 /// Transactional organizer announcement broadcast (`event_announcement`, Wave 3 Finding 15).
@@ -840,6 +853,32 @@ impl EventNotificationMailer {
         )
     }
 
+    /// Render the transactional `co_speaker_invited` email (Wave 5 Finding 31).
+    ///
+    /// # Errors
+    /// `AppError::Internal` when a template fails to render.
+    pub fn build_co_speaker_invited(
+        settings: &AppSettings,
+        input: &CoSpeakerInvitedMail<'_>,
+    ) -> Result<Email, AppError> {
+        let frontend = settings.frontend_url.trim_end_matches('/');
+        let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
+        context.insert("recipient_name", input.recipient_name);
+        context.insert("event", &json!({ "title": input.event_title }));
+        context.insert("topic_title", input.topic_title);
+        context.insert("inviter_name", input.inviter_name);
+        context.insert("invitations_url", &format!("{frontend}/me/submissions"));
+
+        render_from_dir(
+            settings,
+            &co_speaker_invited,
+            &context,
+            input.to,
+            input.email_pid,
+        )
+    }
+
     /// Render an organizer event announcement email (`event_announcement`, Wave 3 Finding 15).
     /// Never includes `online_url`; every user-supplied value is escaped via Tera `escape_html`.
     ///
@@ -1128,6 +1167,7 @@ mod tests {
                 mfa_issuer: "EventHub".to_string(),
                 mfa_challenge_ttl_seconds: 300,
                 mfa_setup_ttl_minutes: 30,
+                unverified_reclaim_after_minutes: 1440,
             },
             auth_email: AuthEmailSettings {
                 max_retries: 3,
@@ -1149,6 +1189,8 @@ mod tests {
             metrics: Default::default(),
             event_staff: Default::default(),
             http_rate_limit: Default::default(),
+            calendar_feeds: Default::default(),
+            live_interaction: Default::default(),
         }
     }
 
@@ -1438,6 +1480,21 @@ mod tests {
                         event_pid,
                         event_title: title,
                         pending_count: 3,
+                    },
+                )
+                .unwrap(),
+            ),
+            (
+                "co_speaker_invited",
+                EventNotificationMailer::build_co_speaker_invited(
+                    &s,
+                    &CoSpeakerInvitedMail {
+                        to: "lan@example.test",
+                        recipient_name: name,
+                        email_pid,
+                        event_title: title,
+                        topic_title: topic,
+                        inviter_name: "Minh",
                     },
                 )
                 .unwrap(),
@@ -1881,7 +1938,7 @@ mod tests {
     #[test]
     fn every_mail_is_clean_english_with_hyperlinked_phrases_only() {
         let mails = all_mails("Rust Night", "Lan");
-        assert_eq!(mails.len(), 14);
+        assert_eq!(mails.len(), 15);
         for (label, mail) in &mails {
             assert!(
                 mail.subject.starts_with("[FCAJ] "),

@@ -52,20 +52,20 @@ pub struct Model {
     pub email_change_request_tv: Option<i32>,
     pub email_change_generation: i32,
     pub deactivated_at: Option<DateTimeWithTimeZone>,
-    pub headline: Option<String>,
-    pub default_speaker_bio: Option<String>,
-    pub github_url: Option<String>,
-    pub linkedin_url: Option<String>,
-    pub website_url: Option<String>,
-    pub mfa_enabled_at: Option<DateTimeWithTimeZone>,
-    pub mfa_challenge_token_hash: Option<String>,
-    pub mfa_challenge_expires_at: Option<DateTimeWithTimeZone>,
     pub occupation_status: Option<String>,
     pub school_name: Option<String>,
     pub cloud_experience_band: Option<String>,
     pub job_title: Option<String>,
     pub company_name: Option<String>,
+    pub linkedin_url: Option<String>,
     pub facebook_url: Option<String>,
+    pub headline: Option<String>,
+    pub default_speaker_bio: Option<String>,
+    pub github_url: Option<String>,
+    pub website_url: Option<String>,
+    pub mfa_enabled_at: Option<DateTimeWithTimeZone>,
+    pub mfa_challenge_token_hash: Option<String>,
+    pub mfa_challenge_expires_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -74,6 +74,8 @@ pub enum Relation {
     AdminAuditLogs,
     #[sea_orm(has_many = "super::attendee_applications::Entity")]
     AttendeeApplications,
+    #[sea_orm(has_many = "super::community_topic_votes::Entity")]
+    CommunityTopicVotes,
     #[sea_orm(has_many = "super::email_notifications::Entity")]
     EmailNotifications,
     #[sea_orm(has_many = "super::email_ownership_policies::Entity")]
@@ -92,6 +94,16 @@ pub enum Relation {
     EventFeedbacks,
     #[sea_orm(has_many = "super::event_participations::Entity")]
     EventParticipations,
+    #[sea_orm(has_many = "super::event_presence::Entity")]
+    EventPresence,
+    #[sea_orm(has_many = "super::event_question_upvotes::Entity")]
+    EventQuestionUpvotes,
+    #[sea_orm(has_many = "super::event_reactions::Entity")]
+    EventReactions,
+    #[sea_orm(has_many = "super::event_series::Entity")]
+    EventSeries,
+    #[sea_orm(has_many = "super::event_venue_maps::Entity")]
+    EventVenueMaps,
     #[sea_orm(has_many = "super::notification_preferences::Entity")]
     NotificationPreferences,
     #[sea_orm(has_one = "super::speaker_profiles::Entity")]
@@ -104,12 +116,24 @@ pub enum Relation {
     SpeakerSubmissions,
     #[sea_orm(has_many = "super::user_avatars::Entity")]
     UserAvatars,
+    #[sea_orm(has_many = "super::user_badges::Entity")]
+    UserBadges,
+    #[sea_orm(has_one = "super::user_calendar_feeds::Entity")]
+    UserCalendarFeeds,
+    #[sea_orm(has_many = "super::user_event_recaps::Entity")]
+    UserEventRecaps,
     #[sea_orm(has_many = "super::user_notifications::Entity")]
     UserNotifications,
+    #[sea_orm(has_many = "super::user_passkeys::Entity")]
+    UserPasskeys,
     #[sea_orm(has_many = "super::user_recovery_codes::Entity")]
     UserRecoveryCodes,
+    #[sea_orm(has_many = "super::user_sessions::Entity")]
+    UserSessions,
     #[sea_orm(has_one = "super::user_totp_credentials::Entity")]
     UserTotpCredentials,
+    #[sea_orm(has_many = "super::user_ui_hint_dismissals::Entity")]
+    UserUiHintDismissals,
     #[sea_orm(
         belongs_to = "Entity",
         from = "Column::StatusChangedBy",
@@ -118,6 +142,8 @@ pub enum Relation {
         on_delete = "SetNull"
     )]
     SelfRef,
+    #[sea_orm(has_many = "super::webauthn_challenges::Entity")]
+    WebauthnChallenges,
 }
 
 impl Related<super::admin_audit_logs::Entity> for Entity {
@@ -129,6 +155,12 @@ impl Related<super::admin_audit_logs::Entity> for Entity {
 impl Related<super::attendee_applications::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::AttendeeApplications.def()
+    }
+}
+
+impl Related<super::community_topic_votes::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::CommunityTopicVotes.def()
     }
 }
 
@@ -186,6 +218,36 @@ impl Related<super::event_participations::Entity> for Entity {
     }
 }
 
+impl Related<super::event_presence::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventPresence.def()
+    }
+}
+
+impl Related<super::event_question_upvotes::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventQuestionUpvotes.def()
+    }
+}
+
+impl Related<super::event_reactions::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventReactions.def()
+    }
+}
+
+impl Related<super::event_series::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventSeries.def()
+    }
+}
+
+impl Related<super::event_venue_maps::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventVenueMaps.def()
+    }
+}
+
 impl Related<super::notification_preferences::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::NotificationPreferences.def()
@@ -222,9 +284,33 @@ impl Related<super::user_avatars::Entity> for Entity {
     }
 }
 
+impl Related<super::user_badges::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::UserBadges.def()
+    }
+}
+
+impl Related<super::user_calendar_feeds::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::UserCalendarFeeds.def()
+    }
+}
+
+impl Related<super::user_event_recaps::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::UserEventRecaps.def()
+    }
+}
+
 impl Related<super::user_notifications::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::UserNotifications.def()
+    }
+}
+
+impl Related<super::user_passkeys::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::UserPasskeys.def()
     }
 }
 
@@ -234,8 +320,53 @@ impl Related<super::user_recovery_codes::Entity> for Entity {
     }
 }
 
+impl Related<super::user_sessions::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::UserSessions.def()
+    }
+}
+
 impl Related<super::user_totp_credentials::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::UserTotpCredentials.def()
+    }
+}
+
+impl Related<super::user_ui_hint_dismissals::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::UserUiHintDismissals.def()
+    }
+}
+
+impl Related<super::webauthn_challenges::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::WebauthnChallenges.def()
+    }
+}
+
+impl Related<super::community_topic_requests::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::community_topic_votes::Relation::CommunityTopicRequests.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(super::community_topic_votes::Relation::Users.def().rev())
+    }
+}
+
+impl Related<super::event_questions::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::event_question_upvotes::Relation::EventQuestions.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(super::event_question_upvotes::Relation::Users.def().rev())
+    }
+}
+
+impl Related<super::events::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::event_presence::Relation::Events.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(super::event_presence::Relation::Users.def().rev())
     }
 }

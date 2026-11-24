@@ -56,6 +56,8 @@ pub struct EventListQuery {
     ))]
     pub q: Option<String>,
     pub sort: Option<String>,
+    pub series: Option<String>,
+    pub tag: Option<String>,
     #[serde(flatten)]
     #[validate(nested)]
     pub page: PageParams,
@@ -76,6 +78,8 @@ impl EventListQuery {
                 location_type: self.location_type,
                 q: self.q,
                 sort: self.sort,
+                series: self.series,
+                tag: self.tag,
             },
         )?;
         Ok((filter, self.page))
@@ -94,6 +98,8 @@ pub struct PublicEventListQuery {
     #[validate(length(min = 2, max = 100, message = "q phải từ 2 đến 100 ký tự."))]
     pub q: Option<String>,
     pub sort: Option<String>,
+    pub series: Option<String>,
+    pub tag: Option<String>,
     #[serde(flatten)]
     #[validate(nested)]
     pub page: PublicPageParams,
@@ -114,6 +120,8 @@ impl PublicEventListQuery {
                 location_type: self.location_type,
                 q: self.q,
                 sort: self.sort,
+                series: self.series,
+                tag: self.tag,
             },
         )?;
         Ok((filter, self.page.to_page_params()))
@@ -129,10 +137,19 @@ pub async fn summary_list(
     page: loco_rs::model::query::PageResponse<Model>,
 ) -> std::result::Result<ListResponse<EventSummaryView>, AppError> {
     let event_ids: Vec<i64> = page.page.iter().map(|e| e.id).collect();
+    let series_ids: Vec<i64> = page.page.iter().filter_map(|e| e.series_id).collect();
     let banners = event_banners::Model::find_active_for_events(&ctx.db, &event_ids).await?;
+    let series_map =
+        crate::models::event_series::Model::find_map_by_ids(&ctx.db, &series_ids).await?;
     Ok(ListResponse::from_page(page, |event| {
         let banner = banners.get(&event.id);
-        EventSummaryView::new(&event).with_banner(banner)
+        let series = event
+            .series_id
+            .and_then(|sid| series_map.get(&sid))
+            .map(crate::views::event_series::EventSeriesSummaryView::from_model);
+        EventSummaryView::new(&event)
+            .with_banner(banner)
+            .with_series(series)
     }))
 }
 
@@ -173,6 +190,13 @@ async fn show(
     .map(crate::views::intake_questions::IntakeQuestionView::from)
     .collect();
     let banner_version = found.event.banner_version;
+    let series = match found.event.series_id {
+        Some(sid) => crate::models::event_series::Model::find_map_by_ids(&ctx.db, &[sid])
+            .await?
+            .get(&sid)
+            .map(crate::views::event_series::EventSeriesSummaryView::from_model),
+        None => None,
+    };
     let view = EventView::new(
         &found.event,
         found.viewer_is_admin,
@@ -181,6 +205,7 @@ async fn show(
     )
     .with_banner(banner.as_ref())
     .with_staff_role(found.viewer_staff_role)
+    .with_series(series)
     .with_intake_questions(intake_questions);
     // The body carries per-viewer live data (participation, registration window state), so the
     // validator is derived from the serialized body and never from the banner version alone.
@@ -241,6 +266,21 @@ async fn program(
                 website_url: row.speaker_website_url,
                 has_portfolio: row.speaker_has_portfolio,
             },
+            co_speakers: row
+                .co_speakers
+                .into_iter()
+                .map(|cs| PublicProgramSpeakerView {
+                    id: cs.pid,
+                    name: cs.name,
+                    headline: cs.headline,
+                    bio: cs.bio,
+                    avatar_url: cs.avatar_url,
+                    github_url: cs.github_url,
+                    linkedin_url: cs.linkedin_url,
+                    website_url: cs.website_url,
+                    has_portfolio: cs.has_portfolio,
+                })
+                .collect(),
             shared_slide: row.shared_slide.map(|s| SharedSlideProgramView {
                 original_filename: s.original_filename,
                 file_kind: s.file_kind,

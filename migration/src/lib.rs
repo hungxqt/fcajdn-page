@@ -57,6 +57,8 @@ mod m20261121_000003_preserve_speaker_withdrawal_timestamps;
 mod m20261122_141653_curated_registration_phase2_contract;
 mod m20261123_121327_add_attendee_revoked_status;
 mod m20261123_163915_user_sessions;
+mod m20261124_081709_add_wave5_core_features;
+mod m20261124_081737_add_wave5_engagement_and_hard_delete;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -117,6 +119,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20262007_000001_add_event_intake_questions::Migration),
             Box::new(m20261123_121327_add_attendee_revoked_status::Migration),
             Box::new(m20261123_163915_user_sessions::Migration),
+            Box::new(m20261124_081709_add_wave5_core_features::Migration),
+            Box::new(m20261124_081737_add_wave5_engagement_and_hard_delete::Migration),
             // inject-above (do not remove this comment)
         ]
     }

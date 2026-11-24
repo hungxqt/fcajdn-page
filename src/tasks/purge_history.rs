@@ -81,6 +81,8 @@ pub async fn purge<C: ConnectionTrait>(
             crate::errors::AppError::Internal(msg) => DbErr::Custom(msg),
             other => DbErr::Custom(other.to_string()),
         })?;
+    let _webauthn_purged =
+        crate::models::webauthn_challenges::Model::purge_stale(db, http_rl_batch).await?;
     Ok(PurgeReport {
         outbox_events: outbox,
         email_notifications: emails,

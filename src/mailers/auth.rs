@@ -164,6 +164,7 @@ mod tests {
                 mfa_issuer: "EventHub".to_string(),
                 mfa_challenge_ttl_seconds: 300,
                 mfa_setup_ttl_minutes: 30,
+                unverified_reclaim_after_minutes: 1440,
             },
             auth_email: AuthEmailSettings {
                 max_retries: 3,
@@ -185,6 +186,8 @@ mod tests {
             metrics: Default::default(),
             event_staff: Default::default(),
             http_rate_limit: Default::default(),
+            calendar_feeds: Default::default(),
+            live_interaction: Default::default(),
         }
     }
 

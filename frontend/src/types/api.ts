@@ -156,7 +156,7 @@ export interface ErrorDetailBody {
 export type EventStatus = 'draft' | 'published' | 'cancelled' | 'completed';
 export type LocationType = 'in_person' | 'online' | 'hybrid';
 
-export type ViewerParticipationType = 'attendee' | 'speaker';
+export type ViewerParticipationType = 'attendee' | 'speaker' | 'co_speaker';
 export type EventViewerView = ViewerView;
 
 /** Admin-only event figures: the real room limit and the pending application count. */
@@ -417,6 +417,10 @@ export interface EventMutationPayload {
   speaker_application_closes_at?: string | null;
   speaker_materials_closes_at?: string | null;
   max_speakers?: number | null;
+  series_id?: string | null;
+  topic_tags?: string[];
+  qa_enabled?: boolean;
+  qa_require_check_in?: boolean;
 }
 
 export interface SubmissionPayload {
@@ -430,6 +434,7 @@ export interface SubmissionPayload {
   apply_as_attendee?: boolean;
   attendee_reason?: string | null;
   save_as_default_bio?: boolean;
+  topic_request_id?: string | null;
 }
 
 export interface UpsertEventFeedbackPayload {
@@ -630,4 +635,159 @@ export interface SyncCheckInEntryInput {
 
 export interface SyncCheckInsPayload {
   entries: SyncCheckInEntryInput[];
+}
+
+// ============================================================================
+// Wave 5: Sessions, Passkeys, Data Export, Co-Speakers, Q&A, Analytics, Series,
+// Calendar Feeds, Topic Bank, Badges, Reactions, Presence, Venue Maps, Recaps, UI Hints
+// ============================================================================
+
+import type {
+  ActiveSessionView,
+  ActiveSessionsListResponse,
+  AdminAnalyticsOverviewView,
+  AdminLiveEventAnalyticsView,
+  CoSpeakerInviteView,
+  EventPresenceSummaryView,
+  EventQuestionListResponse,
+  EventQuestionView,
+  EventReactionsSummaryView,
+  EventSeriesDetailView,
+  EventSeriesListResponse,
+  EventSeriesSummaryView,
+  EventSeriesView,
+  EventVenueMapView,
+  MyBadgesResponse,
+  MyCalendarFeedView,
+  MyCoSpeakerInvitationView,
+  PasskeyAuthenticationOptionsResponse,
+  PasskeyRegistrationOptionsResponse,
+  PasskeyView,
+  PasskeysListResponse,
+  PersonalDataExportView,
+  QuestionUpvoteResponseView,
+  SessionRenewResponse,
+  SubscriptionPreferenceView,
+  SubscriptionsResponse,
+  TopicRequestView,
+  TopicVoteResponseView,
+  UiHintsResponse,
+  UserBadgeView,
+  UserEventRecapView,
+  VenueMapZone,
+} from './generated';
+
+export type {
+  ActiveSessionView,
+  ActiveSessionsListResponse,
+  AdminAnalyticsOverviewView,
+  AdminLiveEventAnalyticsView,
+  CoSpeakerInviteView,
+  EventPresenceSummaryView,
+  EventQuestionListResponse,
+  EventQuestionView,
+  EventReactionsSummaryView,
+  EventSeriesDetailView,
+  EventSeriesListResponse,
+  EventSeriesSummaryView,
+  EventSeriesView,
+  EventVenueMapView,
+  MyBadgesResponse,
+  MyCalendarFeedView,
+  MyCoSpeakerInvitationView,
+  PasskeyAuthenticationOptionsResponse,
+  PasskeyRegistrationOptionsResponse,
+  PasskeyView,
+  PasskeysListResponse,
+  PersonalDataExportView,
+  QuestionUpvoteResponseView,
+  SessionRenewResponse,
+  SubscriptionPreferenceView,
+  SubscriptionsResponse,
+  TopicRequestView,
+  TopicVoteResponseView,
+  UiHintsResponse,
+  UserBadgeView,
+  UserEventRecapView,
+  VenueMapZone,
+};
+
+export type ReactionKind = 'applause' | 'insightful' | 'question' | 'fire' | 'heart';
+export type PresenceSurface = 'event' | 'qa' | 'program';
+export type TopicRequestStatus = TopicRequestView['status'];
+export type QuestionModerationStatus = 'open' | 'answered' | 'hidden';
+
+export interface FinishPasskeyRegistrationPayload {
+  challenge_id: string;
+  nickname?: string | null;
+  credential: Record<string, unknown>;
+}
+
+export interface FinishPasskeyAuthenticationPayload {
+  challenge_id: string;
+  credential: Record<string, unknown>;
+}
+
+export interface InviteCoSpeakerPayload {
+  email: string;
+}
+
+export interface AcceptCoSpeakerPayload {
+  speaker_bio?: string | null;
+}
+
+export interface UpsertNotificationSubscriptionPayload {
+  series_id?: string | null;
+  topic_tag?: string | null;
+  email_enabled?: boolean;
+}
+
+export interface CreateSeriesPayload {
+  slug: string;
+  title: string;
+  description?: string | null;
+  region?: string | null;
+}
+
+export interface UpdateSeriesPayload {
+  slug?: string;
+  title?: string;
+  description?: string | null;
+  region?: string | null;
+  is_archived?: boolean;
+}
+
+export interface CreateTopicRequestPayload {
+  title: string;
+  description?: string | null;
+  tags?: string[];
+}
+
+export interface UpdateTopicRequestPayload {
+  title?: string;
+  description?: string | null;
+  tags?: string[];
+}
+
+export interface ModerateTopicRequestPayload {
+  status: TopicRequestStatus;
+  target_event_id?: string | null;
+}
+
+export interface CreateQuestionPayload {
+  body: string;
+  is_anonymous?: boolean;
+  submission_id?: string | null;
+}
+
+export interface ModerateQuestionPayload {
+  is_pinned?: boolean;
+  status?: QuestionModerationStatus;
+}
+
+export interface UpsertVenueMapPayload {
+  title: string;
+  width: number;
+  height: number;
+  zones: VenueMapZone[];
 }

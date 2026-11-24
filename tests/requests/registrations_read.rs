@@ -863,6 +863,7 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                     "checked_in": false
                 },
                 "speaker_participation": null,
+                "co_speaker_participation": null,
                 "can_manage": false,
                 "staff_role": null
             })
@@ -874,6 +875,7 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                 "participation": null,
                 "attendee_participation": null,
                 "speaker_participation": null,
+                "co_speaker_participation": null,
                 "can_manage": false,
                 "staff_role": null
             })
@@ -885,6 +887,7 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                 "participation": null,
                 "attendee_participation": null,
                 "speaker_participation": null,
+                "co_speaker_participation": null,
                 "can_manage": false,
                 "staff_role": null
             })

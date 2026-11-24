@@ -55,6 +55,7 @@ interface AuthContextValue {
     code?: string;
     recoveryCode?: string;
   }) => Promise<UserView>;
+  completePasskeyLogin: (response: LoginResponse) => UserView;
   register: (params: {
     email: string;
     password: string;
@@ -426,6 +427,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [applyUserState, cancelPendingMeFetch, postAuthBroadcast],
   );
 
+  const completePasskeyLogin = useCallback(
+    (data: LoginResponse): UserView => {
+      setSuspendedReason(null);
+      setDeactivatedReason(null);
+      updateSessionError(null);
+      cancelPendingMeFetch();
+      clearAvatarCache();
+      if (data.csrf_token) {
+        setCsrfToken(data.csrf_token);
+      }
+      applyUserState(data.user);
+      postAuthBroadcast({ type: 'login', userId: data.user.id });
+      return data.user;
+    },
+    [applyUserState, cancelPendingMeFetch, postAuthBroadcast, updateSessionError],
+  );
+
   const register = useCallback(
     async (params: {
       email: string;
@@ -476,6 +494,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isAdmin: user?.role === 'admin',
       login,
       completeMfaLogin,
+      completePasskeyLogin,
       register,
       logout,
       logoutAll,
@@ -493,6 +512,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       adminMfaEnrollmentRequired,
       login,
       completeMfaLogin,
+      completePasskeyLogin,
       register,
       logout,
       logoutAll,

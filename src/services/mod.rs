@@ -1,5 +1,6 @@
 // Application services (identity, auth_email, ...). Transaction boundaries live here (design 5.5, 5.6).
 
+pub mod admin_analytics;
 pub mod admin_audit_logs;
 pub mod admin_manual_emails;
 pub mod admin_notifications;
@@ -8,18 +9,23 @@ pub mod announcements;
 pub mod auth_email;
 pub mod avatar_codec;
 pub mod avatars;
+pub mod badges;
 pub mod cookies;
 pub mod csrf;
+pub mod data_export;
 pub mod email_deliverability;
 pub mod email_notifications;
 pub mod email_ownership_policies;
 pub mod event_banners;
+pub mod event_qa;
+pub mod event_series;
 pub mod event_staff;
 pub mod events;
 pub mod feedback;
 pub mod http_rate_limit;
 pub mod icalendar;
 pub mod identity;
+pub mod live_interaction;
 pub mod metrics;
 pub mod notification_preferences;
 pub mod ops;
@@ -27,15 +33,20 @@ pub mod outbox;
 pub mod participation;
 pub mod participation_tracking;
 pub mod rate_limiter;
+pub mod recaps;
 pub mod registrations;
 pub mod seo;
 pub mod speaker_submissions;
 pub mod speakers;
 pub mod submission_files;
 pub mod tokens;
+pub mod topic_bank;
 pub mod totp_mfa;
+pub mod ui_hints;
 pub mod unsubscribe_tokens;
 pub mod user_notifications;
+pub mod venue_maps;
+pub mod webauthn;
 
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, QuerySelect, TransactionTrait,

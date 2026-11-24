@@ -91,7 +91,9 @@ pub fn can_view_online_url(is_admin: bool, viewer_participation: Option<(&str, &
     }
     matches!(
         viewer_participation,
-        Some(("attendee", "registered")) | Some(("speaker", "approved"))
+        Some(("attendee", "registered"))
+            | Some(("speaker", "approved"))
+            | Some(("co_speaker", "approved"))
     )
 }
 
@@ -340,7 +342,9 @@ pub fn can_download_shared_program_slide(
         && (actor.role == Role::Admin
             || matches!(
                 viewer_participation,
-                Some(("attendee", "registered")) | Some(("speaker", "approved"))
+                Some(("attendee", "registered"))
+                    | Some(("speaker", "approved"))
+                    | Some(("co_speaker", "approved"))
             ))
 }
 
@@ -651,7 +655,7 @@ pub fn can_issue_certificate(
     }
     match (participation_type, participation_status) {
         ("attendee", "registered") => has_check_in,
-        ("speaker", "approved") => true,
+        ("speaker" | "co_speaker", "approved") => true,
         _ => false,
     }
 }

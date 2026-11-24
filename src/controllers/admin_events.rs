@@ -170,6 +170,14 @@ pub struct CreateEventParams {
         message = "The speaker limit must be between 1 and 1,000."
     ))]
     pub max_speakers: Option<i64>,
+    #[serde(default)]
+    pub series_id: Option<String>,
+    #[serde(default)]
+    pub topic_tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub qa_enabled: Option<bool>,
+    #[serde(default)]
+    pub qa_require_check_in: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize, Validate)]
@@ -213,6 +221,14 @@ pub struct UpdateEventParams {
     pub speaker_materials_closes_at: Option<Option<DateTime<FixedOffset>>>,
     #[serde(default, deserialize_with = "double_option")]
     pub max_speakers: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub series_id: Option<Option<String>>,
+    #[serde(default)]
+    pub topic_tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub qa_enabled: Option<bool>,
+    #[serde(default)]
+    pub qa_require_check_in: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -356,8 +372,16 @@ async fn admin_event_view(
             .iter()
             .map(crate::views::intake_questions::IntakeQuestionView::from)
             .collect();
+    let series = match event.series_id {
+        Some(sid) => crate::models::event_series::Model::find_map_by_ids(&ctx.db, &[sid])
+            .await?
+            .get(&sid)
+            .map(crate::views::event_series::EventSeriesSummaryView::from_model),
+        None => None,
+    };
     Ok(AdminEventView::from_counts(event, counts)
         .with_banner(banner.as_ref())
+        .with_series(series)
         .with_intake_questions(intake_questions))
 }
 
@@ -371,9 +395,19 @@ async fn index(
     let (filter, page) = query.into_filter(ListScope::Own)?;
     let rows = events::list_admin_with_pending_counts(&ctx, &admin.actor, filter, &page).await?;
     let event_ids: Vec<i64> = rows.page.iter().map(|r| r.event.id).collect();
+    let series_ids: Vec<i64> = rows.page.iter().filter_map(|r| r.event.series_id).collect();
     let banners = event_banners::Model::find_active_for_events(&ctx.db, &event_ids).await?;
+    let series_map =
+        crate::models::event_series::Model::find_map_by_ids(&ctx.db, &series_ids).await?;
     format::json(ListResponse::from_page(rows, |row| {
-        AdminEventSummaryView::from_row(&row).with_banner(banners.get(&row.event.id))
+        let series = row
+            .event
+            .series_id
+            .and_then(|sid| series_map.get(&sid))
+            .map(crate::views::event_series::EventSeriesSummaryView::from_model);
+        AdminEventSummaryView::from_row(&row)
+            .with_banner(banners.get(&row.event.id))
+            .with_series(series)
     }))
 }
 
@@ -448,6 +482,17 @@ async fn create(
         .venue_capacity_limit
         .map(|v| parse_venue_limit_i32(&ctx, v, Some(cap_i32)))
         .transpose()?;
+    if let Some(ref tags) = params.topic_tags {
+        let _ = crate::models::events::sanitize_event_topic_tags(tags.clone())?;
+    }
+    if let Some(ref raw_series) = params.series_id {
+        let s_pid =
+            uuid::Uuid::parse_str(raw_series.trim()).map_err(|_| AppError::EventSeriesNotFound)?;
+        let found = crate::models::event_series::Model::find_by_pid(&ctx.db, s_pid).await?;
+        if found.is_none() {
+            return Err(AppError::EventSeriesNotFound.into());
+        }
+    }
 
     let event = events::create(
         &ctx,
@@ -474,6 +519,10 @@ async fn create(
         || params.speaker_application_closes_at.is_some()
         || params.speaker_materials_closes_at.is_some()
         || params.max_speakers.is_some()
+        || params.series_id.is_some()
+        || params.topic_tags.is_some()
+        || params.qa_enabled.is_some()
+        || params.qa_require_check_in.is_some()
     {
         events::update(
             &ctx,
@@ -489,6 +538,10 @@ async fn create(
                     .speaker_materials_closes_at
                     .map(|d| Some(utc(d))),
                 max_speakers: params.max_speakers.map(capacity_i32).transpose()?.map(Some),
+                series_id: params.series_id.map(Some),
+                topic_tags: params.topic_tags,
+                qa_enabled: params.qa_enabled,
+                qa_require_check_in: params.qa_require_check_in,
                 ..Default::default()
             },
         )
@@ -497,7 +550,15 @@ async fn create(
         event
     };
 
-    let view = AdminEventView::from_counts(&event, events::AdminEventCounts::default());
+    let series = match event.series_id {
+        Some(sid) => crate::models::event_series::Model::find_map_by_ids(&ctx.db, &[sid])
+            .await?
+            .get(&sid)
+            .map(crate::views::event_series::EventSeriesSummaryView::from_model),
+        None => None,
+    };
+    let view = AdminEventView::from_counts(&event, events::AdminEventCounts::default())
+        .with_series(series);
     format::render()
         .status(201)
         .header("Location", format!("/api/v1/admin/events/{}", event.pid))
@@ -555,6 +616,10 @@ async fn update(
         speaker_materials_closes_at: params.speaker_materials_closes_at.map(|o| o.map(utc)),
         max_speakers,
         speaker_id: None,
+        series_id: params.series_id,
+        topic_tags: params.topic_tags,
+        qa_enabled: params.qa_enabled,
+        qa_require_check_in: params.qa_require_check_in,
     };
     let event = events::update(&ctx, &admin.actor, &event_id, patch).await?;
     format::json(admin_event_view(&ctx, &admin.actor, &event).await?)

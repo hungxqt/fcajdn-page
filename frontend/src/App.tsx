@@ -32,6 +32,30 @@ const SpeakerPortfolioPage = lazyNamed(
   () => import('./pages/public/SpeakerPortfolioPage'),
   'SpeakerPortfolioPage',
 );
+const SeriesDirectoryPage = lazyNamed(
+  () => import('./pages/public/SeriesDirectoryPage'),
+  'SeriesDirectoryPage',
+);
+const SeriesDetailPage = lazyNamed(
+  () => import('./pages/public/SeriesDetailPage'),
+  'SeriesDetailPage',
+);
+const TopicBankPage = lazyNamed(
+  () => import('./pages/public/TopicBankPage'),
+  'TopicBankPage',
+);
+const MyEngagementPage = lazyNamed(
+  () => import('./pages/me/MyEngagementPage'),
+  'MyEngagementPage',
+);
+const AdminSeriesPage = lazyNamed(
+  () => import('./pages/admin/AdminSeriesPage'),
+  'AdminSeriesPage',
+);
+const AdminAnalyticsPage = lazyNamed(
+  () => import('./pages/admin/AdminAnalyticsPage'),
+  'AdminAnalyticsPage',
+);
 const UnsubscribePage = lazyNamed(
   () => import('./pages/public/UnsubscribePage'),
   'UnsubscribePage',
@@ -210,6 +234,9 @@ const pageRoutes: RouteObject[] = [
       { path: '/', element: <HomePage /> },
       { path: '/events', element: <EventsDiscoveryPage /> },
       { path: '/events/:eventId', element: <EventDetailPage /> },
+      { path: '/series', element: <SeriesDirectoryPage /> },
+      { path: '/series/:seriesId', element: <SeriesDetailPage /> },
+      { path: '/topic-bank', element: <TopicBankPage /> },
       { path: '/speakers/:speakerId', element: <SpeakerPortfolioPage /> },
       { path: '/certificates/:certificateCode', element: <CertificateVerifyPage /> },
       { path: '/unsubscribe', element: <UnsubscribePage /> },
@@ -222,6 +249,7 @@ const pageRoutes: RouteObject[] = [
       { path: '/account-suspended', element: <AccountSuspendedPage /> },
 
       { path: '/me', element: <RequireAuth><MyEventsPage /></RequireAuth> },
+      { path: '/me/engagement', element: <RequireAuth><MyEngagementPage /></RequireAuth> },
       { path: '/me/profile', element: <ProfileRedirect /> },
       { path: '/me/email-ownership', element: <RequireAuth><EmailOwnershipConfirmPage /></RequireAuth> },
       { path: '/me/email-change', element: <RequireAuth><EmailChangeConfirmPage /></RequireAuth> },
@@ -238,6 +266,8 @@ const pageRoutes: RouteObject[] = [
 
       { path: '/admin/check-in', element: <RequireEventStaffOrAdmin><AdminCheckInPage /></RequireEventStaffOrAdmin> },
       { path: '/admin/events', element: <RequireAdmin><AdminEventsPage /></RequireAdmin> },
+      { path: '/admin/series', element: <RequireAdmin><AdminSeriesPage /></RequireAdmin> },
+      { path: '/admin/analytics', element: <RequireAdmin><AdminAnalyticsPage /></RequireAdmin> },
       { path: '/admin/events/new', element: <RequireAdmin><AdminEventFormPage mode="create" /></RequireAdmin> },
       { path: '/admin/events/:eventId', element: <RequireAdmin><AdminEventDetailPage /></RequireAdmin> },
       { path: '/admin/events/:eventId/edit', element: <RequireAdmin><AdminEventFormPage mode="edit" /></RequireAdmin> },

@@ -168,6 +168,8 @@ async fn admin_creates_a_draft() {
                 "max_speakers",
                 "pending_application_count",
                 "published_at",
+                "qa_enabled",
+                "qa_require_check_in",
                 "recap_markdown",
                 "recording_url",
                 "registered_count",
@@ -176,6 +178,7 @@ async fn admin_creates_a_draft() {
                 "registration_window",
                 "seats_remaining",
                 "selection_criteria_note",
+                "series",
                 "speaker_application_window",
                 "speaker_materials_closes_at",
                 "stale_pending_count",
@@ -183,6 +186,7 @@ async fn admin_creates_a_draft() {
                 "status",
                 "timezone",
                 "title",
+                "topic_tags",
                 "updated_at",
                 "venue_capacity_limit",
                 "viewer"
@@ -218,6 +222,7 @@ async fn admin_creates_a_draft() {
                 "participation": null,
                 "attendee_participation": null,
                 "speaker_participation": null,
+                "co_speaker_participation": null,
                 "can_manage": true,
                 "staff_role": null
             })

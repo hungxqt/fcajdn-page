@@ -450,7 +450,7 @@ impl TicketGatingReport {
     }
 }
 
-const PUBLIC_STATUSES: [&str; 3] = [
+pub(crate) const PUBLIC_STATUSES: [&str; 3] = [
     EventStatus::Published.as_str(),
     EventStatus::Completed.as_str(),
     EventStatus::Cancelled.as_str(),
@@ -539,6 +539,43 @@ impl EventSort {
     }
 }
 
+/// Validate and normalize up to 10 lowercase event topic tags (`ck_events_topic_tags`).
+pub fn sanitize_event_topic_tags(raw: Vec<String>) -> Result<Vec<String>, AppError> {
+    let mut cleaned: Vec<String> = Vec::with_capacity(raw.len());
+    for entry in raw {
+        let trimmed = entry.trim().to_ascii_lowercase();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.contains(['\r', '\n']) {
+            return Err(AppError::validation(
+                "topic_tags",
+                "invalid_tag",
+                "Topic tag must be 2 to 50 lowercase characters without line breaks.",
+            ));
+        }
+        let len = trimmed.chars().count();
+        if !(2..=50).contains(&len) {
+            return Err(AppError::validation(
+                "topic_tags",
+                "invalid_tag",
+                "Topic tag must be 2 to 50 lowercase characters without line breaks.",
+            ));
+        }
+        if !cleaned.iter().any(|existing| existing == &trimmed) {
+            cleaned.push(trimmed);
+        }
+    }
+    if cleaned.len() > 10 {
+        return Err(AppError::validation(
+            "topic_tags",
+            "too_many_tags",
+            "An event can have at most 10 topic tags.",
+        ));
+    }
+    Ok(cleaned)
+}
+
 /// Query parameters as received (strings), before parsing.
 #[derive(Debug, Default)]
 pub struct RawEventFilter {
@@ -549,6 +586,8 @@ pub struct RawEventFilter {
     pub location_type: Option<String>,
     pub q: Option<String>,
     pub sort: Option<String>,
+    pub series: Option<String>,
+    pub tag: Option<String>,
 }
 
 /// Parsed filters of an event list.
@@ -563,6 +602,8 @@ pub struct EventFilter {
     pub q: Option<String>,
     pub folded_pattern: Option<String>,
     pub sort: EventSort,
+    pub series: Option<String>,
+    pub tag: Option<String>,
 }
 
 fn invalid_status() -> AppError {
@@ -687,6 +728,19 @@ impl EventFilter {
             (None, None)
         };
 
+        let series = raw
+            .series
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_ascii_lowercase());
+        let tag = raw
+            .tag
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_ascii_lowercase());
+
         Ok(Self {
             status,
             date_mode,
@@ -696,6 +750,8 @@ impl EventFilter {
             q,
             folded_pattern,
             sort: EventSort::parse(raw.sort.as_deref())?,
+            series,
+            tag,
         })
     }
 }
@@ -871,6 +927,10 @@ impl Model {
             banner_version: Set(0),
             recap_markdown: Set(None),
             recording_url: Set(None),
+            series_id: Set(self.series_id),
+            topic_tags: Set(self.topic_tags.clone()),
+            qa_enabled: Set(self.qa_enabled),
+            qa_require_check_in: Set(self.qa_require_check_in),
             created_by: Set(actor_id),
             status: Set("draft".to_string()),
             ..Default::default()
@@ -1222,9 +1282,14 @@ impl Model {
                         updated_at = now()
                   WHERE id = ANY($1::bigint[])
                     AND status = 'published'",
-                vec![Value::from(event_ids)],
+                vec![Value::from(event_ids.clone())],
             ))
             .await?;
+
+        crate::models::community_topic_requests::Model::archive_for_completed_events(
+            &tx, &event_ids,
+        )
+        .await?;
 
         tx.commit().await?;
         Ok(result.rows_affected())
@@ -1319,6 +1384,25 @@ impl Model {
         }
         if let Some(kind) = filter.location_type {
             select = select.filter(Column::LocationType.eq(kind.as_str()));
+        }
+        if let Some(series_filter) = filter.series.as_deref() {
+            if let Ok(pid) = Uuid::parse_str(series_filter) {
+                select = select.filter(Expr::cust_with_values(
+                    "EXISTS (SELECT 1 FROM event_series es WHERE es.id = events.series_id AND es.pid = $1::uuid)",
+                    [Value::from(pid)],
+                ));
+            } else {
+                select = select.filter(Expr::cust_with_values(
+                    "EXISTS (SELECT 1 FROM event_series es WHERE es.id = events.series_id AND es.slug = $1::text)",
+                    [Value::from(series_filter.to_string())],
+                ));
+            }
+        }
+        if let Some(tag_filter) = filter.tag.as_deref() {
+            select = select.filter(Expr::cust_with_values(
+                "events.topic_tags @> array_append('{}'::text[], $1::text)",
+                [Value::from(tag_filter.to_string())],
+            ));
         }
         if let Some(folded_pattern) = filter.folded_pattern.as_deref() {
             select = select.filter(Expr::cust_with_values(

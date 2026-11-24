@@ -36,15 +36,24 @@ pub struct Model {
     pub speaker_share_slides: bool,
     pub admin_share_slides_approved: bool,
     pub revision_count: i32,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub private_notes: Option<String>,
     pub recording_url: Option<String>,
     pub repo_url: Option<String>,
     pub resources_locked_by_admin: bool,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub private_notes: Option<String>,
+    pub topic_request_id: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::community_topic_requests::Entity",
+        from = "Column::TopicRequestId",
+        to = "super::community_topic_requests::Column::Id",
+        on_update = "NoAction",
+        on_delete = "SetNull"
+    )]
+    CommunityTopicRequests,
     #[sea_orm(
         belongs_to = "super::event_participations::Entity",
         from = "(Column::ParticipationId, Column::ParticipationType)",
@@ -53,8 +62,12 @@ pub enum Relation {
         on_delete = "Restrict"
     )]
     EventParticipations,
+    #[sea_orm(has_many = "super::event_questions::Entity")]
+    EventQuestions,
     #[sea_orm(has_many = "super::speaker_session_feedbacks::Entity")]
     SpeakerSessionFeedbacks,
+    #[sea_orm(has_many = "super::speaker_submission_co_speakers::Entity")]
+    SpeakerSubmissionCoSpeakers,
     #[sea_orm(has_many = "super::speaker_submission_files::Entity")]
     SpeakerSubmissionFiles,
     #[sea_orm(
@@ -67,15 +80,33 @@ pub enum Relation {
     Users,
 }
 
+impl Related<super::community_topic_requests::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::CommunityTopicRequests.def()
+    }
+}
+
 impl Related<super::event_participations::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EventParticipations.def()
     }
 }
 
+impl Related<super::event_questions::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventQuestions.def()
+    }
+}
+
 impl Related<super::speaker_session_feedbacks::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpeakerSessionFeedbacks.def()
+    }
+}
+
+impl Related<super::speaker_submission_co_speakers::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpeakerSubmissionCoSpeakers.def()
     }
 }
 

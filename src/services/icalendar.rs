@@ -124,20 +124,28 @@ fn join_physical_venue(venue_name: Option<&str>, venue_address: Option<&str>) ->
     }
 }
 
-/// Build an RFC 5545 `.ics` document for a non-draft event.
-///
-/// # Errors
-/// Returns `AppError::NotFound` if the event is `draft`, or `AppError::Internal` if stored
-/// enums (`status` / `location_type`) are corrupt.
-pub fn build_event_ics(input: &EventIcsInput<'_>) -> Result<String, AppError> {
-    let event = input.event;
+/// Entry inside a multi-event `.ics` calendar feed (`Finding 36`).
+#[derive(Debug, Clone, Copy)]
+pub struct EventFeedEntry<'a> {
+    pub event: &'a EventModel,
+    pub include_online_url: bool,
+}
+
+fn append_vevent_lines(
+    out: &mut Vec<String>,
+    event: &EventModel,
+    frontend: &str,
+    domain: &str,
+    now: DateTime<Utc>,
+    include_online_url: bool,
+) -> Result<(), AppError> {
     let status = event.status_enum()?;
     if status == EventStatus::Draft {
         return Err(AppError::NotFound);
     }
     let location_type = event.location_type_enum()?;
 
-    let allow_online_url = input.include_online_url && status != EventStatus::Cancelled;
+    let allow_online_url = include_online_url && status != EventStatus::Cancelled;
     let authorized_online_url = if allow_online_url {
         event
             .online_url
@@ -163,10 +171,6 @@ pub fn build_event_ics(input: &EventIcsInput<'_>) -> Result<String, AppError> {
             .to_string(),
     };
 
-    let frontend = clean_ics_uri_component(input.frontend_url)
-        .trim_end_matches('/')
-        .to_string();
-    let domain = clean_ics_uri_component(input.mail_domain);
     let event_url = format!("{frontend}/events/{}", event.pid);
 
     let mut description_raw = String::new();
@@ -182,28 +186,96 @@ pub fn build_event_ics(input: &EventIcsInput<'_>) -> Result<String, AppError> {
 
     let sequence = event.schedule_revision.max(0);
 
-    let logical_lines = [
+    out.push("BEGIN:VEVENT".to_string());
+    out.push(format!("UID:event-{}@{domain}", event.pid));
+    out.push(format!("DTSTAMP:{}", format_ics_utc(now)));
+    out.push(format!(
+        "DTSTART:{}",
+        format_ics_utc(event.starts_at.to_utc())
+    ));
+    out.push(format!("DTEND:{}", format_ics_utc(event.ends_at.to_utc())));
+    out.push(format!("SEQUENCE:{sequence}"));
+    out.push(format!("STATUS:{ics_status}"));
+    out.push(format!("SUMMARY:{}", escape_ics_text(&event.title)));
+    out.push(format!("LOCATION:{}", escape_ics_text(&location_raw)));
+    out.push(format!("DESCRIPTION:{}", escape_ics_text(&description_raw)));
+    out.push(format!("URL:{event_url}"));
+    out.push("END:VEVENT".to_string());
+    Ok(())
+}
+
+/// Build an RFC 5545 `.ics` document for a non-draft event.
+///
+/// # Errors
+/// Returns `AppError::NotFound` if the event is `draft`, or `AppError::Internal` if stored
+/// enums (`status` / `location_type`) are corrupt.
+pub fn build_event_ics(input: &EventIcsInput<'_>) -> Result<String, AppError> {
+    let frontend = clean_ics_uri_component(input.frontend_url)
+        .trim_end_matches('/')
+        .to_string();
+    let domain = clean_ics_uri_component(input.mail_domain);
+
+    let mut logical_lines = vec![
         "BEGIN:VCALENDAR".to_string(),
         "VERSION:2.0".to_string(),
         "PRODID:-//Event Platform//Event Calendar//VI".to_string(),
         "CALSCALE:GREGORIAN".to_string(),
         "METHOD:PUBLISH".to_string(),
-        "BEGIN:VEVENT".to_string(),
-        format!("UID:event-{}@{domain}", event.pid),
-        format!("DTSTAMP:{}", format_ics_utc(input.now)),
-        format!("DTSTART:{}", format_ics_utc(event.starts_at.to_utc())),
-        format!("DTEND:{}", format_ics_utc(event.ends_at.to_utc())),
-        format!("SEQUENCE:{sequence}"),
-        format!("STATUS:{ics_status}"),
-        format!("SUMMARY:{}", escape_ics_text(&event.title)),
-        format!("LOCATION:{}", escape_ics_text(&location_raw)),
-        format!("DESCRIPTION:{}", escape_ics_text(&description_raw)),
-        format!("URL:{event_url}"),
-        "END:VEVENT".to_string(),
-        "END:VCALENDAR".to_string(),
     ];
+    append_vevent_lines(
+        &mut logical_lines,
+        input.event,
+        &frontend,
+        &domain,
+        input.now,
+        input.include_online_url,
+    )?;
+    logical_lines.push("END:VCALENDAR".to_string());
 
     let mut out = String::with_capacity(1024);
+    for line in &logical_lines {
+        out.push_str(&fold_ics_line(line));
+    }
+    Ok(out)
+}
+
+/// Render a subscribable multi-event RFC 5545 `VCALENDAR` feed (`Finding 36`).
+pub fn build_events_feed_ics(
+    calendar_name: &str,
+    entries: &[EventFeedEntry<'_>],
+    frontend_url: &str,
+    mail_domain: &str,
+    now: DateTime<Utc>,
+) -> Result<String, AppError> {
+    let frontend = clean_ics_uri_component(frontend_url)
+        .trim_end_matches('/')
+        .to_string();
+    let domain = clean_ics_uri_component(mail_domain);
+
+    let mut logical_lines = vec![
+        "BEGIN:VCALENDAR".to_string(),
+        "VERSION:2.0".to_string(),
+        "PRODID:-//FCAJ Da Nang//Event Calendar Feed//EN".to_string(),
+        "CALSCALE:GREGORIAN".to_string(),
+        "METHOD:PUBLISH".to_string(),
+        format!("X-WR-CALNAME:{}", escape_ics_text(calendar_name)),
+    ];
+    for entry in entries {
+        if entry.event.status == EventStatus::Draft.as_str() {
+            continue;
+        }
+        append_vevent_lines(
+            &mut logical_lines,
+            entry.event,
+            &frontend,
+            &domain,
+            now,
+            entry.include_online_url,
+        )?;
+    }
+    logical_lines.push("END:VCALENDAR".to_string());
+
+    let mut out = String::with_capacity(2048);
     for line in &logical_lines {
         out.push_str(&fold_ics_line(line));
     }
@@ -263,6 +335,10 @@ mod tests {
             banner_version: 0,
             recap_markdown: None,
             recording_url: None,
+            series_id: None,
+            topic_tags: Vec::new(),
+            qa_enabled: true,
+            qa_require_check_in: false,
             created_at: starts,
             updated_at: starts,
         }

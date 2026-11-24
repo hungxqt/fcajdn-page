@@ -41,21 +41,29 @@ pub struct Model {
     pub schedule_revision: i32,
     pub venue_capacity_limit: i32,
     pub banner_version: i64,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub recap_markdown: Option<String>,
-    pub recording_url: Option<String>,
     pub registration_opens_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
     pub selection_criteria_note: Option<String>,
     pub finalized_at: Option<DateTimeWithTimeZone>,
     pub finalized_by: Option<i64>,
     pub finalize_reminder_sent_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub recap_markdown: Option<String>,
+    pub recording_url: Option<String>,
+    pub series_id: Option<i64>,
+    pub topic_tags: Vec<String>,
+    pub qa_enabled: bool,
+    pub qa_require_check_in: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::community_topic_requests::Entity")]
+    CommunityTopicRequests,
     #[sea_orm(has_many = "super::email_notifications::Entity")]
     EmailNotifications,
+    #[sea_orm(has_many = "super::event_agenda_items::Entity")]
+    EventAgendaItems,
     #[sea_orm(has_many = "super::event_announcements::Entity")]
     EventAnnouncements,
     #[sea_orm(has_many = "super::event_banners::Entity")]
@@ -70,10 +78,32 @@ pub enum Relation {
     EventIntakeQuestions,
     #[sea_orm(has_many = "super::event_participations::Entity")]
     EventParticipations,
+    #[sea_orm(has_many = "super::event_presence::Entity")]
+    EventPresence,
+    #[sea_orm(has_many = "super::event_questions::Entity")]
+    EventQuestions,
+    #[sea_orm(has_many = "super::event_reactions::Entity")]
+    EventReactions,
+    #[sea_orm(
+        belongs_to = "super::event_series::Entity",
+        from = "Column::SeriesId",
+        to = "super::event_series::Column::Id",
+        on_update = "NoAction",
+        on_delete = "SetNull"
+    )]
+    EventSeries,
     #[sea_orm(has_many = "super::event_staff_assignments::Entity")]
     EventStaffAssignments,
+    #[sea_orm(has_one = "super::event_venue_maps::Entity")]
+    EventVenueMaps,
     #[sea_orm(has_many = "super::speaker_session_feedbacks::Entity")]
     SpeakerSessionFeedbacks,
+    #[sea_orm(has_many = "super::speaker_submission_co_speakers::Entity")]
+    SpeakerSubmissionCoSpeakers,
+    #[sea_orm(has_many = "super::user_badges::Entity")]
+    UserBadges,
+    #[sea_orm(has_many = "super::user_event_recaps::Entity")]
+    UserEventRecaps,
     #[sea_orm(has_many = "super::user_notifications::Entity")]
     UserNotifications,
     #[sea_orm(
@@ -102,9 +132,21 @@ pub enum Relation {
     Users1,
 }
 
+impl Related<super::community_topic_requests::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::CommunityTopicRequests.def()
+    }
+}
+
 impl Related<super::email_notifications::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EmailNotifications.def()
+    }
+}
+
+impl Related<super::event_agenda_items::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventAgendaItems.def()
     }
 }
 
@@ -150,9 +192,39 @@ impl Related<super::event_participations::Entity> for Entity {
     }
 }
 
+impl Related<super::event_presence::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventPresence.def()
+    }
+}
+
+impl Related<super::event_questions::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventQuestions.def()
+    }
+}
+
+impl Related<super::event_reactions::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventReactions.def()
+    }
+}
+
+impl Related<super::event_series::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventSeries.def()
+    }
+}
+
 impl Related<super::event_staff_assignments::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EventStaffAssignments.def()
+    }
+}
+
+impl Related<super::event_venue_maps::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventVenueMaps.def()
     }
 }
 
@@ -161,8 +233,36 @@ impl Related<super::speaker_session_feedbacks::Entity> for Entity {
         Relation::SpeakerSessionFeedbacks.def()
     }
 }
+
+impl Related<super::speaker_submission_co_speakers::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpeakerSubmissionCoSpeakers.def()
+    }
+}
+
+impl Related<super::user_badges::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::UserBadges.def()
+    }
+}
+
+impl Related<super::user_event_recaps::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::UserEventRecaps.def()
+    }
+}
+
 impl Related<super::user_notifications::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::UserNotifications.def()
+    }
+}
+
+impl Related<super::users::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::event_presence::Relation::Users.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(super::event_presence::Relation::Events.def().rev())
     }
 }

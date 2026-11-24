@@ -260,6 +260,22 @@ fn compose_and_roles_sql_enforce_least_privilege_wiring() {
         "http_rate_limits",
         "event_intake_questions",
         "attendee_application_answers",
+        "event_series",
+        "speaker_submission_co_speakers",
+        "event_questions",
+        "event_question_upvotes",
+        "user_passkeys",
+        "webauthn_challenges",
+        "user_calendar_feeds",
+        "community_topic_requests",
+        "community_topic_votes",
+        "badges",
+        "user_badges",
+        "event_reactions",
+        "event_venue_maps",
+        "event_presence",
+        "user_event_recaps",
+        "user_ui_hint_dismissals",
     ] {
         assert!(
             harden_sql.contains(table),
@@ -822,6 +838,51 @@ async fn postgres17_role_boundaries_and_loco_queue_isolation_hold() {
             "app_runtime deleting attendee_application_answers",
         )
         .await;
+        // Wave 5 least-privilege assertions.
+        for protected_delete_table in [
+            "event_series",
+            "speaker_submission_co_speakers",
+            "event_questions",
+            "user_passkeys",
+            "user_calendar_feeds",
+            "community_topic_requests",
+            "badges",
+            "user_badges",
+            "event_reactions",
+            "event_venue_maps",
+            "user_event_recaps",
+        ] {
+            assert_permission_denied(
+                &runtime_db,
+                &format!("DELETE FROM public.{protected_delete_table} WHERE id = -1"),
+                &format!("app_runtime deleting {protected_delete_table}"),
+            )
+            .await;
+        }
+        assert_permission_denied(
+            &runtime_db,
+            "UPDATE public.event_reactions SET reaction_kind = 'heart' WHERE id = -1",
+            "app_runtime updating append-only event_reactions",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "INSERT INTO public.badges (pid, slug, name, description, icon_key, criteria_kind, threshold) VALUES (gen_random_uuid(), 'forged', 'x', 'y', 'z', 'first_check_in', 1)",
+            "app_runtime inserting into read-only badges catalog",
+        )
+        .await;
+        let presence_row = runtime_db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT relpersistence::text AS p FROM pg_class WHERE relname = 'event_presence' AND relnamespace = 'public'::regnamespace".to_string(),
+            ))
+            .await?
+            .expect("event_presence pg_class row");
+        assert_eq!(
+            presence_row.try_get::<String>("", "p")?,
+            "u",
+            "event_presence must be UNLOGGED"
+        );
         assert_permission_denied(
             &runtime_db,
             "SELECT count(*) FROM loco_queue.pg_loco_queue",

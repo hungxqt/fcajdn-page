@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom';
 import { Award, Calendar, Clock, Code2, Edit3, ExternalLink, Lock, MapPin, Send, Share2, Ticket, Video } from 'lucide-react';
 import { AccountFrame } from '../../components/me/AccountFrame';
+import { SubmissionCoSpeakersPanel } from '../../components/me/SubmissionCoSpeakersPanel';
 import { Badge, Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
@@ -757,6 +758,17 @@ export function MySubmissionDetailPage() {
         submissionStatus={submission.status}
         materialsClosesAt={eventInfo?.speaker_materials_closes_at}
         onChanged={loadSubmission}
+      />
+
+      <SubmissionCoSpeakersPanel
+        submissionId={submission.id}
+        canManageCoSpeakers={
+          submission.event.status === 'published' &&
+          effective !== 'event_completed' &&
+          effective !== 'event_cancelled' &&
+          ['pending', 'revision_requested', 'approved'].includes(submission.status)
+        }
+        showAudioRehearsal={submission.status === 'approved'}
       />
 
       <Modal

@@ -328,7 +328,12 @@ pub async fn list_with_cursor(
             Ok(AuditTargetType::User) => user_target_pids.push(row.target_pid),
             Ok(AuditTargetType::Event) => event_target_pids.push(row.target_pid),
             Ok(AuditTargetType::Registration) => reg_target_pids.push(row.target_pid),
-            Ok(AuditTargetType::Policy) | Err(_) => {}
+            Ok(
+                AuditTargetType::Policy
+                | AuditTargetType::EventSeries
+                | AuditTargetType::TopicRequest,
+            )
+            | Err(_) => {}
         }
     }
 
@@ -445,6 +450,27 @@ pub async fn list_with_cursor(
                 Ok(AuditTargetType::Policy) => (
                     "Email ownership policy".to_string(),
                     audit.target_pid == EMAIL_OWNERSHIP_POLICY_TARGET_PID,
+                ),
+                Ok(AuditTargetType::EventSeries) => (
+                    audit
+                        .metadata
+                        .get("title")
+                        .or_else(|| audit.metadata.get("slug"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("Event series")
+                        .to_string(),
+                    true,
+                ),
+                Ok(AuditTargetType::TopicRequest) => (
+                    audit
+                        .metadata
+                        .get("to_status")
+                        .and_then(Value::as_str)
+                        .map_or_else(
+                            || "Topic request".to_string(),
+                            |st| format!("Topic request ({st})"),
+                        ),
+                    true,
                 ),
                 Err(_) => (audit.target_pid.to_string(), false),
             };

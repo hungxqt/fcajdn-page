@@ -15,10 +15,12 @@ export function EventRowCard({
   event,
   showDate = false,
   headingLevel = 3,
+  deferred = false,
 }: {
   event: EventSummaryView;
   showDate?: boolean;
   headingLevel?: 3 | 4;
+  deferred?: boolean;
 }) {
   const past = isPastEvent(event);
   const seats = past
@@ -26,7 +28,7 @@ export function EventRowCard({
     : seatState(event);
 
   return (
-    <li className="list-none">
+    <li className={deferred ? 'list-none wave5-deferred-card' : 'list-none'}>
       <Link
         to={`/events/${event.id}`}
         data-phase={past ? 'past' : 'upcoming'}

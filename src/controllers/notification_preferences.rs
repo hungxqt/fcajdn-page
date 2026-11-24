@@ -11,19 +11,25 @@ use axum::{
 };
 use loco_rs::{
     controller::middleware::remote_ip::RemoteIP,
-    prelude::{debug_handler, format, get, post, AppContext, Response, Result, Routes, State},
+    prelude::{
+        debug_handler, delete, format, get, post, AppContext, Path, Response, Result, Routes, State,
+    },
 };
 use serde::Deserialize;
+use uuid::Uuid;
 use validator::Validate;
 
 use crate::{
     errors::AppError,
-    extractors::{current_user::CurrentUser, valid_json::ValidJson},
+    extractors::{
+        current_user::CurrentUser,
+        valid_json::{single_line_opt, ValidJson},
+    },
     services::{
         http_rate_limit::{self, RateLimitScope},
         notification_preferences,
     },
-    views::notifications::{PreferencesResponse, UnsubscribeView},
+    views::notifications::{PreferencesResponse, SubscriptionsResponse, UnsubscribeView},
 };
 
 const ONE_CLICK_MAX_BODY_BYTES: usize = 8192;
@@ -47,6 +53,21 @@ pub struct UpdatePreferencesParams {
 #[derive(Deserialize, Validate)]
 pub struct UnsubscribeParams {
     pub token: String,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct UpsertSubscriptionParams {
+    #[serde(default)]
+    pub series_id: Option<Uuid>,
+    #[serde(default, deserialize_with = "single_line_opt")]
+    pub topic_tag: Option<String>,
+    #[serde(default = "default_true")]
+    pub email_enabled: bool,
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 /// No `Debug` derive: the query token is a credential and must never be logged.
@@ -213,10 +234,71 @@ async fn unsubscribe_one_click(
     Ok(with_no_store(format::json(UnsubscribeView::new(kind))?))
 }
 
+/// `GET /api/v1/me/notification-preferences/subscriptions` (`Finding 34`).
+#[debug_handler]
+async fn list_subscriptions(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+) -> Result<Response> {
+    let rows = notification_preferences::list_subscriptions(&ctx, current.user.id).await?;
+    format::json(SubscriptionsResponse::new(&rows))
+}
+
+/// `POST /api/v1/me/notification-preferences/subscriptions` (`Finding 34`).
+#[debug_handler]
+async fn upsert_subscription(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    ValidJson(params): ValidJson<UpsertSubscriptionParams>,
+) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::UnsubscribeUser)
+            .await?
+    {
+        return Ok(resp);
+    }
+    let rows = notification_preferences::upsert_subscription(
+        &ctx,
+        current.user.id,
+        params.series_id,
+        params.topic_tag,
+        params.email_enabled,
+    )
+    .await?;
+    format::json(SubscriptionsResponse::new(&rows))
+}
+
+/// `DELETE /api/v1/me/notification-preferences/subscriptions/{scope_key}` (`Finding 34`).
+#[debug_handler]
+async fn delete_subscription(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    Path(scope_key): Path<String>,
+) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::UnsubscribeUser)
+            .await?
+    {
+        return Ok(resp);
+    }
+    notification_preferences::delete_subscription(&ctx, current.user.id, &scope_key).await?;
+    Ok(loco_rs::prelude::IntoResponse::into_response(
+        axum::http::StatusCode::NO_CONTENT,
+    ))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1")
         .add("/me/notification-preferences", get(show).put(update))
+        .add(
+            "/me/notification-preferences/subscriptions",
+            get(list_subscriptions).post(upsert_subscription),
+        )
+        .add(
+            "/me/notification-preferences/subscriptions/{scope_key}",
+            delete(delete_subscription),
+        )
         .add("/notification-preferences/unsubscribe", post(unsubscribe))
         .add(
             "/notification-preferences/unsubscribe-one-click",

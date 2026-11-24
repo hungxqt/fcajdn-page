@@ -28,6 +28,9 @@ export function ApplyToSpeakPage() {
 
   const matchedEvent =
     event && eventId && event.id.toLowerCase() === eventId.toLowerCase() ? event : null;
+  const searchParams = new URLSearchParams(location.search);
+  const topicRequestId = searchParams.get('topic_request_id') || '';
+  const prefillTopicTitle = searchParams.get('title') || '';
   useDocumentTitle(
     matchedEvent ? `Apply to speak: ${matchedEvent.title}` : 'Apply to speak',
   );
@@ -49,7 +52,10 @@ export function ApplyToSpeakPage() {
     setFieldErrors({});
     setMissingProfile(null);
     try {
-      const created = await apiFetch<SpeakerSubmissionView>(`/api/v1/events/${encodeURIComponent(eventId)}/speaker-submissions`, { method: 'POST', body: payload });
+      const requestBody: SubmissionPayload = topicRequestId
+        ? { ...payload, topic_request_id: topicRequestId }
+        : payload;
+      const created = await apiFetch<SpeakerSubmissionView>(`/api/v1/events/${encodeURIComponent(eventId)}/speaker-submissions`, { method: 'POST', body: requestBody });
       if (payload.save_as_default_bio) {
         await refreshUser().catch(() => undefined);
       }
@@ -109,6 +115,7 @@ export function ApplyToSpeakPage() {
               eventId={event.id}
               userId={user.id}
               defaultSpeakerBio={user.default_speaker_bio ?? ''}
+              initialTopicTitle={prefillTopicTitle}
               showSaveAsDefaultBio
               deadline={event.speaker_application_window.closes_at}
               windowOpen={event.speaker_application_window.is_open}

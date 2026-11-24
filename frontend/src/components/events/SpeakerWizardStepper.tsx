@@ -42,6 +42,7 @@ export function SpeakerWizardStepper({
   eventId,
   userId,
   defaultSpeakerBio = '',
+  initialTopicTitle = '',
   showSaveAsDefaultBio = false,
   deadline,
   windowOpen,
@@ -56,6 +57,7 @@ export function SpeakerWizardStepper({
   eventId: string;
   userId: string;
   defaultSpeakerBio?: string | null;
+  initialTopicTitle?: string;
   showSaveAsDefaultBio?: boolean;
   deadline: string | null;
   windowOpen: boolean;
@@ -78,12 +80,13 @@ export function SpeakerWizardStepper({
         return {
           ...EMPTY_DRAFT,
           ...parsed,
+          topic_title: parsed.topic_title || initialTopicTitle,
           speaker_bio: parsed.speaker_bio || defaultBioClean,
         };
       }
-      return { ...EMPTY_DRAFT, speaker_bio: defaultBioClean };
+      return { ...EMPTY_DRAFT, topic_title: initialTopicTitle, speaker_bio: defaultBioClean };
     } catch {
-      return { ...EMPTY_DRAFT, speaker_bio: defaultBioClean };
+      return { ...EMPTY_DRAFT, topic_title: initialTopicTitle, speaker_bio: defaultBioClean };
     }
   });
   const [saveAsDefaultBio, setSaveAsDefaultBio] = useState(false);

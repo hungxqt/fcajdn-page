@@ -23,7 +23,8 @@ use event_platform::{
         },
         auth::{
             CsrfTokenResponse, LoginOutcomeResponse, LoginResponse, MessageResponse,
-            TotpEnableResponse, TotpSetupResponse,
+            PasskeyAuthenticationOptionsResponse, PasskeyRegistrationOptionsResponse,
+            SessionRenewResponse, TotpEnableResponse, TotpSetupResponse,
         },
         certificates::{CertificateOwnerView, CertificatePublicView},
         check_ins::{
@@ -83,9 +84,10 @@ use event_platform::{
             UserNotificationListResponse, UserNotificationView,
         },
         users::{
-            AccountVerificationView, AvatarUploadStatusView, AvatarView,
-            EmailChangeRequestResponse, EmailOwnershipConfirmResponse, EmailOwnershipPolicyView,
-            EmailOwnershipView, PendingEmailChangeView, ProfileView, UserView,
+            AccountVerificationView, ActiveSessionView, ActiveSessionsListResponse,
+            AvatarUploadStatusView, AvatarView, EmailChangeRequestResponse,
+            EmailOwnershipConfirmResponse, EmailOwnershipPolicyView, EmailOwnershipView,
+            PasskeyView, PasskeysListResponse, PendingEmailChangeView, ProfileView, UserView,
         },
     },
 };
@@ -137,11 +139,14 @@ fn export_bindings() {
     export_type::<CsrfTokenResponse>(&cfg, &mut expected_files);
     export_type::<LoginResponse>(&cfg, &mut expected_files);
     export_type::<LoginOutcomeResponse>(&cfg, &mut expected_files);
+    export_type::<PasskeyRegistrationOptionsResponse>(&cfg, &mut expected_files);
+    export_type::<PasskeyAuthenticationOptionsResponse>(&cfg, &mut expected_files);
+    export_type::<SessionRenewResponse>(&cfg, &mut expected_files);
     export_type::<TotpSetupResponse>(&cfg, &mut expected_files);
     export_type::<TotpEnableResponse>(&cfg, &mut expected_files);
     export_type::<MessageResponse>(&cfg, &mut expected_files);
 
-    // views::users
+    // views::users & data_export
     export_type::<AvatarView>(&cfg, &mut expected_files);
     export_type::<EmailOwnershipView>(&cfg, &mut expected_files);
     export_type::<EmailOwnershipConfirmResponse>(&cfg, &mut expected_files);
@@ -152,6 +157,18 @@ fn export_bindings() {
     export_type::<ProfileView>(&cfg, &mut expected_files);
     export_type::<UserView>(&cfg, &mut expected_files);
     export_type::<EmailChangeRequestResponse>(&cfg, &mut expected_files);
+    export_type::<ActiveSessionView>(&cfg, &mut expected_files);
+    export_type::<ActiveSessionsListResponse>(&cfg, &mut expected_files);
+    export_type::<PasskeyView>(&cfg, &mut expected_files);
+    export_type::<PasskeysListResponse>(&cfg, &mut expected_files);
+    export_type::<event_platform::services::data_export::ExportNotificationPreferenceView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::services::data_export::PersonalDataExportView>(
+        &cfg,
+        &mut expected_files,
+    );
 
     // authz
     export_type::<EventStaffRole>(&cfg, &mut expected_files);
@@ -309,6 +326,127 @@ fn export_bindings() {
 
     // errors
     export_type::<BatchStateConflict>(&cfg, &mut expected_files);
+
+    // Wave 5 Batch B DTOs (`F31`, `F34`, `F36`, `F37`)
+    export_type::<event_platform::views::speaker_submissions::CoSpeakerInviteView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::speaker_submissions::MyCoSpeakerInvitationView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_series::EventSeriesSummaryView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_series::EventSeriesView>(&cfg, &mut expected_files);
+    export_type::<event_platform::views::event_series::EventSeriesListResponse>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_series::EventSeriesDetailView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::notifications::SubscriptionPreferenceView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::notifications::SubscriptionsResponse>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::topic_bank::TopicRequestAuthorView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::topic_bank::TopicRequestTargetEventView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::topic_bank::TopicRequestView>(&cfg, &mut expected_files);
+    export_type::<event_platform::views::topic_bank::TopicVoteResponseView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::controllers::calendar_feeds::MyCalendarFeedView>(
+        &cfg,
+        &mut expected_files,
+    );
+
+    // Wave 5 Batch C DTOs (`F32`, `F33`, `F42`, `F43`, `F45`, `F46`, badges, presence, hints)
+    export_type::<event_platform::views::event_qa::QuestionAuthorView>(&cfg, &mut expected_files);
+    export_type::<event_platform::views::event_qa::QuestionSessionBriefView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_qa::EventQuestionView>(&cfg, &mut expected_files);
+    export_type::<event_platform::views::event_qa::EventQuestionListResponse>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_qa::QuestionUpvoteResponseView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AnalyticsKpiSummaryView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AnalyticsCohortPointView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AnalyticsFunnelView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AnalyticsSeriesPerformanceView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AnalyticsTagPerformanceView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminAnalyticsOverviewView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminLiveReactionCountView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminLiveEventAnalyticsView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::badges::UserBadgeView>(&cfg, &mut expected_files);
+    export_type::<event_platform::views::badges::MyBadgesResponse>(&cfg, &mut expected_files);
+    export_type::<event_platform::views::live_interaction::ReactionKindCountView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::live_interaction::RecentReactionItemView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::live_interaction::EventReactionsSummaryView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::live_interaction::EventPresenceSummaryView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::venue_maps::VenueMapZone>(&cfg, &mut expected_files);
+    export_type::<event_platform::views::venue_maps::EventVenueMapView>(&cfg, &mut expected_files);
+    export_type::<event_platform::views::recaps::RecapTalkItemView>(&cfg, &mut expected_files);
+    export_type::<event_platform::views::recaps::RecapBadgeItemView>(&cfg, &mut expected_files);
+    export_type::<event_platform::views::recaps::EventRecapSummary>(&cfg, &mut expected_files);
+    export_type::<event_platform::views::recaps::UserEventRecapView>(&cfg, &mut expected_files);
+    export_type::<event_platform::views::ui_hints::UiHintsResponse>(&cfg, &mut expected_files);
 
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();

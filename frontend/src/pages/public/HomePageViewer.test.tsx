@@ -18,6 +18,7 @@ function event(over: Partial<EventSummaryView> = {}): EventSummaryView {
     banner_version: '0', banner: null,
     published_at: '2026-11-01T00:00:00Z', cancelled_at: null, cancellation_reason: null,
     has_recap: false, has_recording: false,
+    series: null, topic_tags: [],
     created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z',
     ...over,
   };
@@ -38,6 +39,7 @@ const attendee = (status: ViewerParticipationView['status']): EventView['viewer'
   can_manage: false,
   staff_role: null,
   speaker_participation: null,
+  co_speaker_participation: null,
   attendee_participation: {
     type: 'attendee',
     status,
@@ -71,6 +73,7 @@ describe('HomePage featured card for a signed-in member', () => {
       participation: null,
       attendee_participation: null,
       speaker_participation: null,
+      co_speaker_participation: null,
       can_manage: false,
       staff_role: null,
     });
@@ -83,6 +86,7 @@ describe('HomePage featured card for a signed-in member', () => {
       participation: null,
       attendee_participation: null,
       speaker_participation: null,
+      co_speaker_participation: null,
       can_manage: false,
       staff_role: null,
     });

@@ -1,14 +1,22 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { KeyRound } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { useAuth } from '../../context/AuthContext';
-import { ApiError, apiFetch } from '../../lib/api';
+import { ApiError, apiFetch, beginPasskeyLogin, finishPasskeyLogin } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail } from '../../lib/validation';
+import {
+  getPasskeyCapabilities,
+  parseRequestOptions,
+  safeSignalUnknownCredential,
+  serializeCredentialToJSON,
+  type PasskeyCapabilities,
+} from '../../lib/webauthn';
 
 function sanitizeRedirectTarget(raw: unknown): string {
   if (typeof raw !== 'string') return '/events';
@@ -18,7 +26,7 @@ function sanitizeRedirectTarget(raw: unknown): string {
 
 export function LoginPage() {
   useDocumentTitle('Sign in');
-  const { login, completeMfaLogin, deactivatedReason, clearDeactivatedFlag } = useAuth();
+  const { login, completeMfaLogin, completePasskeyLogin, deactivatedReason, clearDeactivatedFlag } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const navState = location.state as { from?: string; accountDeactivated?: boolean } | null;
@@ -38,12 +46,135 @@ export function LoginPage() {
   const [factorMode, setFactorMode] = useState<'totp' | 'recovery'>('totp');
   const [mfaCode, setMfaCode] = useState('');
   const mfaHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const [passkeyCap, setPasskeyCap] = useState<PasskeyCapabilities>({
+    supported: false,
+    conditionalGet: false,
+    platformAuthenticator: false,
+  });
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const conditionalAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (mfaChallenge) {
       mfaHeadingRef.current?.focus();
     }
   }, [mfaChallenge]);
+
+  useEffect(() => {
+    if (mfaChallenge) return undefined;
+    let active = true;
+    const abortController = new AbortController();
+    conditionalAbortRef.current = abortController;
+
+    void (async () => {
+      const capabilities = await getPasskeyCapabilities();
+      if (!active || abortController.signal.aborted) return;
+      setPasskeyCap(capabilities);
+      if (!capabilities.conditionalGet) return;
+
+      try {
+        const optResp = await beginPasskeyLogin();
+        const rawRpId = (optResp.options as { rpId?: unknown } | undefined)?.rpId;
+        const rpId = typeof rawRpId === 'string' ? rawRpId : '';
+        if (!active || abortController.signal.aborted) return;
+        const publicKey = parseRequestOptions(optResp.options);
+        const credential = (await navigator.credentials.get({
+          publicKey,
+          mediation: 'conditional',
+          signal: abortController.signal,
+        })) as PublicKeyCredential | null;
+        if (!credential || !active || abortController.signal.aborted) return;
+
+        setPasskeyBusy(true);
+        try {
+          const authResp = await finishPasskeyLogin({
+            challenge_id: optResp.challenge_id,
+            credential: serializeCredentialToJSON(credential),
+          });
+          if (!active) return;
+          completePasskeyLogin(authResp);
+          navigate(redirectTarget, { replace: true });
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 404 && rpId && credential.id) {
+            await safeSignalUnknownCredential(rpId, credential.id);
+          }
+          if (!active) return;
+          if (err instanceof ApiError && err.code === 'account_suspended') {
+            navigate('/account-suspended', { replace: true });
+            return;
+          }
+          if (err instanceof ApiError && err.code === 'account_deactivated') {
+            setErrorMsg('This account has been deactivated and cannot sign in again.');
+            return;
+          }
+          setErrorMsg(getFriendlyErrorMessage(err));
+        } finally {
+          if (active) setPasskeyBusy(false);
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        // Conditional mediation autofill failures stay silent until user triggers explicit passkey sign-in.
+      }
+    })();
+
+    return () => {
+      active = false;
+      abortController.abort();
+      if (conditionalAbortRef.current === abortController) {
+        conditionalAbortRef.current = null;
+      }
+    };
+  }, [completePasskeyLogin, mfaChallenge, navigate, redirectTarget]);
+
+  const handlePasskeySignIn = async () => {
+    conditionalAbortRef.current?.abort();
+    conditionalAbortRef.current = null;
+    setErrorMsg(null);
+    setFieldErrors({});
+    setNeedsVerification(false);
+    setPasskeyBusy(true);
+
+    let rpId = '';
+    let chosenId = '';
+    try {
+      const optResp = await beginPasskeyLogin();
+      const rawRpId = (optResp.options as { rpId?: unknown } | undefined)?.rpId;
+      rpId = typeof rawRpId === 'string' ? rawRpId : '';
+      const publicKey = parseRequestOptions(optResp.options);
+      const credential = (await navigator.credentials.get({ publicKey })) as PublicKeyCredential | null;
+      if (!credential) {
+        setErrorMsg('No passkey was selected.');
+        return;
+      }
+      chosenId = credential.id;
+      const authResp = await finishPasskeyLogin({
+        challenge_id: optResp.challenge_id,
+        credential: serializeCredentialToJSON(credential),
+      });
+      completePasskeyLogin(authResp);
+      navigate(redirectTarget, { replace: true });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof DOMException && err.name === 'NotAllowedError') {
+        setErrorMsg('Passkey sign-in was canceled or timed out.');
+        return;
+      }
+      if (err instanceof ApiError && err.status === 404 && rpId && chosenId) {
+        await safeSignalUnknownCredential(rpId, chosenId);
+      }
+      if (err instanceof ApiError && err.code === 'account_suspended') {
+        navigate('/account-suspended', { replace: true });
+        return;
+      }
+      if (err instanceof ApiError && err.code === 'account_deactivated') {
+        setErrorMsg('This account has been deactivated and cannot sign in again.');
+        return;
+      }
+      setErrorMsg(getFriendlyErrorMessage(err));
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -306,7 +437,7 @@ export function LoginPage() {
             <TextInput
               id="login-email"
               type="email"
-              autoComplete="email"
+              autoComplete="email webauthn"
               spellCheck={false}
               label="Email"
               required
@@ -342,9 +473,23 @@ export function LoginPage() {
               </Link>
             </div>
 
-            <Button type="submit" size="lg" loading={submitting} className="mt-2">
+            <Button type="submit" size="lg" loading={submitting} disabled={passkeyBusy} className="mt-2">
               Sign in
             </Button>
+
+            {passkeyCap.supported ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="lg"
+                loading={passkeyBusy}
+                disabled={submitting}
+                onClick={() => void handlePasskeySignIn()}
+              >
+                <KeyRound className="size-ext-16" aria-hidden="true" />
+                Sign in with passkey
+              </Button>
+            ) : null}
           </form>
         )}
       </Card>
