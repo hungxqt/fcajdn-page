@@ -41,7 +41,7 @@ describe('admin approval workbench', () => {
   it('lets administrators disable single-key shortcuts', () => {
     const approve = vi.fn();
     render(<ApprovalSplitWorkbench hasSelection inspector={<div />} inspectorOpen={false} onInspectorOpenChange={() => undefined} shortcuts={{ approve }} list={<button type="button">Selected row</button>} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Shortcuts' }));
+    fireEvent.keyDown(document, { key: '?' });
     fireEvent.click(screen.getByRole('button', { name: 'Turn off shortcuts' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close guide' }));
     const row = screen.getByRole('button', { name: 'Selected row' });

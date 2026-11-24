@@ -1,22 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, setUnauthorizedHandler } from '../api';
 import { downloadEventIcs } from '../calendarIcs';
-import { clearSession, loadSession, saveSession } from '../storage';
+import { clearCsrfToken } from '../csrf';
 
 describe('downloadEventIcs (Feature 3 API-76)', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     setUnauthorizedHandler(null);
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
   });
 
-  it('attaches Authorization Bearer when authenticated, validates text/calendar, triggers <a download="event-<id>.ics">, and revokes Blob URL', async () => {
-    saveSession('bearer-jwt-123', 3600);
-
+  it('sends credentials: "include" without Authorization header, validates text/calendar, triggers <a download="event-<id>.ics">, and revokes Blob URL', async () => {
     const createObjectUrlSpy = vi
       .spyOn(URL, 'createObjectURL')
       .mockReturnValue('blob:http://localhost/ics-1');
@@ -43,7 +41,8 @@ describe('downloadEventIcs (Feature 3 API-76)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('/api/v1/events/ev-99/calendar.ics');
-    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer bearer-jwt-123');
+    expect(init?.credentials).toBe('include');
+    expect(new Headers(init?.headers).get('Authorization')).toBeNull();
 
     expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
     expect(clickSpy).toHaveBeenCalledTimes(1);
@@ -52,31 +51,12 @@ describe('downloadEventIcs (Feature 3 API-76)', () => {
     expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:http://localhost/ics-1');
   });
 
-  it('omits Authorization header when downloading as a guest', async () => {
-    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:http://localhost/guest-ics');
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
-
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response('BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', {
-        status: 200,
-        headers: { 'Content-Type': 'text/calendar' },
-      }),
-    );
-
-    await downloadEventIcs('ev-guest');
-
-    const [, init] = fetchMock.mock.calls[0];
-    expect((init?.headers as Record<string, string>).Authorization).toBeUndefined();
-  });
-
-  it('clears session and invokes unauthorizedHandler on 401 when token was sent, and parses JSON ErrorDetailBody on errors', async () => {
-    saveSession('expired-token', 3600);
+  it('invokes unauthorizedHandler on 401 and parses JSON ErrorDetailBody on errors', async () => {
     const onUnauthorized = vi.fn();
     setUnauthorizedHandler(onUnauthorized);
 
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(JSON.stringify({ error: 'unauthorized', description: 'Token revoked' }), {
+      new Response(JSON.stringify({ error: 'unauthorized', description: 'Session revoked' }), {
         status: 401,
         headers: { 'Content-Type': 'application/json' },
       }),
@@ -86,7 +66,6 @@ describe('downloadEventIcs (Feature 3 API-76)', () => {
       status: 401,
       code: 'unauthorized',
     });
-    expect(loadSession()).toBeNull();
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
 
     // 404 JSON error

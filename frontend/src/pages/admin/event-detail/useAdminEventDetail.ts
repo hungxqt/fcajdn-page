@@ -8,17 +8,15 @@ import type {
   AdminEventView,
   AdminSpeakerSubmissionSummaryView,
   AttendeeListResponse,
-  EventView,
   ListResponse,
   NotificationSummaryView,
   RegistrationStatus,
 } from '../../../types/api';
-import { useEventCapacity } from './useEventCapacity';
 
-type AdminEventTab = 'attendees' | 'submissions' | 'notifications' | 'feedback';
+type AdminEventTab = 'attendees' | 'agenda' | 'submissions' | 'notifications' | 'feedback';
 
 function normalizeInitialTab(raw: string | null): AdminEventTab {
-  if (raw === 'submissions' || raw === 'notifications' || raw === 'feedback') {
+  if (raw === 'agenda' || raw === 'submissions' || raw === 'notifications' || raw === 'feedback') {
     return raw;
   }
   if (raw === 'announcements') {
@@ -32,8 +30,8 @@ export function useAdminEventDetail() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const user = useSafeAuthUser();
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const [event, setEvent] = useState<EventView | AdminEventView | null>(null);
+  const [nowMs] = useState(() => Date.now());
+  const [event, setEvent] = useState<AdminEventView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<AdminEventTab>(() =>
@@ -75,8 +73,7 @@ export function useAdminEventDetail() {
     setLoading(true);
     setLoadError(null);
     try {
-      const ev = await apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`);
-      setNowMs(Date.now());
+      const ev = await apiFetch<AdminEventView>(`/api/v1/admin/events/${encodeURIComponent(eventId)}`);
       setEvent(ev);
       if (ev.status !== 'draft') {
         apiFetch<NotificationSummaryView>(
@@ -184,17 +181,9 @@ export function useAdminEventDetail() {
     };
   }, [loadEvent]);
 
-  const capacity = useEventCapacity({
-    eventId,
-    event,
-    refreshEvent: loadEvent,
-    refreshAttendees: loadAttendees,
-    setActionSuccess,
-  });
-  const { loadCapacityBreakdown } = capacity;
   const refreshAfterBatchReview = useCallback(async () => {
-    await Promise.all([loadEvent(), loadAttendees(), loadCapacityBreakdown()]);
-  }, [loadEvent, loadAttendees, loadCapacityBreakdown]);
+    await Promise.all([loadEvent(), loadAttendees()]);
+  }, [loadEvent, loadAttendees]);
 
   useEffect(() => {
     let active = true;
@@ -220,7 +209,7 @@ export function useAdminEventDetail() {
     setActionError(null);
     setActionSuccess(null);
     try {
-      const updated = await apiFetch<EventView>(
+      const updated = await apiFetch<AdminEventView>(
         `/api/v1/admin/events/${encodeURIComponent(event.id)}/publish`,
         { method: 'POST' },
       );
@@ -228,7 +217,6 @@ export function useAdminEventDetail() {
       setPublishOpen(false);
       setActionSuccess('Event published and notification emails queued.');
       void loadEvent();
-      void capacity.loadCapacityBreakdown();
     } catch (err) {
       setPublishOpen(false);
       setActionError(getFriendlyErrorMessage(err));
@@ -246,7 +234,7 @@ export function useAdminEventDetail() {
     setActionError(null);
     setActionSuccess(null);
     try {
-      const updated = await apiFetch<EventView>(
+      const updated = await apiFetch<AdminEventView>(
         `/api/v1/admin/events/${encodeURIComponent(event.id)}/cancel`,
         { method: 'POST', body: { reason: cancelReason.trim() } },
       );
@@ -255,8 +243,6 @@ export function useAdminEventDetail() {
       setCancelReason('');
       setActionSuccess('Event canceled.');
       void loadEvent();
-      void capacity.loadCapacityBreakdown();
-      void capacity.loadExtraSlots();
     } catch (err) {
       setCancelOpen(false);
       setActionError(getFriendlyErrorMessage(err));
@@ -284,12 +270,12 @@ export function useAdminEventDetail() {
     eventId, user, nowMs, event, loading, loadError, activeTab, setActiveTab, attendeeStatus,
     setAttendeeStatus, attendeeStaleOnly, setAttendeeStaleOnly, attendeeSearchInput,
     setAttendeeSearchInput, attendeeSort, setAttendeeSort,
-    setAttendeePage, attendees, attendeesLoading, csvInclude, setCsvInclude,
+    setAttendeePage, attendees, attendeesLoading, loadAttendees, loadEvent, csvInclude, setCsvInclude,
     exportingCsv, submissions, setSubPage, subsLoading, notifSummary, setNotifSummary, publishOpen,
     setPublishOpen, cancelOpen, setCancelOpen, cancelReason, setCancelReason, deleteOpen,
     setDeleteOpen, deleteError, setDeleteError, cloneOpen, setCloneOpen, manualEmailOpen,
     setManualEmailOpen, busyAction, actionError, actionSuccess, handleExportRosterCsv,
-    handlePublish, handleCancelEvent, handleDeleteDraft, refreshAfterBatchReview, ...capacity,
+    handlePublish, handleCancelEvent, handleDeleteDraft, refreshAfterBatchReview,
   };
 }
 

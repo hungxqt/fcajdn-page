@@ -53,12 +53,8 @@ static attendee_application_received: Dir<'_> = include_dir!(
 static attendee_application_reviewed: Dir<'_> = include_dir!(
     "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/attendee_application_reviewed"
 );
-static waitlist_joined: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/waitlist_joined");
-static waitlist_promoted: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/waitlist_promoted");
-static speaker_fallback_unavailable: Dir<'_> = include_dir!(
-    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/speaker_fallback_unavailable"
+static attendee_registration_revoked: Dir<'_> = include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/attendee_registration_revoked"
 );
 static speaker_submission_received: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/speaker_submission_received");
@@ -75,12 +71,10 @@ static event_schedule_changed: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_schedule_changed");
 static event_reminder_24h: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_reminder_24h");
-static extra_slot_allocated: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/extra_slot_allocated");
-static admin_stalled_pending_alert: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/admin_stalled_pending_alert");
 static event_announcement: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_announcement");
+static admin_finalize_reminder: Dir<'_> =
+    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/admin_finalize_reminder");
 
 pub struct EventNotificationMailer {}
 
@@ -146,61 +140,27 @@ pub struct AttendeeApplicationReceivedMail<'a> {
     pub to: &'a str,
     pub recipient_name: &'a str,
     pub email_pid: Uuid,
+    pub event_pid: Uuid,
     pub event_title: &'a str,
-    /// `attendee_applications.source_type = 'speaker_fallback'` (v1.7): adds one sentence saying
-    /// the application came from the fallback choice of a rejected speaker submission.
-    pub fallback_source: bool,
+    pub starts_at: DateTimeWithTimeZone,
+    pub ends_at: DateTimeWithTimeZone,
+    /// IANA name (`events.timezone`).
+    pub timezone: &'a str,
+    /// `in_person`, `online` or `hybrid`.
+    pub location_type: &'a str,
+    pub venue_name: Option<&'a str>,
+    pub venue_address: Option<&'a str>,
 }
 
-/// Transactional "joined the waiting list" email (design 10.18, FR-NOTI-13).
-/// Never includes `reason`, `online_url`, a rank, or unsubscribe links.
+/// Transactional "registration revoked" email: a seat an admin withdrew.
+/// Never includes the admin's note (not wired yet), `online_url`, or unsubscribe links.
 #[derive(Debug)]
-pub struct WaitlistJoinedMail<'a> {
+pub struct AttendeeRegistrationRevokedMail<'a> {
     pub to: &'a str,
     pub recipient_name: &'a str,
     pub email_pid: Uuid,
+    pub event_pid: Uuid,
     pub event_title: &'a str,
-    /// The application came from the fallback choice of a speaker submission.
-    pub fallback_source: bool,
-}
-
-/// Transactional "promoted to pending" email (design 10.18). The mail says the application is
-/// awaiting Admin review, is not a seat and reserves nothing (D17). Never includes `reason`,
-/// `review_note`, an override reason, `online_url`, or unsubscribe links.
-#[derive(Debug)]
-pub struct WaitlistPromotedMail<'a> {
-    pub to: &'a str,
-    pub recipient_name: &'a str,
-    pub email_pid: Uuid,
-    pub event_title: &'a str,
-}
-
-/// Transactional "speaker fallback unavailable" email (design 10.18). Never includes
-/// `attendee_reason`, `online_url`, or unsubscribe links.
-#[derive(Debug)]
-pub struct SpeakerFallbackUnavailableMail<'a> {
-    pub to: &'a str,
-    pub recipient_name: &'a str,
-    pub email_pid: Uuid,
-    pub event_title: &'a str,
-    /// `speaker_submission_fallbacks.outcome_reason` of an `unavailable` row.
-    pub outcome_reason: &'a str,
-    /// `speaker_submissions.pid`, for the link to the submission page.
-    pub submission_pid: Uuid,
-}
-
-/// The Vietnamese reason shown for a fallback `outcome_reason` of an `unavailable` row.
-#[must_use]
-pub fn fallback_outcome_label(outcome_reason: &str) -> &'static str {
-    match outcome_reason {
-        "event_started" => "sự kiện đã bắt đầu",
-        "event_cancelled" => "sự kiện đã bị hủy",
-        "event_completed" => "sự kiện đã kết thúc",
-        "applicant_not_active" => "tài khoản của bạn hiện không ở trạng thái hoạt động",
-        "application_limit_reached" => "bạn đã đạt giới hạn số đơn đăng ký tham dự cho sự kiện này",
-        "active_conflict" => "bạn đã có một đăng ký tham dự đang hoạt động cho sự kiện này",
-        _ => "điều kiện đăng ký tham dự không còn được đáp ứng",
-    }
 }
 
 /// Transactional "application reviewed" email (design 10.15, FR-NOTI-11).
@@ -210,7 +170,16 @@ pub struct AttendeeApplicationReviewedMail<'a> {
     pub to: &'a str,
     pub recipient_name: &'a str,
     pub email_pid: Uuid,
+    pub event_pid: Uuid,
     pub event_title: &'a str,
+    pub starts_at: DateTimeWithTimeZone,
+    pub ends_at: DateTimeWithTimeZone,
+    /// IANA name (`events.timezone`).
+    pub timezone: &'a str,
+    /// `in_person`, `online` or `hybrid`.
+    pub location_type: &'a str,
+    pub venue_name: Option<&'a str>,
+    pub venue_address: Option<&'a str>,
     pub decision: ApplicationDecision,
 }
 
@@ -227,7 +196,8 @@ pub struct SpeakerSubmissionReceivedMail<'a> {
 }
 
 /// Transactional "speaker submission reviewed" email (Wave 1 Feature 1).
-/// Never includes `review_note`, `notes_to_admin`, `online_url`, or unsubscribe links.
+/// Includes the rejection review reason; never includes applicant notes, private notes, online URLs,
+/// or unsubscribe links.
 #[derive(Debug)]
 pub struct SpeakerSubmissionReviewedMail<'a> {
     pub to: &'a str,
@@ -236,6 +206,8 @@ pub struct SpeakerSubmissionReviewedMail<'a> {
     pub event_title: &'a str,
     pub topic_title: &'a str,
     pub decision: SpeakerReviewDecision,
+    pub review_note: Option<&'a str>,
+    pub attendee_application_cancelled: bool,
     pub materials_closes_at: Option<DateTimeWithTimeZone>,
     pub timezone: &'a str,
     pub submission_pid: Uuid,
@@ -312,31 +284,14 @@ pub struct EventReminderMail<'a> {
     pub venue_address: Option<&'a str>,
 }
 
-/// Transactional targeted extra-slot allocation email (v1.10 `10.20.2`).
-/// States clearly that the application is awaiting final Admin review (`pending`), NOT a confirmed
-/// seat or ticket. Never includes `grant_reason`, `fifo_override_reason`, `reason`, `online_url`,
-/// or unsubscribe links.
 #[derive(Debug)]
-pub struct ExtraSlotAllocatedMail<'a> {
-    pub to: &'a str,
-    pub recipient_name: &'a str,
-    pub email_pid: Uuid,
-    pub event_title: &'a str,
-}
-
-/// Operational admin alert for stalled pending applications (v1.10 `10.20.2`).
-/// Zero applicant PII: carries only aggregate counts, event title/start time, and queue URL.
-#[derive(Debug)]
-pub struct AdminStalledPendingAlertMail<'a> {
+pub struct AdminFinalizeReminderMail<'a> {
     pub to: &'a str,
     pub recipient_name: &'a str,
     pub email_pid: Uuid,
     pub event_pid: Uuid,
     pub event_title: &'a str,
-    pub starts_at: DateTimeWithTimeZone,
-    pub timezone: &'a str,
-    pub stalled_pending_count: i64,
-    pub oldest_pending_hours: i64,
+    pub pending_count: i64,
 }
 
 /// Transactional organizer announcement broadcast (`event_announcement`, Wave 3 Finding 15).
@@ -365,7 +320,7 @@ pub fn message_id(settings: &AppSettings, email_pid: Uuid) -> String {
     format!("<en-{email_pid}@{}>", settings.mail.domain)
 }
 
-/// `starts_at` in the event's own timezone: `14/12/2026 19:00 Asia/Ho_Chi_Minh`.
+/// `dt` in the event's own timezone, English style: `Sat, Nov 14, 1:00 PM (GMT+07:00)`.
 ///
 /// # Errors
 /// `AppError::Internal` for an unknown timezone name.
@@ -376,18 +331,53 @@ pub fn format_starts_at_local(
     let tz: chrono_tz::Tz = timezone
         .parse()
         .map_err(|_| AppError::Internal("unknown event timezone".to_string()))?;
-    Ok(format!(
-        "{} {timezone}",
-        starts_at.with_timezone(&tz).format("%d/%m/%Y %H:%M")
-    ))
+    Ok(starts_at
+        .with_timezone(&tz)
+        .format("%a, %b %-d, %-I:%M %p (GMT%:z)")
+        .to_string())
 }
 
 fn location_label(location_type: &str) -> &'static str {
     match location_type {
-        "online" => "Trực tuyến",
-        "hybrid" => "Kết hợp (trực tiếp và trực tuyến)",
-        _ => "Trực tiếp",
+        "online" => "Online",
+        "hybrid" => "Hybrid",
+        _ => "In person",
     }
+}
+
+struct EventDetails<'a> {
+    title: &'a str,
+    starts_at: DateTimeWithTimeZone,
+    ends_at: DateTimeWithTimeZone,
+    timezone: &'a str,
+    location_type: &'a str,
+    venue_name: Option<&'a str>,
+    venue_address: Option<&'a str>,
+}
+
+/// The `event` object of a template context, with local times and the English location label.
+fn event_context(input: &EventDetails<'_>) -> Result<serde_json::Value, AppError> {
+    Ok(json!({
+        "title": input.title,
+        "starts_at_local": format_starts_at_local(input.starts_at, input.timezone)?,
+        "ends_at_local": format_starts_at_local(input.ends_at, input.timezone)?,
+        "location_type": input.location_type,
+        "location_label": location_label(input.location_type),
+        "venue_name": input.venue_name,
+        "venue_address": input.venue_address,
+    }))
+}
+
+/// `{frontend}/me/events/{pid}` and `{frontend}/me/events/{pid}#ticket`.
+fn insert_my_event_urls(context: &mut Context, frontend: &str, event_pid: Uuid) {
+    context.insert(
+        "registration_url",
+        &format!("{frontend}/me/events/{event_pid}"),
+    );
+    context.insert(
+        "ticket_url",
+        &format!("{frontend}/me/events/{event_pid}#ticket"),
+    );
 }
 
 impl EventNotificationMailer {
@@ -407,6 +397,7 @@ impl EventNotificationMailer {
         );
 
         let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
         context.insert("recipient_name", input.recipient_name);
         // `online_url` is deliberately not a local (design 10.6).
         context.insert(
@@ -496,10 +487,21 @@ impl EventNotificationMailer {
     ) -> Result<Email, AppError> {
         let frontend = settings.frontend_url.trim_end_matches('/');
         let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
         context.insert("recipient_name", input.recipient_name);
-        context.insert("event", &json!({ "title": input.event_title }));
-        context.insert("fallback_source", &input.fallback_source);
-        context.insert("registration_url", &format!("{frontend}/me/participations"));
+        context.insert(
+            "event",
+            &event_context(&EventDetails {
+                title: input.event_title,
+                starts_at: input.starts_at,
+                ends_at: input.ends_at,
+                timezone: input.timezone,
+                location_type: input.location_type,
+                venue_name: input.venue_name,
+                venue_address: input.venue_address,
+            })?,
+        );
+        insert_my_event_urls(&mut context, frontend, input.event_pid);
 
         render_from_dir(
             settings,
@@ -520,14 +522,25 @@ impl EventNotificationMailer {
     ) -> Result<Email, AppError> {
         let frontend = settings.frontend_url.trim_end_matches('/');
         let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
         context.insert("recipient_name", input.recipient_name);
-        context.insert("event", &json!({ "title": input.event_title }));
-        context.insert("status_label", input.decision.status_label());
+        context.insert(
+            "event",
+            &event_context(&EventDetails {
+                title: input.event_title,
+                starts_at: input.starts_at,
+                ends_at: input.ends_at,
+                timezone: input.timezone,
+                location_type: input.location_type,
+                venue_name: input.venue_name,
+                venue_address: input.venue_address,
+            })?,
+        );
         context.insert(
             "approved",
             &matches!(input.decision, ApplicationDecision::Approved),
         );
-        context.insert("registration_url", &format!("{frontend}/me/participations"));
+        insert_my_event_urls(&mut context, frontend, input.event_pid);
 
         render_from_dir(
             settings,
@@ -538,77 +551,23 @@ impl EventNotificationMailer {
         )
     }
 
-    /// Render the transactional `waitlist_joined` mail (design 10.18).
+    /// Render the transactional `attendee_registration_revoked` mail.
     ///
     /// # Errors
     /// `AppError::Internal` when a template fails to render.
-    pub fn build_waitlist_joined(
+    pub fn build_attendee_registration_revoked(
         settings: &AppSettings,
-        input: &WaitlistJoinedMail<'_>,
+        input: &AttendeeRegistrationRevokedMail<'_>,
     ) -> Result<Email, AppError> {
         let frontend = settings.frontend_url.trim_end_matches('/');
         let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
         context.insert("recipient_name", input.recipient_name);
         context.insert("event", &json!({ "title": input.event_title }));
-        context.insert("fallback_source", &input.fallback_source);
-        context.insert("registration_url", &format!("{frontend}/me/participations"));
-
+        insert_my_event_urls(&mut context, frontend, input.event_pid);
         render_from_dir(
             settings,
-            &waitlist_joined,
-            &context,
-            input.to,
-            input.email_pid,
-        )
-    }
-
-    /// Render the transactional `waitlist_promoted` mail (design 10.18).
-    ///
-    /// # Errors
-    /// `AppError::Internal` when a template fails to render.
-    pub fn build_waitlist_promoted(
-        settings: &AppSettings,
-        input: &WaitlistPromotedMail<'_>,
-    ) -> Result<Email, AppError> {
-        let frontend = settings.frontend_url.trim_end_matches('/');
-        let mut context = Context::new();
-        context.insert("recipient_name", input.recipient_name);
-        context.insert("event", &json!({ "title": input.event_title }));
-        context.insert("registration_url", &format!("{frontend}/me/participations"));
-
-        render_from_dir(
-            settings,
-            &waitlist_promoted,
-            &context,
-            input.to,
-            input.email_pid,
-        )
-    }
-
-    /// Render the transactional `speaker_fallback_unavailable` mail (design 10.18).
-    ///
-    /// # Errors
-    /// `AppError::Internal` when a template fails to render.
-    pub fn build_speaker_fallback_unavailable(
-        settings: &AppSettings,
-        input: &SpeakerFallbackUnavailableMail<'_>,
-    ) -> Result<Email, AppError> {
-        let frontend = settings.frontend_url.trim_end_matches('/');
-        let mut context = Context::new();
-        context.insert("recipient_name", input.recipient_name);
-        context.insert("event", &json!({ "title": input.event_title }));
-        context.insert(
-            "outcome_label",
-            fallback_outcome_label(input.outcome_reason),
-        );
-        context.insert(
-            "submission_url",
-            &format!("{frontend}/me/submissions/{}", input.submission_pid),
-        );
-
-        render_from_dir(
-            settings,
-            &speaker_fallback_unavailable,
+            &attendee_registration_revoked,
             &context,
             input.to,
             input.email_pid,
@@ -625,6 +584,7 @@ impl EventNotificationMailer {
     ) -> Result<Email, AppError> {
         let frontend = settings.frontend_url.trim_end_matches('/');
         let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
         context.insert("recipient_name", input.recipient_name);
         context.insert("event", &json!({ "title": input.event_title }));
         context.insert("topic_title", input.topic_title);
@@ -662,11 +622,16 @@ impl EventNotificationMailer {
         };
 
         let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
         context.insert("recipient_name", input.recipient_name);
         context.insert("event", &json!({ "title": input.event_title }));
         context.insert("topic_title", input.topic_title);
         context.insert("approved", &approved);
-        context.insert("status_label", input.decision.status_label());
+        context.insert("review_note", &input.review_note);
+        context.insert(
+            "attendee_application_cancelled",
+            &input.attendee_application_cancelled,
+        );
         context.insert("materials_closes_at_local", &materials_closes_at_local);
         context.insert(
             "submission_url",
@@ -692,6 +657,7 @@ impl EventNotificationMailer {
     ) -> Result<Email, AppError> {
         let frontend = settings.frontend_url.trim_end_matches('/');
         let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
         context.insert("recipient_name", input.recipient_name);
         context.insert("event", &json!({ "title": input.event_title }));
         context.insert("topic_title", input.topic_title);
@@ -720,6 +686,7 @@ impl EventNotificationMailer {
     ) -> Result<Email, AppError> {
         let frontend = settings.frontend_url.trim_end_matches('/');
         let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
         context.insert("recipient_name", input.recipient_name);
         context.insert("event", &json!({ "title": input.event_title }));
         context.insert("topic_title", input.topic_title);
@@ -747,6 +714,7 @@ impl EventNotificationMailer {
     ) -> Result<Email, AppError> {
         let frontend = settings.frontend_url.trim_end_matches('/');
         let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
         context.insert("recipient_name", input.recipient_name);
         context.insert(
             "event",
@@ -779,27 +747,25 @@ impl EventNotificationMailer {
     ) -> Result<Email, AppError> {
         let frontend = settings.frontend_url.trim_end_matches('/');
         let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
         context.insert("recipient_name", input.recipient_name);
         context.insert(
             "event",
-            &json!({
-                "title": input.event_title,
-                "starts_at_local": format_starts_at_local(input.starts_at, input.timezone)?,
-                "ends_at_local": format_starts_at_local(input.ends_at, input.timezone)?,
-                "location_type": input.location_type,
-                "location_label": location_label(input.location_type),
-                "venue_name": input.venue_name,
-                "venue_address": input.venue_address,
-            }),
+            &event_context(&EventDetails {
+                title: input.event_title,
+                starts_at: input.starts_at,
+                ends_at: input.ends_at,
+                timezone: input.timezone,
+                location_type: input.location_type,
+                venue_name: input.venue_name,
+                venue_address: input.venue_address,
+            })?,
         );
         context.insert(
             "event_url",
             &format!("{frontend}/events/{}", input.event_pid),
         );
-        context.insert(
-            "participations_url",
-            &format!("{frontend}/me/participations"),
-        );
+        insert_my_event_urls(&mut context, frontend, input.event_pid);
 
         render_from_dir(
             settings,
@@ -820,27 +786,25 @@ impl EventNotificationMailer {
     ) -> Result<Email, AppError> {
         let frontend = settings.frontend_url.trim_end_matches('/');
         let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
         context.insert("recipient_name", input.recipient_name);
         context.insert(
             "event",
-            &json!({
-                "title": input.event_title,
-                "starts_at_local": format_starts_at_local(input.starts_at, input.timezone)?,
-                "ends_at_local": format_starts_at_local(input.ends_at, input.timezone)?,
-                "location_type": input.location_type,
-                "location_label": location_label(input.location_type),
-                "venue_name": input.venue_name,
-                "venue_address": input.venue_address,
-            }),
+            &event_context(&EventDetails {
+                title: input.event_title,
+                starts_at: input.starts_at,
+                ends_at: input.ends_at,
+                timezone: input.timezone,
+                location_type: input.location_type,
+                venue_name: input.venue_name,
+                venue_address: input.venue_address,
+            })?,
         );
         context.insert(
             "event_url",
             &format!("{frontend}/events/{}", input.event_pid),
         );
-        context.insert(
-            "participations_url",
-            &format!("{frontend}/me/participations"),
-        );
+        insert_my_event_urls(&mut context, frontend, input.event_pid);
 
         render_from_dir(
             settings,
@@ -851,64 +815,25 @@ impl EventNotificationMailer {
         )
     }
 
-    /// Render the transactional `extra_slot_allocated` mail (v1.10 `10.20.2`).
-    ///
-    /// # Errors
-    /// `AppError::Internal` when a template fails to render.
-    pub fn build_extra_slot_allocated(
+    pub fn build_admin_finalize_reminder(
         settings: &AppSettings,
-        input: &ExtraSlotAllocatedMail<'_>,
+        input: &AdminFinalizeReminderMail<'_>,
     ) -> Result<Email, AppError> {
-        let frontend = settings.frontend_url.trim_end_matches('/');
         let mut context = Context::new();
         context.insert("recipient_name", input.recipient_name);
         context.insert("event_title", input.event_title);
-        context.insert("event", &json!({ "title": input.event_title }));
-        context.insert("registration_url", &format!("{frontend}/me/participations"));
-
-        render_from_dir(
-            settings,
-            &extra_slot_allocated,
-            &context,
-            input.to,
-            input.email_pid,
-        )
-    }
-
-    /// Render the operational `admin_stalled_pending_alert` mail (v1.10 `10.20.2`).
-    ///
-    /// # Errors
-    /// `AppError::Internal` when the timezone is unknown or a template fails to render.
-    pub fn build_admin_stalled_pending_alert(
-        settings: &AppSettings,
-        input: &AdminStalledPendingAlertMail<'_>,
-    ) -> Result<Email, AppError> {
-        let frontend = settings.frontend_url.trim_end_matches('/');
-        let starts_at_local = format_starts_at_local(input.starts_at, input.timezone)?;
-        let mut context = Context::new();
-        context.insert("recipient_name", input.recipient_name);
-        context.insert("event_title", input.event_title);
-        context.insert("starts_at_local", &starts_at_local);
-        context.insert(
-            "event",
-            &json!({
-                "title": input.event_title,
-                "starts_at_local": starts_at_local,
-            }),
-        );
-        context.insert("stalled_pending_count", &input.stalled_pending_count);
-        context.insert("oldest_pending_hours", &input.oldest_pending_hours);
+        context.insert("pending_count", &input.pending_count);
         context.insert(
             "review_queue_url",
             &format!(
-                "{frontend}/admin/registrations?event_id={}&status=pending&stalled=true",
+                "{}/admin/registrations?event_id={}&status=pending",
+                settings.frontend_url.trim_end_matches('/'),
                 input.event_pid
             ),
         );
-
         render_from_dir(
             settings,
-            &admin_stalled_pending_alert,
+            &admin_finalize_reminder,
             &context,
             input.to,
             input.email_pid,
@@ -1170,6 +1095,11 @@ mod tests {
         AppSettings, AuthEmailSettings, AuthSettings, MailSettings, NotificationSettings,
     };
 
+    const CONTACT: &str = "https://contact.example.test/group";
+    /// 2026-12-14 12:00 UTC is 19:00 in Ho Chi Minh City.
+    const START_LOCAL: &str = "Mon, Dec 14, 7:00 PM (GMT+07:00)";
+    const END_LOCAL: &str = "Mon, Dec 14, 10:00 PM (GMT+07:00)";
+
     fn settings() -> AppSettings {
         let notifications = NotificationSettings {
             unsubscribe_token_secret: crate::settings::Secret::new("unit-test-secret-0123456789"),
@@ -1180,6 +1110,7 @@ mod tests {
             mail: MailSettings {
                 from: "Event Platform <no-reply@example.test>".to_string(),
                 domain: "example.test".to_string(),
+                contact_url: CONTACT.to_string(),
             },
             auth: AuthSettings {
                 login_max_failed_attempts: 5,
@@ -1203,15 +1134,30 @@ mod tests {
             notifications,
             submission_files: Default::default(),
             registration: Default::default(),
-            waitlist: Default::default(),
+            participation: Default::default(),
             avatars: Default::default(),
             account_verification: Default::default(),
             feedback: Default::default(),
             event_banners: Default::default(),
             admin_manual_email: Default::default(),
+            auth_session: Default::default(),
             seo: Default::default(),
             announcements: Default::default(),
         }
+    }
+
+    fn starts() -> DateTimeWithTimeZone {
+        chrono::Utc
+            .with_ymd_and_hms(2026, 12, 14, 12, 0, 0)
+            .unwrap()
+            .fixed_offset()
+    }
+
+    fn ends() -> DateTimeWithTimeZone {
+        chrono::Utc
+            .with_ymd_and_hms(2026, 12, 14, 15, 0, 0)
+            .unwrap()
+            .fixed_offset()
     }
 
     fn input<'a>(title: &'a str, name: &'a str) -> EventPublishedMail<'a> {
@@ -1223,27 +1169,315 @@ mod tests {
             email_pid: Uuid::new_v4(),
             event_pid: Uuid::new_v4(),
             event_title: title,
-            starts_at: chrono::Utc
-                .with_ymd_and_hms(2026, 12, 14, 12, 0, 0)
-                .unwrap()
-                .fixed_offset(),
+            starts_at: starts(),
             timezone: "Asia/Ho_Chi_Minh",
             location_type: "in_person",
             venue_name: Some("Room 301"),
         }
     }
 
+    fn received<'a>(
+        event_pid: Uuid,
+        title: &'a str,
+        name: &'a str,
+    ) -> AttendeeApplicationReceivedMail<'a> {
+        AttendeeApplicationReceivedMail {
+            to: "lan@example.test",
+            recipient_name: name,
+            email_pid: Uuid::new_v4(),
+            event_pid,
+            event_title: title,
+            starts_at: starts(),
+            ends_at: ends(),
+            timezone: "Asia/Ho_Chi_Minh",
+            location_type: "hybrid",
+            venue_name: Some("Hall A"),
+            venue_address: Some("100 Le Loi"),
+        }
+    }
+
+    fn reviewed<'a>(
+        event_pid: Uuid,
+        title: &'a str,
+        decision: ApplicationDecision,
+    ) -> AttendeeApplicationReviewedMail<'a> {
+        AttendeeApplicationReviewedMail {
+            to: "lan@example.test",
+            recipient_name: "Lan",
+            email_pid: Uuid::new_v4(),
+            event_pid,
+            event_title: title,
+            starts_at: starts(),
+            ends_at: ends(),
+            timezone: "Asia/Ho_Chi_Minh",
+            location_type: "hybrid",
+            venue_name: Some("Hall A"),
+            venue_address: Some("100 Le Loi"),
+            decision,
+        }
+    }
+
+    /// Every mail of this module with ASCII sample data: `(label, mail)`.
+    fn all_mails(title: &str, name: &str) -> Vec<(&'static str, Email)> {
+        all_mails_at(title, name, "Hall A")
+    }
+
+    fn all_mails_at(title: &str, name: &str, venue: &str) -> Vec<(&'static str, Email)> {
+        let s = settings();
+        let event_pid = Uuid::from_u128(0x3f2e_0000_0000_4000_8000_0000_0000_0001);
+        let submission_pid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_009a);
+        let email_pid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_0003);
+        let topic = "Zero-Downtime Migrations";
+        let review = |approved: bool, note: Option<&'static str>| SpeakerSubmissionReviewedMail {
+            to: "lan@example.test",
+            recipient_name: name,
+            email_pid,
+            event_title: title,
+            topic_title: topic,
+            decision: if approved {
+                SpeakerReviewDecision::Approved
+            } else {
+                SpeakerReviewDecision::Rejected
+            },
+            review_note: note,
+            attendee_application_cancelled: approved,
+            materials_closes_at: Some(ends()),
+            timezone: "Asia/Ho_Chi_Minh",
+            submission_pid,
+        };
+        let mut published = input(title, name);
+        published.venue_name = Some(venue);
+        published.event_pid = event_pid;
+        published.user_pid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_0002);
+        published.email_pid = email_pid;
+        vec![
+            (
+                "event_published",
+                EventNotificationMailer::build_event_published(&s, &published).unwrap(),
+            ),
+            (
+                "event_reminder_24h",
+                EventNotificationMailer::build_event_reminder_24h(
+                    &s,
+                    &EventReminderMail {
+                        to: "lan@example.test",
+                        recipient_name: name,
+                        email_pid,
+                        event_pid,
+                        event_title: title,
+                        starts_at: starts(),
+                        ends_at: ends(),
+                        timezone: "Asia/Ho_Chi_Minh",
+                        location_type: "hybrid",
+                        venue_name: Some(venue),
+                        venue_address: Some("100 Le Loi"),
+                    },
+                )
+                .unwrap(),
+            ),
+            (
+                "event_schedule_changed",
+                EventNotificationMailer::build_event_schedule_changed(
+                    &s,
+                    &EventScheduleChangedMail {
+                        to: "lan@example.test",
+                        recipient_name: name,
+                        email_pid,
+                        event_pid,
+                        event_title: title,
+                        starts_at: starts(),
+                        ends_at: ends(),
+                        timezone: "Asia/Ho_Chi_Minh",
+                        location_type: "hybrid",
+                        venue_name: Some(venue),
+                        venue_address: Some("100 Le Loi"),
+                    },
+                )
+                .unwrap(),
+            ),
+            (
+                "event_cancelled",
+                EventNotificationMailer::build_event_cancelled(
+                    &s,
+                    &EventCancelledMail {
+                        to: "lan@example.test",
+                        recipient_name: name,
+                        email_pid,
+                        event_pid,
+                        event_title: title,
+                        starts_at: starts(),
+                        timezone: "Asia/Ho_Chi_Minh",
+                    },
+                )
+                .unwrap(),
+            ),
+            (
+                "attendee_application_received",
+                EventNotificationMailer::build_attendee_application_received(
+                    &s,
+                    &AttendeeApplicationReceivedMail {
+                        venue_name: Some(venue),
+                        venue_address: Some(venue),
+                        ..received(event_pid, title, name)
+                    },
+                )
+                .unwrap(),
+            ),
+            (
+                "attendee_application_reviewed_approved",
+                EventNotificationMailer::build_attendee_application_reviewed(
+                    &s,
+                    &AttendeeApplicationReviewedMail {
+                        recipient_name: name,
+                        venue_name: Some(venue),
+                        venue_address: Some(venue),
+                        ..reviewed(event_pid, title, ApplicationDecision::Approved)
+                    },
+                )
+                .unwrap(),
+            ),
+            (
+                "attendee_application_reviewed_rejected",
+                EventNotificationMailer::build_attendee_application_reviewed(
+                    &s,
+                    &AttendeeApplicationReviewedMail {
+                        recipient_name: name,
+                        venue_name: Some(venue),
+                        venue_address: Some(venue),
+                        ..reviewed(event_pid, title, ApplicationDecision::Rejected)
+                    },
+                )
+                .unwrap(),
+            ),
+            (
+                "attendee_registration_revoked",
+                EventNotificationMailer::build_attendee_registration_revoked(
+                    &s,
+                    &AttendeeRegistrationRevokedMail {
+                        to: "lan@example.test",
+                        recipient_name: name,
+                        email_pid,
+                        event_pid,
+                        event_title: title,
+                    },
+                )
+                .unwrap(),
+            ),
+            (
+                "speaker_submission_received",
+                EventNotificationMailer::build_speaker_submission_received(
+                    &s,
+                    &SpeakerSubmissionReceivedMail {
+                        to: "lan@example.test",
+                        recipient_name: name,
+                        email_pid,
+                        event_title: title,
+                        topic_title: topic,
+                        submission_pid,
+                    },
+                )
+                .unwrap(),
+            ),
+            (
+                "speaker_submission_reviewed_approved",
+                EventNotificationMailer::build_speaker_submission_reviewed(&s, &review(true, None))
+                    .unwrap(),
+            ),
+            (
+                "speaker_submission_reviewed_rejected",
+                EventNotificationMailer::build_speaker_submission_reviewed(
+                    &s,
+                    &review(false, Some("Please narrow the scope.")),
+                )
+                .unwrap(),
+            ),
+            (
+                "speaker_submission_revision_requested",
+                EventNotificationMailer::build_speaker_submission_revision_requested(
+                    &s,
+                    &SpeakerSubmissionRevisionRequestedMail {
+                        to: "lan@example.test",
+                        recipient_name: name,
+                        email_pid,
+                        event_title: title,
+                        topic_title: topic,
+                        submission_pid,
+                    },
+                )
+                .unwrap(),
+            ),
+            (
+                "speaker_submission_revoked",
+                EventNotificationMailer::build_speaker_submission_revoked(
+                    &s,
+                    &SpeakerSubmissionRevokedMail {
+                        to: "lan@example.test",
+                        recipient_name: name,
+                        email_pid,
+                        event_title: title,
+                        topic_title: topic,
+                        submission_pid,
+                    },
+                )
+                .unwrap(),
+            ),
+            (
+                "admin_finalize_reminder",
+                EventNotificationMailer::build_admin_finalize_reminder(
+                    &s,
+                    &AdminFinalizeReminderMail {
+                        to: "admin@example.test",
+                        recipient_name: name,
+                        email_pid,
+                        event_pid,
+                        event_title: title,
+                        pending_count: 3,
+                    },
+                )
+                .unwrap(),
+            ),
+        ]
+    }
+
+    /// `body` without the value of every `href="..."` attribute.
+    fn without_hrefs(body: &str) -> String {
+        let mut out = String::new();
+        let mut rest = body;
+        while let Some(at) = rest.find("href=\"") {
+            out.push_str(&rest[..at]);
+            let value = &rest[at + 6..];
+            rest = &value[value.find('"').map_or(value.len(), |end| end + 1)..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    fn unescape(html: &str) -> String {
+        html.replace("&#x2F;", "/").replace("&amp;", "&")
+    }
+
     #[test]
-    fn starts_at_is_formatted_in_the_event_timezone() {
+    fn starts_at_is_formatted_in_english_in_the_event_timezone() {
         let mail = EventNotificationMailer::build_event_published(
             &settings(),
             &input("Rust night", "Lan"),
         )
         .unwrap();
-        assert!(
-            mail.text.contains("14/12/2026 19:00 Asia/Ho_Chi_Minh"),
-            "{}",
-            mail.text
+        assert!(mail.text.contains(START_LOCAL), "{}", mail.text);
+        assert!(mail.html.contains(START_LOCAL), "{}", mail.html);
+        assert!(!mail.text.contains("14/12/2026"), "{}", mail.text);
+        // No zero padding on day or hour, whatever the platform.
+        let early = chrono::Utc
+            .with_ymd_and_hms(2026, 11, 3, 1, 5, 0)
+            .unwrap()
+            .fixed_offset();
+        assert_eq!(
+            format_starts_at_local(early, "Asia/Ho_Chi_Minh").unwrap(),
+            "Tue, Nov 3, 8:05 AM (GMT+07:00)"
+        );
+        assert_eq!(
+            format_starts_at_local(early, "America/New_York").unwrap(),
+            "Mon, Nov 2, 8:05 PM (GMT-05:00)"
         );
     }
 
@@ -1257,11 +1491,14 @@ mod tests {
         assert!(mail
             .text
             .contains("https://app.example.test/unsubscribe?token="));
+        assert!(mail.text.contains(CONTACT), "{}", mail.text);
         assert_eq!(
             mail.headers.unwrap().message_id.unwrap(),
             format!("<en-{}@example.test>", i.email_pid)
         );
-        assert_eq!(mail.subject, "Sự kiện mới: Rust night");
+        assert_eq!(mail.subject, "[FCAJ] New event: Rust night");
+        assert!(mail.text.contains("In person"), "{}", mail.text);
+        assert!(mail.text.contains("Room 301"), "{}", mail.text);
         assert!(!mail.text.contains("online_url") && !mail.html.contains("online_url"));
     }
 
@@ -1286,6 +1523,7 @@ mod tests {
         )
         .unwrap();
         assert!(!mail.subject.contains(['\r', '\n']), "{}", mail.subject);
+        assert!(mail.subject.starts_with("[FCAJ] "), "{}", mail.subject);
     }
 
     #[test]
@@ -1296,24 +1534,25 @@ mod tests {
     }
 
     #[test]
+    fn location_labels_are_english() {
+        assert_eq!(location_label("in_person"), "In person");
+        assert_eq!(location_label("online"), "Online");
+        assert_eq!(location_label("hybrid"), "Hybrid");
+    }
+
+    #[test]
     fn attendee_application_received_mail_renders_pending_notice_without_unsubscribe_or_online_url()
     {
-        let email_pid = Uuid::new_v4();
-        let mail = EventNotificationMailer::build_attendee_application_received(
-            &settings(),
-            &AttendeeApplicationReceivedMail {
-                to: "lan@example.test",
-                recipient_name: "Lan",
-                email_pid,
-                event_title: "Rust Async Workshop",
-                fallback_source: false,
-            },
-        )
-        .unwrap();
+        let event_pid = Uuid::new_v4();
+        let mail_in = received(event_pid, "Rust Async Workshop", "Lan");
+        let email_pid = mail_in.email_pid;
+        let mail =
+            EventNotificationMailer::build_attendee_application_received(&settings(), &mail_in)
+                .unwrap();
 
         assert_eq!(
             mail.subject,
-            "Đã nhận đơn đăng ký tham dự: Rust Async Workshop"
+            "[FCAJ] We received your registration: Rust Async Workshop"
         );
         assert_eq!(
             mail.headers.unwrap().message_id.unwrap(),
@@ -1321,74 +1560,137 @@ mod tests {
         );
         for body in [&mail.text, &mail.html] {
             assert!(body.contains("Rust Async Workshop"), "{body}");
-            assert!(
-                body.contains("https://app.example.test/me/participations"),
-                "{body}"
-            );
-            assert!(body.contains("chưa được giữ"), "{body}");
+            assert!(body.contains(START_LOCAL), "{body}");
+            assert!(body.contains("Hybrid"), "{body}");
+            assert!(body.contains("Hall A"), "{body}");
+            assert!(body.contains("Waiting for review"), "{body}");
             assert!(!body.contains("unsubscribe"), "{body}");
             assert!(!body.contains("online_url"), "{body}");
+            assert!(!body.contains("/me/participations"), "{body}");
         }
+        let link = format!("https://app.example.test/me/events/{event_pid}");
+        assert!(mail.text.contains(&link), "{}", mail.text);
+        assert!(unescape(&mail.html).contains(&link), "{}", mail.html);
+        assert!(mail.text.contains(CONTACT));
+        assert!(mail.html.contains(CONTACT));
+        assert!(mail.html.contains("FCAJ Da Nang Facebook group"));
     }
 
     #[test]
     fn attendee_application_reviewed_mail_renders_approved_and_rejected() {
-        let email_pid = Uuid::new_v4();
+        let event_pid = Uuid::new_v4();
         let approved = EventNotificationMailer::build_attendee_application_reviewed(
             &settings(),
-            &AttendeeApplicationReviewedMail {
-                to: "lan@example.test",
-                recipient_name: "Lan",
-                email_pid,
-                event_title: "Rust Async Workshop",
-                decision: ApplicationDecision::Approved,
-            },
+            &reviewed(
+                event_pid,
+                "Rust Async Workshop",
+                ApplicationDecision::Approved,
+            ),
         )
         .unwrap();
         assert_eq!(
             approved.subject,
-            "Kết quả đơn đăng ký tham dự: Rust Async Workshop"
+            "[FCAJ] Your registration result: Rust Async Workshop"
         );
+        let ticket = format!("https://app.example.test/me/events/{event_pid}#ticket");
         for body in [&approved.text, &approved.html] {
-            assert!(body.contains("đã được duyệt"), "{body}");
-            assert!(body.contains("đã được xác nhận"), "{body}");
-            assert!(
-                body.contains("https://app.example.test/me/participations"),
-                "{body}"
-            );
+            assert!(body.contains("approved"), "{body}");
+            assert!(body.contains("Your seat is confirmed"), "{body}");
+            assert!(body.contains(START_LOCAL), "{body}");
+            assert!(body.contains(END_LOCAL), "{body}");
+            assert!(body.contains("Hall A"), "{body}");
+            assert!(body.contains("100 Le Loi"), "{body}");
             assert!(!body.contains("unsubscribe"), "{body}");
             assert!(!body.contains("online_url"), "{body}");
         }
+        assert!(approved.text.contains(&ticket), "{}", approved.text);
+        assert!(
+            unescape(&approved.html).contains(&ticket),
+            "{}",
+            approved.html
+        );
+        assert!(approved.html.contains("View your ticket"));
 
         let rejected = EventNotificationMailer::build_attendee_application_reviewed(
             &settings(),
-            &AttendeeApplicationReviewedMail {
+            &reviewed(
+                event_pid,
+                "Rust Async Workshop",
+                ApplicationDecision::Rejected,
+            ),
+        )
+        .unwrap();
+        let application = format!("https://app.example.test/me/events/{event_pid}");
+        for body in [&rejected.text, &rejected.html] {
+            assert!(body.contains("couldn't offer you a seat"), "{body}");
+            assert!(!body.contains("Your seat is confirmed"), "{body}");
+            assert!(!body.contains("#ticket"), "{body}");
+            assert!(!body.contains("unsubscribe"), "{body}");
+        }
+        assert!(rejected.text.contains(&application), "{}", rejected.text);
+        assert!(unescape(&rejected.html).contains(&application));
+    }
+
+    #[test]
+    fn revoked_mail_links_to_the_event_and_shows_no_note_unless_given() {
+        let event_pid = Uuid::new_v4();
+        let mail = EventNotificationMailer::build_attendee_registration_revoked(
+            &settings(),
+            &AttendeeRegistrationRevokedMail {
                 to: "lan@example.test",
                 recipient_name: "Lan",
                 email_pid: Uuid::new_v4(),
-                event_title: "Rust Async Workshop",
-                decision: ApplicationDecision::Rejected,
+                event_pid,
+                event_title: "Rust Night",
             },
         )
         .unwrap();
-        for body in [&rejected.text, &rejected.html] {
-            assert!(body.contains("bị từ chối"), "{body}");
-            assert!(!body.contains("đã được xác nhận"), "{body}");
-            assert!(!body.contains("unsubscribe"), "{body}");
+        assert_eq!(
+            mail.subject,
+            "[FCAJ] Your seat for Rust Night has been withdrawn"
+        );
+        let link = format!("https://app.example.test/me/events/{event_pid}");
+        assert!(mail.text.contains(&link), "{}", mail.text);
+        assert!(unescape(&mail.html).contains(&link), "{}", mail.html);
+        for body in [&mail.text, &mail.html] {
+            assert!(body.contains("Rust Night"), "{body}");
+            assert!(!body.contains("revoke_note"), "{body}");
+            assert!(!body.contains("{%"), "{body}");
+        }
+    }
+
+    #[test]
+    fn schedule_changed_mail_has_no_previous_details_block_while_unwired() {
+        let mails = all_mails("Rust Night", "Lan");
+        let (_, sched) = mails
+            .iter()
+            .find(|(label, _)| *label == "event_schedule_changed")
+            .unwrap();
+        assert_eq!(
+            sched.subject,
+            "[FCAJ] Updated: date or location changed for Rust Night"
+        );
+        for body in [&sched.text, &sched.html] {
+            assert!(body.contains(START_LOCAL), "{body}");
+            assert!(body.contains(END_LOCAL), "{body}");
+            assert!(body.contains("Hybrid"), "{body}");
+            assert!(body.contains("Hall A"), "{body}");
+            assert!(body.contains("100 Le Loi"), "{body}");
+            assert!(!body.contains("Was:"), "{body}");
+            assert!(body.contains("#ticket"), "{body}");
         }
     }
 
     #[test]
     fn attendee_application_mails_escape_html_and_strip_subject_newlines() {
+        let event_pid = Uuid::new_v4();
         let received = EventNotificationMailer::build_attendee_application_received(
             &settings(),
-            &AttendeeApplicationReceivedMail {
-                to: "lan@example.test",
-                recipient_name: "<b>Lan</b>",
-                email_pid: Uuid::new_v4(),
-                event_title: "<script>alert(1)</script>\r\nBcc: evil@example.test",
-                fallback_source: false,
-            },
+            &received(
+                event_pid,
+                "<script>alert(1)</script>\r\nBcc: evil@example.test",
+                "<b>Lan</b>",
+            ),
         )
         .unwrap();
         assert!(!received.subject.contains(['\r', '\n']));
@@ -1400,17 +1702,15 @@ mod tests {
         assert!(received.html.contains("&lt;b&gt;Lan&lt;/b&gt;"));
         assert!(received.text.contains("<script>alert(1)</script>"));
 
-        let reviewed = EventNotificationMailer::build_attendee_application_reviewed(
-            &settings(),
-            &AttendeeApplicationReviewedMail {
-                to: "lan@example.test",
-                recipient_name: "<img src=x>",
-                email_pid: Uuid::new_v4(),
-                event_title: "<script>xss()</script>\nHeader: bad",
-                decision: ApplicationDecision::Rejected,
-            },
-        )
-        .unwrap();
+        let mut reviewed_in = reviewed(
+            event_pid,
+            "<script>xss()</script>\nHeader: bad",
+            ApplicationDecision::Rejected,
+        );
+        reviewed_in.recipient_name = "<img src=x>";
+        let reviewed =
+            EventNotificationMailer::build_attendee_application_reviewed(&settings(), &reviewed_in)
+                .unwrap();
         assert!(!reviewed.subject.contains(['\r', '\n']));
         assert!(!reviewed.html.contains("<script>"));
         assert!(!reviewed.html.contains("<img"));
@@ -1418,191 +1718,18 @@ mod tests {
         assert!(reviewed.html.contains("&lt;img src=x&gt;"));
     }
 
-    const FALLBACK_SENTENCE: &str = "Đơn này được tạo tự động từ lựa chọn dự phòng trong đơn trình bày của bạn sau khi đơn trình bày không được chọn.";
-
     #[test]
-    fn received_mail_has_the_fallback_sentence_only_for_a_fallback_source() {
-        let build = |fallback_source| {
-            EventNotificationMailer::build_attendee_application_received(
-                &settings(),
-                &AttendeeApplicationReceivedMail {
-                    to: "lan@example.test",
-                    recipient_name: "Lan",
-                    email_pid: Uuid::new_v4(),
-                    event_title: "Rust Async Workshop",
-                    fallback_source,
-                },
-            )
-            .unwrap()
-        };
-        let direct = build(false);
-        let fallback = build(true);
-        for body in [&direct.text, &direct.html] {
-            assert!(!body.contains(FALLBACK_SENTENCE), "{body}");
-        }
-        for body in [&fallback.text, &fallback.html] {
-            assert!(body.contains(FALLBACK_SENTENCE), "{body}");
-        }
-    }
-
-    #[test]
-    fn waitlist_mails_render_without_private_text_or_unsubscribe() {
-        let joined = EventNotificationMailer::build_waitlist_joined(
-            &settings(),
-            &WaitlistJoinedMail {
-                to: "lan@example.test",
-                recipient_name: "Lan",
-                email_pid: Uuid::new_v4(),
-                event_title: "Rust Async Workshop",
-                fallback_source: false,
-            },
-        )
-        .unwrap();
-        assert_eq!(joined.subject, "Đã vào danh sách chờ: Rust Async Workshop");
-        for body in [&joined.text, &joined.html] {
-            assert!(body.contains("không đảm bảo"), "{body}");
-            assert!(body.contains("chưa có suất nào được giữ"), "{body}");
-            assert!(
-                body.contains("https://app.example.test/me/participations"),
-                "{body}"
-            );
-            assert!(!body.contains("unsubscribe"), "{body}");
-            assert!(!body.contains("online_url"), "{body}");
-        }
-
-        let promoted = EventNotificationMailer::build_waitlist_promoted(
-            &settings(),
-            &WaitlistPromotedMail {
-                to: "lan@example.test",
-                recipient_name: "Lan",
-                email_pid: Uuid::new_v4(),
-                event_title: "Rust Async Workshop",
-            },
-        )
-        .unwrap();
-        for body in [&promoted.text, &promoted.html] {
-            assert!(
-                body.contains("đang chờ Admin xét duyệt, chưa phải vé/suất chính thức"),
-                "{body}"
-            );
-            assert!(body.contains("không giữ chỗ"), "{body}");
-            assert!(!body.contains("unsubscribe"), "{body}");
-        }
-    }
-
-    #[test]
-    fn fallback_unavailable_mail_maps_every_outcome_and_links_the_submission() {
-        let submission_pid = Uuid::new_v4();
-        for reason in [
-            "event_started",
-            "event_cancelled",
-            "event_completed",
-            "applicant_not_active",
-            "application_limit_reached",
-            "active_conflict",
-        ] {
-            let mail = EventNotificationMailer::build_speaker_fallback_unavailable(
-                &settings(),
-                &SpeakerFallbackUnavailableMail {
-                    to: "lan@example.test",
-                    recipient_name: "Lan",
-                    email_pid: Uuid::new_v4(),
-                    event_title: "Rust Async Workshop",
-                    outcome_reason: reason,
-                    submission_pid,
-                },
-            )
-            .unwrap();
-            let label = fallback_outcome_label(reason);
-            assert_ne!(label, fallback_outcome_label("unknown"), "{reason}");
-            for body in [&mail.text, &mail.html] {
-                assert!(body.contains(label), "{reason}: {body}");
-                assert!(
-                    body.contains(&format!(
-                        "https://app.example.test/me/submissions/{submission_pid}"
-                    )),
-                    "{body}"
-                );
-                assert!(!body.contains(reason), "{body}");
-                assert!(!body.contains("unsubscribe"), "{body}");
-            }
-        }
-    }
-
-    #[test]
-    fn v17_mails_escape_html_and_strip_subject_newlines() {
-        let title = "<script>alert(1)</script>\r\nBcc: evil@example.test";
-        let name = "<b>Lan</b>";
-        let joined = EventNotificationMailer::build_waitlist_joined(
-            &settings(),
-            &WaitlistJoinedMail {
-                to: "lan@example.test",
-                recipient_name: name,
-                email_pid: Uuid::new_v4(),
-                event_title: title,
-                fallback_source: true,
-            },
-        )
-        .unwrap();
-        let promoted = EventNotificationMailer::build_waitlist_promoted(
-            &settings(),
-            &WaitlistPromotedMail {
-                to: "lan@example.test",
-                recipient_name: name,
-                email_pid: Uuid::new_v4(),
-                event_title: title,
-            },
-        )
-        .unwrap();
-        let unavailable = EventNotificationMailer::build_speaker_fallback_unavailable(
-            &settings(),
-            &SpeakerFallbackUnavailableMail {
-                to: "lan@example.test",
-                recipient_name: name,
-                email_pid: Uuid::new_v4(),
-                event_title: title,
-                outcome_reason: "event_started",
-                submission_pid: Uuid::new_v4(),
-            },
-        )
-        .unwrap();
-        for mail in [&joined, &promoted, &unavailable] {
-            assert!(!mail.subject.contains(['\r', '\n']), "{}", mail.subject);
-            assert!(!mail.html.contains("<script>"), "{}", mail.html);
-            assert!(!mail.html.contains("<b>Lan"), "{}", mail.html);
-            assert!(
-                mail.html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
-                "{}",
-                mail.html
-            );
-            assert!(
-                mail.html.contains("&lt;b&gt;Lan&lt;/b&gt;"),
-                "{}",
-                mail.html
-            );
-        }
-    }
-
-    #[test]
-    fn speaker_and_lifecycle_and_reminder_mails_render_without_leaks_and_escape_html() {
+    fn speaker_and_lifecycle_and_reminder_mails_render_without_leaks() {
         let s = settings();
         let email_pid = Uuid::new_v4();
         let submission_pid = Uuid::new_v4();
         let event_pid = Uuid::new_v4();
-        let starts_at = chrono::Utc
-            .with_ymd_and_hms(2026, 12, 20, 2, 0, 0)
-            .unwrap()
-            .fixed_offset();
-        let ends_at = chrono::Utc
-            .with_ymd_and_hms(2026, 12, 20, 5, 0, 0)
-            .unwrap()
-            .fixed_offset();
         let materials_at = chrono::Utc
             .with_ymd_and_hms(2026, 12, 18, 10, 0, 0)
             .unwrap()
             .fixed_offset();
+        let submission_url = format!("https://app.example.test/me/submissions/{submission_pid}");
 
-        // 1. speaker_submission_received
         let sub_received = EventNotificationMailer::build_speaker_submission_received(
             &s,
             &SpeakerSubmissionReceivedMail {
@@ -1617,7 +1744,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             sub_received.subject,
-            "Đã nhận đề xuất trình bày: Rust Night"
+            "[FCAJ] We received your talk proposal: Rust Night"
         );
         assert_eq!(
             sub_received.headers.as_ref().unwrap().message_id.as_deref(),
@@ -1625,83 +1752,77 @@ mod tests {
         );
         for body in [&sub_received.text, &sub_received.html] {
             assert!(body.contains("Zero-Downtime Migrations"), "{body}");
-            assert!(body.contains("Đang chờ duyệt"), "{body}");
-            assert!(
-                body.contains(&format!(
-                    "https://app.example.test/me/submissions/{submission_pid}"
-                )),
-                "{body}"
-            );
+            assert!(body.contains("Waiting for review"), "{body}");
             assert!(!body.contains("unsubscribe"), "{body}");
             assert!(!body.contains("online_url"), "{body}");
         }
+        assert!(sub_received.text.contains(&submission_url));
+        assert!(unescape(&sub_received.html).contains(&submission_url));
 
-        // 2. speaker_submission_reviewed (approved with & without materials deadline, and rejected)
-        let sub_approved = EventNotificationMailer::build_speaker_submission_reviewed(
+        let reviewed_in = |decision, note, cancelled, materials| SpeakerSubmissionReviewedMail {
+            to: "lan@example.test",
+            recipient_name: "Lan",
+            email_pid,
+            event_title: "Rust Night",
+            topic_title: "Zero-Downtime Migrations",
+            decision,
+            review_note: note,
+            attendee_application_cancelled: cancelled,
+            materials_closes_at: materials,
+            timezone: "Asia/Ho_Chi_Minh",
+            submission_pid,
+        };
+        let approved = EventNotificationMailer::build_speaker_submission_reviewed(
             &s,
-            &SpeakerSubmissionReviewedMail {
-                to: "lan@example.test",
-                recipient_name: "Lan",
-                email_pid,
-                event_title: "Rust Night",
-                topic_title: "Zero-Downtime Migrations",
-                decision: SpeakerReviewDecision::Approved,
-                materials_closes_at: Some(materials_at),
-                timezone: "Asia/Ho_Chi_Minh",
-                submission_pid,
-            },
+            &reviewed_in(
+                SpeakerReviewDecision::Approved,
+                None,
+                true,
+                Some(materials_at),
+            ),
         )
         .unwrap();
         assert_eq!(
-            sub_approved.subject,
-            "Kết quả đề xuất trình bày: Rust Night"
+            approved.subject,
+            "[FCAJ] Your talk proposal result: Rust Night"
         );
-        for body in [&sub_approved.text, &sub_approved.html] {
-            assert!(body.contains("đã được duyệt"), "{body}");
-            assert!(body.contains("18/12/2026 17:00 Asia/Ho_Chi_Minh"), "{body}");
+        for body in [&approved.text, &approved.html] {
+            assert!(body.contains("approved"), "{body}");
+            assert!(body.contains("Fri, Dec 18, 5:00 PM (GMT+07:00)"), "{body}");
+            assert!(body.contains("registration was canceled"), "{body}");
             assert!(!body.contains("unsubscribe"), "{body}");
         }
-
-        let sub_approved_no_deadline = EventNotificationMailer::build_speaker_submission_reviewed(
+        let approved_plain = EventNotificationMailer::build_speaker_submission_reviewed(
             &s,
-            &SpeakerSubmissionReviewedMail {
-                to: "lan@example.test",
-                recipient_name: "Lan",
-                email_pid,
-                event_title: "Rust Night",
-                topic_title: "Zero-Downtime Migrations",
-                decision: SpeakerReviewDecision::Approved,
-                materials_closes_at: None,
-                timezone: "Asia/Ho_Chi_Minh",
-                submission_pid,
-            },
+            &reviewed_in(SpeakerReviewDecision::Approved, None, false, None),
         )
         .unwrap();
-        assert!(!sub_approved_no_deadline.text.contains("Hạn nộp tài liệu"));
+        assert!(approved_plain
+            .text
+            .contains("upload your slides on the proposal page"));
+        assert!(!approved_plain.text.contains("registration was canceled"));
+        assert!(!approved_plain.text.contains("(GMT"));
 
-        let sub_rejected = EventNotificationMailer::build_speaker_submission_reviewed(
+        let rejected = EventNotificationMailer::build_speaker_submission_reviewed(
             &s,
-            &SpeakerSubmissionReviewedMail {
-                to: "lan@example.test",
-                recipient_name: "Lan",
-                email_pid,
-                event_title: "Rust Night",
-                topic_title: "Zero-Downtime Migrations",
-                decision: SpeakerReviewDecision::Rejected,
-                materials_closes_at: Some(materials_at),
-                timezone: "Asia/Ho_Chi_Minh",
-                submission_pid,
-            },
+            &reviewed_in(
+                SpeakerReviewDecision::Rejected,
+                Some("The topic does not fit the program."),
+                false,
+                Some(materials_at),
+            ),
         )
         .unwrap();
-        for body in [&sub_rejected.text, &sub_rejected.html] {
-            assert!(body.contains("không được chọn"), "{body}");
-            assert!(!body.contains("Hạn nộp tài liệu"), "{body}");
-            assert!(!body.contains("review_note"), "{body}");
+        for body in [&rejected.text, &rejected.html] {
+            assert!(body.contains("couldn't include your talk"), "{body}");
+            assert!(
+                body.contains("The topic does not fit the program."),
+                "{body}"
+            );
+            assert!(!body.contains("(GMT"), "{body}");
         }
 
-        // 3. event_cancelled
-        let ev_cancelled = EventNotificationMailer::build_event_cancelled(
+        let cancelled = EventNotificationMailer::build_event_cancelled(
             &s,
             &EventCancelledMail {
                 to: "lan@example.test",
@@ -1709,231 +1830,153 @@ mod tests {
                 email_pid,
                 event_pid,
                 event_title: "Rust Night",
-                starts_at,
+                starts_at: starts(),
                 timezone: "Asia/Ho_Chi_Minh",
             },
         )
         .unwrap();
-        assert_eq!(ev_cancelled.subject, "Sự kiện đã hủy: Rust Night");
-        for body in [&ev_cancelled.text, &ev_cancelled.html] {
-            assert!(body.contains("20/12/2026 09:00 Asia/Ho_Chi_Minh"), "{body}");
-            assert!(
-                body.contains(&format!("https://app.example.test/events/{event_pid}")),
-                "{body}"
-            );
+        assert_eq!(cancelled.subject, "[FCAJ] Canceled: Rust Night");
+        for body in [&cancelled.text, &cancelled.html] {
+            assert!(body.contains(START_LOCAL), "{body}");
             assert!(!body.contains("cancellation_reason"), "{body}");
             assert!(!body.contains("unsubscribe"), "{body}");
         }
+        assert!(cancelled
+            .text
+            .contains(&format!("https://app.example.test/events/{event_pid}")));
 
-        // 4. event_schedule_changed & 5. event_reminder_24h
-        let sched = EventNotificationMailer::build_event_schedule_changed(
-            &s,
-            &EventScheduleChangedMail {
-                to: "lan@example.test",
-                recipient_name: "Lan",
-                email_pid,
-                event_pid,
-                event_title: "Rust Night",
-                starts_at,
-                ends_at,
-                timezone: "Asia/Ho_Chi_Minh",
-                location_type: "hybrid",
-                venue_name: Some("Hội trường A"),
-                venue_address: Some("100 Lê Lợi"),
-            },
-        )
-        .unwrap();
-        assert_eq!(sched.subject, "Cập nhật lịch/địa điểm sự kiện: Rust Night");
-        for body in [&sched.text, &sched.html] {
-            assert!(body.contains("20/12/2026 09:00 Asia/Ho_Chi_Minh"), "{body}");
-            assert!(body.contains("20/12/2026 12:00 Asia/Ho_Chi_Minh"), "{body}");
-            assert!(body.contains("Kết hợp"), "{body}");
-            assert!(body.contains("Hội trường A"), "{body}");
-            assert!(body.contains("100 Lê Lợi"), "{body}");
-            assert!(!body.contains("unsubscribe"), "{body}");
-            assert!(!body.contains("online_url"), "{body}");
-        }
-
-        let reminder = EventNotificationMailer::build_event_reminder_24h(
-            &s,
-            &EventReminderMail {
-                to: "lan@example.test",
-                recipient_name: "Lan",
-                email_pid,
-                event_pid,
-                event_title: "Rust Night",
-                starts_at,
-                ends_at,
-                timezone: "Asia/Ho_Chi_Minh",
-                location_type: "hybrid",
-                venue_name: Some("Hội trường A"),
-                venue_address: Some("100 Lê Lợi"),
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            reminder.subject,
-            "Nhắc lịch sự kiện sắp diễn ra: Rust Night"
-        );
+        let mails = all_mails("Rust Night", "Lan");
+        let reminder = &mails
+            .iter()
+            .find(|(label, _)| *label == "event_reminder_24h")
+            .unwrap()
+            .1;
+        assert_eq!(reminder.subject, "[FCAJ] Reminder: Rust Night");
+        let sample_pid = mails_event_pid();
+        let ticket = format!("https://app.example.test/me/events/{sample_pid}#ticket");
+        let event_page = format!("https://app.example.test/events/{sample_pid}");
         for body in [&reminder.text, &reminder.html] {
-            assert!(body.contains("20/12/2026 09:00 Asia/Ho_Chi_Minh"), "{body}");
-            assert!(body.contains("20/12/2026 12:00 Asia/Ho_Chi_Minh"), "{body}");
-            assert!(
-                body.contains("https://app.example.test/me/participations"),
-                "{body}"
-            );
+            assert!(body.contains(START_LOCAL), "{body}");
+            assert!(body.contains(END_LOCAL), "{body}");
+            assert!(body.contains("Hall A"), "{body}");
             assert!(!body.contains("unsubscribe"), "{body}");
             assert!(!body.contains("online_url"), "{body}");
+            assert!(!body.contains("/me/participations"), "{body}");
         }
+        assert!(reminder.text.contains(&ticket), "{}", reminder.text);
+        assert!(reminder.text.contains(&event_page), "{}", reminder.text);
+        assert!(unescape(&reminder.html).contains(&ticket));
+    }
 
-        // HTML escaping & header-injection safety across all 5 new builders
-        let xss_name = "<b>Lan</b>";
-        let xss_title = "<script>alert(1)</script>\r\nBcc: evil@example.test";
-        let xss_topic = "<img src=x onerror=alert(1)>";
-        let xss_venue = Some("<a>Hall</a>");
-        let mails = [
-            EventNotificationMailer::build_speaker_submission_received(
+    fn mails_event_pid() -> Uuid {
+        Uuid::from_u128(0x3f2e_0000_0000_4000_8000_0000_0000_0001)
+    }
+
+    #[test]
+    fn every_mail_is_clean_english_with_hyperlinked_phrases_only() {
+        let mails = all_mails("Rust Night", "Lan");
+        assert_eq!(mails.len(), 14);
+        for (label, mail) in &mails {
+            assert!(
+                mail.subject.starts_with("[FCAJ] "),
+                "{label}: {}",
+                mail.subject
+            );
+            assert!(!mail.subject.contains(['\r', '\n']), "{label}");
+            assert!(mail.html.contains("<html lang=\"en\">"), "{label}");
+            for (kind, content) in [
+                ("subject", &mail.subject),
+                ("text", &mail.text),
+                ("html", &mail.html),
+            ] {
+                assert!(content.is_ascii(), "{label} {kind} is not ASCII: {content}");
+                assert!(!content.contains("{{"), "{label} {kind}: {content}");
+                assert!(!content.contains("{%"), "{label} {kind}: {content}");
+                assert!(!content.contains("}}"), "{label} {kind}: {content}");
+                assert!(!content.contains("[EventHub]"), "{label} {kind}");
+            }
+            // No raw URL as visible text in HTML: hrefs only.
+            let visible = without_hrefs(&mail.html);
+            assert!(!visible.contains("http"), "{label}: {visible}");
+            // The text version keeps the plain URL on its own line.
+            assert!(mail.text.contains("https://app.example.test"), "{label}");
+            // Text and HTML agree on the key facts.
+            for fact in ["Rust Night", "Lan"] {
+                assert!(mail.text.contains(fact), "{label} text lacks {fact}");
+                assert!(mail.html.contains(fact), "{label} html lacks {fact}");
+            }
+            for url in mail
+                .text
+                .split_whitespace()
+                .filter(|w| w.starts_with("https://app.example.test"))
+            {
+                assert!(
+                    unescape(&mail.html).contains(url),
+                    "{label}: {url} missing from html"
+                );
+            }
+            if *label != "admin_finalize_reminder" {
+                assert!(mail.text.contains(CONTACT), "{label}");
+                assert!(
+                    mail.html.contains(&format!("href=\"{CONTACT}\""))
+                        || mail.html.contains(&CONTACT.replace('/', "&#x2F;")),
+                    "{label}"
+                );
+            }
+        }
+        // Date facts appear in both bodies wherever a date is shown.
+        for label in [
+            "event_published",
+            "event_reminder_24h",
+            "event_schedule_changed",
+            "event_cancelled",
+            "attendee_application_received",
+            "attendee_application_reviewed_approved",
+        ] {
+            let mail = &mails.iter().find(|(l, _)| *l == label).unwrap().1;
+            assert!(mail.text.contains(START_LOCAL), "{label}");
+            assert!(mail.html.contains(START_LOCAL), "{label}");
+        }
+    }
+
+    #[test]
+    fn admin_finalize_reminder_uses_singular_and_plural() {
+        let s = settings();
+        let build = |pending_count| {
+            EventNotificationMailer::build_admin_finalize_reminder(
                 &s,
-                &SpeakerSubmissionReceivedMail {
-                    to: "lan@example.test",
-                    recipient_name: xss_name,
-                    email_pid,
-                    event_title: xss_title,
-                    topic_title: xss_topic,
-                    submission_pid,
-                },
-            )
-            .unwrap(),
-            EventNotificationMailer::build_speaker_submission_reviewed(
-                &s,
-                &SpeakerSubmissionReviewedMail {
-                    to: "lan@example.test",
-                    recipient_name: xss_name,
-                    email_pid,
-                    event_title: xss_title,
-                    topic_title: xss_topic,
-                    decision: SpeakerReviewDecision::Approved,
-                    materials_closes_at: Some(materials_at),
-                    timezone: "UTC",
-                    submission_pid,
-                },
-            )
-            .unwrap(),
-            EventNotificationMailer::build_speaker_submission_revoked(
-                &s,
-                &SpeakerSubmissionRevokedMail {
-                    to: "lan@example.test",
-                    recipient_name: xss_name,
-                    email_pid,
-                    event_title: xss_title,
-                    topic_title: xss_topic,
-                    submission_pid,
-                },
-            )
-            .unwrap(),
-            EventNotificationMailer::build_speaker_submission_revision_requested(
-                &s,
-                &SpeakerSubmissionRevisionRequestedMail {
-                    to: "lan@example.test",
-                    recipient_name: xss_name,
-                    email_pid,
-                    event_title: xss_title,
-                    topic_title: xss_topic,
-                    submission_pid,
-                },
-            )
-            .unwrap(),
-            EventNotificationMailer::build_event_cancelled(
-                &s,
-                &EventCancelledMail {
-                    to: "lan@example.test",
-                    recipient_name: xss_name,
-                    email_pid,
-                    event_pid,
-                    event_title: xss_title,
-                    starts_at,
-                    timezone: "UTC",
-                },
-            )
-            .unwrap(),
-            EventNotificationMailer::build_event_schedule_changed(
-                &s,
-                &EventScheduleChangedMail {
-                    to: "lan@example.test",
-                    recipient_name: xss_name,
-                    email_pid,
-                    event_pid,
-                    event_title: xss_title,
-                    starts_at,
-                    ends_at,
-                    timezone: "UTC",
-                    location_type: "in_person",
-                    venue_name: xss_venue,
-                    venue_address: xss_venue,
-                },
-            )
-            .unwrap(),
-            EventNotificationMailer::build_event_reminder_24h(
-                &s,
-                &EventReminderMail {
-                    to: "lan@example.test",
-                    recipient_name: xss_name,
-                    email_pid,
-                    event_pid,
-                    event_title: xss_title,
-                    starts_at,
-                    ends_at,
-                    timezone: "UTC",
-                    location_type: "in_person",
-                    venue_name: xss_venue,
-                    venue_address: xss_venue,
-                },
-            )
-            .unwrap(),
-            EventNotificationMailer::build_extra_slot_allocated(
-                &s,
-                &ExtraSlotAllocatedMail {
-                    to: "lan@example.test",
-                    recipient_name: xss_name,
-                    email_pid,
-                    event_title: xss_title,
-                },
-            )
-            .unwrap(),
-            EventNotificationMailer::build_admin_stalled_pending_alert(
-                &s,
-                &AdminStalledPendingAlertMail {
+                &AdminFinalizeReminderMail {
                     to: "admin@example.test",
-                    recipient_name: xss_name,
-                    email_pid,
-                    event_pid,
-                    event_title: xss_title,
-                    starts_at,
-                    timezone: "UTC",
-                    stalled_pending_count: 4,
-                    oldest_pending_hours: 52,
+                    recipient_name: "Admin",
+                    email_pid: Uuid::new_v4(),
+                    event_pid: Uuid::new_v4(),
+                    event_title: "Rust Night",
+                    pending_count,
                 },
             )
-            .unwrap(),
-        ];
-
-        for mail in &mails {
-            assert!(!mail.subject.contains(['\r', '\n']), "{}", mail.subject);
-            assert!(!mail.html.contains("<script>"), "{}", mail.html);
-            assert!(!mail.html.contains("<b>Lan"), "{}", mail.html);
-            assert!(!mail.html.contains("<img src=x"), "{}", mail.html);
-            assert!(!mail.html.contains("<a>Hall</a>"), "{}", mail.html);
-            assert!(
-                mail.html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
-                "{}",
-                mail.html
-            );
-            assert!(
-                mail.html.contains("&lt;b&gt;Lan&lt;/b&gt;"),
-                "{}",
-                mail.html
-            );
-        }
+            .unwrap()
+        };
+        let one = build(1);
+        let many = build(3);
+        assert_eq!(
+            one.subject,
+            "[FCAJ] Action needed: finalize the attendee list for Rust Night"
+        );
+        assert!(one.text.contains("1 application is"), "{}", one.text);
+        assert!(
+            one.html.contains("1 application</strong> is"),
+            "{}",
+            one.html
+        );
+        assert!(many.text.contains("3 applications are"), "{}", many.text);
+        assert!(
+            many.html.contains("3 applications</strong> are"),
+            "{}",
+            many.html
+        );
+        assert!(one
+            .text
+            .contains("https://app.example.test/admin/registrations?event_id="));
     }
 
     #[test]
@@ -1956,19 +1999,17 @@ mod tests {
         .unwrap();
         assert_eq!(
             revoked.subject,
-            "Bài trình bày tại sự kiện đã bị thu hồi: Rust Night"
+            "[FCAJ] Your speaker slot at Rust Night has been withdrawn"
         );
         for body in [&revoked.text, &revoked.html] {
             assert!(body.contains("Lock-free Queues"), "{body}");
-            assert!(
-                body.contains(&format!(
-                    "https://app.example.test/me/submissions/{submission_pid}"
-                )),
-                "{body}"
-            );
             assert!(!body.contains("unsubscribe"), "{body}");
             assert!(!body.contains("online_url"), "{body}");
+            assert!(!body.contains("revoke_note"), "{body}");
         }
+        let link = format!("https://app.example.test/me/submissions/{submission_pid}");
+        assert!(revoked.text.contains(&link));
+        assert!(unescape(&revoked.html).contains(&link));
 
         let revision = EventNotificationMailer::build_speaker_submission_revision_requested(
             &s,
@@ -1984,19 +2025,85 @@ mod tests {
         .unwrap();
         assert_eq!(
             revision.subject,
-            "Đề xuất trình bày cần chỉnh sửa: Rust Night"
+            "[FCAJ] Changes requested for your talk proposal: Rust Night"
         );
         for body in [&revision.text, &revision.html] {
             assert!(body.contains("Lock-free Queues"), "{body}");
-            assert!(
-                body.contains(&format!(
-                    "https://app.example.test/me/submissions/{submission_pid}"
-                )),
-                "{body}"
-            );
             assert!(!body.contains("unsubscribe"), "{body}");
             assert!(!body.contains("online_url"), "{body}");
         }
+        assert!(revision.text.contains(&link));
+        assert!(unescape(&revision.html).contains(&link));
+    }
+
+    #[test]
+    fn html_escapes_user_values_in_every_mail() {
+        let xss_name = "<b>Lan</b>";
+        let xss_title = "<script>alert(1)</script>\r\nBcc: evil@example.test";
+        for (label, mail) in all_mails(xss_title, xss_name) {
+            assert!(!mail.subject.contains(['\r', '\n']), "{label}");
+            assert!(!mail.html.contains("<script>"), "{label}: {}", mail.html);
+            assert!(!mail.html.contains("<b>Lan"), "{label}: {}", mail.html);
+            assert!(
+                mail.html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+                "{label}: {}",
+                mail.html
+            );
+            assert!(mail.html.contains("&lt;b&gt;Lan&lt;/b&gt;"), "{label}");
+        }
+    }
+
+    #[test]
+    fn hostile_values_never_execute_or_break_out_in_any_mail() {
+        let hostile = "{{ 7*7 }} {% if true %}x{% endif %} <script>alert(1)</script> \"><img src=x onerror=1>\r\nBcc: evil@example.test";
+        for (label, mail) in all_mails_at(hostile, hostile, hostile) {
+            assert!(!mail.subject.contains(['\r', '\n']), "{label}");
+            assert!(!mail.html.contains("49"), "{label}: {}", mail.html);
+            assert!(!mail.html.contains("<script>"), "{label}");
+            assert!(!mail.html.contains("<img src=x"), "{label}");
+            assert!(!mail.html.contains("\"><img"), "{label}");
+            assert!(
+                mail.html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+                "{label}"
+            );
+            assert!(mail.html.contains("{{ 7*7 }}"), "{label}");
+            assert!(
+                mail.html.contains("&quot;&gt;&lt;img src=x onerror=1&gt;"),
+                "{label}: {}",
+                mail.html
+            );
+            assert!(!mail.text.contains("49"), "{label}: {}", mail.text);
+        }
+    }
+
+    #[test]
+    fn every_variable_in_html_templates_is_escaped() {
+        fn visit(dir: &std::path::Path, bad: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    visit(&path, bad);
+                } else if path.file_name().is_some_and(|n| n == "html.t") {
+                    let content = std::fs::read_to_string(&path).unwrap();
+                    let mut rest = content.as_str();
+                    while let Some(at) = rest.find("{{") {
+                        let end = rest[at..].find("}}").unwrap() + at;
+                        let expr = &rest[at + 2..end];
+                        // Numbers cannot carry markup and `escape_html` rejects non-strings.
+                        let numeric =
+                            ["ttl_hours", "ttl_minutes", "pending_count"].contains(&expr.trim());
+                        if !expr.contains("| escape_html") && !numeric {
+                            bad.push(format!("{}: {{{{{expr}}}}}", path.display()));
+                        }
+                        rest = &rest[end + 2..];
+                    }
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/mailers");
+        let mut bad = Vec::new();
+        visit(&root, &mut bad);
+        assert!(bad.is_empty(), "unescaped variables: {bad:#?}");
     }
 
     #[test]
@@ -2058,14 +2165,21 @@ mod tests {
     #[test]
     fn plain_outbound_has_no_extra_headers_and_sanitizes_crlf() {
         let s = settings();
+        let event_pid = Uuid::new_v4();
         let email = EventNotificationMailer::build_attendee_application_received(
             &s,
             &AttendeeApplicationReceivedMail {
                 to: "lan@example.test",
                 recipient_name: "Lan",
                 email_pid: Uuid::new_v4(),
+                event_pid,
                 event_title: "Rust Night",
-                fallback_source: false,
+                starts_at: starts(),
+                ends_at: ends(),
+                timezone: "Asia/Ho_Chi_Minh",
+                location_type: "hybrid",
+                venue_name: Some("Hall A"),
+                venue_address: Some("100 Le Loi"),
             },
         )
         .expect("email");

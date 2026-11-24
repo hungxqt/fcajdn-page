@@ -29,7 +29,7 @@ describe('v1.4 validation helpers', () => {
   });
 });
 
-describe('v1.4 formatters and effective registration statuses', () => {
+describe('curated registration formatters and effective statuses', () => {
   it('computes effective registration statuses including expired, canceled, and completed', () => {
     const now = Date.parse('2026-11-16T10:00:00Z');
     expect(computeEffectiveRegistrationStatus(
@@ -57,7 +57,6 @@ describe('v1.4 formatters and effective registration statuses', () => {
 
   it('maps approve_blocked_reason codes to friendly English explanations', () => {
     expect(approveBlockedReasonLabel('own_application')).toContain('your own application');
-    expect(approveBlockedReasonLabel('event_full')).toContain('maximum capacity');
     expect(approveBlockedReasonLabel('started')).toContain('has started');
     expect(approveBlockedReasonLabel('applicant_not_active')).toContain('suspended');
     expect(approveBlockedReasonLabel('event_not_open')).toContain('no longer published');
@@ -72,11 +71,14 @@ describe('v1.4 error code mappings', () => {
       status: 409, code: 'already_applied', description: 'raw backend text',
     }))).toContain('pending review');
     expect(getFriendlyErrorMessage(new ApiError({
+      status: 409, code: 'registration_revoked', description: 'raw backend text',
+    }))).toContain('revoked');
+    expect(getFriendlyErrorMessage(new ApiError({
       status: 409, code: 'registration_not_pending', description: 'raw backend text',
     }))).toContain('no longer pending review');
     expect(getFriendlyErrorMessage(new ApiError({
       status: 409, code: 'registration_not_active', description: 'raw backend text',
-    }))).toContain('rejected');
+    }))).toContain('no longer active');
     expect(getFriendlyErrorMessage(new ApiError({
       status: 409, code: 'withdrawal_window_closed', description: 'raw backend text',
     }))).toContain('cannot be withdrawn');

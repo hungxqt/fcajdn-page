@@ -29,16 +29,17 @@ function resolvePath(template: string, ids: VisualState['ids']): string | null {
 
 async function signIn(page: Page, role: Role, state: VisualState) {
   if (role === 'guest') return;
-  const t = state.tokens[role];
-  // Client clock is frozen at FIXED_TIME, so expiry is relative to it.
-  const expires = FIXED_TIME.getTime() + 24 * 3600 * 1000;
-  await page.addInitScript(
-    ([token, exp]) => {
-      window.sessionStorage.setItem('eventhub_access_token', token);
-      window.sessionStorage.setItem('eventhub_token_expires_at', exp);
+  const session = state.sessions[role];
+  const baseUrl = process.env.BASE_URL ?? 'http://localhost:5173';
+  await page.context().addCookies([
+    {
+      name: session.cookieName,
+      value: session.cookieValue,
+      url: baseUrl,
+      httpOnly: true,
+      sameSite: 'Lax',
     },
-    [t.accessToken, String(expires)],
-  );
+  ]);
 }
 
 async function settle(page: Page) {

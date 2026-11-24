@@ -129,7 +129,7 @@ export function EventsDiscoveryPage() {
       if (month && !eventDateKey(event.starts_at).startsWith(month)) return false;
       if (cfpOnly && !event.speaker_application_window.is_open) return false;
       if (locationFilter && event.location.type !== locationFilter) return false;
-      if (availableOnly && event.seats_remaining <= 0) return false;
+      if (availableOnly && !event.registration_window?.is_open) return false;
       if (!query) return true;
       const searchable = [event.title, event.location.venue_name, event.location.venue_address]
         .filter(Boolean)

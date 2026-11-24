@@ -1,6 +1,6 @@
 //! Integration tests for Finding 6:
 //! Vietnamese NFC / NFD / unaccented search (`f_vn_fold` + `parse_vn_search_patterns`) and
-//! cross-program discovery across public events, admin events, admin users, waitlist,
+//! cross-program discovery across public events, admin events, admin users,
 //! event attendees, and admin registrations.
 
 use event_platform::app::App;
@@ -8,7 +8,9 @@ use loco_rs::testing::prelude::*;
 use serde_json::{json, Value};
 use serial_test::serial;
 
-use crate::support::{create_admin, create_user, insert_event, login, TEST_PASSWORD};
+use crate::support::{
+    create_admin, create_user, insert_event, login, TestRequestSessionExt, TEST_PASSWORD,
+};
 
 fn json_body(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
@@ -38,7 +40,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
         let spk_approved_tok = login(&request, &spk_approved.email, TEST_PASSWORD).await;
         let _ = request
             .patch("/api/v1/me")
-            .authorization_bearer(&spk_approved_tok)
+            .with_session(&spk_approved_tok)
             .json(&json!({ "name": "Nguyễn Văn Hùng" }))
             .await;
 
@@ -51,7 +53,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
             login(&request, &attendee_confirmed.email, TEST_PASSWORD).await;
         let _ = request
             .patch("/api/v1/me")
-            .authorization_bearer(&attendee_confirmed_tok)
+            .with_session(&attendee_confirmed_tok)
             .json(&json!({ "name": "Trần Thị Mai" }))
             .await;
 
@@ -59,7 +61,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
         let attendee_pending_tok = login(&request, &attendee_pending.email, TEST_PASSWORD).await;
         let _ = request
             .patch("/api/v1/me")
-            .authorization_bearer(&attendee_pending_tok)
+            .with_session(&attendee_pending_tok)
             .json(&json!({ "name": "Lê Quốc Bảo" }))
             .await;
 
@@ -106,7 +108,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
         // Submit & approve speaker on Event A; keep second submission pending.
         let sub_ok = request
             .post(&format!("/api/v1/events/{ev_a_pid}/speaker-submissions"))
-            .authorization_bearer(&spk_approved_tok)
+            .with_session(&spk_approved_tok)
             .json(&json!({
                 "topic_title": "Lập trình bất đồng bộ với Tokio",
                 "tags": ["Hiệu năng", "Mạng lưới"]
@@ -122,7 +124,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
                 .post(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_ok_pid}/approve"
                 ))
-                .authorization_bearer(&admin_tok)
+                .with_session(&admin_tok)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -131,17 +133,17 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
 
         let sub_pend = request
             .post(&format!("/api/v1/events/{ev_a_pid}/speaker-submissions"))
-            .authorization_bearer(&spk_pending_tok)
+            .with_session(&spk_pending_tok)
             .json(&json!({
                 "topic_title": "Chủ đề chưa duyệt"
             }))
             .await;
         assert_eq!(sub_pend.status_code(), 201, "{}", sub_pend.text());
 
-        // Seat Mai as approved attendee (fills capacity=1), put Bao as pending application, Hung waitlisted.
+        // Seat Mai as approved attendee (fills capacity=1) and put Bao as pending application.
         let reg_mai = request
             .post(&format!("/api/v1/events/{ev_a_pid}/registrations"))
-            .authorization_bearer(&attendee_confirmed_tok)
+            .with_session(&attendee_confirmed_tok)
             .json(&json!({ "reason": "Attending Rust session" }))
             .await;
         assert_eq!(reg_mai.status_code(), 201, "{}", reg_mai.text());
@@ -152,7 +154,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
 
         let reg_bao = request
             .post(&format!("/api/v1/events/{ev_a_pid}/registrations"))
-            .authorization_bearer(&attendee_pending_tok)
+            .with_session(&attendee_pending_tok)
             .json(&json!({ "reason": "Pending attendee request" }))
             .await;
         assert_eq!(reg_bao.status_code(), 201, "{}", reg_bao.text());
@@ -160,7 +162,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/registrations/{reg_mai_id}/approve"))
-                .authorization_bearer(&admin_tok)
+                .with_session(&admin_tok)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -230,7 +232,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
                 "/api/v1/admin/events?q={}",
                 pct_encode("dang soan")
             ))
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .await;
         assert_eq!(adm_draft.status_code(), 200);
         let adm_draft_data = json_body(&adm_draft.text())["data"]
@@ -245,7 +247,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
                 "/api/v1/admin/events?q={}",
                 pct_encode("mang luoi")
             ))
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .await;
         assert_eq!(adm_spk.status_code(), 200);
         assert_eq!(json_body(&adm_spk.text())["data"][0]["id"], ev_a_pid);
@@ -254,7 +256,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
         for uq in ["van hung", "hung.vn@"] {
             let ur = request
                 .get(&format!("/api/v1/admin/users?q={}", pct_encode(uq)))
-                .authorization_bearer(&admin_tok)
+                .with_session(&admin_tok)
                 .await;
             assert_eq!(ur.status_code(), 200);
             let udata = json_body(&ur.text())["data"].as_array().unwrap().clone();
@@ -262,9 +264,9 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
             assert_eq!(udata[0]["id"], spk_approved.pid.to_string());
         }
 
-        // 5. Admin waitlist search matches applicant name & event title.
-        //    Seed on a separate full event after public event discovery checks above so `spk_approved`
-        //    does not conflict with their approved speaker participation on `ev_a_pid`.
+        // 5. Seed a separate full event after the public event discovery checks above so
+        //    `spk_approved` does not conflict with their approved speaker participation on
+        //    `ev_a_pid`.
         let wait_filler = create_user(&ctx, "filler.vn@example.test", TEST_PASSWORD, true).await;
         let wait_filler_tok = login(&request, &wait_filler.email, TEST_PASSWORD).await;
         let ev_wait_pid = insert_event(
@@ -284,8 +286,8 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
         .await;
         let fill_res = request
             .post(&format!("/api/v1/events/{ev_wait_pid}/registrations"))
-            .authorization_bearer(&wait_filler_tok)
-            .json(&json!({ "reason": "Filling waitlist test event" }))
+            .with_session(&wait_filler_tok)
+            .json(&json!({ "reason": "Filling the capacity-1 test event" }))
             .await;
         assert_eq!(fill_res.status_code(), 201, "{}", fill_res.text());
         let fill_id = json_body(&fill_res.text())["id"]
@@ -295,28 +297,12 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/registrations/{fill_id}/approve"))
-                .authorization_bearer(&admin_tok)
+                .with_session(&admin_tok)
                 .json(&json!({}))
                 .await
                 .status_code(),
             200
         );
-        let wait_hung = request
-            .post(&format!("/api/v1/events/{ev_wait_pid}/waitlist"))
-            .authorization_bearer(&spk_approved_tok)
-            .json(&json!({ "reason": "Also joining waitlist" }))
-            .await;
-        assert_eq!(wait_hung.status_code(), 201, "{}", wait_hung.text());
-
-        for wq in ["van hung", "hoi thao"] {
-            let wr = request
-                .get(&format!("/api/v1/admin/waitlist?q={}", pct_encode(wq)))
-                .authorization_bearer(&admin_tok)
-                .await;
-            assert_eq!(wr.status_code(), 200);
-            let wdata = json_body(&wr.text())["data"].as_array().unwrap().clone();
-            assert_eq!(wdata.len(), 1, "wq={wq}: {wdata:?}");
-        }
 
         // 6. Event attendees search filters data by `q` while preserving unfiltered `summary`.
         let att_reg_res = request
@@ -324,7 +310,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
                 "/api/v1/admin/events/{ev_a_pid}/registrations?q={}",
                 pct_encode("thi mai")
             ))
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .await;
         assert_eq!(att_reg_res.status_code(), 200, "{}", att_reg_res.text());
         let att_reg_json = json_body(&att_reg_res.text());
@@ -343,7 +329,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
                 "/api/v1/admin/events/{ev_a_pid}/registrations?status=pending&q={}",
                 pct_encode("quoc bao")
             ))
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .await;
         assert_eq!(att_res.status_code(), 200, "{}", att_res.text());
         let att_json = json_body(&att_res.text());
@@ -362,7 +348,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
                 "/api/v1/admin/registrations?q={}",
                 pct_encode("quoc bao")
             ))
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .await;
         assert_eq!(reg_q.status_code(), 200, "{}", reg_q.text());
         let reg_data = json_body(&reg_q.text())["data"].as_array().unwrap().clone();
@@ -379,7 +365,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
                     "/api/v1/admin/speaker-submissions?q={}",
                     pct_encode(sq)
                 ))
-                .authorization_bearer(&admin_tok)
+                .with_session(&admin_tok)
                 .await;
             assert_eq!(sr.status_code(), 200, "sq={sq}: {}", sr.text());
             let sdata = json_body(&sr.text())["data"].as_array().unwrap().clone();
@@ -393,7 +379,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
                 "/api/v1/admin/speaker-submissions?q={}",
                 pct_encode("chua duyet")
             ))
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .await;
         assert_eq!(sp_pend_q.status_code(), 200);
         let sp_pend_data = json_body(&sp_pend_q.text())["data"]

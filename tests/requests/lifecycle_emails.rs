@@ -2,7 +2,6 @@
 //! - `API-21` (`POST /api/v1/events/{event_id}/speaker-submissions`) -> `speaker_submission.received`
 //! - `API-40` (`POST /api/v1/admin/speaker-submissions/{id}/approve`) -> `speaker_submission.reviewed (approved)`
 //! - `API-41` (`POST /api/v1/admin/speaker-submissions/{id}/reject`) -> `speaker_submission.reviewed (rejected)`
-//!   ONLY when no `requested` fallback is active (Cases A, B, C emit ONLY the fallback outbox row)
 //! - `API-34` (`POST /api/v1/events/{id}/cancel`) -> `event.cancelled`
 //! - `API-32` (`PATCH /api/v1/events/{id}`) -> material time/venue diff bumps `schedule_revision` +
 //!   emits `event.schedule_changed:<id>:<rev>`; draft and non-material edits keep `schedule_revision = 0`.
@@ -18,7 +17,8 @@ use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    create_admin, create_user, insert_event, login, registration_insert_sql, row, TEST_PASSWORD,
+    create_admin, create_user, insert_event, login, registration_insert_sql, row,
+    TestRequestSessionExt, TEST_PASSWORD,
 };
 
 fn json_body(text: &str) -> Value {
@@ -27,28 +27,17 @@ fn json_body(text: &str) -> Value {
 
 #[tokio::test]
 #[serial]
-async fn api21_api40_and_api41_emit_speaker_lifecycle_emails_preserving_adr021_fallback_single_email(
-) {
+async fn speaker_lifecycle_notifications_are_delivered_once() {
     request::<App, _, _>(|request, ctx| async move {
         let admin = create_admin(&ctx, "f1-adm@example.test").await;
         let admin_token = login(&request, &admin.email, TEST_PASSWORD).await;
-
-        let spk_approve = create_user(&ctx, "f1-spk-app@example.test", TEST_PASSWORD, true).await;
-        let spk_app_token = login(&request, &spk_approve.email, TEST_PASSWORD).await;
-        let spk_reject_plain =
+        let approved_speaker =
+            create_user(&ctx, "f1-spk-app@example.test", TEST_PASSWORD, true).await;
+        let approved_token = login(&request, &approved_speaker.email, TEST_PASSWORD).await;
+        let rejected_speaker =
             create_user(&ctx, "f1-spk-rej@example.test", TEST_PASSWORD, true).await;
-        let spk_rej_token = login(&request, &spk_reject_plain.email, TEST_PASSWORD).await;
-        let spk_fb_a = create_user(&ctx, "f1-spk-fba@example.test", TEST_PASSWORD, true).await;
-        let spk_fba_token = login(&request, &spk_fb_a.email, TEST_PASSWORD).await;
-        let spk_fb_b = create_user(&ctx, "f1-spk-fbb@example.test", TEST_PASSWORD, true).await;
-        let spk_fbb_token = login(&request, &spk_fb_b.email, TEST_PASSWORD).await;
-        let spk_fb_c = create_user(&ctx, "f1-spk-fbc@example.test", TEST_PASSWORD, true).await;
-        let spk_fbc_token = login(&request, &spk_fb_c.email, TEST_PASSWORD).await;
-        let spk_fb_cancelled =
-            create_user(&ctx, "f1-spk-fbcan@example.test", TEST_PASSWORD, true).await;
-        let spk_fbcan_token = login(&request, &spk_fb_cancelled.email, TEST_PASSWORD).await;
-
-        let ev_open = insert_event(
+        let rejected_token = login(&request, &rejected_speaker.email, TEST_PASSWORD).await;
+        let event = insert_event(
             &ctx,
             admin.id,
             "published",
@@ -61,237 +50,63 @@ async fn api21_api40_and_api41_emit_speaker_lifecycle_emails_preserving_adr021_f
         )
         .await;
 
-        // 1. API-21 emits `speaker_submission.received` and delivers `speaker_submission_received`.
-        let r_app = request
-            .post(&format!("/api/v1/events/{ev_open}/speaker-submissions"))
-            .authorization_bearer(&spk_app_token)
-            .json(&json!({ "topic_title": "Async Lifetimes" }))
-            .await;
-        assert_eq!(r_app.status_code(), 201, "{}", r_app.text());
-        let sub_app_pid = json_body(&r_app.text())["id"].as_str().unwrap().to_string();
-
-        let rec_emails = email_notifications::Entity::find()
-            .filter(email_notifications::Column::UserId.eq(spk_approve.id))
-            .filter(email_notifications::Column::NotificationType.eq("speaker_submission_received"))
-            .all(&ctx.db)
-            .await
-            .unwrap();
-        assert_eq!(rec_emails.len(), 1);
-        assert_eq!(rec_emails[0].status, "sent");
-
-        // 2. API-40 emits `speaker_submission.reviewed (approved)` once; idempotent repeat emits nothing new.
-        for _ in 0..2 {
-            let r = request
-                .post(&format!(
-                    "/api/v1/admin/speaker-submissions/{sub_app_pid}/approve"
-                ))
-                .authorization_bearer(&admin_token)
-                .json(&json!({ "review_note": "Great abstract!" }))
-                .await;
-            assert_eq!(r.status_code(), 200, "{}", r.text());
-        }
-        let app_emails = email_notifications::Entity::find()
-            .filter(email_notifications::Column::UserId.eq(spk_approve.id))
-            .filter(email_notifications::Column::NotificationType.eq("speaker_submission_reviewed"))
-            .all(&ctx.db)
-            .await
-            .unwrap();
-        assert_eq!(app_emails.len(), 1);
-        assert!(app_emails[0].dedupe_key.ends_with(":approved"));
-        assert_eq!(app_emails[0].status, "sent");
-
-        // 3. API-41 WITHOUT fallback emits `speaker_submission.reviewed (rejected)`.
-        let r_rej = request
-            .post(&format!("/api/v1/events/{ev_open}/speaker-submissions"))
-            .authorization_bearer(&spk_rej_token)
-            .json(&json!({ "topic_title": "No Fallback Proposal" }))
-            .await;
-        assert_eq!(r_rej.status_code(), 201);
-        let sub_rej_pid = json_body(&r_rej.text())["id"].as_str().unwrap().to_string();
-
-        for _ in 0..2 {
-            let r = request
-                .post(&format!(
-                    "/api/v1/admin/speaker-submissions/{sub_rej_pid}/reject"
-                ))
-                .authorization_bearer(&admin_token)
-                .json(&json!({ "review_note": "Out of scope for this meetup" }))
-                .await;
-            assert_eq!(r.status_code(), 200, "{}", r.text());
-        }
-        let rej_emails = email_notifications::Entity::find()
-            .filter(email_notifications::Column::UserId.eq(spk_reject_plain.id))
-            .filter(email_notifications::Column::NotificationType.eq("speaker_submission_reviewed"))
-            .all(&ctx.db)
-            .await
-            .unwrap();
-        assert_eq!(rej_emails.len(), 1);
-        assert!(rej_emails[0].dedupe_key.ends_with(":rejected"));
-
-        // 4. API-41 WITH `cancelled` fallback ALSO emits `speaker_submission.reviewed (rejected)`.
-        let r_fbcan = request
-            .post(&format!("/api/v1/events/{ev_open}/speaker-submissions"))
-            .authorization_bearer(&spk_fbcan_token)
-            .json(&json!({
-                "topic_title": "Cancelled Fallback Proposal",
-                "attendee_fallback_requested": true,
-                "attendee_fallback_reason": "Would still love to attend and network."
-            }))
-            .await;
-        assert_eq!(r_fbcan.status_code(), 201);
-        let sub_fbcan_pid = json_body(&r_fbcan.text())["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        let cancel_fb = request
-            .patch(&format!("/api/v1/me/speaker-submissions/{sub_fbcan_pid}"))
-            .authorization_bearer(&spk_fbcan_token)
-            .json(&json!({ "attendee_fallback_requested": false }))
-            .await;
-        assert_eq!(cancel_fb.status_code(), 200, "{}", cancel_fb.text());
-
-        let r = request
-            .post(&format!(
-                "/api/v1/admin/speaker-submissions/{sub_fbcan_pid}/reject"
-            ))
-            .authorization_bearer(&admin_token)
-            .json(&json!({ "review_note": "Duplicate topic" }))
-            .await;
-        assert_eq!(r.status_code(), 200);
-        let fbcan_rev = email_notifications::Entity::find()
-            .filter(email_notifications::Column::UserId.eq(spk_fb_cancelled.id))
-            .filter(email_notifications::Column::NotificationType.eq("speaker_submission_reviewed"))
-            .all(&ctx.db)
-            .await
-            .unwrap();
-        assert_eq!(fbcan_rev.len(), 1);
-
-        // 5. ADR-021 single-email contract: `requested` fallback Cases A, B, and C emit ONLY the fallback email!
-        // Case A: open seats -> `attendee_application_received`
-        let r_fba = request
-            .post(&format!("/api/v1/events/{ev_open}/speaker-submissions"))
-            .authorization_bearer(&spk_fba_token)
-            .json(&json!({
-                "topic_title": "Fallback Case A",
-                "attendee_fallback_requested": true,
-                "attendee_fallback_reason": "Excited to attend as participant if not speaking."
-            }))
-            .await;
-        assert_eq!(r_fba.status_code(), 201);
-        let sub_fba_pid = json_body(&r_fba.text())["id"].as_str().unwrap().to_string();
-        let rej_fba = request
-            .post(&format!(
-                "/api/v1/admin/speaker-submissions/{sub_fba_pid}/reject"
-            ))
-            .authorization_bearer(&admin_token)
-            .json(&json!({ "review_note": "Track full" }))
-            .await;
-        assert_eq!(rej_fba.status_code(), 200);
-
-        // Case B: full event (`registered_count == capacity == 1`) -> `waitlist_joined`
-        let ev_full = insert_event(
-            &ctx,
-            admin.id,
-            "published",
-            &[
-                ("capacity", "1"),
-                ("registered_count", "1"),
-                ("starts_at", "now() + interval '6 days'"),
-                ("ends_at", "now() + interval '6 days 2 hours'"),
-            ],
-        )
-        .await;
-        let r_fbb = request
-            .post(&format!("/api/v1/events/{ev_full}/speaker-submissions"))
-            .authorization_bearer(&spk_fbb_token)
-            .json(&json!({
-                "topic_title": "Fallback Case B",
-                "attendee_fallback_requested": true,
-                "attendee_fallback_reason": "Put me on the waitlist if speaker slots are full!"
-            }))
-            .await;
-        assert_eq!(r_fbb.status_code(), 201);
-        let sub_fbb_pid = json_body(&r_fbb.text())["id"].as_str().unwrap().to_string();
-        let rej_fbb = request
-            .post(&format!(
-                "/api/v1/admin/speaker-submissions/{sub_fbb_pid}/reject"
-            ))
-            .authorization_bearer(&admin_token)
-            .json(&json!({ "review_note": "Full lineup" }))
-            .await;
-        assert_eq!(rej_fbb.status_code(), 200);
-
-        // Case C: registration closed before reject -> `speaker_fallback_unavailable`
-        let ev_closing = insert_event(
-            &ctx,
-            admin.id,
-            "published",
-            &[
-                ("capacity", "10"),
-                ("starts_at", "now() + interval '7 days'"),
-                ("ends_at", "now() + interval '7 days 2 hours'"),
-            ],
-        )
-        .await;
-        let r_fbc = request
-            .post(&format!("/api/v1/events/{ev_closing}/speaker-submissions"))
-            .authorization_bearer(&spk_fbc_token)
-            .json(&json!({
-                "topic_title": "Fallback Case C",
-                "attendee_fallback_requested": true,
-                "attendee_fallback_reason": "Hope to attend if registration is still open."
-            }))
-            .await;
-        assert_eq!(r_fbc.status_code(), 201);
-        let sub_fbc_pid = json_body(&r_fbc.text())["id"].as_str().unwrap().to_string();
-        crate::support::execute(
-            &ctx,
-            "UPDATE events SET starts_at = now() - interval '5 minutes' WHERE id = $1",
-            vec![row(&ctx, &ev_closing).await.id.into()],
-        )
-        .await;
-        let rej_fbc = request
-            .post(&format!(
-                "/api/v1/admin/speaker-submissions/{sub_fbc_pid}/reject"
-            ))
-            .authorization_bearer(&admin_token)
-            .json(&json!({ "review_note": "Schedule closed" }))
-            .await;
-        assert_eq!(rej_fbc.status_code(), 200);
-
-        for (uid, expected_fallback_type) in [
-            (spk_fb_a.id, "attendee_application_received"),
-            (spk_fb_b.id, "waitlist_joined"),
-            (spk_fb_c.id, "speaker_fallback_unavailable"),
+        for (speaker, token, title, decision) in [
+            (
+                &approved_speaker,
+                &approved_token,
+                "Approved Talk",
+                "approve",
+            ),
+            (
+                &rejected_speaker,
+                &rejected_token,
+                "Rejected Talk",
+                "reject",
+            ),
         ] {
+            let submitted = request
+                .post(&format!("/api/v1/events/{event}/speaker-submissions"))
+                .with_session(token)
+                .json(&json!({ "topic_title": title }))
+                .await;
+            assert_eq!(submitted.status_code(), 201, "{}", submitted.text());
+            let submission = json_body(&submitted.text())["id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let received = email_notifications::Entity::find()
+                .filter(email_notifications::Column::UserId.eq(speaker.id))
+                .filter(
+                    email_notifications::Column::NotificationType.eq("speaker_submission_received"),
+                )
+                .all(&ctx.db)
+                .await
+                .unwrap();
+            assert_eq!(received.len(), 1);
+            assert_eq!(received[0].status, "sent");
+
+            let review = request
+                .post(&format!(
+                    "/api/v1/admin/speaker-submissions/{submission}/{decision}"
+                ))
+                .with_session(&admin_token)
+                .json(&json!({ "review_note": "Review complete" }))
+                .await;
+            assert_eq!(review.status_code(), 200, "{}", review.text());
             let reviewed = email_notifications::Entity::find()
-                .filter(email_notifications::Column::UserId.eq(uid))
+                .filter(email_notifications::Column::UserId.eq(speaker.id))
                 .filter(
                     email_notifications::Column::NotificationType.eq("speaker_submission_reviewed"),
                 )
                 .all(&ctx.db)
                 .await
                 .unwrap();
-            assert!(
-                reviewed.is_empty(),
-                "uid {uid} ({expected_fallback_type}) must NOT receive speaker_submission_reviewed"
-            );
-            let fb_mail = email_notifications::Entity::find()
-                .filter(email_notifications::Column::UserId.eq(uid))
-                .filter(email_notifications::Column::NotificationType.eq(expected_fallback_type))
-                .all(&ctx.db)
-                .await
-                .unwrap();
-            assert_eq!(
-                fb_mail.len(),
-                1,
-                "uid {uid} receives {expected_fallback_type}"
-            );
+            assert_eq!(reviewed.len(), 1);
+            assert_eq!(reviewed[0].status, "sent");
         }
     })
     .await;
 }
-
 #[tokio::test]
 #[serial]
 async fn api32_material_diff_bumps_schedule_revision_and_api34_cancel_notifies_participants() {
@@ -312,7 +127,7 @@ async fn api32_material_diff_bumps_schedule_revision_and_api34_cancel_notifies_p
             .to_rfc3339_opts(SecondsFormat::Secs, true);
         let r_draft = request
             .patch(&format!("/api/v1/admin/events/{draft_pid}"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "starts_at": s_new,
                 "ends_at": e_new,
@@ -377,7 +192,7 @@ async fn api32_material_diff_bumps_schedule_revision_and_api34_cancel_notifies_p
         // Non-material PATCH: title, description, capacity, max_speakers, online_url, and identical starts_at/venue.
         let r_nonmat = request
             .patch(&format!("/api/v1/admin/events/{pub_pid}"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "title": "Renamed Meetup Title",
                 "description": "Updated description only",
@@ -404,7 +219,7 @@ async fn api32_material_diff_bumps_schedule_revision_and_api34_cancel_notifies_p
         // 3. Material PATCH #1 (venue change) -> `schedule_revision = 1` + `event.schedule_changed:<id>:1`
         let r_mat1 = request
             .patch(&format!("/api/v1/admin/events/{pub_pid}"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "location": {
                     "type": "hybrid",
@@ -424,7 +239,7 @@ async fn api32_material_diff_bumps_schedule_revision_and_api34_cancel_notifies_p
             .to_rfc3339_opts(SecondsFormat::Secs, true);
         let r_mat2 = request
             .patch(&format!("/api/v1/admin/events/{pub_pid}"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "starts_at": shifted_start,
                 "ends_at": shifted_end
@@ -463,7 +278,7 @@ async fn api32_material_diff_bumps_schedule_revision_and_api34_cancel_notifies_p
         for _ in 0..2 {
             let r_cancel = request
                 .post(&format!("/api/v1/admin/events/{pub_pid}/cancel"))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({ "reason": "Typhoon warning" }))
                 .await;
             assert_eq!(r_cancel.status_code(), 200, "{}", r_cancel.text());

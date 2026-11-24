@@ -1,17 +1,17 @@
 import { Link } from 'react-router-dom';
-import { ArrowRight, MapPin, Users } from 'lucide-react';
-import type { EventSummaryView } from '@/types/api';
+import { ArrowRight, CalendarDays, Clock, MapPin, Users } from 'lucide-react';
+import type { EventSummaryView, EventViewerView } from '@/types/api';
 import { seatState, seatToneClass } from '@/lib/seatState';
+import { featuredAction } from '@/lib/featuredAction';
 import { formatEventCardDate, formatEventTime, locationTypeText } from '@/lib/eventFormat';
 import { formatToneClass, venueText } from '@/lib/eventPhase';
 import { Button } from '@/components/ui/Button';
-import { EventBannerImage } from './EventBannerImage';
 
-/** Compact card for the next meeting: cover image, date and time first, title, place, seats and one action. */
-export function FeaturedMeetingCard({ event }: { event: EventSummaryView }) {
+/** Compact card for the next meeting: cover image, title first, then date, time and place, seats and one action. */
+export function FeaturedMeetingCard({ event, viewer }: { event: EventSummaryView; viewer?: EventViewerView | null }) {
   const date = formatEventCardDate(event.starts_at);
   const seats = seatState(event);
-  const canRegister = event.status === 'published' && seats.tone !== 'error';
+  const action = featuredAction(event, viewer);
 
   return (
     <article
@@ -20,31 +20,13 @@ export function FeaturedMeetingCard({ event }: { event: EventSummaryView }) {
       data-slot="featured-meeting"
     >
       <div className="relative bg-surface-inverse" data-slot="featured-meeting-media">
-        {event.banner ? (
-          <EventBannerImage banner={event.banner} eventTitle={event.title} eventStatus={event.status} decorative className="h-full" />
-        ) : (
-          <img className="featured-meeting-fallback" src="/media/hero-poster.jpg" alt="" aria-hidden="true" loading="lazy" decoding="async" />
-        )}
+        <img className="featured-meeting-fallback" src="/media/featured-event.png" alt="" aria-hidden="true" decoding="async" />
       </div>
 
-      <div className="ui-flex ui-flex-col ui-justify-center ui-gap-4 p-6 md:p-7">
-        <div className="grid grid-cols-1 ui-gap-3 sm:grid-cols-2">
-          <div className="ui-flex ui-flex-col ui-gap-1 min-w-0" data-slot="event-date-block">
-            <span className="text-xs font-medium uppercase tracking-heading text-text-muted">
-              Next event{date.weekday ? ` · ${date.weekday}` : ''}
-            </span>
-            <span className="text-3xl font-semibold leading-heading tracking-heading text-text-strong tabular-nums">
-              {date.monthDay}{date.year ? `, ${date.year}` : ''}
-            </span>
-            <span className="event-time-range registration-time ui-flex ui-items-center ui-gap-2 self-start font-mono text-sm font-semibold tabular-nums" data-slot="event-time">
-              <span><span className="sr-only">Starts </span>{formatEventTime(event.starts_at)}</span>
-              <ArrowRight className="size-ext-16 shrink-0 text-text-muted" aria-hidden="true" />
-              <span><span className="sr-only">Ends </span>{formatEventTime(event.ends_at)}</span>
-              <span className="text-xs font-normal text-text-muted">GMT+7</span>
-            </span>
-          </div>
-
-          <div className="ui-flex ui-flex-wrap ui-items-start ui-gap-2 min-w-0 content-start sm:justify-end" data-slot="featured-meeting-meta">
+      <div className="ui-flex ui-flex-col ui-justify-center ui-gap-5 p-6 md:p-7">
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2" data-slot="featured-meeting-meta">
+          <span className="text-xs font-semibold uppercase tracking-heading text-text-muted">Next event</span>
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
             <span
               className={`rounded-lg border border-solid px-3 py-1 text-sm font-medium ${formatToneClass[event.location.type]}`}
               data-slot="event-location-type"
@@ -67,16 +49,30 @@ export function FeaturedMeetingCard({ event }: { event: EventSummaryView }) {
           {event.title}
         </h3>
 
-        {event.location.type !== 'online' ? (
-          <span className="ui-flex ui-items-start ui-gap-2 min-w-0 text-sm font-medium text-text-strong" data-slot="event-location">
-            <MapPin className="size-ext-16 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 break-words">{venueText(event.location)}</span>
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-4 min-w-0" data-slot="event-date-block">
+          <span className="ui-flex ui-items-center ui-gap-2 text-lg font-semibold tabular-nums text-text-strong">
+            <CalendarDays className="size-ext-16 shrink-0 text-text-muted" aria-hidden="true" />
+            {date.weekday ? `${date.weekday}, ` : ''}
+            {date.monthDay}
+            {date.year ? `, ${date.year}` : ''}
           </span>
-        ) : null}
+          <span className="event-time-range ui-flex ui-items-center ui-gap-2 font-mono text-xs font-semibold tabular-nums" data-slot="event-time">
+            <Clock className="size-ext-16 shrink-0 text-text-muted" aria-hidden="true" />
+            <span><span className="sr-only">Starts </span>{formatEventTime(event.starts_at)}</span>
+            <ArrowRight className="size-ext-16 shrink-0 text-text-muted" aria-hidden="true" />
+            <span><span className="sr-only">Ends </span>{formatEventTime(event.ends_at)}</span>
+          </span>
+          {event.location.type !== 'online' ? (
+            <span className="ui-flex basis-full ui-items-start ui-gap-2 min-w-0 text-sm font-medium text-text-strong" data-slot="event-location">
+              <MapPin className="size-ext-16 shrink-0 text-text-muted" aria-hidden="true" />
+              <span className="min-w-0 break-words">{venueText(event.location)}</span>
+            </span>
+          ) : null}
+        </div>
 
         <Button asChild size="lg" className="w-full">
           <Link to={`/events/${event.id}`}>
-            <span className="text-text-inverse" data-slot="button-label">{canRegister ? 'Register now' : 'View event'}</span>
+            <span className="text-text-inverse" data-slot="button-label">{action.label}</span>
           </Link>
         </Button>
       </div>

@@ -535,7 +535,6 @@ async fn participation_guarded_transitions_and_application_record_review_helpers
 
     let admin = create_admin(ctx, "admin-gtrans@example.test").await;
     let u1 = create_user(ctx, "u1-gtrans@example.test", TEST_PASSWORD, true).await;
-    let u2 = create_user(ctx, "u2-gtrans@example.test", TEST_PASSWORD, true).await;
     db.execute_unprepared(&event_insert_sql(
         admin.id,
         &[("status", "'published'"), ("published_at", "now()")],
@@ -544,8 +543,7 @@ async fn participation_guarded_transitions_and_application_record_review_helpers
     .unwrap();
     let event = events::Entity::find().one(db).await.unwrap().unwrap();
 
-    let now_utc = chrono::Utc::now();
-    let now = now_utc.fixed_offset();
+    let now = chrono::Utc::now().fixed_offset();
     let tx = db.begin().await.unwrap();
 
     let p1 =
@@ -571,15 +569,11 @@ async fn participation_guarded_transitions_and_application_record_review_helpers
             participation_id: p1.id,
             reason: "Interested in Rust backend workshops".to_string(),
             submitted_at: now,
-            source_type: None,
-            source_speaker_submission_id: None,
-            waitlisted_at: None,
         },
     )
     .await
     .unwrap();
     assert_eq!(app1.participation_id, p1.id);
-    assert_eq!(app1.source_type, "direct");
     assert!(app1.reviewed_by.is_none());
 
     // Guarded transition succeeds once (pending -> rejected), then fails stale guard
@@ -624,42 +618,6 @@ async fn participation_guarded_transitions_and_application_record_review_helpers
         app1_reviewed.review_note.as_deref(),
         Some("Capacity full for track")
     );
-
-    // Waitlisted row can transition with explicit cancelled_at timestamp; status counts match
-    let p2 = ParticipationModel::insert_attendee(
-        &tx,
-        event.id,
-        u2.id,
-        RegistrationStatus::Waitlisted,
-        now,
-    )
-    .await
-    .unwrap();
-    let counts_before = ParticipationModel::attendee_status_counts_for_event(&tx, event.id)
-        .await
-        .unwrap();
-    assert_eq!(counts_before.rejected, 1);
-    assert_eq!(counts_before.waitlisted, 1);
-
-    let p2_cancelled = ParticipationModel::guarded_transition_attendee(
-        &tx,
-        p2.id,
-        RegistrationStatus::Waitlisted,
-        RegistrationStatus::Cancelled,
-        Some(now_utc),
-        now,
-    )
-    .await
-    .unwrap();
-    assert_eq!(p2_cancelled.status, RegistrationStatus::Cancelled.as_str());
-    assert!(p2_cancelled.cancelled_at.is_some());
-
-    let counts_after = ParticipationModel::attendee_status_counts_for_event(&tx, event.id)
-        .await
-        .unwrap();
-    assert_eq!(counts_after.rejected, 1);
-    assert_eq!(counts_after.cancelled, 1);
-    assert_eq!(counts_after.waitlisted, 0);
 
     tx.commit().await.unwrap();
     App::truncate(ctx).await.unwrap();
@@ -761,67 +719,52 @@ async fn stale_pending_counts_respect_promoted_at_starts_at_and_status() {
             participation_id: p1.id,
             reason: "Direct stale pending applicant".to_string(),
             submitted_at: ts_50h_ago,
-            source_type: None,
-            source_speaker_submission_id: None,
-            waitlisted_at: None,
         },
     )
     .await
     .unwrap();
 
-    // u2: registered 80h ago, promoted 10h ago -> NOT stale (COALESCE uses promoted_at)
+    // u2: direct pending, registered 10h ago -> NOT stale
     let p2 = ParticipationModel::insert_attendee(
         db,
         e_pub.id,
         u2.id,
         RegistrationStatus::Pending,
-        ts_80h_ago,
+        ts_10h_ago,
     )
     .await
     .unwrap();
-    let app2 = AttendeeApplicationModel::insert_application(
+    AttendeeApplicationModel::insert_application(
         db,
         NewAttendeeApplicationRow {
             participation_id: p2.id,
-            reason: "Promoted recently from waitlist".to_string(),
-            submitted_at: ts_80h_ago,
-            source_type: None,
-            source_speaker_submission_id: None,
-            waitlisted_at: Some(ts_80h_ago),
+            reason: "Fresh pending applicant u2".to_string(),
+            submitted_at: ts_10h_ago,
         },
     )
     .await
     .unwrap();
-    let mut app2_am = app2.into_active_model();
-    app2_am.promoted_at = Set(Some(ts_10h_ago));
-    app2_am.update(db).await.unwrap();
 
-    // u3: registered 80h ago, promoted 49h ago -> STALE
+    // u3: direct pending, registered 49h ago -> STALE
     let p3 = ParticipationModel::insert_attendee(
         db,
         e_pub.id,
         u3.id,
         RegistrationStatus::Pending,
-        ts_80h_ago,
+        ts_49h_ago,
     )
     .await
     .unwrap();
-    let app3 = AttendeeApplicationModel::insert_application(
+    AttendeeApplicationModel::insert_application(
         db,
         NewAttendeeApplicationRow {
             participation_id: p3.id,
-            reason: "Promoted long ago from waitlist".to_string(),
-            submitted_at: ts_80h_ago,
-            source_type: None,
-            source_speaker_submission_id: None,
-            waitlisted_at: Some(ts_80h_ago),
+            reason: "Stale pending applicant u3".to_string(),
+            submitted_at: ts_49h_ago,
         },
     )
     .await
     .unwrap();
-    let mut app3_am = app3.into_active_model();
-    app3_am.promoted_at = Set(Some(ts_49h_ago));
-    app3_am.update(db).await.unwrap();
 
     // u4: direct pending, registered 10h ago -> NOT stale
     let p4 = ParticipationModel::insert_attendee(
@@ -839,9 +782,6 @@ async fn stale_pending_counts_respect_promoted_at_starts_at_and_status() {
             participation_id: p4.id,
             reason: "Fresh direct pending applicant".to_string(),
             submitted_at: ts_10h_ago,
-            source_type: None,
-            source_speaker_submission_id: None,
-            waitlisted_at: None,
         },
     )
     .await
@@ -863,22 +803,14 @@ async fn stale_pending_counts_respect_promoted_at_starts_at_and_status() {
             participation_id: p5.id,
             reason: "Already approved earlier".to_string(),
             submitted_at: ts_50h_ago,
-            source_type: None,
-            source_speaker_submission_id: None,
-            waitlisted_at: None,
         },
     )
     .await
     .unwrap();
     let tx = db.begin().await.unwrap();
-    ParticipationModel::guarded_approve_attendee(
-        &tx,
-        p5.id,
-        event_platform::models::event_participations::CapacitySource::General,
-        ts_10h_ago,
-    )
-    .await
-    .unwrap();
+    ParticipationModel::guarded_approve_attendee(&tx, p5.id, ts_10h_ago)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
 
     // Cancelled future event + started published event each have a 50h pending row -> must be 0
@@ -898,14 +830,12 @@ async fn stale_pending_counts_respect_promoted_at_starts_at_and_status() {
                 participation_id: p.id,
                 reason: "Non-live event stale pending row".to_string(),
                 submitted_at: ts_50h_ago,
-                source_type: None,
-                source_speaker_submission_id: None,
-                waitlisted_at: None,
             },
         )
         .await
         .unwrap();
     }
+    let _ = ts_80h_ago;
 
     assert_eq!(
         ParticipationModel::stale_pending_count_for_event(db, e_pub.id, 48)

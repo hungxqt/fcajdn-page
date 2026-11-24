@@ -8,7 +8,7 @@ import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 
 export function RequireAuth({ children }: { children: ReactNode }) {
-  const { user, loading, suspendedReason } = useAuth();
+  const { user, loading, sessionError, suspendedReason, refreshUser } = useAuth();
   const location = useLocation();
 
   if (loading) {
@@ -17,6 +17,21 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 
   if (suspendedReason) {
     return <Navigate to="/account-suspended" replace />;
+  }
+
+  if (!user && sessionError) {
+    return (
+      <Card>
+        <Alert tone="destructive" title="Could not verify session">
+          {sessionError}
+        </Alert>
+        <div className="mt-4">
+          <Button type="button" onClick={() => void refreshUser()}>
+            Retry
+          </Button>
+        </div>
+      </Card>
+    );
   }
 
   if (!user) {
@@ -28,7 +43,15 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 }
 
 export function RequireAdmin({ children }: { children: ReactNode }) {
-  const { user, loading, isAdmin, suspendedReason, adminMfaEnrollmentRequired } = useAuth();
+  const {
+    user,
+    loading,
+    sessionError,
+    isAdmin,
+    suspendedReason,
+    adminMfaEnrollmentRequired,
+    refreshUser,
+  } = useAuth();
   const location = useLocation();
   const [mfaPolicyUserId, setMfaPolicyUserId] = useState<string | null>(null);
 
@@ -60,6 +83,21 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
 
   if (suspendedReason) {
     return <Navigate to="/account-suspended" replace />;
+  }
+
+  if (!user && sessionError) {
+    return (
+      <Card>
+        <Alert tone="destructive" title="Could not verify session">
+          {sessionError}
+        </Alert>
+        <div className="mt-4">
+          <Button type="button" onClick={() => void refreshUser()}>
+            Retry
+          </Button>
+        </div>
+      </Card>
+    );
   }
 
   if (!user) {

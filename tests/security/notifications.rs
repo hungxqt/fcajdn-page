@@ -23,8 +23,9 @@ use serial_test::serial;
 use crate::{
     support::{
         create_admin, create_user, email_notification_insert_sql, execute, fake_smtp::Reply,
-        insert_event, log_capture, login, outbox_insert_sql, preference_insert_sql,
-        queue_harness::QueueHarness, row, TEST_PASSWORD,
+        fetch_guest_csrf, insert_event, log_capture, login, outbox_insert_sql,
+        preference_insert_sql, queue_harness::QueueHarness, row, TestRequestSessionExt,
+        TestSession, TEST_PASSWORD,
     },
     workers::outbox::{bulk_users, int},
 };
@@ -156,7 +157,7 @@ async fn the_whole_flow_keeps_addresses_tokens_and_bodies_out_of_the_queue_and_t
     let response = h
         .server
         .post(&format!("/api/v1/admin/events/{pid}/publish"))
-        .authorization_bearer(&access)
+        .with_session(&access)
         .await;
     assert_eq!(response.status_code(), 200, "{}", response.text());
 
@@ -238,7 +239,7 @@ async fn the_whole_flow_keeps_addresses_tokens_and_bodies_out_of_the_queue_and_t
         let object = r.task_data.as_object().expect("object payload");
         assert_eq!(object.len(), 1, "only one key: {}", r.raw);
         assert!(object[key].is_i64(), "{key} is an integer id: {}", r.raw);
-        for forbidden in ["@", "unsubscribe", "token", "Xin chào", title] {
+        for forbidden in ["@", "unsubscribe", "token", "Hi ", title] {
             assert!(
                 !r.raw.contains(forbidden),
                 "{forbidden:?} found in a pg_loco_queue row: {}",
@@ -256,9 +257,11 @@ async fn the_whole_flow_keeps_addresses_tokens_and_bodies_out_of_the_queue_and_t
         .captures(&plain)
         .expect("unsubscribe link")[1]
         .to_string();
+    let guest = fetch_guest_csrf(&h.server).await;
     let response = h
         .server
         .post(UNSUBSCRIBE)
+        .with_guest_csrf(&guest)
         .json(&json!({ "token": token }))
         .await;
     assert_eq!(response.status_code(), 200, "{}", response.text());
@@ -277,11 +280,16 @@ async fn the_whole_flow_keeps_addresses_tokens_and_bodies_out_of_the_queue_and_t
     // Nothing sensitive: no address, no token, no body.
     let body_lines: Vec<&str> = plain
         .lines()
-        .filter(|l| l.starts_with("Một sự kiện mới") || l.contains("unsubscribe"))
+        .filter(|l| l.starts_with("A new FCAJ Da Nang event") || l.contains("unsubscribe"))
         .collect();
     assert!(!body_lines.is_empty());
     let mut forbidden: Vec<&str> = addresses.iter().map(String::as_str).collect();
-    forbidden.extend([token.as_str(), title, "Xin chào", "Bạn nhận email này"]);
+    forbidden.extend([
+        token.as_str(),
+        title,
+        "Hi ",
+        "You're receiving this email because",
+    ]);
     forbidden.extend(body_lines);
     for needle in forbidden {
         assert!(!logs.contains(needle), "{needle:?} found in the logs");
@@ -292,8 +300,8 @@ async fn the_whole_flow_keeps_addresses_tokens_and_bodies_out_of_the_queue_and_t
 // #43 / #44 / #45 responses
 // ---------------------------------------------------------------------------------------------
 
-async fn admin_get(request: &TestServer, token: &str, path: &str) -> (u16, Value) {
-    let r = request.get(path).authorization_bearer(token).await;
+async fn admin_get(request: &TestServer, token: &TestSession, path: &str) -> (u16, Value) {
+    let r = request.get(path).with_session(token).await;
     (r.status_code().as_u16(), json_body(&r.text()))
 }
 
@@ -438,7 +446,7 @@ async fn admin_responses_show_no_unmasked_address_no_message_id_and_no_database_
         // #45: the reset row.
         let r = request
             .post(&format!("{LIST}/{failed_pid}/retry"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .await;
         assert_eq!(r.status_code().as_u16(), 202);
         let retried = json_body(&r.text());
@@ -461,22 +469,25 @@ async fn preference_views_have_no_secret_looking_keys_or_ids() {
         let user = create_user(&ctx, "views@example.test", TEST_PASSWORD, true).await;
         let access = login(&request, "views@example.test", TEST_PASSWORD).await;
 
-        let get = request.get(PREFS).authorization_bearer(&access).await;
+        let get = request.get(PREFS).with_session(&access).await;
         assert_eq!(get.status_code().as_u16(), 200);
         let put = request
             .put(PREFS)
-            .authorization_bearer(&access)
+            .with_session(&access)
             .json(&json!({"preferences": [{"type": "event_published", "email_enabled": true}]}))
             .await;
         assert_eq!(put.status_code().as_u16(), 200);
         let token = unsubscribe_tokens::issue(&secret(&ctx), user.pid, "event_published");
+        let guest = fetch_guest_csrf(&request).await;
         let unsub = request
             .post(UNSUBSCRIBE)
+            .with_guest_csrf(&guest)
             .json(&json!({ "token": token }))
             .await;
         assert_eq!(unsub.status_code().as_u16(), 200);
         let bad = request
             .post(UNSUBSCRIBE)
+            .with_guest_csrf(&guest)
             .json(&json!({ "token": "x.y" }))
             .await;
         assert_eq!(bad.status_code().as_u16(), 400);
@@ -609,9 +620,11 @@ async fn forged_unsubscribe_tokens_are_invalid_token_and_change_nothing() {
                 ),
             ));
         }
+        let guest = fetch_guest_csrf(&request).await;
         for (name, forged) in cases {
             let r = request
                 .post(UNSUBSCRIBE)
+                .with_guest_csrf(&guest)
                 .json(&json!({ "token": forged }))
                 .await;
             let body = json_body(&r.text());
@@ -631,6 +644,7 @@ async fn forged_unsubscribe_tokens_are_invalid_token_and_change_nothing() {
         // Control: the genuine token still works, and only for its own user.
         let r = request
             .post(UNSUBSCRIBE)
+            .with_guest_csrf(&guest)
             .json(&json!({ "token": token_a }))
             .await;
         assert_eq!(r.status_code().as_u16(), 200, "{}", r.text());

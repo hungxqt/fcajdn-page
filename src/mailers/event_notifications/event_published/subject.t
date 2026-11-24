@@ -1,1 +1,1 @@
-Sự kiện mới: {{ event.title }}
+[FCAJ] New event: {{ event.title }}

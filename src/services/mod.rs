@@ -8,6 +8,8 @@ pub mod announcements;
 pub mod auth_email;
 pub mod avatar_codec;
 pub mod avatars;
+pub mod cookies;
+pub mod csrf;
 pub mod email_notifications;
 pub mod email_ownership_policies;
 pub mod event_banners;
@@ -19,6 +21,7 @@ pub mod notification_preferences;
 pub mod ops;
 pub mod outbox;
 pub mod participation;
+pub mod participation_tracking;
 pub mod rate_limiter;
 pub mod registrations;
 pub mod seo;
@@ -28,7 +31,6 @@ pub mod submission_files;
 pub mod tokens;
 pub mod totp_mfa;
 pub mod unsubscribe_tokens;
-pub mod waitlist;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
 

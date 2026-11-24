@@ -1553,6 +1553,30 @@ async fn an_unknown_event_type_fails_permanently_at_the_worker() {
     .await;
 }
 
+/// Plan section 2.10: a queued job whose outbox row no longer exists (a wiped event domain) ends
+/// `Ok` as a no-op, twice in a row, and creates no outbox row or e-mail.
+#[tokio::test]
+#[serial]
+async fn dispatch_job_for_a_missing_outbox_row_is_a_no_op() {
+    within(async {
+        let boot = boot_test::<App>().await.unwrap();
+        let ctx = boot.app_context.clone();
+        let outbox_before = int(&ctx, "SELECT count(*) FROM outbox_events").await;
+        let email_before = int(&ctx, "SELECT count(*) FROM email_notifications").await;
+        perform(&queue_down(&ctx), 987_654_321).await;
+        perform(&queue_down(&ctx), 987_654_321).await;
+        assert_eq!(
+            int(&ctx, "SELECT count(*) FROM outbox_events").await,
+            outbox_before
+        );
+        assert_eq!(
+            int(&ctx, "SELECT count(*) FROM email_notifications").await,
+            email_before
+        );
+    })
+    .await;
+}
+
 /// `perform` returns `Err` when the result write fails on all 3 tries (200 ms and 1 s pauses):
 /// the row keeps its lease and its fan-out work, and after the lease expires the sweep and a
 /// second run finish it.
@@ -1743,6 +1767,7 @@ async fn single_recipient_dispatch_creates_one_email_for_received_and_reviewed_w
             .all(&ctx.db)
             .await
             .unwrap();
+        // received x2 + approved + immediate rejected.
         assert_eq!(emails.len(), 4);
         let keys: Vec<&str> = emails.iter().map(|e| e.dedupe_key.as_str()).collect();
         assert!(keys

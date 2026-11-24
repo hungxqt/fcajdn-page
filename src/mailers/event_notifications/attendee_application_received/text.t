@@ -1,9 +1,25 @@
-Xin chào {{ recipient_name }},
+Hi {{ recipient_name }},
 
-Chúng tôi đã nhận được đơn đăng ký tham dự sự kiện "{{ event.title }}" của bạn.
+Thanks for registering for {{ event.title }}. We've received your application and the organizers will review it.
 
-{% if fallback_source %}Đơn này được tạo tự động từ lựa chọn dự phòng trong đơn trình bày của bạn sau khi đơn trình bày không được chọn.
+Status
+Waiting for review. Your seat isn't reserved yet.
 
-{% endif %}Đơn của bạn hiện đang chờ quản trị viên xét duyệt. Suất tham dự chưa được giữ cho đến khi đơn được duyệt.
+Next steps
+We'll email you as soon as the organizers decide. If you're approved, your ticket will be ready on your event page.
 
-Theo dõi trạng thái đơn tại: {{ registration_url }}
+When
+{{ event.starts_at_local }}
+
+Where
+{{ event.location_label }}{% if event.venue_name %}
+{{ event.venue_name }}{% endif %}
+
+Track your application:
+{{ registration_url }}
+
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
+
+FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
+
+This email was sent automatically because you registered for an event. Please don't reply to it.

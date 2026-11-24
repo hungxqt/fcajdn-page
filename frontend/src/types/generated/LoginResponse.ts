@@ -2,6 +2,7 @@
 import type { UserView } from "./UserView";
 
 /**
- * Response of login and change-password (design 8.3.4).
+ * Non-secret session response returned by login, change-password, and confirm-email-change.
+ * Authentication material stays strictly in the HttpOnly session cookie (`Set-Cookie`).
  */
-export type LoginResponse = { access_token: string, token_type: string, expires_in: number, user: UserView, };
+export type LoginResponse = { user: UserView, expires_in: number, csrf_token: string, };

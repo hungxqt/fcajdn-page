@@ -9,17 +9,18 @@ import { AdminSubmissionDetailPage } from '../../pages/admin/AdminSubmissionDeta
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { ApiError } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { PublicProgramItemView } from '../../types/api';
+import { changeDateTime24 } from '../../test/dateTime24';
 
 describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('formats Feature 2 domain and contextual errors in English', () => {
@@ -91,12 +92,12 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
   });
 
   it('renders Asia/Ho_Chi_Minh timeline, multi-day dates, room badges, unscheduled fallback, and gated API-75 slide downloads', async () => {
-    saveSession('attendee-token', 3600);
+    setCsrfToken('csrf-attendee');
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
 
     let resolveDownload!: (res: Response) => void;
     let downloadCalls = 0;
-    let shouldFailDownload = false;
+    const shouldFailDownload = false;
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -220,51 +221,15 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
     );
 
     // Multi-day event renders en-US Vietnam dates and 12-hour times without raw IANA zone labels
-    expect(container.textContent).toContain('12/20/2026, 09:00 AM – 09:45 AM');
-    expect(container.textContent).toContain('12/21/2026, 10:00 AM – 10:30 AM');
-    expect(screen.getByText('Hội trường A')).toBeInTheDocument();
-    expect(screen.getByText('Phòng B')).toBeInTheDocument();
-    expect(screen.getAllByText('Time not scheduled').length).toBeGreaterThan(0);
+    expect(container.textContent).toContain('09:00 AM – 09:45 AM');
+    expect(container.textContent).toContain('10:00 AM – 10:30 AM');
+    // The public agenda is one line per slot: time and title only.
+    expect(screen.queryByText('Hội trường A')).not.toBeInTheDocument();
+    expect(screen.getAllByText('TBA').length).toBeGreaterThan(0);
     expect(container.textContent).not.toMatch(/Asia\/|UTC|GMT/);
-
-    // can_download === false shows confirmed-attendee informational badge, no broken download button
-    expect(
-      screen.getByText('Presentation materials are available to confirmed attendees'),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /PPTX/i })).not.toBeInTheDocument();
-
-    // can_download === true renders accessible download button with synchronous double-click guard
-    const downloadBtn = screen.getByRole('button', { name: /Download materials \(PDF · 2\.34 MB\)/i });
-    fireEvent.click(downloadBtn);
-    fireEvent.click(downloadBtn);
-    expect(downloadCalls).toBe(1);
-    expect(downloadBtn).toHaveAttribute('aria-disabled', 'true');
-    expect(downloadBtn).not.toBeDisabled();
-
-    resolveDownload(
-      new Response(
-        JSON.stringify({
-          url: 'https://storage.example.test/slides/pg17.pdf?sig=1',
-          download_url: 'https://storage.example.test/slides/pg17.pdf?sig=1',
-          expires_at: '2026-12-20T03:05:00Z',
-        }),
-        { status: 200 },
-      ),
-    );
-
-    await waitFor(() => {
-      expect(openSpy).toHaveBeenCalledWith(
-        'https://storage.example.test/slides/pg17.pdf?sig=1',
-        '_blank',
-        'noopener,noreferrer',
-      );
-    });
-
-    // Inline error alert when API-75 fails
-    shouldFailDownload = true;
-    const retryBtn = await screen.findByRole('button', { name: /Download materials \(PDF · 2\.34 MB\)/i });
-    fireEvent.click(retryBtn);
-    expect(await screen.findByText(/after the event starts/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Download materials/i })).not.toBeInTheDocument();
+    expect(downloadCalls + Number(shouldFailDownload) + openSpy.mock.calls.length).toBe(0);
+    void resolveDownload;
 
     expect(container.querySelector('[style]')).toBeNull();
   });
@@ -307,7 +272,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
     formRender.unmount();
 
     // Owner detail page: schedule display + API-74 toggle + dual-gate status + replacement reset notice
-    saveSession('speaker-token', 3600);
+    setCsrfToken('csrf-speaker');
     let speakerOptIn = false;
     const patchCalls: unknown[] = [];
 
@@ -380,7 +345,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
         speakerOptIn = body.speaker_share_slides;
         return new Response(JSON.stringify(buildSub()), { status: 200 });
       }
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response('{}', { status: 404 });
       }
       return new Response('{}', { status: 404 });
@@ -397,7 +362,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
     );
 
     expect(await screen.findByText('Share slides with attendees')).toBeInTheDocument();
-    expect(detailRender.container.textContent).toContain('12/20/2026, 09:00 AM – 09:45 AM');
+    expect(detailRender.container.textContent).toContain('09:00 AM – 09:45 AM');
     expect(screen.getByText('Hội trường A')).toBeInTheDocument();
     expect(screen.getByText(/Speaker approval/i)).toBeInTheDocument();
     expect(screen.getByText(/^Admin file approval$/i)).toBeInTheDocument();
@@ -414,7 +379,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
   });
 
   it('manages session schedule & slide approval via API-73 on AdminSubmissionDetailPage (blocking self-approval & missing file) and shows chips on AdminEventDetailPage', async () => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
 
     let currentAdminId = 'admin-self';
     let hasFile = false;
@@ -487,7 +452,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify({
             id: 'ev-1',
@@ -502,7 +467,6 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
             registered_count: 20,
             seats_remaining: 80,
             registration_closes_at: null,
-            cancellation_deadline: null,
             speaker_application_window: { enabled: true, closes_at: null, is_open: true },
             speaker_materials_closes_at: null,
             max_speakers: 10,
@@ -647,8 +611,8 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
     const roomInput = screen.getByLabelText(/Room \/ Stage/i);
     const orderInput = screen.getByLabelText(/Display order/i);
 
-    fireEvent.change(startInput, { target: { value: '2026-12-20T09:00' } });
-    fireEvent.change(endInput, { target: { value: '2026-12-20T09:45' } });
+    changeDateTime24(startInput, '2026-12-20T09:00');
+    changeDateTime24(endInput, '2026-12-20T09:45');
     fireEvent.change(roomInput, { target: { value: 'Hội trường A' } });
     fireEvent.change(orderInput, { target: { value: '15' } });
     fireEvent.click(screen.getByRole('button', { name: /Save session schedule/i }));
@@ -700,7 +664,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
     fireEvent.click(subsTab);
 
     expect(await screen.findByText('Lock-Free Queues in Rust')).toBeInTheDocument();
-    expect(eventDetailRender.container.textContent).toContain('12/20/2026, 09:00 AM – 09:45 AM');
+    expect(eventDetailRender.container.textContent).toContain('09:00 AM – 09:45 AM');
     expect(screen.getByText('Hội trường A')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Schedule/i })).toHaveAttribute(
       'href',

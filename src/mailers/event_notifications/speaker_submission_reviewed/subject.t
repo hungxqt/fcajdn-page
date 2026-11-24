@@ -1,1 +1,1 @@
-Kết quả đề xuất trình bày: {{ event.title }}
+[FCAJ] Your talk proposal result: {{ event.title }}

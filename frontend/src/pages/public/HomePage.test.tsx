@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import type { EventSummaryView, ListResponse } from '../../types/api';
 import { HomePage } from './HomePage';
 
-// Guest visitor: the member-only upcoming-ticket banner must stay empty.
+// Guest visitor.
 vi.mock('../../context/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 
 function event(): EventSummaryView {
@@ -12,8 +12,8 @@ function event(): EventSummaryView {
     id: 'event-1', title: 'Cloud Day Đà Nẵng', status: 'published',
     starts_at: '2026-12-20T02:00:00Z', ends_at: '2026-12-20T04:00:00Z', timezone: 'Asia/Ho_Chi_Minh',
     location: { type: 'in_person', venue_name: 'Hội trường A', venue_address: 'Đà Nẵng', online_url: null },
-    capacity: 100, registered_count: 60, seats_remaining: 40, registration_closes_at: null,
-    cancellation_deadline: null, registration_window: { closes_at: null, is_open: true, waitlist_available: false },
+    capacity: 100, registered_count: 60, seats_remaining: 40, registration_opens_at: null, registration_closes_at: null,
+    registration_window: { opens_at: null, closes_at: null, is_open: true },
     speaker_application_window: { enabled: true, closes_at: '2026-12-01T00:00:00Z', is_open: true },
     speaker_materials_closes_at: null, max_speakers: null, approved_speaker_count: 0,
     banner_version: '0', banner: null,
@@ -47,7 +47,7 @@ describe('HomePage', () => {
     expect(screen.getByRole('link', { name: /View all/ })).toHaveAttribute('href', '/events');
     expect(screen.getByText('Call for talks open')).toBeInTheDocument();
     expect(container.querySelector('[data-slot="become-speaker"] [data-active="true"]')).toHaveTextContent('Stage time');
-    expect(container.querySelector('[data-slot="upcoming-ticket-banner"]')).toBeEmptyDOMElement();
+    expect(container.querySelector('[data-slot="upcoming-ticket-banner"]')).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const upcomingUrl = new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost');
     expect(upcomingUrl.searchParams.get('page_size')).toBe('4');

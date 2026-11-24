@@ -20,8 +20,8 @@ running the Docker Compose stack from `deploy/docker-compose.prod.yml`.
 
 ```mermaid
 flowchart LR
-  dev[push / PR] --> ci[CI workflow<br/>fmt · clippy · tests · frontend · audit]
-  ci -- "success on push to main<br/>(workflow_run)" --> plan
+  dev[pull request] --> ci[CI workflow<br/>fmt · clippy · tests · frontend · audit]
+  ci -- "merge to main<br/>(push, CI not repeated)" --> plan
   subgraph deploy.yml
     plan[plan<br/>diff vs last deployed SHA] -- "src changed" --> build
     plan -. "no src change" .-> stop((stop))
@@ -88,11 +88,11 @@ which would leave required checks pending forever).
 PRs to integration and other non-main branches run `cargo test --workspace --lib` without database or object-storage services. This keeps quick feedback on Rust unit tests while deferring the 314-test `tests_e2e` target and the 660-test database-backed `tests/mod.rs` suite until a PR targets `main` or CI runs on `main`. PRs targeting `main` run the complete workspace suite with Postgres, Mailpit and MinIO. The production image build and Trivy scan are also deferred to main-targeting PRs and pushes to `main`; the production merge/deploy gate therefore retains both checks.
 
 Rules that keep this safe:
-- **Every push to `main` runs all groups**, so G3 (deploy only a commit whose CI is green) never depends on a skipped job.
+- **CI runs on pull requests only**; a merge to `main` is deployed without re-running it, so branch protection must require the PR checks (a PR into `main` runs the full suite and the image scan).
 - **Fail closed**: an empty or unreadable file list, 3000 or more files, or any path that is not classified runs everything. Only docs, agent notes, `deploy/` tooling CI does not exercise, and `deploy.yml` can leave groups off.
-- Editing `.github/workflows/ci.yaml` or the classifier itself runs everything.
+- Editing `.github/workflows/ci.yaml` or the classifier itself switches no job group on; the `changes` job still runs the classifier self-test on every PR.
 - The classifier has a self-test (`deploy/ci/test-ci-paths.sh`) that runs in the `changes` job on every PR, including a parity check against `deploy/ci/deploy-paths.sh`.
-- Dependency audit only runs on Rust changes in a PR; new advisories on untouched dependencies are still caught by the next push to `main`.
+- Dependency audit only runs on Rust changes in a PR; new advisories on untouched dependencies are only caught by the next PR that changes Rust (CI does not run on `main`).
 
 Typical effect: a frontend-only change runs Frontend; a backend Rust PR to an integration branch runs Format, Clippy, Unit tests and Dependency audit; a PR to `main` runs the full applicable suite and image scan. Docs-only PRs run no build jobs.
 
@@ -109,8 +109,8 @@ CI**. Use `deploy/remote-deploy.sh --with-infra` for those (§7).
 
 | Trigger | Behaviour |
 |---|---|
-| CI completes **successfully** for a `push` to `main` | `workflow_run` → plan → (build → deploy) if §3 matches |
-| CI fails / PR runs | Deploy workflow does nothing |
+| A `push` to `main` (a merged pull request) | plan → (build → deploy) if §3 matches. CI is **not** run again on `main`; the pull request's checks are the gate, so keep branch protection requiring them and an up-to-date branch |
+| Pull request runs | CI only; the Deploy workflow does nothing |
 | **Actions → Deploy → Run workflow** (`workflow_dispatch`, `main` only) | `ref` = commit to deploy (empty = `main` HEAD). Older commit = **rollback** (always deploys). `maintenance` = `release.sh --maintenance`. `force` = deploy even with no source change. |
 
 Concurrency group `deploy-production` serializes deploys and never cancels a running one.
@@ -164,6 +164,8 @@ Track it in Actions → Deploy; the job summary shows the plan and the deployed 
 **Migration needing stop-then-migrate**: the automatic run fails safely in `release.sh` (it refuses
 non-backward-compatible migrations without `--maintenance`). Re-run with
 Actions → Deploy → Run workflow, `maintenance = true`. See `docs/runbooks/release.md` §2.
+
+**Curated-registration release (Phase 1 wipe + Phase 2 contraction):** merging it to `main` auto-triggers this workflow, and `release.sh` fails closed for `m20261120_123145_curated_registration_phase1` and `m20261122_141653_curated_registration_phase2_contract` without `--maintenance` (expected red run, nothing is stopped or migrated). The production cutover is manual with `maintenance = true` after a verified backup, with `EVENT_DATA_WIPE_CONFIRM=yes` set in the host env file for that one release: `docs/runbooks/release.md` §4 and `docs/improvements/curated-registration/release-checklist.md`. Rollback is restore from backup; down migrations are forward-only.
 
 **Rollback (code only)**: Run workflow with `ref = <previous good SHA>`. The image is reused from
 ECR and nothing is rebuilt. Schema rollbacks still follow `docs/runbooks/release.md` §3.2.

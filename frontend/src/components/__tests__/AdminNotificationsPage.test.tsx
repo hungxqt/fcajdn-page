@@ -2,16 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { AdminNotificationsPage } from '../../pages/admin/AdminNotificationsPage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 
 const ALL_NOTIFICATION_TYPES = [
   'event_published',
   'attendee_application_received',
   'attendee_application_reviewed',
-  'waitlist_joined',
-  'waitlist_promoted',
-  'extra_slot_allocated',
-  'speaker_fallback_unavailable',
+  'attendee_registration_revoked',
   'speaker_submission_received',
   'speaker_submission_reviewed',
   'speaker_submission_revoked',
@@ -19,8 +16,8 @@ const ALL_NOTIFICATION_TYPES = [
   'event_cancelled',
   'event_schedule_changed',
   'event_reminder_24h',
-  'admin_stalled_pending_alert',
   'event_announcement',
+  'admin_finalize_reminder',
 ] as const;
 
 function LocationProbe() {
@@ -30,12 +27,12 @@ function LocationProbe() {
 
 describe('AdminNotificationsPage (Features 1 & 3)', () => {
   beforeEach(() => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('sends explicit status=all by default and renders Vietnamese labels for all 13 notification types', async () => {
@@ -85,7 +82,7 @@ describe('AdminNotificationsPage (Features 1 & 3)', () => {
     expect(initialUrl.searchParams.get('status')).toBe('all');
     expect(initialUrl.searchParams.get('notification_type')).toBeNull();
 
-    // Filter select exposes default + all 11 notification types
+    // Filter select exposes default + every live notification type
     const typeSelect = screen.getByLabelText('Filter by notification type') as HTMLSelectElement;
     const optionValues = Array.from(typeSelect.options).map((opt) => opt.value);
     expect(optionValues).toEqual(['', ...ALL_NOTIFICATION_TYPES]);
@@ -95,16 +92,6 @@ describe('AdminNotificationsPage (Features 1 & 3)', () => {
       (opt) => opt.value === 'event_reminder_24h',
     );
     expect(reminderOpt?.textContent).toBe('Event reminder (24 hr)');
-
-    const extraSlotOpt = Array.from(typeSelect.options).find(
-      (opt) => opt.value === 'extra_slot_allocated',
-    );
-    expect(extraSlotOpt?.textContent).toBe('Extra review slot assigned');
-
-    const stalledAlertOpt = Array.from(typeSelect.options).find(
-      (opt) => opt.value === 'admin_stalled_pending_alert',
-    );
-    expect(stalledAlertOpt?.textContent).toBe('Overdue applications alert (admin)');
 
     // Every row renders a clear English label in the "Type" column, never raw snake_case
     expect(screen.getByText('Event reminder (24 hr)', { selector: 'td * , td' })).toBeInTheDocument();

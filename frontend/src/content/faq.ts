@@ -3,7 +3,7 @@ export interface FaqItem {
   answer: string;
 }
 
-// Drafted by the lead on the owner's request ("tự trả lời theo hướng best practice, ngắn gọn"); owner reviews the wording.
+// Concise answers drafted for the community FAQ and reviewed by the owner.
 export const faqItems: FaqItem[] = [
   {
     question: 'What is FCAJ Da Nang?',
@@ -26,21 +26,21 @@ export const faqItems: FaqItem[] = [
   {
     question: 'How do I register?',
     answer:
-      'Create an account, verify your email, open a meeting and select Register. Some meetings need organizer approval; you will get an email once you are confirmed',
+      'Create an account, verify your email, open an event and select Register. Every application is reviewed by an organizer. You will receive an email when a decision is made',
   },
   {
-    question: 'What if a meeting is full?',
+    question: 'What if applications exceed the target capacity?',
     answer:
-      'Join the waitlist. When a spot opens, people on the waitlist are offered it in order, and you will be notified by email',
+      'You can still apply. The capacity is an advisory target, and organizers review every application manually',
   },
   {
     question: 'How do I check in?',
-    answer: 'Open My tickets on your phone and show the QR code at the entrance',
+    answer: 'Open My events on your phone, select your event and show the QR code at the entrance',
   },
   {
     question: 'Can I cancel my registration?',
     answer:
-      'Yes, from My tickets before the cancellation deadline shown on the event page. Cancelling early frees your spot for someone on the waitlist',
+      'You can withdraw a pending application or cancel a confirmed registration from My events while the event rules allow it',
   },
   {
     question: 'How do I become a speaker?',

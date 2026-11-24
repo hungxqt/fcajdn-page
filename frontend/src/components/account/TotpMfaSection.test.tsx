@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { RequireAdmin } from '../layout/Guards';
 import { AuthProvider } from '../../context/AuthContext';
-import { clearSession, loadSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, getCachedCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { AdminSettingsPage } from '../../pages/admin/AdminSettingsPage';
 import { LoginPage } from '../../pages/auth/LoginPage';
 import type { AdminEmailOwnershipSettingsView, UserView } from '../../types/api';
@@ -30,6 +30,17 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
     ...overrides,
   };
 }
@@ -61,17 +72,17 @@ const SAMPLE_CODES = [
 
 describe('Finding 19 Admin TOTP MFA, Two-Step Login, Recovery Codes & Admin Policy UX', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
     cleanup();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('TotpMfaSection enrolls TOTP with QR + one-time recovery codes modal, retains session on 401 invalid_mfa_code, and disables 2FA', async () => {
-    saveSession('jwt-initial', 3600);
+    setCsrfToken('a.csrf-initial');
     let currentUser = makeUser({ mfa_enabled: false });
 
     const createObjectURL = vi.fn(() => 'blob:recovery-codes');
@@ -89,6 +100,9 @@ describe('Finding 19 Admin TOTP MFA, Two-Step Login, Recovery Codes & Admin Poli
       const url = typeof input === 'string' ? input : input.toString();
       const body = init?.body ? JSON.parse(String(init.body)) : {};
 
+      if (url === '/api/v1/auth/csrf') {
+        return new Response(JSON.stringify({ csrf_token: 'p.csrf-mock' }), { status: 200 });
+      }
       if (url === '/api/v1/me') {
         return new Response(JSON.stringify(currentUser), { status: 200 });
       }
@@ -125,9 +139,8 @@ describe('Finding 19 Admin TOTP MFA, Two-Step Login, Recovery Codes & Admin Poli
         });
         return new Response(
           JSON.stringify({
-            access_token: 'jwt-after-enable',
-            token_type: 'Bearer',
             expires_in: 86400,
+            csrf_token: 'a.csrf-after-enable',
             user: currentUser,
             recovery_codes: SAMPLE_CODES,
           }),
@@ -138,9 +151,8 @@ describe('Finding 19 Admin TOTP MFA, Two-Step Login, Recovery Codes & Admin Poli
         currentUser = makeUser({ mfa_enabled: false, mfa_enabled_at: null });
         return new Response(
           JSON.stringify({
-            access_token: 'jwt-after-disable',
-            token_type: 'Bearer',
             expires_in: 86400,
+            csrf_token: 'a.csrf-after-disable',
             user: currentUser,
           }),
           { status: 200 },
@@ -175,16 +187,16 @@ describe('Finding 19 Admin TOTP MFA, Two-Step Login, Recovery Codes & Admin Poli
     expect(
       await screen.findByText('The verification or recovery code is incorrect.'),
     ).toBeInTheDocument();
-    expect(loadSession()?.accessToken).toBe('jwt-initial');
+    expect(getCachedCsrfToken()).toBe('a.csrf-initial');
 
-    // Valid code rotates JWT, shows 8 recovery codes once, requires ack checkbox.
+    // Valid code rotates session + CSRF, shows 8 recovery codes once, requires ack checkbox.
     fireEvent.change(screen.getByLabelText(/6-digit verification code/), {
       target: { value: '482910' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Verify & enable 2FA/ }));
 
     expect(await screen.findByText('K7M4P-9R2WT')).toBeInTheDocument();
-    expect(loadSession()?.accessToken).toBe('jwt-after-enable');
+    expect(getCachedCsrfToken()).toBe('a.csrf-after-enable');
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy all' }));
     await waitFor(() => expect(writeTextSpy).toHaveBeenCalled());
@@ -220,7 +232,7 @@ describe('Finding 19 Admin TOTP MFA, Two-Step Login, Recovery Codes & Admin Poli
     );
 
     expect(await screen.findByText('Not enabled')).toBeInTheDocument();
-    expect(loadSession()?.accessToken).toBe('jwt-after-disable');
+    expect(getCachedCsrfToken()).toBe('a.csrf-after-disable');
   });
 
   it('LoginPage transitions from password step to MFA step, handles invalid_mfa_code, and completes via recovery code', async () => {
@@ -230,6 +242,12 @@ describe('Finding 19 Admin TOTP MFA, Two-Step Login, Recovery Codes & Admin Poli
       const url = typeof input === 'string' ? input : input.toString();
       const body = init?.body ? JSON.parse(String(init.body)) : {};
 
+      if (url === '/api/v1/auth/csrf') {
+        return new Response(JSON.stringify({ csrf_token: 'p.csrf-login' }), { status: 200 });
+      }
+      if (url === '/api/v1/me') {
+        return new Response('{}', { status: 401 });
+      }
       if (url === '/api/v1/auth/login') {
         return new Response(
           JSON.stringify({
@@ -252,9 +270,8 @@ describe('Finding 19 Admin TOTP MFA, Two-Step Login, Recovery Codes & Admin Poli
         }
         return new Response(
           JSON.stringify({
-            access_token: 'jwt-mfa-login',
-            token_type: 'Bearer',
             expires_in: 86400,
+            csrf_token: 'a.csrf-mfa-login',
             user: mfaUser,
           }),
           { status: 200 },
@@ -301,11 +318,11 @@ describe('Finding 19 Admin TOTP MFA, Two-Step Login, Recovery Codes & Admin Poli
     fireEvent.click(screen.getByRole('button', { name: 'Verify and sign in' }));
 
     expect(await screen.findByText('Events Landing')).toBeInTheDocument();
-    expect(loadSession()?.accessToken).toBe('jwt-mfa-login');
+    expect(getCachedCsrfToken()).toBe('a.csrf-mfa-login');
   });
 
   it('AdminSettingsPage surfaces caller_mfa_required_first CTA and toggles require_mfa_for_admins; RequireAdmin blocks unenrolled admin', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('a.csrf-admin');
     const unenrolledAdmin = makeUser({ mfa_enabled: false });
     let settings = makeAdminSettings();
     let callerHasMfa = false;
@@ -313,6 +330,9 @@ describe('Finding 19 Admin TOTP MFA, Two-Step Login, Recovery Codes & Admin Poli
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       const method = init?.method ?? 'GET';
+      if (url === '/api/v1/auth/csrf') {
+        return new Response(JSON.stringify({ csrf_token: 'p.csrf-mock' }), { status: 200 });
+      }
       if (url === '/api/v1/me') {
         return new Response(
           JSON.stringify(callerHasMfa ? makeUser({ mfa_enabled: true }) : unenrolledAdmin),

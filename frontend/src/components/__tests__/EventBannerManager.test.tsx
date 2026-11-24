@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EventBannerManager } from '../admin/EventBannerManager';
 import { EventBannerImage } from '../events/EventBannerImage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { AdminEventView, EventBannerView, EventView } from '../../types/api';
 
 function makeBanner(overrides: Partial<EventBannerView> = {}): EventBannerView {
@@ -23,6 +23,7 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     id: 'ev-1',
     title: 'Rust Summit Hanoi',
     description: 'Chi tiết sự kiện',
+    selection_criteria_note: null,
     status: 'published',
     starts_at: '2026-12-20T02:00:00Z',
     ends_at: '2026-12-20T09:00:00Z',
@@ -36,9 +37,13 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     capacity: 100,
     registered_count: 10,
     seats_remaining: 90,
+    registration_opens_at: null,
     registration_closes_at: null,
-    registration_window: { closes_at: null, is_open: true, waitlist_available: false },
-    cancellation_deadline: null,
+    registration_window: {
+      opens_at: null,
+      closes_at: null,
+      is_open: true,
+    },
     speaker_application_window: {
       enabled: true,
       closes_at: null,
@@ -54,26 +59,12 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     cancellation_reason: null,
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-17T08:00:00Z',
-    viewer: { participation: null, can_manage: true, can_join_waitlist: false },
-    ...overrides,
-  };
-}
-
-function makeAdminEvent(overrides: Partial<AdminEventView> = {}): AdminEventView {
-  return {
-    ...makeEvent(),
-    venue_capacity_limit: null,
-    general_registered_count: 10,
-    extra_registered_count: 0,
-    total_registered_count: 10,
-    allocated_extra_count: 0,
-    active_allocated_extra_count: 0,
-    effective_capacity: 100,
-    eligible_general_pending_count: 0,
-    stalled_pending_count: 0,
-    stale_pending_count: 0,
-    pending_application_count: 0,
-    waitlisted_count: 0,
+    viewer: {
+      participation: null,
+      attendee_participation: null,
+      speaker_participation: null,
+      can_manage: true,
+    },
     ...overrides,
   };
 }
@@ -84,8 +75,8 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
   const originalRevokeObjectURL = URL.revokeObjectURL;
 
   beforeEach(() => {
-    clearSession();
-    saveSession('admin-jwt', 3600);
+    clearCsrfToken();
+    setCsrfToken('admin-csrf');
     URL.createObjectURL = vi.fn(() => 'blob:mock-banner-url');
     URL.revokeObjectURL = vi.fn();
   });
@@ -96,7 +87,7 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
     globalThis.createImageBitmap = originalCreateImageBitmap;
     URL.createObjectURL = originalCreateObjectURL;
     URL.revokeObjectURL = originalRevokeObjectURL;
-    clearSession();
+    clearCsrfToken();
   });
 
   it('rejects unsupported file types, > 5 MiB files, and images smaller than 320x180', async () => {
@@ -155,10 +146,13 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
           { status: 503 },
         );
       }
-      const nextEvent: AdminEventView = makeAdminEvent({
-        banner_version: '3',
-        banner: makeBanner({ id: 'ban-new', width: 1600, height: 900 }),
-      });
+      const nextEvent: AdminEventView = {
+        ...makeEvent({ banner_version: '3', banner: makeBanner({ id: 'ban-new', width: 1600, height: 900 }) }),
+        venue_capacity_limit: 100,
+        pending_application_count: 0,
+        stale_pending_count: 0,
+        finalized_at: null,
+      };
       return new Response(JSON.stringify(nextEvent), { status: 200 });
     });
 
@@ -198,14 +192,20 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
   });
 
   it('handles 412 version conflict with refresh action and deletes banner with If-Match', async () => {
-    const refreshedEvent: AdminEventView = makeAdminEvent({
-      banner_version: '5',
-      banner: makeBanner({ id: 'ban-5' }),
-    });
-    const deletedEvent: AdminEventView = makeAdminEvent({
-      banner_version: '6',
-      banner: null,
-    });
+    const refreshedEvent: AdminEventView = {
+      ...makeEvent({ banner_version: '5', banner: makeBanner({ id: 'ban-5' }) }),
+      venue_capacity_limit: 100,
+      pending_application_count: 0,
+      stale_pending_count: 0,
+      finalized_at: null,
+    };
+    const deletedEvent: AdminEventView = {
+      ...makeEvent({ banner_version: '6', banner: null }),
+      venue_capacity_limit: 100,
+      pending_application_count: 0,
+      stale_pending_count: 0,
+      finalized_at: null,
+    };
 
     const requests: { url: string; method: string; ifMatch: string | null }[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -249,7 +249,7 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
     expect(requests.some((r) => r.method === 'DELETE' && r.ifMatch === '"banner-5"')).toBe(true);
   });
 
-  it('EventBannerImage fetches draft banners with Authorization header and sets fetchPriority on hero', async () => {
+  it('EventBannerImage fetches draft banners with credentials: "include" and sets fetchPriority on hero', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(new Uint8Array([105, 109, 103]), {
         status: 200,
@@ -277,9 +277,11 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
       '/api/v1/events/ev-draft/banner/b-1',
       expect.objectContaining({
         method: 'GET',
-        headers: expect.objectContaining({ Authorization: 'Bearer admin-jwt' }),
+        credentials: 'include',
       }),
     );
+    const callHeaders = new Headers(fetchSpy.mock.calls[0]?.[1]?.headers);
+    expect(callHeaders.get('Authorization')).toBeNull();
 
     unmount();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-banner-url');

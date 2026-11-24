@@ -1,5 +1,6 @@
 import { clearAvatarCache, isSafeSameOriginApiUrl } from './avatarCache';
-import { clearSession, getAccessToken } from './storage';
+import { clearCsrfToken, ensureCsrfToken, getCachedCsrfToken, setCsrfToken } from './csrf';
+import { purgeLegacyAuthStorage } from './storage';
 import type {
   AdminAnnouncementView,
   AdminAuditLogQueryParams,
@@ -79,10 +80,13 @@ export function setAdminMfaRequiredHandler(handler: AdminMfaRequiredHandler | nu
 }
 
 export function notifyUnauthorized(): void {
-  clearSession();
+  clearCsrfToken();
+  purgeLegacyAuthStorage();
   clearAvatarCache();
   unauthorizedHandler?.();
 }
+
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 export interface ApiRequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
@@ -202,21 +206,24 @@ async function parseErrorBody(res: Response): Promise<ErrorDetailBody | null> {
 }
 
 export async function apiFetch<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
-  const method = options.method ?? 'GET';
+  const method = (options.method ?? 'GET').toUpperCase();
   const url = buildUrl(path, options.query);
   const nonRetryable = isNonRetryableMutation(method, path);
   const canRetry = nonRetryable ? false : (options.retryOnTransient ?? method === 'GET');
   const maxAttempts = nonRetryable ? 1 : Math.max(1, options.maxAttempts ?? (canRetry ? 3 : 1));
+  const needsCsrf = STATE_CHANGING_METHODS.has(method);
+  let csrfRetried = false;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+  let attempt = 1;
+  while (attempt <= maxAttempts) {
     const headers: Record<string, string> = {
       Accept: 'application/json',
       ...options.headers,
     };
-    // Only attach bearer token to same-origin relative /api/* paths.
-    const token = getAccessToken();
-    if (token && url.startsWith('/api/')) {
-      headers.Authorization = `Bearer ${token}`;
+
+    if (needsCsrf && !headers['X-CSRF-Token']) {
+      const cached = csrfRetried ? null : getCachedCsrfToken();
+      headers['X-CSRF-Token'] = cached ?? (await ensureCsrfToken(csrfRetried));
     }
 
     let bodyStr: string | undefined;
@@ -229,6 +236,7 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
     try {
       res = await fetch(url, {
         method,
+        credentials: 'include',
         headers,
         body: bodyStr,
         cache: 'no-store',
@@ -240,6 +248,7 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
       }
       if (attempt < maxAttempts && canRetry) {
         await sleep(parseRetryAfterMs(null, attempt), options.signal);
+        attempt += 1;
         continue;
       }
       throw new ApiError({
@@ -257,7 +266,16 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
       if (!text) {
         return undefined as T;
       }
-      return JSON.parse(text) as T;
+      const parsed = JSON.parse(text) as T;
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        'csrf_token' in parsed &&
+        typeof (parsed as { csrf_token?: unknown }).csrf_token === 'string'
+      ) {
+        setCsrfToken((parsed as { csrf_token: string }).csrf_token);
+      }
+      return parsed;
     }
 
     const requestId = res.headers.get('x-request-id');
@@ -270,6 +288,7 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
       (res.status === 408 || res.status === 429 || res.status === 503)
     ) {
       await sleep(parseRetryAfterMs(retryAfterHeader, attempt), options.signal);
+      attempt += 1;
       continue;
     }
 
@@ -277,13 +296,21 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
     const code = body?.error || `http_${res.status}`;
     const description = body?.description || `Request failed (${res.status})`;
 
+    // If a concurrent tab rotated the session cleanly, refresh CSRF once and retry before failing.
+    if (res.status === 403 && code === 'csrf_invalid' && needsCsrf && !csrfRetried) {
+      csrfRetried = true;
+      clearCsrfToken();
+      continue;
+    }
+
     if (
       res.status === 401 &&
       !options.skipAuthRedirect &&
       code !== 'invalid_credentials' &&
       code !== 'invalid_mfa_code'
     ) {
-      clearSession();
+      clearCsrfToken();
+      purgeLegacyAuthStorage();
       clearAvatarCache();
       unauthorizedHandler?.();
     }
@@ -368,40 +395,47 @@ export interface UploadAvatarOptions {
   signal?: AbortSignal;
 }
 
-export function uploadAvatarFile(options: UploadAvatarOptions): Promise<AvatarUploadOutcome> {
+export async function uploadAvatarFile(options: UploadAvatarOptions): Promise<AvatarUploadOutcome> {
   const path = '/api/v1/me/avatar';
   if (!isSafeSameOriginApiUrl(path)) {
-    return Promise.resolve({
+    return {
       kind: 'validation_rejected',
       error: new ApiError({
         status: 400,
         code: 'invalid_request',
         description: 'The image upload path is invalid.',
       }),
-    });
-  }
-
-  const token = getAccessToken();
-  if (!token) {
-    clearSession();
-    clearAvatarCache();
-    unauthorizedHandler?.();
-    return Promise.resolve({
-      kind: 'unauthorized',
-      error: new ApiError({
-        status: 401,
-        code: 'unauthorized',
-        description: 'Your session has expired. Sign in again.',
-      }),
-    });
+    };
   }
 
   if (options.signal?.aborted) {
-    return Promise.resolve({ kind: 'aborted' });
+    return { kind: 'aborted' };
+  }
+
+  let csrfToken: string;
+  try {
+    csrfToken = await ensureCsrfToken();
+  } catch (err) {
+    return {
+      kind: 'uncertain',
+      error: new ApiError({
+        status: 0,
+        code: 'network_error',
+        description:
+          err instanceof Error
+            ? err.message
+            : 'Could not initialize security token before upload.',
+      }),
+    };
+  }
+
+  if (options.signal?.aborted) {
+    return { kind: 'aborted' };
   }
 
   return new Promise<AvatarUploadOutcome>((resolve) => {
     const xhr = new XMLHttpRequest();
+    xhr.withCredentials = true;
     let settled = false;
 
     const cleanup = () => {
@@ -423,7 +457,7 @@ export function uploadAvatarFile(options: UploadAvatarOptions): Promise<AvatarUp
 
     xhr.open('PUT', path, true);
     xhr.setRequestHeader('Accept', 'application/json');
-    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('X-CSRF-Token', csrfToken);
     xhr.setRequestHeader('If-Match', `"avatar-${options.avatarVersion}"`);
     xhr.setRequestHeader('Upload-Attempt-ID', options.attemptId);
 
@@ -508,7 +542,8 @@ export function uploadAvatarFile(options: UploadAvatarOptions): Promise<AvatarUp
       });
 
       if (xhr.status === 401) {
-        clearSession();
+        clearCsrfToken();
+        purgeLegacyAuthStorage();
         clearAvatarCache();
         unauthorizedHandler?.();
         finish({ kind: 'unauthorized', error: apiError });
@@ -673,15 +708,12 @@ export async function uploadEventBanner(
     });
   }
 
-  const token = getAccessToken();
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'If-Match': `"banner-${options.bannerVersion}"`,
     'Upload-Attempt-ID': options.attemptId,
+    'X-CSRF-Token': await ensureCsrfToken(),
   };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
 
   const formData = new FormData();
   formData.append('file', options.file);
@@ -690,6 +722,7 @@ export async function uploadEventBanner(
   try {
     res = await fetch(path, {
       method: 'PUT',
+      credentials: 'include',
       headers,
       body: formData,
       signal: options.signal,
@@ -716,7 +749,8 @@ export async function uploadEventBanner(
   const description = body?.description || `Request failed (${res.status})`;
 
   if (res.status === 401) {
-    clearSession();
+    clearCsrfToken();
+    purgeLegacyAuthStorage();
     clearAvatarCache();
     unauthorizedHandler?.();
   }
@@ -753,21 +787,19 @@ export async function fetchDraftBannerBlobUrl(
   if (!isSafeSameOriginApiUrl(bannerUrl)) {
     return null;
   }
-  const token = getAccessToken();
   const headers: Record<string, string> = {
     Accept: 'image/webp,image/*,*/*;q=0.8',
   };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
   const res = await fetch(bannerUrl, {
     method: 'GET',
+    credentials: 'include',
     headers,
     signal,
   });
   if (!res.ok) {
     if (res.status === 401) {
-      clearSession();
+      clearCsrfToken();
+      purgeLegacyAuthStorage();
       clearAvatarCache();
       unauthorizedHandler?.();
     }
@@ -892,15 +924,12 @@ export async function downloadApiFile(
   const headers: Record<string, string> = {
     Accept: options.accept ?? 'text/csv, application/octet-stream, */*',
   };
-  const token = getAccessToken();
-  if (token && url.startsWith('/api/')) {
-    headers.Authorization = `Bearer ${token}`;
-  }
 
   let res: Response;
   try {
     res = await fetch(url, {
       method: 'GET',
+      credentials: 'include',
       headers,
       signal: options.signal,
     });
@@ -923,7 +952,8 @@ export async function downloadApiFile(
     const description = body?.description || `File download failed (${res.status})`;
 
     if (res.status === 401) {
-      clearSession();
+      clearCsrfToken();
+      purgeLegacyAuthStorage();
       clearAvatarCache();
       unauthorizedHandler?.();
     }

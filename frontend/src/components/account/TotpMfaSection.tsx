@@ -5,7 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { ApiError, disableTotpMfa, enableTotpMfa, setupTotpMfa } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
-import { saveSession } from '../../lib/storage';
+import { setCsrfToken } from '../../lib/csrf';
 import type { TotpSetupResponse } from '../../types/api';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
@@ -109,7 +109,9 @@ export function TotpMfaSection() {
     setEnableBusy(true);
     try {
       const res = await enableTotpMfa(cleaned);
-      saveSession(res.access_token, res.expires_in);
+      if (res.csrf_token) {
+        setCsrfToken(res.csrf_token);
+      }
       setUserDirectly(res.user);
       setSetupData(null);
       setVerifyCode('');
@@ -217,7 +219,9 @@ export function TotpMfaSection() {
         code: disableMode === 'totp' ? trimmedFactor : null,
         recovery_code: disableMode === 'recovery' ? trimmedFactor : null,
       });
-      saveSession(res.access_token, res.expires_in);
+      if (res.csrf_token) {
+        setCsrfToken(res.csrf_token);
+      }
       setUserDirectly(res.user);
       setDisableOpen(false);
       setDisablePassword('');

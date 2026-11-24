@@ -21,16 +21,48 @@ use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, EntityTrait, 
 
 pub const TEST_PASSWORD: &str = "correct horse battery staple";
 
-/// Insert a user directly (no API, no email). `verified` sets `email_verified_at`,
-/// `account_verification_method = 'email_link'`, and `email_ownership_verified_at`.
+/// Complete applicant profile (`occupation_status = working`) so fixtures can apply as attendee
+/// or submit a speaker proposal; use the `*_without_profile` fixtures to test the gate itself.
+fn with_complete_profile(mut am: users::ActiveModel) -> users::ActiveModel {
+    am.occupation_status = Set(Some("working".to_string()));
+    am.cloud_experience_band = Set(Some("1_3".to_string()));
+    am.job_title = Set(Some("Cloud Engineer".to_string()));
+    am.linkedin_url = Set(Some("https://www.linkedin.com/in/test-user".to_string()));
+    am.facebook_url = Set(Some("https://www.facebook.com/test.user".to_string()));
+    am
+}
+
+/// Insert a user directly (no API, no email) with a complete profile. `verified` sets
+/// `email_verified_at`, `account_verification_method = 'email_link'`, and
+/// `email_ownership_verified_at`.
 pub async fn create_user(
     ctx: &AppContext,
     email: &str,
     password: &str,
     verified: bool,
 ) -> users::Model {
+    insert_user(ctx, email, password, verified, with_complete_profile).await
+}
+
+/// Like [`create_user`] but the profile columns stay NULL (as after signup).
+pub async fn create_user_without_profile(
+    ctx: &AppContext,
+    email: &str,
+    password: &str,
+    verified: bool,
+) -> users::Model {
+    insert_user(ctx, email, password, verified, |am| am).await
+}
+
+async fn insert_user(
+    ctx: &AppContext,
+    email: &str,
+    password: &str,
+    verified: bool,
+    profile: impl FnOnce(users::ActiveModel) -> users::ActiveModel,
+) -> users::Model {
     let now = Utc::now().fixed_offset();
-    users::ActiveModel {
+    profile(users::ActiveModel {
         email: Set(email.to_string()),
         password: Set(hash::hash_password(password).expect("hash password")),
         name: Set("Test User".to_string()),
@@ -40,7 +72,7 @@ pub async fn create_user(
         account_verification_method: Set(verified.then(|| "email_link".to_string())),
         email_ownership_verified_at: Set(verified.then_some(now)),
         ..Default::default()
-    }
+    })
     .insert(&ctx.db)
     .await
     .expect("insert user")
@@ -53,7 +85,7 @@ pub async fn create_manual_verified_user(
     password: &str,
 ) -> users::Model {
     let now = Utc::now().fixed_offset();
-    users::ActiveModel {
+    with_complete_profile(users::ActiveModel {
         email: Set(email.to_string()),
         password: Set(hash::hash_password(password).expect("hash password")),
         name: Set("Manual User".to_string()),
@@ -63,7 +95,7 @@ pub async fn create_manual_verified_user(
         account_verification_method: Set(Some("admin_manual".to_string())),
         email_ownership_verified_at: Set(None),
         ..Default::default()
-    }
+    })
     .insert(&ctx.db)
     .await
     .expect("insert manual-verified user")
@@ -76,7 +108,7 @@ pub async fn create_legacy_verified_user(
     password: &str,
 ) -> users::Model {
     let now = Utc::now().fixed_offset();
-    users::ActiveModel {
+    with_complete_profile(users::ActiveModel {
         email: Set(email.to_string()),
         password: Set(hash::hash_password(password).expect("hash password")),
         name: Set("Legacy User".to_string()),
@@ -86,16 +118,166 @@ pub async fn create_legacy_verified_user(
         account_verification_method: Set(None),
         email_ownership_verified_at: Set(None),
         ..Default::default()
-    }
+    })
     .insert(&ctx.db)
     .await
     .expect("insert legacy-verified user")
 }
 
-/// Log in through the API and return the access token.
-pub async fn login(request: &TestServer, email: &str, password: &str) -> String {
+pub const TEST_ORIGIN: &str = "http://localhost:3000";
+
+#[derive(Debug, Clone)]
+pub struct GuestCsrf {
+    pub cookie_name: String,
+    pub pre_id: String,
+    pub csrf_token: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct TestSession {
+    pub cookie_name: String,
+    pub secret: String,
+    pub csrf_token: String,
+}
+
+impl TestSession {
+    #[must_use]
+    pub fn cookie_value(&self) -> String {
+        format!("{}={}", self.cookie_name, self.secret)
+    }
+}
+
+pub trait TestRequestSessionExt {
+    #[must_use]
+    fn with_session(self, session: &TestSession) -> Self;
+    #[must_use]
+    fn with_guest_csrf(self, guest: &GuestCsrf) -> Self;
+    #[must_use]
+    fn with_csrf_origin(self) -> Self;
+}
+
+impl TestRequestSessionExt for axum_test::TestRequest {
+    fn with_session(self, session: &TestSession) -> Self {
+        self.add_header("cookie", session.cookie_value())
+            .add_header("origin", TEST_ORIGIN)
+            .add_header("x-csrf-token", session.csrf_token.clone())
+    }
+
+    fn with_guest_csrf(self, guest: &GuestCsrf) -> Self {
+        self.add_header("cookie", format!("{}={}", guest.cookie_name, guest.pre_id))
+            .add_header("origin", TEST_ORIGIN)
+            .add_header("x-csrf-token", guest.csrf_token.clone())
+    }
+
+    fn with_csrf_origin(self) -> Self {
+        self.add_header("origin", TEST_ORIGIN)
+    }
+}
+
+#[must_use]
+pub fn all_set_cookies(response: &axum_test::TestResponse) -> Vec<String> {
+    response
+        .headers()
+        .get_all(axum::http::header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(str::to_string))
+        .collect()
+}
+
+#[must_use]
+pub fn find_set_cookie_header<'a>(headers: &'a [String], name: &str) -> Option<&'a str> {
+    let prefix = format!("{name}=");
+    headers
+        .iter()
+        .find(|raw| raw.starts_with(&prefix))
+        .map(String::as_str)
+}
+
+#[must_use]
+pub fn extract_cookie_value(headers: &[String], name: &str) -> Option<String> {
+    let raw = find_set_cookie_header(headers, name)?;
+    let pair = raw.split(';').next()?.trim();
+    let (_, value) = pair.split_once('=')?;
+    Some(value.to_string())
+}
+
+pub async fn fetch_guest_csrf(request: &TestServer) -> GuestCsrf {
+    let response = request.get("/api/v1/auth/csrf").await;
+    assert_eq!(
+        response.status_code(),
+        200,
+        "GET /api/v1/auth/csrf failed: {}",
+        response.text()
+    );
+    let set_cookies = all_set_cookies(&response);
+    let pre_id = extract_cookie_value(&set_cookies, "eh_csrf_pre")
+        .expect("missing eh_csrf_pre Set-Cookie from /api/v1/auth/csrf");
+    let body: serde_json::Value = serde_json::from_str(&response.text()).expect("csrf json body");
+    let csrf_token = body["csrf_token"]
+        .as_str()
+        .expect("csrf_token in response")
+        .to_string();
+    GuestCsrf {
+        cookie_name: "eh_csrf_pre".to_string(),
+        pre_id,
+        csrf_token,
+    }
+}
+
+pub async fn guest_post<B: serde::Serialize>(
+    request: &TestServer,
+    path: &str,
+    body: &B,
+) -> axum_test::TestResponse {
+    let guest = fetch_guest_csrf(request).await;
+    request.post(path).with_guest_csrf(&guest).json(body).await
+}
+
+pub fn extract_session_from_login_response(
+    response: &axum_test::TestResponse,
+    cookie_name: &str,
+) -> TestSession {
+    let set_cookies = all_set_cookies(response);
+    let secret = extract_cookie_value(&set_cookies, cookie_name)
+        .unwrap_or_else(|| panic!("missing {cookie_name} Set-Cookie: {set_cookies:?}"));
+    let body: LoginResponse = serde_json::from_str(&response.text()).expect("login/session body");
+    TestSession {
+        cookie_name: cookie_name.to_string(),
+        secret,
+        csrf_token: body.csrf_token,
+    }
+}
+
+/// Insert an active server-side session directly in Postgres and issue a matching session CSRF
+/// token for tests that seed users without calling HTTP `/login`.
+pub async fn create_session_for_user(ctx: &AppContext, user: &users::Model) -> TestSession {
+    let settings = event_platform::settings::AppSettings::from_config(&ctx.config)
+        .expect("app settings from config");
+    let created = event_platform::models::user_sessions::create(
+        &ctx.db,
+        user.id,
+        settings.auth_session.ttl_seconds,
+    )
+    .await
+    .expect("insert test user_session");
+    let csrf_token = event_platform::services::csrf::issue_session_token(
+        settings.auth_session.csrf_secret.expose(),
+        created.session.pid,
+    );
+    TestSession {
+        cookie_name: settings.auth_session.cookie_name,
+        secret: created.raw_token.expose().to_string(),
+        csrf_token,
+    }
+}
+
+/// Log in through the API (`GET /auth/csrf` + `POST /auth/login`) and return the HttpOnly session
+/// cookie + CSRF token handle.
+pub async fn login(request: &TestServer, email: &str, password: &str) -> TestSession {
+    let guest = fetch_guest_csrf(request).await;
     let response = request
         .post("/api/v1/auth/login")
+        .with_guest_csrf(&guest)
         .json(&serde_json::json!({ "email": email, "password": password }))
         .await;
     assert_eq!(
@@ -104,14 +286,19 @@ pub async fn login(request: &TestServer, email: &str, password: &str) -> String 
         "login failed: {}",
         response.text()
     );
-    let body: LoginResponse = serde_json::from_str(&response.text()).expect("login body");
-    body.access_token
+    let raw_json: serde_json::Value =
+        serde_json::from_str(&response.text()).expect("login json value");
+    assert!(
+        raw_json.get("access_token").is_none() && raw_json.get("refresh_token").is_none(),
+        "login JSON must not leak tokens: {raw_json}"
+    );
+    extract_session_from_login_response(&response, "eh_session")
 }
 
-pub fn auth_header(token: &str) -> (HeaderName, HeaderValue) {
+pub fn session_cookie_header(session: &TestSession) -> (HeaderName, HeaderValue) {
     (
-        HeaderName::from_static("authorization"),
-        HeaderValue::from_str(&format!("Bearer {token}")).expect("header value"),
+        HeaderName::from_static("cookie"),
+        HeaderValue::from_str(&session.cookie_value()).expect("cookie header value"),
     )
 }
 
@@ -203,6 +390,20 @@ pub async fn create_admin(ctx: &AppContext, email: &str) -> users::Model {
 /// tomorrow). `overrides` replaces a column's SQL literal or adds a column, so a test states only
 /// what it cares about. Raw SQL on purpose: it bypasses model hooks and API rules.
 pub fn event_insert_sql(created_by: i64, overrides: &[(&str, &str)]) -> String {
+    build_event_insert_sql(created_by, overrides, true)
+}
+
+/// [`event_insert_sql`] without the `venue_capacity_limit` default, for migration suites that run
+/// against a schema older than `m20261901` (the column does not exist there yet).
+pub fn event_insert_sql_without_venue_limit(created_by: i64, overrides: &[(&str, &str)]) -> String {
+    build_event_insert_sql(created_by, overrides, false)
+}
+
+fn build_event_insert_sql(
+    created_by: i64,
+    overrides: &[(&str, &str)],
+    default_venue_limit: bool,
+) -> String {
     let created = created_by.to_string();
     let mut cols: Vec<(String, String)> = [
         ("pid", "gen_random_uuid()"),
@@ -226,17 +427,10 @@ pub fn event_insert_sql(created_by: i64, overrides: &[(&str, &str)]) -> String {
             cols.push(((*col).to_string(), (*value).to_string()));
         }
     }
-    let has_reg = cols.iter().any(|(c, _)| c == "registered_count");
-    let has_gen = cols.iter().any(|(c, _)| c == "general_registered_count");
-    let has_ext = cols.iter().any(|(c, _)| c == "extra_registered_count");
-    if has_reg && !has_gen && !has_ext {
-        let reg_val = cols
-            .iter()
-            .find(|(c, _)| c == "registered_count")
-            .unwrap()
-            .1
-            .clone();
-        cols.push(("general_registered_count".to_string(), reg_val));
+    // `venue_capacity_limit` is NOT NULL (curated registration). The column maximum keeps the
+    // behaviour the old NULL had: the global `max_venue_capacity` setting is the effective limit.
+    if default_venue_limit && !cols.iter().any(|(c, _)| c == "venue_capacity_limit") {
+        cols.push(("venue_capacity_limit".to_string(), "100000".to_string()));
     }
     let names: Vec<&str> = cols.iter().map(|(c, _)| c.as_str()).collect();
     let values: Vec<&str> = cols.iter().map(|(_, v)| v.as_str()).collect();
@@ -346,20 +540,6 @@ pub fn registration_insert_sql(event_id: i64, user_id: i64, overrides: &[(&str, 
         } else {
             cols.push(((*col).to_string(), (*value).to_string()));
         }
-    }
-    let ptype = cols
-        .iter()
-        .find(|(c, _)| c == "participation_type")
-        .map(|(_, v)| v.as_str())
-        .unwrap_or("'attendee'");
-    let pstatus = cols
-        .iter()
-        .find(|(c, _)| c == "status")
-        .map(|(_, v)| v.as_str())
-        .unwrap_or("'registered'");
-    let has_cap_source = cols.iter().any(|(c, _)| c == "capacity_source");
-    if !has_cap_source && ptype == "'attendee'" && pstatus == "'registered'" {
-        cols.push(("capacity_source".to_string(), "'general'".to_string()));
     }
     let names: Vec<&str> = cols.iter().map(|(c, _)| c.as_str()).collect();
     let values: Vec<&str> = cols.iter().map(|(_, v)| v.as_str()).collect();

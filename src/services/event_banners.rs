@@ -1137,7 +1137,7 @@ pub struct DownloadResult {
 /// - For `published`, `completed`, and `cancelled` events: public access allowed (`is_public = true`,
 ///   `Cache-Control: public, max-age=86400, immutable`).
 /// - For `draft` events: requires an active Admin (`is_public = false`,
-///   `Cache-Control: private, no-store`, `Vary: Authorization`), returning `404` to guests and non-admins.
+///   `Cache-Control: private, no-store`, `Vary: Cookie`), returning `404` to guests and non-admins.
 pub async fn fetch_banner_bytes(
     ctx: &AppContext,
     viewer: Option<&Actor>,

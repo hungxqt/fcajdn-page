@@ -4,7 +4,7 @@
 //! - B1: Negative constraints on `event_participations` (5 tests)
 //! - B2: Boundary values for `events` (5 tests)
 //! - B3: Foreign key integrity and text lengths on `speaker_submissions` (5 tests)
-//! - B4: Boundary conditions on partial unique index `uq_event_participations_active` (5 tests)
+//! - B4: Boundary conditions on the per-type partial unique indexes `uq_ep_active_*_per_event_user` (5 tests)
 //! - B5: Edge cases in legacy `speaker_id` backfill (5 tests)
 //! - B6: User role check constraint `ck_users_role` boundaries (5 tests)
 //! - B7: Boundary constraints on `speaker_submission_files` (5 tests)
@@ -49,12 +49,12 @@ async fn insert_db_event<C: ConnectionTrait>(
         DatabaseBackend::Postgres,
         "INSERT INTO events (
             pid, title, description, starts_at, ends_at, timezone,
-            location_type, venue_name, capacity, registered_count,
+            location_type, venue_name, capacity, venue_capacity_limit, registered_count,
             speaker_applications_enabled, max_speakers, approved_speaker_count,
             created_by, status, published_at, created_at, updated_at
         ) VALUES (
             $1, $2, $3, $4, $5, 'UTC',
-            'in_person', 'Arena Venue', 50, 0,
+            'in_person', 'Arena Venue', 50, 100000, 0,
             true, $6, 0,
             $7, $8, $9, $10, $10
         ) RETURNING id",
@@ -309,12 +309,12 @@ async fn test_b02_01_max_speakers_zero_violates_check() {
             DatabaseBackend::Postgres,
             "INSERT INTO events (
                 pid, title, description, starts_at, ends_at, timezone,
-                location_type, venue_name, capacity, registered_count,
+                location_type, venue_name, capacity, venue_capacity_limit, registered_count,
                 speaker_applications_enabled, max_speakers, approved_speaker_count,
                 created_by, status, created_at, updated_at
             ) VALUES (
                 $1, 'Zero Max Speakers', 'Desc', $2, $3, 'UTC',
-                'in_person', 'Venue', 50, 0,
+                'in_person', 'Venue', 50, 100000, 0,
                 true, 0, 0,
                 $4, 'draft', $5, $5
             )",
@@ -372,12 +372,12 @@ async fn test_b02_03_max_speakers_1001_violates_check() {
             DatabaseBackend::Postgres,
             "INSERT INTO events (
                 pid, title, description, starts_at, ends_at, timezone,
-                location_type, venue_name, capacity, registered_count,
+                location_type, venue_name, capacity, venue_capacity_limit, registered_count,
                 speaker_applications_enabled, max_speakers, approved_speaker_count,
                 created_by, status, created_at, updated_at
             ) VALUES (
                 $1, 'Exceed Max Speakers', 'Desc', $2, $3, 'UTC',
-                'in_person', 'Venue', 50, 0,
+                'in_person', 'Venue', 50, 100000, 0,
                 true, 1001, 0,
                 $4, 'draft', $5, $5
             )",
@@ -408,17 +408,17 @@ async fn test_b02_04_approved_speaker_count_bounds_violation() {
         let starts_at = now + chrono::Duration::days(5);
         let ends_at = starts_at + chrono::Duration::hours(2);
 
-        // approved_speaker_count = -1 violates ck_events_approved_speaker_count_range
+        // approved_speaker_count = -1 violates ck_events_approved_speaker_count_nonneg
         let stmt_neg = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             "INSERT INTO events (
                 pid, title, description, starts_at, ends_at, timezone,
-                location_type, venue_name, capacity, registered_count,
+                location_type, venue_name, capacity, venue_capacity_limit, registered_count,
                 speaker_applications_enabled, max_speakers, approved_speaker_count,
                 created_by, status, created_at, updated_at
             ) VALUES (
                 $1, 'Negative Speakers', 'Desc', $2, $3, 'UTC',
-                'in_person', 'Venue', 50, 0,
+                'in_person', 'Venue', 50, 100000, 0,
                 true, 5, -1,
                 $4, 'draft', $5, $5
             )",
@@ -433,20 +433,20 @@ async fn test_b02_04_approved_speaker_count_bounds_violation() {
         let res_neg = ctx.db.execute_raw(stmt_neg).await;
         assert!(
             res_neg.is_err(),
-            "Requirement B2: approved_speaker_count < 0 must violate ck_events_approved_speaker_count_range"
+            "Requirement B2: approved_speaker_count < 0 must violate ck_events_approved_speaker_count_nonneg"
         );
 
-        // approved_speaker_count > max_speakers (e.g. approved 3 when max_speakers 2)
+        // approved_speaker_count > max_speakers (3 when max_speakers 2) is allowed: the speaker limit is advisory
         let stmt_exceed = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             "INSERT INTO events (
                 pid, title, description, starts_at, ends_at, timezone,
-                location_type, venue_name, capacity, registered_count,
+                location_type, venue_name, capacity, venue_capacity_limit, registered_count,
                 speaker_applications_enabled, max_speakers, approved_speaker_count,
                 created_by, status, created_at, updated_at
             ) VALUES (
                 $1, 'Exceeding Speakers', 'Desc', $2, $3, 'UTC',
-                'in_person', 'Venue', 50, 0,
+                'in_person', 'Venue', 50, 100000, 0,
                 true, 2, 3,
                 $4, 'draft', $5, $5
             )",
@@ -460,8 +460,8 @@ async fn test_b02_04_approved_speaker_count_bounds_violation() {
         );
         let res_exceed = ctx.db.execute_raw(stmt_exceed).await;
         assert!(
-            res_exceed.is_err(),
-            "Requirement B2: approved_speaker_count > max_speakers must violate ck_events_approved_speaker_count_range"
+            res_exceed.is_ok(),
+            "curated registration: approved_speaker_count > max_speakers is no longer a database error: {res_exceed:?}"
         );
     })
     .await;
@@ -482,13 +482,13 @@ async fn test_b02_05_deadlines_after_starts_at_violates_check() {
             DatabaseBackend::Postgres,
             "INSERT INTO events (
                 pid, title, description, starts_at, ends_at, timezone,
-                location_type, venue_name, capacity, registered_count,
+                location_type, venue_name, capacity, venue_capacity_limit, registered_count,
                 speaker_applications_enabled, speaker_application_closes_at,
                 max_speakers, approved_speaker_count,
                 created_by, status, created_at, updated_at
             ) VALUES (
                 $1, 'Bad Deadline Event', 'Desc', $2, $3, 'UTC',
-                'in_person', 'Venue', 50, 0,
+                'in_person', 'Venue', 50, 100000, 0,
                 true, $4,
                 5, 0,
                 $5, 'draft', $6, $6
@@ -801,7 +801,7 @@ async fn test_b03_05_duration_boundaries_below_5_and_above_480_fail() {
 }
 
 // =================================================================================================
-// B4: Boundary conditions on partial unique index `uq_event_participations_active` (5 tests)
+// B4: Boundary conditions on the per-type partial unique indexes (5 tests)
 // =================================================================================================
 
 #[tokio::test]
@@ -836,11 +836,11 @@ async fn test_b04_01_duplicate_active_same_type_rejected_by_index() {
         let res2 = ctx.db.execute_raw(stmt2).await;
         assert!(
             res2.is_err(),
-            "Requirement B4: Duplicate active participation must be rejected by uq_event_participations_active"
+            "Requirement B4: Duplicate active participation must be rejected by uq_ep_active_attendee_per_event_user"
         );
         let err = res2.unwrap_err().to_string();
         assert!(
-            err.contains("uq_event_participations_active") || err.contains("unique constraint") || err.contains("duplicate key"),
+            err.contains("uq_ep_active_attendee_per_event_user") || err.contains("unique constraint") || err.contains("duplicate key"),
             "Expected 23505 unique violation: {err}"
         );
     })
@@ -849,7 +849,7 @@ async fn test_b04_01_duplicate_active_same_type_rejected_by_index() {
 
 #[tokio::test]
 #[serial]
-async fn test_b04_02_duplicate_active_cross_type_rejected_by_index() {
+async fn test_b04_02_active_attendee_and_speaker_rows_coexist_per_type_index() {
     run_test(|_server, ctx| async move {
         let user = create_test_user(&ctx, "user").await;
         let admin = create_test_user(&ctx, "admin").await;
@@ -878,8 +878,8 @@ async fn test_b04_02_duplicate_active_cross_type_rejected_by_index() {
         );
         let res2 = ctx.db.execute_raw(stmt2).await;
         assert!(
-            res2.is_err(),
-            "Requirement B4: Cross-type active participation must violate uq_event_participations_active"
+            res2.is_ok(),
+            "curated registration: an active attendee row and an active speaker row coexist (one per type): {res2:?}"
         );
     })
     .await;
@@ -1027,7 +1027,7 @@ async fn test_b04_05_concurrent_insertion_one_wins_one_fails_uq_active() {
         let res2 = ctx.db.execute_raw(stmt2).await;
         assert!(
             res2.is_err(),
-            "Requirement B4: Concurrent second active insert must fail with 23505 uq_event_participations_active"
+            "Requirement B4: Concurrent second active insert must fail with 23505 uq_ep_active_speaker_per_event_user"
         );
     })
     .await;
@@ -1070,12 +1070,12 @@ async fn test_b05_01_draft_events_with_speaker_id_not_backfilled() {
                 DatabaseBackend::Postgres,
                 "INSERT INTO events (
                     pid, title, description, starts_at, ends_at, timezone,
-                    location_type, venue_name, capacity, registered_count,
+                    location_type, venue_name, capacity, venue_capacity_limit, registered_count,
                     speaker_applications_enabled, max_speakers, approved_speaker_count,
                     created_by, status, speaker_id, created_at, updated_at
                 ) VALUES (
                     $1, 'Draft Legacy Speaker', 'Desc', $2, $3, 'UTC',
-                    'in_person', 'Venue', 50, 0,
+                    'in_person', 'Venue', 50, 100000, 0,
                     true, 5, 0,
                     $4, 'draft', $5, $6, $6
                 ) RETURNING id",
@@ -1472,27 +1472,26 @@ async fn test_b06_04_valid_roles_user_and_admin_accepted() {
 
 #[tokio::test]
 #[serial]
-async fn test_b06_05_token_version_bump_invalidates_jwt() {
+async fn test_b06_05_session_revocation_and_token_version_bump_invalidate_session() {
     run_test(|server, ctx| async move {
         let user = create_test_user(&ctx, "user").await;
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
 
-        // 1. Initial request with token succeeds
+        // 1. Initial request with active session succeeds
         let me_ok = client.get("/api/v1/me").await;
         assert_status_code(&me_ok, 200);
 
-        // 2. Increment token_version in database
-        let bump_stmt = Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            "UPDATE users SET token_version = token_version + 1 WHERE id = $1",
-            vec![user.id.into()],
-        );
-        ctx.db
-            .execute_raw(bump_stmt)
+        // 2. Revoke sessions + bump token_version via logout_all service
+        let model =
+            event_platform::models::users::Model::find_by_pid(&ctx.db, &user.pid.to_string())
+                .await
+                .expect("find user");
+        let actor = model.to_actor().expect("to_actor");
+        event_platform::services::identity::logout_all(&ctx, &actor)
             .await
-            .expect("bump token_version");
+            .expect("logout_all");
 
-        // 3. Subsequent request with previous JWT must return 401 unauthorized
+        // 3. Subsequent request with previous session cookie must return 401 unauthorized
         let me_unauth = client.get("/api/v1/me").await;
         assert_status_code(&me_unauth, 401);
     })

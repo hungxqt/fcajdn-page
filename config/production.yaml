@@ -2,7 +2,7 @@
 #
 # Anything that is a secret or an address takes no default: `get_env(name="X")`
 # without `default` fails at boot when X is unset. Required variables:
-#   DATABASE_URL, QUEUE_URL, JWT_SECRET, UNSUBSCRIBE_TOKEN_SECRET, MFA_ENCRYPTION_KEY,
+#   DATABASE_URL, QUEUE_URL, CSRF_SECRET, UNSUBSCRIBE_TOKEN_SECRET, MFA_ENCRYPTION_KEY,
 #   HOST, FRONTEND_URL, MAILER_HOST, MAILER_USER, MAILER_PASSWORD, MAIL_FROM, MAIL_DOMAIN,
 #   STORAGE_BUCKET, STORAGE_REGION, STORAGE_ACCESS_KEY_ID, STORAGE_SECRET_ACCESS_KEY,
 #   STORAGE_PUBLIC_ORIGIN
@@ -47,7 +47,7 @@ server:
     secure_headers:
       enable: true
       preset: github
-      # Strict policy the sessionStorage token decision relies on (design 11.2, 11.7, SEC-01).
+      # Strict CSP defending against XSS alongside HttpOnly cookie + CSRF authentication (design 11.2, 11.7, SEC-01).
       # Add the exact asset origins the SPA needs here; never a bare `https:`.
       overrides:
         Content-Security-Policy: "default-src 'self'; script-src 'self'; worker-src 'self' blob:; connect-src 'self' <%= get_env(name="STORAGE_PUBLIC_ORIGIN") %>; img-src 'self' blob:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
@@ -117,11 +117,6 @@ database:
   dangerously_truncate: false
   dangerously_recreate: false
 
-auth:
-  jwt:
-    secret: <%= get_env(name="JWT_SECRET") %>
-    expiration: 86400
-
 storage:
   kind: Aws
   bucket: <%= get_env(name="STORAGE_BUCKET") %>
@@ -139,6 +134,9 @@ scheduler:
     enqueue_event_reminders:
       run: "enqueue_event_reminders"
       schedule: "run every 5 minutes"
+    enqueue_finalize_reminders:
+      run: "enqueue_finalize_reminders"
+      schedule: "run every 5 minutes"
     outbox_sweep:
       run: "outbox_sweep"
       schedule: "run every 1 minute"
@@ -154,22 +152,26 @@ scheduler:
     avatar_cleanup:
       run: "avatar_cleanup"
       schedule: "run every 10 minutes"
+    event_banner_cleanup:
+      run: "event_banner_cleanup"
+      schedule: "run every 10 minutes"
     avatar_inventory_sweep:
       run: "avatar_cleanup mode:inventory"
       schedule: "0 30 3 * * * *"
     purge_history:
       run: "purge_history"
       schedule: "0 0 3 * * * *"
-    reconcile_waitlist:
-      run: "reconcile_waitlist"
-      schedule: "0 */5 * * * * *"
-      output: silent
+    session_cleanup:
+      run: "session_cleanup"
+      schedule: "run every 15 minutes"
 
 settings:
   frontend_url: <%= get_env(name="FRONTEND_URL") %>
   mail:
     from: <%= get_env(name="MAIL_FROM") %>
     domain: <%= get_env(name="MAIL_DOMAIN") %>
+    # Where mails send people with questions (FCAJ Facebook group by default).
+    contact_url: <%= get_env(name="CONTACT_URL", default="https://www.facebook.com/groups/1829595901579920") %>
   auth:
     login_max_failed_attempts: 5
     login_lockout_minutes: 15
@@ -185,6 +187,17 @@ settings:
     max_retries: 3
     retry_backoff_seconds: 30
     priority: 100
+  auth_session:
+    cookie_name: "__Host-eh_session"
+    csrf_cookie_name: "__Host-eh_csrf_pre"
+    cookie_secure: true
+    cookie_same_site: "lax"
+    cookie_path: "/"
+    ttl_seconds: 86400
+    cleanup_retention_days: 7
+    csrf_secret: <%= get_env(name="CSRF_SECRET") %>
+    allow_cross_origin_cors: <%= get_env(name="CORS_ENABLED", default="false") %>
+    cors_allow_origins_env: "<%= get_env(name="CORS_ALLOW_ORIGINS", default="") %>"
   notifications:
     unsubscribe_token_secret: <%= get_env(name="UNSUBSCRIBE_TOKEN_SECRET") %>
     # Outbox and email notifications: the DB manages retries, Loco max_retries = 0 (design 10.4)
@@ -229,16 +242,9 @@ settings:
     max_applications_per_event: 5
     max_batch_review: 50
     default_stale_pending_hours: 48
-  waitlist:
-    max_batch_promote: 50
-    override_reason_max_length: 500
-    max_over_capacity_pending_per_event: 50
-    max_outstanding_pending_per_event: 200
+  participation:
     pending_review_threshold_hours: 48
-    stalled_alert_cooldown_hours: 24
     max_venue_capacity: 100000
-    max_batch_extra_slots: 50
-    reconcile_batch_size: 100
   avatars:
     enabled: true
     max_size_bytes: 2097152

@@ -3,13 +3,13 @@ import {
   Activity,
   CalendarDays,
   ClipboardCheck,
-  ListOrdered,
   Mail,
   QrCode,
   ScrollText,
   Settings,
   UserCheck,
   Users,
+  ChartNoAxesCombined,
 } from 'lucide-react';
 
 export interface AdminNavItem {
@@ -57,10 +57,10 @@ export const adminNavGroups: AdminNavGroup[] = [
         match: matchesSection('registrations'),
       },
       {
-        label: 'Waitlist',
-        path: '/admin/waitlist',
-        icon: ListOrdered,
-        match: matchesSection('waitlist'),
+        label: 'Participation tracking',
+        path: '/admin/participation-tracking',
+        icon: ChartNoAxesCombined,
+        match: matchesSection('participation-tracking'),
       },
       {
         label: 'Speaker proposals',
@@ -124,7 +124,6 @@ export function activeAdminPath(pathname: string): string | null {
 export type EventSubNavKey =
   | 'overview'
   | 'registrations'
-  | 'waitlist'
   | 'check-in'
   | 'submissions'
   | 'email';
@@ -147,7 +146,6 @@ export function getEventSubNavKey(pathname: string): EventSubNavKey | null {
   if (pathname === '/admin/registrations' || pathname.startsWith('/admin/registrations/')) {
     return 'registrations';
   }
-  if (pathname === '/admin/waitlist' || pathname.startsWith('/admin/waitlist/')) return 'waitlist';
   if (pathname === '/admin/check-in' || pathname.startsWith('/admin/check-in/')) return 'check-in';
   if (
     pathname === '/admin/review' ||

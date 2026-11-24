@@ -5,6 +5,7 @@ import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
 import { SpeakerProfileCard } from '../account/SpeakerProfileCard';
 import { ProgramTab } from '../events/ProgramTab';
+import { SpeakerCard } from '../events/SpeakerCard';
 import { PublicSpeakerAvatar } from '../speakers/PublicSpeakerAvatar';
 import {
   HEADLINE_MAX_LENGTH,
@@ -15,7 +16,7 @@ import {
   validateHttpsProfileUrl,
   validateSpeakerBio,
 } from '../../lib/validation';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { PublicProgramItemView, SpeakerPortfolioView, UserView } from '../../types/api';
 
 const BASE_USER: UserView = {
@@ -37,6 +38,17 @@ const BASE_USER: UserView = {
   github_url: 'https://github.com/minh-rust',
   linkedin_url: 'https://www.linkedin.com/in/minh-rust',
   website_url: 'https://minh.dev',
+  profile: {
+    occupation_status: null,
+    school_name: null,
+    cloud_experience_band: null,
+    job_title: null,
+    company_name: null,
+    linkedin_url: null,
+    facebook_url: null,
+    complete: false,
+    missing_fields: [],
+  },
   created_at: '2026-01-01T00:00:00Z',
 };
 
@@ -49,10 +61,11 @@ function makeJsonResponse(body: unknown, status = 200): Response {
 
 describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfolio', () => {
   beforeEach(() => {
-    clearSession();
+    setCsrfToken('csrf-speaker');
   });
 
   afterEach(() => {
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 
@@ -177,7 +190,7 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
   });
 
   it('prefills speaker_bio on ApplyToSpeakPage, submits save_as_default_bio, and refreshes AuthContext', async () => {
-    saveSession('speaker-jwt', 3600);
+    setCsrfToken('csrf-speaker');
     let currentMe: UserView = { ...BASE_USER };
     const captured = {
       body: null as Record<string, unknown> | null,
@@ -206,7 +219,6 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
           speaker_slots: 5,
           approved_speaker_count: 1,
           registered_count: 10,
-          waitlisted_count: 0,
           is_full: false,
           registration_open: true,
           speaker_application_open: true,
@@ -238,7 +250,6 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
             notes_to_admin: null,
             speaker_share_slides: false,
             slides_shared_with_participants: false,
-            fallback_registration: false,
             submitted_at: '2026-11-20T00:00:00Z',
             updated_at: '2026-11-20T00:00:00Z',
           },
@@ -397,6 +408,9 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
           error={null}
           onPageChange={vi.fn()}
         />
+        {items.map((item) => (
+          <SpeakerCard key={item.submission_id} speaker={item.speaker} />
+        ))}
       </MemoryRouter>,
     );
 
@@ -535,7 +549,7 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
   });
 
   it('renders AdminSubmissionDetailPage applicant headline, bio, and sanitized https:// links', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {

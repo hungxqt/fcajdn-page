@@ -1,1 +1,1 @@
-Đề xuất trình bày cần chỉnh sửa: {{ event.title }}
+[FCAJ] Changes requested for your talk proposal: {{ event.title }}

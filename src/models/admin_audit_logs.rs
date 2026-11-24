@@ -83,10 +83,13 @@ pub enum AuditAction {
     EventDeleted,
     WaitlistPromoted,
     PolicyEmailOwnershipUpdated,
+    EventFinalized,
+    AttendeeManuallyAdded,
+    AttendeeRevoked,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 10] = [
+    pub const ALL: [&'static str; 13] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -97,6 +100,9 @@ impl AuditAction {
         "event.deleted",
         "waitlist.promoted",
         "policy.email_ownership_updated",
+        "event.finalized",
+        "attendee.manually_added",
+        "attendee.revoked",
     ];
 
     #[must_use]
@@ -112,6 +118,9 @@ impl AuditAction {
             Self::EventDeleted => "event.deleted",
             Self::WaitlistPromoted => "waitlist.promoted",
             Self::PolicyEmailOwnershipUpdated => "policy.email_ownership_updated",
+            Self::EventFinalized => "event.finalized",
+            Self::AttendeeManuallyAdded => "attendee.manually_added",
+            Self::AttendeeRevoked => "attendee.revoked",
         }
     }
 
@@ -125,10 +134,23 @@ impl AuditAction {
             Self::EventPublished
             | Self::EventCancelled
             | Self::EventDraftDeleted
-            | Self::EventDeleted => AuditTargetType::Event,
-            Self::WaitlistPromoted => AuditTargetType::Registration,
+            | Self::EventDeleted
+            | Self::EventFinalized => AuditTargetType::Event,
+            Self::WaitlistPromoted | Self::AttendeeManuallyAdded | Self::AttendeeRevoked => {
+                AuditTargetType::Registration
+            }
             Self::PolicyEmailOwnershipUpdated => AuditTargetType::Policy,
         }
+    }
+}
+
+impl AuditAction {
+    /// Actions written only by code the curated registration model removes. The table is
+    /// append-only, so they stay in the CHECK and in `from_str` (the audit viewer must still
+    /// parse old rows); nothing new may write them.
+    #[must_use]
+    pub const fn is_legacy(self) -> bool {
+        matches!(self, Self::WaitlistPromoted)
     }
 }
 
@@ -147,6 +169,9 @@ impl FromStr for AuditAction {
             "event.deleted" => Ok(Self::EventDeleted),
             "waitlist.promoted" => Ok(Self::WaitlistPromoted),
             "policy.email_ownership_updated" => Ok(Self::PolicyEmailOwnershipUpdated),
+            "event.finalized" => Ok(Self::EventFinalized),
+            "attendee.manually_added" => Ok(Self::AttendeeManuallyAdded),
+            "attendee.revoked" => Ok(Self::AttendeeRevoked),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -190,6 +215,21 @@ pub enum AuditPayload {
         promoted_mode: &'static str,
         reason: Option<String>,
     },
+    EventFinalized {
+        reject_all_pending: bool,
+        rejected_count: i64,
+        notified_count: i64,
+    },
+    AttendeeManuallyAdded {
+        event_pid: Uuid,
+        applicant_user_id: Uuid,
+        approved_existing_pending: bool,
+        confirmed_over_limit: bool,
+    },
+    AttendeeRevoked {
+        event_pid: Uuid,
+        applicant_user_id: Uuid,
+    },
     PolicyEmailOwnershipUpdated {
         reset_change: Option<(bool, bool)>,
         event_change: Option<(bool, bool)>,
@@ -211,6 +251,9 @@ impl AuditPayload {
             Self::EventDeleted { .. } => AuditAction::EventDeleted,
             Self::WaitlistPromoted { .. } => AuditAction::WaitlistPromoted,
             Self::PolicyEmailOwnershipUpdated { .. } => AuditAction::PolicyEmailOwnershipUpdated,
+            Self::EventFinalized { .. } => AuditAction::EventFinalized,
+            Self::AttendeeManuallyAdded { .. } => AuditAction::AttendeeManuallyAdded,
+            Self::AttendeeRevoked { .. } => AuditAction::AttendeeRevoked,
         }
     }
 
@@ -285,6 +328,33 @@ impl AuditPayload {
                 }
                 Value::Object(map)
             }
+            Self::EventFinalized {
+                reject_all_pending,
+                rejected_count,
+                notified_count,
+            } => json!({
+                "reject_all_pending": reject_all_pending,
+                "rejected_count": rejected_count,
+                "notified_count": notified_count,
+            }),
+            Self::AttendeeManuallyAdded {
+                event_pid,
+                applicant_user_id,
+                approved_existing_pending,
+                confirmed_over_limit,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "applicant_user_id": applicant_user_id.to_string(),
+                "approved_existing_pending": approved_existing_pending,
+                "confirmed_over_limit": confirmed_over_limit,
+            }),
+            Self::AttendeeRevoked {
+                event_pid,
+                applicant_user_id,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "applicant_user_id": applicant_user_id.to_string(),
+            }),
             Self::PolicyEmailOwnershipUpdated {
                 reset_change,
                 event_change,
@@ -482,12 +552,85 @@ mod tests {
                 event_change: None,
                 mfa_change: Some((false, true)),
             },
+            AuditPayload::EventFinalized {
+                reject_all_pending: true,
+                rejected_count: 4,
+                notified_count: 7,
+            },
+            AuditPayload::AttendeeManuallyAdded {
+                event_pid,
+                applicant_user_id: user_pid,
+                approved_existing_pending: false,
+                confirmed_over_limit: true,
+            },
+            AuditPayload::AttendeeRevoked {
+                event_pid,
+                applicant_user_id: user_pid,
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
         for p in payloads {
             let meta = p.into_metadata();
             validate_metadata_object(&meta).expect("metadata must be zero-PII object");
+        }
+    }
+
+    #[test]
+    fn payload_actions_match_their_declared_action_and_target() {
+        let event_pid = Uuid::new_v4();
+        let user_pid = Uuid::new_v4();
+        let finalized = AuditPayload::EventFinalized {
+            reject_all_pending: false,
+            rejected_count: 0,
+            notified_count: 0,
+        };
+        assert_eq!(finalized.action(), AuditAction::EventFinalized);
+        let added = AuditPayload::AttendeeManuallyAdded {
+            event_pid,
+            applicant_user_id: user_pid,
+            approved_existing_pending: true,
+            confirmed_over_limit: false,
+        };
+        assert_eq!(added.action(), AuditAction::AttendeeManuallyAdded);
+        let revoked = AuditPayload::AttendeeRevoked {
+            event_pid,
+            applicant_user_id: user_pid,
+        };
+        assert_eq!(revoked.action(), AuditAction::AttendeeRevoked);
+    }
+
+    #[test]
+    fn from_str_accepts_the_new_actions_with_their_target_types() {
+        for (raw, target) in [
+            ("event.finalized", AuditTargetType::Event),
+            ("attendee.manually_added", AuditTargetType::Registration),
+            ("attendee.revoked", AuditTargetType::Registration),
+        ] {
+            let action = AuditAction::from_str(raw).expect(raw);
+            assert_eq!(action.as_str(), raw);
+            assert_eq!(action.target_type(), target, "{raw}");
+        }
+    }
+
+    #[test]
+    fn from_str_tolerates_legacy_actions_kept_by_the_append_only_table() {
+        // `admin_audit_logs` is append-only: rows written by code that Phase 2 deletes must
+        // still parse (the audit viewer filters and renders them).
+        let legacy = AuditAction::from_str("waitlist.promoted").expect("legacy action");
+        assert_eq!(legacy.target_type(), AuditTargetType::Registration);
+        assert!(legacy.is_legacy());
+        assert!(!AuditAction::EventFinalized.is_legacy());
+        assert!(AuditAction::from_str("waitlist.cleared").is_err());
+    }
+
+    #[test]
+    fn every_listed_action_round_trips() {
+        assert_eq!(AuditAction::ALL.len(), 13);
+        for raw in AuditAction::ALL {
+            let action = AuditAction::from_str(raw).expect(raw);
+            assert_eq!(action.as_str(), raw);
+            assert!(AuditTargetType::ALL.contains(&action.target_type().as_str()));
         }
     }
 

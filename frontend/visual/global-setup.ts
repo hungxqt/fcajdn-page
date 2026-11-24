@@ -35,8 +35,14 @@ const ACCOUNTS = {
 const cacheDir = path.join(import.meta.dirname, '.cache');
 const stateFile = path.join(cacheDir, 'state.json');
 
+export interface VisualSession {
+  cookieName: string;
+  cookieValue: string;
+  expiresAtMs: number;
+}
+
 export interface VisualState {
-  tokens: Record<'user' | 'admin', { accessToken: string; expiresAtMs: number }>;
+  sessions: Record<'user' | 'admin', VisualSession>;
   ids: {
     eventInPerson: string;
     eventOnline: string;
@@ -66,15 +72,79 @@ function readCached(): VisualState | null {
   }
 }
 
-async function token(role: 'user' | 'admin', cached: VisualState | null) {
-  const hit = cached?.tokens?.[role];
-  if (hit && hit.expiresAtMs - Date.now() > 2 * 3600 * 1000) return hit;
-  const res = await api<{ access_token: string; expires_in: number }>('/api/v1/auth/login', {
+function parseSetCookiePair(headers: Headers, expectedName?: string): { name: string; value: string; maxAgeSec: number | null } | null {
+  const rawList = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : [];
+  for (const header of rawList) {
+    const segments = header.split(';').map((s) => s.trim());
+    const first = segments[0] ?? '';
+    const eq = first.indexOf('=');
+    if (eq <= 0) continue;
+    const name = first.slice(0, eq).trim();
+    const value = first.slice(eq + 1).trim();
+    if (!value) continue;
+    if (expectedName && name !== expectedName) continue;
+    let maxAgeSec: number | null = null;
+    for (const attr of segments.slice(1)) {
+      const [k, v] = attr.split('=', 2);
+      if (k?.trim().toLowerCase() === 'max-age' && v) {
+        const parsed = Number(v.trim());
+        if (Number.isFinite(parsed)) maxAgeSec = parsed;
+      }
+    }
+    if (maxAgeSec === 0) continue;
+    return { name, value, maxAgeSec };
+  }
+  return null;
+}
+
+async function loginRole(role: 'user' | 'admin', cached: VisualState | null): Promise<VisualSession> {
+  const hit = cached?.sessions?.[role];
+  if (hit && hit.expiresAtMs - Date.now() > 2 * 3600 * 1000) {
+    const check = await fetch(`${API_URL}/api/v1/me`, {
+      headers: { cookie: `${hit.cookieName}=${hit.cookieValue}` },
+    });
+    if (check.ok) return hit;
+  }
+
+  const origin = new URL(API_URL).origin;
+  const csrfRes = await fetch(`${API_URL}/api/v1/auth/csrf`);
+  if (!csrfRes.ok) {
+    throw new Error(`GET /api/v1/auth/csrf -> ${csrfRes.status} ${await csrfRes.text()}`);
+  }
+  const csrfJson = (await csrfRes.json()) as { csrf_token?: string };
+  if (!csrfJson.csrf_token) {
+    throw new Error('GET /api/v1/auth/csrf omitted csrf_token');
+  }
+  const preCookie = parseSetCookiePair(csrfRes.headers);
+  if (!preCookie) {
+    throw new Error('GET /api/v1/auth/csrf omitted pre-auth CSRF cookie');
+  }
+
+  const loginRes = await fetch(`${API_URL}/api/v1/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      origin,
+      cookie: `${preCookie.name}=${preCookie.value}`,
+      'x-csrf-token': csrfJson.csrf_token,
+    },
     body: JSON.stringify({ email: ACCOUNTS[role], password: PASSWORD }),
   });
-  return { accessToken: res.access_token, expiresAtMs: Date.now() + res.expires_in * 1000 };
+  if (!loginRes.ok) {
+    throw new Error(`POST /api/v1/auth/login (${role}) -> ${loginRes.status} ${await loginRes.text()}`);
+  }
+  const sessionCookie =
+    parseSetCookiePair(loginRes.headers, 'eh_session') ??
+    parseSetCookiePair(loginRes.headers, '__Host-eh_session');
+  if (!sessionCookie) {
+    throw new Error(`POST /api/v1/auth/login (${role}) omitted HttpOnly session Set-Cookie`);
+  }
+  const ttlSec = sessionCookie.maxAgeSec ?? 86_400;
+  return {
+    cookieName: sessionCookie.name,
+    cookieValue: sessionCookie.value,
+    expiresAtMs: Date.now() + ttlSec * 1000,
+  };
 }
 
 interface Row {
@@ -89,8 +159,11 @@ interface Row {
 export default async function globalSetup() {
   assertSafeConfig();
   const cached = readCached();
-  const tokens = { user: await token('user', cached), admin: await token('admin', cached) };
-  const auth = { authorization: `Bearer ${tokens.admin.accessToken}` };
+  const sessions = {
+    user: await loginRole('user', cached),
+    admin: await loginRole('admin', cached),
+  };
+  const auth = { cookie: `${sessions.admin.cookieName}=${sessions.admin.cookieValue}` };
 
   const events = await api<{ data: Row[] }>('/api/v1/events');
   const byType = (t: string) => {
@@ -100,13 +173,13 @@ export default async function globalSetup() {
   };
   const adminEvents = await api<{ data: Row[] }>('/api/v1/admin/events?page_size=100', { headers: auth });
   const draft = adminEvents.data.find((e) => e.status === 'draft');
-  const userAuth = { authorization: `Bearer ${tokens.user.accessToken}` };
+  const userAuth = { cookie: `${sessions.user.cookieName}=${sessions.user.cookieValue}` };
   const myRegs = await api<{ data: Row[] }>('/api/v1/me/registrations?page_size=100', { headers: userAuth });
   const mySubs = await api<{ data: Row[] }>('/api/v1/me/speaker-submissions?page_size=100', { headers: userAuth });
   const users = await api<{ data: Row[] }>('/api/v1/admin/users', { headers: auth });
 
   const state: VisualState = {
-    tokens,
+    sessions,
     ids: {
       eventInPerson: byType('in_person'),
       eventOnline: byType('online'),

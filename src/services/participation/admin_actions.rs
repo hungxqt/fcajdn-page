@@ -1,0 +1,298 @@
+use chrono::Utc;
+use loco_rs::app::AppContext;
+use sea_orm::sea_query::Expr;
+use sea_orm::{ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QuerySelect};
+use uuid::Uuid;
+
+use crate::{
+    authz::{AccountStatus, Actor},
+    errors::AppError,
+    models::{
+        _entities::users,
+        admin_audit_logs::{AuditPayload, Model as AuditModel},
+        attendee_applications::{Model as AppModel, NewAttendeeApplicationRow, MANUAL_ADD_REASON},
+        event_participations::{self, ParticipationType, RegistrationStatus},
+        events::{self, capacity_warnings, EventStatus},
+    },
+    services::{begin_locking_tx, outbox},
+    settings::AppSettings,
+};
+
+pub async fn manual_add(
+    ctx: &AppContext,
+    admin: &Actor,
+    event_pid: &str,
+    user_pid: &str,
+    note: Option<String>,
+    confirm_over_limit: bool,
+) -> Result<Uuid, AppError> {
+    if admin.status != AccountStatus::Active {
+        return Err(AppError::Forbidden);
+    }
+    let event_pid = Uuid::parse_str(event_pid).map_err(|_| AppError::NotFound)?;
+    let user_pid = Uuid::parse_str(user_pid).map_err(|_| AppError::NotFound)?;
+    let user = users::Entity::find()
+        .filter(users::Column::Pid.eq(user_pid))
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if user.id == admin.id {
+        return Err(AppError::Forbidden);
+    }
+    let settings = AppSettings::get(ctx)?;
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let event = events::Model::find_by_pid_for_update(&tx, event_pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let rows = event_participations::Model::find_all_for_update(&tx, event.id, user.id).await?;
+    let users_locked =
+        crate::models::users::Model::find_by_ids_for_share(&tx, &[admin.id, user.id]).await?;
+    let applicant = users_locked
+        .iter()
+        .find(|u| u.id == user.id)
+        .cloned()
+        .ok_or(AppError::NotFound)?;
+    let fresh_admin = users_locked
+        .iter()
+        .find(|u| u.id == admin.id)
+        .ok_or(AppError::Unauthorized)?;
+    if fresh_admin.account_status()? != AccountStatus::Active {
+        return Err(AppError::Forbidden);
+    }
+    if fresh_admin.role()? != crate::authz::Role::Admin {
+        return Err(AppError::Forbidden);
+    }
+    if rows.iter().any(|r| {
+        r.participation_type == ParticipationType::Speaker.as_str() && r.status == "approved"
+    }) {
+        return Err(AppError::AlreadySpeaker);
+    }
+    let attendee = rows.iter().find(|r| {
+        r.participation_type == ParticipationType::Attendee.as_str()
+            && r.status == RegistrationStatus::Registered.as_str()
+    });
+    if let Some(r) = attendee {
+        return Err(AppError::AlreadyRegistered {
+            registration_id: Some(r.pid),
+        });
+    }
+    let prior_pending = rows.iter().find(|r| {
+        r.participation_type == "attendee" && r.status == RegistrationStatus::Pending.as_str()
+    });
+    let participation_pid;
+    let approved_existing_pending = prior_pending.is_some();
+    if let Some(pending) = prior_pending {
+        AppModel::find_by_participation_id_for_update(&tx, pending.id)
+            .await?
+            .ok_or_else(|| AppError::Internal("pending application missing".into()))?;
+        participation_pid = pending.pid;
+    } else {
+        match event.status_enum()? {
+            EventStatus::Published => (),
+            _ => return Err(AppError::EventNotOpenForRegistration { reason: "closed" }),
+        }
+        if event.starts_at <= Utc::now().fixed_offset() {
+            return Err(AppError::EventNotOpenForRegistration { reason: "started" });
+        }
+        if applicant.account_status()? != AccountStatus::Active {
+            return Err(AppError::ApplicantNotActive);
+        }
+        let warnings = capacity_warnings(&event.capacity_counts(), 1, 0);
+        if !warnings.is_empty() && !confirm_over_limit {
+            return Err(AppError::ConfirmationRequired {
+                warnings: warnings.codes(),
+            });
+        }
+        let now = Utc::now().fixed_offset();
+        let part = event_participations::Model::insert_attendee(
+            &tx,
+            event.id,
+            applicant.id,
+            RegistrationStatus::Pending,
+            now,
+        )
+        .await?;
+        participation_pid = part.pid;
+        let app = AppModel::insert_application(
+            &tx,
+            NewAttendeeApplicationRow {
+                participation_id: part.id,
+                reason: MANUAL_ADD_REASON.to_string(),
+                submitted_at: now,
+            },
+        )
+        .await?;
+        // Any old unannounced rejection is superseded by this admission.
+        for old in rows.iter().filter(|r| {
+            r.participation_type == "attendee" && r.status == RegistrationStatus::Rejected.as_str()
+        }) {
+            if let Some(old_app) =
+                AppModel::find_by_participation_id_for_update(&tx, old.id).await?
+            {
+                if old_app.rejection_notified_at.is_none() {
+                    old_app
+                        .into_active_model()
+                        .mark_rejection_notified(&tx, now)
+                        .await?;
+                }
+            }
+        }
+        let _ = app;
+    }
+    let part = event_participations::Entity::find()
+        .filter(event_participations::Column::Pid.eq(participation_pid))
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let mut outbox_id = None;
+    if part.status == RegistrationStatus::Pending.as_str() {
+        // Use the regular approve transition, counter update, ticket creation and approval outbox.
+        let outcome = super::review::approve_confirmed_in_tx_with_outbox(
+            &tx,
+            admin,
+            &settings.registration,
+            &participation_pid.to_string(),
+            note,
+            confirm_over_limit,
+        )
+        .await?;
+        outbox_id = outcome.1;
+    }
+    AuditModel::record_in_tx(
+        &tx,
+        admin.id,
+        participation_pid,
+        AuditPayload::AttendeeManuallyAdded {
+            event_pid,
+            applicant_user_id: applicant.pid,
+            approved_existing_pending,
+            confirmed_over_limit: confirm_over_limit,
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    if let Some(id) = outbox_id {
+        outbox::enqueue_after_commit(ctx, id).await;
+    }
+    Ok(participation_pid)
+}
+
+pub async fn revoke(
+    ctx: &AppContext,
+    admin: &Actor,
+    registration_pid: &str,
+    note: &str,
+) -> Result<(), AppError> {
+    if admin.status != AccountStatus::Active {
+        return Err(AppError::Forbidden);
+    }
+    let pid = Uuid::parse_str(registration_pid).map_err(|_| AppError::NotFound)?;
+    let pre = event_participations::Entity::find()
+        .filter(event_participations::Column::Pid.eq(pid))
+        .filter(event_participations::Column::ParticipationType.eq("attendee"))
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let settings = AppSettings::get(ctx)?;
+    let note = super::validation::normalize_required_review_note(note, &settings.registration)?;
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let event = events::Entity::find_by_id(pre.event_id)
+        .lock_exclusive()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let rows = event_participations::Model::find_all_for_update(&tx, event.id, pre.user_id).await?;
+    let part = rows
+        .iter()
+        .find(|r| r.id == pre.id && r.participation_type == "attendee")
+        .cloned()
+        .ok_or(AppError::NotFound)?;
+    if part.status == RegistrationStatus::Revoked.as_str() {
+        tx.commit().await?;
+        return Ok(());
+    }
+    if part.status != RegistrationStatus::Registered.as_str() {
+        return Err(AppError::RegistrationNotActive {
+            status: Some(part.status),
+        });
+    }
+    let app = AppModel::find_by_participation_id_for_update(&tx, part.id)
+        .await?
+        .ok_or_else(|| AppError::Internal("registered application missing".into()))?;
+    let users_locked =
+        crate::models::users::Model::find_by_ids_for_share(&tx, &[admin.id, part.user_id]).await?;
+    let admin_row = users_locked
+        .iter()
+        .find(|u| u.id == admin.id)
+        .ok_or(AppError::Unauthorized)?;
+    if admin_row.account_status()? != AccountStatus::Active
+        || admin_row.role()? != crate::authz::Role::Admin
+    {
+        return Err(AppError::Forbidden);
+    }
+    let now = Utc::now();
+    let now_fixed = now.fixed_offset();
+    let update = event_participations::Entity::update_many()
+        .col_expr(
+            event_participations::Column::Status,
+            Expr::value(RegistrationStatus::Revoked.as_str()),
+        )
+        .col_expr(
+            event_participations::Column::CancelledAt,
+            Expr::value(Some(now_fixed)),
+        )
+        .col_expr(
+            event_participations::Column::CancelledFromStatus,
+            Expr::value(Some("registered".to_string())),
+        )
+        .col_expr(
+            event_participations::Column::CancelledBy,
+            Expr::value(Some("admin".to_string())),
+        )
+        .col_expr(
+            event_participations::Column::CancelReason,
+            Expr::value(Some(note.clone())),
+        )
+        .col_expr(
+            event_participations::Column::UpdatedAt,
+            Expr::value(now_fixed),
+        )
+        .filter(event_participations::Column::Id.eq(part.id))
+        .filter(event_participations::Column::Status.eq("registered"))
+        .exec(&tx)
+        .await?;
+    if update.rows_affected != 1 {
+        return Err(AppError::RegistrationNotActive {
+            status: Some(part.status),
+        });
+    }
+    events::Model::drop_registered_count(&tx, event.id).await?;
+    let app = app
+        .into_active_model()
+        .record_review(&tx, admin.id, Some(note), now_fixed)
+        .await?;
+    let application_id = app.id;
+    app.into_active_model()
+        .mark_rejection_notified(&tx, now_fixed)
+        .await?;
+    let outbox_id = outbox::insert_attendee_registration_revoked(&tx, application_id).await?;
+    AuditModel::record_in_tx(
+        &tx,
+        admin.id,
+        pid,
+        AuditPayload::AttendeeRevoked {
+            event_pid: event.pid,
+            applicant_user_id: users_locked
+                .iter()
+                .find(|u| u.id == part.user_id)
+                .ok_or(AppError::NotFound)?
+                .pid,
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    if let Some(id) = outbox_id {
+        outbox::enqueue_after_commit(ctx, id).await;
+    }
+    Ok(())
+}

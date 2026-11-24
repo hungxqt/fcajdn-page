@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, RotateCcw } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
-import type { EventSummaryView, ListResponse } from '@/types/api';
+import type { EventSummaryView, EventView, ListResponse } from '@/types/api';
+import { useAuth } from '@/context/AuthContext';
 import { EventGridCard } from '@/components/events/EventGridCard';
 import { FeaturedMeetingCard } from '@/components/events/FeaturedMeetingCard';
 import { WhatWeDoSection } from '@/components/home/WhatWeDoSection';
@@ -10,7 +11,6 @@ import { BecomeSpeakerSection } from '@/components/home/BecomeSpeakerSection';
 import { FaqSection } from '@/components/events/FaqSection';
 import { faqItems } from '@/content/faq';
 import { Button } from '@/components/ui/Button';
-import { HomeUpcomingTicket } from '@/components/tickets/HomeUpcomingTicket';
 import { HeroVideoSection } from '@/components/home/HeroVideoSection';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
@@ -35,6 +35,9 @@ export function HomePage() {
   /** Published meetings, soonest first: [0] is featured, the rest fill the Meetings grid. */
   const [upcoming, setUpcoming] = useState<EventSummaryView[] | null>(null);
   const [error, setError] = useState(false);
+  const { user } = useAuth();
+  // The public list carries no per-viewer data, so the featured card asks the detail endpoint who the viewer is.
+  const [viewerState, setViewerState] = useState<{ id: string; viewer: EventView['viewer'] } | null>(null);
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
@@ -57,6 +60,18 @@ export function HomePage() {
   }, [retry]);
 
   const featured = upcoming?.[0];
+  const featuredId = featured?.id;
+  const signedIn = Boolean(user);
+
+  useEffect(() => {
+    if (!signedIn || !featuredId) return undefined;
+    const controller = new AbortController();
+    apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(featuredId)}`, { signal: controller.signal })
+      .then((detail) => setViewerState({ id: featuredId, viewer: detail.viewer ?? null }))
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [signedIn, featuredId]);
+  const featuredViewer = signedIn && viewerState && viewerState.id === featuredId ? viewerState.viewer : null;
   const meetings = upcoming?.slice(1) ?? [];
   const cfpEvent = upcoming?.find((event) => event.speaker_application_window.is_open);
 
@@ -64,10 +79,6 @@ export function HomePage() {
     <>
       <HeroVideoSection />
       <div className="ui-flex ui-flex-col ui-gap-6 min-w-0">
-        <div data-slot="upcoming-ticket-banner">
-          <HomeUpcomingTicket />
-        </div>
-
         {error ? (
           <div role="alert" className="rounded-md border border-solid border-status-error-ring bg-status-error-surface p-5 text-sm text-status-error-text">
             <p className="ui-m-0 ui-mb-ext-16">Could not load meetings. Please try again.</p>
@@ -80,9 +91,9 @@ export function HomePage() {
           <HomeSkeleton />
         ) : (
           <>
-            {featured ? <FeaturedMeetingCard event={featured} /> : null}
+            {featured ? <FeaturedMeetingCard event={featured} viewer={featuredViewer} /> : null}
 
-            <section aria-labelledby="meetings-title" className="pt-6 md:pt-8">
+            <section aria-labelledby="meetings-title" className="py-6 md:py-8">
               <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-4 pb-5">
                 <h2 id="meetings-title" className="ui-m-0 text-balance text-2xl font-semibold leading-heading tracking-heading text-text-strong">
                   Events

@@ -3,12 +3,4 @@
 /**
  * Application details exposed to the owner in `RegistrationView` (design 8.7.1, never includes `reviewed_by`).
  */
-export type MyRegistrationApplicationView = { reason: string, 
-/**
- * `direct` or `speaker_fallback` (v1.7).
- */
-source_type: 'direct' | 'speaker_fallback', 
-/**
- * `pid` of the speaker submission a fallback application originates from (v1.7).
- */
-source_speaker_submission_id: string | null, waitlisted_at: string | null, promoted_at: string | null, reviewed_at: string | null, review_note: string | null, };
+export type MyRegistrationApplicationView = { reason: string, reviewed_at: string | null, };

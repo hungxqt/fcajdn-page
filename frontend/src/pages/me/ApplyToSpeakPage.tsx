@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -9,16 +9,14 @@ import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
-import {
-  isActiveAttendeeParticipationStatus,
-  type EventView,
-  type SpeakerSubmissionView,
-  type SubmissionPayload,
-} from '../../types/api';
+import { isProfileIncompleteError, missingProfileItems, profileRedirectPath } from '../../lib/profile';
+import { ProfileIncompleteNotice } from '../../components/events/ProfileIncompleteNotice';
+import type { EventView, SpeakerSubmissionView, SubmissionPayload } from '../../types/api';
 
 export function ApplyToSpeakPage() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, refreshUser } = useAuth();
   const [event, setEvent] = useState<EventView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -26,6 +24,7 @@ export function ApplyToSpeakPage() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [missingProfile, setMissingProfile] = useState<string[] | null>(null);
 
   const matchedEvent =
     event && eventId && event.id.toLowerCase() === eventId.toLowerCase() ? event : null;
@@ -48,6 +47,7 @@ export function ApplyToSpeakPage() {
     setSubmitting(true);
     setFormError(null);
     setFieldErrors({});
+    setMissingProfile(null);
     try {
       const created = await apiFetch<SpeakerSubmissionView>(`/api/v1/events/${encodeURIComponent(eventId)}/speaker-submissions`, { method: 'POST', body: payload });
       if (payload.save_as_default_bio) {
@@ -56,6 +56,11 @@ export function ApplyToSpeakPage() {
       navigate(`/me/submissions/${created.id}`, { replace: true });
       return true;
     } catch (error) {
+      if (isProfileIncompleteError(error)) {
+        // Stay on the page so the drafted proposal is kept; the user opens the profile form on purpose.
+        setMissingProfile(missingProfileItems(error));
+        return false;
+      }
       setFieldErrors(extractFieldErrors(error));
       setFormError(getFriendlyErrorMessage(error));
       return false;
@@ -74,18 +79,8 @@ export function ApplyToSpeakPage() {
     );
   }
 
-  const participation = event.viewer?.participation ?? null;
-  const activeAttendee =
-    participation?.type === 'attendee' &&
-    isActiveAttendeeParticipationStatus(participation.status);
-  const pendingAttendee =
-    participation?.type === 'attendee' && participation.status === 'pending';
-  const waitlistedAttendee =
-    participation?.type === 'attendee' && participation.status === 'waitlisted';
-  const activeSpeaker =
-    participation?.type === 'speaker' &&
-    ['pending', 'approved', 'revision_requested'].includes(participation.status);
-  const quotaFull = event.max_speakers !== null && event.approved_speaker_count >= event.max_speakers;
+  const participation = event.viewer?.speaker_participation ?? (event.viewer?.participation?.type === 'speaker' ? event.viewer.participation : null);
+  const activeSpeaker = Boolean(participation && ['pending', 'approved', 'revision_requested'].includes(participation.status));
 
   return (
     <div data-slot="speaker-apply-page" className="mx-auto grid w-full max-w-(--layout-container-max) grid-cols-4 ui-gap-6 pb-ext-64 pt-7 md:grid-cols-8 lg:grid-cols-12">
@@ -96,31 +91,19 @@ export function ApplyToSpeakPage() {
           <p className="ui-mt-4 ui-m-0 break-words text-text-muted">{event.title}</p>
         </header>
 
-        {activeAttendee ? (
-          <Card>
-            <Alert tone="warning" title="You cannot submit a talk right now">
-              {pendingAttendee
-                ? 'You have a registration application pending review for this event. Withdraw your application first if you want to switch to applying as a speaker.'
-                : waitlistedAttendee
-                  ? 'You are on the waitlist for this event. Leave the waitlist first if you want to apply as a speaker.'
-                  : 'You already hold an attendee ticket for this event. Cancel your attendee registration first if you want to apply as a speaker.'}
-            </Alert>
-            <Button asChild className="ui-mt-6 text-text-inverse">
-              <Link to={`/events/${event.id}`}>
-                {pendingAttendee
-                  ? 'Return to event to withdraw'
-                  : waitlistedAttendee
-                    ? 'Return to event to leave waitlist'
-                    : 'Return to event to cancel ticket'}
-              </Link>
-            </Button>
-          </Card>
-        ) : activeSpeaker && participation?.submission_id ? (
+        {activeSpeaker && participation?.submission_id ? (
           <Card><Alert tone="info" title="You already have a proposal for this event">Open your current proposal to view its status or edit it.</Alert><Button asChild className="ui-mt-6 text-text-inverse"><Link to={`/me/submissions/${participation.submission_id}`}>Open proposal</Link></Button></Card>
-        ) : quotaFull ? (
-          <Card><Alert tone="destructive">This event has reached its speaker limit.</Alert><Button className="ui-mt-6" onClick={() => navigate(`/events/${event.id}`)}>Back to event</Button></Card>
         ) : (
           <Card className="p-6">
+            {missingProfile ? (
+              <div className="ui-mb-4">
+                <ProfileIncompleteNotice
+                  actionLabel="submitting a talk"
+                  missingItems={missingProfile}
+                  onUpdateProfile={() => navigate(profileRedirectPath(`${location.pathname}${location.search}`))}
+                />
+              </div>
+            ) : null}
             <SpeakerWizardStepper
               key={user.id}
               eventId={event.id}

@@ -128,34 +128,6 @@ const BREACH_METADATA: Record<string, BreachMeta> = {
     linkTo: "/admin/registrations",
     linkLabel: "Check registrations",
   },
-  waitlisted_with_active_conflict_gt_0: {
-    title: "Waitlist conflicts with an active record",
-    description:
-      "A waitlisted record overlaps with another active record for the same user and event.",
-    linkTo: "/admin/waitlist",
-    linkLabel: "Open waitlist",
-  },
-  waitlisted_without_application_gt_0: {
-    title: "Waitlist missing application or timestamp",
-    description:
-      "A waitlisted row is missing attendee_applications or waitlisted_at.",
-    linkTo: "/admin/waitlist",
-    linkLabel: "Open waitlist",
-  },
-  orphan_requested_fallbacks_gt_0: {
-    title: "Stuck attendee fallback (orphan fallback)",
-    description:
-      "A fallback request is still in requested status although the speaker proposal has ended.",
-    linkTo: "/admin/review",
-    linkLabel: "Check speaker proposals",
-  },
-  activated_fallback_mismatch_gt_0: {
-    title: "Activated fallback link mismatch",
-    description:
-      "An activated fallback record is missing its matching attendee_applications link.",
-    linkTo: "/admin/registrations",
-    linkLabel: "Check registrations",
-  },
   submission_files_stale_pending_gt_0: {
     title: "Overdue pending slide file not cleaned up",
     description:
@@ -374,26 +346,6 @@ export function AdminHealthPage() {
       label: "One active participation per event",
       value: data.invariants.active_participation_duplicates,
     },
-    {
-      key: "waitlisted_with_active_conflict",
-      label: "Waitlist has no conflicts with active records",
-      value: data.invariants.waitlisted_with_active_conflict,
-    },
-    {
-      key: "waitlisted_without_application",
-      label: "Waitlist has complete records and timestamps",
-      value: data.invariants.waitlisted_without_application,
-    },
-    {
-      key: "orphan_requested_fallbacks",
-      label: "No stuck requested fallbacks",
-      value: data.invariants.orphan_requested_fallbacks,
-    },
-    {
-      key: "activated_fallback_mismatch",
-      label: "Activated fallback links are valid",
-      value: data.invariants.activated_fallback_mismatch,
-    },
   ];
 
   return (
@@ -427,7 +379,7 @@ export function AdminHealthPage() {
         title={
           data.healthy
             ? "System is operating normally"
-            : `System is degraded (${data.breaches.length} alert thresholds)`
+            : `System is degraded (${data.breaches.length} alert ${data.breaches.length === 1 ? "threshold" : "thresholds"})`
         }
       >
         {data.healthy
@@ -464,25 +416,6 @@ export function AdminHealthPage() {
             );
           })}
         </div>
-      ) : null}
-
-      {data.invariants.waitlist_promotion_stall > 0 ? (
-        <Alert
-          tone="warning"
-          title={`Advisory: ${data.invariants.waitlist_promotion_stall} ${data.invariants.waitlist_promotion_stall === 1 ? 'event has' : 'events have'} a waitlist promotion backlog`}
-          action={
-            <Link
-              to="/admin/waitlist"
-              className={buttonVariants({ variant: "outline", size: "sm" })}
-            >
-              Open waitlist
-            </Link>
-          }
-        >
-          Advisory metric: a published event has open review slots while
-          waitlisted applicants are still waiting. This alert does not mark the
-          system as failing.
-        </Alert>
       ) : null}
 
       <div className="grid grid-cols-1 ui-gap-6 xl:grid-cols-2">
@@ -688,22 +621,6 @@ export function AdminHealthPage() {
               )}
             </div>
           ))}
-          <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 rounded-md bg-surface-muted px-4 py-3">
-            <span className="text-sm font-medium text-text-default">
-              Waitlist auto-promotion backlog (advisory)
-            </span>
-            {data.invariants.waitlist_promotion_stall === 0 ? (
-              <Badge tone="outline">
-                <CheckCircle2 size={12} aria-hidden="true" />
-                OK
-              </Badge>
-            ) : (
-              <Badge tone="outline" className="badge-warning">
-                <AlertTriangle size={12} aria-hidden="true" />
-                Alert: {data.invariants.waitlist_promotion_stall}
-              </Badge>
-            )}
-          </div>
         </div>
       </Card>
     </div>

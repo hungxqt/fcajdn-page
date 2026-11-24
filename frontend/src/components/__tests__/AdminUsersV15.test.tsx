@@ -5,7 +5,7 @@ import { AuthProvider } from '../../context/AuthContext';
 import { AdminUsersPage } from '../../pages/admin/AdminUsersPage';
 import { AdminUserDetailPage } from '../../pages/admin/AdminUserDetailPage';
 import { clearAvatarCache } from '../../lib/avatarCache';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { AdminUserDetailView, AdminUserView } from '../../types/api';
 
 function makeAdminMe(): AdminUserView {
@@ -38,6 +38,17 @@ function makeAdminMe(): AdminUserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
   };
 }
 
@@ -67,6 +78,17 @@ function makeUnverifiedUser(overrides: Partial<AdminUserView> = {}): AdminUserVi
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
     ...overrides,
   };
 }
@@ -101,13 +123,24 @@ function makeLegacyVerifiedUser(overrides: Partial<AdminUserView> = {}): AdminUs
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
     ...overrides,
   };
 }
 
 describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     clearAvatarCache();
   });
 
@@ -117,7 +150,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
   });
 
   it('lists all users by default, applies verification/role/status filters, shows badges & legacy method without timezone labels', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const adminMe = makeAdminMe();
     const unverifiedUser = makeUnverifiedUser({
       avatar_version: '1',
@@ -249,7 +282,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
   });
 
   it('opens accessible confirmation dialog with suspended notice, validates reason, verifies in-place, and clamps page', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const adminMe = makeAdminMe();
     const suspUnverified = makeUnverifiedUser({
       id: 'user-susp-unv',
@@ -434,7 +467,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
   });
 
   it('prevents stale in-flight GET from overwriting a newer verify mutation and handles 403/503 cleanly', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const adminMe = makeAdminMe();
     const target = makeUnverifiedUser({ id: 'u-race', name: 'Trần Đua Lệnh' });
 
@@ -552,7 +585,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
   });
 
   it('closes dialog and refreshes permissions on 403 error during verify without faking success', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const adminMe = makeAdminMe();
     const target = makeUnverifiedUser({ id: 'u-err', name: 'Hoàng Lỗi Quyền' });
     let meCalls = 0;
@@ -577,7 +610,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
         return new Response(
           JSON.stringify({
             error: 'forbidden',
-            description: 'Bạn không có quyền thực hiện thao tác này.',
+            description: 'You do not have permission to perform this action.',
           }),
           { status: 403 },
         );
@@ -609,7 +642,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
   });
 
   it('keeps dialog open with friendly error on 503 and traps keyboard focus inside dialog', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const adminMe = makeAdminMe();
     const target = makeUnverifiedUser({ id: 'u-503', name: 'Đặng Tạm Bận' });
 
@@ -631,7 +664,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
         return new Response(
           JSON.stringify({
             error: 'service_unavailable',
-            description: 'Dịch vụ tạm thời không khả dụng.',
+            description: 'Service temporarily unavailable.',
           }),
           { status: 503, headers: { 'retry-after': '0' } },
         );
@@ -676,7 +709,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
   });
 
   it('renders AdminUserDetailPage with read-only avatar, audits, legacy fallback, and in-place manual verify', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const adminMe = makeAdminMe();
     const baseDetail: AdminUserDetailView = {
       id: 'user-det-1',
@@ -703,6 +736,17 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
       github_url: null,
       linkedin_url: null,
       website_url: null,
+      profile: {
+        occupation_status: null,
+        school_name: null,
+        cloud_experience_band: null,
+        job_title: null,
+        company_name: null,
+        linkedin_url: null,
+        facebook_url: null,
+        complete: false,
+        missing_fields: [],
+      },
       registration_count: 3,
       pending_application_count: 1,
       speaker_submission_count: 2,
@@ -713,6 +757,8 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
         checked_in_speaker_count: 0,
         tracked_completed_registered_count: 0,
         no_show_count: 0,
+        cancelled_after_approval: 0,
+        admin_revoked: 0,
         last_checked_in_at: null,
       },
     };
@@ -798,7 +844,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
   });
 
   it('displays legacy unknown verification label when method is null and audit is null on detail page', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const adminMe = makeAdminMe();
     const legacyDetail: AdminUserDetailView = {
       ...makeLegacyVerifiedUser(),
@@ -812,6 +858,8 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
         checked_in_speaker_count: 0,
         tracked_completed_registered_count: 0,
         no_show_count: 0,
+        cancelled_after_approval: 0,
+        admin_revoked: 0,
         last_checked_in_at: null,
       },
     };

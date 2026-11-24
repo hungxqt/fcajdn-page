@@ -18,7 +18,6 @@ ALTER TABLE users
   ADD COLUMN headline VARCHAR(160),
   ADD COLUMN default_speaker_bio VARCHAR(2000),
   ADD COLUMN github_url VARCHAR(512),
-  ADD COLUMN linkedin_url VARCHAR(512),
   ADD COLUMN website_url VARCHAR(512);
 
 ALTER TABLE users
@@ -34,12 +33,6 @@ ALTER TABLE users
       AND github_url ~* '^https://[^[:space:]]+$'
     )
   ) NOT VALID,
-  ADD CONSTRAINT ck_users_linkedin_url CHECK (
-    linkedin_url IS NULL OR (
-      char_length(btrim(linkedin_url)) BETWEEN 9 AND 512
-      AND linkedin_url ~* '^https://[^[:space:]]+$'
-    )
-  ) NOT VALID,
   ADD CONSTRAINT ck_users_website_url CHECK (
     website_url IS NULL OR (
       char_length(btrim(website_url)) BETWEEN 9 AND 512
@@ -50,7 +43,6 @@ ALTER TABLE users
 ALTER TABLE users VALIDATE CONSTRAINT ck_users_headline_len;
 ALTER TABLE users VALIDATE CONSTRAINT ck_users_default_speaker_bio_len;
 ALTER TABLE users VALIDATE CONSTRAINT ck_users_github_url;
-ALTER TABLE users VALIDATE CONSTRAINT ck_users_linkedin_url;
 ALTER TABLE users VALIDATE CONSTRAINT ck_users_website_url;
 ",
             )
@@ -68,14 +60,12 @@ ALTER TABLE users
   DROP CONSTRAINT IF EXISTS ck_users_headline_len,
   DROP CONSTRAINT IF EXISTS ck_users_default_speaker_bio_len,
   DROP CONSTRAINT IF EXISTS ck_users_github_url,
-  DROP CONSTRAINT IF EXISTS ck_users_linkedin_url,
   DROP CONSTRAINT IF EXISTS ck_users_website_url;
 
 ALTER TABLE users
   DROP COLUMN IF EXISTS headline,
   DROP COLUMN IF EXISTS default_speaker_bio,
   DROP COLUMN IF EXISTS github_url,
-  DROP COLUMN IF EXISTS linkedin_url,
   DROP COLUMN IF EXISTS website_url;
 ",
             )

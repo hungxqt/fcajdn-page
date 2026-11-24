@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::support::{
     create_admin, create_user, execute, insert_event, login, registration_insert_sql, row,
-    TEST_PASSWORD,
+    TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 const BASE: &str = "/api/v1/admin/registrations";
@@ -42,7 +42,7 @@ struct Reply {
 
 async fn get(
     request: &TestServer,
-    token: Option<&str>,
+    token: Option<&TestSession>,
     path: &str,
     query: &[(&str, &str)],
 ) -> Reply {
@@ -51,7 +51,7 @@ async fn get(
         req = req.add_query_param(k, v);
     }
     if let Some(t) = token {
-        req = req.authorization_bearer(t);
+        req = req.with_session(t);
     }
     let resp = req.await;
     Reply {
@@ -60,10 +60,10 @@ async fn get(
     }
 }
 
-async fn apply(request: &TestServer, token: &str, event: &str) -> String {
+async fn apply(request: &TestServer, token: &TestSession, event: &str) -> String {
     let resp = request
         .post(&format!("/api/v1/events/{event}/registrations"))
-        .authorization_bearer(token)
+        .with_session(token)
         .json(&json!({ "reason": REASON }))
         .await;
     assert_eq!(resp.status_code(), 201, "{}", resp.text());
@@ -72,13 +72,15 @@ async fn apply(request: &TestServer, token: &str, event: &str) -> String {
 
 async fn approve(
     request: &TestServer,
-    token: Option<&str>,
+    token: Option<&TestSession>,
     id: &str,
     body: Option<&Value>,
 ) -> Reply {
     let mut req = request.post(&format!("{BASE}/{id}/approve"));
     if let Some(t) = token {
-        req = req.authorization_bearer(t);
+        req = req.with_session(t);
+    } else {
+        req = req.with_csrf_origin();
     }
     if let Some(b) = body {
         req = req.json(b);
@@ -90,10 +92,17 @@ async fn approve(
     }
 }
 
-async fn reject(request: &TestServer, token: Option<&str>, id: &str, body: &Value) -> Reply {
+async fn reject(
+    request: &TestServer,
+    token: Option<&TestSession>,
+    id: &str,
+    body: &Value,
+) -> Reply {
     let mut req = request.post(&format!("{BASE}/{id}/reject")).json(body);
     if let Some(t) = token {
-        req = req.authorization_bearer(t);
+        req = req.with_session(t);
+    } else {
+        req = req.with_csrf_origin();
     }
     let resp = req.await;
     Reply {
@@ -102,12 +111,12 @@ async fn reject(request: &TestServer, token: Option<&str>, id: &str, body: &Valu
     }
 }
 
-async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, String) {
+async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, TestSession) {
     let u = create_user(ctx, email, TEST_PASSWORD, true).await;
     (u.id, login(request, email, TEST_PASSWORD).await)
 }
 
-async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, String) {
+async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, TestSession) {
     let u = create_admin(ctx, email).await;
     (u.id, login(request, email, TEST_PASSWORD).await)
 }
@@ -166,24 +175,16 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
         assert_eq!(
             sorted_keys(&r1.body),
             [
-                "ahead_count",
                 "applicant",
                 "applicant_attendance",
                 "application",
                 "applied_at",
                 "cancelled_at",
-                "capacity_source",
                 "effective_status",
                 "event",
-                "extra_slot",
                 "id",
-                "is_stalled",
                 "pending_age_seconds",
-                "pending_since",
-                "priority_rank",
-                "queue_category",
                 "registered_at",
-                "requires_priority_override",
                 "review",
                 "status",
             ]
@@ -191,6 +192,8 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
         assert_eq!(
             sorted_keys(&r1.body["applicant_attendance"]),
             [
+                "admin_revoked",
+                "cancelled_after_approval",
                 "checked_in_count",
                 "no_show_count",
                 "tracked_completed_registered_count",
@@ -198,55 +201,39 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
         );
         assert_eq!(
             sorted_keys(&r1.body["applicant"]),
-            ["email", "id", "name", "status"]
+            [
+                "cloud_experience_band",
+                "company_name",
+                "email",
+                "facebook_url",
+                "id",
+                "job_title",
+                "linkedin_url",
+                "name",
+                "occupation_status",
+                "school_name",
+                "status"
+            ]
         );
         assert_eq!(
             sorted_keys(&r1.body["event"]),
             [
-                "active_allocated_extra_count",
-                "allocated_extra_count",
                 "capacity",
-                "eligible_general_pending_count",
-                "extra_registered_count",
-                "general_registered_count",
                 "id",
-                "open_general_review_slots",
                 "registered_count",
                 "seats_remaining",
                 "starts_at",
                 "status",
                 "title",
-                "total_registered_count",
             ]
         );
         assert_eq!(
             sorted_keys(&r1.body["application"]),
-            [
-                "approval_override_reason",
-                "approval_priority_overridden",
-                "approval_priority_rank_at_decision",
-                "original_waitlist_position",
-                "promoted_at",
-                "promoted_by",
-                "promotion_mode",
-                "promotion_override_reason",
-                "reason",
-                "review_note",
-                "reviewed_at",
-                "reviewed_by",
-                "source_speaker_submission_id",
-                "source_type",
-                "waitlisted_at"
-            ]
+            ["reason", "review_note", "reviewed_at", "reviewed_by"]
         );
         assert_eq!(
             sorted_keys(&r1.body["review"]),
-            [
-                "approve_blocked_reason",
-                "can_approve",
-                "can_approve_with_priority_override",
-                "can_reject"
-            ]
+            ["approve_blocked_reason", "can_approve", "can_reject"]
         );
         assert_eq!(r1.body["status"], "registered");
         assert_eq!(r1.body["effective_status"], "registered");
@@ -272,7 +259,8 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
         .await;
         assert_eq!(mine.status, 200);
         assert_eq!(mine.body["registered_at"], r1.body["registered_at"]);
-        assert_eq!(mine.body["application"]["review_note"], "Welcome\naboard!");
+        // The applicant never receives the internal review note (INV-08).
+        assert!(mine.body["application"].get("review_note").is_none());
         assert!(mine.body["application"].get("reviewed_by").is_none());
 
         // Empty body approve on reg2 works; whitespace-only review_note normalizes to None.
@@ -385,7 +373,7 @@ async fn tc_app_06_reject_transitions_pending_without_changing_capacity() {
             execute(&ctx, &registration_insert_sql(ev.id, seeded_u, &[]), vec![]).await;
             execute(
                 &ctx,
-                "UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = $1",
+                "UPDATE events SET registered_count = 1 WHERE id = $1",
                 vec![ev.id.into()],
             )
             .await;
@@ -636,7 +624,7 @@ async fn tc_app_19_20_time_windows_and_event_states() {
         .await;
         let r_new_apply = request
             .post(&format!("/api/v1/events/{e_closed_reg}/registrations"))
-            .authorization_bearer(&u2_token)
+            .with_session(&u2_token)
             .json(&json!({ "reason": REASON }))
             .await;
         assert_eq!(r_new_apply.status_code(), 409);
@@ -745,24 +733,24 @@ async fn tc_app_21_22_23_capacity_suspension_and_capacity_edits() {
         assert_eq!(approve(&request, Some(&admin_token), &r2, None).await.status, 200);
         assert_eq!(row(&ctx, &event).await.registered_count, 2);
 
-        // Event now full (TC-APP-21): r3 approve blocked with capacity in errors, stays pending.
+        // Event now at its target (TC-APP-21): approving r3 needs an explicit confirmation, stays pending.
         let full = approve(&request, Some(&admin_token), &r3, None).await;
         assert_eq!(full.status, 409);
-        assert_eq!(full.body["error"], "event_full");
-        assert_eq!(full.body["errors"]["capacity"], 2);
+        assert_eq!(full.body["error"], "confirmation_required");
+        assert_eq!(full.body["errors"]["warnings"], json!(["over_target"]));
         assert_eq!(reg_by_pid(&ctx, &r3).await.status, "pending");
 
         // Admin PATCHes capacity below 2 -> 409 capacity_below_registrations; up to 3 -> 200 (TC-APP-23).
         let p_low = request
             .patch(&format!("/api/v1/admin/events/{event}"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "capacity": 1 }))
             .await;
         assert_eq!(p_low.status_code(), 409);
 
         let p_up = request
             .patch(&format!("/api/v1/admin/events/{event}"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "capacity": 3 }))
             .await;
         assert_eq!(p_up.status_code(), 200);
@@ -818,7 +806,7 @@ async fn tc_app_26_admin_queue_and_detail_filters_block_reasons_and_404() {
         .await;
         execute(
             &ctx,
-            "UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = $1",
+            "UPDATE events SET registered_count = 1 WHERE id = $1",
             vec![ev_open.id.into()],
         )
         .await;
@@ -867,21 +855,21 @@ async fn tc_app_26_admin_queue_and_detail_filters_block_reasons_and_404() {
         assert_eq!(items[1]["review"]["approve_blocked_reason"], "own_application");
         assert_eq!(items[1]["review"]["can_approve"], false);
         assert_eq!(items[1]["review"]["can_reject"], false);
-        assert_eq!(items[2]["review"]["approve_blocked_reason"], "event_full");
-        assert_eq!(items[2]["review"]["can_approve"], false);
+        // Capacity never blocks approval (it only needs a confirmation): no block reason.
+        assert_eq!(items[2]["review"]["approve_blocked_reason"], Value::Null);
+        assert_eq!(items[2]["review"]["can_approve"], true);
 
-        // For admin2, p_own is NOT own_application (blocked only by priority_ahead while p_ok leads).
+        // For admin2, p_own is NOT own_application; there is no review order any more.
         let d_own_a2 = get(&request, Some(&admin2_token), &format!("{BASE}/{p_own}"), &[]).await;
         assert_eq!(d_own_a2.status, 200);
         assert_eq!(
             d_own_a2.body["review"]["approve_blocked_reason"],
-            "priority_ahead"
+            Value::Null
         );
-        assert_eq!(d_own_a2.body["review"]["can_approve"], false);
-        assert_eq!(
-            d_own_a2.body["review"]["can_approve_with_priority_override"],
-            true
-        );
+        assert_eq!(d_own_a2.body["review"]["can_approve"], true);
+        assert!(d_own_a2.body["review"]
+            .get("can_approve_with_priority_override")
+            .is_none());
 
         // Filter by event_id and -applied_at + status=registered (shows legacy & approved rows).
         let by_ev = get(
@@ -969,6 +957,192 @@ async fn tc_app_26_admin_queue_and_detail_filters_block_reasons_and_404() {
             );
         }
         assert_invariant(&ctx).await;
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// API-52 / API-53: applicant selection profile for reviewers (admin only)
+// ---------------------------------------------------------------------------------------------
+
+const PROFILE_KEYS: [&str; 7] = [
+    "occupation_status",
+    "school_name",
+    "job_title",
+    "company_name",
+    "cloud_experience_band",
+    "linkedin_url",
+    "facebook_url",
+];
+
+fn queue_ids(reply: &Reply) -> Vec<String> {
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    reply.body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+#[serial]
+async fn admin_queue_and_detail_show_the_applicant_profile_with_filters() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (admin_id, admin_token) = admin(&request, &ctx, "profile-admin@example.com").await;
+        let (student_id, student_token) = user(&request, &ctx, "student@example.com").await;
+        let (full_id, full_token) = user(&request, &ctx, "full@example.com").await;
+        let (partial_id, partial_token) = user(&request, &ctx, "partial@example.com").await;
+        let event = insert_event(&ctx, admin_id, "published", &[("capacity", "10")]).await;
+
+        let p_student = apply(&request, &student_token, &event).await;
+        let p_full = apply(&request, &full_token, &event).await;
+        let p_partial = apply(&request, &partial_token, &event).await;
+
+        execute(
+            &ctx,
+            "UPDATE users SET occupation_status = 'student', school_name = 'Uni X', \
+             job_title = NULL, cloud_experience_band = 'lt_1', linkedin_url = NULL, \
+             facebook_url = NULL WHERE id = $1",
+            vec![student_id.into()],
+        )
+        .await;
+        execute(
+            &ctx,
+            "UPDATE users SET company_name = 'Acme Cloud' WHERE id = $1",
+            vec![full_id.into()],
+        )
+        .await;
+        execute(
+            &ctx,
+            "UPDATE users SET cloud_experience_band = 'gt_5', facebook_url = NULL WHERE id = $1",
+            vec![partial_id.into()],
+        )
+        .await;
+
+        // Admin sees the profile and links on the queue and on the detail.
+        let list = get(&request, Some(&admin_token), BASE, &[]).await;
+        assert_eq!(list.status, 200, "{}", list.body);
+        let items = list.body["data"].as_array().unwrap();
+        let full_item = items.iter().find(|i| i["id"] == p_full.as_str()).unwrap();
+        let applicant = &full_item["applicant"];
+        for key in PROFILE_KEYS {
+            assert!(applicant.get(key).is_some(), "missing {key}: {applicant}");
+        }
+        assert_eq!(applicant["occupation_status"], "working");
+        assert_eq!(applicant["job_title"], "Cloud Engineer");
+        assert_eq!(applicant["company_name"], "Acme Cloud");
+        assert_eq!(applicant["cloud_experience_band"], "1_3");
+        assert_eq!(
+            applicant["linkedin_url"],
+            "https://www.linkedin.com/in/test-user"
+        );
+        assert_eq!(
+            applicant["facebook_url"],
+            "https://www.facebook.com/test.user"
+        );
+        let detail = get(
+            &request,
+            Some(&admin_token),
+            &format!("{BASE}/{p_student}"),
+            &[],
+        )
+        .await;
+        assert_eq!(detail.status, 200, "{}", detail.body);
+        assert_eq!(detail.body["applicant"]["occupation_status"], "student");
+        assert_eq!(detail.body["applicant"]["school_name"], "Uni X");
+        assert_eq!(detail.body["applicant"]["linkedin_url"], Value::Null);
+
+        // Non-admins are refused on both endpoints.
+        for token in [&student_token, &full_token] {
+            let denied = get(&request, Some(token), BASE, &[]).await;
+            assert_eq!(denied.status, 403, "{}", denied.body);
+            let denied = get(&request, Some(token), &format!("{BASE}/{p_full}"), &[]).await;
+            assert_eq!(denied.status, 403, "{}", denied.body);
+        }
+        assert_eq!(get(&request, None, BASE, &[]).await.status, 401);
+
+        // Filters.
+        let by = |query: &'static [(&'static str, &'static str)]| {
+            let request = &request;
+            let token = admin_token.clone();
+            async move { queue_ids(&get(request, Some(&token), BASE, query).await) }
+        };
+        assert_eq!(
+            by(&[("occupation_status", "student")]).await,
+            [p_student.as_str()]
+        );
+        assert_eq!(
+            by(&[("occupation_status", "working")]).await,
+            [p_full.clone(), p_partial.clone()]
+        );
+        assert_eq!(
+            by(&[("cloud_experience_band", "gt_5")]).await,
+            [p_partial.as_str()]
+        );
+        assert_eq!(
+            by(&[("cloud_experience_band", "lt_1")]).await,
+            [p_student.as_str()]
+        );
+        assert_eq!(
+            by(&[("has_links", "true")]).await,
+            [p_full.clone(), p_partial.clone()]
+        );
+        assert_eq!(by(&[("has_links", "false")]).await, [p_student.as_str()]);
+        assert_eq!(
+            by(&[
+                ("occupation_status", "working"),
+                ("has_links", "true"),
+                ("cloud_experience_band", "1_3")
+            ])
+            .await,
+            [p_full.as_str()]
+        );
+
+        // "Links first": applicants with a link, then the rest, each by application time.
+        assert_eq!(
+            by(&[("sort", "links_first")]).await,
+            [p_full.clone(), p_partial.clone(), p_student.clone()]
+        );
+        // The default order stays by application time.
+        assert_eq!(
+            by(&[]).await,
+            [p_student.clone(), p_full.clone(), p_partial.clone()]
+        );
+
+        // Invalid filter values are rejected.
+        for (key, value) in [
+            ("occupation_status", "retired"),
+            ("cloud_experience_band", "5_10"),
+            ("has_links", "maybe"),
+        ] {
+            let bad = get(&request, Some(&admin_token), BASE, &[(key, value)]).await;
+            assert_eq!(bad.status, 400, "{key}: {}", bad.body);
+            assert_eq!(bad.body["errors"][key][0]["code"], "invalid_value");
+        }
+
+        // Applicant, public and program payloads never carry the selection profile.
+        let mut payloads = Vec::new();
+        for path in [
+            "/api/v1/me/registrations".to_string(),
+            format!("/api/v1/me/registrations/{p_full}"),
+            format!("/api/v1/events/{event}"),
+            format!("/api/v1/events/{event}/program"),
+            "/api/v1/events".to_string(),
+        ] {
+            let resp = request.get(&path).with_session(&full_token).await;
+            assert_eq!(resp.status_code(), 200, "{path}: {}", resp.text());
+            payloads.push((path, resp.text()));
+        }
+        let guest = request.get(&format!("/api/v1/events/{event}")).await;
+        payloads.push(("guest event".to_string(), guest.text()));
+        for (path, text) in payloads {
+            for key in PROFILE_KEYS {
+                assert!(!text.contains(key), "{path} leaks {key}");
+            }
+            assert!(!text.contains("linkedin.com"), "{path} leaks a link");
+            assert!(!text.contains("facebook.com"), "{path} leaks a link");
+        }
     })
     .await;
 }

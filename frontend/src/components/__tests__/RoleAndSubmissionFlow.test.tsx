@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
@@ -8,15 +8,15 @@ import { AdminUsersPage } from '../../pages/admin/AdminUsersPage';
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { AdminReviewQueuePage } from '../../pages/admin/AdminReviewQueuePage';
 import { AdminSubmissionDetailPage } from '../../pages/admin/AdminSubmissionDetailPage';
-import { MyParticipationsPage } from '../../pages/me/MyParticipationsPage';
+import { MyEventsPage } from '../../pages/me/MyEventsPage';
 import { MySubmissionDetailPage } from '../../pages/me/MySubmissionDetailPage';
 import { ApiError } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 
 describe('Role guards & slide uploader security', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
   });
 
   afterEach(() => {
@@ -24,7 +24,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('shows Admin nav for admin role only and hides legacy speaker/host management links', async () => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.startsWith('/api/v1/me')) {
@@ -61,12 +61,12 @@ describe('Role guards & slide uploader security', () => {
     const accountMenu = await screen.findByRole('button', { name: 'Open account menu' });
     fireEvent.pointerDown(accountMenu, { button: 0, ctrlKey: false });
     expect(await screen.findByText('Admin')).toBeInTheDocument();
-    expect(screen.getByText('My tickets')).toBeInTheDocument();
-    expect(screen.queryByText(/My events/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'My events' })).toHaveAttribute('href', '/me');
+    expect(screen.queryByText('My tickets')).not.toBeInTheDocument();
   });
 
   it('uploads slide directly to presigned URL via XHR without Authorization header', async () => {
-    saveSession('speaker-jwt', 3600);
+    setCsrfToken('csrf-speaker');
     const setRequestHeaderSpy = vi.fn();
 
     class MockXHR {
@@ -156,7 +156,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('shows "Verify again" ONLY after transient 503/500 of API-27 and calls API-27 on same file_id (error -> verifying)', async () => {
-    saveSession('speaker-jwt', 3600);
+    setCsrfToken('csrf-speaker');
 
     class MockXHR {
       upload: { onprogress: ((e: ProgressEvent) => void) | null } = { onprogress: null };
@@ -276,7 +276,7 @@ describe('Role guards & slide uploader security', () => {
   it('disables "Verify again" during 503 Retry-After countdown and enables once expired', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      saveSession('speaker-jwt', 3600);
+      setCsrfToken('csrf-speaker');
 
       class MockXHR {
         upload: { onprogress: ((e: ProgressEvent) => void) | null } = { onprogress: null };
@@ -380,7 +380,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('clears pendingFileId and hides "Verify again" on 400/409 from API-27 and restarts fresh init on retry (error -> selected)', async () => {
-    saveSession('speaker-jwt', 3600);
+    setCsrfToken('csrf-speaker');
 
     class MockXHR {
       upload: { onprogress: ((e: ProgressEvent) => void) | null } = { onprogress: null };
@@ -501,7 +501,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('clears pendingFileId and hides "Verify again" on XHR PUT failure, timeout, abort, and file replacement', async () => {
-    saveSession('speaker-jwt', 3600);
+    setCsrfToken('csrf-speaker');
 
     let xhrMode: 'fail_403' | 'timeout' | 'abort_manual' | 'ok' = 'fail_403';
     let sendCount = 0;
@@ -625,7 +625,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('displays last_admin_protected error on AdminUsersPage role demotion 409 without mutating role', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
 
     const apiErr = new ApiError({
       status: 409,
@@ -718,7 +718,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('hides Approve/Reject on AdminSubmissionDetailPage for pending submission on completed/cancelled event while keeping slide download', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     let eventStatus: 'completed' | 'cancelled' = 'completed';
 
@@ -846,7 +846,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('disables edit/withdraw/upload on MySubmissionDetailPage for pending submission on completed/cancelled event while preserving download until retention purge', async () => {
-    saveSession('speaker-jwt', 3600);
+    setCsrfToken('csrf-speaker');
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     let hasFile = true;
     let eventStatus: 'completed' | 'cancelled' = 'completed';
@@ -922,7 +922,6 @@ describe('Role guards & slide uploader security', () => {
             registered_count: 10,
             seats_remaining: 90,
             registration_closes_at: null,
-            cancellation_deadline: null,
             speaker_application_window: { enabled: true, closes_at: null, is_open: false },
             speaker_materials_closes_at: null,
             max_speakers: 5,
@@ -1016,8 +1015,8 @@ describe('Role guards & slide uploader security', () => {
     expect(screen.queryByRole('button', { name: /Withdraw proposal/i })).not.toBeInTheDocument();
   });
 
-  it('applies the current month filter client-side, resets pagination, and uses Account navigation (V46)', async () => {
-    saveSession('speaker-jwt', 3600);
+  it('loads every page of speaker proposals into My events without an account sidebar (V46)', async () => {
+    setCsrfToken('csrf-speaker');
     const requestedUrls: string[] = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -1136,53 +1135,29 @@ describe('Role guards & slide uploader security', () => {
     });
 
     render(
-      <MemoryRouter initialEntries={['/me/participations?tab=submissions']}>
+      <MemoryRouter initialEntries={['/me?tab=past']}>
         <AuthProvider>
           <Routes>
-            <Route path="/me/participations" element={<MyParticipationsPage />} />
+            <Route path="/me" element={<MyEventsPage />} />
           </Routes>
         </AuthProvider>
       </MemoryRouter>,
     );
 
+    // Both pages of the server list are loaded; the two rows belong to one event, which has ended, so it is one card in Past.
     await waitFor(() => {
-      expect(screen.getByText('Submission Page 1')).toBeInTheDocument();
+      expect(screen.getAllByRole('article')).toHaveLength(1);
     });
-    expect(screen.getByText('Completed')).toBeInTheDocument();
-    // The former inner tab bar was intentionally replaced by the Account navigation.
-    expect(
-      within(screen.getByRole('navigation', { name: 'Account' })).getByRole('link', {
-        name: 'My proposals',
-      }),
-    ).toHaveAttribute('aria-current', 'page');
-    expect(screen.queryByRole('navigation', { name: 'Participation content' })).not.toBeInTheDocument();
-    expect(screen.getByText(/Page 1 of 2 · 25 total items/)).toBeInTheDocument();
-
-    // Navigate to page 2.
-    fireEvent.click(screen.getByRole('button', { name: /Next/i }));
-    await waitFor(() => {
-      expect(screen.getByText('Submission Page 2')).toBeInTheDocument();
-    });
-    expect(requestedUrls.some((u) => u.includes('page=2') && u.includes('time=all'))).toBe(true);
-
-    // Month filtering is local to the current server page and changing it resets to page 1.
-    fireEvent.change(screen.getByLabelText('Filter by month'), {
-      target: { value: '2026-12' },
-    });
-    await waitFor(() => {
-      expect(screen.getByText('No speaker proposals match these filters')).toBeInTheDocument();
-    });
-    expect(requestedUrls.some((u) => u.includes('page=1') && u.includes('time=all'))).toBe(true);
+    expect(screen.getByRole('link', { name: 'Completed Conf' })).toHaveAttribute('href', '/me/events/ev-1');
+    expect(screen.getByText('Speaker: Event completed')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Manage proposal and slides/ })).toHaveAttribute('href', '/me/submissions/sub-page-1');
+    expect(screen.queryByRole('navigation', { name: 'Account' })).not.toBeInTheDocument();
+    expect(requestedUrls.some((u) => u.includes('page=2'))).toBe(true);
     expect(requestedUrls.some((u) => u.includes('time=upcoming') || u.includes('time=past'))).toBe(false);
-    expect(
-      within(screen.getByRole('navigation', { name: 'Account' })).getByRole('link', {
-        name: 'My proposals',
-      }),
-    ).toHaveAttribute('aria-current', 'page');
   });
 
   it('renders effective_status badges and tones on AdminReviewQueuePage for completed/cancelled events (V39)', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -1275,13 +1250,13 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('renders effective_status badges and tones on AdminEventDetailPage submissions tab for completed/cancelled events (V39)', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
 
     let eventStatus: 'completed' | 'cancelled' = 'completed';
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/events/ev-admin-1') {
+      if (url === '/api/v1/events/ev-admin-1' || url === '/api/v1/admin/events/ev-admin-1') {
         return new Response(
           JSON.stringify({
             id: 'ev-admin-1',
@@ -1301,7 +1276,6 @@ describe('Role guards & slide uploader security', () => {
             registered_count: 10,
             seats_remaining: 90,
             registration_closes_at: null,
-            cancellation_deadline: null,
             speaker_application_window: {
               enabled: true,
               closes_at: null,

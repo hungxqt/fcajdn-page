@@ -101,7 +101,7 @@ fn build_multipart_avatar(filename: &str, bytes: &[u8]) -> Vec<u8> {
 
 async fn upload_speaker_avatar(
     request: &TestServer,
-    token: &str,
+    session: &TestSession,
     if_match: &str,
     seed: u8,
 ) -> Value {
@@ -110,10 +110,7 @@ async fn upload_speaker_avatar(
     let body = build_multipart_avatar("avatar.png", &png);
     let resp = request
         .put("/api/v1/me/avatar")
-        .add_header(
-            header::AUTHORIZATION,
-            HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
-        )
+        .with_session(session)
         .add_header(header::IF_MATCH, HeaderValue::from_str(if_match).unwrap())
         .add_header(
             HeaderName::from_static("upload-attempt-id"),
@@ -133,7 +130,7 @@ fn valid_pdf_bytes(marker: &str) -> Vec<u8> {
 async fn upload_active_pdf(
     server: &TestServer,
     http: &reqwest::Client,
-    speaker_token: &str,
+    speaker_token: &TestSession,
     submission_pid: &str,
     filename: &str,
     marker: &str,
@@ -143,7 +140,7 @@ async fn upload_active_pdf(
         .post(&format!(
             "/api/v1/me/speaker-submissions/{submission_pid}/files"
         ))
-        .authorization_bearer(speaker_token)
+        .with_session(speaker_token)
         .json(&json!({
             "filename": filename,
             "content_type": "application/pdf",
@@ -166,7 +163,7 @@ async fn upload_active_pdf(
         .post(&format!(
             "/api/v1/me/speaker-submissions/{submission_pid}/files/{file_pid}/complete"
         ))
-        .authorization_bearer(speaker_token)
+        .with_session(speaker_token)
         .await;
     assert_eq!(
         complete.status_code(),
@@ -242,7 +239,7 @@ async fn api105_public_portfolio_contract_ordering_zero_pii_and_anti_enumeration
 
         request
             .patch("/api/v1/me")
-            .authorization_bearer(&spk1_token)
+            .with_session(&spk1_token)
             .json(&json!({
                 "headline": "Distributed Systems Lead",
                 "default_speaker_bio": "Speaker default portfolio bio.",
@@ -330,15 +327,15 @@ async fn api105_public_portfolio_contract_ordering_zero_pii_and_anti_enumeration
 
         async fn submit_and_approve(
             request: &TestServer,
-            admin_token: &str,
+            admin_token: &TestSession,
             ev_id_str: &str,
-            tok: &str,
+            tok: &TestSession,
             title: &str,
             share: bool,
         ) -> String {
             let res = request
                 .post(&format!("/api/v1/events/{ev_id_str}/speaker-submissions"))
-                .authorization_bearer(tok)
+                .with_session(tok)
                 .json(&json!({
                     "topic_title": title,
                     "notes_to_admin": "PRIVATE_ADMIN_NOTE_SECRET",
@@ -351,7 +348,7 @@ async fn api105_public_portfolio_contract_ordering_zero_pii_and_anti_enumeration
                 .post(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_pid}/approve"
                 ))
-                .authorization_bearer(admin_token)
+                .with_session(admin_token)
                 .json(&json!({ "review_note": "PRIVATE_REVIEW_NOTE_SECRET" }))
                 .await;
             assert_eq!(app.status_code(), 200, "{}", app.text());
@@ -417,7 +414,7 @@ async fn api105_public_portfolio_contract_ordering_zero_pii_and_anti_enumeration
         // Pending submission on published event:
         request
             .post(&format!("/api/v1/events/{ev_pub}/speaker-submissions"))
-            .authorization_bearer(&pend_spk_token)
+            .with_session(&pend_spk_token)
             .json(&json!({ "topic_title": "Pending Talk" }))
             .await
             .assert_status(axum::http::StatusCode::CREATED);
@@ -434,7 +431,7 @@ async fn api105_public_portfolio_contract_ordering_zero_pii_and_anti_enumeration
         .await;
         request
             .patch(&format!("/api/v1/admin/speaker-submissions/{sub_pub}/schedule"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "admin_share_slides_approved": true }))
             .await
             .assert_status_ok();
@@ -474,9 +471,12 @@ async fn api105_public_portfolio_contract_ordering_zero_pii_and_anti_enumeration
             header_str(&guest_res, CACHE_CONTROL).as_deref(),
             Some("no-store")
         );
-        assert_eq!(
-            header_str(&guest_res, VARY).as_deref(),
-            Some("Authorization")
+        assert!(
+            header_str(&guest_res, VARY)
+                .as_deref()
+                .is_some_and(|s| s.split(',').any(|t| t.trim().eq_ignore_ascii_case("cookie"))),
+            "expected Vary to include Cookie, got {:?}",
+            header_str(&guest_res, VARY)
         );
         let guest_raw = guest_res.text();
         assert!(!guest_raw.contains(&spk1.email), "PII leak: email");
@@ -515,7 +515,7 @@ async fn api105_public_portfolio_contract_ordering_zero_pii_and_anti_enumeration
         // Confirmed attendee sees `can_download: true`.
         let att_res = request
             .get(&format!("/api/v1/speakers/{}", spk1.pid))
-            .authorization_bearer(&att_token)
+            .with_session(&att_token)
             .await;
         assert_eq!(att_res.status_code(), 200);
         assert_eq!(
@@ -540,7 +540,7 @@ async fn api105_public_portfolio_contract_ordering_zero_pii_and_anti_enumeration
         // 3. Suspend spk1 -> 404 (never 403); reactivate -> 200; deactivate -> 404.
         request
             .post(&format!("/api/v1/admin/users/{}/suspend", spk1.pid))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "reason": "moderation check" }))
             .await
             .assert_status_ok();
@@ -550,7 +550,7 @@ async fn api105_public_portfolio_contract_ordering_zero_pii_and_anti_enumeration
 
         request
             .post(&format!("/api/v1/admin/users/{}/reactivate", spk1.pid))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({}))
             .await
             .assert_status_ok();
@@ -560,7 +560,7 @@ async fn api105_public_portfolio_contract_ordering_zero_pii_and_anti_enumeration
 
         request
             .post("/api/v1/me/deactivate")
-            .authorization_bearer(&spk1_token_re)
+            .with_session(&spk1_token_re)
             .json(&json!({ "current_password": TEST_PASSWORD }))
             .await
             .assert_status_ok();
@@ -648,15 +648,15 @@ async fn api105_portfolio_bio_falls_back_to_newest_qualifying_talk_when_default_
 
         async fn submit_with_bio(
             request: &TestServer,
-            admin_token: &str,
+            admin_token: &TestSession,
             ev_pid: &str,
-            spk_token: &str,
+            spk_token: &TestSession,
             title: &str,
             bio: &str,
         ) {
             let res = request
                 .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
-                .authorization_bearer(spk_token)
+                .with_session(spk_token)
                 .json(&json!({
                     "topic_title": title,
                     "speaker_bio": bio
@@ -666,7 +666,7 @@ async fn api105_portfolio_bio_falls_back_to_newest_qualifying_talk_when_default_
             let sub_pid = json_body(&res.text())["id"].as_str().unwrap().to_string();
             request
                 .post(&format!("/api/v1/admin/speaker-submissions/{sub_pid}/approve"))
-                .authorization_bearer(admin_token)
+                .with_session(admin_token)
                 .json(&json!({}))
                 .await
                 .assert_status_ok();
@@ -776,14 +776,14 @@ async fn api106_public_speaker_avatar_cache_headers_and_anti_enumeration() {
         let ev_canc_row = row(&ctx, &ev_canc).await;
         let sub_res = request
             .post(&format!("/api/v1/events/{ev_canc}/speaker-submissions"))
-            .authorization_bearer(&spk_token)
+            .with_session(&spk_token)
             .json(&json!({ "topic_title": "Avatar Cache Talk" }))
             .await;
         assert_eq!(sub_res.status_code(), 201);
         let sub_pid = json_body(&sub_res.text())["id"].as_str().unwrap().to_string();
         request
             .post(&format!("/api/v1/admin/speaker-submissions/{sub_pid}/approve"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({}))
             .await
             .assert_status_ok();
@@ -806,7 +806,7 @@ async fn api106_public_speaker_avatar_cache_headers_and_anti_enumeration() {
         let ev_draft_row = row(&ctx, &ev_draft).await;
         let drf_sub_pid = request
             .post(&format!("/api/v1/events/{ev_draft}/speaker-submissions"))
-            .authorization_bearer(&draft_spk_token)
+            .with_session(&draft_spk_token)
             .json(&json!({ "topic_title": "Draft Avatar Talk" }))
             .await
             .json::<Value>()["id"]
@@ -817,7 +817,7 @@ async fn api106_public_speaker_avatar_cache_headers_and_anti_enumeration() {
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{drf_sub_pid}/approve"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({}))
             .await
             .assert_status_ok();
@@ -875,7 +875,7 @@ async fn api106_public_speaker_avatar_cache_headers_and_anti_enumeration() {
         // 3. Suspend speaker -> 404 + no-store.
         request
             .post(&format!("/api/v1/admin/users/{}/suspend", spk.pid))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "reason": "suspend avatar check" }))
             .await
             .assert_status_ok();

@@ -1,20 +1,19 @@
 import http from 'k6/http';
 import crypto from 'k6/crypto';
-import encoding from 'k6/encoding';
 import { check, sleep } from 'k6';
 import { Trend } from 'k6/metrics';
 
 const BASE_URL = __ENV.BASE_URL || 'https://127.0.0.1';
-const JWT_SECRET = __ENV.JWT_SECRET;
+const ORIGIN = __ENV.ORIGIN || BASE_URL;
+const COOKIE_NAME = __ENV.SESSION_COOKIE_NAME || '__Host-eh_session';
+const CSRF_SECRET = __ENV.CSRF_SECRET;
 const EVENT_PID = '00000000-0000-4000-9000-000000000002';
 const ADMIN_PID = '00000000-0000-4000-8200-000000000001';
 const EXPECTED_RECIPIENTS = Number(__ENV.EXPECTED_RECIPIENTS || 60);
 
-if (!JWT_SECRET) {
-  throw new Error('JWT_SECRET environment variable is required');
+if (!CSRF_SECRET) {
+  throw new Error('CSRF_SECRET environment variable is required');
 }
-
-const KEY_BYTES = encoding.b64decode(JWT_SECRET, 'std');
 
 const fanoutStartMs = new Trend('fanout_start_ms', true);
 const fanoutCreatedMs = new Trend('fanout_created_ms', true);
@@ -37,24 +36,26 @@ export const options = {
   },
 };
 
-function signJwt(pid) {
-  const header = encoding.b64encode(JSON.stringify({ typ: 'JWT', alg: 'HS512' }), 'rawurl');
-  const exp = Math.floor(Date.now() / 1000) + 3600;
-  const payload = encoding.b64encode(JSON.stringify({ pid: pid, exp: exp, tv: 0 }), 'rawurl');
-  const signingInput = `${header}.${payload}`;
-  const sig = crypto.hmac('sha512', KEY_BYTES, signingInput, 'base64rawurl');
-  return `${signingInput}.${sig}`;
+function sessionHeaders(userPid, withCsrf) {
+  const headers = { Cookie: `${COOKIE_NAME}=loadtest-session-${userPid}` };
+  if (withCsrf) {
+    const sessionPid = `00000000-0000-4000-a${userPid.slice(20)}`;
+    const ts = Math.floor(Date.now() / 1000);
+    const salt = 'loadtest0123456789';
+    const sig = crypto.hmac('sha256', CSRF_SECRET, `a:${sessionPid}:${ts}:${salt}`, 'base64rawurl');
+    headers.Origin = ORIGIN;
+    headers['X-CSRF-Token'] = `a.${ts}.${salt}.${sig}`;
+  }
+  return headers;
 }
 
 export default function () {
-  const adminToken = signJwt(ADMIN_PID);
-
   // The clock starts before the request, so publish latency is part of the measurement.
   const t0 = Date.now();
   const pubRes = http.post(
     `${BASE_URL}/api/v1/admin/events/${EVENT_PID}/publish`,
     null,
-    { headers: { Authorization: `Bearer ${adminToken}` } }
+    { headers: sessionHeaders(ADMIN_PID, true) }
   );
   check(pubRes, { 'publish returned 200': (r) => r.status === 200 });
 
@@ -65,7 +66,7 @@ export default function () {
   for (let i = 0; i < 150; i++) {
     const sumRes = http.get(
       `${BASE_URL}/api/v1/admin/events/${EVENT_PID}/notification-summary`,
-      { headers: { Authorization: `Bearer ${adminToken}` } }
+      { headers: sessionHeaders(ADMIN_PID, false) }
     );
     if (sumRes.status === 200) {
       lastBody = JSON.parse(sumRes.body);

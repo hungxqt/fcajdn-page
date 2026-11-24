@@ -5,7 +5,7 @@ import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
 import { AdminHealthPage } from '../../pages/admin/AdminHealthPage';
 import { AdminAuditLogsPage } from '../../pages/admin/AdminAuditLogsPage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { AdminOpsHealthView, AdminAuditLogView } from '../../types/api';
 
 function makeHealth(overrides: Partial<AdminOpsHealthView> = {}): AdminOpsHealthView {
@@ -43,11 +43,6 @@ function makeHealth(overrides: Partial<AdminOpsHealthView> = {}): AdminOpsHealth
       attendee_decision_mismatch: 0,
       attendee_self_review: 0,
       active_participation_duplicates: 0,
-      waitlisted_with_active_conflict: 0,
-      waitlisted_without_application: 0,
-      orphan_requested_fallbacks: 0,
-      activated_fallback_mismatch: 0,
-      waitlist_promotion_stall: 0,
       pending_application_count: 2,
       pending_oldest_age_secs: 180,
     },
@@ -69,7 +64,7 @@ function makeHealth(overrides: Partial<AdminOpsHealthView> = {}): AdminOpsHealth
 function makeAuditLog(overrides: Partial<AdminAuditLogView> = {}): AdminAuditLogView {
   return {
     id: '018f0000-0000-7000-8000-000000000099',
-    action: 'waitlist.promoted',
+    action: 'event.cancelled',
     actor: {
       id: '11111111-1111-4111-8111-111111111111',
       name: 'Quản trị viên A',
@@ -83,8 +78,6 @@ function makeAuditLog(overrides: Partial<AdminAuditLogView> = {}): AdminAuditLog
     metadata: {
       event_pid: '33333333-3333-4333-8333-333333333333',
       applicant_user_id: '44444444-4444-4444-8444-444444444444',
-      override_fifo: true,
-      promoted_mode: 'admin_override',
       reason: 'Diễn giả khách mời bổ sung',
     },
     created_at: '2026-11-17T16:40:12Z',
@@ -99,16 +92,16 @@ function LocationProbe() {
 
 describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireAdmin', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('adds sidebar links for admins and blocks non-admins on /admin/health and /admin/audit-logs', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {
@@ -161,7 +154,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     adminView.unmount();
 
     // Non-admin blocked on /admin/health and /admin/audit-logs
-    saveSession('user-jwt', 3600);
+    setCsrfToken('csrf-user');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {
@@ -201,8 +194,8 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     expect(await screen.findByText(/Access denied/i)).toBeInTheDocument();
   });
 
-  it('renders healthy, degraded breaches, advisory stall, invariant checkmarks, and race-safe manual refresh on AdminHealthPage', async () => {
-    saveSession('admin-jwt', 3600);
+  it('renders healthy and degraded system status, invariant checkmarks, and race-safe manual refresh on AdminHealthPage', async () => {
+    setCsrfToken('csrf-admin');
     let callCount = 0;
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -217,7 +210,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
             makeHealth({
               healthy: false,
               generated_at: '2026-11-17T16:50:00Z',
-              breaches: ['outbox_failed_gt_0', 'orphan_requested_fallbacks_gt_0'],
+              breaches: ['outbox_failed_gt_0'],
               outbox: {
                 pending: 2,
                 processing: 1,
@@ -227,8 +220,6 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
               },
               invariants: {
                 ...makeHealth().invariants,
-                orphan_requested_fallbacks: 2,
-                waitlist_promotion_stall: 1,
               },
             }),
           ),
@@ -247,24 +238,19 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     );
 
     expect(await screen.findByText('System is operating normally')).toBeInTheDocument();
-    expect(screen.getAllByText('OK').length).toBeGreaterThanOrEqual(11);
+    expect(screen.getAllByText('OK').length).toBeGreaterThanOrEqual(7);
 
     fireEvent.click(screen.getByRole('button', { name: /Refresh/i }));
 
     expect(
-      await screen.findByText(/System is degraded \(2 alert thresholds\)/i),
+      await screen.findByText(/System is degraded \(1 alert threshold\)/i),
     ).toBeInTheDocument();
     expect(screen.getByText('Outbox has failed records')).toBeInTheDocument();
-    expect(screen.getByText('Stuck attendee fallback (orphan fallback)')).toBeInTheDocument();
-    expect(screen.getByText('Mismatch: 2')).toBeInTheDocument();
-    expect(
-      screen.getByText(/Advisory: 1 event has a waitlist promotion backlog/i),
-    ).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
   });
 
-  it('renders AdminAuditLogsPage with URL-synced filters, override_fifo badge, live target links, and deleted draft text', async () => {
-    saveSession('admin-jwt', 3600);
+  it('renders AdminAuditLogsPage with URL-synced filters, live target links, and deleted draft text', async () => {
+    setCsrfToken('csrf-admin');
     const requestedUrls: string[] = [];
 
     const logs: AdminAuditLogView[] = [
@@ -335,7 +321,6 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     );
 
     expect(await screen.findByText('Nguyễn Văn B — Rust Meetup')).toBeInTheDocument();
-    expect(screen.getByText('Skip FIFO')).toBeInTheDocument();
 
     // Live registration target is linked
     const liveLink = screen.getByRole('link', { name: 'Nguyễn Văn B — Rust Meetup' });
@@ -356,7 +341,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
 
     // Sync filters with URL
     fireEvent.change(screen.getByLabelText('Filter by action'), {
-      target: { value: 'waitlist.promoted' },
+      target: { value: 'event.cancelled' },
     });
     fireEvent.change(screen.getByLabelText('Filter by target type'), {
       target: { value: 'registration' },
@@ -377,7 +362,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
 
     await waitFor(() => {
       const last = requestedUrls[requestedUrls.length - 1];
-      expect(last).toContain('action=waitlist.promoted');
+      expect(last).toContain('action=event.cancelled');
       expect(last).toContain('target_type=registration');
       expect(last).toContain('actor_id=11111111-1111-4111-8111-111111111111');
       expect(last).toContain('target_id=22222222-2222-4222-8222-222222222222');
@@ -386,7 +371,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     });
 
     const locSearch = screen.getByTestId('location-search').textContent || '';
-    expect(locSearch).toContain('action=waitlist.promoted');
+    expect(locSearch).toContain('action=event.cancelled');
     expect(locSearch).toContain('target_type=registration');
 
     // Clear filters

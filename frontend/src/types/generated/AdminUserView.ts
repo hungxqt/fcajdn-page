@@ -3,6 +3,7 @@ import type { AccountVerificationView } from "./AccountVerificationView";
 import type { AvatarView } from "./AvatarView";
 import type { EmailOwnershipView } from "./EmailOwnershipView";
 import type { PendingEmailChangeView } from "./PendingEmailChangeView";
+import type { ProfileView } from "./ProfileView";
 
 /**
  * A user as an admin sees it: every `UserView` field plus the status audit fields. Never carries
@@ -21,4 +22,4 @@ created_at: string, email_ownership: EmailOwnershipView, verification: AccountVe
 /**
  * Decimal string representation of `users.avatar_version` to avoid JS precision loss.
  */
-avatar_version: string, avatar: AvatarView | null, mfa_enabled: boolean, mfa_enabled_at: string | null, mfa_recovery_codes_remaining?: number, headline: string | null, default_speaker_bio: string | null, github_url: string | null, linkedin_url: string | null, website_url: string | null, };
+avatar_version: string, avatar: AvatarView | null, mfa_enabled: boolean, mfa_enabled_at: string | null, mfa_recovery_codes_remaining?: number, headline: string | null, default_speaker_bio: string | null, github_url: string | null, linkedin_url: string | null, website_url: string | null, profile: ProfileView, };

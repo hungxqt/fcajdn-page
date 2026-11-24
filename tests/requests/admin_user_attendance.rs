@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use crate::support::{
     create_admin, create_user, execute, insert_event, login, registration_insert_sql, row,
-    TEST_PASSWORD,
+    TestRequestSessionExt, TEST_PASSWORD,
 };
 
 const UNKNOWN: &str = "00000000-0000-4000-8000-000000000000";
@@ -184,7 +184,7 @@ async fn api_44_and_api_77_user_attendance_authz_filters_pagination_and_privacy(
         // API-44 (`GET /api/v1/admin/users/{id}`) includes `attendance_summary`.
         let detail_resp = request
             .get(&format!("/api/v1/admin/users/{}", member.pid))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(detail_resp.status_code(), 200, "{}", detail_resp.text());
         let detail = json_body(&detail_resp.text());
@@ -192,7 +192,7 @@ async fn api_44_and_api_77_user_attendance_authz_filters_pagination_and_privacy(
         assert_eq!(detail["attendance_summary"]["checked_in_speaker_count"], 1);
         assert_eq!(
             detail["attendance_summary"]["tracked_completed_registered_count"],
-            2
+            3
         );
         assert_eq!(detail["attendance_summary"]["no_show_count"], 1);
         assert!(detail["attendance_summary"]["last_checked_in_at"]
@@ -206,7 +206,7 @@ async fn api_44_and_api_77_user_attendance_authz_filters_pagination_and_privacy(
         assert_eq!(
             request
                 .get(&att_url)
-                .authorization_bearer(&member_token)
+                .with_session(&member_token)
                 .await
                 .status_code(),
             403
@@ -214,7 +214,7 @@ async fn api_44_and_api_77_user_attendance_authz_filters_pagination_and_privacy(
         assert_eq!(
             request
                 .get(&att_url)
-                .authorization_bearer(&susp_token)
+                .with_session(&susp_token)
                 .await
                 .status_code(),
             403
@@ -223,7 +223,7 @@ async fn api_44_and_api_77_user_attendance_authz_filters_pagination_and_privacy(
             assert_eq!(
                 request
                     .get(&format!("/api/v1/admin/users/{bad_id}/attendance"))
-                    .authorization_bearer(&admin_token)
+                    .with_session(&admin_token)
                     .await
                     .status_code(),
                 404
@@ -234,7 +234,7 @@ async fn api_44_and_api_77_user_attendance_authz_filters_pagination_and_privacy(
         let bad_out = request
             .get(&att_url)
             .add_query_param("outcome", "invalid")
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(bad_out.status_code(), 400, "{}", bad_out.text());
         let bad_body = json_body(&bad_out.text());
@@ -242,10 +242,7 @@ async fn api_44_and_api_77_user_attendance_authz_filters_pagination_and_privacy(
         assert_eq!(bad_body["errors"]["outcome"][0]["code"], "invalid_outcome");
 
         // `outcome=all` (default, page_size=20, Cache-Control: no-store): newest first `[p3, p2, p1]`.
-        let all_resp = request
-            .get(&att_url)
-            .authorization_bearer(&admin_token)
-            .await;
+        let all_resp = request.get(&att_url).with_session(&admin_token).await;
         assert_eq!(all_resp.status_code(), 200, "{}", all_resp.text());
         assert_eq!(cache_control(&all_resp).as_deref(), Some("no-store"));
         let all_raw = all_resp.text();
@@ -279,7 +276,7 @@ async fn api_44_and_api_77_user_attendance_authz_filters_pagination_and_privacy(
         let ci_resp = request
             .get(&att_url)
             .add_query_param("outcome", "checked_in")
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         let ci_body = json_body(&ci_resp.text());
         assert_eq!(ci_body["meta"]["total_items"], 2);
@@ -291,7 +288,7 @@ async fn api_44_and_api_77_user_attendance_authz_filters_pagination_and_privacy(
         let ns_resp = request
             .get(&att_url)
             .add_query_param("outcome", "no_show")
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         let ns_body = json_body(&ns_resp.text());
         assert_eq!(ns_body["meta"]["total_items"], 1);
@@ -305,7 +302,7 @@ async fn api_44_and_api_77_user_attendance_authz_filters_pagination_and_privacy(
             .get(&att_url)
             .add_query_param("page", "2")
             .add_query_param("page_size", "2")
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         let p2_body = json_body(&p2_resp.text());
         assert_eq!(p2_body["meta"]["page"], 2);
@@ -326,7 +323,7 @@ async fn api_36_50_to_53_and_66_expose_attendance_only_to_admins() {
         let applicant = create_user(&ctx, "ar-app@example.test", TEST_PASSWORD, true).await;
         let app_token = login(&request, "ar-app@example.test", TEST_PASSWORD).await;
         let seat_holder = create_user(&ctx, "ar-seat@example.test", TEST_PASSWORD, true).await;
-        let seat_token = login(&request, "ar-seat@example.test", TEST_PASSWORD).await;
+        let _seat_token = login(&request, "ar-seat@example.test", TEST_PASSWORD).await;
 
         // Past tracked completed event where `applicant` was a no-show and `seat_holder` checked in.
         let past_pid = insert_event(
@@ -354,7 +351,7 @@ async fn api_36_50_to_53_and_66_expose_attendance_only_to_admins() {
         // API-36 on `past_pid`: seat_holder shows `checked_in_at` + `qr`, applicant shows null, `summary.checked_in == 1`.
         let roster_resp = request
             .get(&format!("/api/v1/admin/events/{past_pid}/registrations"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(roster_resp.status_code(), 200, "{}", roster_resp.text());
         let roster = json_body(&roster_resp.text());
@@ -374,11 +371,11 @@ async fn api_36_50_to_53_and_66_expose_attendance_only_to_admins() {
         assert!(app_item["checked_in_at"].is_null());
         assert!(app_item["check_in_method"].is_null());
 
-        // Upcoming capacity-1 event: seat_holder takes the 1 seat -> applicant joins waitlist -> promoted -> approved.
+        // Upcoming capacity-1 event: applicant applies and is approved.
         let next_pid = insert_event(&ctx, admin.id, "published", &[("capacity", "2")]).await;
         let reg_resp = request
             .post(&format!("/api/v1/events/{next_pid}/registrations"))
-            .authorization_bearer(&app_token)
+            .with_session(&app_token)
             .json(&json!({ "reason": "Keen to attend!" }))
             .await;
         assert_eq!(reg_resp.status_code(), 201);
@@ -392,11 +389,13 @@ async fn api_36_50_to_53_and_66_expose_attendance_only_to_admins() {
             "checked_in_count": 0,
             "tracked_completed_registered_count": 1,
             "no_show_count": 1,
+            "admin_revoked": 0,
+            "cancelled_after_approval": 0,
         });
         let q_resp = request
             .get("/api/v1/admin/registrations")
             .add_query_param("event_id", &next_pid)
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(
             json_body(&q_resp.text())["data"][0]["applicant_attendance"],
@@ -405,7 +404,7 @@ async fn api_36_50_to_53_and_66_expose_attendance_only_to_admins() {
 
         let d_resp = request
             .get(&format!("/api/v1/admin/registrations/{reg_id}"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(
             json_body(&d_resp.text())["applicant_attendance"],
@@ -414,44 +413,10 @@ async fn api_36_50_to_53_and_66_expose_attendance_only_to_admins() {
 
         let ap_resp = request
             .post(&format!("/api/v1/admin/registrations/{reg_id}/approve"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(
             json_body(&ap_resp.text())["applicant_attendance"],
-            expected_att
-        );
-
-        // Waitlist event (`API-66`): capacity 1 occupied by seat_holder, applicant waitlisted.
-        let wl_event_pid = insert_event(&ctx, admin.id, "published", &[("capacity", "1")]).await;
-        let s_reg = json_body(
-            &request
-                .post(&format!("/api/v1/events/{wl_event_pid}/registrations"))
-                .authorization_bearer(&seat_token)
-                .json(&json!({ "reason": "Seat 1 holder application" }))
-                .await
-                .text(),
-        )["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        request
-            .post(&format!("/api/v1/admin/registrations/{s_reg}/approve"))
-            .authorization_bearer(&admin_token)
-            .await;
-        let wl_resp = request
-            .post(&format!("/api/v1/events/{wl_event_pid}/waitlist"))
-            .authorization_bearer(&app_token)
-            .json(&json!({ "reason": "Waitlist me please!" }))
-            .await;
-        assert_eq!(wl_resp.status_code(), 201);
-
-        let wl_list = request
-            .get("/api/v1/admin/waitlist")
-            .add_query_param("event_id", &wl_event_pid)
-            .authorization_bearer(&admin_token)
-            .await;
-        assert_eq!(
-            json_body(&wl_list.text())["data"][0]["applicant_attendance"],
             expected_att
         );
 
@@ -461,11 +426,11 @@ async fn api_36_50_to_53_and_66_expose_attendance_only_to_admins() {
             request.get(&format!("/api/v1/events/{next_pid}")).await,
             request
                 .get("/api/v1/me/registrations")
-                .authorization_bearer(&app_token)
+                .with_session(&app_token)
                 .await,
             request
                 .get(&format!("/api/v1/me/registrations/{reg_id}"))
-                .authorization_bearer(&app_token)
+                .with_session(&app_token)
                 .await,
         ] {
             let txt = pub_resp.text();

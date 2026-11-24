@@ -1,1 +1,1 @@
-Xác nhận quyền sở hữu địa chỉ email
+[FCAJ] Confirm you own this email address

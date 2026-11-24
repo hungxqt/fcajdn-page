@@ -849,35 +849,6 @@ async fn outbox_model_inserts_are_idempotent_on_conflict_dedupe_key() {
     .await
     .unwrap()
     .is_none());
-
-    let wj1 = OutboxEvent::insert_waitlist_joined(db, 22, "direct")
-        .await
-        .unwrap();
-    assert!(wj1.is_some());
-    assert!(OutboxEvent::insert_waitlist_joined(db, 22, "direct")
-        .await
-        .unwrap()
-        .is_none());
-
-    let wp1 = OutboxEvent::insert_waitlist_promoted(db, 23, "auto")
-        .await
-        .unwrap();
-    assert!(wp1.is_some());
-    assert!(OutboxEvent::insert_waitlist_promoted(db, 23, "auto")
-        .await
-        .unwrap()
-        .is_none());
-
-    let fb1 = OutboxEvent::insert_speaker_fallback_unavailable(db, 24, "event_full")
-        .await
-        .unwrap();
-    assert!(fb1.is_some());
-    assert!(
-        OutboxEvent::insert_speaker_fallback_unavailable(db, 24, "event_full")
-            .await
-            .unwrap()
-            .is_none()
-    );
 }
 
 #[tokio::test]

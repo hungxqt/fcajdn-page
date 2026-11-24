@@ -14,8 +14,8 @@
 use crate::common::{
     apply_and_approve, apply_pending, apply_registration, approve_registration, assert_error_code,
     assert_status_code, cancel_registration, create_draft_event, create_published_event,
-    create_test_user, create_user, parse_json, registered_count, run_test, send_get, send_post,
-    CreateTestEventParams, TestClient,
+    create_session_for_user, create_test_user, create_user, parse_json, registered_count, run_test,
+    send_get, send_post, CreateTestEventParams, TestClient,
 };
 use chrono::Utc;
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
@@ -29,19 +29,19 @@ use uuid::Uuid;
 
 #[tokio::test]
 #[serial]
-async fn test_b08_01_expired_jwt_rejected_401() {
+async fn test_b08_01_expired_session_cookie_rejected_401() {
     run_test(|server, ctx| async move {
         let (user, _) = create_user(&ctx, "user").await;
-        let auth_config = ctx.config.auth.as_ref().unwrap();
-        let jwt_config = auth_config.jwt.as_ref().unwrap();
+        let expired_session = create_session_for_user(&ctx, &user, 1).await;
+        // Force expiry immediately in Postgres (keeping expires_at > created_at check intact).
+        let exp_stmt = Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE user_sessions SET created_at = now() - interval '2 hours', expires_at = now() - interval '1 minute' WHERE user_id = $1",
+            vec![user.id.into()],
+        );
+        ctx.db.execute_raw(exp_stmt).await.expect("expire session");
 
-        // Generate token with 1 second expiration and wait 2 seconds
-        let expired_token = user
-            .generate_jwt(&jwt_config.secret, 1)
-            .expect("generate token");
-        tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
-
-        let client = TestClient::new(&server, Some(&expired_token));
+        let client = TestClient::new(&server, Some(&expired_session));
         let res = client.get("/api/v1/me").await;
         assert_status_code(&res, 401);
         assert_error_code(&res, "unauthorized");
@@ -51,24 +51,31 @@ async fn test_b08_01_expired_jwt_rejected_401() {
 
 #[tokio::test]
 #[serial]
-async fn test_b08_02_malformed_jwt_rejected_401() {
+async fn test_b08_02_malformed_session_cookie_and_bearer_rejected_401() {
     run_test(|server, _ctx| async move {
-        // Random malformed string
-        let malformed_token = "eyMalFormatted.JwtTokenPayloadHeader.InvalidSignature123";
-        let client = TestClient::new(&server, Some(malformed_token));
-        let res = client.get("/api/v1/me").await;
-        assert_status_code(&res, 401);
-        assert_error_code(&res, "unauthorized");
+        let bad_cookie_res = server
+            .get("/api/v1/me")
+            .add_header("cookie", "eh_session=not-a-valid-session-secret")
+            .await;
+        assert_status_code(&bad_cookie_res, 401);
+        assert_error_code(&bad_cookie_res, "unauthorized");
+
+        // Legacy Authorization: Bearer must never authenticate anymore.
+        let bearer_res = server
+            .get("/api/v1/me")
+            .authorization_bearer("eyMalFormatted.JwtTokenPayloadHeader.InvalidSignature123")
+            .await;
+        assert_status_code(&bearer_res, 401);
+        assert_error_code(&bearer_res, "unauthorized");
     })
     .await;
 }
 
 #[tokio::test]
 #[serial]
-async fn test_b08_03_nonexistent_user_pid_jwt_rejected_401() {
+async fn test_b08_03_nonexistent_user_session_rejected_401() {
     run_test(|server, ctx| async move {
-        // Create user, generate token, then delete user from DB
-        let (user, token) = create_user(&ctx, "user").await;
+        let (user, session) = create_user(&ctx, "user").await;
         let del_stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             "DELETE FROM users WHERE id = $1",
@@ -76,7 +83,7 @@ async fn test_b08_03_nonexistent_user_pid_jwt_rejected_401() {
         );
         ctx.db.execute_raw(del_stmt).await.expect("delete user");
 
-        let client = TestClient::new(&server, Some(&token));
+        let client = TestClient::new(&server, Some(&session));
         let res = client.get("/api/v1/me").await;
         assert_status_code(&res, 401);
         assert_error_code(&res, "unauthorized");
@@ -97,7 +104,7 @@ async fn test_b08_04_suspended_user_access_rejected() {
         );
         ctx.db.execute_raw(suspend_stmt).await.expect("suspend user");
 
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
         let res = client.get("/api/v1/me").await;
         let code = res.status_code().as_u16();
         assert!(
@@ -110,11 +117,12 @@ async fn test_b08_04_suspended_user_access_rejected() {
 
 #[tokio::test]
 #[serial]
-async fn test_b08_05_empty_bearer_token_rejected_401() {
+async fn test_b08_05_empty_session_cookie_rejected_401() {
     run_test(|server, _ctx| async move {
-        // Empty token string
-        let client = TestClient::new(&server, Some(""));
-        let res = client.get("/api/v1/me").await;
+        let res = server
+            .get("/api/v1/me")
+            .add_header("cookie", "eh_session=")
+            .await;
         assert_status_code(&res, 401);
         assert_error_code(&res, "unauthorized");
     })
@@ -131,7 +139,7 @@ async fn test_b09_01_create_event_empty_title_fails_validation_400() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let params = CreateTestEventParams::default().with_title("");
-        let res = create_draft_event(&server, &admin.token, &params).await;
+        let res = create_draft_event(&server, &admin.session, &params).await;
         assert_status_code(&res, 400);
     })
     .await;
@@ -147,7 +155,7 @@ async fn test_b09_02_create_event_starts_at_in_past_fails_validation_400() {
         params.starts_at = past.to_rfc3339();
         params.ends_at = (past + chrono::Duration::hours(2)).to_rfc3339();
 
-        let res = create_draft_event(&server, &admin.token, &params).await;
+        let res = create_draft_event(&server, &admin.session, &params).await;
         assert_status_code(&res, 400);
     })
     .await;
@@ -159,11 +167,11 @@ async fn test_b09_03_create_event_zero_or_negative_capacity_fails_validation_400
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let params_zero = CreateTestEventParams::default().with_capacity(0);
-        let res_zero = create_draft_event(&server, &admin.token, &params_zero).await;
+        let res_zero = create_draft_event(&server, &admin.session, &params_zero).await;
         assert_status_code(&res_zero, 400);
 
         let params_neg = CreateTestEventParams::default().with_capacity(-10);
-        let res_neg = create_draft_event(&server, &admin.token, &params_neg).await;
+        let res_neg = create_draft_event(&server, &admin.session, &params_neg).await;
         assert_status_code(&res_neg, 400);
     })
     .await;
@@ -174,7 +182,7 @@ async fn test_b09_03_create_event_zero_or_negative_capacity_fails_validation_400
 async fn test_b09_04_regular_user_cannot_create_event_403_forbidden() {
     run_test(|server, ctx| async move {
         let user = create_test_user(&ctx, "user").await;
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
         let params = CreateTestEventParams::default();
         let res = client.post("/api/v1/admin/events", &params).await;
         assert_status_code(&res, 403);
@@ -190,9 +198,10 @@ async fn test_b09_05_regular_user_cannot_edit_event_403_forbidden() {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
         let update_body = json!({ "title": "Hacked Title" });
         let res = user_client
             .patch(&format!("/api/v1/admin/events/{event_pid}"), &update_body)
@@ -215,14 +224,14 @@ async fn test_b10_01_registration_past_deadline_fails_409() {
         let user = create_test_user(&ctx, "user").await;
         let user_pending = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default()).await;
 
         // Reason validation boundary (`TC-APP-02`): missing/short reason rejected before deadline close
         let missing = send_post(
             &server,
             &format!("/api/v1/events/{event_pid}/registrations"),
             &json!({}),
-            Some(&user.token),
+            Some(&user.session),
         )
         .await;
         assert_status_code(&missing, 400);
@@ -231,20 +240,20 @@ async fn test_b10_01_registration_past_deadline_fails_409() {
             &server,
             &format!("/api/v1/events/{event_pid}/registrations"),
             &json!({ "reason": "short" }),
-            Some(&user.token),
+            Some(&user.session),
         )
         .await;
         assert_status_code(&too_short, 400);
         assert_error_code(&too_short, "validation_failed");
 
         // Pre-deadline application can still be approved after registration_closes_at (< starts_at, Q54/TC-APP-20)
-        let pending_id = apply_pending(&server, &event_pid, &user_pending.token).await;
+        let pending_id = apply_pending(&server, &event_pid, &user_pending.session).await;
 
         // Manually close registration in the past (while starts_at stays in future)
         let past = Utc::now() - chrono::Duration::hours(1);
         let update_stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "UPDATE events SET registration_closes_at = $1 WHERE pid = $2",
+            "UPDATE events SET registration_closes_at = $1, speaker_application_closes_at = LEAST(speaker_application_closes_at, $1) WHERE pid = $2",
             vec![past.into(), Uuid::parse_str(&event_pid).unwrap().into()],
         );
         ctx.db
@@ -252,11 +261,11 @@ async fn test_b10_01_registration_past_deadline_fails_409() {
             .await
             .expect("close registration");
 
-        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
+        let reg_res = apply_registration(&server, &event_pid, &user.session).await;
         assert_status_code(&reg_res, 409);
         assert_error_code(&reg_res, "event_not_open_for_registration");
 
-        let late_app = approve_registration(&server, &pending_id, &admin.token).await;
+        let late_app = approve_registration(&server, &pending_id, &admin.session).await;
         assert_status_code(&late_app, 200);
     })
     .await;
@@ -264,7 +273,7 @@ async fn test_b10_01_registration_past_deadline_fails_409() {
 
 #[tokio::test]
 #[serial]
-async fn test_b10_02_registration_when_capacity_reached_fails_event_full_409() {
+async fn test_b10_02_registration_when_target_reached_still_creates_pending() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user1 = create_test_user(&ctx, "user").await;
@@ -272,16 +281,14 @@ async fn test_b10_02_registration_when_capacity_reached_fails_event_full_409() {
 
         // Event with capacity = 1
         let params = CreateTestEventParams::default().with_capacity(1);
-        let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;
+        let (event_pid, _) = create_published_event(&server, &admin.session, &params).await;
 
         // User 1 applies and is approved -> capacity 1/1 reached
-        let _reg1 = apply_and_approve(&server, &event_pid, &user1.token, &admin.token).await;
-        assert_eq!(registered_count(&server, &event_pid).await, 1);
+        let _reg1 = apply_and_approve(&server, &event_pid, &user1.session, &admin.session).await;
+        assert_eq!(registered_count(&ctx, &event_pid).await, 1);
 
-        // User 2 applies when capacity is already full -> 409 event_full
-        let reg2 = apply_registration(&server, &event_pid, &user2.token).await;
-        assert_status_code(&reg2, 409);
-        assert_error_code(&reg2, "event_full");
+        // User 2 still applies when the target is already reached -> 201 pending (no capacity check)
+        let _reg2 = apply_pending(&server, &event_pid, &user2.session).await;
     })
     .await;
 }
@@ -293,21 +300,22 @@ async fn test_b10_03_duplicate_registration_returns_409_already_registered() {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         // First application -> 201 pending
-        let reg_id = apply_pending(&server, &event_pid, &user.token).await;
+        let reg_id = apply_pending(&server, &event_pid, &user.session).await;
 
         // Second application while pending -> 409 already_applied (`TC-APP-16`)
-        let dup_pending = apply_registration(&server, &event_pid, &user.token).await;
+        let dup_pending = apply_registration(&server, &event_pid, &user.session).await;
         assert_status_code(&dup_pending, 409);
         assert_error_code(&dup_pending, "already_applied");
 
         // Admin approves -> registered; duplicate attempt -> 409 already_registered
-        let app_res = approve_registration(&server, &reg_id, &admin.token).await;
+        let app_res = approve_registration(&server, &reg_id, &admin.session).await;
         assert_status_code(&app_res, 200);
 
-        let reg2 = apply_registration(&server, &event_pid, &user.token).await;
+        let reg2 = apply_registration(&server, &event_pid, &user.session).await;
         assert_status_code(&reg2, 409);
         assert_error_code(&reg2, "already_registered");
     })
@@ -316,47 +324,34 @@ async fn test_b10_03_duplicate_registration_returns_409_already_registered() {
 
 #[tokio::test]
 #[serial]
-async fn test_b10_04_cancellation_past_deadline_fails_409() {
+async fn test_b10_04_cancellation_allowed_past_old_deadline_until_start() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let user2 = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default()).await;
 
         // User 1 gets approved (`registered`), User 2 stays `pending`
-        let reg_id = apply_and_approve(&server, &event_pid, &user.token, &admin.token).await;
-        let pending_id = apply_pending(&server, &event_pid, &user2.token).await;
+        let reg_id = apply_and_approve(&server, &event_pid, &user.session, &admin.session).await;
+        let pending_id = apply_pending(&server, &event_pid, &user2.session).await;
 
-        // Expire cancellation_deadline in DB (starts_at remains in future)
-        let past = Utc::now() - chrono::Duration::hours(2);
-        let update_stmt = Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            "UPDATE events SET cancellation_deadline = $1 WHERE pid = $2",
-            vec![past.into(), Uuid::parse_str(&event_pid).unwrap().into()],
-        );
-        ctx.db
-            .execute_raw(update_stmt)
-            .await
-            .expect("expire cancellation deadline");
+        // Curated flow: a registered attendee may cancel until `starts_at` (there is no cancellation deadline)
+        let cancel_res = cancel_registration(&server, &reg_id, &user.session).await;
+        assert_status_code(&cancel_res, 200);
 
-        // Cancel confirmed registration past cancellation_deadline -> 409 cancellation_window_closed
-        let cancel_res = cancel_registration(&server, &reg_id, &user.token).await;
-        assert_status_code(&cancel_res, 409);
-        assert_error_code(&cancel_res, "cancellation_window_closed");
-
-        // Withdraw pending application past cancellation_deadline (before starts_at) -> 200 OK (Q58)
-        let withdraw_res = cancel_registration(&server, &pending_id, &user2.token).await;
+        // Withdraw a pending application before starts_at -> 200 OK (Q58)
+        let withdraw_res = cancel_registration(&server, &pending_id, &user2.session).await;
         assert_status_code(&withdraw_res, 200);
 
         // Pending withdrawal after starts_at -> 409 withdrawal_window_closed (`TC-APP-19`)
         let user3 = create_test_user(&ctx, "user").await;
-        let pending_id3 = apply_pending(&server, &event_pid, &user3.token).await;
+        let pending_id3 = apply_pending(&server, &event_pid, &user3.session).await;
         let past_start_ts = Utc::now() - chrono::Duration::minutes(30);
         let earlier_deadline = past_start_ts - chrono::Duration::hours(1);
         let past_start = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "UPDATE events SET starts_at = $1, ends_at = $2, registration_closes_at = $3, cancellation_deadline = $3, speaker_application_closes_at = $3, speaker_materials_closes_at = $3 WHERE pid = $4",
+            "UPDATE events SET starts_at = $1, ends_at = $2, registration_closes_at = $3, speaker_application_closes_at = $3, speaker_materials_closes_at = $3 WHERE pid = $4",
             vec![
                 past_start_ts.into(),
                 (Utc::now() + chrono::Duration::hours(2)).into(),
@@ -369,7 +364,7 @@ async fn test_b10_04_cancellation_past_deadline_fails_409() {
             .await
             .expect("move starts_at to past");
 
-        let late_withdraw = cancel_registration(&server, &pending_id3, &user3.token).await;
+        let late_withdraw = cancel_registration(&server, &pending_id3, &user3.session).await;
         assert_status_code(&late_withdraw, 409);
         assert_error_code(&late_withdraw, "withdrawal_window_closed");
     })
@@ -383,17 +378,18 @@ async fn test_b10_05_cancelled_registration_can_be_reactivated() {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         // 1. Apply + Approve -> registered
-        let reg_id = apply_and_approve(&server, &event_pid, &user.token, &admin.token).await;
+        let reg_id = apply_and_approve(&server, &event_pid, &user.session, &admin.session).await;
 
         // 2. Cancel
-        let cancel_res = cancel_registration(&server, &reg_id, &user.token).await;
+        let cancel_res = cancel_registration(&server, &reg_id, &user.session).await;
         assert_status_code(&cancel_res, 200);
 
         // 3. Re-apply in v1.4 -> 201 pending with a NEW participation ID (no silent reactivation)
-        let reapply_res = apply_registration(&server, &event_pid, &user.token).await;
+        let reapply_res = apply_registration(&server, &event_pid, &user.session).await;
         assert_status_code(&reapply_res, 201);
         let new_reg_json: Value = parse_json(&reapply_res);
         assert_eq!(new_reg_json["status"], "pending");
@@ -408,15 +404,16 @@ async fn test_b10_05_cancelled_registration_can_be_reactivated() {
 
 #[tokio::test]
 #[serial]
-async fn test_b11_01_active_speaker_cannot_register_as_attendee_409() {
+async fn test_b11_01_pending_speaker_proposal_does_not_block_attendee_application() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         // User submits speaker proposal
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
         let sub_res = client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -425,36 +422,34 @@ async fn test_b11_01_active_speaker_cannot_register_as_attendee_409() {
             .await;
         assert_status_code(&sub_res, 201);
 
-        // User attempts to apply as attendee -> 409 participation_conflict
-        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
-        assert_status_code(&reg_res, 409);
-        assert_error_code(&reg_res, "participation_conflict");
+        // A pending speaker proposal does not block an attendee application (independent rows)
+        let _reg_id = apply_pending(&server, &event_pid, &user.session).await;
     })
     .await;
 }
 
 #[tokio::test]
 #[serial]
-async fn test_b11_02_active_attendee_cannot_submit_speaker_proposal_409() {
+async fn test_b11_02_active_attendee_can_submit_speaker_proposal() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         // User applies as attendee (`pending` is active)
-        let _reg_id = apply_pending(&server, &event_pid, &user.token).await;
+        let _reg_id = apply_pending(&server, &event_pid, &user.session).await;
 
-        // User attempts to submit speaker proposal -> 409 participation_conflict
-        let client = TestClient::new(&server, Some(&user.token));
+        // An active attendee application does not block an independent speaker proposal.
+        let client = TestClient::new(&server, Some(&user.session));
         let sub_res = client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
                 &json!({ "topic_title": "Conflicting Proposal" }),
             )
             .await;
-        assert_status_code(&sub_res, 409);
-        assert_error_code(&sub_res, "participation_conflict");
+        assert_status_code(&sub_res, 201);
     })
     .await;
 }
@@ -466,10 +461,11 @@ async fn test_b11_03_rejected_speaker_can_register_as_attendee() {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         // 1. Submit proposal
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
         let sub_res = client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -482,7 +478,7 @@ async fn test_b11_03_rejected_speaker_can_register_as_attendee() {
             .to_string();
 
         // 2. Admin rejects proposal
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
         let reject_res = admin_client
             .post(
                 &format!("/api/v1/admin/speaker-submissions/{sub_id}/reject"),
@@ -492,7 +488,7 @@ async fn test_b11_03_rejected_speaker_can_register_as_attendee() {
         assert_status_code(&reject_res, 200);
 
         // 3. User applies as attendee -> 201 OK (pending)
-        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
+        let reg_res = apply_registration(&server, &event_pid, &user.session).await;
         assert_status_code(&reg_res, 201);
         assert_eq!(parse_json::<Value>(&reg_res)["status"], "pending");
     })
@@ -506,10 +502,11 @@ async fn test_b11_04_withdrawn_speaker_can_register_as_attendee() {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         // 1. Submit proposal
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
         let sub_res = client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -531,7 +528,7 @@ async fn test_b11_04_withdrawn_speaker_can_register_as_attendee() {
         assert_status_code(&withdraw_res, 200);
 
         // 3. Apply as attendee -> 201 OK (pending)
-        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
+        let reg_res = apply_registration(&server, &event_pid, &user.session).await;
         assert_status_code(&reg_res, 201);
         assert_eq!(parse_json::<Value>(&reg_res)["status"], "pending");
     })
@@ -545,17 +542,18 @@ async fn test_b11_05_cancelled_attendee_can_submit_speaker_proposal() {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         // 1. Apply as attendee
-        let reg_id = apply_pending(&server, &event_pid, &user.token).await;
+        let reg_id = apply_pending(&server, &event_pid, &user.session).await;
 
         // 2. Withdraw/cancel registration
-        let cancel_res = cancel_registration(&server, &reg_id, &user.token).await;
+        let cancel_res = cancel_registration(&server, &reg_id, &user.session).await;
         assert_status_code(&cancel_res, 200);
 
         // 3. Submit speaker proposal -> 201 OK
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
         let sub_res = client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -578,7 +576,8 @@ async fn test_b12_01_proposal_past_speaker_application_closes_at_fails_409() {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         // Expire speaker_application_closes_at
         let past = Utc::now() - chrono::Duration::hours(1);
@@ -592,7 +591,7 @@ async fn test_b12_01_proposal_past_speaker_application_closes_at_fails_409() {
             .await
             .expect("close speaker applications");
 
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
         let sub_res = client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -612,7 +611,8 @@ async fn test_b12_02_proposal_when_speaker_applications_disabled_fails_409() {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         // Disable speaker applications
         let update_stmt = Statement::from_sql_and_values(
@@ -625,7 +625,7 @@ async fn test_b12_02_proposal_when_speaker_applications_disabled_fails_409() {
             .await
             .expect("disable speaker applications");
 
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
         let sub_res = client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -645,9 +645,10 @@ async fn test_b12_03_edit_proposal_after_approval_fails_409() {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
         let sub_res = client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -660,7 +661,7 @@ async fn test_b12_03_edit_proposal_after_approval_fails_409() {
             .to_string();
 
         // Admin approves
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
         admin_client
             .post::<Value>(
                 &format!("/api/v1/admin/speaker-submissions/{sub_id}/approve"),
@@ -688,9 +689,10 @@ async fn test_b12_04_edit_proposal_after_rejection_fails_409() {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
         let sub_res = client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -703,7 +705,7 @@ async fn test_b12_04_edit_proposal_after_rejection_fails_409() {
             .to_string();
 
         // Admin rejects
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
         admin_client
             .post(
                 &format!("/api/v1/admin/speaker-submissions/{sub_id}/reject"),
@@ -731,9 +733,10 @@ async fn test_b12_05_withdraw_rejected_proposal_fails_409() {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
         let sub_res = client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -746,7 +749,7 @@ async fn test_b12_05_withdraw_rejected_proposal_fails_409() {
             .to_string();
 
         // Admin rejects
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
         admin_client
             .post(
                 &format!("/api/v1/admin/speaker-submissions/{sub_id}/reject"),
@@ -777,10 +780,11 @@ async fn test_b13_01_admin_self_review_approval_fails_403() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         // Admin submits proposal
-        let client = TestClient::new(&server, Some(&admin.token));
+        let client = TestClient::new(&server, Some(&admin.session));
         let sub_res = client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -811,9 +815,10 @@ async fn test_b13_02_admin_self_review_rejection_fails_403() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
-        let client = TestClient::new(&server, Some(&admin.token));
+        let client = TestClient::new(&server, Some(&admin.session));
         let sub_res = client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -845,9 +850,10 @@ async fn test_b13_03_rejection_without_review_note_fails_400() {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
         let sub_res = client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -860,7 +866,7 @@ async fn test_b13_03_rejection_without_review_note_fails_400() {
             .to_string();
 
         // Admin attempts reject without review_note -> 400 validation_failed
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
         let reject_res = admin_client
             .post::<Value>(
                 &format!("/api/v1/admin/speaker-submissions/{sub_id}/reject"),
@@ -879,9 +885,10 @@ async fn test_b13_04_rejection_with_note_exceeding_1000_chars_fails_400() {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
         let sub_res = client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -895,7 +902,7 @@ async fn test_b13_04_rejection_with_note_exceeding_1000_chars_fails_400() {
 
         // Note of 1001 chars (>1000)
         let long_note = "n".repeat(1001);
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
         let reject_res = admin_client
             .post(
                 &format!("/api/v1/admin/speaker-submissions/{sub_id}/reject"),
@@ -917,10 +924,10 @@ async fn test_b13_05_approve_when_max_speakers_reached_fails_409() {
 
         // Event with max_speakers = 1
         let params = CreateTestEventParams::default().with_max_speakers(Some(1));
-        let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;
+        let (event_pid, _) = create_published_event(&server, &admin.session, &params).await;
 
         // User 1 submits and is approved
-        let client1 = TestClient::new(&server, Some(&user1.token));
+        let client1 = TestClient::new(&server, Some(&user1.session));
         let sub1 = client1
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -932,7 +939,7 @@ async fn test_b13_05_approve_when_max_speakers_reached_fails_409() {
             .unwrap()
             .to_string();
 
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
         let app1 = admin_client
             .post::<Value>(
                 &format!("/api/v1/admin/speaker-submissions/{sub1_id}/approve"),
@@ -942,7 +949,7 @@ async fn test_b13_05_approve_when_max_speakers_reached_fails_409() {
         assert_status_code(&app1, 200);
 
         // User 2 submits proposal
-        let client2 = TestClient::new(&server, Some(&user2.token));
+        let client2 = TestClient::new(&server, Some(&user2.session));
         let sub2 = client2
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -954,7 +961,7 @@ async fn test_b13_05_approve_when_max_speakers_reached_fails_409() {
             .unwrap()
             .to_string();
 
-        // Admin attempts to approve 2nd proposal -> 409 speaker_limit_reached
+        // Admin sees an advisory warning, then confirms the over-limit approval.
         let app2 = admin_client
             .post::<Value>(
                 &format!("/api/v1/admin/speaker-submissions/{sub2_id}/approve"),
@@ -962,7 +969,14 @@ async fn test_b13_05_approve_when_max_speakers_reached_fails_409() {
             )
             .await;
         assert_status_code(&app2, 409);
-        assert_error_code(&app2, "speaker_limit_reached");
+        assert_error_code(&app2, "confirmation_required");
+        let app2_confirmed = admin_client
+            .post::<Value>(
+                &format!("/api/v1/admin/speaker-submissions/{sub2_id}/approve"),
+                &json!({ "confirm_over_limit": true }),
+            )
+            .await;
+        assert_status_code(&app2_confirmed, 200);
     })
     .await;
 }
@@ -977,7 +991,7 @@ async fn test_b14_01_draft_event_program_returns_404() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let draft_res =
-            create_draft_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_draft_event(&server, &admin.session, &CreateTestEventParams::default()).await;
         assert_status_code(&draft_res, 201);
         let event_pid = parse_json::<Value>(&draft_res)["id"]
             .as_str()
@@ -1003,7 +1017,8 @@ async fn test_b14_02_event_with_zero_approved_speakers_returns_empty_list() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         let res = send_get(
             &server,
@@ -1031,10 +1046,11 @@ async fn test_b14_03_pending_and_rejected_topics_excluded_from_program() {
         let user1 = create_test_user(&ctx, "user").await;
         let user2 = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         // User 1 submits pending proposal
-        let client1 = TestClient::new(&server, Some(&user1.token));
+        let client1 = TestClient::new(&server, Some(&user1.session));
         client1
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -1043,7 +1059,7 @@ async fn test_b14_03_pending_and_rejected_topics_excluded_from_program() {
             .await;
 
         // User 2 submits proposal, admin rejects it
-        let client2 = TestClient::new(&server, Some(&user2.token));
+        let client2 = TestClient::new(&server, Some(&user2.session));
         let sub2 = client2
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -1055,7 +1071,7 @@ async fn test_b14_03_pending_and_rejected_topics_excluded_from_program() {
             .unwrap()
             .to_string();
 
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
         admin_client
             .post(
                 &format!("/api/v1/admin/speaker-submissions/{sub2_id}/reject"),
@@ -1090,7 +1106,8 @@ async fn test_b14_04_pagination_page_zero_or_negative_handled() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         let res_zero = send_get(
             &server,
@@ -1125,7 +1142,8 @@ async fn test_b14_05_pagination_excessive_page_size_clamped_or_handled() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         let res = send_get(
             &server,

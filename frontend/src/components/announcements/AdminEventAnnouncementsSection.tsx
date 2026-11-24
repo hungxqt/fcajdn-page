@@ -63,11 +63,12 @@ function readCooldownSeconds(err: ApiError): number {
 }
 
 function audienceRecipientCount(event: EventView, audience: AnnouncementAudience): number {
+  const registeredCount = event.registered_count ?? 0;
   switch (audience) {
     case 'all_confirmed':
-      return event.registered_count + event.approved_speaker_count;
+      return registeredCount + event.approved_speaker_count;
     case 'confirmed_attendees':
-      return event.registered_count;
+      return registeredCount;
     case 'approved_speakers':
       return event.approved_speaker_count;
   }

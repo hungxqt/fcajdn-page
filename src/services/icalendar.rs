@@ -159,7 +159,7 @@ pub fn build_event_ics(input: &EventIcsInput<'_>) -> Result<String, AppError> {
             join_physical_venue(event.venue_name.as_deref(), event.venue_address.as_deref())
         }
         LocationType::Online => authorized_online_url
-            .unwrap_or("Trực tuyến (xem liên kết trong ứng dụng)")
+            .unwrap_or("Online (see the link in the app)")
             .to_string(),
     };
 
@@ -171,12 +171,12 @@ pub fn build_event_ics(input: &EventIcsInput<'_>) -> Result<String, AppError> {
 
     let mut description_raw = String::new();
     description_raw.push_str(event.description.trim());
-    description_raw.push_str("\n\nMúi giờ sự kiện: ");
+    description_raw.push_str("\n\nEvent timezone: ");
     description_raw.push_str(event.timezone.trim());
-    description_raw.push_str("\nTrang sự kiện: ");
+    description_raw.push_str("\nEvent page: ");
     description_raw.push_str(&event_url);
     if let Some(url) = authorized_online_url {
-        description_raw.push_str("\nLiên kết trực tuyến: ");
+        description_raw.push_str("\nOnline link: ");
         description_raw.push_str(url);
     }
 
@@ -230,22 +230,23 @@ mod tests {
             id: 42,
             pid: Uuid::parse_str("a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d").unwrap(),
             title: "Rust & PostgreSQL Sharing".to_string(),
-            description: "Chia sẻ kỹ thuật chuyên sâu.".to_string(),
+            description: "In-depth technical sharing.".to_string(),
             starts_at: starts,
             ends_at: ends,
             timezone: "Asia/Ho_Chi_Minh".to_string(),
             location_type: location_type.to_string(),
-            venue_name: Some("Hội trường tầng 5".to_string()),
-            venue_address: Some("123 Nguyễn Văn Linh, Đà Nẵng".to_string()),
+            venue_name: Some("Conference Room, Floor 5".to_string()),
+            venue_address: Some("123 Nguyen Van Linh Street, Da Nang".to_string()),
             online_url: Some("https://meet.example.test/secret-room-99".to_string()),
             capacity: 100,
-            venue_capacity_limit: None,
+            venue_capacity_limit: 100_000,
+            registration_opens_at: None,
+            selection_criteria_note: None,
+            finalized_at: None,
+            finalized_by: None,
+            finalize_reminder_sent_at: None,
             registered_count: 10,
-            general_registered_count: 10,
-            extra_registered_count: 0,
-            allocated_extra_count: 0,
             registration_closes_at: None,
-            cancellation_deadline: None,
             speaker_applications_enabled: true,
             speaker_application_closes_at: None,
             speaker_materials_closes_at: None,
@@ -293,12 +294,11 @@ mod tests {
     }
 
     #[test]
-    fn lines_end_with_crlf_and_never_exceed_75_utf8_bytes_across_vietnamese_multibyte_text() {
+    fn lines_end_with_crlf_and_never_exceed_75_utf8_bytes_with_multibyte_text() {
         let mut ev = sample_event("published", "hybrid", 3);
         ev.title =
-            "Sự kiện chia sẻ kỹ thuật Rust & PostgreSQL chuyên sâu tại Đà Nẵng lần thứ 12 năm 2026"
-                .to_string();
-        ev.description = "Nội dung chi tiết: tối ưu hóa truy vấn, kiểm soát đồng thời (MVCC), zero-downtime migrations với lock_timeout và NOT VALID constraints trên hệ thống thực tế.".repeat(3);
+            "The 12th in-depth Rust and PostgreSQL technical event in Da Nang, 2026".to_string();
+        ev.description = "Details: query optimization, concurrency control (MVCC), and zero-downtime migrations with lock_timeout and NOT VALID constraints in production systems.".repeat(3);
 
         let now = Utc.with_ymd_and_hms(2026, 12, 1, 9, 15, 30).unwrap();
         let ics = build_event_ics(&EventIcsInput {
@@ -317,7 +317,10 @@ mod tests {
             .iter()
             .find(|l| l.starts_with("SUMMARY:"))
             .expect("SUMMARY line");
-        assert_eq!(summary, &format!("SUMMARY:{}", ev.title));
+        assert_eq!(
+            summary,
+            &format!("SUMMARY:{}", ev.title.replace(',', "\\,"))
+        );
         assert!(unfolded.contains(&"DTSTART:20261220T020000Z".to_string()));
         assert!(unfolded.contains(&"DTEND:20261220T053000Z".to_string()));
         assert!(unfolded.contains(&"DTSTAMP:20261201T091530Z".to_string()));
@@ -374,9 +377,7 @@ mod tests {
         .unwrap();
         let guest_lines = unfold_ics(&guest_ics);
         assert!(!guest_lines.iter().any(|l| l.contains(secret)));
-        assert!(
-            guest_lines.contains(&"LOCATION:Trực tuyến (xem liên kết trong ứng dụng)".to_string())
-        );
+        assert!(guest_lines.contains(&"LOCATION:Online (see the link in the app)".to_string()));
 
         // Authorized viewer -> online_url present in LOCATION (for online) and DESCRIPTION, never URL.
         let auth_ics = build_event_ics(&EventIcsInput {

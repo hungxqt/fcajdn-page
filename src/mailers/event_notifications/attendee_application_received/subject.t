@@ -1,1 +1,1 @@
-Đã nhận đơn đăng ký tham dự: {{ event.title }}
+[FCAJ] We received your registration: {{ event.title }}

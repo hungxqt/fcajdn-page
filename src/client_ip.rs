@@ -50,9 +50,20 @@ impl MiddlewareLayer for ClientIpLog {
     }
 }
 
-/// Loco's default stack with [`ClientIpLog`] placed directly inside `remote_ip`.
+/// Loco's default stack with [`ClientIpLog`] placed directly inside `remote_ip`, credentialed
+/// [`AuthCorsLayer`] in the `cors` slot, and [`CsrfProtectionLayer`] inside `cors`.
 pub fn middleware_stack(ctx: &AppContext) -> Vec<Box<dyn MiddlewareLayer>> {
     let mut stack = loco_rs::controller::middleware::default_middleware_stack(ctx);
+    stack.replace(
+        "cors",
+        Box::new(crate::middleware::auth_security::AuthCorsLayer::new(ctx)),
+    );
+    stack.insert_before(
+        "cors",
+        Box::new(crate::middleware::auth_security::CsrfProtectionLayer::new(
+            ctx,
+        )),
+    );
     stack.insert_before("remote_ip", Box::new(ClientIpLog));
     // SEC-06: same slot and switch as Loco's `logger`, but the span has no query string and no UA.
     stack.replace(

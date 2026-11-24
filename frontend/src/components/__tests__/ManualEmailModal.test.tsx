@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { EMAIL_NOTIFICATION_TYPES, emailSkippedReasonLabel } from '../../lib/format';
 import { MANUAL_EMAIL_CATALOG, ManualEmailModal } from '../admin/ManualEmailModal';
 import { AdminNotificationsPage } from '../../pages/admin/AdminNotificationsPage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { AdminEmailView, ManualDispatchPayload } from '../../types/api';
 
 function jsonResponse(body: unknown, status = 200) {
@@ -18,16 +18,16 @@ function jsonResponse(body: unknown, status = 200) {
 
 describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations', () => {
   beforeEach(() => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
   });
 
   afterEach(() => {
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 
   it('exposes all operational and preview email types including speaker_submission_revision_requested, validates preconditions, dispatches Auth/Single/Audience emails, and runs CSP-safe Preview/Test-send', async () => {
-    expect(MANUAL_EMAIL_CATALOG).toHaveLength(21);
+    expect(MANUAL_EMAIL_CATALOG).toHaveLength(18);
     for (const notifType of EMAIL_NOTIFICATION_TYPES) {
       expect(MANUAL_EMAIL_CATALOG.some((item) => item.value === notifType)).toBe(true);
     }
@@ -35,9 +35,6 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
       'A newer event schedule is available',
     );
     expect(emailSkippedReasonLabel('opted_out')).toBe('Recipient opted out of notifications');
-    expect(emailSkippedReasonLabel('allocation_status_changed')).toBe(
-      'Extra slot status changed',
-    );
 
     const dispatchCalls: ManualDispatchPayload[] = [];
     const previewCalls: Record<string, unknown>[] = [];
@@ -85,7 +82,6 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
               registered_count: 45,
               seats_remaining: 155,
               registration_closes_at: null,
-              cancellation_deadline: null,
               speaker_application_window: { enabled: true, closes_at: null, is_open: true },
               speaker_materials_closes_at: null,
               max_speakers: 5,
@@ -175,7 +171,7 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
     );
 
     const selectType = screen.getByLabelText(/Operational email type/i) as HTMLSelectElement;
-    expect(selectType.querySelectorAll('option')).toHaveLength(18);
+    expect(selectType.querySelectorAll('option')).toHaveLength(16);
     expect(selectType.querySelectorAll('optgroup')).toHaveLength(3);
     expect(
       selectType.querySelector('option[value="speaker_submission_revision_requested"]'),
@@ -258,17 +254,17 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
       submission_id: 'sub-rev-42',
     });
 
-    // 3. Switch to Tab 2: Preview & Test Send (all 21 backend ManualEmailKind options)
+    // 3. Switch to Tab 2: Preview & Test Send (every live + previewOnly ManualEmailKind option)
     fireEvent.click(screen.getByRole('tab', { name: /Preview & test send/i }));
     const previewTypeSelect = screen.getByLabelText(/Email template to test/i) as HTMLSelectElement;
-    expect(previewTypeSelect.querySelectorAll('option')).toHaveLength(21);
-    expect(previewTypeSelect.querySelectorAll('optgroup')).toHaveLength(4);
+    expect(previewTypeSelect.querySelectorAll('option')).toHaveLength(18);
+    expect(previewTypeSelect.querySelectorAll('optgroup')).toHaveLength(3);
     expect(
       previewTypeSelect.querySelector('option[value="speaker_submission_revision_requested"]'),
     ).not.toBeNull();
-    expect(
-      previewTypeSelect.querySelector('option[value="extra_slot_allocated"]'),
-    ).not.toBeNull();
+    for (const retired of ['extra_slot_allocated', 'waitlist_joined', 'speaker_fallback_unavailable']) {
+      expect(previewTypeSelect.querySelector(`option[value="${retired}"]`)).toBeNull();
+    }
 
     fireEvent.change(previewTypeSelect, { target: { value: 'speaker_submission_reviewed' } });
     fireEvent.change(screen.getByLabelText(/Review decision/i), {
@@ -340,7 +336,7 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
       {
         id: 'em-failed',
         recipient_email: 'fail@example.com',
-        notification_type: 'waitlist_promoted',
+        notification_type: 'event_cancelled',
         status: 'failed',
         attempts: 3,
         last_error_code: 'smtp_421',

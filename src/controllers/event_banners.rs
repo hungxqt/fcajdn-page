@@ -96,11 +96,11 @@ fn map_banner_err(err: EventBannerError) -> Result<Response> {
         EventBannerError::InvalidIfMatch => Ok(error_detail_response(
             StatusCode::BAD_REQUEST,
             "invalid_request",
-            "Yêu cầu không hợp lệ.",
+            "The request is invalid.",
             Some(json!({
                 "if_match": [{
                     "code": "invalid_precondition",
-                    "message": "Tiêu đề If-Match không hợp lệ."
+                    "message": "The If-Match header is invalid."
                 }]
             })),
             None,
@@ -108,7 +108,7 @@ fn map_banner_err(err: EventBannerError) -> Result<Response> {
         EventBannerError::PreconditionFailed { current_version } => Ok(error_detail_response(
             StatusCode::PRECONDITION_FAILED,
             "precondition_failed",
-            "Phiên bản ảnh bìa sự kiện đã thay đổi. Vui lòng tải lại trang và thử lại.",
+            "The event cover image has changed. Reload the page and try again.",
             Some(json!({
                 "banner_version": current_version.to_string(),
             })),
@@ -120,7 +120,7 @@ fn map_banner_err(err: EventBannerError) -> Result<Response> {
         } => Ok(error_detail_response(
             StatusCode::CONFLICT,
             "concurrent_upload_in_progress",
-            "Đang có một lần tải ảnh bìa sự kiện khác chưa hoàn tất.",
+            "Another event cover image upload is already in progress.",
             Some(json!({
                 "upload": {
                     "attempt_id": attempt_id,
@@ -132,7 +132,7 @@ fn map_banner_err(err: EventBannerError) -> Result<Response> {
         EventBannerError::UploadExpired { attempt_id } => Ok(error_detail_response(
             StatusCode::CONFLICT,
             "banner_upload_expired",
-            "Phiên tải ảnh bìa sự kiện đã hết hạn.",
+            "The event cover image upload has expired.",
             attempt_id.map(|id| {
                 json!({
                     "upload": {
@@ -147,14 +147,14 @@ fn map_banner_err(err: EventBannerError) -> Result<Response> {
         EventBannerError::UploadRetired => Ok(error_detail_response(
             StatusCode::CONFLICT,
             "banner_upload_retired",
-            "Phiên tải ảnh bìa sự kiện này đã kết thúc và không thể tiếp tục.",
+            "This event cover image upload has ended and cannot be resumed.",
             None,
             None,
         )),
         EventBannerError::BannerUnavailable => Ok(error_detail_response(
             StatusCode::NOT_FOUND,
             "banner_unavailable",
-            "Ảnh bìa sự kiện hiện không khả dụng.",
+            "The event cover image is currently unavailable.",
             None,
             None,
         )),
@@ -163,7 +163,7 @@ fn map_banner_err(err: EventBannerError) -> Result<Response> {
         } => Ok(error_detail_response(
             StatusCode::TOO_MANY_REQUESTS,
             "too_many_requests",
-            "Bạn thao tác quá nhanh. Vui lòng chờ một lát rồi thử lại.",
+            "You are doing that too quickly. Wait a moment and try again.",
             None,
             Some(retry_after_seconds.max(1).to_string()),
         )),
@@ -285,7 +285,19 @@ async fn show(
     let download =
         match event_banners::fetch_banner_bytes(&ctx, viewer, &event_id, &banner_id).await {
             Ok(res) => res,
-            Err(err) => return map_banner_err(err),
+            Err(err) => {
+                let mut resp = match map_banner_err(err) {
+                    Ok(r) => r,
+                    Err(loco_err) => loco_err.into_response(),
+                };
+                resp.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    header::HeaderValue::from_static("private, no-store"),
+                );
+                resp.headers_mut()
+                    .insert(header::VARY, header::HeaderValue::from_static("Cookie"));
+                return Ok(resp);
+            }
         };
 
     let if_none_match = headers
@@ -332,10 +344,7 @@ async fn show(
             header::CACHE_CONTROL,
             header::HeaderValue::from_static("private, no-store"),
         );
-        res_headers.insert(
-            header::VARY,
-            header::HeaderValue::from_static("Authorization"),
-        );
+        res_headers.insert(header::VARY, header::HeaderValue::from_static("Cookie"));
     }
 
     Ok(response)

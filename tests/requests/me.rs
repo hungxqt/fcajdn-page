@@ -8,16 +8,17 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    create_legacy_verified_user, create_manual_verified_user, create_user, login,
-    plant_reset_token, reload, TEST_PASSWORD,
+    create_legacy_verified_user, create_manual_verified_user, create_user,
+    create_user_without_profile, extract_session_from_login_response, fetch_guest_csrf, guest_post,
+    login, plant_reset_token, reload, TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 fn json_body(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
 }
 
-async fn me(request: &TestServer, token: &str) -> (u16, Value) {
-    let response = request.get("/api/v1/me").authorization_bearer(token).await;
+async fn me(request: &TestServer, session: &TestSession) -> (u16, Value) {
+    let response = request.get("/api/v1/me").with_session(session).await;
     (response.status_code().as_u16(), json_body(&response.text()))
 }
 
@@ -80,7 +81,7 @@ async fn patch_me_updates_and_trims_the_name() {
 
         let response = request
             .patch("/api/v1/me")
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&json!({"name": "  Trần Minh  "}))
             .await;
         assert_eq!(response.status_code(), 200, "{}", response.text());
@@ -92,7 +93,7 @@ async fn patch_me_updates_and_trims_the_name() {
         // No name: unchanged.
         let response = request
             .patch("/api/v1/me")
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&json!({}))
             .await;
         assert_eq!(response.status_code(), 200);
@@ -111,7 +112,7 @@ async fn patch_me_rejects_invalid_names_and_anonymous_callers() {
         for name in ["x", "   ", &"n".repeat(101)] {
             let response = request
                 .patch("/api/v1/me")
-                .authorization_bearer(&token)
+                .with_session(&token)
                 .json(&json!({"name": name}))
                 .await;
             assert_eq!(response.status_code(), 400, "name {name:?}");
@@ -120,8 +121,10 @@ async fn patch_me_rejects_invalid_names_and_anonymous_callers() {
             assert_eq!(body["errors"]["name"][0]["code"], "length");
         }
 
+        let guest = fetch_guest_csrf(&request).await;
         let response = request
             .patch("/api/v1/me")
+            .with_guest_csrf(&guest)
             .json(&json!({"name": "Valid"}))
             .await;
         assert_eq!(response.status_code(), 401);
@@ -140,14 +143,17 @@ async fn change_password_returns_a_new_session_and_revokes_the_old_one() {
 
         let response = request
             .post("/api/v1/me/password")
-            .authorization_bearer(&old_token)
+            .with_session(&old_token)
             .json(&json!({"current_password": TEST_PASSWORD, "new_password": new_password}))
             .await;
         assert_eq!(response.status_code(), 200, "{}", response.text());
         let body = json_body(&response.text());
-        assert_eq!(body["token_type"], "Bearer");
+        assert!(body.get("access_token").is_none());
+        assert!(body["csrf_token"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("a.")));
         assert_eq!(body["user"]["email"], "change@example.com");
-        let new_token = body["access_token"].as_str().unwrap().to_string();
+        let new_token = extract_session_from_login_response(&response, "eh_session");
 
         let after = reload(&ctx, user.id).await;
         assert_eq!(after.token_version, user.token_version + 1);
@@ -169,10 +175,12 @@ async fn change_password_returns_a_new_session_and_revokes_the_old_one() {
         );
 
         login(&request, "change@example.com", new_password).await;
-        let old_password = request
-            .post("/api/v1/auth/login")
-            .json(&json!({"email": "change@example.com", "password": TEST_PASSWORD}))
-            .await;
+        let old_password = guest_post(
+            &request,
+            "/api/v1/auth/login",
+            &json!({"email": "change@example.com", "password": TEST_PASSWORD}),
+        )
+        .await;
         assert_eq!(old_password.status_code(), 401);
     })
     .await;
@@ -190,7 +198,7 @@ async fn change_password_rejects_wrong_current_same_and_weak_passwords() {
             async move {
                 request
                     .post("/api/v1/me/password")
-                    .authorization_bearer(&token)
+                    .with_session(&token)
                     .json(&body)
                     .await
             }
@@ -216,8 +224,10 @@ async fn change_password_rejects_wrong_current_same_and_weak_passwords() {
         assert_eq!(after.password, user.password);
         assert_eq!(me(&request, &token).await.0, 200);
 
+        let guest = fetch_guest_csrf(&request).await;
         let anonymous = request
             .post("/api/v1/me/password")
+            .with_guest_csrf(&guest)
             .json(&json!({"current_password": TEST_PASSWORD, "new_password": "a long new passphrase"}))
             .await;
         assert_eq!(anonymous.status_code(), 401);
@@ -276,13 +286,15 @@ async fn me_login_and_password_change_include_active_avatar_and_verification_bad
         .await
         .unwrap();
 
-        let login_res = request
-            .post("/api/v1/auth/login")
-            .json(&json!({"email": "avatar-me@example.com", "password": TEST_PASSWORD}))
-            .await;
+        let login_res = guest_post(
+            &request,
+            "/api/v1/auth/login",
+            &json!({"email": "avatar-me@example.com", "password": TEST_PASSWORD}),
+        )
+        .await;
         assert_eq!(login_res.status_code(), 200, "{}", login_res.text());
         let login_body = json_body(&login_res.text());
-        let token = login_body["access_token"].as_str().unwrap().to_string();
+        let token = extract_session_from_login_response(&login_res, "eh_session");
 
         let expected_url = format!("/api/v1/users/{}/avatar/{}", user.pid, active_pid);
         let assert_avatar = |view: &Value| {
@@ -306,7 +318,7 @@ async fn me_login_and_password_change_include_active_avatar_and_verification_bad
 
         let patch_res = request
             .patch("/api/v1/me")
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&json!({"name": "Updated Name"}))
             .await;
         assert_eq!(patch_res.status_code(), 200);
@@ -314,7 +326,7 @@ async fn me_login_and_password_change_include_active_avatar_and_verification_bad
 
         let pw_res = request
             .post("/api/v1/me/password")
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&json!({"current_password": TEST_PASSWORD, "new_password": "new long passphrase 42"}))
             .await;
         assert_eq!(pw_res.status_code(), 200);
@@ -348,7 +360,9 @@ async fn me_login_and_password_change_include_active_avatar_and_verification_bad
 #[serial]
 async fn patch_me_updates_clears_and_normalizes_speaker_profile_fields() {
     request::<App, _, _>(|request, ctx| async move {
-        let user = create_user(&ctx, "speaker-profile@example.com", TEST_PASSWORD, true).await;
+        let user =
+            create_user_without_profile(&ctx, "speaker-profile@example.com", TEST_PASSWORD, true)
+                .await;
         let token = login(&request, "speaker-profile@example.com", TEST_PASSWORD).await;
 
         let (st, initial_me) = me(&request, &token).await;
@@ -361,7 +375,7 @@ async fn patch_me_updates_clears_and_normalizes_speaker_profile_fields() {
 
         let patched = request
             .patch("/api/v1/me")
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&json!({
                 "headline": "  Principal Engineer \n  ",
                 "default_speaker_bio": " Line 1\r\nLine 2 ",
@@ -390,7 +404,7 @@ async fn patch_me_updates_clears_and_normalizes_speaker_profile_fields() {
         // Empty `{}` patch is a true no-op (does not clear fields or bump updated_at).
         let noop = request
             .patch("/api/v1/me")
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&json!({}))
             .await;
         assert_eq!(noop.status_code(), 200, "{}", noop.text());
@@ -411,7 +425,7 @@ async fn patch_me_updates_clears_and_normalizes_speaker_profile_fields() {
         // Clearing via explicit null, empty string, and whitespace-only keeps untouched fields intact.
         let cleared = request
             .patch("/api/v1/me")
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&json!({
                 "headline": null,
                 "github_url": "",
@@ -467,7 +481,7 @@ async fn patch_me_rejects_invalid_speaker_profile_urls_and_lengths() {
         for (payload, field) in cases {
             let res = request
                 .patch("/api/v1/me")
-                .authorization_bearer(&token)
+                .with_session(&token)
                 .json(&payload)
                 .await;
             assert_eq!(res.status_code(), 400, "{payload}: {}", res.text());
@@ -482,7 +496,7 @@ async fn patch_me_rejects_invalid_speaker_profile_urls_and_lengths() {
         // NUL byte rejected with 400.
         let nul = request
             .patch("/api/v1/me")
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&json!({ "headline": "bad\u{0000}headline" }))
             .await;
         assert_eq!(nul.status_code(), 400, "{}", nul.text());

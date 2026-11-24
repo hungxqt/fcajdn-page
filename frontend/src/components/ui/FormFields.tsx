@@ -1,5 +1,6 @@
 import type { InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
 import { Input } from './Input';
+import { DateTime24Input } from './DateTime24Input';
 import { Label } from './Label';
 import { NativeSelect } from './NativeSelect';
 import { Textarea } from './Textarea';
@@ -7,7 +8,7 @@ import { cn } from '@/lib/utils';
 
 interface FieldWrapperProps {
   id: string;
-  label: string;
+  label: ReactNode;
   error?: string;
   hint?: string;
   required?: boolean;
@@ -42,7 +43,7 @@ export function Field({ id, label, error, hint, required, children }: FieldWrapp
 
 interface TextInputProps extends InputHTMLAttributes<HTMLInputElement> {
   id: string;
-  label: string;
+  label: ReactNode;
   error?: string;
   hint?: string;
 }
@@ -60,6 +61,22 @@ export function TextInput({
     [ariaDescribedBy, error ? `${id}-error` : hint ? `${id}-hint` : undefined]
       .filter(Boolean)
       .join(' ') || undefined;
+  if (rest.type === 'datetime-local') {
+    const { type: _type, value, ...dateTimeRest } = rest;
+    void _type;
+    return (
+      <Field id={id} label={label} error={error} hint={hint} required={required}>
+        <DateTime24Input
+          id={id}
+          required={required}
+          aria-invalid={Boolean(error) || undefined}
+          aria-describedby={describedBy}
+          value={typeof value === 'string' ? value : undefined}
+          {...dateTimeRest}
+        />
+      </Field>
+    );
+  }
   return (
     <Field id={id} label={label} error={error} hint={hint} required={required}>
       <Input

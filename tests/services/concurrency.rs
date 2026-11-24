@@ -14,8 +14,9 @@ use serial_test::serial;
 use tokio::sync::Barrier;
 
 use crate::support::{
-    app_server, by_email, create_admin, create_user, login, plant_reset_token,
-    plant_verification_token, reload, request_was_accepted_seconds_ago, TEST_PASSWORD,
+    app_server, by_email, create_admin, create_user, fetch_guest_csrf, login, plant_reset_token,
+    plant_verification_token, reload, request_was_accepted_seconds_ago, TestRequestSessionExt,
+    TEST_PASSWORD,
 };
 use event_platform::workers::auth_email::AuthEmailKind;
 
@@ -39,6 +40,7 @@ impl Reply {
 /// as local tasks of one thread; the database work (own connection per request, Argon2 on the
 /// blocking pool) is still concurrent.
 async fn fire_all(server: &Arc<TestServer>, requests: Vec<(&'static str, Value)>) -> Vec<Reply> {
+    let guest = Arc::new(fetch_guest_csrf(server.as_ref()).await);
     let local = tokio::task::LocalSet::new();
     let server = server.clone();
     local
@@ -47,10 +49,14 @@ async fn fire_all(server: &Arc<TestServer>, requests: Vec<(&'static str, Value)>
             let handles: Vec<_> = requests
                 .into_iter()
                 .map(|(path, body)| {
-                    let (server, barrier) = (server.clone(), barrier.clone());
+                    let (server, barrier, guest) = (server.clone(), barrier.clone(), guest.clone());
                     tokio::task::spawn_local(async move {
                         barrier.wait().await;
-                        let response = server.post(path).json(&body).await;
+                        let response = server
+                            .post(path)
+                            .with_guest_csrf(guest.as_ref())
+                            .json(&body)
+                            .await;
                         Reply {
                             status: response.status_code().as_u16(),
                             body: response.text(),
@@ -402,7 +408,7 @@ async fn suspend_on_a_locked_user_is_503_with_retry_after() {
         let started = std::time::Instant::now();
         let response = request
             .post(&path)
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&json!({"reason": "Because."}))
             .await;
         let waited = started.elapsed();
@@ -427,7 +433,7 @@ async fn suspend_on_a_locked_user_is_503_with_retry_after() {
         assert!(after.status_reason.is_none() && after.status_changed_at.is_none());
         let retry = request
             .post(&path)
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&json!({"reason": "Because."}))
             .await;
         assert_eq!(retry.status_code(), 200, "{}", retry.text());

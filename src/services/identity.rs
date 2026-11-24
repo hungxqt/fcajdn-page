@@ -24,10 +24,7 @@ use crate::{
     authz::{policies, AccountStatus, Actor, Role},
     errors::{db_sqlstate, AppError},
     models::{
-        _entities::{
-            event_participations, events, speaker_submission_fallbacks, speaker_submissions,
-            user_avatars as user_avatars_entity, users,
-        },
+        _entities::{event_participations, events, user_avatars as user_avatars_entity, users},
         account_verification_audits::{
             self, AuditWithActor, EventKind, NewAudit, VerificationMethod, VerificationSource,
             REASON_MAX_LENGTH,
@@ -36,13 +33,14 @@ use crate::{
         event_participations::ACTIVE_STATUSES,
         events::EventStatus,
         notification_preferences::{Model as NotificationPreference, NotificationType},
-        speaker_submission_fallbacks::{IntentStatus, OutcomeReason},
         user_avatars::{self, AvatarRetiredReason, AvatarStatus},
-        user_recovery_codes,
+        user_recovery_codes, user_sessions,
         user_totp_credentials::{self, TotpStatus},
-        users::{Model, RegisterParams, VerificationPurpose},
+        users::{
+            profile_violations_error, Model, ProfilePatch, RegisterParams, VerificationPurpose,
+        },
     },
-    services::{begin_locking_tx, email_ownership_policies, outbox, participation, tokens},
+    services::{begin_locking_tx, csrf, email_ownership_policies, participation, tokens},
     settings::AppSettings,
     workers::auth_email::{enqueue_auth_email, AuthEmailArgs, AuthEmailKind},
 };
@@ -50,11 +48,11 @@ use crate::{
 /// SQLSTATE `unique_violation`.
 const UNIQUE_VIOLATION: &str = "23505";
 
-#[derive(Debug)]
 pub struct LoginResult {
     pub user: Model,
     pub avatar: Option<user_avatars::Model>,
-    pub access_token: String,
+    pub raw_session_token: tokens::RawToken,
+    pub csrf_token: String,
     pub expires_in: u64,
 }
 
@@ -65,6 +63,15 @@ pub enum LoginOutcome {
         mfa_challenge_token: String,
         expires_in: u64,
     },
+}
+
+impl std::fmt::Debug for LoginResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginResult")
+            .field("user_id", &self.user.id)
+            .field("expires_in", &self.expires_in)
+            .finish()
+    }
 }
 
 /// Result of [`verify_account_manual_in_tx`] / [`verify_account_manual`] (API-57).
@@ -113,7 +120,7 @@ fn normalize_audit_reason(reason: Option<&str>) -> Result<Option<String>, AppErr
         return Err(AppError::validation(
             "reason",
             "invalid_reason",
-            "Lý do không được chứa ký tự điều khiển.",
+            "The reason must not contain control characters.",
         ));
     }
     let trimmed = raw.trim();
@@ -124,7 +131,7 @@ fn normalize_audit_reason(reason: Option<&str>) -> Result<Option<String>, AppErr
         return Err(AppError::validation(
             "reason",
             "reason_too_long",
-            "Lý do tối đa 1000 ký tự.",
+            "The reason must not exceed 1,000 characters.",
         ));
     }
     Ok(Some(trimmed.to_string()))
@@ -541,15 +548,25 @@ pub async fn verify_email(ctx: &AppContext, raw_token: &str) -> Result<(), AppEr
 // login
 // ---------------------------------------------------------------------------------------------
 
-pub(crate) async fn issue_session(ctx: &AppContext, user: Model) -> Result<LoginResult, AppError> {
-    let jwt = ctx.config.get_jwt_config()?;
-    let access_token = user.generate_jwt(&jwt.secret, jwt.expiration)?;
-    let avatar = user_avatars::Model::find_active_for_user(&ctx.db, user.id).await?;
+pub(crate) async fn issue_session_in_conn<C: ConnectionTrait>(
+    conn: &C,
+    ctx: &AppContext,
+    user: Model,
+) -> Result<LoginResult, AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let ttl = settings.auth_session.ttl_seconds;
+    let created = user_sessions::create(conn, user.id, ttl).await?;
+    let csrf_token = csrf::issue_session_token(
+        settings.auth_session.csrf_secret.expose(),
+        created.session.pid,
+    );
+    let avatar = user_avatars::Model::find_active_for_user(conn, user.id).await?;
     Ok(LoginResult {
         user,
         avatar,
-        access_token,
-        expires_in: jwt.expiration,
+        raw_session_token: created.raw_token,
+        csrf_token,
+        expires_in: ttl,
     })
 }
 
@@ -579,15 +596,17 @@ pub(crate) async fn record_failed_login(
     Ok(())
 }
 
-/// Authenticate and issue a JWT (design 7.3).
+/// Authenticate and create a backend-managed HttpOnly session, rotating out `replaced_session_hash`
+/// if one was supplied on the request to prevent session fixation.
 ///
 /// # Errors
 /// `InvalidCredentials` (unknown email, wrong password, temporarily locked),
-/// `EmailNotVerified`, `AccountSuspended`.
+/// `EmailNotVerified`, `AccountSuspended`, `AccountDeactivated`.
 pub async fn login(
     ctx: &AppContext,
     email: &str,
     password: &str,
+    replaced_session_hash: Option<&str>,
 ) -> Result<LoginOutcome, AppError> {
     let settings = AppSettings::get(ctx)?;
 
@@ -662,10 +681,26 @@ pub async fn login(
     am.last_login_at = Set(Some(tx_now));
     Model::clear_mfa_challenge(&mut am);
     let user = am.update(&tx).await?;
+    if let Some(old_hash) = replaced_session_hash {
+        user_sessions::revoke_by_token_hash(&tx, old_hash, user_sessions::REASON_LOGIN_REPLACED)
+            .await?;
+    }
+    let result = issue_session_in_conn(&tx, ctx, user).await?;
     tx.commit().await?;
-    Ok(LoginOutcome::Authenticated(Box::new(
-        issue_session(ctx, user).await?,
-    )))
+    Ok(LoginOutcome::Authenticated(Box::new(result)))
+}
+
+/// Revoke a single login session identified by its raw cookie value (if present).
+///
+/// # Errors
+/// Database errors.
+pub async fn logout(ctx: &AppContext, raw_session_token: Option<&str>) -> Result<(), AppError> {
+    if let Some(raw) = raw_session_token.filter(|s| !s.is_empty()) {
+        let token_hash = tokens::hash(raw);
+        user_sessions::revoke_by_token_hash(&ctx.db, &token_hash, user_sessions::REASON_LOGOUT)
+            .await?;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -724,6 +759,7 @@ pub async fn reset_password(
         return Err(AppError::InvalidToken);
     }
 
+    let user_id = user.id;
     let token_version = checked_next_i32(user.token_version, "token_version")?;
     let generation = checked_next_i32(user.password_reset_generation, "password_reset_generation")?;
     let email_change_generation =
@@ -739,6 +775,7 @@ pub async fn reset_password(
     Model::clear_email_change_challenge(&mut am, email_change_generation);
     Model::clear_mfa_challenge(&mut am);
     am.update(&tx).await?;
+    user_sessions::revoke_all_for_user(&tx, user_id, user_sessions::REASON_PASSWORD_RESET).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -778,7 +815,7 @@ pub async fn change_password(
         return Err(AppError::validation(
             "new_password",
             "same_as_current",
-            "Mật khẩu mới phải khác mật khẩu hiện tại.",
+            "The new password must differ from the current password.",
         ));
     }
     let password_hash = hash_blocking(new.to_string()).await?;
@@ -808,13 +845,16 @@ pub async fn change_password(
     Model::clear_email_change_challenge(&mut am, email_change_generation);
     Model::clear_mfa_challenge(&mut am);
     let updated = am.update(&tx).await?;
+    user_sessions::revoke_all_for_user(&tx, updated.id, user_sessions::REASON_PASSWORD_CHANGED)
+        .await?;
+    let result = issue_session_in_conn(&tx, ctx, updated).await?;
     tx.commit().await?;
 
-    issue_session(ctx, updated).await
+    Ok(result)
 }
 
-/// Revoke every token of the user (`token_version + 1`) and clear any pending email-change
-/// challenge.
+/// Revoke every session and token of the user (`token_version + 1` and `user_sessions`) and
+/// clear any pending email-change challenge.
 ///
 /// # Errors
 /// `Unauthorized` when missing; `ServiceUnavailable` on `i32::MAX` overflow; database failures.
@@ -830,6 +870,7 @@ pub async fn logout_all(ctx: &AppContext, actor: &Actor) -> Result<(), AppError>
     Model::clear_email_change_challenge(&mut am, next_ec_gen);
     Model::clear_mfa_challenge(&mut am);
     am.update(&tx).await?;
+    user_sessions::revoke_all_for_user(&tx, actor.id, user_sessions::REASON_LOGOUT_ALL).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -842,25 +883,21 @@ pub async fn logout_all(ctx: &AppContext, actor: &Actor) -> Result<(), AppError>
 ///
 /// # Errors
 /// `Unauthorized` when the user vanished; database failures.
-/// Patchable profile fields on `PATCH /api/v1/me` (`API-09`).
+/// Patchable speaker profile fields on `PATCH /api/v1/me` (`API-09`).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct ProfilePatch {
-    pub name: Option<String>,
+pub struct SpeakerProfilePatch {
     pub headline: Option<Option<String>>,
     pub default_speaker_bio: Option<Option<String>>,
     pub github_url: Option<Option<String>>,
-    pub linkedin_url: Option<Option<String>>,
     pub website_url: Option<Option<String>>,
 }
 
-impl ProfilePatch {
+impl SpeakerProfilePatch {
     #[must_use]
     pub const fn is_noop(&self) -> bool {
-        self.name.is_none()
-            && self.headline.is_none()
+        self.headline.is_none()
             && self.default_speaker_bio.is_none()
             && self.github_url.is_none()
-            && self.linkedin_url.is_none()
             && self.website_url.is_none()
     }
 }
@@ -878,9 +915,11 @@ fn canonicalize_optional_https_url(url: Option<String>) -> Option<String> {
 pub async fn update_profile(
     ctx: &AppContext,
     actor: &Actor,
-    patch: ProfilePatch,
+    name: Option<String>,
+    profile: &ProfilePatch,
+    speaker: &SpeakerProfilePatch,
 ) -> Result<Model, AppError> {
-    if patch.is_noop() {
+    if name.is_none() && profile.is_empty() && speaker.is_noop() {
         let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
             return Err(AppError::Unauthorized);
         };
@@ -894,23 +933,26 @@ pub async fn update_profile(
     };
     ensure_active_status(user.account_status()?)?;
 
+    let violations = profile.violations(&user);
+    if !violations.is_empty() {
+        return Err(profile_violations_error(&violations));
+    }
+
     let mut am = user.into_active_model();
-    if let Some(name) = patch.name {
+    if let Some(name) = name {
         am.name = Set(name);
     }
-    if let Some(headline) = patch.headline {
+    profile.apply(&mut am);
+    if let Some(headline) = speaker.headline.clone() {
         am.headline = Set(headline);
     }
-    if let Some(default_speaker_bio) = patch.default_speaker_bio {
+    if let Some(default_speaker_bio) = speaker.default_speaker_bio.clone() {
         am.default_speaker_bio = Set(default_speaker_bio);
     }
-    if let Some(github_url) = patch.github_url {
+    if let Some(github_url) = speaker.github_url.clone() {
         am.github_url = Set(canonicalize_optional_https_url(github_url));
     }
-    if let Some(linkedin_url) = patch.linkedin_url {
-        am.linkedin_url = Set(canonicalize_optional_https_url(linkedin_url));
-    }
-    if let Some(website_url) = patch.website_url {
+    if let Some(website_url) = speaker.website_url.clone() {
         am.website_url = Set(canonicalize_optional_https_url(website_url));
     }
 
@@ -961,7 +1003,10 @@ pub async fn suspend_in_tx(
     am.reset_sent_at = Set(None);
     Model::clear_email_change_challenge(&mut am, email_change_generation);
     Model::clear_mfa_challenge(&mut am);
-    Ok(am.update(tx).await?)
+    let updated = am.update(tx).await?;
+    user_sessions::revoke_all_for_user(tx, updated.id, user_sessions::REASON_ACCOUNT_SUSPENDED)
+        .await?;
+    Ok(updated)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1380,7 +1425,7 @@ pub async fn request_email_change(
         return Err(AppError::validation(
             "new_email",
             "same_as_current",
-            "Email mới phải khác địa chỉ email hiện tại của bạn.",
+            "The new email address must differ from your current email address.",
         ));
     }
 
@@ -1403,7 +1448,7 @@ pub async fn request_email_change(
         return Err(AppError::validation(
             "new_email",
             "same_as_current",
-            "Email mới phải khác địa chỉ email hiện tại của bạn.",
+            "The new email address must differ from your current email address.",
         ));
     }
 
@@ -1542,8 +1587,10 @@ pub async fn confirm_email_change(
     )
     .await?;
 
+    user_sessions::revoke_all_for_user(&tx, user_id, user_sessions::REASON_EMAIL_CHANGED).await?;
+    let result = issue_session_in_conn(&tx, ctx, updated).await?;
     tx.commit().await?;
-    issue_session(ctx, updated).await
+    Ok(result)
 }
 
 /// Cancel any pending email-change request on the caller's account (`DELETE /api/v1/me/email-change`, API-94).
@@ -1585,21 +1632,6 @@ async fn withdraw_speaker_participation_in_tx(
     part: event_participations::Model,
     tx_now: chrono::DateTime<chrono::FixedOffset>,
 ) -> Result<(), AppError> {
-    let sub = speaker_submissions::Entity::find()
-        .filter(speaker_submissions::Column::ParticipationId.eq(part.id))
-        .lock_exclusive()
-        .one(tx)
-        .await?;
-    let fallback = if let Some(ref s) = sub {
-        speaker_submission_fallbacks::Entity::find()
-            .filter(speaker_submission_fallbacks::Column::SubmissionId.eq(s.id))
-            .lock_exclusive()
-            .one(tx)
-            .await?
-    } else {
-        None
-    };
-
     let is_approved = part.status == "approved";
     if is_approved {
         let res = events::Entity::update_many()
@@ -1626,20 +1658,6 @@ async fn withdraw_speaker_participation_in_tx(
     part_am.cancelled_at = Set(Some(tx_now));
     part_am.updated_at = Set(tx_now);
     part_am.update(tx).await?;
-
-    if !is_approved {
-        if let Some(fb) = fallback {
-            if fb.intent_status == IntentStatus::Requested.as_str() {
-                let mut fb_am = fb.into_active_model();
-                fb_am.intent_status = Set(IntentStatus::Cancelled.as_str().to_string());
-                fb_am.outcome_reason =
-                    Set(Some(OutcomeReason::SpeakerWithdrawn.as_str().to_string()));
-                fb_am.resolved_at = Set(Some(tx_now));
-                fb_am.updated_at = Set(tx_now);
-                fb_am.update(tx).await?;
-            }
-        }
-    }
 
     Ok(())
 }
@@ -1692,7 +1710,6 @@ pub async fn deactivate_account(
         };
 
         // Step B: Cancel/withdraw active participations on upcoming published events (`starts_at > tx_now`).
-        let mut outbox_ids = Vec::new();
         for mut ev in locked_events {
             if ev.status != EventStatus::Published.as_str() || ev.starts_at <= tx_now_utc {
                 continue;
@@ -1708,11 +1725,10 @@ pub async fn deactivate_account(
             for part in active_parts {
                 match part.participation_type.as_str() {
                     "attendee" => {
-                        let promoted = participation::deactivate_attendee_participation_in_tx(
-                            &tx, &mut ev, part, tx_now_utc, tx_now,
+                        participation::deactivate_attendee_participation_in_tx(
+                            &tx, &mut ev, part, tx_now_utc,
                         )
                         .await?;
-                        outbox_ids.extend(promoted);
                     }
                     "speaker" => {
                         withdraw_speaker_participation_in_tx(&tx, &mut ev, part, tx_now).await?;
@@ -1869,11 +1885,14 @@ pub async fn deactivate_account(
         Model::clear_email_change_challenge(&mut am, next_ec_gen);
         Model::clear_mfa_challenge(&mut am);
         am.update(&tx).await?;
+        user_sessions::revoke_all_for_user(
+            &tx,
+            actor.id,
+            user_sessions::REASON_ACCOUNT_DEACTIVATED,
+        )
+        .await?;
 
         tx.commit().await?;
-        for outbox_id in outbox_ids {
-            outbox::enqueue_after_commit(ctx, outbox_id).await;
-        }
         return Ok(());
     }
 

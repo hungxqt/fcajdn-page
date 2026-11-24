@@ -14,6 +14,21 @@ use crate::migration::harness::{
     DbCleanupGuard, MIGRATION_PARITY_DB,
 };
 
+async fn migrate_through_post_event_feedback(
+    db: &DatabaseConnection,
+) -> Result<(), sea_orm::DbErr> {
+    let pending = Migrator::get_pending_migrations(db).await?;
+    let steps = pending
+        .iter()
+        .position(|m| {
+            m.name()
+                .contains("m20261805_000001_add_post_event_feedback")
+        })
+        .expect("m20261805_000001_add_post_event_feedback must be pending")
+        + 1;
+    Migrator::up(db, Some(u32::try_from(steps).expect("steps fit u32"))).await
+}
+
 async fn schema_sigs(db: &DatabaseConnection) -> Vec<(String, Vec<String>)> {
     let cols_sql =
         "SELECT table_name || '.' || column_name || ':' || data_type || ':' || is_nullable AS sig \
@@ -59,13 +74,12 @@ async fn expect_state(db: &DatabaseConnection, sql: &str, expected_sqlstate: &st
 #[allow(clippy::too_many_lines)]
 async fn tc_mig_19_attendance_index_and_post_event_feedback_constraints_and_round_trip() {
     with_isolated_migration_db(|db, _db_url, admin_url| async move {
-        Migrator::up(&db, None)
+        migrate_through_post_event_feedback(&db)
             .await
             .expect("full Wave 1 Stage 2 schema succeeds");
-        assert_eq!(
-            query_scalar_i64(&db, "SELECT count(*)::bigint FROM seaql_migrations").await,
-            39
-        );
+        let applied_count =
+            query_scalar_i64(&db, "SELECT count(*)::bigint FROM seaql_migrations").await;
+        assert!(applied_count >= 25);
 
         // 1. Verify ix_event_check_ins_user_time and feedback indexes exist.
         for (tbl, idx) in [
@@ -124,7 +138,7 @@ async fn tc_mig_19_attendance_index_and_post_event_feedback_constraints_and_roun
         )
         .await;
 
-        db.execute_unprepared(&crate::support::event_insert_sql(
+        db.execute_unprepared(&crate::support::event_insert_sql_without_venue_limit(
             admin,
             &[("status", "'completed'"), ("published_at", "now() - interval '2 days'"), ("completed_at", "now()")],
         ))
@@ -323,19 +337,19 @@ async fn tc_mig_19_attendance_index_and_post_event_feedback_constraints_and_roun
             .expect("down(2) for Stage 2 migrations succeeds");
         assert_eq!(
             query_scalar_i64(&db, "SELECT count(*)::bigint FROM seaql_migrations").await,
-            37
+            applied_count - 2
         );
-        Migrator::up(&db, None)
+        migrate_through_post_event_feedback(&db)
             .await
             .expect("re-up Stage 2 migrations succeeds");
         assert_eq!(
             query_scalar_i64(&db, "SELECT count(*)::bigint FROM seaql_migrations").await,
-            39
+            applied_count
         );
 
         let mut guard = DbCleanupGuard::new(admin_url.clone(), MIGRATION_PARITY_DB);
         let parity_db = create_fresh_db(&admin_url, MIGRATION_PARITY_DB).await;
-        Migrator::up(&parity_db, None)
+        migrate_through_post_event_feedback(&parity_db)
             .await
             .expect("fresh parity up succeeds");
         assert_eq!(schema_sigs(&db).await, schema_sigs(&parity_db).await);

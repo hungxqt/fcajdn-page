@@ -9,8 +9,8 @@
 //! Total: 20 tests
 
 use crate::common::{
-    assert_error_code, assert_status_code, create_test_user, parse_json, run_test, send_get,
-    TestClient,
+    assert_error_code, assert_status_code, create_test_user, fetch_guest_csrf, parse_json,
+    run_test, send_get, TestClient, TestRequestSessionExt,
 };
 use axum::http::StatusCode;
 use serde_json::{json, Value};
@@ -25,9 +25,11 @@ use std::path::Path;
 #[serial]
 async fn test_b20_01_malformed_json_body_returns_400_invalid_request() {
     run_test(|server, _ctx| async move {
+        let guest = fetch_guest_csrf(&server).await;
         // Raw malformed JSON payload (missing closing brace)
         let res = server
             .post("/api/v1/auth/login")
+            .with_guest_csrf(&guest)
             .add_header("content-type", "application/json")
             .bytes(r#"{"email": "broken"#.into())
             .await;
@@ -46,9 +48,11 @@ async fn test_b20_01_malformed_json_body_returns_400_invalid_request() {
 #[serial]
 async fn test_b20_02_missing_required_fields_returns_400_validation_failed() {
     run_test(|server, _ctx| async move {
+        let guest = fetch_guest_csrf(&server).await;
         // Empty payload to login endpoint missing email and password
         let res = server
             .post("/api/v1/auth/login")
+            .with_guest_csrf(&guest)
             .json(&json!({}))
             .await;
         assert_status_code(&res, 400);
@@ -134,7 +138,7 @@ async fn test_b20_05_errordetail_contract_presence_on_all_error_codes() {
 async fn test_b21_01_post_me_events_returns_404_or_405() {
     run_test(|server, ctx| async move {
         let user = create_test_user(&ctx, "user").await;
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
 
         let res = client.post("/api/v1/me/events", &json!({})).await;
         let code = res.status_code();
@@ -151,7 +155,7 @@ async fn test_b21_01_post_me_events_returns_404_or_405() {
 async fn test_b21_02_delete_me_events_returns_404_or_405() {
     run_test(|server, ctx| async move {
         let user = create_test_user(&ctx, "user").await;
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
 
         let res = client.delete("/api/v1/me/events").await;
         let code = res.status_code();
@@ -168,7 +172,7 @@ async fn test_b21_02_delete_me_events_returns_404_or_405() {
 async fn test_b21_03_put_me_speaker_profile_returns_404_or_405() {
     run_test(|server, ctx| async move {
         let user = create_test_user(&ctx, "user").await;
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
 
         let res = client
             .put("/api/v1/me/speaker-profile", &json!({ "bio": "New bio" }))
@@ -187,7 +191,7 @@ async fn test_b21_03_put_me_speaker_profile_returns_404_or_405() {
 async fn test_b21_04_post_speaker_applications_returns_404_or_405() {
     run_test(|server, ctx| async move {
         let user = create_test_user(&ctx, "user").await;
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
 
         let res = client
             .post(
@@ -209,7 +213,7 @@ async fn test_b21_04_post_speaker_applications_returns_404_or_405() {
 async fn test_b21_05_delete_speakers_returns_404_or_405() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
-        let client = TestClient::new(&server, Some(&admin.token));
+        let client = TestClient::new(&server, Some(&admin.session));
 
         let res = client.delete("/api/v1/speakers/1").await;
         let code = res.status_code();
@@ -435,4 +439,79 @@ async fn test_b23_05_directory_traversal_on_static_blocked() {
         );
     })
     .await;
+}
+
+#[test]
+fn test_b23_06_nginx_assets_and_compose_logging_invariants() {
+    let compose = std::fs::read_to_string("deploy/docker-compose.prod.yml")
+        .expect("read docker-compose.prod.yml")
+        .replace("\r\n", "\n");
+    assert!(compose.contains("x-logging: &logging\n  driver: local"));
+    assert!(compose.contains("max-size: \"20m\""));
+    assert!(compose.contains("max-file: \"5\""));
+    assert!(compose.contains("PROXY_STATIC_RATE:"));
+    assert!(compose.contains("PROXY_STATIC_BURST:"));
+
+    let services_section = compose
+        .split("\nservices:\n")
+        .nth(1)
+        .and_then(|s| s.split("\nnetworks:\n").next())
+        .expect("services section in docker-compose.prod.yml");
+    let mut current_svc: Option<&str> = None;
+    let mut svc_has_logging = std::collections::BTreeMap::new();
+    for line in services_section.lines() {
+        let trimmed = line.trim_end();
+        if let Some(rest) = trimmed.strip_prefix("  ") {
+            if !rest.starts_with(' ') && !rest.starts_with('#') {
+                if let Some(name) = rest.strip_suffix(':') {
+                    current_svc = Some(name);
+                    svc_has_logging.insert(name, false);
+                }
+            } else if let Some(svc) = current_svc {
+                if trimmed == "    logging: *logging" || trimmed == "    <<: *app" {
+                    svc_has_logging.insert(svc, true);
+                }
+            }
+        }
+    }
+    assert!(svc_has_logging.len() >= 12);
+    for (svc, ok) in &svc_has_logging {
+        assert!(*ok, "service {svc} must configure log rotation");
+    }
+
+    let nginx = std::fs::read_to_string("deploy/nginx/nginx.conf.template")
+        .expect("read nginx.conf.template")
+        .replace("\r\n", "\n");
+    assert!(nginx.contains("zone=static:10m rate=${PROXY_STATIC_RATE};"));
+    assert!(nginx.contains("map $upstream_http_content_type $assets_cache_control"));
+    assert!(nginx.contains("~*^text/html \"no-store\";"));
+
+    let https_pos = nginx.find("listen 443 ssl").expect("https server");
+    let https = &nginx[https_pos..];
+    let assets_pos = https.find("location /assets/ {").expect("/assets/");
+    let root_pos = https.find("\n    location / {\n").expect("location /");
+    assert!(assets_pos < root_pos, "/assets/ must precede location /");
+
+    let assets_tail = &https[assets_pos..];
+    let assets_end = assets_tail.find("\n    }\n").expect("end /assets/");
+    let assets_block = &assets_tail[..assets_end];
+    for required in [
+        "limit_req zone=static burst=${PROXY_STATIC_BURST} nodelay;",
+        "error_page 429 = @rate_limited;",
+        "gzip on;",
+        "gzip_vary on;",
+        "gzip_proxied any;",
+        "text/javascript",
+        "application/javascript",
+        "proxy_hide_header Strict-Transport-Security;",
+        "proxy_hide_header Cache-Control;",
+        "add_header Strict-Transport-Security \"max-age=15552000; includeSubDomains\" always;",
+        "add_header Cache-Control $assets_cache_control;",
+    ] {
+        assert!(
+            assets_block.contains(required),
+            "location /assets/ missing `{required}`"
+        );
+    }
+    assert!(!assets_block.contains("$assets_cache_control always"));
 }

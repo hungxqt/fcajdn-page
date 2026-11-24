@@ -1,1 +1,1 @@
-Xác nhận địa chỉ email mới
+[FCAJ] Confirm your new email address

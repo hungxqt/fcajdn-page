@@ -29,10 +29,6 @@ cargo loco task ops_report [allow_degraded:true]"
             .map_err(|e| Error::string(&format!("serialize ops_report: {e}")))?;
         println!("{json}");
 
-        let dry_run = vars.cli_arg("dry_run").is_ok_and(|v| v == "true");
-        let (stalled_events, stalled_alerts_emitted) =
-            ops::emit_stalled_pending_alerts(app_context, dry_run).await?;
-
         if healthy {
             tracing::info!(
                 task = "ops_report",
@@ -42,8 +38,6 @@ cargo loco task ops_report [allow_degraded:true]"
                 queue_queued = snapshot.queue_queued,
                 pending_application_count = snapshot.pending_application_count,
                 pending_oldest_age_secs = snapshot.pending_oldest_age_secs,
-                stalled_events,
-                stalled_alerts_emitted,
                 "ops_report finished"
             );
             return Ok(());

@@ -22,36 +22,11 @@ pub struct Model {
     pub review_note: Option<String>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
-    pub source_type: String,
-    pub source_speaker_submission_id: Option<i64>,
-    pub waitlisted_at: Option<DateTimeWithTimeZone>,
-    pub promoted_at: Option<DateTimeWithTimeZone>,
-    pub promoted_by: Option<i64>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub promotion_override_reason: Option<String>,
-    pub promotion_mode: Option<String>,
-    pub original_waitlist_position: Option<i64>,
-    pub approval_priority_overridden: bool,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub approval_override_reason: Option<String>,
-    pub approval_skipped_head_participation_id: Option<i64>,
-    pub approval_priority_rank_at_decision: Option<i64>,
+    pub rejection_notified_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
-    #[sea_orm(has_many = "super::attendee_approval_priority_audits::Entity")]
-    AttendeeApprovalPriorityAudits,
-    #[sea_orm(has_many = "super::event_extra_slot_allocations::Entity")]
-    EventExtraSlotAllocations,
-    #[sea_orm(
-        belongs_to = "super::event_participations::Entity",
-        from = "Column::ApprovalSkippedHeadParticipationId",
-        to = "super::event_participations::Column::Id",
-        on_update = "NoAction",
-        on_delete = "SetNull"
-    )]
-    EventParticipations2,
     #[sea_orm(
         belongs_to = "super::event_participations::Entity",
         from = "(Column::ParticipationId, Column::ParticipationType)",
@@ -59,23 +34,7 @@ pub enum Relation {
         on_update = "NoAction",
         on_delete = "Restrict"
     )]
-    EventParticipations1,
-    #[sea_orm(
-        belongs_to = "super::speaker_submissions::Entity",
-        from = "Column::SourceSpeakerSubmissionId",
-        to = "super::speaker_submissions::Column::Id",
-        on_update = "NoAction",
-        on_delete = "Restrict"
-    )]
-    SpeakerSubmissions,
-    #[sea_orm(
-        belongs_to = "super::users::Entity",
-        from = "Column::PromotedBy",
-        to = "super::users::Column::Id",
-        on_update = "NoAction",
-        on_delete = "Restrict"
-    )]
-    Users2,
+    EventParticipations,
     #[sea_orm(
         belongs_to = "super::users::Entity",
         from = "Column::ReviewedBy",
@@ -83,23 +42,17 @@ pub enum Relation {
         on_update = "NoAction",
         on_delete = "Restrict"
     )]
-    Users1,
+    Users,
 }
 
-impl Related<super::attendee_approval_priority_audits::Entity> for Entity {
+impl Related<super::event_participations::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::AttendeeApprovalPriorityAudits.def()
+        Relation::EventParticipations.def()
     }
 }
 
-impl Related<super::event_extra_slot_allocations::Entity> for Entity {
+impl Related<super::users::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::EventExtraSlotAllocations.def()
-    }
-}
-
-impl Related<super::speaker_submissions::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::SpeakerSubmissions.def()
+        Relation::Users.def()
     }
 }

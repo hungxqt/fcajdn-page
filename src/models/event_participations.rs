@@ -19,133 +19,63 @@ pub use super::_entities::event_participations::{
 use super::events::EventStatus;
 use crate::errors::AppError;
 
-/// Statuses that occupy the `uq_event_participations_active` slot of an `(event, user)`
-/// (v1.7 adds `waitlisted`, v1.10 adds `revision_requested`).
-pub const ACTIVE_STATUSES: [&str; 5] = [
-    "registered",
-    "pending",
-    "waitlisted",
-    "revision_requested",
-    "approved",
-];
+/// Legacy union of all active statuses across both participation types. The database now keeps
+/// one active row per type (`uq_ep_active_*_per_event_user`); callers that assumed a single active
+/// row per `(event, user)` are migrated to [`active_statuses_for`] in Task 3 (v1.7 added
+/// `waitlisted`, v1.10 `revision_requested`).
+pub const ACTIVE_STATUSES: [&str; 4] = ["registered", "pending", "revision_requested", "approved"];
 
-pub const CAPACITY_SOURCE_GENERAL: &str = "general";
-pub const CAPACITY_SOURCE_TARGETED_EXTRA: &str = "targeted_extra";
+/// Active attendee statuses (`uq_ep_active_attendee_per_event_user`).
+pub const ACTIVE_ATTENDEE_STATUSES: [&str; 2] = ["registered", "pending"];
 
-/// `event_participations.capacity_source` (`ck_event_participations_capacity_source`, v1.10).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CapacitySource {
-    General,
-    TargetedExtra,
+/// Active speaker statuses (`uq_ep_active_speaker_per_event_user`).
+pub const ACTIVE_SPEAKER_STATUSES: [&str; 3] = ["pending", "revision_requested", "approved"];
+
+/// The active statuses of one participation type (at most one active row per type, `INV-03`).
+#[must_use]
+pub fn active_statuses_for(participation_type: ParticipationType) -> &'static [&'static str] {
+    match participation_type {
+        ParticipationType::Attendee => &ACTIVE_ATTENDEE_STATUSES,
+        ParticipationType::Speaker => &ACTIVE_SPEAKER_STATUSES,
+    }
 }
 
-impl CapacitySource {
+/// Who cancelled an attendee row (`event_participations.cancelled_by`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CancelledBy {
+    User,
+    Admin,
+    System,
+}
+
+/// `cancel_reason` stored when approving a speaker proposal closes the user's attendee row.
+/// The user-facing `closed_reason: "converted_to_speaker"` is derived from it.
+pub const CONVERTED_TO_SPEAKER_REASON: &str = "Converted to speaker";
+
+impl CancelledBy {
+    pub const ALL: [Self; 3] = [Self::User, Self::Admin, Self::System];
+
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::General => CAPACITY_SOURCE_GENERAL,
-            Self::TargetedExtra => CAPACITY_SOURCE_TARGETED_EXTRA,
+            Self::User => "user",
+            Self::Admin => "admin",
+            Self::System => "system",
         }
     }
 }
 
-impl FromStr for CapacitySource {
+impl FromStr for CancelledBy {
     type Err = AppError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
-            CAPACITY_SOURCE_GENERAL => Ok(Self::General),
-            CAPACITY_SOURCE_TARGETED_EXTRA => Ok(Self::TargetedExtra),
+            "user" => Ok(Self::User),
+            "admin" => Ok(Self::Admin),
+            "system" => Ok(Self::System),
             other => Err(AppError::Internal(format!(
-                "unknown event_participations.capacity_source in database: {other}"
+                "unknown event_participations.cancelled_by in database: {other}"
             ))),
-        }
-    }
-}
-
-/// Disjoint three-way queue provenance classification (`8.24.3`, `FR-FAIR-02`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QueueCategory {
-    DirectPending,
-    PromotedWaitlist,
-    TargetedExtra,
-}
-
-impl QueueCategory {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::DirectPending => "direct_pending",
-            Self::PromotedWaitlist => "promoted_waitlist",
-            Self::TargetedExtra => "targeted_extra",
-        }
-    }
-
-    /// Disjoint classification (`8.24.3`):
-    /// - `TargetedExtra` when an active (`allocated | consumed`) extra-slot allocation exists OR
-    ///   `capacity_source == Some("targeted_extra")`
-    /// - else `PromotedWaitlist` when `waitlisted_at` is present
-    /// - else `DirectPending`
-    #[must_use]
-    pub fn classify(
-        capacity_source: Option<&str>,
-        has_active_extra_slot: bool,
-        waitlisted_at_present: bool,
-    ) -> Self {
-        if has_active_extra_slot || capacity_source == Some(CAPACITY_SOURCE_TARGETED_EXTRA) {
-            Self::TargetedExtra
-        } else if waitlisted_at_present {
-            Self::PromotedWaitlist
-        } else {
-            Self::DirectPending
-        }
-    }
-
-    /// Parse `queue_category` query filter on `API-52` (`None` / `"all"` -> `Ok(None)`).
-    ///
-    /// # Errors
-    /// `AppError::ValidationFailed` on `"queue_category"` when unknown.
-    pub fn parse_filter(raw: Option<&str>) -> Result<Option<Self>, AppError> {
-        match raw.map(str::trim).filter(|s| !s.is_empty()) {
-            None | Some("all") => Ok(None),
-            Some("direct_pending") => Ok(Some(Self::DirectPending)),
-            Some("promoted_waitlist") => Ok(Some(Self::PromotedWaitlist)),
-            Some("targeted_extra") => Ok(Some(Self::TargetedExtra)),
-            Some(_) => Err(AppError::validation(
-                "queue_category",
-                "invalid_queue_category",
-                "Giá trị queue_category không hợp lệ.",
-            )),
-        }
-    }
-}
-
-/// Server-side `lifecycle` filter for `API-52` and `API-66` (`8.24.3`: `"all" | "active" | "expired"`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LifecycleFilter {
-    #[default]
-    All,
-    /// `e.status = 'published' AND e.starts_at > now()`.
-    Active,
-    /// `NOT (e.status = 'published' AND e.starts_at > now())`.
-    Expired,
-}
-
-impl LifecycleFilter {
-    /// Parse `lifecycle` query param (`"all"` default, `"active"`, `"expired"`).
-    ///
-    /// # Errors
-    /// `AppError::ValidationFailed` on `"lifecycle"` with code `"invalid_lifecycle"`.
-    pub fn parse(raw: Option<&str>) -> Result<Self, AppError> {
-        match raw.map(str::trim).filter(|s| !s.is_empty()) {
-            None | Some("all") => Ok(Self::All),
-            Some("active") => Ok(Self::Active),
-            Some("expired") => Ok(Self::Expired),
-            Some(_) => Err(AppError::validation(
-                "lifecycle",
-                "invalid_lifecycle",
-                "Giá trị lifecycle không hợp lệ.",
-            )),
         }
     }
 }
@@ -154,19 +84,9 @@ impl LifecycleFilter {
 /// `attendee_applications` (`participation_id, participation_type`).
 #[must_use]
 pub fn attendee_application_relation() -> sea_orm::RelationDef {
-    super::_entities::attendee_applications::Relation::EventParticipations1
+    super::_entities::attendee_applications::Relation::EventParticipations
         .def()
         .rev()
-}
-
-/// Priority rank row within `eligible_general_pending` for an event (`(registered_at ASC, id ASC)`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GeneralPendingPriorityItem {
-    pub participation_id: i64,
-    pub participation_pid: Uuid,
-    pub user_id: i64,
-    pub registered_at: DateTimeWithTimeZone,
-    pub priority_rank: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,22 +121,38 @@ impl FromStr for ParticipationType {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegistrationStatus {
-    Waitlisted,
     Pending,
     Registered,
     Rejected,
     Cancelled,
+    Revoked,
 }
 
 impl RegistrationStatus {
+    pub const ALL: [Self; 5] = [
+        Self::Pending,
+        Self::Registered,
+        Self::Rejected,
+        Self::Cancelled,
+        Self::Revoked,
+    ];
+
+    /// Statuses that occupy the attendee slot of an `(event, user)`; mirrored by the predicate of
+    /// `uq_ep_active_attendee_per_event_user`. `waitlisted` is a legacy status (Phase 2 removes it)
+    /// and no longer holds the slot.
+    #[must_use]
+    pub const fn is_active(self) -> bool {
+        matches!(self, Self::Pending | Self::Registered)
+    }
+
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Waitlisted => "waitlisted",
             Self::Pending => "pending",
             Self::Registered => "registered",
             Self::Rejected => "rejected",
             Self::Cancelled => "cancelled",
+            Self::Revoked => "revoked",
         }
     }
 }
@@ -226,11 +162,11 @@ impl FromStr for RegistrationStatus {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
-            "waitlisted" => Ok(Self::Waitlisted),
             "pending" => Ok(Self::Pending),
             "registered" => Ok(Self::Registered),
             "rejected" => Ok(Self::Rejected),
             "cancelled" => Ok(Self::Cancelled),
+            "revoked" => Ok(Self::Revoked),
             other => Err(AppError::Internal(format!(
                 "unknown registration status in database: {other}"
             ))),
@@ -249,6 +185,25 @@ pub enum SpeakerParticipationStatus {
 }
 
 impl SpeakerParticipationStatus {
+    pub const ALL: [Self; 6] = [
+        Self::Pending,
+        Self::RevisionRequested,
+        Self::Approved,
+        Self::Rejected,
+        Self::Withdrawn,
+        Self::Revoked,
+    ];
+
+    /// Statuses that occupy the speaker slot of an `(event, user)`; mirrored by the predicate of
+    /// `uq_ep_active_speaker_per_event_user`.
+    #[must_use]
+    pub const fn is_active(self) -> bool {
+        matches!(
+            self,
+            Self::Pending | Self::RevisionRequested | Self::Approved
+        )
+    }
+
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -290,9 +245,7 @@ pub fn effective_status_for_participation(
     match (participation_type, status, event_status) {
         ("attendee", "cancelled", _) => "cancelled",
         ("attendee", "rejected", _) => "rejected",
-        ("attendee", "waitlisted", EventStatus::Cancelled) => "event_cancelled",
-        ("attendee", "waitlisted", EventStatus::Completed) => "event_completed",
-        ("attendee", "waitlisted", EventStatus::Draft | EventStatus::Published) => "waitlisted",
+        ("attendee", "revoked", _) => "revoked",
         ("attendee", "pending", EventStatus::Cancelled) => "event_cancelled",
         ("attendee", "pending", EventStatus::Completed) => "event_completed",
         ("attendee", "pending", EventStatus::Draft | EventStatus::Published) => "pending",
@@ -333,13 +286,6 @@ pub fn effective_status_for_participation_at(
     {
         return "application_expired";
     }
-    if participation_type == "attendee"
-        && status == "waitlisted"
-        && event_status == EventStatus::Published
-        && now >= event_starts_at.to_utc()
-    {
-        return "waitlist_expired";
-    }
     effective_status_for_participation(participation_type, status, event_status)
 }
 
@@ -357,12 +303,6 @@ pub fn effective_attendee_status(
     {
         return "application_expired";
     }
-    if registration == RegistrationStatus::Waitlisted
-        && event_status == EventStatus::Published
-        && now >= event_starts_at.to_utc()
-    {
-        return "waitlist_expired";
-    }
     effective_status(registration, event_status)
 }
 
@@ -375,11 +315,7 @@ pub const fn effective_status(
     match (registration, event) {
         (RegistrationStatus::Cancelled, _) => "cancelled",
         (RegistrationStatus::Rejected, _) => "rejected",
-        (RegistrationStatus::Waitlisted, EventStatus::Cancelled) => "event_cancelled",
-        (RegistrationStatus::Waitlisted, EventStatus::Completed) => "event_completed",
-        (RegistrationStatus::Waitlisted, EventStatus::Draft | EventStatus::Published) => {
-            "waitlisted"
-        }
+        (RegistrationStatus::Revoked, _) => "revoked",
         (RegistrationStatus::Pending, EventStatus::Cancelled) => "event_cancelled",
         (RegistrationStatus::Pending, EventStatus::Completed) => "event_completed",
         (RegistrationStatus::Pending, EventStatus::Draft | EventStatus::Published) => "pending",
@@ -542,10 +478,6 @@ impl Model {
         self.status.parse()
     }
 
-    pub fn capacity_source_enum(&self) -> Result<Option<CapacitySource>, AppError> {
-        self.capacity_source.as_deref().map(str::parse).transpose()
-    }
-
     /// `SELECT ... FOR UPDATE` locking all participations (across types and history) for
     /// `(event_id, user_id)` in ascending `id` order (design 6.11.8).
     pub async fn find_all_for_update(
@@ -684,6 +616,93 @@ impl Model {
             .await?)
     }
 
+    /// The active speaker row of `(event_id, user_id)`, if any. At most one exists
+    /// (`uq_ep_active_speaker_per_event_user`), so `.one()` is exact here.
+    pub async fn find_active_speaker<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        user_id: i64,
+    ) -> ModelResult<Option<Self>> {
+        Ok(Entity::find()
+            .filter(Column::EventId.eq(event_id))
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::ParticipationType.eq(ParticipationType::Speaker.as_str()))
+            .filter(Column::Status.is_in(ACTIVE_SPEAKER_STATUSES))
+            .one(db)
+            .await?)
+    }
+
+    /// The attendee row a viewer sees for `(event_id, user_id)`, with its applicant-visible status:
+    /// `registered`, else `pending`, else `revoked`, else the latest `rejected` row. A `cancelled`
+    /// history is invisible.
+    pub async fn find_viewer_attendee<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        user_id: i64,
+    ) -> ModelResult<Option<(Self, RegistrationStatus)>> {
+        let rows = Entity::find()
+            .filter(Column::EventId.eq(event_id))
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::ParticipationType.eq(ParticipationType::Attendee.as_str()))
+            .filter(Column::Status.is_in([
+                RegistrationStatus::Registered.as_str(),
+                RegistrationStatus::Pending.as_str(),
+                RegistrationStatus::Revoked.as_str(),
+                RegistrationStatus::Rejected.as_str(),
+            ]))
+            .all(db)
+            .await?;
+        let mut best: Option<(Self, RegistrationStatus)> = None;
+        for row in rows {
+            let Ok(visible) = RegistrationStatus::from_str(&row.status) else {
+                continue;
+            };
+            let rank = |s: RegistrationStatus| match s {
+                RegistrationStatus::Registered => 0,
+                RegistrationStatus::Pending => 1,
+                RegistrationStatus::Revoked => 2,
+                _ => 3,
+            };
+            let better = best
+                .as_ref()
+                .is_none_or(|(cur, cur_vis)| (rank(visible), -row.id) < (rank(*cur_vis), -cur.id));
+            if better {
+                best = Some((row, visible));
+            }
+        }
+        Ok(best)
+    }
+
+    /// The `(participation_type, status)` pair that decides admission-based policies (online URL,
+    /// shared-slide download) for a viewer who may hold an attendee and a speaker row at once:
+    /// an admitting row first (`speaker/approved`, then `attendee/registered`), otherwise the
+    /// attendee side (`pending`), otherwise the active speaker row.
+    pub async fn find_viewer_admission_pair<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        user_id: i64,
+    ) -> ModelResult<Option<(String, String)>> {
+        let speaker = Self::find_active_speaker(db, event_id, user_id).await?;
+        let attendee = Self::find_viewer_attendee(db, event_id, user_id)
+            .await?
+            .filter(|(_, visible)| {
+                !matches!(
+                    visible,
+                    RegistrationStatus::Rejected | RegistrationStatus::Revoked
+                )
+            });
+        if let Some(s) = speaker.as_ref().filter(|s| s.status == "approved") {
+            return Ok(Some((s.participation_type.clone(), s.status.clone())));
+        }
+        if let Some((a, visible)) = attendee {
+            return Ok(Some((
+                a.participation_type.clone(),
+                visible.as_str().to_string(),
+            )));
+        }
+        Ok(speaker.map(|s| (s.participation_type, s.status)))
+    }
+
     /// Find attendee participation by public id if owned by `user_id`.
     pub async fn find_own_attendee_by_pid<C: ConnectionTrait>(
         db: &C,
@@ -743,8 +762,7 @@ impl Model {
 
     /// Count stale `attendee/pending` rows on a single upcoming `published` event (`Q57`/`Q60`).
     ///
-    /// Staleness is measured from `COALESCE(aa.promoted_at, ep.registered_at)` so waitlist-promoted
-    /// entries are given a fair review window from their promotion timestamp.
+    /// Staleness is measured from `ep.registered_at`.
     pub async fn stale_pending_count_for_event<C: ConnectionTrait>(
         db: &C,
         event_id: i64,
@@ -776,14 +794,12 @@ impl Model {
             "SELECT ep.event_id, COUNT(*) AS cnt
                FROM event_participations ep
                JOIN events e ON e.id = ep.event_id
-               LEFT JOIN attendee_applications aa ON aa.participation_id = ep.id
               WHERE ep.event_id = ANY($1::bigint[])
                 AND ep.participation_type = 'attendee'
                 AND ep.status = 'pending'
                 AND e.status = 'published'
                 AND e.starts_at > now()
-                AND COALESCE(aa.promoted_at, ep.registered_at)
-                    <= now() - make_interval(hours => $2)
+                AND ep.registered_at <= now() - make_interval(hours => $2)
               GROUP BY ep.event_id",
             vec![Value::from(event_ids.to_vec()), hours.into()],
         ))
@@ -812,13 +828,11 @@ impl Model {
             "SELECT COUNT(*) AS cnt
                FROM event_participations ep
                JOIN events e ON e.id = ep.event_id
-               LEFT JOIN attendee_applications aa ON aa.participation_id = ep.id
               WHERE ep.participation_type = 'attendee'
                 AND ep.status = 'pending'
                 AND e.status = 'published'
                 AND e.starts_at > now()
-                AND COALESCE(aa.promoted_at, ep.registered_at)
-                    <= now() - make_interval(hours => $1)
+                AND ep.registered_at <= now() - make_interval(hours => $1)
                 AND ($2::uuid IS NULL OR e.pid = $2)",
             vec![hours.into(), event_pid_val],
         ))
@@ -827,144 +841,6 @@ impl Model {
 
         Ok(row.map_or(0, |r| r.cnt))
     }
-
-    /// Count `eligible_general_pending` for a single event (`FR-FAIR-02`, `FR-FAIR-03`):
-    /// `0` when the event is not `published` or has already started (`starts_at <= now()`).
-    pub async fn eligible_general_pending_count_for_event<C: ConnectionTrait>(
-        db: &C,
-        event_id: i64,
-    ) -> ModelResult<i64> {
-        let map = Self::eligible_general_pending_counts_by_event_ids(db, &[event_id]).await?;
-        Ok(map.get(&event_id).copied().unwrap_or(0))
-    }
-
-    /// Batch-count `eligible_general_pending` keyed by `event_id` (`FR-FAIR-02`, `FR-FAIR-03`).
-    pub async fn eligible_general_pending_counts_by_event_ids<C: ConnectionTrait>(
-        db: &C,
-        event_ids: &[i64],
-    ) -> ModelResult<HashMap<i64, i64>> {
-        #[derive(Debug, FromQueryResult)]
-        struct CountRow {
-            event_id: i64,
-            cnt: i64,
-        }
-
-        if event_ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let rows = CountRow::find_by_statement(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT ep.event_id, COUNT(*) AS cnt
-               FROM event_participations ep
-               JOIN events e ON e.id = ep.event_id
-               JOIN users u ON u.id = ep.user_id
-              WHERE ep.event_id = ANY($1::bigint[])
-                AND ep.participation_type = 'attendee'
-                AND ep.status = 'pending'
-                AND e.status = 'published'
-                AND e.starts_at > now()
-                AND u.status = 'active'
-                AND NOT EXISTS (
-                  SELECT 1 FROM event_extra_slot_allocations esa
-                   WHERE esa.participation_id = ep.id
-                     AND esa.status = 'allocated'
-                )
-              GROUP BY ep.event_id",
-            vec![Value::from(event_ids.to_vec())],
-        ))
-        .all(db)
-        .await?;
-
-        Ok(rows.into_iter().map(|r| (r.event_id, r.cnt)).collect())
-    }
-
-    /// Count active `attendee/pending` rows holding an `'allocated'` targeted extra slot on a live
-    /// `published` upcoming event (`FR-FAIR-03` `targeted_pending_count`).
-    pub async fn targeted_pending_count_for_event<C: ConnectionTrait>(
-        db: &C,
-        event_id: i64,
-    ) -> ModelResult<i64> {
-        #[derive(Debug, FromQueryResult)]
-        struct CountRow {
-            cnt: i64,
-        }
-
-        let row = CountRow::find_by_statement(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT COUNT(*) AS cnt
-               FROM event_participations ep
-               JOIN events e ON e.id = ep.event_id
-               JOIN users u ON u.id = ep.user_id
-               JOIN event_extra_slot_allocations esa
-                 ON esa.participation_id = ep.id AND esa.status = 'allocated'
-              WHERE ep.event_id = $1
-                AND ep.participation_type = 'attendee'
-                AND ep.status = 'pending'
-                AND e.status = 'published'
-                AND e.starts_at > now()
-                AND u.status = 'active'",
-            vec![event_id.into()],
-        ))
-        .one(db)
-        .await?;
-
-        Ok(row.map_or(0, |r| r.cnt))
-    }
-
-    /// Compute deterministic 1-based FIFO approval-priority ranks (`(ep.registered_at ASC, ep.id ASC)`)
-    /// across `eligible_general_pending` for `event_id` (`FR-FAIR-02`). Returns an empty list if
-    /// the event is not `published` or `starts_at <= now()`.
-    pub async fn eligible_general_pending_priority_ranks<C: ConnectionTrait>(
-        db: &C,
-        event_id: i64,
-    ) -> ModelResult<Vec<GeneralPendingPriorityItem>> {
-        #[derive(Debug, FromQueryResult)]
-        struct RankRow {
-            participation_id: i64,
-            participation_pid: Uuid,
-            user_id: i64,
-            registered_at: DateTimeWithTimeZone,
-        }
-
-        let rows = RankRow::find_by_statement(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT ep.id AS participation_id,
-                    ep.pid AS participation_pid,
-                    ep.user_id,
-                    ep.registered_at
-               FROM event_participations ep
-               JOIN events e ON e.id = ep.event_id
-               JOIN users u ON u.id = ep.user_id
-              WHERE ep.event_id = $1
-                AND ep.participation_type = 'attendee'
-                AND ep.status = 'pending'
-                AND e.status = 'published'
-                AND e.starts_at > now()
-                AND u.status = 'active'
-                AND NOT EXISTS (
-                  SELECT 1 FROM event_extra_slot_allocations esa
-                   WHERE esa.participation_id = ep.id
-                     AND esa.status = 'allocated'
-                )
-              ORDER BY ep.registered_at ASC, ep.id ASC",
-            vec![event_id.into()],
-        ))
-        .all(db)
-        .await?;
-
-        Ok(rows
-            .into_iter()
-            .enumerate()
-            .map(|(idx, r)| GeneralPendingPriorityItem {
-                participation_id: r.participation_id,
-                participation_pid: r.participation_pid,
-                user_id: r.user_id,
-                registered_at: r.registered_at,
-                priority_rank: i64::try_from(idx + 1).unwrap_or(i64::MAX),
-            })
-            .collect())
-    }
-
     async fn insert_participation<C: ConnectionTrait>(
         db: &C,
         event_id: i64,
@@ -1037,7 +913,7 @@ impl Model {
         Ok(Entity::find_by_id(id).lock_exclusive().one(tx).await?)
     }
 
-    /// Insert a new `attendee` participation row inside an active transaction (`API-17`, waitlist).
+    /// Insert a new `attendee` participation row inside an active transaction (`API-17`).
     ///
     /// # Errors
     /// A database error.
@@ -1059,24 +935,19 @@ impl Model {
         .await
     }
 
-    /// Guarded `pending -> registered` attendee approval setting `capacity_source` and `registered_at`.
+    /// Guarded `pending -> registered` attendee approval setting `registered_at`.
     ///
     /// # Errors
     /// Returns `AppError::Internal` if the expected `pending` row did not transition, or a DB error.
     pub async fn guarded_approve_attendee(
         tx: &DatabaseTransaction,
         participation_id: i64,
-        capacity_source: CapacitySource,
         now: DateTimeWithTimeZone,
     ) -> Result<Self, AppError> {
         let result = Entity::update_many()
             .col_expr(
                 Column::Status,
                 Expr::value(RegistrationStatus::Registered.as_str()),
-            )
-            .col_expr(
-                Column::CapacitySource,
-                Expr::value(Some(capacity_source.as_str().to_string())),
             )
             .col_expr(Column::RegisteredAt, Expr::value(now))
             .col_expr(Column::UpdatedAt, Expr::value(now))
@@ -1133,6 +1004,57 @@ impl Model {
             .ok_or_else(|| AppError::Internal("updated participation missing".into()))
     }
 
+    /// Guarded `from_status -> cancelled` attendee transition that writes the cancel log
+    /// (`cancelled_at`, `cancelled_from_status`, `cancelled_by`, `cancel_reason`; plan 2.7).
+    ///
+    /// `logged_from_status` is `None` when the applicant-visible state was not a real approval
+    /// state (a masked rejection), so the row can never be counted by tracking.
+    ///
+    /// # Errors
+    /// Returns `AppError::Internal` if zero rows matched `from_status`, or a DB error.
+    pub async fn guarded_cancel_attendee(
+        tx: &DatabaseTransaction,
+        participation_id: i64,
+        from_status: RegistrationStatus,
+        logged_from_status: Option<RegistrationStatus>,
+        cancelled_by: CancelledBy,
+        cancel_reason: Option<String>,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Self, AppError> {
+        let now_fixed = now.fixed_offset();
+        let result = Entity::update_many()
+            .col_expr(
+                Column::Status,
+                Expr::value(RegistrationStatus::Cancelled.as_str()),
+            )
+            .col_expr(Column::CancelledAt, Expr::value(Some(now_fixed)))
+            .col_expr(
+                Column::CancelledFromStatus,
+                Expr::value(logged_from_status.map(|s| s.as_str().to_string())),
+            )
+            .col_expr(
+                Column::CancelledBy,
+                Expr::value(Some(cancelled_by.as_str().to_string())),
+            )
+            .col_expr(Column::CancelReason, Expr::value(cancel_reason))
+            .col_expr(Column::UpdatedAt, Expr::value(now_fixed))
+            .filter(Column::Id.eq(participation_id))
+            .filter(Column::Status.eq(from_status.as_str()))
+            .exec(tx)
+            .await?;
+        if result.rows_affected != 1 {
+            return Err(AppError::Internal(format!(
+                "expected 1 participation cancellation ({} -> cancelled) for id {participation_id}, affected {}",
+                from_status.as_str(),
+                result.rows_affected
+            )));
+        }
+        Entity::find_by_id(participation_id)
+            .one(tx)
+            .await?
+            .ok_or_else(|| AppError::Internal("updated participation missing".into()))
+    }
+
     /// Aggregate `attendee` participation counts by status for one event (`API-36`).
     ///
     /// # Errors
@@ -1155,10 +1077,10 @@ impl Model {
         let mut counts = AttendeeStatusCounts::default();
         for (st, cnt) in status_counts {
             match st.as_str() {
-                "waitlisted" => counts.waitlisted = cnt,
                 "pending" => counts.pending = cnt,
                 "rejected" => counts.rejected = cnt,
                 "cancelled" => counts.cancelled = cnt,
+                "revoked" => counts.revoked = cnt,
                 _ => {}
             }
         }
@@ -1169,10 +1091,10 @@ impl Model {
 /// Non-registered attendee participation status totals for one event (`API-36`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AttendeeStatusCounts {
-    pub waitlisted: i64,
     pub pending: i64,
     pub rejected: i64,
     pub cancelled: i64,
+    pub revoked: i64,
 }
 
 impl ActiveModel {
@@ -1434,51 +1356,13 @@ mod tests {
     }
 
     #[test]
-    fn waitlisted_effective_status_table() {
-        let now = chrono::Utc::now();
-        let future: DateTimeWithTimeZone = (now + chrono::Duration::hours(1)).into();
-        let past: DateTimeWithTimeZone = (now - chrono::Duration::hours(1)).into();
-        let exact: DateTimeWithTimeZone = now.into();
-        for (event, starts, expected) in [
-            (EventStatus::Published, future, "waitlisted"),
-            (EventStatus::Published, past, "waitlist_expired"),
-            (EventStatus::Published, exact, "waitlist_expired"),
-            (EventStatus::Cancelled, past, "event_cancelled"),
-            (EventStatus::Cancelled, future, "event_cancelled"),
-            (EventStatus::Completed, past, "event_completed"),
-        ] {
-            assert_eq!(
-                effective_attendee_status(RegistrationStatus::Waitlisted, event, starts, now),
-                expected,
-                "{event:?}"
-            );
-            assert_eq!(
-                effective_status_for_participation_at("attendee", "waitlisted", event, starts, now),
-                expected,
-                "{event:?}"
-            );
-        }
-        assert_eq!(
-            effective_status(RegistrationStatus::Waitlisted, EventStatus::Published),
-            "waitlisted"
-        );
-        assert_eq!(
-            effective_status_for_participation("attendee", "waitlisted", EventStatus::Published),
-            "waitlisted"
-        );
-        assert_eq!(ACTIVE_STATUSES.len(), 5);
-        assert!(ACTIVE_STATUSES.contains(&"waitlisted"));
-        assert!(ACTIVE_STATUSES.contains(&"revision_requested"));
-    }
-
-    #[test]
     fn status_round_trips_and_rejects_unknown() {
         for s in [
-            RegistrationStatus::Waitlisted,
             RegistrationStatus::Pending,
             RegistrationStatus::Registered,
             RegistrationStatus::Rejected,
             RegistrationStatus::Cancelled,
+            RegistrationStatus::Revoked,
         ] {
             assert_eq!(s.as_str().parse::<RegistrationStatus>().unwrap(), s);
         }
@@ -1498,49 +1382,65 @@ mod tests {
             assert_eq!(p.as_str().parse::<SpeakerParticipationStatus>().unwrap(), p);
         }
         assert!("nope".parse::<SpeakerParticipationStatus>().is_err());
+    }
 
-        for c in [CapacitySource::General, CapacitySource::TargetedExtra] {
-            assert_eq!(c.as_str().parse::<CapacitySource>().unwrap(), c);
+    fn sorted(statuses: &[&'static str]) -> Vec<&'static str> {
+        let mut v = statuses.to_vec();
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn active_status_sets_follow_the_state_machines_per_type() {
+        let attendee: Vec<&str> = RegistrationStatus::ALL
+            .iter()
+            .filter(|s| s.is_active())
+            .map(|s| s.as_str())
+            .collect();
+        let speaker: Vec<&str> = SpeakerParticipationStatus::ALL
+            .iter()
+            .filter(|s| s.is_active())
+            .map(|s| s.as_str())
+            .collect();
+        assert_eq!(sorted(&attendee), sorted(&ACTIVE_ATTENDEE_STATUSES));
+        assert_eq!(sorted(&speaker), sorted(&ACTIVE_SPEAKER_STATUSES));
+        assert_eq!(sorted(&ACTIVE_ATTENDEE_STATUSES), ["pending", "registered"]);
+        assert_eq!(
+            sorted(&ACTIVE_SPEAKER_STATUSES),
+            ["approved", "pending", "revision_requested"]
+        );
+        assert_eq!(
+            active_statuses_for(ParticipationType::Attendee),
+            &ACTIVE_ATTENDEE_STATUSES[..]
+        );
+        assert_eq!(
+            active_statuses_for(ParticipationType::Speaker),
+            &ACTIVE_SPEAKER_STATUSES[..]
+        );
+    }
+
+    #[test]
+    fn terminal_statuses_are_not_active() {
+        for s in ["rejected", "cancelled", "revoked"] {
+            assert!(!s.parse::<RegistrationStatus>().unwrap().is_active(), "{s}");
         }
-        assert!("other".parse::<CapacitySource>().is_err());
+        for s in ["rejected", "withdrawn", "revoked"] {
+            assert!(
+                !s.parse::<SpeakerParticipationStatus>().unwrap().is_active(),
+                "{s}"
+            );
+        }
+    }
 
+    #[test]
+    fn cancelled_by_round_trips_and_rejects_unknown() {
+        for c in CancelledBy::ALL {
+            assert_eq!(c.as_str().parse::<CancelledBy>().unwrap(), c);
+        }
         assert_eq!(
-            QueueCategory::classify(None, false, false),
-            QueueCategory::DirectPending
+            CancelledBy::ALL.map(CancelledBy::as_str),
+            ["user", "admin", "system"]
         );
-        assert_eq!(
-            QueueCategory::classify(None, false, true),
-            QueueCategory::PromotedWaitlist
-        );
-        assert_eq!(
-            QueueCategory::classify(None, true, true),
-            QueueCategory::TargetedExtra
-        );
-        assert_eq!(
-            QueueCategory::classify(Some("targeted_extra"), false, false),
-            QueueCategory::TargetedExtra
-        );
-        assert_eq!(QueueCategory::parse_filter(None).unwrap(), None);
-        assert_eq!(QueueCategory::parse_filter(Some("all")).unwrap(), None);
-        assert_eq!(
-            QueueCategory::parse_filter(Some("targeted_extra")).unwrap(),
-            Some(QueueCategory::TargetedExtra)
-        );
-        assert!(QueueCategory::parse_filter(Some("bad")).is_err());
-
-        assert_eq!(LifecycleFilter::parse(None).unwrap(), LifecycleFilter::All);
-        assert_eq!(
-            LifecycleFilter::parse(Some("all")).unwrap(),
-            LifecycleFilter::All
-        );
-        assert_eq!(
-            LifecycleFilter::parse(Some("active")).unwrap(),
-            LifecycleFilter::Active
-        );
-        assert_eq!(
-            LifecycleFilter::parse(Some("expired")).unwrap(),
-            LifecycleFilter::Expired
-        );
-        assert!(LifecycleFilter::parse(Some("future")).is_err());
+        assert!("operator".parse::<CancelledBy>().is_err());
     }
 }

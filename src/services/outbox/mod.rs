@@ -20,12 +20,11 @@ use crate::{
     models::{
         email_notifications::{ApplicationDecision, SpeakerReviewDecision},
         outbox_events::{
-            self as outbox_model, ADMIN_STALLED_PENDING_ALERT, ATTENDEE_APPLICATION_RECEIVED,
-            ATTENDEE_APPLICATION_REVIEWED, EVENT_ANNOUNCEMENT, EVENT_CANCELLED, EVENT_PUBLISHED,
-            EVENT_REMINDER_24H, EVENT_SCHEDULE_CHANGED, EXTRA_SLOT_ALLOCATED,
-            SPEAKER_FALLBACK_UNAVAILABLE, SPEAKER_SUBMISSION_RECEIVED, SPEAKER_SUBMISSION_REVIEWED,
-            SPEAKER_SUBMISSION_REVISION_REQUESTED, SPEAKER_SUBMISSION_REVOKED, WAITLIST_JOINED,
-            WAITLIST_PROMOTED,
+            self as outbox_model, ADMIN_FINALIZE_REMINDER, ATTENDEE_APPLICATION_RECEIVED,
+            ATTENDEE_APPLICATION_REVIEWED, ATTENDEE_REGISTRATION_REVOKED, EVENT_ANNOUNCEMENT,
+            EVENT_CANCELLED, EVENT_PUBLISHED, EVENT_REMINDER_24H, EVENT_SCHEDULE_CHANGED,
+            SPEAKER_SUBMISSION_RECEIVED, SPEAKER_SUBMISSION_REVIEWED,
+            SPEAKER_SUBMISSION_REVISION_REQUESTED, SPEAKER_SUBMISSION_REVOKED,
         },
     },
 };
@@ -141,32 +140,11 @@ pub async fn insert_attendee_application_reviewed<C: sea_orm::ConnectionTrait>(
     outbox_model::insert_attendee_application_reviewed(db, application_id, decision).await
 }
 
-/// Insert a `waitlist.joined` outbox row inside the caller's transaction (design 10.18).
-pub async fn insert_waitlist_joined<C: sea_orm::ConnectionTrait>(
+pub async fn insert_attendee_registration_revoked<C: sea_orm::ConnectionTrait>(
     db: &C,
     application_id: i64,
-    source_type: &str,
-) -> Result<Option<i64>, DbErr> {
-    outbox_model::insert_waitlist_joined(db, application_id, source_type).await
-}
-
-/// Insert a `waitlist.promoted` outbox row inside the caller's transaction (design 10.18).
-pub async fn insert_waitlist_promoted<C: sea_orm::ConnectionTrait>(
-    db: &C,
-    application_id: i64,
-    promoted_mode: &str,
-) -> Result<Option<i64>, DbErr> {
-    outbox_model::insert_waitlist_promoted(db, application_id, promoted_mode).await
-}
-
-/// Insert a `speaker_fallback.unavailable` outbox row inside the caller's transaction (design
-/// 10.18). The aggregate is the fallback row.
-pub async fn insert_speaker_fallback_unavailable<C: sea_orm::ConnectionTrait>(
-    db: &C,
-    fallback_id: i64,
-    outcome_reason: &str,
-) -> Result<Option<i64>, DbErr> {
-    outbox_model::insert_speaker_fallback_unavailable(db, fallback_id, outcome_reason).await
+) -> Result<Option<i64>, sea_orm::DbErr> {
+    outbox_model::insert_attendee_registration_revoked(db, application_id).await
 }
 
 /// Insert a `speaker_submission.received` outbox row inside the caller's transaction.
@@ -232,22 +210,12 @@ pub async fn insert_event_reminder_24h<C: sea_orm::ConnectionTrait>(
     outbox_model::insert_event_reminder_24h(db, event_id, event_pid).await
 }
 
-/// Insert an `extra_slot.allocated` outbox row inside the caller's transaction.
-pub async fn insert_extra_slot_allocated<C: sea_orm::ConnectionTrait>(
-    db: &C,
-    allocation_id: i64,
-) -> Result<Option<i64>, DbErr> {
-    outbox_model::insert_extra_slot_allocated(db, allocation_id).await
-}
-
-/// Insert an `admin.stalled_pending_alert` outbox row inside the caller's transaction.
-pub async fn insert_admin_stalled_pending_alert<C: sea_orm::ConnectionTrait>(
+pub async fn insert_admin_finalize_reminder<C: sea_orm::ConnectionTrait>(
     db: &C,
     event_id: i64,
     event_pid: uuid::Uuid,
-    cooldown_bucket: i64,
 ) -> Result<Option<i64>, DbErr> {
-    outbox_model::insert_admin_stalled_pending_alert(db, event_id, event_pid, cooldown_bucket).await
+    outbox_model::insert_admin_finalize_reminder(db, event_id, event_pid).await
 }
 
 /// Event types the worker knows how to dispatch.
@@ -259,17 +227,14 @@ pub fn is_known_event_type(event_type: &str) -> bool {
             | EVENT_CANCELLED
             | EVENT_SCHEDULE_CHANGED
             | EVENT_REMINDER_24H
-            | ADMIN_STALLED_PENDING_ALERT
+            | ADMIN_FINALIZE_REMINDER
             | ATTENDEE_APPLICATION_RECEIVED
             | ATTENDEE_APPLICATION_REVIEWED
-            | WAITLIST_JOINED
-            | WAITLIST_PROMOTED
-            | SPEAKER_FALLBACK_UNAVAILABLE
+            | ATTENDEE_REGISTRATION_REVOKED
             | SPEAKER_SUBMISSION_RECEIVED
             | SPEAKER_SUBMISSION_REVIEWED
             | SPEAKER_SUBMISSION_REVOKED
             | SPEAKER_SUBMISSION_REVISION_REQUESTED
             | EVENT_ANNOUNCEMENT
-            | EXTRA_SLOT_ALLOCATED
     )
 }

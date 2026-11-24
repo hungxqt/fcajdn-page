@@ -493,8 +493,8 @@ mod tests {
         assert!(in_person.subject.contains("Rust Async Workshop"));
         assert!(in_person.html.contains("Room 301"));
         assert!(in_person.text.contains("Room 301"));
-        assert!(!in_person.html.contains("Diễn giả"));
-        assert!(!in_person.text.contains("Diễn giả"));
+        assert!(!in_person.html.contains("Speaker"));
+        assert!(!in_person.text.contains("Speaker"));
         assert!(!in_person.html.contains("speaker"));
         assert!(!in_person.text.contains("speaker"));
 
@@ -518,8 +518,8 @@ mod tests {
 
         assert!(online.html.contains("Online Summit"));
         assert!(online.text.contains("Online Summit"));
-        assert!(!online.html.contains("Diễn giả"));
-        assert!(!online.text.contains("Diễn giả"));
+        assert!(!online.html.contains("Speaker"));
+        assert!(!online.text.contains("Speaker"));
         assert!(!online.html.contains("speaker"));
         assert!(!online.text.contains("speaker"));
     }

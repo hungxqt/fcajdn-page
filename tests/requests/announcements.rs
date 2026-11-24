@@ -15,7 +15,7 @@ use serial_test::serial;
 
 use crate::support::{
     create_admin, create_user, execute, insert_event, login, registration_insert_sql, row,
-    TEST_PASSWORD,
+    TestRequestSessionExt, TEST_PASSWORD,
 };
 
 const UNKNOWN: &str = "00000000-0000-4000-8000-000000000000";
@@ -77,8 +77,6 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         let pending = create_user(&ctx, "ann-pend@example.test", TEST_PASSWORD, true).await;
         let pending_token = login(&request, "ann-pend@example.test", TEST_PASSWORD).await;
 
-        let waitlisted = create_user(&ctx, "ann-wait@example.test", TEST_PASSWORD, true).await;
-        let waitlisted_token = login(&request, "ann-wait@example.test", TEST_PASSWORD).await;
 
         let rejected = create_user(&ctx, "ann-rej@example.test", TEST_PASSWORD, true).await;
         let rejected_token = login(&request, "ann-rej@example.test", TEST_PASSWORD).await;
@@ -109,7 +107,6 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         insert_participation(&ctx, ev.id, att_ok.id, "attendee", "registered").await;
         insert_participation(&ctx, ev.id, spk_ok.id, "speaker", "approved").await;
         insert_participation(&ctx, ev.id, pending.id, "attendee", "pending").await;
-        insert_participation(&ctx, ev.id, waitlisted.id, "attendee", "waitlisted").await;
         insert_participation(&ctx, ev.id, rejected.id, "attendee", "rejected").await;
         insert_participation(&ctx, ev.id, cancelled.id, "attendee", "cancelled").await;
         insert_participation(&ctx, ev.id, revoked_spk.id, "speaker", "revoked").await;
@@ -118,6 +115,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{event_pid}/announcements"))
+                .with_csrf_origin()
                 .json(&json!({ "audience": "all_confirmed", "subject": "Xin chào", "body_markdown": "Nội dung thông báo dài." }))
                 .await
                 .status_code(),
@@ -140,7 +138,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{event_pid}/announcements"))
-                .authorization_bearer(&att_token)
+                .with_session(&att_token)
                 .json(&json!({ "audience": "all_confirmed", "subject": "Xin chào", "body_markdown": "Nội dung thông báo dài." }))
                 .await
                 .status_code(),
@@ -149,7 +147,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/events/{event_pid}/announcements"))
-                .authorization_bearer(&att_token)
+                .with_session(&att_token)
                 .await
                 .status_code(),
             403
@@ -158,7 +156,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         // 2. Draft behavior & API-33 delete draft compatibility
         let draft_post = request
             .post(&format!("/api/v1/admin/events/{draft_pid}/announcements"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "audience": "all_confirmed",
                 "subject": "Nháp không gửi",
@@ -173,7 +171,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         assert_eq!(
             request
                 .get(&format!("/api/v1/events/{draft_pid}/announcements"))
-                .authorization_bearer(&att_token)
+                .with_session(&att_token)
                 .await
                 .status_code(),
             404
@@ -181,7 +179,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         assert_eq!(
             request
                 .delete(&format!("/api/v1/admin/events/{draft_pid}"))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .await
                 .status_code(),
             204
@@ -191,7 +189,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/events/{UNKNOWN}/announcements"))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .await
                 .status_code(),
             404
@@ -199,7 +197,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         assert_eq!(
             request
                 .get(&format!("/api/v1/events/{UNKNOWN}/announcements"))
-                .authorization_bearer(&att_token)
+                .with_session(&att_token)
                 .await
                 .status_code(),
             404
@@ -208,7 +206,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         // 3. Validation errors (400 ValidationFailed)
         let bad_aud = request
             .post(&format!("/api/v1/admin/events/{event_pid}/announcements"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "audience": "waitlisted",
                 "subject": "Tiêu đề hợp lệ",
@@ -220,7 +218,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
 
         let bad_subj = request
             .post(&format!("/api/v1/admin/events/{event_pid}/announcements"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "audience": "all_confirmed",
                 "subject": "ab",
@@ -231,7 +229,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
 
         let unknown_field = request
             .post(&format!("/api/v1/admin/events/{event_pid}/announcements"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "audience": "all_confirmed",
                 "subject": "Tiêu đề hợp lệ",
@@ -249,7 +247,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
 
         let r1 = request
             .post(&format!("/api/v1/admin/events/{event_pid}/announcements"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "audience": "all_confirmed",
                 "subject": "Thông báo chung #1",
@@ -268,7 +266,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
 
         let r2 = request
             .post(&format!("/api/v1/admin/events/{event_pid}/announcements"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "audience": "confirmed_attendees",
                 "subject": "Hướng dẫn check-in cho người tham dự",
@@ -281,7 +279,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
 
         let r3 = request
             .post(&format!("/api/v1/admin/events/{event_pid}/announcements"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "audience": "approved_speakers",
                 "subject": "Lưu ý kỹ thuật dành riêng cho diễn giả",
@@ -303,7 +301,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         .await;
         let r4 = request
             .post(&format!("/api/v1/admin/events/{event_pid}/announcements"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "audience": "all_confirmed",
                 "subject": "Cảm ơn đã tham dự sự kiện",
@@ -324,7 +322,6 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         // 5. Participant visibility (API-109)
         for token in [
             &pending_token,
-            &waitlisted_token,
             &rejected_token,
             &cancelled_token,
             &revoked_spk_token,
@@ -332,7 +329,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         ] {
             let denied = request
                 .get(&format!("/api/v1/events/{event_pid}/announcements"))
-                .authorization_bearer(token)
+                .with_session(token)
                 .await;
             assert_eq!(denied.status_code(), 403);
             assert_eq!(json_body(&denied.text())["error"], "announcement_ineligible");
@@ -340,7 +337,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
 
         let att_list = request
             .get(&format!("/api/v1/events/{event_pid}/announcements"))
-            .authorization_bearer(&att_token)
+            .with_session(&att_token)
             .await;
         assert_eq!(att_list.status_code(), 200);
         assert_eq!(header_str(&att_list, header::CACHE_CONTROL).as_deref(), Some("no-store"));
@@ -356,7 +353,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
 
         let spk_list = request
             .get(&format!("/api/v1/events/{event_pid}/announcements"))
-            .authorization_bearer(&spk_token)
+            .with_session(&spk_token)
             .await;
         assert_eq!(spk_list.status_code(), 200);
         let spk_json = json_body(&spk_list.text());
@@ -367,7 +364,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         // 6. Admin pagination (API-108) + API-47 filter + outbox purge survival
         let p1 = request
             .get(&format!("/api/v1/admin/events/{event_pid}/announcements?page=1&page_size=2"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(p1.status_code(), 200);
         assert_eq!(header_str(&p1, header::CACHE_CONTROL).as_deref(), Some("no-store"));
@@ -384,7 +381,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
             .add_query_param("status", "all")
             .add_query_param("notification_type", "event_announcement")
             .add_query_param("event_id", &event_pid)
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(api47.status_code(), 200);
         assert_eq!(json_body(&api47.text())["data"].as_array().unwrap().len(), 5);
@@ -398,7 +395,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         .await;
         let after_purge = request
             .get(&format!("/api/v1/admin/events/{event_pid}/announcements?page=2&page_size=2"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(after_purge.status_code(), 200);
         let ap_json = json_body(&after_purge.text());
@@ -414,7 +411,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         .await;
         let canc_post = request
             .post(&format!("/api/v1/admin/events/{event_pid}/announcements"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "audience": "all_confirmed",
                 "subject": "Không thể gửi sau hủy",
@@ -427,7 +424,7 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
         assert_eq!(
             request
                 .get(&format!("/api/v1/events/{event_pid}/announcements"))
-                .authorization_bearer(&att_token)
+                .with_session(&att_token)
                 .await
                 .status_code(),
             200
@@ -455,7 +452,7 @@ async fn announcement_rate_limits_retry_after_and_feature_flag() {
         });
         let disabled = request
             .post(&format!("/api/v1/admin/events/{event_pid}/announcements"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "audience": "all_confirmed",
                 "subject": "Đang tắt tính năng",
@@ -471,7 +468,7 @@ async fn announcement_rate_limits_retry_after_and_feature_flag() {
         assert_eq!(
             request
                 .get(&format!("/api/v1/events/{event_pid}/announcements"))
-                .authorization_bearer(&att_token)
+                .with_session(&att_token)
                 .await
                 .status_code(),
             200
@@ -485,7 +482,7 @@ async fn announcement_rate_limits_retry_after_and_feature_flag() {
         });
         let ok1 = request
             .post(&format!("/api/v1/admin/events/{event_pid}/announcements"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "audience": "all_confirmed",
                 "subject": "Thông báo lần đầu",
@@ -497,7 +494,7 @@ async fn announcement_rate_limits_retry_after_and_feature_flag() {
 
         let cooldown = request
             .post(&format!("/api/v1/admin/events/{event_pid}/announcements"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "audience": "all_confirmed",
                 "subject": "Thông báo quá sớm",
@@ -527,7 +524,7 @@ async fn announcement_rate_limits_retry_after_and_feature_flag() {
         });
         let ok2 = request
             .post(&format!("/api/v1/admin/events/{event_pid}/announcements"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "audience": "all_confirmed",
                 "subject": "Thông báo thứ hai",
@@ -539,7 +536,7 @@ async fn announcement_rate_limits_retry_after_and_feature_flag() {
 
         let capped = request
             .post(&format!("/api/v1/admin/events/{event_pid}/announcements"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "audience": "all_confirmed",
                 "subject": "Thông báo vượt trần",
@@ -569,7 +566,7 @@ async fn announcement_rate_limits_retry_after_and_feature_flag() {
         .await;
         let ok3 = request
             .post(&format!("/api/v1/admin/events/{event_pid}/announcements"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "audience": "all_confirmed",
                 "subject": "Thông báo sau 24 giờ",

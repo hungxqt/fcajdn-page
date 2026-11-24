@@ -1,18 +1,17 @@
 import http from 'k6/http';
 import crypto from 'k6/crypto';
-import encoding from 'k6/encoding';
 import { check } from 'k6';
 import { Counter } from 'k6/metrics';
 
 const BASE_URL = __ENV.BASE_URL || 'https://127.0.0.1';
-const JWT_SECRET = __ENV.JWT_SECRET;
+const ORIGIN = __ENV.ORIGIN || BASE_URL;
+const COOKIE_NAME = __ENV.SESSION_COOKIE_NAME || '__Host-eh_session';
+const CSRF_SECRET = __ENV.CSRF_SECRET;
 const EVENT_PID = '00000000-0000-4000-9000-000000000001';
 
-if (!JWT_SECRET) {
-  throw new Error('JWT_SECRET environment variable is required');
+if (!CSRF_SECRET) {
+  throw new Error('CSRF_SECRET environment variable is required');
 }
-
-const KEY_BYTES = encoding.b64decode(JWT_SECRET, 'std');
 
 const status201 = new Counter('status_201');
 const status409 = new Counter('status_409');
@@ -40,28 +39,28 @@ export const options = {
   },
 };
 
-function signJwt(pid) {
-  const header = encoding.b64encode(JSON.stringify({ typ: 'JWT', alg: 'HS512' }), 'rawurl');
-  const exp = Math.floor(Date.now() / 1000) + 3600;
-  const payload = encoding.b64encode(JSON.stringify({ pid: pid, exp: exp, tv: 0 }), 'rawurl');
-  const signingInput = `${header}.${payload}`;
-  const sig = crypto.hmac('sha512', KEY_BYTES, signingInput, 'base64rawurl');
-  return `${signingInput}.${sig}`;
+function authHeaders(userPid) {
+  const sessionPid = `00000000-0000-4000-a${userPid.slice(20)}`;
+  const ts = Math.floor(Date.now() / 1000);
+  const salt = 'loadtest0123456789';
+  const sig = crypto.hmac('sha256', CSRF_SECRET, `a:${sessionPid}:${ts}:${salt}`, 'base64rawurl');
+  return {
+    Cookie: `${COOKIE_NAME}=loadtest-session-${userPid}`,
+    Origin: ORIGIN,
+    'X-CSRF-Token': `a.${ts}.${salt}.${sig}`,
+    'Content-Type': 'application/json',
+  };
 }
 
 export default function () {
   const padded = ('000000000000' + __VU).slice(-12);
   const pid = `00000000-0000-4000-8000-${padded}`;
-  const token = signJwt(pid);
 
   const res = http.post(
     `${BASE_URL}/api/v1/events/${EVENT_PID}/registrations`,
     JSON.stringify({ reason: `Load test application from user ${__VU}: verifying non-blocking pending queue.` }),
     {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
+      headers: authHeaders(pid),
       responseCallback: http.expectedStatuses(201),
     }
   );

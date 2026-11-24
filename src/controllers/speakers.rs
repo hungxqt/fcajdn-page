@@ -36,10 +36,7 @@ pub async fn portfolio(
         header::CACHE_CONTROL,
         header::HeaderValue::from_static("no-store"),
     );
-    headers.insert(
-        header::VARY,
-        header::HeaderValue::from_static("Authorization"),
-    );
+    headers.insert(header::VARY, header::HeaderValue::from_static("Cookie"));
     Ok(response)
 }
 

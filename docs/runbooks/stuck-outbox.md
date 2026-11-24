@@ -33,8 +33,8 @@ docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod \
 ```
 `outbox_sweep` reclaims rows whose `lease_expires_at < now()`, increments `attempts`, and safely resumes:
 - For `event.published` (`aggregate_type = 'event'`): resumes keyset fan-out from `fanout_cursor` without creating duplicate `email_notifications` (Q13 idempotency via `dedupe_key = 'event_published:' || event_id || ':' || user_id`).
-- For participant/admin keyset fan-outs (`v1.9` `event.cancelled`, `event.schedule_changed`, `event.reminder_24h` keyed on `event_participations.id`, and `v1.10` `admin.stalled_pending_alert` keyed on `users.id`): resumes from `fanout_cursor` idempotently via `ON CONFLICT (dedupe_key) DO NOTHING`.
-- For single-recipient transactional types (`v1.4` `attendee_application.*`, `v1.7` `waitlist.*` & `speaker_fallback.unavailable`, `v1.9` `speaker_submission.received` & `reviewed`, `v1.10` `extra_slot.allocated`, and `v1.11` `speaker_submission.revoked` & `speaker_submission.revision_requested`; `fanout_upper_bound IS NULL`): inserts or skips idempotently via `dedupe_key` and sends no email if the live entity state changed before dispatch.
+- For participant/admin keyset fan-outs (`v1.9` `event.cancelled`, `event.schedule_changed`, `event.reminder_24h` keyed on `event_participations.id`, and `admin.finalize_reminder` keyed on `users.id`): resumes from `fanout_cursor` idempotently via `ON CONFLICT (dedupe_key) DO NOTHING`.
+- For single-recipient transactional types (`v1.4` `attendee_application.*`, `v1.9` `speaker_submission.received` & `reviewed`, and `v1.11` `speaker_submission.revoked` & `speaker_submission.revision_requested`; `fanout_upper_bound IS NULL`): inserts or skips idempotently via `dedupe_key` and sends no email if the live entity state changed before dispatch.
 
 ### Case B: `outbox_events` in `failed` State (`outbox_failed > 0`)
 The outbox row exhausted `outbox_max_attempts` (6) or failed permanently (`unknown_event_type`, e.g. an older worker binary claimed a `attendee_application.*` row before upgrade per `V58`). Inspect `last_error` first (do not log or copy any user PII):
@@ -82,4 +82,13 @@ docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod \
 `queue_table_missing` (production only) means `pg_loco_queue` was not found through `QUEUE_URL`: check that it connects as `app_queue` to the right database (see the `QUEUE_URL` invariant above).
 
 ## 3. Verify Recovery
+
 Run `ops_report` and confirm `healthy: true` (exit code 0), or inspect the in-app Admin System Health dashboard at `/admin/health` (`GET /api/v1/admin/ops/health`, `API-101`, which reads `loco_queue.pg_loco_queue` via `QueueMonitorPool` while preserving `app_runtime` vs `app_queue` role isolation).
+
+## 4. Curated Registration Mail Checks
+
+Live outbox event types (12): `event.published`, `event.cancelled`, `event.schedule_changed`, `event.reminder_24h`, `attendee_application.received`, `attendee_application.reviewed`, `attendee_registration.revoked`, `speaker_submission.received`, `speaker_submission.reviewed`, `speaker_submission.revoked`, `speaker_submission.revision_requested`, `admin.finalize_reminder`. The `waitlist.*`, `speaker_fallback.unavailable`, `extra_slot.allocated` and `admin.stalled_pending_alert` values are still allowed by the database CHECK so historical rows stay valid, but the application no longer writes or processes them. An `outbox_events` row of a retired type (only possible after restoring a pre-cutover backup) fails with `unknown_event_type`; leave it failed, do not re-arm it.
+
+Finalize and rejection notifications are queued through the outbox (`attendee_application.reviewed`, one row per un-notified rejected application, written in the finalize transaction; the `admin.finalize_reminder` row comes from the `enqueue_finalize_reminders` task, every 5 minutes). When a finalize or reminder message is missing, inspect its `outbox_events` and `email_notifications` rows using the read-only triage steps above; repair the delivery cause and use the documented retry operation. Do not change an application status to simulate successful delivery. Applicant-facing status stays masked until `rejection_notified_at` is recorded (set by finalize when the mail is enqueued), and internal review notes must never be copied into a public response or an unrelated email.
+
+**Queue purge during the curated cutover.** The Phase 1 migration does not touch `loco_queue.pg_loco_queue`. The release procedure purges the stale `OutboxDispatchWorker` and `SendEmailNotificationWorker` jobs as `app_queue` before migrating (`release.md` section 4.3, step 6). If `queue_backlog_5m_gt_0` appears right after the cutover and the worker logs show jobs for outbox ids that no longer exist, repeat that purge with the worker stopped, then start it; the DB sweeps recreate jobs for rows that really exist.

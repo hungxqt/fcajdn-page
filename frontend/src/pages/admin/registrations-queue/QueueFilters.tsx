@@ -1,4 +1,4 @@
-import { AlertTriangle, Clock, Search, X } from 'lucide-react';
+import { Clock, Search, X } from 'lucide-react';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
 import { Input } from '../../../components/ui/Input';
@@ -10,13 +10,13 @@ export function QueueFilters({ model }: { model: AdminRegistrationsQueueModel })
   const {
     eventIdParam,
     status,
-    lifecycle,
-    queueCategory,
-    stalledOnly,
     staleFilterActive,
     staleHoursValid,
     stalePendingCount,
     sort,
+    occupation,
+    experienceBand,
+    hasLinks,
     searchInput,
     setSearchInput,
     clearSelection,
@@ -62,47 +62,16 @@ export function QueueFilters({ model }: { model: AdminRegistrationsQueueModel })
               const nextStatus = event.target.value as RegistrationStatus;
               updateParam({
                 status: nextStatus,
-                sort: nextStatus === 'pending' ? 'priority' : 'applied_at',
+                sort: 'applied_at',
                 ...(nextStatus !== 'pending' ? { stale_hours: null } : {}),
               });
             }}
           >
-            <option value="waitlisted">Waitlisted</option>
             <option value="pending">Pending review</option>
             <option value="registered">Approved</option>
             <option value="rejected">Rejected</option>
+            <option value="revoked">Revoked</option>
             <option value="cancelled">Canceled</option>
-          </NativeSelect>
-        </label>
-        <label className="ui-flex ui-flex-col ui-gap-2">
-          <span className="text-sm font-medium text-text-strong">Timing</span>
-          <NativeSelect
-            className="min-h-control-lg"
-            value={lifecycle}
-            onChange={(event) =>
-              updateParam({ lifecycle: event.target.value === 'all' ? null : event.target.value })
-            }
-          >
-            <option value="all">All time</option>
-            <option value="active">Active</option>
-            <option value="expired">Expired / Closed</option>
-          </NativeSelect>
-        </label>
-        <label className="ui-flex ui-flex-col ui-gap-2">
-          <span className="text-sm font-medium text-text-strong">Filter by queue source</span>
-          <NativeSelect
-            className="min-h-control-lg"
-            value={queueCategory}
-            onChange={(event) =>
-              updateParam({
-                queue_category: event.target.value === 'all' ? null : event.target.value,
-              })
-            }
-          >
-            <option value="all">All sources</option>
-            <option value="direct_pending">Direct application</option>
-            <option value="promoted_waitlist">Promoted from waitlist</option>
-            <option value="targeted_extra">Targeted extra slot</option>
           </NativeSelect>
         </label>
         <label className="ui-flex ui-flex-col ui-gap-2">
@@ -112,22 +81,50 @@ export function QueueFilters({ model }: { model: AdminRegistrationsQueueModel })
             value={sort}
             onChange={(event) => updateParam({ sort: event.target.value })}
           >
-            <option value="priority">FIFO priority order</option>
             <option value="applied_at">Oldest submitted first</option>
             <option value="-applied_at">Newest submitted first</option>
-            <option value="pending_since">Longest pending first</option>
-            <option value="-pending_since">Newest pending first</option>
+            <option value="links_first">Profile links first</option>
           </NativeSelect>
         </label>
-        <div className="ui-flex ui-flex-wrap ui-items-end ui-gap-2 xl:col-span-2">
-          <Button
-            size="lg"
-            variant={stalledOnly ? 'primary' : 'outline'}
-            aria-pressed={stalledOnly}
-            onClick={() => updateParam({ stalled: stalledOnly ? null : 'true' })}
+        <label className="ui-flex ui-flex-col ui-gap-2">
+          <span className="text-sm font-medium text-text-strong">Occupation</span>
+          <NativeSelect
+            className="min-h-control-lg"
+            value={occupation}
+            onChange={(event) => updateParam({ occupation_status: event.target.value || null })}
           >
-            <AlertTriangle className="size-ext-16" aria-hidden="true" /> Expired applications only
-          </Button>
+            <option value="">Any occupation</option>
+            <option value="student">Student</option>
+            <option value="working">Working</option>
+          </NativeSelect>
+        </label>
+        <label className="ui-flex ui-flex-col ui-gap-2">
+          <span className="text-sm font-medium text-text-strong">Cloud experience</span>
+          <NativeSelect
+            className="min-h-control-lg"
+            value={experienceBand}
+            onChange={(event) => updateParam({ cloud_experience_band: event.target.value || null })}
+          >
+            <option value="">Any experience</option>
+            <option value="lt_1">Less than 1 year</option>
+            <option value="1_3">1–3 years</option>
+            <option value="3_5">3–5 years</option>
+            <option value="gt_5">More than 5 years</option>
+          </NativeSelect>
+        </label>
+        <label className="ui-flex ui-flex-col ui-gap-2">
+          <span className="text-sm font-medium text-text-strong">Profile links</span>
+          <NativeSelect
+            className="min-h-control-lg"
+            value={hasLinks}
+            onChange={(event) => updateParam({ has_links: event.target.value || null })}
+          >
+            <option value="">Any</option>
+            <option value="true">Has links</option>
+            <option value="false">No links</option>
+          </NativeSelect>
+        </label>
+        <div className="ui-flex ui-flex-wrap ui-items-end ui-gap-2 xl:col-span-4">
           <Button
             size="lg"
             variant={staleFilterActive && staleHoursValid === 48 ? 'primary' : 'outline'}

@@ -1,11 +1,17 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { AdminRegistrationsQueuePage } from '../../pages/admin/AdminRegistrationsQueuePage';
 
+beforeEach(() => {
+  setCsrfToken('csrf-admin');
+});
+
 afterEach(() => {
   cleanup();
+  clearCsrfToken();
   vi.restoreAllMocks();
 });
 
@@ -26,7 +32,7 @@ describe('Batch Attendee Review (API-111) & Stale Pending Controls (Q57/Q60)', (
       const method = (init?.method ?? 'GET').toUpperCase();
       requestedUrls.push(`${method} ${url}`);
 
-      if (url.includes('/api/v1/events/evt-batch-1') && method === 'GET') {
+      if (url.includes('/api/v1/admin/events/evt-batch-1') && method === 'GET' && !url.includes('/registrations') && !url.includes('/notification-summary') && !url.includes('/speaker-submissions') && !url.includes('/curated')) {
         return jsonResponse({
           id: 'evt-batch-1',
           title: 'Hội thảo Kiến trúc Hệ thống',
@@ -42,10 +48,19 @@ describe('Batch Attendee Review (API-111) & Stale Pending Controls (Q57/Q60)', (
             online_url: null,
           },
           capacity: 20,
+          venue_capacity_limit: 50,
+          pending_application_count: batchApproveDone ? 0 : 2,
+          stale_pending_count: batchApproveDone ? 0 : 2,
+          finalized_at: null,
           registered_count: batchApproveDone ? 12 : 10,
           seats_remaining: batchApproveDone ? 8 : 10,
+          registration_opens_at: null,
           registration_closes_at: null,
-          cancellation_deadline: null,
+          registration_window: {
+            opens_at: null,
+            closes_at: null,
+            is_open: true,
+          },
           speaker_application_window: {
             enabled: false,
             closes_at: null,
@@ -54,50 +69,14 @@ describe('Batch Attendee Review (API-111) & Stale Pending Controls (Q57/Q60)', (
           speaker_materials_closes_at: null,
           max_speakers: null,
           approved_speaker_count: 0,
+          banner_version: '0',
+          banner: null,
           published_at: '2026-10-01T00:00:00Z',
           cancelled_at: null,
           cancellation_reason: null,
           created_at: '2026-10-01T00:00:00Z',
           updated_at: '2026-10-01T00:00:00Z',
           viewer: null,
-        });
-      }
-
-      if (url.includes('/api/v1/admin/events/evt-batch-1/capacity') && method === 'GET') {
-        return jsonResponse({
-          event_id: 'evt-batch-1',
-          event_status: 'published',
-          is_expired: false,
-          base_capacity: 20,
-          venue_capacity_limit: null,
-          effective_venue_limit: 20,
-          general_registered_count: batchApproveDone ? 12 : 10,
-          general_seats_remaining: batchApproveDone ? 8 : 10,
-          eligible_general_pending_count: batchApproveDone ? 0 : 2,
-          open_general_review_slots: batchApproveDone ? 8 : 10,
-          over_staged_general_pending_count: 0,
-          targeted_pending_count: 0,
-          allocated_extra_count: 0,
-          active_allocated_extra_count: 0,
-          consumed_extra_count: 0,
-          expired_extra_count: 0,
-          released_extra_count: 0,
-          active_extra_capacity: 0,
-          effective_capacity: 20,
-          total_registered_count: batchApproveDone ? 12 : 10,
-          eligible_waitlist_count: 0,
-          stalled_pending_count: batchApproveDone ? 0 : 2,
-          oldest_pending_age_seconds: batchApproveDone ? null : 200000,
-          pending_review_threshold_hours: 48,
-          auto_promoted_count: 0,
-          recent_audits: [],
-        });
-      }
-
-      if (url.includes('/api/v1/admin/events/evt-batch-1/extra-slots') && method === 'GET') {
-        return jsonResponse({
-          data: [],
-          meta: { page: 1, page_size: 20, total_pages: 1, total_items: 0 },
         });
       }
 
@@ -123,7 +102,6 @@ describe('Batch Attendee Review (API-111) & Stale Pending Controls (Q57/Q60)', (
           approved_count: 2,
           rejected_count: 0,
           already_target_count: 0,
-          waitlist_promoted_count: 0,
           items: [],
         });
       }
@@ -297,7 +275,6 @@ describe('Batch Attendee Review (API-111) & Stale Pending Controls (Q57/Q60)', (
           approved_count: 0,
           rejected_count: 1,
           already_target_count: 0,
-          waitlist_promoted_count: 1,
           items: [],
         });
       }
@@ -440,9 +417,7 @@ describe('Batch Attendee Review (API-111) & Stale Pending Controls (Q57/Q60)', (
     fireEvent.click(screen.getByRole('button', { name: /Confirm reject \(1\)/i }));
 
     expect(
-      await screen.findByText(
-        /Batch rejected 1\/1 applications; auto-promoted 1 from waitlist/i,
-      ),
+      await screen.findByText(/Batch rejected 1\/1 applications/i),
     ).toBeInTheDocument();
   });
 });

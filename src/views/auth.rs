@@ -9,24 +9,23 @@ use crate::services::{
     totp_mfa::{TotpEnableResult, TotpSetupDetails},
 };
 
-/// Response of login and change-password (design 8.3.4).
+/// Non-secret session response returned by login, change-password, and confirm-email-change.
+/// Authentication material stays strictly in the HttpOnly session cookie (`Set-Cookie`).
 #[derive(Debug, Serialize, Deserialize, TS)]
 pub struct LoginResponse {
-    pub access_token: String,
-    pub token_type: String,
+    pub user: UserView,
     #[ts(type = "number")]
     pub expires_in: u64,
-    pub user: UserView,
+    pub csrf_token: String,
 }
 
 impl LoginResponse {
     #[must_use]
     pub fn new(result: &LoginResult) -> Self {
         Self {
-            access_token: result.access_token.clone(),
-            token_type: "Bearer".to_string(),
-            expires_in: result.expires_in,
             user: UserView::with_avatar(&result.user, result.avatar.as_ref()),
+            expires_in: result.expires_in,
+            csrf_token: result.csrf_token.clone(),
         }
     }
 
@@ -115,28 +114,27 @@ impl fmt::Debug for TotpSetupResponse {
 
 /// Response of `POST /api/v1/me/mfa/totp/enable` (`API-114`).
 ///
-/// Custom `Debug` masks `access_token` and `recovery_codes`.
+/// Authentication material stays strictly in the HttpOnly session cookie (`Set-Cookie`).
+/// Custom `Debug` masks `recovery_codes`.
 #[derive(Serialize, Deserialize, TS)]
 pub struct TotpEnableResponse {
-    pub access_token: String,
-    pub token_type: String,
+    pub user: UserView,
     #[ts(type = "number")]
     pub expires_in: u64,
-    pub user: UserView,
+    pub csrf_token: String,
     pub recovery_codes: Vec<String>,
 }
 
 impl TotpEnableResponse {
     #[must_use]
-    pub fn from_result(result: TotpEnableResult) -> Self {
+    pub fn from_result(result: &TotpEnableResult) -> Self {
         let user = UserView::with_avatar(&result.session.user, result.session.avatar.as_ref())
             .with_mfa_recovery_codes_remaining(result.recovery_codes_remaining);
         Self {
-            access_token: result.session.access_token,
-            token_type: "Bearer".to_string(),
-            expires_in: result.session.expires_in,
             user,
-            recovery_codes: result.recovery_codes.into_vec(),
+            expires_in: result.session.expires_in,
+            csrf_token: result.session.csrf_token.clone(),
+            recovery_codes: result.recovery_codes.expose().to_vec(),
         }
     }
 }
@@ -144,12 +142,16 @@ impl TotpEnableResponse {
 impl fmt::Debug for TotpEnableResponse {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TotpEnableResponse")
-            .field("token_type", &self.token_type)
             .field("expires_in", &self.expires_in)
             .field("user", &self.user)
             .field("recovery_codes", &"***")
             .finish()
     }
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+pub struct CsrfTokenResponse {
+    pub csrf_token: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]

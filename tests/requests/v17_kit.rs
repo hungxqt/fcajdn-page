@@ -1,4 +1,5 @@
-//! Shared helpers for the v1.7 request tests (`waitlist.rs`, `speaker_fallback.rs`).
+//! Shared helpers for the v1.7 request tests.
+#![allow(dead_code)]
 
 use event_platform::models::events::Model as EventModel;
 use loco_rs::{app::AppContext, TestServer};
@@ -6,7 +7,10 @@ use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::support::{create_admin, create_user, insert_event, login, row, TEST_PASSWORD};
+use crate::support::{
+    create_admin, create_user, fetch_guest_csrf, insert_event, login, row, TestRequestSessionExt,
+    TestSession, TEST_PASSWORD,
+};
 
 pub(crate) const REASON: &str = "Tôi muốn tham dự để học hỏi kinh nghiệm vận hành thực tế.";
 
@@ -32,14 +36,16 @@ fn json_body(text: &str) -> Value {
 
 pub(crate) async fn post(
     request: &TestServer,
-    token: Option<&str>,
+    session: Option<&TestSession>,
     path: &str,
     body: Option<Value>,
 ) -> Reply {
-    let mut req = request.post(path);
-    if let Some(t) = token {
-        req = req.authorization_bearer(t);
-    }
+    let mut req = if let Some(s) = session {
+        request.post(path).with_session(s)
+    } else {
+        let guest = fetch_guest_csrf(request).await;
+        request.post(path).with_guest_csrf(&guest)
+    };
     if let Some(b) = body {
         req = req.json(&b);
     }
@@ -53,12 +59,13 @@ pub(crate) async fn post(
     }
 }
 
-pub(crate) async fn patch(request: &TestServer, token: &str, path: &str, body: Value) -> Reply {
-    let response = request
-        .patch(path)
-        .authorization_bearer(token)
-        .json(&body)
-        .await;
+pub(crate) async fn patch(
+    request: &TestServer,
+    session: &TestSession,
+    path: &str,
+    body: Value,
+) -> Reply {
+    let response = request.patch(path).with_session(session).json(&body).await;
     Reply {
         status: response.status_code().as_u16(),
         location: None,
@@ -68,13 +75,13 @@ pub(crate) async fn patch(request: &TestServer, token: &str, path: &str, body: V
 
 pub(crate) async fn get(
     request: &TestServer,
-    token: Option<&str>,
+    session: Option<&TestSession>,
     path: &str,
     query: &[(&str, &str)],
 ) -> Reply {
     let mut req = request.get(path);
-    if let Some(t) = token {
-        req = req.authorization_bearer(t);
+    if let Some(s) = session {
+        req = req.with_session(s);
     }
     for (k, v) in query {
         req = req.add_query_param(k, v);
@@ -87,12 +94,12 @@ pub(crate) async fn get(
     }
 }
 
-/// A verified active user: `(id, pid, token)`.
+/// A verified active user: `(id, pid, session)`.
 pub(crate) async fn user(
     request: &TestServer,
     ctx: &AppContext,
     email: &str,
-) -> (i64, String, String) {
+) -> (i64, String, TestSession) {
     let u = create_user(ctx, email, TEST_PASSWORD, true).await;
     (
         u.id,
@@ -101,12 +108,12 @@ pub(crate) async fn user(
     )
 }
 
-/// A verified active admin: `(id, pid, token)`.
+/// A verified active admin: `(id, pid, session)`.
 pub(crate) async fn admin(
     request: &TestServer,
     ctx: &AppContext,
     email: &str,
-) -> (i64, String, String) {
+) -> (i64, String, TestSession) {
     let u = create_admin(ctx, email).await;
     (
         u.id,
@@ -165,8 +172,8 @@ pub(crate) async fn seed_registered(ctx: &AppContext, event_pid: &str, n: usize)
         exec(
             ctx,
             &format!(
-                "INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, capacity_source, registered_at) \
-                 VALUES (gen_random_uuid(), {}, {}, 'attendee', 'registered', 'general', now())",
+                "INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, registered_at) \
+                 VALUES (gen_random_uuid(), {}, {}, 'attendee', 'registered', now())",
                 e.id, u.id
             ),
         )
@@ -174,7 +181,7 @@ pub(crate) async fn seed_registered(ctx: &AppContext, event_pid: &str, n: usize)
         exec(
             ctx,
             &format!(
-                "UPDATE events SET registered_count = registered_count + 1, general_registered_count = general_registered_count + 1 WHERE id = {}",
+                "UPDATE events SET registered_count = registered_count + 1 WHERE id = {}",
                 e.id
             ),
         )
@@ -213,22 +220,13 @@ pub(crate) async fn suspend(ctx: &AppContext, user_id: i64) {
     .await;
 }
 
-/// Two-ledger invariants: `general_registered_count <= capacity`, `registered_count = general + extra`,
-/// and all 6 §19.3.10 checks hold for every event.
+/// Registered-counter invariants: the counters match the participation rows, and all 6 §19.3.10 checks hold for every event.
 pub(crate) async fn assert_invariant(ctx: &AppContext) {
     let bad = EventModel::registration_counter_mismatches(&ctx.db)
         .await
         .unwrap();
     assert!(bad.is_empty(), "counter mismatch: {bad:?}");
-    let over = scalar(
-        ctx,
-        "SELECT count(*)::bigint FROM events WHERE general_registered_count > capacity",
-    )
-    .await;
-    assert_eq!(over, 0, "general_registered_count > capacity");
-    let v110 = EventModel::reconcile_v110_invariants(&ctx.db)
-        .await
-        .unwrap();
+    let v110 = EventModel::reconcile_ticket_gating(&ctx.db).await.unwrap();
     assert!(v110.is_clean(), "19.3.10 invariant violation: {v110:?}");
 }
 

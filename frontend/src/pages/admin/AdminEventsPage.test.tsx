@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { AdminEventSummaryView, EventStatus } from '../../types/api';
 import { AdminEventsPage } from './AdminEventsPage';
 
@@ -30,22 +30,14 @@ function makeSummary(
       online_url: null,
     },
     capacity: 50,
-    venue_capacity_limit: null,
-    general_registered_count: status === 'draft' ? 0 : 12,
-    extra_registered_count: 0,
-    total_registered_count: status === 'draft' ? 0 : 12,
-    allocated_extra_count: 0,
-    active_allocated_extra_count: 0,
-    effective_capacity: 50,
-    eligible_general_pending_count: status === 'published' ? 2 : 0,
-    stalled_pending_count: 0,
+    venue_capacity_limit: 100,
+    finalized_at: null,
     stale_pending_count: 0,
-    waitlisted_count: 0,
     registered_count: status === 'draft' ? 0 : 12,
     seats_remaining: status === 'draft' ? 50 : 38,
+    registration_opens_at: null,
     registration_closes_at: null,
-    registration_window: { closes_at: null, is_open: status === 'published', waitlist_available: false },
-    cancellation_deadline: null,
+    registration_window: { opens_at: null, closes_at: null, is_open: status === 'published' },
     speaker_application_window: {
       enabled: true,
       closes_at: null,
@@ -77,12 +69,12 @@ function jsonResponse(body: unknown, status = 200) {
 
 describe('AdminEventsPage remove event flow', () => {
   beforeEach(() => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
   });
 
   afterEach(() => {
     cleanup();
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 

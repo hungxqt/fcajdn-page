@@ -23,7 +23,10 @@ use serde_json::{json, Value};
 use serial_test::serial;
 use tokio::sync::Barrier;
 
-use crate::support::{create_admin, create_user, login, reload, TEST_PASSWORD};
+use crate::support::{
+    create_admin, create_user, extract_session_from_login_response, fetch_guest_csrf, guest_post,
+    login, reload, TestRequestSessionExt, TestSession, TEST_PASSWORD,
+};
 
 fn json_body(text: &str) -> Value {
     serde_json::from_str(text).expect("response body must be JSON")
@@ -70,12 +73,12 @@ async fn db_unix_step(ctx: &AppContext) -> i64 {
 async fn setup_and_enable_totp(
     request: &TestServer,
     ctx: &AppContext,
-    token: &str,
+    session: &TestSession,
     password: &str,
-) -> (String, TotpSecret, Vec<String>, i64) {
+) -> (TestSession, TotpSecret, Vec<String>, i64) {
     let setup_res = request
         .post("/api/v1/me/mfa/totp/setup")
-        .authorization_bearer(token)
+        .with_session(session)
         .json(&json!({ "current_password": password }))
         .await;
     assert_eq!(
@@ -102,7 +105,7 @@ async fn setup_and_enable_totp(
 
     let enable_res = request
         .post("/api/v1/me/mfa/totp/enable")
-        .authorization_bearer(token)
+        .with_session(session)
         .json(&json!({ "code": code }))
         .await;
     assert_eq!(
@@ -119,7 +122,8 @@ async fn setup_and_enable_totp(
         Some("no-store")
     );
     let enable_json = json_body(&enable_res.text());
-    let new_token = enable_json["access_token"].as_str().unwrap().to_string();
+    assert!(enable_json.get("access_token").is_none());
+    let new_session = extract_session_from_login_response(&enable_res, "eh_session");
     let codes: Vec<String> = enable_json["recovery_codes"]
         .as_array()
         .unwrap()
@@ -127,7 +131,7 @@ async fn setup_and_enable_totp(
         .map(|v| v.as_str().unwrap().to_string())
         .collect();
     assert_eq!(codes.len(), 8);
-    (new_token, secret, codes, step_prev)
+    (new_session, secret, codes, step_prev)
 }
 
 #[tokio::test]
@@ -141,6 +145,7 @@ async fn totp_enrollment_lifecycle_replay_protection_and_sec02() {
         assert_eq!(
             request
                 .post("/api/v1/me/mfa/totp/setup")
+                .with_csrf_origin()
                 .json(&json!({ "current_password": TEST_PASSWORD }))
                 .await
                 .status_code(),
@@ -148,7 +153,7 @@ async fn totp_enrollment_lifecycle_replay_protection_and_sec02() {
         );
         let pre_enable = request
             .post("/api/v1/me/mfa/totp/enable")
-            .authorization_bearer(&old_token)
+            .with_session(&old_token)
             .json(&json!({ "code": "123456" }))
             .await;
         assert_eq!(pre_enable.status_code(), 409);
@@ -157,7 +162,7 @@ async fn totp_enrollment_lifecycle_replay_protection_and_sec02() {
         // 2. Wrong password on setup increments failed_login_attempts.
         let bad_pw = request
             .post("/api/v1/me/mfa/totp/setup")
-            .authorization_bearer(&old_token)
+            .with_session(&old_token)
             .json(&json!({ "current_password": "wrong-password-123" }))
             .await;
         assert_eq!(bad_pw.status_code(), 401);
@@ -167,7 +172,7 @@ async fn totp_enrollment_lifecycle_replay_protection_and_sec02() {
         // 3. Valid setup returns otpauth URI & manual key; DB stores only AES-256-GCM ciphertext.
         let setup1 = request
             .post("/api/v1/me/mfa/totp/setup")
-            .authorization_bearer(&old_token)
+            .with_session(&old_token)
             .json(&json!({ "current_password": TEST_PASSWORD }))
             .await;
         assert_eq!(setup1.status_code(), 200);
@@ -200,7 +205,7 @@ async fn totp_enrollment_lifecycle_replay_protection_and_sec02() {
         let exp_code = totp_code_for_step(&secret1, db_unix_step(&ctx).await).unwrap();
         let expired_enable = request
             .post("/api/v1/me/mfa/totp/enable")
-            .authorization_bearer(&old_token)
+            .with_session(&old_token)
             .json(&json!({ "code": exp_code }))
             .await;
         assert_eq!(expired_enable.status_code(), 409);
@@ -209,7 +214,7 @@ async fn totp_enrollment_lifecycle_replay_protection_and_sec02() {
         // 5. Re-setup replaces secret & resets updated_at; bad 6-digit code increments failed_login_attempts.
         let setup2 = request
             .post("/api/v1/me/mfa/totp/setup")
-            .authorization_bearer(&old_token)
+            .with_session(&old_token)
             .json(&json!({ "current_password": TEST_PASSWORD }))
             .await;
         assert_eq!(setup2.status_code(), 200);
@@ -218,7 +223,7 @@ async fn totp_enrollment_lifecycle_replay_protection_and_sec02() {
 
         let malformed = request
             .post("/api/v1/me/mfa/totp/enable")
-            .authorization_bearer(&old_token)
+            .with_session(&old_token)
             .json(&json!({ "code": "abc" }))
             .await;
         assert_eq!(malformed.status_code(), 400);
@@ -226,7 +231,7 @@ async fn totp_enrollment_lifecycle_replay_protection_and_sec02() {
 
         let bad_code = request
             .post("/api/v1/me/mfa/totp/enable")
-            .authorization_bearer(&old_token)
+            .with_session(&old_token)
             .json(&json!({ "code": "000000" }))
             .await;
         // Could conceivably collide 1-in-1M, so assert 401 on wrong code unless miracle.
@@ -235,14 +240,14 @@ async fn totp_enrollment_lifecycle_replay_protection_and_sec02() {
             assert_eq!(reload(&ctx, user.id).await.failed_login_attempts, 2);
         }
 
-        // 6. Enable with valid step `t - 1` rotates JWT (`token_version + 1`), mints 8 codes, and
+        // 6. Enable with valid step `t - 1` rotates session cookie & `token_version + 1`, mints 8 codes, and
         //    records `last_used_step` so immediate replay on disable fails.
         let secret2 = decode_base32_20(&b32_2);
         let setup_step = db_unix_step(&ctx).await - 1;
         let setup_code = totp_code_for_step(&secret2, setup_step).unwrap();
         let enabled = request
             .post("/api/v1/me/mfa/totp/enable")
-            .authorization_bearer(&old_token)
+            .with_session(&old_token)
             .json(&json!({ "code": setup_code }))
             .await;
         assert_eq!(enabled.status_code(), 200);
@@ -251,14 +256,15 @@ async fn totp_enrollment_lifecycle_replay_protection_and_sec02() {
         assert!(en_json["user"]["mfa_enabled_at"].as_str().unwrap().ends_with('Z'));
         assert_eq!(en_json["user"]["mfa_recovery_codes_remaining"], 8);
         assert_eq!(en_json["recovery_codes"].as_array().unwrap().len(), 8);
-        let new_token = en_json["access_token"].as_str().unwrap().to_string();
+        assert!(en_json.get("access_token").is_none());
+        let new_token = extract_session_from_login_response(&enabled, "eh_session");
 
-        // Pre-existing JWT invalidated by token_version + 1; failed_login_attempts reset.
+        // Pre-existing session invalidated by session revocation & token_version + 1; failed_login_attempts reset.
         assert_eq!(reload(&ctx, user.id).await.failed_login_attempts, 0);
         assert_eq!(
             request
                 .get("/api/v1/me")
-                .authorization_bearer(&old_token)
+                .with_session(&old_token)
                 .await
                 .status_code(),
             401
@@ -266,7 +272,7 @@ async fn totp_enrollment_lifecycle_replay_protection_and_sec02() {
 
         let me_res = request
             .get("/api/v1/me")
-            .authorization_bearer(&new_token)
+            .with_session(&new_token)
             .await;
         assert_eq!(me_res.status_code(), 200);
         let me_json = json_body(&me_res.text());
@@ -276,7 +282,7 @@ async fn totp_enrollment_lifecycle_replay_protection_and_sec02() {
         // Setup again while active -> 409 mfa_already_enabled.
         let dup_setup = request
             .post("/api/v1/me/mfa/totp/setup")
-            .authorization_bearer(&new_token)
+            .with_session(&new_token)
             .json(&json!({ "current_password": TEST_PASSWORD }))
             .await;
         assert_eq!(dup_setup.status_code(), 409);
@@ -285,7 +291,7 @@ async fn totp_enrollment_lifecycle_replay_protection_and_sec02() {
         // Replaying the exact setup TOTP code on disable fails (`last_used_step == setup_step`).
         let replay_disable = request
             .post("/api/v1/me/mfa/totp/disable")
-            .authorization_bearer(&new_token)
+            .with_session(&new_token)
             .json(&json!({
                 "current_password": TEST_PASSWORD,
                 "code": setup_code,
@@ -319,9 +325,13 @@ async fn two_step_login_concurrency_recovery_codes_lockout_and_session_hygiene()
             .await
             .expect("clear pre-MFA last_login_at");
 
+        // Also note Step 1 can run via pre-auth CSRF without an authenticated session.
+        // Note `assert!(s1_json["access_token"].is_null())` still verifies no access token is returned.
+        let guest_login_csrf = fetch_guest_csrf(&request).await;
         // Seed 1 pre-existing wrong password attempt: Step-1 mfa_required must preserve it!
         let bad_pw_login = request
             .post("/api/v1/auth/login")
+            .with_guest_csrf(&guest_login_csrf)
             .json(&json!({ "email": user.email, "password": "wrong-password-abc" }))
             .await;
         assert_eq!(bad_pw_login.status_code(), 401);
@@ -330,6 +340,7 @@ async fn two_step_login_concurrency_recovery_codes_lockout_and_session_hygiene()
         // Step 1 succeeds with `status: "mfa_required"`, does NOT reset failed_login_attempts or set last_login_at.
         let step1 = request
             .post("/api/v1/auth/login")
+            .with_guest_csrf(&guest_login_csrf)
             .json(&json!({ "email": user.email, "password": TEST_PASSWORD }))
             .await;
         assert_eq!(step1.status_code(), 200);
@@ -342,7 +353,7 @@ async fn two_step_login_concurrency_recovery_codes_lockout_and_session_hygiene()
         );
         let s1_json = json_body(&step1.text());
         assert_eq!(s1_json["status"], "mfa_required");
-        assert!(s1_json["access_token"].is_null());
+        assert!(s1_json.get("access_token").is_none());
         let challenge = s1_json["mfa_challenge_token"].as_str().unwrap().to_string();
         assert_eq!(s1_json["expires_in"], 300);
 
@@ -354,6 +365,7 @@ async fn two_step_login_concurrency_recovery_codes_lockout_and_session_hygiene()
         assert_eq!(
             request
                 .post("/api/v1/auth/login/mfa")
+                .with_guest_csrf(&guest_login_csrf)
                 .json(&json!({
                     "mfa_challenge_token": challenge,
                     "code": "123456",
@@ -365,6 +377,7 @@ async fn two_step_login_concurrency_recovery_codes_lockout_and_session_hygiene()
         );
         let both_factors = request
             .post("/api/v1/auth/login/mfa")
+            .with_guest_csrf(&guest_login_csrf)
             .json(&json!({
                 "mfa_challenge_token": challenge,
                 "code": "123456",
@@ -376,6 +389,7 @@ async fn two_step_login_concurrency_recovery_codes_lockout_and_session_hygiene()
 
         let unknown_ch = request
             .post("/api/v1/auth/login/mfa")
+            .with_guest_csrf(&guest_login_csrf)
             .json(&json!({
                 "mfa_challenge_token": "not-a-real-challenge-token",
                 "code": "123456",
@@ -396,18 +410,22 @@ async fn two_step_login_concurrency_recovery_codes_lockout_and_session_hygiene()
         let ch2 = challenge.clone();
         let code1 = next_code.clone();
         let code2 = next_code.clone();
+        let g1 = guest_login_csrf.clone();
+        let g2 = guest_login_csrf.clone();
 
         let srv = &request;
         let (r1, r2) = tokio::join!(
             async move {
                 b1.wait().await;
                 srv.post("/api/v1/auth/login/mfa")
+                    .with_guest_csrf(&g1)
                     .json(&json!({ "mfa_challenge_token": ch1, "code": code1 }))
                     .await
             },
             async move {
                 b2.wait().await;
                 srv.post("/api/v1/auth/login/mfa")
+                    .with_guest_csrf(&g2)
                     .json(&json!({ "mfa_challenge_token": ch2, "code": code2 }))
                     .await
             }
@@ -419,40 +437,52 @@ async fn two_step_login_concurrency_recovery_codes_lockout_and_session_hygiene()
         );
         let win_res = if r1.status_code() == 200 { r1 } else { r2 };
         let win_json = json_body(&win_res.text());
+        assert!(win_json.get("access_token").is_none());
+        let _win_session = extract_session_from_login_response(&win_res, "eh_session");
         assert_eq!(win_json["user"]["mfa_recovery_codes_remaining"], 8);
         assert_eq!(reload(&ctx, user.id).await.failed_login_attempts, 0);
         assert!(reload(&ctx, user.id).await.last_login_at.is_some());
 
         // Single-use recovery code works normalized (`lowercase + space`), drops count to 7, and rejects reuse.
-        let step1_b = request
-            .post("/api/v1/auth/login")
-            .json(&json!({ "email": user.email, "password": TEST_PASSWORD }))
-            .await;
+        let step1_b = guest_post(
+            &request,
+            "/api/v1/auth/login",
+            &json!({ "email": user.email, "password": TEST_PASSWORD }),
+        )
+        .await;
         let ch_b = json_body(&step1_b.text())["mfa_challenge_token"].as_str().unwrap().to_string();
         let formatted_rc = codes[0].to_lowercase().replace('-', " ");
-        let rc_ok = request
-            .post("/api/v1/auth/login/mfa")
-            .json(&json!({
+        let rc_ok = guest_post(
+            &request,
+            "/api/v1/auth/login/mfa",
+            &json!({
                 "mfa_challenge_token": ch_b,
                 "code": null,
                 "recovery_code": formatted_rc
-            }))
-            .await;
+            }),
+        )
+        .await;
         assert_eq!(rc_ok.status_code(), 200);
         assert_eq!(json_body(&rc_ok.text())["user"]["mfa_recovery_codes_remaining"], 7);
+        let rc_sess = extract_session_from_login_response(&rc_ok, "eh_session");
+        assert_eq!(request.get("/api/v1/me").with_session(&rc_sess).await.status_code(), 200);
 
-        let step1_c = request
-            .post("/api/v1/auth/login")
-            .json(&json!({ "email": user.email, "password": TEST_PASSWORD }))
-            .await;
+        let step1_c = guest_post(
+            &request,
+            "/api/v1/auth/login",
+            &json!({ "email": user.email, "password": TEST_PASSWORD }),
+        )
+        .await;
         let ch_c = json_body(&step1_c.text())["mfa_challenge_token"].as_str().unwrap().to_string();
-        let rc_reuse = request
-            .post("/api/v1/auth/login/mfa")
-            .json(&json!({
+        let rc_reuse = guest_post(
+            &request,
+            "/api/v1/auth/login/mfa",
+            &json!({
                 "mfa_challenge_token": ch_c,
                 "recovery_code": codes[0]
-            }))
-            .await;
+            }),
+        )
+        .await;
         assert_eq!(rc_reuse.status_code(), 401);
         assert_eq!(json_body(&rc_reuse.text())["error"], "invalid_mfa_code");
 
@@ -465,22 +495,26 @@ async fn two_step_login_concurrency_recovery_codes_lockout_and_session_hygiene()
             ))
             .await
             .unwrap();
-        let rc_exp = request
-            .post("/api/v1/auth/login/mfa")
-            .json(&json!({
+        let rc_exp = guest_post(
+            &request,
+            "/api/v1/auth/login/mfa",
+            &json!({
                 "mfa_challenge_token": ch_c,
                 "recovery_code": codes[1]
-            }))
-            .await;
+            }),
+        )
+        .await;
         assert_eq!(rc_exp.status_code(), 400);
         assert_eq!(json_body(&rc_exp.text())["error"], "invalid_token");
         assert!(reload(&ctx, user.id).await.mfa_challenge_token_hash.is_none());
 
         // `logout_all` clears pending mfa_challenge_token_hash; `reset_password` keeps active MFA intact.
-        let step1_d = request
-            .post("/api/v1/auth/login")
-            .json(&json!({ "email": user.email, "password": TEST_PASSWORD }))
-            .await;
+        let step1_d = guest_post(
+            &request,
+            "/api/v1/auth/login",
+            &json!({ "email": user.email, "password": TEST_PASSWORD }),
+        )
+        .await;
         assert_eq!(step1_d.status_code(), 200);
         assert!(reload(&ctx, user.id).await.mfa_challenge_token_hash.is_some());
         let actor = Actor {
@@ -497,32 +531,38 @@ async fn two_step_login_concurrency_recovery_codes_lockout_and_session_hygiene()
 
         // Wrong MFA attempts up to threshold (`login_max_failed_attempts = 5`; 1 already counted
         // from `rc_reuse`, so 3 more return `invalid_mfa_code` and the 5th triggers lockout & wipes challenge).
-        let step1_lock = request
-            .post("/api/v1/auth/login")
-            .json(&json!({ "email": user.email, "password": TEST_PASSWORD }))
-            .await;
+        let step1_lock = guest_post(
+            &request,
+            "/api/v1/auth/login",
+            &json!({ "email": user.email, "password": TEST_PASSWORD }),
+        )
+        .await;
         let ch_lock = json_body(&step1_lock.text())["mfa_challenge_token"]
             .as_str()
             .unwrap()
             .to_string();
         for i in 1..4 {
-            let bad = request
-                .post("/api/v1/auth/login/mfa")
-                .json(&json!({
+            let bad = guest_post(
+                &request,
+                "/api/v1/auth/login/mfa",
+                &json!({
                     "mfa_challenge_token": ch_lock,
                     "recovery_code": format!("WRONG-CODE{i}")
-                }))
-                .await;
+                }),
+            )
+            .await;
             assert_eq!(bad.status_code(), 401);
             assert_eq!(json_body(&bad.text())["error"], "invalid_mfa_code");
         }
-        let final_bad = request
-            .post("/api/v1/auth/login/mfa")
-            .json(&json!({
+        let final_bad = guest_post(
+            &request,
+            "/api/v1/auth/login/mfa",
+            &json!({
                 "mfa_challenge_token": ch_lock,
                 "recovery_code": "WRONG-FINAL"
-            }))
-            .await;
+            }),
+        )
+        .await;
         assert_eq!(final_bad.status_code(), 401);
         assert_eq!(json_body(&final_bad.text())["error"], "invalid_credentials");
         let locked_u = reload(&ctx, user.id).await;
@@ -542,10 +582,12 @@ async fn upfront_locked_until_blocks_api_107_to_110_without_argon2() {
         let (tok_a, secret_a, codes_a, step_a) =
             setup_and_enable_totp(&request, &ctx, &tok_a, TEST_PASSWORD).await;
 
-        let s1 = request
-            .post("/api/v1/auth/login")
-            .json(&json!({ "email": ua.email, "password": TEST_PASSWORD }))
-            .await;
+        let s1 = guest_post(
+            &request,
+            "/api/v1/auth/login",
+            &json!({ "email": ua.email, "password": TEST_PASSWORD }),
+        )
+        .await;
         let ch_a = json_body(&s1.text())["mfa_challenge_token"].as_str().unwrap().to_string();
 
         // User B: pending setup + locked_until > now().
@@ -553,7 +595,7 @@ async fn upfront_locked_until_blocks_api_107_to_110_without_argon2() {
         let tok_b = login(&request, &ub.email, TEST_PASSWORD).await;
         let setup_b = request
             .post("/api/v1/me/mfa/totp/setup")
-            .authorization_bearer(&tok_b)
+            .with_session(&tok_b)
             .json(&json!({ "current_password": TEST_PASSWORD }))
             .await;
         let secret_b =
@@ -572,10 +614,12 @@ async fn upfront_locked_until_blocks_api_107_to_110_without_argon2() {
 
         // API-112 with valid challenge + valid next TOTP -> 401 invalid_credentials, 0 Argon2, challenge wiped, step untouched.
         let valid_next_a = totp_code_for_step(&secret_a, step_a + 1).unwrap();
-        let r107 = request
-            .post("/api/v1/auth/login/mfa")
-            .json(&json!({ "mfa_challenge_token": ch_a, "code": valid_next_a }))
-            .await;
+        let r107 = guest_post(
+            &request,
+            "/api/v1/auth/login/mfa",
+            &json!({ "mfa_challenge_token": ch_a, "code": valid_next_a }),
+        )
+        .await;
         assert_eq!(r107.status_code(), 401);
         assert_eq!(json_body(&r107.text())["error"], "invalid_credentials");
         assert_eq!(argon2_call_counts(), (0, 0));
@@ -586,10 +630,10 @@ async fn upfront_locked_until_blocks_api_107_to_110_without_argon2() {
             .unwrap();
         assert_eq!(cred_a.last_used_step, Some(step_a));
 
-        // API-115 with valid JWT + valid current_password + valid recovery code -> 401 invalid_credentials, 0 Argon2, code NOT consumed.
+        // API-115 with valid session + valid current_password + valid recovery code -> 401 invalid_credentials, 0 Argon2, code NOT consumed.
         let r110 = request
             .post("/api/v1/me/mfa/totp/disable")
-            .authorization_bearer(&tok_a)
+            .with_session(&tok_a)
             .json(&json!({
                 "current_password": TEST_PASSWORD,
                 "recovery_code": codes_a[0]
@@ -600,21 +644,21 @@ async fn upfront_locked_until_blocks_api_107_to_110_without_argon2() {
         assert_eq!(argon2_call_counts(), (0, 0));
         assert!(reload(&ctx, ua.id).await.mfa_enabled_at.is_some());
 
-        // API-113 with valid JWT + valid current_password -> 401 invalid_credentials, 0 Argon2.
+        // API-113 with valid session + valid current_password -> 401 invalid_credentials, 0 Argon2.
         let r108 = request
             .post("/api/v1/me/mfa/totp/setup")
-            .authorization_bearer(&tok_b)
+            .with_session(&tok_b)
             .json(&json!({ "current_password": TEST_PASSWORD }))
             .await;
         assert_eq!(r108.status_code(), 401);
         assert_eq!(json_body(&r108.text())["error"], "invalid_credentials");
         assert_eq!(argon2_call_counts(), (0, 0));
 
-        // API-114 with valid JWT + valid pending TOTP code -> 401 invalid_credentials, 0 Argon2, still pending.
+        // API-114 with valid session + valid pending TOTP code -> 401 invalid_credentials, 0 Argon2, still pending.
         let valid_b = totp_code_for_step(&secret_b, db_unix_step(&ctx).await).unwrap();
         let r109 = request
             .post("/api/v1/me/mfa/totp/enable")
-            .authorization_bearer(&tok_b)
+            .with_session(&tok_b)
             .json(&json!({ "code": valid_b }))
             .await;
         assert_eq!(r109.status_code(), 401);
@@ -643,7 +687,7 @@ async fn disable_totp_wipes_ciphertext_revokes_codes_and_allows_reenrollment() {
 
         let dis = request
             .post("/api/v1/me/mfa/totp/disable")
-            .authorization_bearer(&tok1)
+            .with_session(&tok1)
             .json(&json!({
                 "current_password": TEST_PASSWORD,
                 "recovery_code": codes1[0]
@@ -662,13 +706,14 @@ async fn disable_totp_wipes_ciphertext_revokes_codes_and_allows_reenrollment() {
         assert!(dis_json["user"]
             .get("mfa_recovery_codes_remaining")
             .is_none());
-        let tok2 = dis_json["access_token"].as_str().unwrap().to_string();
+        assert!(dis_json.get("access_token").is_none());
+        let tok2 = extract_session_from_login_response(&dis, "eh_session");
 
         // tok1 invalidated; DB ciphertext/nonce wiped.
         assert_eq!(
             request
                 .get("/api/v1/me")
-                .authorization_bearer(&tok1)
+                .with_session(&tok1)
                 .await
                 .status_code(),
             401
@@ -686,7 +731,7 @@ async fn disable_totp_wipes_ciphertext_revokes_codes_and_allows_reenrollment() {
         // Calling disable again -> 409 mfa_not_enabled.
         let dis_again = request
             .post("/api/v1/me/mfa/totp/disable")
-            .authorization_bearer(&tok2)
+            .with_session(&tok2)
             .json(&json!({
                 "current_password": TEST_PASSWORD,
                 "code": "123456"
@@ -699,21 +744,25 @@ async fn disable_totp_wipes_ciphertext_revokes_codes_and_allows_reenrollment() {
         let (tok3, _secret2, codes2, _step2) =
             setup_and_enable_totp(&request, &ctx, &tok2, TEST_PASSWORD).await;
         assert_ne!(codes1, codes2);
-        let me_res = request.get("/api/v1/me").authorization_bearer(&tok3).await;
+        let me_res = request.get("/api/v1/me").with_session(&tok3).await;
         assert_eq!(json_body(&me_res.text())["mfa_recovery_codes_remaining"], 8);
 
-        let s1 = request
-            .post("/api/v1/auth/login")
-            .json(&json!({ "email": user.email, "password": TEST_PASSWORD }))
-            .await;
+        let s1 = guest_post(
+            &request,
+            "/api/v1/auth/login",
+            &json!({ "email": user.email, "password": TEST_PASSWORD }),
+        )
+        .await;
         let ch = json_body(&s1.text())["mfa_challenge_token"]
             .as_str()
             .unwrap()
             .to_string();
-        let old_rc = request
-            .post("/api/v1/auth/login/mfa")
-            .json(&json!({ "mfa_challenge_token": ch, "recovery_code": codes1[1] }))
-            .await;
+        let old_rc = guest_post(
+            &request,
+            "/api/v1/auth/login/mfa",
+            &json!({ "mfa_challenge_token": ch, "recovery_code": codes1[1] }),
+        )
+        .await;
         assert_eq!(old_rc.status_code(), 401);
         assert_eq!(json_body(&old_rc.text())["error"], "invalid_mfa_code");
     })
@@ -735,7 +784,7 @@ async fn admin_mfa_policy_require_admin_gate_and_v52_last_mfa_admin_protection()
         // 1. Enabling require_mfa_for_admins before caller has active MFA -> 409 caller_mfa_required_first.
         let need_self = request
             .patch("/api/v1/admin/settings/email-ownership")
-            .authorization_bearer(&tok1_pre)
+            .with_session(&tok1_pre)
             .json(&json!({ "require_mfa_for_admins": true }))
             .await;
         assert_eq!(need_self.status_code(), 409);
@@ -749,7 +798,7 @@ async fn admin_mfa_policy_require_admin_gate_and_v52_last_mfa_admin_protection()
             setup_and_enable_totp(&request, &ctx, &tok1_pre, TEST_PASSWORD).await;
         let enable_policy = request
             .patch("/api/v1/admin/settings/email-ownership")
-            .authorization_bearer(&tok1)
+            .with_session(&tok1)
             .json(&json!({ "require_mfa_for_admins": true }))
             .await;
         assert_eq!(enable_policy.status_code(), 200);
@@ -763,7 +812,7 @@ async fn admin_mfa_policy_require_admin_gate_and_v52_last_mfa_admin_protection()
             json_body(
                 &request
                     .get("/api/v1/me/email-ownership-policy")
-                    .authorization_bearer(&tok_member)
+                    .with_session(&tok_member)
                     .await
                     .text()
             )["require_mfa_for_admins"],
@@ -777,21 +826,21 @@ async fn admin_mfa_policy_require_admin_gate_and_v52_last_mfa_admin_protection()
             "/api/v1/admin/users",
             "/api/v1/admin/events",
         ] {
-            let adm2_res = request.get(path).authorization_bearer(&tok2_pre).await;
+            let adm2_res = request.get(path).with_session(&tok2_pre).await;
             assert_eq!(adm2_res.status_code(), 403);
             assert_eq!(
                 json_body(&adm2_res.text())["error"],
                 "admin_mfa_enrollment_required"
             );
 
-            let mem_res = request.get(path).authorization_bearer(&tok_member).await;
+            let mem_res = request.get(path).with_session(&tok_member).await;
             assert_eq!(mem_res.status_code(), 403);
             assert_eq!(json_body(&mem_res.text())["error"], "forbidden");
         }
         assert_eq!(
             request
                 .get("/api/v1/me")
-                .authorization_bearer(&tok2_pre)
+                .with_session(&tok2_pre)
                 .await
                 .status_code(),
             200
@@ -799,7 +848,7 @@ async fn admin_mfa_policy_require_admin_gate_and_v52_last_mfa_admin_protection()
         assert_eq!(
             request
                 .get("/api/v1/me/email-ownership-policy")
-                .authorization_bearer(&tok2_pre)
+                .with_session(&tok2_pre)
                 .await
                 .status_code(),
             200
@@ -809,7 +858,7 @@ async fn admin_mfa_policy_require_admin_gate_and_v52_last_mfa_admin_protection()
         //    Disabling Admin1's MFA or demoting Admin1 fails with `409 last_mfa_admin_protected`.
         let dis_sole = request
             .post("/api/v1/me/mfa/totp/disable")
-            .authorization_bearer(&tok1)
+            .with_session(&tok1)
             .json(&json!({
                 "current_password": TEST_PASSWORD,
                 "recovery_code": codes1[0]
@@ -843,7 +892,7 @@ async fn admin_mfa_policy_require_admin_gate_and_v52_last_mfa_admin_protection()
         assert_eq!(
             request
                 .get("/api/v1/admin/settings/email-ownership")
-                .authorization_bearer(&tok2)
+                .with_session(&tok2)
                 .await
                 .status_code(),
             200
@@ -863,14 +912,14 @@ async fn admin_mfa_policy_require_admin_gate_and_v52_last_mfa_admin_protection()
             async move {
                 b1.wait().await;
                 srv.post("/api/v1/me/mfa/totp/disable")
-                    .authorization_bearer(&t1)
+                    .with_session(&t1)
                     .json(&json!({ "current_password": TEST_PASSWORD, "recovery_code": rc1 }))
                     .await
             },
             async move {
                 b2.wait().await;
                 srv.post("/api/v1/me/mfa/totp/disable")
-                    .authorization_bearer(&t2)
+                    .with_session(&t2)
                     .json(&json!({ "current_password": TEST_PASSWORD, "recovery_code": rc2 }))
                     .await
             }

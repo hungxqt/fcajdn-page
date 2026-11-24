@@ -94,6 +94,7 @@ impl AuthMailer {
 
         let mut context = Context::new();
         context.insert("name", name);
+        context.insert("contact_url", settings.mail.contact_url.as_str());
         context.insert("link", link.as_str());
         context.insert(ttl_key, &ttl_value);
 
@@ -137,12 +138,15 @@ mod tests {
         AppSettings, AuthEmailSettings, AuthSettings, MailSettings, NotificationSettings,
     };
 
+    const CONTACT: &str = "https://contact.example.test/group";
+
     fn settings() -> AppSettings {
         AppSettings {
             frontend_url: "https://app.example.test/".to_string(),
             mail: MailSettings {
                 from: "Event Platform <no-reply@example.test>".to_string(),
                 domain: "example.test".to_string(),
+                contact_url: CONTACT.to_string(),
             },
             auth: AuthSettings {
                 login_max_failed_attempts: 5,
@@ -166,12 +170,13 @@ mod tests {
             notifications: NotificationSettings::default(),
             submission_files: Default::default(),
             registration: Default::default(),
-            waitlist: Default::default(),
+            participation: Default::default(),
             avatars: Default::default(),
             event_banners: Default::default(),
             account_verification: Default::default(),
             feedback: Default::default(),
             admin_manual_email: Default::default(),
+            auth_session: Default::default(),
             seo: Default::default(),
             announcements: Default::default(),
         }
@@ -190,14 +195,17 @@ mod tests {
         let link = "https://app.example.test/verify-email?token=tok_123-abc";
         assert!(email.text.contains(link), "{}", email.text);
         assert!(email.html.contains(link), "{}", email.html);
-        assert!(!email.subject.is_empty());
-        assert!(!email.subject.contains('\n'));
+        assert_eq!(
+            email.subject,
+            "[FCAJ] Verify your email address for FCAJ Da Nang"
+        );
         assert_eq!(email.to, "lan@example.test");
         assert_eq!(
             email.from.as_deref(),
             Some("Event Platform <no-reply@example.test>")
         );
-        assert!(email.text.contains("24 giờ"));
+        assert!(email.text.contains("24 hours"), "{}", email.text);
+        assert!(email.html.contains("24 hours"), "{}", email.html);
     }
 
     #[test]
@@ -213,8 +221,9 @@ mod tests {
         assert!(email
             .text
             .contains("https://app.example.test/reset-password?token=tok_456"));
-        assert!(email.text.contains("30 phút"));
-        assert!(email.html.contains("30 phút"));
+        assert_eq!(email.subject, "[FCAJ] Reset your FCAJ Da Nang password");
+        assert!(email.text.contains("30 minutes"), "{}", email.text);
+        assert!(email.html.contains("30 minutes"), "{}", email.html);
     }
 
     #[test]
@@ -230,10 +239,9 @@ mod tests {
         let link = "https://app.example.test/me/email-ownership?token=tok_789";
         assert!(email.text.contains(link), "{}", email.text);
         assert!(email.html.contains(link), "{}", email.html);
-        assert!(email.text.contains("24 giờ"));
-        assert!(email.html.contains("24 giờ"));
-        assert!(!email.subject.is_empty());
-        assert!(!email.subject.contains('\n'));
+        assert!(email.text.contains("24 hours"));
+        assert!(email.html.contains("24 hours"));
+        assert_eq!(email.subject, "[FCAJ] Confirm you own this email address");
     }
 
     #[test]
@@ -249,10 +257,9 @@ mod tests {
         let confirm_link = "https://app.example.test/me/email-change?token=tok_chg";
         assert!(confirm.text.contains(confirm_link), "{}", confirm.text);
         assert!(confirm.html.contains(confirm_link), "{}", confirm.html);
-        assert!(confirm.text.contains("24 giờ"));
-        assert!(confirm.html.contains("24 giờ"));
-        assert!(!confirm.subject.is_empty());
-        assert!(!confirm.subject.contains('\n'));
+        assert!(confirm.text.contains("24 hours"));
+        assert!(confirm.html.contains("24 hours"));
+        assert_eq!(confirm.subject, "[FCAJ] Confirm your new email address");
 
         let notice = AuthMailer::build_email(
             &settings(),
@@ -266,8 +273,71 @@ mod tests {
         assert!(notice.html.contains("https://app.example.test/me"));
         assert!(!notice.text.contains("?token="));
         assert!(!notice.html.contains("?token="));
-        assert!(!notice.subject.is_empty());
-        assert!(!notice.subject.contains('\n'));
+        assert_eq!(
+            notice.subject,
+            "[FCAJ] Email change requested for your FCAJ Da Nang account"
+        );
+    }
+
+    #[test]
+    fn contact_url_defaults_to_the_facebook_group() {
+        let mail: MailSettings =
+            serde_json::from_value(serde_json::json!({"from": "a", "domain": "b"})).unwrap();
+        assert_eq!(
+            mail.contact_url,
+            "https://www.facebook.com/groups/1829595901579920"
+        );
+    }
+
+    #[test]
+    fn every_auth_mail_is_clean_english_with_hyperlinked_phrases_only() {
+        for kind in [
+            AuthEmailKind::Verification,
+            AuthEmailKind::PasswordReset,
+            AuthEmailKind::EmailOwnership,
+            AuthEmailKind::EmailChangeConfirm,
+            AuthEmailKind::EmailChangeNotice,
+        ] {
+            let tok = if kind == AuthEmailKind::EmailChangeNotice {
+                None
+            } else {
+                Some("tok_1")
+            };
+            let email =
+                AuthMailer::build_email(&settings(), kind, "x@example.test", "Lan", tok).unwrap();
+            assert!(email.subject.starts_with("[FCAJ] "), "{kind:?}");
+            assert!(email.html.contains("<html lang=\"en\">"), "{kind:?}");
+            for (part, content) in [
+                ("subject", &email.subject),
+                ("text", &email.text),
+                ("html", &email.html),
+            ] {
+                assert!(content.is_ascii(), "{kind:?} {part}: {content}");
+                assert!(
+                    !content.contains("{{") && !content.contains("{%"),
+                    "{kind:?} {part}"
+                );
+            }
+            // The primary link is the same in both versions; the contact line is a link too.
+            let link = email
+                .text
+                .split_whitespace()
+                .find(|w| w.starts_with("https://app.example.test"))
+                .unwrap_or_else(|| panic!("{kind:?}: no link in text"));
+            assert!(email.html.contains(link), "{kind:?}");
+            assert!(email.text.contains(CONTACT), "{kind:?}");
+            assert!(email.html.contains(CONTACT), "{kind:?}");
+            // No raw URL as visible text in HTML: hrefs only.
+            let mut visible = String::new();
+            let mut rest = email.html.as_str();
+            while let Some(at) = rest.find("href=\"") {
+                visible.push_str(&rest[..at]);
+                let value = &rest[at + 6..];
+                rest = &value[value.find('"').map_or(value.len(), |end| end + 1)..];
+            }
+            visible.push_str(rest);
+            assert!(!visible.contains("http"), "{kind:?}: {visible}");
+        }
     }
 
     #[test]

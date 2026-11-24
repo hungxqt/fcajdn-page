@@ -1,11 +1,10 @@
-import { Check, CheckCircle2, Clock3, List, X } from 'lucide-react';
+import { Check, CheckCircle2, Clock3, X } from 'lucide-react';
 import type { HTMLAttributes } from 'react';
 import { cn } from '@/lib/utils';
 
 export type StatusBadgeState =
   | 'approved'
   | 'pending'
-  | 'waitlist'
   | 'checked_in'
   | 'past'
   | 'declined'
@@ -24,18 +23,16 @@ const statusMap: Record<string, StatusBadgeState> = {
   registered: 'approved',
   pending: 'pending',
   revision_requested: 'pending',
-  waitlist: 'waitlist',
-  waitlisted: 'waitlist',
   checked_in: 'checked_in',
   past: 'past',
   completed: 'past',
   event_completed: 'past',
   rejected: 'declined',
   declined: 'declined',
+  revoked: 'declined',
   cancelled: 'canceled',
   canceled: 'canceled',
   withdrawn: 'canceled',
-  revoked: 'canceled',
 };
 
 // Kept here so this file remains the single source for backend-to-badge mapping (F-07).
@@ -73,11 +70,6 @@ const stateConfig = {
     label: 'Pending review',
     icon: Clock3,
     className: 'border-border-default border-dashed bg-surface-base text-text-default',
-  },
-  waitlist: {
-    label: 'Waitlisted',
-    icon: List,
-    className: 'border-border-default bg-surface-muted text-text-default',
   },
   checked_in: {
     label: 'Checked in',
@@ -136,7 +128,9 @@ export function StatusBadge({
       ? 'Expired'
       : status === 'revision_requested'
         ? 'Changes requested'
-        : config.label);
+        : status === 'revoked'
+          ? 'Revoked'
+          : config.label);
 
   return (
     <span

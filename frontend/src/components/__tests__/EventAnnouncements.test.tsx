@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { AdminEventAnnouncementsSection } from '../announcements/AdminEventAnnouncementsSection';
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
@@ -44,6 +44,17 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
     ...overrides,
   };
 }
@@ -53,6 +64,7 @@ function makeEvent(status: EventStatus = 'published', overrides: Partial<EventVi
     id: 'ev-ann-1',
     title: 'Vietnam Rust Forum',
     description: 'Chi tiết sự kiện **Rust**.',
+    selection_criteria_note: null,
     status,
     starts_at: '2027-05-10T02:00:00Z',
     ends_at: '2027-05-10T09:00:00Z',
@@ -66,13 +78,13 @@ function makeEvent(status: EventStatus = 'published', overrides: Partial<EventVi
     capacity: 120,
     registered_count: 42,
     seats_remaining: 78,
+    registration_opens_at: null,
     registration_closes_at: '2027-05-09T17:00:00Z',
     registration_window: {
+      opens_at: null,
       is_open: status === 'published',
       closes_at: '2027-05-09T17:00:00Z',
-      waitlist_available: false,
     },
-    cancellation_deadline: '2027-05-09T17:00:00Z',
     speaker_application_window: { enabled: true, closes_at: null, is_open: true },
     speaker_materials_closes_at: null,
     max_speakers: 6,
@@ -130,17 +142,17 @@ function makeParticipantAnnouncement(
 
 describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
     cleanup();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('validates compose inputs after interaction, confirms via modal, shows SafeMarkdown & delivery stats, and handles 429 cooldown', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const items: AdminAnnouncementView[] = [makeAdminAnnouncement()];
     let postCall = 0;
 
@@ -280,12 +292,20 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
   });
 
   it('hides compose form on draft/cancelled events and integrates cleanly inside AdminEventDetailPage notifications tab', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const ev = makeEvent('cancelled');
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url.endsWith(`/api/v1/events/${ev.id}`)) return jsonResponse(ev);
+      if (url.endsWith(`/api/v1/admin/events/${ev.id}`) || url.endsWith(`/api/v1/events/${ev.id}`)) {
+        return jsonResponse({
+          ...ev,
+          venue_capacity_limit: ev.capacity,
+          stale_pending_count: 0,
+          pending_application_count: 0,
+          finalized_at: null,
+        });
+      }
       if (url.includes('/notification-summary')) return jsonResponse({ error: 'not_found' }, 404);
       if (url.includes(`/api/v1/admin/events/${ev.id}/announcements`)) {
         return jsonResponse({
@@ -317,14 +337,13 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
   });
 
   it('shows scoped announcements on EventDetailPage (including ?tab=announcements deep link) and hides for ineligible users', async () => {
-    saveSession('user-jwt', 3600);
+    setCsrfToken('csrf-user');
     let viewerParticipation: NonNullable<EventView['viewer']>['participation'] = {
       type: 'attendee',
       status: 'registered',
       effective_status: 'registered',
       registration_id: 'reg-1',
       submission_id: null,
-      waitlist_position: null,
     };
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
@@ -337,8 +356,9 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
           makeEvent('published', {
             viewer: {
               participation: viewerParticipation,
+              attendee_participation: viewerParticipation,
+              speaker_participation: null,
               can_manage: false,
-              can_join_waitlist: false,
             },
           }),
         );
@@ -410,7 +430,6 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
       effective_status: 'pending',
       registration_id: 'reg-1',
       submission_id: null,
-      waitlist_position: null,
     };
 
     render(

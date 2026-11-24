@@ -50,7 +50,6 @@ describe('EventSubNav visibility and active route rules', () => {
   it.each([
     ['/admin/events/event-1', 'overview'],
     ['/admin/registrations', 'registrations'],
-    ['/admin/waitlist', 'waitlist'],
     ['/admin/check-in', 'check-in'],
     ['/admin/review', 'submissions'],
     ['/admin/submissions/submission-1', 'submissions'],

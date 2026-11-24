@@ -11,6 +11,7 @@ use loco_rs::prelude::{
     debug_handler, format, get, AppContext, Path, Response, Result, Routes, State,
 };
 use serde::Deserialize;
+use sha2::Digest;
 use validator::Validate;
 
 use crate::{
@@ -23,10 +24,11 @@ use crate::{
     models::{event_banners, events::Model},
     services::{
         events::{self, EventFilter, ListScope, RawEventFilter},
-        submission_files, waitlist,
+        submission_files,
     },
     views::{
         common::{rfc3339, ListResponse},
+        event_agenda::AgendaListView,
         events::{EventSummaryView, EventView},
         speaker_submissions::{
             DownloadUrlView, PublicProgramItemView, PublicProgramSpeakerView,
@@ -47,7 +49,11 @@ pub struct EventListQuery {
     pub to: Option<String>,
     pub location_type: Option<String>,
     #[serde(default, deserialize_with = "single_line_opt")]
-    #[validate(length(min = 2, max = 100, message = "q phải từ 2 đến 100 ký tự."))]
+    #[validate(length(
+        min = 2,
+        max = 100,
+        message = "The search query must be between 2 and 100 characters."
+    ))]
     pub q: Option<String>,
     pub sort: Option<String>,
     #[serde(flatten)]
@@ -76,8 +82,7 @@ impl EventListQuery {
     }
 }
 
-/// A page of event rows formatted as `{data: [EventSummaryView], meta}`; `waitlist_available` is
-/// resolved for the whole page with one query (v1.7).
+/// A page of event rows formatted as `{data: [EventSummaryView], meta}`.
 ///
 /// # Errors
 /// A database error.
@@ -85,14 +90,11 @@ pub async fn summary_list(
     ctx: &AppContext,
     page: loco_rs::model::query::PageResponse<Model>,
 ) -> std::result::Result<ListResponse<EventSummaryView>, AppError> {
-    let refs: Vec<&Model> = page.page.iter().collect();
     let event_ids: Vec<i64> = page.page.iter().map(|e| e.id).collect();
-    let available = waitlist::waitlist_available_for_events(&ctx.db, &refs).await?;
     let banners = event_banners::Model::find_active_for_events(&ctx.db, &event_ids).await?;
     Ok(ListResponse::from_page(page, |event| {
-        let flag = available.get(&event.id).copied().unwrap_or(false);
         let banner = banners.get(&event.id);
-        EventSummaryView::new(&event, flag).with_banner(banner)
+        EventSummaryView::new(&event).with_banner(banner)
     }))
 }
 
@@ -124,18 +126,32 @@ async fn show(
 ) -> Result<Response> {
     let found = events::get_for_viewer(&ctx, viewer.as_ref().map(|c| &c.actor), &event_id).await?;
     let banner = event_banners::Model::find_active_for_event(&ctx.db, found.event.id).await?;
-    let etag = format!("\"banner-{}\"", found.event.banner_version);
-    format::render().header("ETag", etag).json(
-        EventView::new(
-            &found.event,
-            found.viewer_is_admin,
-            found.viewer_participation,
-            found.is_guest,
-            found.waitlist_available,
-            found.can_join_waitlist,
-        )
-        .with_banner(banner.as_ref()),
+    let banner_version = found.event.banner_version;
+    let view = EventView::new(
+        &found.event,
+        found.viewer_is_admin,
+        found.viewer_participations,
+        found.is_guest,
     )
+    .with_banner(banner.as_ref());
+    // The body carries per-viewer live data (participation, registration window state), so the
+    // validator is derived from the serialized body and never from the banner version alone.
+    let etag = body_etag(banner_version, &view)?;
+    format::render()
+        .header("ETag", etag)
+        .header("Cache-Control", "private, no-cache")
+        .header("Vary", "Cookie")
+        .json(view)
+}
+
+/// `"banner-{version}-{first 16 hex of sha256(body JSON)}"`: changes whenever the body does.
+fn body_etag<T: serde::Serialize>(banner_version: i64, view: &T) -> Result<String> {
+    let bytes = serde_json::to_vec(view).map_err(|e| AppError::Internal(e.to_string()))?;
+    let digest = sha2::Sha256::digest(&bytes);
+    Ok(format!(
+        "\"banner-{banner_version}-{}\"",
+        hex::encode(&digest[..8])
+    ))
 }
 
 /// `GET /api/v1/events/{event_id}/program` (API-16): public event program in agenda order.
@@ -185,7 +201,7 @@ async fn program(
             }),
         })
         .collect();
-    let mut builder = format::render().header("Vary", "Authorization");
+    let mut builder = format::render().header("Vary", "Cookie");
     if viewer.is_some() {
         builder = builder.header("Cache-Control", "private, no-store");
     }
@@ -193,6 +209,13 @@ async fn program(
         data,
         meta: page.meta,
     })
+}
+
+/// `GET /api/v1/events/{event_id}/agenda`: admin-entered agenda items of a non-draft event.
+#[debug_handler]
+async fn agenda(State(ctx): State<AppContext>, Path(event_id): Path<String>) -> Result<Response> {
+    let items = events::public_agenda(&ctx, &event_id).await?;
+    format::json(AgendaListView::from_models(items))
 }
 
 /// `GET /api/v1/events/{event_id}/program/{submission_id}/slides/download-url` (API-75).
@@ -242,7 +265,7 @@ async fn calendar_ics(
                 format!("attachment; filename=\"event-{pid}.ics\""),
             ),
             (header::CACHE_CONTROL, "private, no-store".to_string()),
-            (header::VARY, "Authorization".to_string()),
+            (header::VARY, "Cookie".to_string()),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
         ],
         ics,
@@ -256,6 +279,7 @@ pub fn routes() -> Routes {
         .add("", get(index))
         .add("/{event_id}", get(show))
         .add("/{event_id}/program", get(program))
+        .add("/{event_id}/agenda", get(agenda))
         .add(
             "/{event_id}/program/{submission_id}/slides/download-url",
             get(program_slide_download_url),

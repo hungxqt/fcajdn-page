@@ -16,18 +16,18 @@ use crate::{
         current_user::CurrentUser,
         valid_json::{
             https_required, multi_line_nonempty_double_option, normalized_email,
-            single_line_nonempty_double_option, single_line_nonempty_opt, single_line_opt,
-            ValidJson,
+            single_line_double_option, single_line_nonempty_double_option,
+            single_line_nonempty_opt, single_line_opt, ValidJson,
         },
     },
     models::{
         user_avatars, user_recovery_codes,
         users::{
-            DEFAULT_SPEAKER_BIO_MAX_LENGTH, HEADLINE_MAX_LENGTH, NAME_MAX_LENGTH, NAME_MIN_LENGTH,
-            PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, PROFILE_URL_MAX_LENGTH,
+            ProfilePatch, DEFAULT_SPEAKER_BIO_MAX_LENGTH, HEADLINE_MAX_LENGTH, NAME_MAX_LENGTH,
+            NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, PROFILE_URL_MAX_LENGTH,
         },
     },
-    services::{email_ownership_policies, identity, totp_mfa},
+    services::{cookies, email_ownership_policies, identity, totp_mfa},
     settings::AppSettings,
     views::{
         auth::{LoginResponse, MessageResponse, TotpEnableResponse, TotpSetupResponse},
@@ -39,9 +39,9 @@ use crate::{
 };
 
 const EMAIL_OWNERSHIP_REQUEST_MESSAGE: &str =
-    "Nếu yêu cầu hợp lệ, hướng dẫn xác minh sẽ được gửi tới email đã đăng ký.";
+    "If the request is valid, verification instructions have been sent to the registered email address.";
 const EMAIL_CHANGE_REQUEST_MESSAGE: &str =
-    "Hướng dẫn xác nhận thay đổi email đã được gửi tới địa chỉ email mới của bạn.";
+    "Instructions to confirm the email change have been sent to the new email address.";
 
 #[derive(Debug, Default, Deserialize)]
 pub struct UpdateMeParams {
@@ -54,9 +54,23 @@ pub struct UpdateMeParams {
     #[serde(default, deserialize_with = "single_line_nonempty_double_option")]
     pub github_url: Option<Option<String>>,
     #[serde(default, deserialize_with = "single_line_nonempty_double_option")]
-    pub linkedin_url: Option<Option<String>>,
-    #[serde(default, deserialize_with = "single_line_nonempty_double_option")]
     pub website_url: Option<Option<String>>,
+    /// Profile fields (plan 2.9). Absent leaves the column alone; `null` or an empty string
+    /// clears it. Shape rules live in `ProfilePatch::violations`.
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub occupation_status: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub school_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub cloud_experience_band: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub job_title: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub company_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub linkedin_url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub facebook_url: Option<Option<String>>,
 }
 
 #[derive(Validate)]
@@ -64,7 +78,7 @@ struct ValidatedUpdateMe<'a> {
     #[validate(length(
         min = NAME_MIN_LENGTH,
         max = NAME_MAX_LENGTH,
-        message = "Tên phải từ 2 đến 100 ký tự."
+        message = "The name must be between 2 and 100 characters."
     ))]
     name: Option<&'a str>,
     #[validate(length(
@@ -91,15 +105,6 @@ struct ValidatedUpdateMe<'a> {
     #[validate(
         length(
             max = PROFILE_URL_MAX_LENGTH,
-            message = "Liên kết LinkedIn không được vượt quá 512 ký tự."
-        ),
-        url(message = "Liên kết LinkedIn phải là một URL hợp lệ."),
-        custom(function = "https_required")
-    )]
-    linkedin_url: Option<&'a str>,
-    #[validate(
-        length(
-            max = PROFILE_URL_MAX_LENGTH,
             message = "Liên kết trang web không được vượt quá 512 ký tự."
         ),
         url(message = "Liên kết trang web phải là một URL hợp lệ."),
@@ -115,9 +120,22 @@ impl Validate for UpdateMeParams {
             headline: self.headline.as_ref().and_then(|v| v.as_deref()),
             default_speaker_bio: self.default_speaker_bio.as_ref().and_then(|v| v.as_deref()),
             github_url: self.github_url.as_ref().and_then(|v| v.as_deref()),
-            linkedin_url: self.linkedin_url.as_ref().and_then(|v| v.as_deref()),
             website_url: self.website_url.as_ref().and_then(|v| v.as_deref()),
         })
+    }
+}
+
+impl UpdateMeParams {
+    fn profile_patch(&self) -> ProfilePatch {
+        ProfilePatch {
+            occupation_status: self.occupation_status.clone(),
+            school_name: self.school_name.clone(),
+            cloud_experience_band: self.cloud_experience_band.clone(),
+            job_title: self.job_title.clone(),
+            company_name: self.company_name.clone(),
+            linkedin_url: self.linkedin_url.clone(),
+            facebook_url: self.facebook_url.clone(),
+        }
     }
 }
 
@@ -129,7 +147,7 @@ pub struct ChangePasswordParams {
     #[validate(length(
         min = PASSWORD_MIN_LENGTH,
         max = PASSWORD_MAX_LENGTH,
-        message = "Mật khẩu phải từ 12 đến 128 ký tự."
+        message = "The password must be between 12 and 128 characters."
     ))]
     pub new_password: String,
 }
@@ -153,7 +171,7 @@ pub struct EmailChangeRequestParams {
     #[validate(length(min = 1, max = 128))]
     pub current_password: String,
     #[serde(deserialize_with = "normalized_email")]
-    #[validate(email(message = "Email không hợp lệ."), length(max = 254))]
+    #[validate(email(message = "The email address is invalid."), length(max = 254))]
     pub new_email: String,
 }
 
@@ -169,7 +187,11 @@ pub struct DeactivateAccountParams {
     #[validate(length(min = 1, max = 128))]
     pub current_password: String,
     #[serde(default, deserialize_with = "single_line_nonempty_opt")]
-    #[validate(length(min = 1, max = 1000, message = "Lý do tối đa 1000 ký tự."))]
+    #[validate(length(
+        min = 1,
+        max = 1000,
+        message = "The reason must not exceed 1,000 characters."
+    ))]
     pub reason: Option<String>,
 }
 
@@ -238,7 +260,9 @@ async fn show(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Res
             user_recovery_codes::Model::count_available_for_user(&ctx.db, current.user.id).await?;
         view = view.with_mfa_recovery_codes_remaining(remaining);
     }
-    format::json(view)
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(view)
 }
 
 /// `PATCH /api/v1/me` (#9).
@@ -249,15 +273,16 @@ async fn update(
     ValidJson(params): ValidJson<UpdateMeParams>,
 ) -> Result<Response> {
     let settings = AppSettings::get(&ctx)?;
+    let patch = params.profile_patch();
     let user = identity::update_profile(
         &ctx,
         &current.actor,
-        identity::ProfilePatch {
-            name: params.name,
+        params.name,
+        &patch,
+        &identity::SpeakerProfilePatch {
             headline: params.headline,
             default_speaker_bio: params.default_speaker_bio,
             github_url: params.github_url,
-            linkedin_url: params.linkedin_url,
             website_url: params.website_url,
         },
     )
@@ -277,6 +302,7 @@ async fn change_password(
     current: CurrentUser,
     ValidJson(params): ValidJson<ChangePasswordParams>,
 ) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
     let result = identity::change_password(
         &ctx,
         &current.actor,
@@ -284,7 +310,12 @@ async fn change_password(
         &params.new_password,
     )
     .await?;
-    format::json(LoginResponse::new(&result))
+    let body = LoginResponse::new(&result);
+    Ok(cookies::session_json_response(
+        &settings.auth_session,
+        &result,
+        &body,
+    )?)
 }
 
 /// `POST /api/v1/me/email-ownership/requests` (API-58).
@@ -380,6 +411,7 @@ async fn confirm_email_change(
     current: CurrentUser,
     ValidJson(params): ValidJson<EmailChangeConfirmParams>,
 ) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
     let result = identity::confirm_email_change(
         &ctx,
         &current.actor,
@@ -387,9 +419,12 @@ async fn confirm_email_change(
         &params.token,
     )
     .await?;
-    format::render()
-        .header("Cache-Control", "no-store")
-        .json(LoginResponse::new(&result))
+    let body = LoginResponse::new(&result);
+    Ok(cookies::session_json_response(
+        &settings.auth_session,
+        &result,
+        &body,
+    )?)
 }
 
 /// `DELETE /api/v1/me/email-change` (API-94).
@@ -417,6 +452,7 @@ async fn deactivate_account(
     current: CurrentUser,
     ValidJson(params): ValidJson<DeactivateAccountParams>,
 ) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
     identity::deactivate_account(
         &ctx,
         &current.actor,
@@ -425,9 +461,13 @@ async fn deactivate_account(
         params.reason.as_deref(),
     )
     .await?;
-    format::render()
-        .header("Cache-Control", "no-store")
-        .json(MessageResponse::new("account_deactivated"))
+    let mut response = (
+        StatusCode::OK,
+        AxumJson(MessageResponse::new("account_deactivated")),
+    )
+        .into_response();
+    cookies::attach_clear_session_cookie(&mut response, &settings.auth_session)?;
+    Ok(response)
 }
 
 /// `POST /api/v1/me/mfa/totp/setup` (`API-113`).
@@ -456,6 +496,7 @@ async fn enable_totp(
     current: CurrentUser,
     ValidJson(params): ValidJson<EnableTotpParams>,
 ) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
     let result = totp_mfa::enable_totp(
         &ctx,
         &current.actor,
@@ -463,9 +504,12 @@ async fn enable_totp(
         &params.code,
     )
     .await?;
-    format::render()
-        .header("Cache-Control", "no-store")
-        .json(TotpEnableResponse::from_result(result))
+    let body = TotpEnableResponse::from_result(&result);
+    Ok(cookies::session_json_response(
+        &settings.auth_session,
+        &result.session,
+        &body,
+    )?)
 }
 
 /// `POST /api/v1/me/mfa/totp/disable` (`API-115`).
@@ -475,6 +519,7 @@ async fn disable_totp(
     current: CurrentUser,
     ValidJson(params): ValidJson<DisableTotpParams>,
 ) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
     let result = totp_mfa::disable_totp(
         &ctx,
         &current.actor,
@@ -484,9 +529,12 @@ async fn disable_totp(
         params.recovery_code.as_deref(),
     )
     .await?;
-    format::render()
-        .header("Cache-Control", "no-store")
-        .json(LoginResponse::new(&result))
+    let body = LoginResponse::new(&result);
+    Ok(cookies::session_json_response(
+        &settings.auth_session,
+        &result,
+        &body,
+    )?)
 }
 
 pub fn routes() -> Routes {

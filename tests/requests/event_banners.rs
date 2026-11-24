@@ -30,7 +30,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
 use crate::support::{
-    auth_header, create_admin, create_user, insert_event, login, row, TEST_PASSWORD,
+    create_admin, create_user, fetch_guest_csrf, insert_event, login, row, TestRequestSessionExt,
+    TestSession, TEST_PASSWORD,
 };
 
 fn json_body(text: &str) -> Value {
@@ -211,17 +212,16 @@ async fn build_banner_server(base: &BootResult, endpoint: String) -> (AppContext
 
 async fn put_banner_req(
     server: &TestServer,
-    token: &str,
+    token: &TestSession,
     event_pid: &str,
     if_match: Option<&str>,
     attempt_id: Option<&str>,
     ct: &str,
     body: Vec<u8>,
 ) -> axum_test::TestResponse {
-    let auth = auth_header(token);
     let mut req = server
         .put(&format!("/api/v1/admin/events/{event_pid}/banner"))
-        .add_header(auth.0, auth.1)
+        .with_session(token)
         .content_type(ct);
     if let Some(tag) = if_match {
         req = req.add_header(header::IF_MATCH, HeaderValue::from_str(tag).unwrap());
@@ -259,9 +259,11 @@ async fn api84_85_86_banner_upload_preconditions_public_draft_delivery_replace_d
     let (ct_valid, body_valid) = multipart_file("hero.png", "image/png", &make_rgb_png(1600, 900));
 
     // 1. Auth & precondition checks.
+    let guest = fetch_guest_csrf(&server).await;
     assert_eq!(
         server
             .put(&format!("/api/v1/admin/events/{draft_pid}/banner"))
+            .with_guest_csrf(&guest)
             .content_type(&ct_valid)
             .bytes(Bytes::from(body_valid.clone()))
             .await
@@ -386,23 +388,18 @@ async fn api84_85_86_banner_upload_preconditions_public_draft_delivery_replace_d
         b1_id.to_string()
     );
 
-    // 3. While event is still draft: guest & member get 404; admin gets private no-store + Vary: Authorization.
+    // 3. While event is still draft: guest & member get 404; admin gets private no-store + Vary: Cookie.
     assert_eq!(server.get(&b1_url).await.status_code(), 404);
-    let mem_auth = auth_header(&member_tok);
     assert_eq!(
         server
             .get(&b1_url)
-            .add_header(mem_auth.0, mem_auth.1)
+            .with_session(&member_tok)
             .await
             .status_code(),
         404
     );
 
-    let adm_auth = auth_header(&admin_tok);
-    let draft_get = server
-        .get(&b1_url)
-        .add_header(adm_auth.0.clone(), adm_auth.1.clone())
-        .await;
+    let draft_get = server.get(&b1_url).with_session(&admin_tok).await;
     assert_eq!(draft_get.status_code(), 200);
     assert_eq!(
         draft_get.header(header::CONTENT_TYPE).to_str().unwrap(),
@@ -426,9 +423,13 @@ async fn api84_85_86_banner_upload_preconditions_public_draft_delivery_replace_d
         draft_get.header(header::CACHE_CONTROL).to_str().unwrap(),
         "private, no-store"
     );
-    assert_eq!(
-        draft_get.header(header::VARY).to_str().unwrap(),
-        "Authorization"
+    let draft_vary = draft_get.header(header::VARY);
+    let draft_vary = draft_vary.to_str().unwrap();
+    assert!(
+        draft_vary
+            .split(',')
+            .any(|v| v.trim().eq_ignore_ascii_case("cookie")),
+        "expected Vary to include Cookie, got {draft_vary}"
     );
     let draft_etag = draft_get.header(header::ETAG).to_str().unwrap().to_string();
     assert!(
@@ -443,7 +444,7 @@ async fn api84_85_86_banner_upload_preconditions_public_draft_delivery_replace_d
     // Admin conditional GET -> 304 Not Modified.
     let draft_304 = server
         .get(&b1_url)
-        .add_header(adm_auth.0.clone(), adm_auth.1.clone())
+        .with_session(&admin_tok)
         .add_header(
             header::IF_NONE_MATCH,
             HeaderValue::from_str(&draft_etag).unwrap(),
@@ -455,7 +456,7 @@ async fn api84_85_86_banner_upload_preconditions_public_draft_delivery_replace_d
     assert_eq!(
         server
             .post(&format!("/api/v1/admin/events/{draft_pid}/publish"))
-            .add_header(adm_auth.0.clone(), adm_auth.1.clone())
+            .with_session(&admin_tok)
             .await
             .status_code(),
         200
@@ -487,7 +488,15 @@ async fn api84_85_86_banner_upload_preconditions_public_draft_delivery_replace_d
         "public, max-age=86400, immutable"
     );
     assert_eq!(pub_get.header(header::ETAG).to_str().unwrap(), draft_etag);
-    assert!(pub_get.maybe_header(header::VARY).is_none());
+    assert!(
+        pub_get
+            .maybe_header(header::VARY)
+            .and_then(|v| v.to_str().ok().map(str::to_string))
+            .is_none_or(|s| !s
+                .split(',')
+                .any(|t| t.trim().eq_ignore_ascii_case("cookie"))),
+        "public banner must not vary on Cookie"
+    );
     let pub_304 = server
         .get(&b1_url)
         .add_header(
@@ -549,14 +558,14 @@ async fn api84_85_86_banner_upload_preconditions_public_draft_delivery_replace_d
     // 7. DELETE /banner with wrong If-Match -> 412; valid If-Match -> 200, version 3, banner null.
     let del_bad = server
         .delete(&format!("/api/v1/admin/events/{draft_pid}/banner"))
-        .add_header(adm_auth.0.clone(), adm_auth.1.clone())
+        .with_session(&admin_tok)
         .add_header(header::IF_MATCH, HeaderValue::from_static("\"banner-1\""))
         .await;
     assert_eq!(del_bad.status_code(), 412);
 
     let del_ok = server
         .delete(&format!("/api/v1/admin/events/{draft_pid}/banner"))
-        .add_header(adm_auth.0.clone(), adm_auth.1.clone())
+        .with_session(&admin_tok)
         .add_header(header::IF_MATCH, HeaderValue::from_static("\"banner-2\""))
         .await;
     assert_eq!(del_ok.status_code(), 200, "{}", del_ok.text());
@@ -573,7 +582,7 @@ async fn api84_85_86_banner_upload_preconditions_public_draft_delivery_replace_d
     assert_eq!(
         server
             .post(&format!("/api/v1/admin/events/{draft_pid}/cancel"))
-            .add_header(adm_auth.0.clone(), adm_auth.1.clone())
+            .with_session(&admin_tok)
             .json(&json!({ "reason": "Closed" }))
             .await
             .status_code(),
@@ -618,7 +627,7 @@ async fn api84_85_86_banner_upload_preconditions_public_draft_delivery_replace_d
 
     let draft_del = server
         .delete(&format!("/api/v1/admin/events/{draft2_pid}"))
-        .add_header(adm_auth.0, adm_auth.1)
+        .with_session(&admin_tok)
         .await;
     assert_eq!(draft_del.status_code(), 204, "{}", draft_del.text());
 

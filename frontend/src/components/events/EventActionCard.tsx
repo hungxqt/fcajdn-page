@@ -14,11 +14,10 @@ function formatLongDate(value: string): string {
 }
 
 function canViewOnlineUrl(event: EventView): boolean {
-  const participation = event.viewer?.participation;
+  const participations = [event.viewer?.attendee_participation, event.viewer?.speaker_participation, event.viewer?.participation].filter(Boolean);
   return Boolean(
     event.viewer?.can_manage ||
-    (participation?.type === 'attendee' && participation.status === 'registered') ||
-    (participation?.type === 'speaker' && participation.status === 'approved'),
+    participations.some((participation) => (participation?.type === 'attendee' && participation.status === 'registered') || (participation?.type === 'speaker' && participation.status === 'approved')),
   );
 }
 
@@ -54,11 +53,11 @@ export function EventActionCard({ event, children }: EventActionCardProps) {
       </div>
 
       <dl className="ui-m-0 ui-flex ui-flex-col ui-gap-4 text-sm">
-        <div className="grid grid-cols-[var(--spacing-7)_minmax(0,1fr)] ui-gap-3">
-          <CalendarDays className="ui-mt-2 size-ext-16" aria-hidden="true" />
+        <div className="grid grid-cols-[var(--spacing-7)_minmax(0,1fr)] ui-items-center ui-gap-3">
+          <CalendarDays className="size-ext-16 text-text-muted" aria-hidden="true" />
           <div>
-            <dt className="font-medium text-text-strong">Date</dt>
-            <dd className="ui-m-0 text-text-strong">
+            <dt className="sr-only">Date</dt>
+            <dd className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">
               {formatLongDate(event.starts_at)}
               {multiDay ? <> – {formatLongDate(event.ends_at)}</> : null}
             </dd>
@@ -67,7 +66,6 @@ export function EventActionCard({ event, children }: EventActionCardProps) {
         <div className={`event-time-range ${isPastEvent(event) ? 'event-time-well-past' : ''}`} data-slot="event-time">
           <dt className="sr-only">Time</dt>
           <dd className="ui-m-0 ui-flex ui-flex-col ui-gap-2">
-            <span className="font-mono text-xs uppercase tracking-heading">Time · GMT+7</span>
             <span className="ui-flex ui-items-center ui-justify-between ui-gap-3">
               <span className="ui-flex ui-flex-col ui-gap-1">
                 <span className="text-xs text-text-muted">Starts</span>
@@ -81,11 +79,11 @@ export function EventActionCard({ event, children }: EventActionCardProps) {
             </span>
           </dd>
         </div>
-        <div className="grid grid-cols-[var(--spacing-7)_minmax(0,1fr)] ui-gap-3">
-          <MapPin className="ui-mt-2 size-ext-16" aria-hidden="true" />
+        <div className="grid grid-cols-[var(--spacing-7)_minmax(0,1fr)] ui-items-start ui-gap-3">
+          <MapPin className="ui-mt-1 size-ext-16 text-text-muted" aria-hidden="true" />
           <div>
-            <dt className="font-medium text-text-strong">Location</dt>
-            <dd className="ui-m-0 break-words text-text-muted">{eventLocationLabelForViewer(event)}</dd>
+            <dt className="sr-only">Location</dt>
+            <dd className="ui-m-0 break-words text-base font-medium text-text-strong">{eventLocationLabelForViewer(event)}</dd>
             {event.location.online_url && canViewOnlineUrl(event) ? (
               <a
                 className="ui-mt-2 ui-flex min-h-8 ui-items-center rounded-sm font-medium underline underline-offset-4 focus-visible:shadow-focus"
@@ -100,15 +98,40 @@ export function EventActionCard({ event, children }: EventActionCardProps) {
         </div>
       </dl>
 
-      {event.status === 'published' ? (
-        <CapacityMeter capacity={event.capacity} seatsRemaining={event.seats_remaining} waitlistOpen={Boolean(event.registration_window?.waitlist_available)} />
+      {(event.registration_opens_at || event.registration_closes_at) ? (
+        <div className="event-time-range ui-flex ui-flex-col ui-gap-2" data-slot="registration-window">
+          <span className="text-xs font-medium uppercase tracking-heading text-text-muted">Registration</span>
+          <div className="ui-flex ui-items-center ui-justify-between ui-gap-3">
+            <div className="ui-flex ui-flex-col ui-gap-1 min-w-0">
+              <span className="text-xs text-text-muted">Opens</span>
+              <span className="font-mono text-sm font-semibold tabular-nums text-text-strong">
+                {event.registration_opens_at ? formatEventDateTime(event.registration_opens_at) : 'Now'}
+              </span>
+            </div>
+            <ArrowRight className="size-ext-16 shrink-0 text-text-muted" aria-hidden="true" />
+            <div className="ui-flex ui-flex-col ui-gap-1 min-w-0 text-right">
+              <span className="text-xs text-text-muted">Closes</span>
+              <span className="font-mono text-sm font-semibold tabular-nums text-text-strong">
+                {event.registration_closes_at ? formatEventDateTime(event.registration_closes_at) : 'At start'}
+              </span>
+            </div>
+          </div>
+        </div>
       ) : null}
-      {(event.registration_closes_at || event.cancellation_deadline) ? (
-        <dl className="ui-m-0 ui-flex ui-flex-col ui-gap-2 border-t border-border-hairline pt-4 text-sm">
-          {event.registration_closes_at ? <div className="ui-flex ui-justify-between ui-gap-3"><dt className="text-text-muted">Registration deadline</dt><dd className="ui-m-0 font-mono tabular-nums">{formatEventDateTime(event.registration_closes_at)}</dd></div> : null}
-          {event.cancellation_deadline ? <div className="ui-flex ui-justify-between ui-gap-3"><dt className="text-text-muted">Cancellation deadline</dt><dd className="ui-m-0 font-mono tabular-nums">{formatEventDateTime(event.cancellation_deadline)}</dd></div> : null}
-        </dl>
-      ) : null}
+      {event.seats_remaining !== null && event.seats_remaining !== undefined ? (
+        <CapacityMeter capacity={event.capacity} seatsRemaining={event.seats_remaining} />
+      ) : (
+        <div className="ui-flex ui-flex-col ui-gap-2" data-slot="capacity-target">
+          <div className="ui-flex ui-items-end ui-justify-between ui-gap-4 text-sm text-text-muted">
+            <span>Target capacity</span>
+            <strong className="ui-flex ui-items-baseline ui-gap-1 text-status-success-text">
+              <span className="font-mono text-2xl font-semibold leading-heading tabular-nums">{event.capacity}</span>
+              <span className="text-sm font-medium">spots</span>
+            </strong>
+          </div>
+          <progress className="capacity-meter-bar" aria-label={`Target capacity ${event.capacity} spots`} max={1} value={0} />
+        </div>
+      )}
       <div className="ui-flex ui-flex-col ui-gap-3 border-t border-border-hairline pt-6">{children}</div>
     </Card>
   );

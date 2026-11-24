@@ -11,19 +11,18 @@ use loco_rs::{
     Result,
 };
 use migration::Migrator;
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use std::{path::Path, time::Duration};
 
 use crate::{
     controllers,
     models::_entities::{
-        account_verification_audits, admin_audit_logs, attendee_applications,
-        attendee_approval_priority_audits, email_notifications, email_ownership_policies,
-        email_ownership_policy_audits, event_announcements, event_banners, event_capacity_audits,
-        event_check_ins, event_extra_slot_allocations, event_feedbacks, event_participations,
+        account_verification_audits, admin_audit_logs, attendee_applications, email_notifications,
+        email_ownership_policies, email_ownership_policy_audits, event_agenda_items,
+        event_announcements, event_banners, event_check_ins, event_feedbacks, event_participations,
         event_tickets, events, notification_preferences, outbox_events, speaker_applications,
-        speaker_profiles, speaker_session_feedbacks, speaker_submission_fallbacks,
-        speaker_submission_files, speaker_submissions, user_avatars, user_recovery_codes,
-        user_totp_credentials, users,
+        speaker_profiles, speaker_session_feedbacks, speaker_submission_files, speaker_submissions,
+        user_avatars, user_recovery_codes, user_sessions, user_totp_credentials, users,
     },
     services::{ops::QueueMonitorPool, rate_limiter::RateLimiter},
     settings::AppSettings,
@@ -54,8 +53,16 @@ impl Hooks for App {
     async fn boot(
         mode: StartMode,
         environment: &Environment,
-        config: Config,
+        mut config: Config,
     ) -> Result<BootResult> {
+        let is_test_env = matches!(environment, Environment::Test)
+            || matches!(environment, Environment::Any(name) if name == "test_queue");
+        if is_test_env && config.database.dangerously_recreate {
+            test_db_template::recreate_test_db(&config.database.uri).await?;
+            config.database.dangerously_recreate = false;
+            config.database.auto_migrate = false;
+            config.database.dangerously_truncate = false;
+        }
         create_app::<Self, Migrator>(mode, environment, config).await
     }
 
@@ -92,6 +99,7 @@ impl Hooks for App {
             .add_route(controllers::speakers::routes())
             .add_route(controllers::admin_audit_logs::routes())
             .add_route(controllers::admin_ops::routes())
+            .add_route(controllers::admin_participation_tracking::routes())
             .add_route(controllers::event_banners::routes(ctx))
             .add_route(controllers::admin_check_ins::routes())
             .add_route(controllers::admin_feedback::routes())
@@ -101,9 +109,8 @@ impl Hooks for App {
             .add_route(controllers::admin_notifications::routes())
             .add_route(controllers::notification_preferences::routes())
             .add_route(controllers::admin_events::routes())
-            .add_route(controllers::admin_extra_slots::routes())
             .add_route(controllers::admin_registrations::routes())
-            .add_route(controllers::admin_waitlist::routes())
+            .add_route(controllers::admin_registrations::people_lookup_routes())
             .add_route(controllers::events::routes())
             .add_route(controllers::registrations::event_routes())
             .add_route(controllers::registrations::me_routes())
@@ -116,6 +123,7 @@ impl Hooks for App {
             .add_route(controllers::auth::routes())
             .add_route(controllers::me::routes())
             .add_route(controllers::avatars::routes(ctx))
+            .add_route(controllers::brand::routes())
             .add_route(api_fallback_routes())
     }
 
@@ -158,7 +166,7 @@ impl Hooks for App {
     fn register_tasks(tasks: &mut Tasks) {
         tasks.register(tasks::backfill_event_tickets::BackfillEventTickets);
         tasks.register(tasks::enqueue_event_reminders::EnqueueEventReminders);
-        tasks.register(tasks::reconcile_waitlist::ReconcileWaitlist);
+        tasks.register(tasks::enqueue_finalize_reminders::EnqueueFinalizeReminders);
         // tasks-inject (do not remove)
         tasks.register(tasks::create_admin::CreateAdmin);
         tasks.register(tasks::complete_past_events::CompletePastEvents);
@@ -167,6 +175,7 @@ impl Hooks for App {
         tasks.register(tasks::auth_email_sweep::AuthEmailSweep);
         tasks.register(tasks::email_notification_sweep::EmailNotificationSweep);
         tasks.register(tasks::purge_history::PurgeHistory);
+        tasks.register(tasks::session_cleanup::SessionCleanup);
         tasks.register(tasks::submission_file_cleanup::SubmissionFileCleanup);
         tasks.register(tasks::avatar_cleanup::AvatarCleanup);
         tasks.register(tasks::event_banner_cleanup::EventBannerCleanup);
@@ -174,9 +183,8 @@ impl Hooks for App {
     }
     async fn truncate(ctx: &AppContext) -> Result<()> {
         // FK order (child before parent, design 6.13, 15.5):
-        // 0. speaker_submission_fallbacks references speaker_submissions and event_participations
         // 1. speaker_submission_files references speaker_submissions and users
-        // 2. attendee_applications references event_participations, speaker_submissions, and users
+        // 2. attendee_applications references event_participations and users
         // 3. speaker_submissions references event_participations and users
         // 4. email_notifications references events, users, outbox_events
         // 5. outbox_events referenced by email_notifications
@@ -192,10 +200,7 @@ impl Hooks for App {
         truncate_table(&ctx.db, event_feedbacks::Entity).await?;
         truncate_table(&ctx.db, event_check_ins::Entity).await?;
         truncate_table(&ctx.db, event_tickets::Entity).await?;
-        truncate_table(&ctx.db, attendee_approval_priority_audits::Entity).await?;
-        truncate_table(&ctx.db, event_extra_slot_allocations::Entity).await?;
-        truncate_table(&ctx.db, event_capacity_audits::Entity).await?;
-        truncate_table(&ctx.db, speaker_submission_fallbacks::Entity).await?;
+        truncate_table(&ctx.db, event_agenda_items::Entity).await?;
         truncate_table(&ctx.db, speaker_submission_files::Entity).await?;
         truncate_table(&ctx.db, attendee_applications::Entity).await?;
         truncate_table(&ctx.db, speaker_submissions::Entity).await?;
@@ -209,6 +214,18 @@ impl Hooks for App {
         truncate_table(&ctx.db, speaker_profiles::Entity).await?;
         truncate_table(&ctx.db, speaker_applications::Entity).await?;
         truncate_table(&ctx.db, user_avatars::Entity).await?;
+        // Migration parity tests run `App::truncate` against pre-`user_sessions` schemas too.
+        let has_user_sessions = ctx
+            .db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT to_regclass('user_sessions') IS NOT NULL AS exists".to_string(),
+            ))
+            .await?
+            .is_some_and(|row| row.try_get::<bool>("", "exists").unwrap_or(false));
+        if has_user_sessions {
+            truncate_table(&ctx.db, user_sessions::Entity).await?;
+        }
         truncate_table(&ctx.db, admin_audit_logs::Entity).await?;
         truncate_table(&ctx.db, account_verification_audits::Entity).await?;
         truncate_table(&ctx.db, email_ownership_policy_audits::Entity).await?;
@@ -234,4 +251,135 @@ fn api_fallback_routes() -> loco_rs::controller::Routes {
     loco_rs::controller::Routes::new()
         .add("/api", axum::routing::any(api_not_found))
         .add("/api/{*rest}", axum::routing::any(api_not_found))
+}
+
+mod test_db_template {
+    use std::collections::HashSet;
+    use std::fs::OpenOptions;
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+
+    use loco_rs::{db, Error, Result};
+    use migration::{Migrator, MigratorTrait};
+    use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, Statement};
+    use tokio::sync::Mutex;
+
+    static READY_TEMPLATES: Mutex<Option<HashSet<String>>> = Mutex::const_new(None);
+
+    fn is_ident_byte(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'_'
+    }
+
+    fn is_safe_test_db_name(name: &str) -> bool {
+        !name.is_empty() && name.contains("test") && name.bytes().all(is_ident_byte)
+    }
+
+    fn replace_db_in_uri(uri: &str, new_db: &str) -> Result<String> {
+        let (base, query) = match uri.split_once('?') {
+            Some((b, q)) => (b, Some(q)),
+            None => (uri, None),
+        };
+        let Some((prefix, _)) = base.rsplit_once('/') else {
+            return Err(Error::string("invalid Postgres URI: missing path"));
+        };
+        let rebuilt = match query {
+            Some(q) => format!("{prefix}/{new_db}?{q}"),
+            None => format!("{prefix}/{new_db}"),
+        };
+        Ok(rebuilt)
+    }
+
+    async fn connect_single(uri: &str) -> Result<sea_orm::DatabaseConnection> {
+        let mut opt = ConnectOptions::new(uri);
+        opt.max_connections(1)
+            .min_connections(1)
+            .connect_timeout(Duration::from_secs(30))
+            .acquire_timeout(Duration::from_secs(60))
+            .sqlx_logging(false);
+        Ok(Database::connect(opt).await?)
+    }
+
+    fn record_metric(kind: &str, db_name: &str, elapsed: Duration) {
+        let Ok(path) = std::env::var("TEST_DB_METRICS_FILE") else {
+            return;
+        };
+        if path.trim().is_empty() {
+            return;
+        }
+        let mut opts = OpenOptions::new();
+        opts.create(true).append(true);
+        if let Ok(mut file) = opts.open(path) {
+            let _ = writeln!(file, "{kind}\t{db_name}\t{}", elapsed.as_micros());
+        }
+    }
+
+    async fn wait_zero_backends(
+        admin_db: &sea_orm::DatabaseConnection,
+        db_name: &str,
+    ) -> Result<()> {
+        let terminate_sql = format!(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+             WHERE datname = '{db_name}' AND pid <> pg_backend_pid()"
+        );
+        admin_db.execute_unprepared(&terminate_sql).await?;
+        let count_sql = format!(
+            "SELECT count(*)::bigint AS cnt FROM pg_stat_activity \
+             WHERE datname = '{db_name}' AND pid <> pg_backend_pid()"
+        );
+        for _ in 0..50 {
+            let stmt = Statement::from_string(DbBackend::Postgres, count_sql.clone());
+            let row = admin_db.query_one_raw(stmt).await?;
+            let active = match row {
+                Some(r) => r.try_get::<i64>("", "cnt").unwrap_or(0),
+                None => 0,
+            };
+            if active == 0 {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn recreate_test_db(db_uri: &str) -> Result<()> {
+        let db_name = db::extract_db_name(db_uri)?.to_string();
+        if !is_safe_test_db_name(&db_name) {
+            return Err(Error::string(&format!(
+                "refusing template recreate for unsafe database name '{db_name}'"
+            )));
+        }
+        let tpl_name = format!("{db_name}_tpl");
+        let admin_uri = replace_db_in_uri(db_uri, "postgres")?;
+        let tpl_uri = replace_db_in_uri(db_uri, &tpl_name)?;
+
+        let mut guard = READY_TEMPLATES.lock().await;
+        let ready = guard.get_or_insert_with(HashSet::new);
+        let admin_db = connect_single(&admin_uri).await?;
+
+        if !ready.contains(&tpl_uri) {
+            let init_start = Instant::now();
+            let drop_tpl = format!("DROP DATABASE IF EXISTS \"{tpl_name}\" WITH (FORCE);");
+            let create_tpl = format!("CREATE DATABASE \"{tpl_name}\";");
+            admin_db.execute_unprepared(&drop_tpl).await?;
+            admin_db.execute_unprepared(&create_tpl).await?;
+
+            let tpl_db = connect_single(&tpl_uri).await?;
+            Migrator::up(&tpl_db, None).await?;
+            tpl_db.execute_unprepared("ANALYZE;").await?;
+            tpl_db.close().await?;
+
+            wait_zero_backends(&admin_db, &tpl_name).await?;
+            record_metric("template_init", &tpl_name, init_start.elapsed());
+            ready.insert(tpl_uri);
+        }
+
+        let clone_start = Instant::now();
+        let drop_sql = format!("DROP DATABASE IF EXISTS \"{db_name}\" WITH (FORCE);");
+        let clone_sql = format!("CREATE DATABASE \"{db_name}\" TEMPLATE \"{tpl_name}\";");
+        admin_db.execute_unprepared(&drop_sql).await?;
+        admin_db.execute_unprepared(&clone_sql).await?;
+        admin_db.close().await?;
+        record_metric("template_clone", &db_name, clone_start.elapsed());
+        Ok(())
+    }
 }

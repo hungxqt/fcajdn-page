@@ -1,9 +1,25 @@
-Xin chào {{ recipient_name }},
+Hi {{ recipient_name }},
 
-Đề xuất trình bày "{{ topic_title }}" của bạn tại sự kiện "{{ event.title }}" {{ status_label }}.
-{% if approved %}
-Chúc mừng bạn đã trở thành diễn giả của sự kiện.{% if materials_closes_at_local %} Hạn nộp tài liệu trình bày: {{ materials_closes_at_local }}.{% endif %} Vui lòng truy cập trang đề xuất để cập nhật tài liệu trình bày và xem chi tiết tham gia.
-{% else %}
-Cảm ơn bạn đã dành thời gian gửi đề xuất trình bày. Bạn có thể truy cập ứng dụng để xem phản hồi từ ban tổ chức.
+{% if approved %}Congratulations! Your talk "{{ topic_title }}" has been approved for {{ event.title }}. We're excited to have you as a speaker.
+
+Next steps
+{% if materials_closes_at_local %}Please upload your slides by {{ materials_closes_at_local }}.
+{% else %}Please upload your slides on the proposal page.
+{% endif %}{% if attendee_application_cancelled %}Your attendee registration was canceled because you're now a speaker. You don't need to register as an attendee.
 {% endif %}
-Xem chi tiết đề xuất: {{ submission_url }}
+Open your proposal:
+{{ submission_url }}
+{% else %}Thank you for proposing "{{ topic_title }}" for {{ event.title }}. We're sorry, but we couldn't include your talk this time.
+{% if review_note %}
+Feedback from the organizers
+{{ review_note }}
+{% endif %}
+We would love to see you propose again for a future event.
+
+View your proposal:
+{{ submission_url }}
+{% endif %}
+
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
+
+FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang

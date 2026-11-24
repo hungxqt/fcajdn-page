@@ -3,12 +3,13 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
 import { ApplyToSpeakPage } from '../../pages/me/ApplyToSpeakPage';
-import { MyParticipationsPage } from '../../pages/me/MyParticipationsPage';
+import { MyEventsPage } from '../../pages/me/MyEventsPage';
+import { EventParticipationView } from '../me/EventParticipationView';
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { AdminRegistrationsQueuePage } from '../../pages/admin/AdminRegistrationsQueuePage';
 import { AdminRegistrationDetailPage } from '../../pages/admin/AdminRegistrationDetailPage';
 import { AdminUsersPage } from '../../pages/admin/AdminUsersPage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 
 const futureIso = (hoursOffset: number) =>
   new Date(Date.now() + hoursOffset * 3600 * 1000).toISOString();
@@ -36,7 +37,6 @@ function buildPublicEvent(overrides: Record<string, unknown> = {}) {
     registered_count: 10,
     seats_remaining: 40,
     registration_closes_at: futureIso(47),
-    cancellation_deadline: futureIso(40),
     registration_window: {
       is_open: true,
       closes_at: futureIso(47),
@@ -61,7 +61,7 @@ function buildPublicEvent(overrides: Record<string, unknown> = {}) {
 
 describe('v1.4 Attendee Application & Admin Approval flows', () => {
   beforeEach(() => {
-    saveSession('test-access', 3600);
+    setCsrfToken('csrf-test');
     mockUseAuth.mockReturnValue({
       user: { id: 'u-user', name: 'Nguyen Van A', email: 'a@example.com', role: 'user' },
       loading: false,
@@ -71,10 +71,10 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
   });
 
-  it('requires reason (10-1000 chars) on EventDetailPage, shows pending state with hidden online_url, and supports reapplication after rejection', async () => {
+  it('requires reason on EventDetailPage, shows pending state, and supports reapplication after withdrawal', async () => {
     let submittedReason: string | null = null;
     let withdrawn = false;
 
@@ -88,7 +88,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
         );
       }
 
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         if (submittedReason && !withdrawn) {
           return new Response(
             JSON.stringify(
@@ -118,8 +118,8 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
               : [
                   {
                     id: 'reg-prev',
-                    status: 'rejected',
-                    effective_status: 'rejected',
+                    status: 'cancelled',
+                    effective_status: 'cancelled',
                     applied_at: futureIso(-5),
                     registered_at: null,
                     cancelled_at: null,
@@ -207,7 +207,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText(/Your previous application was rejected/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Your previous application was withdrawn/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Apply again/i }));
 
@@ -224,7 +224,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     fireEvent.click(screen.getByRole('button', { name: /Submit registration/i }));
 
     expect(
-      await screen.findByText(/Your registration application is pending admin review\. Your spot is not reserved/i),
+      await screen.findByText(/Application submitted for admin review/i),
     ).toBeInTheDocument();
     expect(screen.getAllByText(/^Pending review$/i).length).toBeGreaterThan(0);
     expect(screen.queryByText(/Online attendance link/i)).not.toBeInTheDocument();
@@ -238,10 +238,10 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     expect(fetchMock).toHaveBeenCalled();
   }, 10000);
 
-  it('blocks ApplyToSpeakPage when viewer has an active pending attendee application', async () => {
+  it('keeps speaker proposals independent from a pending attendee application', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify(
             buildPublicEvent({
@@ -269,13 +269,11 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
       </MemoryRouter>,
     );
 
-    expect(
-      await screen.findByText(/registration application pending review for this event/i),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Submit proposal/i })).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Submit a talk' })).toBeInTheDocument();
+    expect(screen.queryByText(/attendee application pending review for this event/i)).not.toBeInTheDocument();
   });
 
-  it('renders MyParticipationsPage history, plain-text XSS protection, filters, legacy records, and withdraw vs cancel labels', async () => {
+  it('renders My events and the event view: plain-text reason (XSS), legacy records, and withdraw vs cancel labels', async () => {
     const requestedUrls: string[] = [];
     const xssPayload = '<script>alert("xss")</script> Tôi muốn học Loco';
 
@@ -341,30 +339,47 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
       return new Response(JSON.stringify({ error: 'not_found' }), { status: 404 });
     });
 
-    const { container } = render(
-      <MemoryRouter initialEntries={['/me/participations']}>
+    const list = render(
+      <MemoryRouter initialEntries={['/me']}>
         <Routes>
-          <Route path="/me/participations" element={<MyParticipationsPage />} />
+          <Route path="/me" element={<MyEventsPage />} />
         </Routes>
       </MemoryRouter>,
     );
 
     expect(await screen.findByText('Rust & React Workshop')).toBeInTheDocument();
-    // Registration cards no longer expose application reasons; the payload must remain absent from the DOM.
+    // The list shows no application reasons; the payload must stay out of the DOM there.
     expect(screen.queryByText(xssPayload)).not.toBeInTheDocument();
-    expect(container.querySelector('script')).toBeNull();
+    expect(list.container.querySelector('script')).toBeNull();
     expect(screen.getByText('Legacy Confirmed Event')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Cancel$/i })).toBeInTheDocument();
+    list.unmount();
 
-    fireEvent.change(screen.getByLabelText(/Filter registration status/i), {
-      target: { value: 'rejected' },
-    });
-    await waitFor(() => {
-      expect(requestedUrls.some((u) => u.includes('status=rejected'))).toBe(true);
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: /^Withdraw$/i }));
+    // Pending row: the reason is rendered as plain text, and the action is Withdraw.
+    const pendingView = render(
+      <MemoryRouter initialEntries={['/me/events/ev-1']}>
+        <Routes>
+          <Route path="/me/events/:eventId" element={<EventParticipationView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(xssPayload)).toBeInTheDocument();
+    expect(pendingView.container.querySelector('script')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel registration' })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /^Withdraw$/i }));
     expect(await screen.findByText(/Confirm withdrawal/i)).toBeInTheDocument();
+    pendingView.unmount();
+
+    // Legacy confirmed row (no application): Cancel registration, never Withdraw.
+    render(
+      <MemoryRouter initialEntries={['/me/events/ev-2']}>
+        <Routes>
+          <Route path="/me/events/:eventId" element={<EventParticipationView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('button', { name: 'Cancel registration' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Withdraw$/i })).not.toBeInTheDocument();
+    expect(requestedUrls.some((u) => u.startsWith('/api/v1/me/registrations'))).toBe(true);
   });
 
   it('shows AdminEventDetailPage separated counts, 4-status filter, and AdminRegistrationsQueuePage + DetailPage review actions', async () => {
@@ -380,7 +395,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
 
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify({
             ...buildPublicEvent({
@@ -566,8 +581,8 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
               status: 'published',
               starts_at: futureIso(48),
               capacity: 50,
-              registered_count: approveAttempts > 0 ? 50 : 49,
-              seats_remaining: approveAttempts > 0 ? 0 : 1,
+              registered_count: 49,
+              seats_remaining: 1,
             },
             application: {
               reason: 'Tôi muốn tham gia buổi chia sẻ cuối tuần.',
@@ -578,7 +593,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
             review: {
               can_approve: approveAttempts === 0,
               can_reject: true,
-              approve_blocked_reason: approveAttempts > 0 ? 'event_full' : null,
+              approve_blocked_reason: approveAttempts > 0 ? 'not_pending' : null,
             },
           }),
           { status: 200 },
@@ -588,7 +603,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
       if (url === '/api/v1/admin/registrations/reg-race/approve' && init?.method === 'POST') {
         approveAttempts += 1;
         return new Response(
-          JSON.stringify({ error: 'event_full', description: 'Event reached capacity' }),
+          JSON.stringify({ error: 'registration_not_pending', description: 'Already reviewed' }),
           { status: 409 },
         );
       }
@@ -605,7 +620,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText('Pending applications')).toBeInTheDocument();
-    expect(screen.getByText('49 / 50')).toBeInTheDocument();
+    expect(screen.getByText('49 / 50 target')).toBeInTheDocument();
     expect(screen.getByText('Pending review (3)')).toBeInTheDocument();
     eventDetail.unmount();
 
@@ -641,7 +656,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     fireEvent.click(rejectBtn);
     expect(await screen.findByText(/Enter a rejection reason/i)).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Rejection reason/i), {
+    fireEvent.change(screen.getByLabelText(/Internal review note/i), {
       target: { value: 'Sự kiện đã bắt đầu trước khi đơn được xử lý.' },
     });
     fireEvent.click(rejectBtn);
@@ -649,7 +664,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     expect(rejectPayload).toEqual({ review_note: 'Sự kiện đã bắt đầu trước khi đơn được xử lý.' });
     startedDetail.unmount();
 
-    // 4. AdminRegistrationDetailPage auto-refreshes state after 409 event_full on approve
+    // 4. AdminRegistrationDetailPage auto-refreshes state after 409 registration_not_pending on approve (a concurrent review)
     render(
       <MemoryRouter initialEntries={['/admin/registrations/reg-race']}>
         <Routes>
@@ -661,9 +676,8 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     fireEvent.click(approveBtn);
 
     expect(
-      (await screen.findAllByText(/event has reached maximum capacity/i)).length,
+      (await screen.findAllByText(/no longer pending review/i)).length,
     ).toBeGreaterThan(0);
-    expect((await screen.findAllByText(/Event is full/i)).length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /Approve application/i })).toBeDisabled();
   });
 
@@ -680,7 +694,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
         );
       }
 
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         if (phase === 'pending_speaker') {
           return new Response(
             JSON.stringify(
@@ -771,11 +785,12 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
         </Routes>
       </MemoryRouter>,
     );
-    expect(await screen.findByText(/Speaker: Pending review/i)).toBeInTheDocument();
+    expect(await screen.findByText('Speaker proposal')).toBeInTheDocument();
+    expect(screen.getByText('Pending review')).toBeInTheDocument();
     expect(screen.queryByText(/Online attendance link/i)).not.toBeInTheDocument();
     view1.unmount();
 
-    // Cancelled event + pending registration shows cancelled helper text and hides online_url
+    // A canceled event keeps the pending application state visible without exposing event access.
     phase = 'cancelled_pending';
     const view2 = render(
       <MemoryRouter initialEntries={['/events/ev-1']}>
@@ -784,9 +799,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
         </Routes>
       </MemoryRouter>,
     );
-    expect(
-      await screen.findByText(/The event was canceled\. This pending application can no longer be reviewed/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Canceled')).toBeInTheDocument();
     expect(screen.queryByText(/Online attendance link/i)).not.toBeInTheDocument();
     view2.unmount();
 

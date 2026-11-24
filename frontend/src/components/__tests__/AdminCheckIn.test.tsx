@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { CheckInHistoryResponse, CheckInResponse, EventSummaryView } from '../../types/api';
 
 function makeEvent(overrides: Partial<EventSummaryView> = {}): EventSummaryView {
@@ -26,9 +26,9 @@ function makeEvent(overrides: Partial<EventSummaryView> = {}): EventSummaryView 
     capacity: 100,
     registered_count: 42,
     seats_remaining: 58,
+    registration_opens_at: null,
     registration_closes_at: null,
-    registration_window: { closes_at: null, is_open: true, waitlist_available: false },
-    cancellation_deadline: null,
+    registration_window: { opens_at: null, closes_at: null, is_open: true },
     speaker_application_window: { enabled: true, closes_at: null, is_open: false },
     speaker_materials_closes_at: null,
     max_speakers: 5,
@@ -71,19 +71,19 @@ function emptyHistory(overrides: Partial<CheckInHistoryResponse> = {}): CheckInH
 
 describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     localStorage.clear();
     sessionStorage.clear();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('guards /admin/check-in for admins only and exposes Check-in links in AppShell and AdminEventDetailPage', async () => {
     // 1. Regular user blocked
-    saveSession('user-token', 3600);
+    setCsrfToken('csrf-user');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {
@@ -116,14 +116,14 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
 
     // 2. Admin sees Check-in link in AdminEventDetailPage and AppShell sidebar
     vi.restoreAllMocks();
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
     const ev1 = makeEvent();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {
         return new Response(JSON.stringify(makeAdminUser()), { status: 200 });
       }
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify({ ...ev1, description: 'Chi tiết sự kiện', viewer: null }),
           { status: 200 },
@@ -188,7 +188,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
   });
 
   it('preselects event from URL without submitting, normalizes leading-zero ID on Enter, distinguishes checked_in vs already_checked_in vs errors, and filters/refreshes history', async () => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
     const ev1 = makeEvent();
     const postBodies: unknown[] = [];
     const historyUrls: string[] = [];
@@ -208,7 +208,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify({ ...ev1, description: 'Desc', viewer: null }),
           { status: 200 },
@@ -345,7 +345,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
   });
 
   it('explains unavailable check-in window for closed/cancelled events and handles server check_in_unavailable', async () => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
     const cancelledEvent = makeEvent({
       id: 'ev-cancelled',
       title: 'Cancelled Summit',
@@ -373,13 +373,13 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-cancelled') {
+      if (url === '/api/v1/events/ev-cancelled' || url === '/api/v1/admin/events/ev-cancelled') {
         return new Response(
           JSON.stringify({ ...cancelledEvent, description: 'Desc', viewer: null }),
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-early') {
+      if (url === '/api/v1/events/ev-early' || url === '/api/v1/admin/events/ev-early') {
         return new Response(
           JSON.stringify({ ...earlyEvent, description: 'Desc', viewer: null }),
           { status: 200 },
@@ -445,7 +445,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
   });
 
   it('enforces synchronous in-flight guard and supports lost-response timeout retry without hidden POST retries', async () => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
     const ev1 = makeEvent();
     let postCalls = 0;
     let resolveFirstPost: ((res: Response) => void) | null = null;
@@ -464,7 +464,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify({ ...ev1, description: 'Desc', viewer: null }),
           { status: 200 },
@@ -541,7 +541,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
   });
 
   it('aborts/ignores stale history reads on event switch while keeping in-flight write bound to original event', async () => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
     const ev1 = makeEvent({ id: 'ev-1', title: 'Event Alpha' });
     const ev2 = makeEvent({ id: 'ev-2', title: 'Event Beta' });
 
@@ -563,13 +563,13 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify({ ...ev1, description: 'Alpha', viewer: null }),
           { status: 200 },
         );
       }
-      if (url === '/api/v1/events/ev-2') {
+      if (url === '/api/v1/events/ev-2' || url === '/api/v1/admin/events/ev-2') {
         return new Response(
           JSON.stringify({ ...ev2, description: 'Beta', viewer: null }),
           { status: 200 },

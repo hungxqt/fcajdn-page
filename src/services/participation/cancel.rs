@@ -1,69 +1,69 @@
 //! Attendee withdrawal, registration cancellation (`API-20`), and deactivation cleanup (`API-95`).
+//!
+//! Curated model (plan 2.7): a person may cancel any time before the event starts; there is no
+//! cancellation deadline. Cancelling never promotes anybody. A `pending` withdrawal leaves the
+//! counters alone, a `registered` cancellation releases exactly one seat, and a masked rejection
+//! (applicant still sees `pending`, `rejection_notified_at IS NULL`) can be withdrawn silently.
 
 use std::str::FromStr;
 
-use chrono::{DateTime, FixedOffset, Utc};
+use chrono::{DateTime, Utc};
 use loco_rs::app::AppContext;
-use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, DatabaseTransaction, EntityTrait, IntoActiveModel,
-    QuerySelect,
-};
+use sea_orm::{DatabaseTransaction, EntityTrait, IntoActiveModel, QuerySelect};
 
 use crate::{
     authz::{policies, Actor},
     errors::AppError,
     models::{
         attendee_applications::Model as AttendeeAppModel,
-        event_extra_slot_allocations::{
-            self, Model as ExtraSlotModel, STATUS_ALLOCATED, STATUS_CONSUMED,
-            STATUS_RELEASED_CANCELLED, STATUS_RELEASED_WITHDRAWN,
-        },
-        event_participations::{self, CapacitySource, ParticipationType, RegistrationStatus},
+        event_participations::{self, CancelledBy, ParticipationType, RegistrationStatus},
         events::{self, EventStatus},
     },
-    services::{begin_locking_tx, outbox, waitlist},
+    services::begin_locking_tx,
 };
 
 use super::validation::{not_open_reason, parse_pid};
 
-/// Withdraw a `pending` attendee application (T4) or cancel a `registered` registration (T5)
-/// inside an existing transaction (design 6.11.8, 8.7.2).
+/// Maximum length of the optional cancellation reason (`ck_event_participations_cancel_reason`).
+pub const CANCEL_REASON_MAX_LENGTH: usize = 500;
+
+/// Normalise the optional cancellation reason: trimmed, empty becomes `None`.
+///
+/// # Errors
+/// `validation_failed` on `reason` when it is longer than [`CANCEL_REASON_MAX_LENGTH`].
+pub(crate) fn normalize_cancel_reason(raw: Option<&str>) -> Result<Option<String>, AppError> {
+    let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.chars().count() > CANCEL_REASON_MAX_LENGTH {
+        return Err(AppError::validation_with_params(
+            "reason",
+            "too_long",
+            &format!(
+                "The cancellation reason must not exceed {CANCEL_REASON_MAX_LENGTH} characters."
+            ),
+            serde_json::json!({ "max": CANCEL_REASON_MAX_LENGTH }),
+        ));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+/// Withdraw a `pending` attendee application (T4), cancel a `registered` registration (T5) or
+/// silently withdraw a masked rejection inside an existing transaction (design 6.11.8, 8.7.2).
 ///
 /// Returns `(participation, application, event, previous_status)` where `previous_status` is the
-/// post-lock status observed before any transition. Auto-promotion outbox rows written by the
-/// transaction are not returned (the outbox sweeper delivers them); use [`cancel_in_tx_full`] to
-/// enqueue them.
+/// post-lock status observed before any transition (the real status, not the masked one).
 pub async fn cancel_in_tx(
     tx: &DatabaseTransaction,
     actor: &Actor,
     owned: &event_participations::Model,
+    reason: Option<String>,
 ) -> Result<
     (
         event_participations::Model,
         Option<AttendeeAppModel>,
         events::Model,
         String,
-    ),
-    AppError,
-> {
-    cancel_in_tx_full(tx, actor, owned)
-        .await
-        .map(|(part, app, event, prev, _)| (part, app, event, prev))
-}
-
-/// [`cancel_in_tx`] plus the ids of the `waitlist.promoted` outbox rows written by the FIFO
-/// auto-promotion that runs after T4 and T5 (D1). T9 (`waitlisted -> cancelled`) never promotes.
-pub async fn cancel_in_tx_full(
-    tx: &DatabaseTransaction,
-    actor: &Actor,
-    owned: &event_participations::Model,
-) -> Result<
-    (
-        event_participations::Model,
-        Option<AttendeeAppModel>,
-        events::Model,
-        String,
-        Vec<i64>,
     ),
     AppError,
 > {
@@ -85,25 +85,15 @@ pub async fn cancel_in_tx_full(
 
     let prev_status = part.status.clone();
 
-    // 3b. attendee_applications FOR UPDATE (optional for legacy pre-v1.4 rows)
+    // 3. attendee_applications FOR UPDATE
     let app = AttendeeAppModel::find_by_participation_id_for_update(tx, part.id).await?;
 
-    // 4. event_extra_slot_allocations FOR UPDATE (ascending id, `5.13.2`)
-    let extra_slots = ExtraSlotModel::find_for_participation_for_update(tx, part.id).await?;
-
-    // 5. Idempotent return if already cancelled
+    // 4. Idempotent return if already cancelled
     if part.status == RegistrationStatus::Cancelled.as_str() {
-        return Ok((part, app, event, prev_status, Vec::new()));
+        return Ok((part, app, event, prev_status));
     }
 
-    // 6. Rejected applications cannot be cancelled/withdrawn
-    if part.status == RegistrationStatus::Rejected.as_str() {
-        return Err(AppError::RegistrationNotActive {
-            status: Some(part.status),
-        });
-    }
-
-    // 7. Event status check
+    // 5. Event status check
     let event_status = event.status_enum()?;
     match event_status {
         EventStatus::Draft => return Err(AppError::NotFound),
@@ -115,162 +105,173 @@ pub async fn cancel_in_tx_full(
         EventStatus::Published => {}
     }
 
+    // 6. Rejected and revoked applications are terminal admin decisions that cannot be withdrawn.
+    if part.status == RegistrationStatus::Rejected.as_str()
+        || part.status == RegistrationStatus::Revoked.as_str()
+    {
+        return Err(AppError::RegistrationNotActive {
+            status: Some(part.status),
+        });
+    }
+
     let now_utc = Utc::now();
-    let now = now_utc.fixed_offset();
+    if now_utc >= event.starts_at {
+        return Err(match RegistrationStatus::from_str(&part.status)? {
+            RegistrationStatus::Registered => AppError::CancellationWindowClosed,
+            _ => AppError::WithdrawalWindowClosed,
+        });
+    }
 
-    // 8. Branch strictly on post-lock status (T4 vs T5 vs T9, v1.10 `FR-XSLOT-07`)
-    let (updated_part, promoted_ids) =
-        cancel_attendee_after_locks_in_tx(tx, &mut event, part, extra_slots, now_utc, now, true)
-            .await?;
+    let updated_part = cancel_attendee_after_locks_in_tx(
+        tx,
+        &mut event,
+        part,
+        app.as_ref(),
+        CancelledBy::User,
+        reason,
+        now_utc,
+    )
+    .await?;
 
-    Ok((updated_part, app, event, prev_status, promoted_ids))
+    Ok((updated_part, app, event, prev_status))
 }
 
+/// Move a locked, active-or-masked attendee row to `cancelled` and write the cancel log.
+///
+/// `registered` releases one seat; `pending` leaves the counters alone; a masked `rejected` row
+/// is cancelled without a log of a real approval state and its rejection e-mail is suppressed.
+/// Nobody is promoted.
 async fn cancel_attendee_after_locks_in_tx(
     tx: &DatabaseTransaction,
     event: &mut events::Model,
     part: event_participations::Model,
-    extra_slots: Vec<event_extra_slot_allocations::Model>,
+    app: Option<&AttendeeAppModel>,
+    cancelled_by: CancelledBy,
+    reason: Option<String>,
     now_utc: DateTime<Utc>,
-    now: DateTime<FixedOffset>,
-    enforce_deadlines: bool,
-) -> Result<(event_participations::Model, Vec<i64>), AppError> {
-    let mut promote = false;
-    let updated_part = match RegistrationStatus::from_str(&part.status)? {
-        // T9: leaving the waiting list never frees a seat or a pending slot.
-        RegistrationStatus::Waitlisted => {
-            if enforce_deadlines && now_utc >= event.starts_at {
-                return Err(AppError::WithdrawalWindowClosed);
-            }
-            event_participations::Model::guarded_transition_attendee(
+) -> Result<event_participations::Model, AppError> {
+    let status = RegistrationStatus::from_str(&part.status)?;
+    let updated = match status {
+        RegistrationStatus::Pending => {
+            event_participations::Model::guarded_cancel_attendee(
                 tx,
                 part.id,
-                RegistrationStatus::Waitlisted,
-                RegistrationStatus::Cancelled,
-                Some(now_utc),
-                now,
+                status,
+                Some(RegistrationStatus::Pending),
+                cancelled_by,
+                reason,
+                now_utc,
             )
             .await?
         }
-        RegistrationStatus::Pending => {
-            if enforce_deadlines && now_utc >= event.starts_at {
-                return Err(AppError::WithdrawalWindowClosed);
-            }
-            let updated = event_participations::Model::guarded_transition_attendee(
-                tx,
-                part.id,
-                RegistrationStatus::Pending,
-                RegistrationStatus::Cancelled,
-                Some(now_utc),
-                now,
-            )
-            .await?;
-            if let Some(esa) = extra_slots
-                .into_iter()
-                .find(|a| a.status == STATUS_ALLOCATED)
-            {
-                let mut esa_am = esa.into_active_model();
-                esa_am.status = Set(STATUS_RELEASED_WITHDRAWN.to_string());
-                esa_am.released_at = Set(Some(now));
-                esa_am.updated_at = Set(now);
-                esa_am.update(tx).await?;
-                events::Model::drop_allocated_extra_count(tx, event.id).await?;
-                event.allocated_extra_count = (event.allocated_extra_count - 1).max(0);
-                // Withdrawing a targeted extra-slot pending row never opens a general review slot!
-                promote = false;
-            } else {
-                promote = true;
-            }
-            updated
-        }
         RegistrationStatus::Registered => {
-            if enforce_deadlines {
-                let deadline = event.cancellation_deadline.unwrap_or(event.starts_at);
-                if now_utc >= deadline {
-                    return Err(AppError::CancellationWindowClosed);
-                }
-            }
-            let cap_source = part.capacity_source_enum()?;
-            let updated = event_participations::Model::guarded_transition_attendee(
+            let updated = event_participations::Model::guarded_cancel_attendee(
                 tx,
                 part.id,
                 RegistrationStatus::Registered,
-                RegistrationStatus::Cancelled,
-                Some(now_utc),
-                now,
+                Some(RegistrationStatus::Registered),
+                cancelled_by,
+                reason,
+                now_utc,
             )
             .await?;
-            match cap_source {
-                Some(CapacitySource::TargetedExtra) => {
-                    if let Some(esa) = extra_slots
-                        .into_iter()
-                        .find(|a| a.status == STATUS_CONSUMED)
-                    {
-                        let mut esa_am = esa.into_active_model();
-                        esa_am.status = Set(STATUS_RELEASED_CANCELLED.to_string());
-                        esa_am.released_at = Set(Some(now));
-                        esa_am.updated_at = Set(now);
-                        esa_am.update(tx).await?;
-                    }
-                    events::Model::drop_registered_count(
-                        tx,
-                        event.id,
-                        CapacitySource::TargetedExtra,
-                    )
+            events::Model::drop_registered_count(tx, event.id).await?;
+            event.registered_count -= 1;
+            updated
+        }
+        RegistrationStatus::Rejected => {
+            let updated = event_participations::Model::guarded_cancel_attendee(
+                tx,
+                part.id,
+                RegistrationStatus::Rejected,
+                None,
+                cancelled_by,
+                reason,
+                now_utc,
+            )
+            .await?;
+            if let Some(app) = app {
+                app.clone()
+                    .into_active_model()
+                    .mark_rejection_notified(tx, now_utc.fixed_offset())
                     .await?;
-                    event.registered_count -= 1;
-                    event.extra_registered_count -= 1;
-                    // Never decrement `general_registered_count` and never trigger general `auto_fifo`!
-                    promote = false;
-                }
-                Some(CapacitySource::General) | None => {
-                    events::Model::drop_registered_count(tx, event.id, CapacitySource::General)
-                        .await?;
-                    event.registered_count -= 1;
-                    event.general_registered_count -= 1;
-                    promote = true;
-                }
             }
             updated
         }
-        RegistrationStatus::Rejected | RegistrationStatus::Cancelled => {
+        RegistrationStatus::Cancelled | RegistrationStatus::Revoked => {
             return Err(AppError::Internal(format!(
                 "unexpected registration status after guard: {}",
                 part.status
             )));
         }
     };
-
-    // General T4 and T5 free a general pending slot or general seat: promote FIFO head (`FR-FAIR-07`).
-    let promoted_ids = if promote {
-        waitlist::promote_eligible_in_tx(tx, event).await?
-    } else {
-        Vec::new()
-    };
-
-    Ok((updated_part, promoted_ids))
+    Ok(updated)
 }
 
 /// Shared deactivation primitive for `identity::deactivate_account` (`API-95`).
 /// Caller must already hold `events FOR UPDATE` and `part FOR UPDATE` on `event`.
-/// Locks `attendee_applications` and `event_extra_slot_allocations` before transitioning,
-/// freeing v1.10 two-ledger counters / extra slots and auto-promoting eligible general waitlist rows.
+/// The row is cancelled by the system (never counted by tracking) and the seat, if any, is
+/// released; nobody is promoted.
 pub(crate) async fn deactivate_attendee_participation_in_tx(
     tx: &DatabaseTransaction,
     event: &mut events::Model,
     part: event_participations::Model,
     now_utc: DateTime<Utc>,
-    now_fixed: DateTime<FixedOffset>,
-) -> Result<Vec<i64>, AppError> {
-    let _app = AttendeeAppModel::find_by_participation_id_for_update(tx, part.id).await?;
-    let extra_slots = ExtraSlotModel::find_for_participation_for_update(tx, part.id).await?;
-    let (_, promoted_ids) =
-        cancel_attendee_after_locks_in_tx(tx, event, part, extra_slots, now_utc, now_fixed, false)
-            .await?;
-    Ok(promoted_ids)
+) -> Result<(), AppError> {
+    let app = AttendeeAppModel::find_by_participation_id_for_update(tx, part.id).await?;
+    cancel_attendee_after_locks_in_tx(
+        tx,
+        event,
+        part,
+        app.as_ref(),
+        CancelledBy::System,
+        None,
+        now_utc,
+    )
+    .await?;
+    Ok(())
 }
 
 /// Withdraw/cancel the actor's own attendee application or registration (`API-20`), returning any linked application.
+pub async fn cancel_with_reason(
+    ctx: &AppContext,
+    actor: &Actor,
+    registration_pid: &str,
+    reason: Option<&str>,
+) -> Result<
+    (
+        event_participations::Model,
+        Option<AttendeeAppModel>,
+        events::Model,
+    ),
+    AppError,
+> {
+    let pid = parse_pid(registration_pid)?;
+    let cleaned_reason = normalize_cancel_reason(reason)?;
+
+    // Pre-read owner-scoped attendee record before acquiring locks
+    let owned = event_participations::Model::find_own_attendee_by_pid(&ctx.db, pid, actor.id)
+        .await?
+        .filter(|r| policies::can_cancel_own_participation(actor.id, r.user_id))
+        .ok_or(AppError::NotFound)?;
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let (registration, application, event, prev_status) =
+        cancel_in_tx(&tx, actor, &owned, cleaned_reason).await?;
+    tx.commit().await?;
+
+    tracing::info!(
+        event_pid = %event.pid,
+        registration_pid = %registration.pid,
+        actor_pid = %actor.pid,
+        previous_status = %prev_status,
+        "attendee registration cancelled"
+    );
+
+    Ok((registration, application, event))
+}
+
+/// [`cancel_with_reason`] without a reason.
 pub async fn cancel_with_application(
     ctx: &AppContext,
     actor: &Actor,
@@ -283,31 +284,7 @@ pub async fn cancel_with_application(
     ),
     AppError,
 > {
-    let pid = parse_pid(registration_pid)?;
-
-    // Pre-read owner-scoped attendee record before acquiring locks
-    let owned = event_participations::Model::find_own_attendee_by_pid(&ctx.db, pid, actor.id)
-        .await?
-        .filter(|r| policies::can_cancel_own_participation(actor.id, r.user_id))
-        .ok_or(AppError::NotFound)?;
-
-    let tx = begin_locking_tx(&ctx.db).await?;
-    let (registration, application, event, prev_status, promoted_ids) =
-        cancel_in_tx_full(&tx, actor, &owned).await?;
-    tx.commit().await?;
-    for id in promoted_ids {
-        outbox::enqueue_after_commit(ctx, id).await;
-    }
-
-    tracing::info!(
-        event_pid = %event.pid,
-        registration_pid = %registration.pid,
-        actor_pid = %actor.pid,
-        previous_status = %prev_status,
-        "attendee registration cancelled"
-    );
-
-    Ok((registration, application, event))
+    cancel_with_reason(ctx, actor, registration_pid, None).await
 }
 
 /// Withdraw/cancel the actor's own attendee participation (`API-20`).

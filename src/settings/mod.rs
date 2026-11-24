@@ -1,6 +1,7 @@
 //! Application settings read from the `settings:` block of `config/<env>.yaml` (design 13.4).
 
 mod announcements;
+mod auth_session;
 mod notifications;
 mod participation;
 mod production_guard;
@@ -12,19 +13,20 @@ use loco_rs::{app::AppContext, config::Config, Error, Result};
 use serde::Deserialize;
 
 pub use announcements::AnnouncementSettings;
+pub use auth_session::{
+    canonical_origin_from_url, normalize_origin, AuthSessionSettings, CookieSameSite,
+    DEFAULT_CSRF_COOKIE_NAME, DEFAULT_SESSION_COOKIE_NAME, MAX_SESSION_TTL_SECONDS,
+    MIN_CSRF_SECRET_LEN, MIN_PRODUCTION_CSRF_SECRET_LEN,
+};
 pub use notifications::{
     AdminManualEmailSettings, FeedbackSettings, NotificationSettings,
     MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN, MIN_UNSUBSCRIBE_SECRET_LEN,
 };
 pub use participation::{
-    RegistrationSettings, WaitlistSettings, MAX_APPLICATIONS_PER_EVENT_LIMIT,
+    ParticipationSettings, RegistrationSettings, MAX_APPLICATIONS_PER_EVENT_LIMIT,
     REGISTRATION_MAX_BATCH_REVIEW_LIMIT, STALE_PENDING_HOURS_MAX, STALE_PENDING_HOURS_MIN,
-    WAITLIST_MAX_BATCH_PROMOTE_LIMIT,
 };
-pub use production_guard::{
-    enforce_production, production_findings, production_storage_findings,
-    MIN_PRODUCTION_JWT_SECRET_BYTES,
-};
+pub use production_guard::{enforce_production, production_findings, production_storage_findings};
 pub use storage_assets::{
     AvatarsSettings, EventBannersSettings, SubmissionFilesSettings, AVATAR_DECODE_MEMORY_CAP,
     AVATAR_MAX_BODY_BYTES_CAP, AVATAR_MAX_DIMENSION_CAP, AVATAR_MAX_PIXELS_CAP,
@@ -40,13 +42,15 @@ pub struct AppSettings {
     pub auth: AuthSettings,
     pub auth_email: AuthEmailSettings,
     #[serde(default)]
+    pub auth_session: AuthSessionSettings,
+    #[serde(default)]
     pub notifications: NotificationSettings,
     #[serde(default)]
     pub submission_files: SubmissionFilesSettings,
     #[serde(default)]
     pub registration: RegistrationSettings,
     #[serde(default)]
-    pub waitlist: WaitlistSettings,
+    pub participation: ParticipationSettings,
     #[serde(default)]
     pub avatars: AvatarsSettings,
     #[serde(default)]
@@ -140,6 +144,13 @@ impl SeoSettings {
 pub struct MailSettings {
     pub from: String,
     pub domain: String,
+    /// Where mails send people with questions (`CONTACT_URL`), the FCAJ Facebook group by default.
+    #[serde(default = "default_contact_url")]
+    pub contact_url: String,
+}
+
+fn default_contact_url() -> String {
+    "https://www.facebook.com/groups/1829595901579920".to_string()
 }
 
 pub const MFA_KEY_BYTES: usize = 32;
@@ -312,6 +323,10 @@ impl AppSettings {
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
+            .auth_session
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
             .notifications
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
@@ -324,7 +339,7 @@ impl AppSettings {
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
-            .waitlist
+            .participation
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
@@ -382,7 +397,10 @@ mod tests {
                 "email_resend_cooldown_seconds": 60,
                 "auth_request_max_age_minutes": 60
             },
-            "auth_email": {"max_retries": 3, "retry_backoff_seconds": 30, "priority": 100}
+            "auth_email": {"max_retries": 3, "retry_backoff_seconds": 30, "priority": 100},
+            "auth_session": {
+                "csrf_secret": "test-only-csrf-secret-012345"
+            }
         })
     }
 
@@ -401,9 +419,8 @@ mod tests {
         assert_eq!(s.registration.reason_max_length, 1000);
         assert_eq!(s.registration.review_note_max_length, 1000);
         assert_eq!(s.registration.max_applications_per_event, 5);
-        assert_eq!(s.waitlist.max_batch_promote, 50);
-        assert_eq!(s.waitlist.override_reason_max_length, 500);
-        assert_eq!(s.waitlist.max_venue_capacity, 100_000);
+        assert_eq!(s.participation.pending_review_threshold_hours, 48);
+        assert_eq!(s.participation.max_venue_capacity, 100_000);
         assert_eq!(s.feedback.window_days, 30);
         assert!(!s.admin_manual_email.test_allow_any_recipient);
         assert_eq!(s.seo.site_name, "FCAJ Da Nang");

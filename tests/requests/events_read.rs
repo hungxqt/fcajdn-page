@@ -5,7 +5,10 @@ use loco_rs::{app::AppContext, testing::prelude::*, TestServer};
 use serde_json::Value;
 use serial_test::serial;
 
-use crate::support::{create_admin, create_user, execute, insert_event, login, TEST_PASSWORD};
+use crate::support::{
+    create_admin, create_user, execute, insert_event, login, TestRequestSessionExt, TestSession,
+    TEST_PASSWORD,
+};
 
 const BASE: &str = "/api/v1/events";
 const ADMIN: &str = "/api/v1/admin/events";
@@ -15,16 +18,16 @@ fn json_body(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
 }
 
-/// GET with an optional token and query parameters.
+/// GET with an optional session and query parameters.
 async fn get(
     request: &TestServer,
-    token: Option<&str>,
+    token: Option<&TestSession>,
     path: &str,
     query: &[(&str, &str)],
 ) -> (u16, Value) {
     let mut req = request.get(path);
     if let Some(token) = token {
-        req = req.authorization_bearer(token);
+        req = req.with_session(token);
     }
     for (k, v) in query {
         req = req.add_query_param(k, v);
@@ -33,13 +36,13 @@ async fn get(
     (response.status_code().as_u16(), json_body(&response.text()))
 }
 
-async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
+async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, TestSession) {
     let user = create_admin(ctx, email).await;
     let token = login(request, email, TEST_PASSWORD).await;
     (user, token)
 }
 
-async fn plain(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
+async fn plain(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, TestSession) {
     let user = create_user(ctx, email, TEST_PASSWORD, true).await;
     let token = login(request, email, TEST_PASSWORD).await;
     (user, token)
@@ -95,11 +98,10 @@ fn keys(value: &Value) -> Vec<&str> {
     keys
 }
 
-const VIEW_KEYS: [&str; 26] = [
+const VIEW_KEYS: [&str; 27] = [
     "approved_speaker_count",
     "banner",
     "banner_version",
-    "cancellation_deadline",
     "cancellation_reason",
     "cancelled_at",
     "capacity",
@@ -112,8 +114,10 @@ const VIEW_KEYS: [&str; 26] = [
     "published_at",
     "registered_count",
     "registration_closes_at",
+    "registration_opens_at",
     "registration_window",
     "seats_remaining",
+    "selection_criteria_note",
     "speaker_application_window",
     "speaker_materials_closes_at",
     "starts_at",
@@ -139,7 +143,7 @@ async fn tc_az_05_a_draft_is_visible_to_its_manager_only() {
         let draft = event_at(&ctx, &owner, "draft", "Secret plans", 48, &[]).await;
         let path = format!("{BASE}/{draft}");
 
-        for token in [None, Some(user_token.as_str())] {
+        for token in [None, Some(&user_token)] {
             let (status, body) = get(&request, token, &path, &[]).await;
             assert_eq!(status, 404, "{token:?}: {body}");
             assert_eq!(body["error"], "not_found");
@@ -237,8 +241,9 @@ async fn tc_az_08_online_url_for_managers_and_not_for_unregistered() {
                 body["viewer"],
                 serde_json::json!({
                     "participation": null,
+                    "attendee_participation": null,
+                    "speaker_participation": null,
                     "can_manage": false,
-                    "can_join_waitlist": false
                 })
             );
             assert!(!body.to_string().contains("meet.example.com"));
@@ -256,8 +261,9 @@ async fn tc_az_08_online_url_for_managers_and_not_for_unregistered() {
                 body["viewer"],
                 serde_json::json!({
                     "participation": null,
+                    "attendee_participation": null,
+                    "speaker_participation": null,
                     "can_manage": true,
-                    "can_join_waitlist": false
                 })
             );
         }
@@ -294,10 +300,11 @@ async fn event_view_has_the_documented_shape() {
         );
         assert_eq!(
             keys(&body["registration_window"]),
-            ["closes_at", "is_open", "waitlist_available"]
+            ["closes_at", "is_open", "opens_at"]
         );
         assert_eq!(body["registration_window"]["is_open"], true);
         assert!(body["registration_window"]["closes_at"].is_null());
+        assert!(body["registration_window"]["opens_at"].is_null());
         assert_eq!(
             keys(&body["speaker_application_window"]),
             ["closes_at", "enabled", "is_open"]
@@ -309,14 +316,13 @@ async fn event_view_has_the_documented_shape() {
         assert!(body["max_speakers"].is_null());
         assert_eq!(body["description"], "Description");
         assert_eq!(body["capacity"], 10);
-        assert_eq!(body["registered_count"], 3);
-        assert_eq!(body["seats_remaining"], 7);
+        assert!(body["registered_count"].is_null());
+        assert!(body["seats_remaining"].is_null());
         assert_eq!(body["timezone"], "Asia/Ho_Chi_Minh");
         assert_eq!(body["location"]["venue_name"], "Venue");
         assert!(body["location"]["venue_address"].is_null());
         for field in [
             "registration_closes_at",
-            "cancellation_deadline",
             "speaker_materials_closes_at",
             "cancelled_at",
             "cancellation_reason",
@@ -401,9 +407,15 @@ async fn malformed_and_unknown_ids_are_404_and_bad_tokens_are_401() {
             assert_eq!(status, 404, "{bad}");
             assert_eq!(body["error"], "not_found");
         }
-        // A header that is not a valid token is an error, not a silent guest.
-        let (status, body) = get(&request, Some("garbage"), &format!("{BASE}/{id}"), &[]).await;
-        assert_eq!(status, 401, "{body}");
+        // A header/cookie that is not a valid session is an error, not a silent guest.
+        let bad_resp = request
+            .get(&format!("{BASE}/{id}"))
+            .add_header(
+                axum::http::header::COOKIE,
+                axum::http::HeaderValue::from_static("eh_session=garbage"),
+            )
+            .await;
+        assert_eq!(bad_resp.status_code(), 401, "{}", bad_resp.text());
     })
     .await;
 }
@@ -462,14 +474,14 @@ async fn public_list_items_are_summaries() {
         .await;
 
         // Even an admin never gets the link in a list.
-        for token in [None, Some(plain_token.as_str()), Some(owner_token.as_str())] {
+        for token in [None, Some(&plain_token), Some(&owner_token)] {
             let (status, body) = get(&request, token, BASE, &[]).await;
             assert_eq!(status, 200, "{body}");
             let item = &body["data"][0];
             let expected: Vec<&str> = VIEW_KEYS
                 .iter()
                 .copied()
-                .filter(|k| *k != "description" && *k != "viewer")
+                .filter(|k| !["description", "viewer", "selection_criteria_note"].contains(k))
                 .collect();
             assert_eq!(keys(item), expected);
             assert!(item["location"]["online_url"].is_null());
@@ -1041,7 +1053,7 @@ async fn calendar_all_public_excludes_drafts() {
         .await;
 
         // CAL-03: status=all includes published, completed, cancelled and excludes draft (guest & Admin).
-        for token in [None, Some(owner_token.as_str())] {
+        for token in [None, Some(&owner_token)] {
             let (status, body) = get(&request, token, BASE, &[("status", "all")]).await;
             assert_eq!(status, 200, "{body}");
             let result = ids(&body);
@@ -1055,7 +1067,7 @@ async fn calendar_all_public_excludes_drafts() {
         }
 
         // CAL-04: explicit public status=draft remains rejected even for Admin.
-        for token in [None, Some(owner_token.as_str())] {
+        for token in [None, Some(&owner_token)] {
             let (status, body) = get(&request, token, BASE, &[("status", "draft")]).await;
             assert_eq!(status, 400, "{body}");
             assert_eq!(body["error"], "validation_failed");
@@ -1176,7 +1188,7 @@ async fn public_list_overlap_boundaries_and_spanning_events() {
             ("to", "2031-12-01T00:00:00+07:00"),
             ("sort", "starts_at"),
         ];
-        for token in [None, Some(owner_token.as_str())] {
+        for token in [None, Some(&owner_token)] {
             let (status, body) = get(&request, token, BASE, &params).await;
             assert_eq!(status, 200, "{body}");
             assert_eq!(
@@ -1248,7 +1260,7 @@ async fn overlap_validation_and_admin_compatibility() {
 
         // Unknown date_mode -> 400 validation_failed (field: date_mode, code: invalid_date_mode).
         for bad_mode in ["ends", "", "OVERLAP"] {
-            for (path, token) in [(BASE, None), (ADMIN, Some(owner_token.as_str()))] {
+            for (path, token) in [(BASE, None), (ADMIN, Some(&owner_token))] {
                 let (status, body) = get(&request, token, path, &[("date_mode", bad_mode)]).await;
                 assert_eq!(status, 400, "{path} date_mode={bad_mode}: {body}");
                 assert_eq!(body["error"], "validation_failed");
@@ -1538,6 +1550,96 @@ async fn public_list_overlap_intersects_title_search_location_and_status() {
         .await;
         assert_eq!(status, 200, "{body}");
         assert_eq!(ids(&body), [match_pub]);
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// ETag of GET /events/{id} depends on the per-viewer body
+// ---------------------------------------------------------------------------------------------
+
+async fn get_event_raw(
+    request: &TestServer,
+    token: Option<&TestSession>,
+    id: &str,
+    if_none_match: Option<&str>,
+) -> axum_test::TestResponse {
+    let mut req = request.get(&format!("{BASE}/{id}"));
+    if let Some(token) = token {
+        req = req.with_session(token);
+    }
+    if let Some(tag) = if_none_match {
+        req = req.add_header(
+            axum::http::header::IF_NONE_MATCH,
+            axum::http::HeaderValue::from_str(tag).unwrap(),
+        );
+    }
+    req.await
+}
+
+fn etag_of(response: &axum_test::TestResponse) -> String {
+    response
+        .header(axum::http::header::ETAG)
+        .to_str()
+        .unwrap()
+        .to_string()
+}
+
+#[tokio::test]
+#[serial]
+async fn event_etag_follows_the_viewer_body_and_is_never_shared() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (owner, _) = admin(&request, &ctx, "owner@example.com").await;
+        let (_, token) = plain(&request, &ctx, "applicant@example.com").await;
+        let (_, other_token) = plain(&request, &ctx, "bystander@example.com").await;
+        let id = event_at(&ctx, &owner, "published", "Etag test", 48, &[]).await;
+
+        let before = get_event_raw(&request, Some(&token), &id, None).await;
+        assert_eq!(before.status_code(), 200);
+        assert_eq!(
+            before.header("cache-control").to_str().unwrap(),
+            "private, no-cache"
+        );
+        let before_vary = before.header("vary");
+        let before_vary = before_vary.to_str().unwrap();
+        assert!(
+            before_vary
+                .split(',')
+                .any(|v| v.trim().eq_ignore_ascii_case("cookie")),
+            "expected Vary to include Cookie, got {before_vary}"
+        );
+        let etag_before = etag_of(&before);
+        assert!(json_body(&before.text())["viewer"]["attendee_participation"].is_null());
+
+        // An unchanged body still revalidates to 304.
+        let same = get_event_raw(&request, Some(&token), &id, Some(&etag_before)).await;
+        assert_eq!(same.status_code(), 304);
+
+        let applied = request
+            .post(&format!("{BASE}/{id}/registrations"))
+            .with_session(&token)
+            .json(&serde_json::json!({ "reason": "I want to learn practical cloud skills." }))
+            .await;
+        assert_eq!(applied.status_code(), 201, "{}", applied.text());
+
+        // The previous ETag must not hide the new participation.
+        let after = get_event_raw(&request, Some(&token), &id, Some(&etag_before)).await;
+        assert_eq!(after.status_code(), 200);
+        let etag_after = etag_of(&after);
+        assert_ne!(etag_before, etag_after);
+        let body = json_body(&after.text());
+        assert_eq!(
+            body["viewer"]["attendee_participation"]["status"],
+            "pending"
+        );
+
+        // Viewers with different bodies never share a validator.
+        let bystander = get_event_raw(&request, Some(&other_token), &id, Some(&etag_after)).await;
+        assert_eq!(bystander.status_code(), 200);
+        assert_ne!(etag_of(&bystander), etag_after);
+        let guest = get_event_raw(&request, None, &id, Some(&etag_after)).await;
+        assert_eq!(guest.status_code(), 200);
+        assert_ne!(etag_of(&guest), etag_after);
     })
     .await;
 }

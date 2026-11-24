@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { AdminUserDetailView, UserView } from '../../types/api';
 import { AdminUserDetailPage } from './AdminUserDetailPage';
 
@@ -27,6 +27,17 @@ function makeAdminActor(): UserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
   };
 }
 
@@ -62,6 +73,17 @@ function makeTargetUser(overrides: Partial<AdminUserDetailView> = {}): AdminUser
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
     created_at: '2026-06-01T00:00:00Z',
     registration_count: 4,
     pending_application_count: 1,
@@ -73,6 +95,8 @@ function makeTargetUser(overrides: Partial<AdminUserDetailView> = {}): AdminUser
       checked_in_speaker_count: 0,
       tracked_completed_registered_count: 0,
       no_show_count: 0,
+      cancelled_after_approval: 0,
+      admin_revoked: 0,
       last_checked_in_at: null,
     },
     ...overrides,
@@ -90,17 +114,17 @@ function jsonResponse(body: unknown, status = 200) {
 
 describe('AdminUserDetailPage characterization suite', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
     cleanup();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('loads user + policy, opens VerifyAccountModal with focus trap & Escape restore, and submits verify-account', async () => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
     let currentDetail = makeTargetUser();
     const verifyBodies: Record<string, unknown>[] = [];
 
@@ -219,7 +243,7 @@ describe('AdminUserDetailPage characterization suite', () => {
   });
 
   it('handles role updates, mandatory suspend reason modal, and reactivation', async () => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
     let currentDetail = makeTargetUser({ email_verified: true });
     const calls: string[] = [];
 

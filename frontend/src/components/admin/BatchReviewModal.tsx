@@ -42,19 +42,20 @@ function BatchReviewModalInner({
   const [reviewNote, setReviewNote] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [confirmOverLimitRequired, setConfirmOverLimitRequired] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const isApprove = decision === 'approve';
   const totalSelected = registrationIds.length;
   const generalNeeded = generalSelectedCount ?? totalSelected;
+  const validCapacity = typeof capacity === 'number' && capacity > 0 ? capacity : null;
   const hasCapacityInfo =
-    typeof capacity === 'number' &&
-    capacity > 0 &&
+    validCapacity !== null &&
     typeof generalRegisteredCount === 'number' &&
     generalRegisteredCount >= 0;
   const projectedGeneral = hasCapacityInfo ? generalRegisteredCount + generalNeeded : 0;
-  const overCapacity = hasCapacityInfo && projectedGeneral > capacity;
-  const remainingAfter = hasCapacityInfo ? Math.max(0, capacity - projectedGeneral) : 0;
+  const overCapacity = validCapacity !== null && hasCapacityInfo && projectedGeneral > validCapacity;
+  const remainingAfter = validCapacity !== null && hasCapacityInfo ? Math.max(0, validCapacity - projectedGeneral) : 0;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -86,9 +87,15 @@ function BatchReviewModalInner({
         decision,
         registration_ids: registrationIds,
         ...(trimmed ? { review_note: trimmed } : {}),
+        ...(isApprove && confirmOverLimitRequired ? { confirm_over_limit: true } : {}),
       });
       onSuccess(res);
     } catch (err) {
+      if (isApprove && err instanceof ApiError && err.status === 409 && err.code === 'confirmation_required') {
+        setConfirmOverLimitRequired(true);
+        setSubmitError(getFriendlyErrorMessage(err));
+        return;
+      }
       const fieldErrors = extractFieldErrors(err);
       if (fieldErrors.review_note) {
         setNoteError(fieldErrors.review_note);
@@ -146,34 +153,36 @@ function BatchReviewModalInner({
             ) : null}
           </div>
 
-          {isApprove && hasCapacityInfo ? (
+          {isApprove && hasCapacityInfo && validCapacity !== null ? (
             <>
               <div className="text-xs text-text-muted tabular-nums">
                 Projected general capacity: {generalRegisteredCount} + {generalNeeded} ={' '}
                 <strong className="text-text-strong">
-                  {projectedGeneral} / {capacity}
+                  {projectedGeneral} / {validCapacity}
                 </strong>{' '}
                 ({remainingAfter} remaining after approval)
               </div>
               <progress
                 className={overCapacity ? 'progress-native is-over' : 'progress-native'}
-                max={capacity}
-                value={Math.min(projectedGeneral, capacity)}
+                max={validCapacity}
+                value={Math.min(projectedGeneral, validCapacity)}
                 aria-label="Projected general capacity usage"
               />
             </>
           ) : null}
         </div>
 
-        {isApprove && overCapacity ? (
+        {isApprove && (overCapacity || confirmOverLimitRequired) ? (
           <Alert tone="warning">
-            Selecting {generalNeeded} general applications exceeds the {Math.max(0, capacity - generalRegisteredCount)} remaining general seats. Only applications with targeted extra slots can exceed general capacity.
+            {confirmOverLimitRequired || validCapacity === null
+              ? `Approving ${totalSelected} applications exceeds this event's target or venue limit. Click Confirm approve again to proceed over limit.`
+              : `Approving ${generalNeeded} applications exceeds the target by ${projectedGeneral - validCapacity}. Target capacity is advisory and still permits approval once confirmed.`}
           </Alert>
         ) : null}
 
         {!isApprove ? (
           <Alert tone="info">
-            Rejecting pending applications does not hold general capacity; any eligible waitlisted applicants may advance under FIFO rules.
+            Rejecting pending applications records an internal decision and does not email applicants until the event is finalized.
           </Alert>
         ) : null}
 

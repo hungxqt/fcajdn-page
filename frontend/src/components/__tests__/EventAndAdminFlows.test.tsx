@@ -5,11 +5,11 @@ import { AuthProvider } from '../../context/AuthContext';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
 import { AdminSubmissionDetailPage } from '../../pages/admin/AdminSubmissionDetailPage';
 import { AdminUsersPage } from '../../pages/admin/AdminUsersPage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 
 describe('v1.3 EventDetail & Admin Submission Review flows', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
   });
 
   afterEach(() => {
@@ -17,7 +17,7 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
   });
 
   it('displays public program without private fields and handles participation_conflict gracefully', async () => {
-    saveSession('user-jwt', 3600);
+    setCsrfToken('csrf-user');
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -55,7 +55,6 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
             registered_count: 10,
             seats_remaining: 90,
             registration_closes_at: null,
-            cancellation_deadline: null,
             speaker_application_window: {
               enabled: true,
               closes_at: '2026-12-05T00:00:00Z',
@@ -122,7 +121,7 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
       expect(screen.getByText('Rust Conf Vietnam')).toBeInTheDocument();
     });
 
-    const registerBtn = screen.getAllByRole('button', { name: /^Register$/i })[0];
+    const registerBtn = screen.getAllByRole('button', { name: /Register to attend/i })[0];
     fireEvent.click(registerBtn);
 
     const reasonInput = await screen.findByLabelText(/Reason for attending/i);
@@ -132,18 +131,18 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
     fireEvent.click(screen.getByRole('button', { name: /Submit registration/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/have only one role, attendee or speaker/i)).toBeInTheDocument();
+      expect(screen.getByText(/active application of this type already exists/i)).toBeInTheDocument();
     });
 
     await waitFor(() => {
       expect(screen.getByText('Async Rust Internals')).toBeInTheDocument();
     });
-    expect(screen.getAllByText('Minh Nguyen').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Minh Nguyen').length).toBeGreaterThan(0);
     expect(screen.queryByText(/notes_to_admin/i)).not.toBeInTheDocument();
   });
 
   it('prevents self-review on admin submission detail and enforces review_note on rejection', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
 
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -297,7 +296,7 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
   });
 
   it('renders role selector under admin users list, disables self change, and updates another user role', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     let memberRole: 'user' | 'admin' = 'user';
 
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {

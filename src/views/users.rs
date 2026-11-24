@@ -6,6 +6,7 @@ use crate::{
     models::{
         _entities::{user_avatars, users},
         email_ownership_policies::EmailOwnershipPolicy,
+        users::{missing_profile_fields, validate_profile},
     },
     views::common::rfc3339,
 };
@@ -187,6 +188,44 @@ impl PendingEmailChangeView {
     }
 }
 
+/// The applicant profile of the signed-in user (or of any user for an Admin). Owner-and-Admin
+/// only: no public, participant or speaker-facing view embeds it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ProfileView {
+    pub occupation_status: Option<String>,
+    pub school_name: Option<String>,
+    pub cloud_experience_band: Option<String>,
+    pub job_title: Option<String>,
+    pub company_name: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub facebook_url: Option<String>,
+    /// `true` when `API-17` and `API-21` would accept this profile.
+    pub complete: bool,
+    /// Fields the gate would report as missing.
+    pub missing_fields: Vec<String>,
+}
+
+impl ProfileView {
+    #[must_use]
+    pub fn from_user(user: &users::Model) -> Self {
+        let violations = validate_profile(&user.profile_fields());
+        Self {
+            occupation_status: user.occupation_status.clone(),
+            school_name: user.school_name.clone(),
+            cloud_experience_band: user.cloud_experience_band.clone(),
+            job_title: user.job_title.clone(),
+            company_name: user.company_name.clone(),
+            linkedin_url: user.linkedin_url.clone(),
+            facebook_url: user.facebook_url.clone(),
+            complete: violations.is_empty(),
+            missing_fields: missing_profile_fields(&violations)
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+        }
+    }
+}
+
 /// Public view of a user. Never carries the numeric id, password hash, api key, tokens or
 /// lockout counters (design 7.12, 8.13).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -218,6 +257,8 @@ pub struct UserView {
     pub github_url: Option<String>,
     pub linkedin_url: Option<String>,
     pub website_url: Option<String>,
+    #[serde(default)]
+    pub profile: ProfileView,
 }
 
 /// Response of `POST /api/v1/me/email-change` (`API-92`).
@@ -269,6 +310,7 @@ impl UserView {
             github_url: user.github_url.clone(),
             linkedin_url: user.linkedin_url.clone(),
             website_url: user.website_url.clone(),
+            profile: ProfileView::from_user(user),
         }
     }
 

@@ -1,5 +1,5 @@
-import { Suspense, useEffect } from 'react';
-import { Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { lazy, Suspense, useEffect } from 'react';
+import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { AppShell } from './components/layout/AppShell';
 import { GuestOnly, RequireAdmin, RequireAuth } from './components/layout/Guards';
@@ -56,15 +56,10 @@ const EmailOwnershipConfirmPage = lazyNamed(
   () => import('./pages/me/EmailOwnershipConfirmPage'),
   'EmailOwnershipConfirmPage',
 );
-const MyParticipationsPage = lazyNamed(
-  () => import('./pages/me/MyParticipationsPage'),
-  'MyParticipationsPage',
-);
 const MySubmissionDetailPage = lazyNamed(
   () => import('./pages/me/MySubmissionDetailPage'),
   'MySubmissionDetailPage',
 );
-const MyTicketPage = lazyNamed(() => import('./pages/me/MyTicketPage'), 'MyTicketPage');
 const AdminEventsPage = lazyNamed(
   () => import('./pages/admin/AdminEventsPage'),
   'AdminEventsPage',
@@ -72,6 +67,24 @@ const AdminEventsPage = lazyNamed(
 const AdminEventFormPage = lazyNamed(
   () => import('./pages/admin/AdminEventFormPage'),
   'AdminEventFormPage',
+);
+const MyEventsPage = lazy(() =>
+  import('./pages/me/MyEventsPage').then((module) => ({ default: module.MyEventsPage })),
+);
+const EventParticipationView = lazy(() =>
+  import('./components/me/EventParticipationView').then((module) => ({
+    default: module.EventParticipationView,
+  })),
+);
+const LegacyParticipationsRedirect = lazy(() =>
+  import('./pages/me/LegacyMyRoutes').then((module) => ({
+    default: module.LegacyParticipationsRedirect,
+  })),
+);
+const LegacyTicketRedirect = lazy(() =>
+  import('./pages/me/LegacyMyRoutes').then((module) => ({
+    default: module.LegacyTicketRedirect,
+  })),
 );
 const AdminEventDetailPage = lazyNamed(
   () => import('./pages/admin/AdminEventDetailPage'),
@@ -88,10 +101,6 @@ const AdminRegistrationDetailPage = lazyNamed(
 const AdminRegistrationsQueuePage = lazyNamed(
   () => import('./pages/admin/AdminRegistrationsQueuePage'),
   'AdminRegistrationsQueuePage',
-);
-const AdminWaitlistPage = lazyNamed(
-  () => import('./pages/admin/AdminWaitlistPage'),
-  'AdminWaitlistPage',
 );
 const AdminReviewQueuePage = lazyNamed(
   () => import('./pages/admin/AdminReviewQueuePage'),
@@ -117,6 +126,11 @@ const AdminSettingsPage = lazyNamed(
   () => import('./pages/admin/AdminSettingsPage'),
   'AdminSettingsPage',
 );
+const AdminParticipationTrackingPage = lazy(() =>
+  import('./pages/admin/AdminParticipationTrackingPage').then((module) => ({
+    default: module.AdminParticipationTrackingPage,
+  })),
+);
 const AdminHealthPage = lazyNamed(
   () => import('./pages/admin/AdminHealthPage'),
   'AdminHealthPage',
@@ -141,6 +155,12 @@ function ClearChunkReloadOnMount({ pathname }: { pathname: string }) {
     clearChunkReloadMarker(pathname);
   }, [pathname]);
   return null;
+}
+
+/** The applicant profile now lives in the account settings page; keep the old URL working. */
+function ProfileRedirect() {
+  const { search } = useLocation();
+  return <Navigate replace to={{ pathname: '/settings/notifications', search, hash: '#profile-details' }} />;
 }
 
 function RouteGroup() {
@@ -196,9 +216,13 @@ export function AppRoutes() {
             path="/me"
             element={
               <RequireAuth>
-                <AccountPage />
+                <MyEventsPage />
               </RequireAuth>
             }
+          />
+          <Route
+            path="/me/profile"
+            element={<ProfileRedirect />}
           />
           <Route
             path="/me/email-ownership"
@@ -233,10 +257,18 @@ export function AppRoutes() {
             }
           />
           <Route
+            path="/me/events/:eventId"
+            element={
+              <RequireAuth>
+                <EventParticipationView />
+              </RequireAuth>
+            }
+          />
+          <Route
             path="/me/participations"
             element={
               <RequireAuth>
-                <MyParticipationsPage defaultTab="registrations" />
+                <LegacyParticipationsRedirect />
               </RequireAuth>
             }
           />
@@ -244,7 +276,7 @@ export function AppRoutes() {
             path="/me/registrations"
             element={
               <RequireAuth>
-                <MyParticipationsPage defaultTab="registrations" />
+                <LegacyParticipationsRedirect />
               </RequireAuth>
             }
           />
@@ -252,7 +284,7 @@ export function AppRoutes() {
             path="/me/participations/:participationId/ticket"
             element={
               <RequireAuth>
-                <MyTicketPage />
+                <LegacyTicketRedirect />
               </RequireAuth>
             }
           />
@@ -316,10 +348,10 @@ export function AppRoutes() {
             }
           />
           <Route
-            path="/admin/waitlist"
+            path="/admin/participation-tracking"
             element={
               <RequireAdmin>
-                <AdminWaitlistPage />
+                <AdminParticipationTrackingPage />
               </RequireAdmin>
             }
           />

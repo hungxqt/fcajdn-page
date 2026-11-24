@@ -9,7 +9,10 @@ use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde_json::{json, Value};
 use serial_test::serial;
 
-use crate::support::{create_admin, create_user, execute, insert_event, login, row, TEST_PASSWORD};
+use crate::support::{
+    create_admin, create_user, execute, insert_event, login, row, TestRequestSessionExt,
+    TestSession, TEST_PASSWORD,
+};
 
 const ME: &str = "/api/v1/me/speaker-submissions";
 const ADMIN: &str = "/api/v1/admin/speaker-submissions";
@@ -21,13 +24,13 @@ fn json_body(text: &str) -> Value {
 
 async fn get(
     request: &TestServer,
-    token: Option<&str>,
+    token: Option<&TestSession>,
     path: &str,
     query: &[(&str, &str)],
 ) -> (u16, Value) {
     let mut req = request.get(path);
     if let Some(t) = token {
-        req = req.authorization_bearer(t);
+        req = req.with_session(t);
     }
     for (k, v) in query {
         req = req.add_query_param(k, v);
@@ -126,7 +129,7 @@ async fn tc_az_04_and_tc_az_10_submissions_me_routes_are_owner_only_even_for_adm
         // u1 submits S1 on E1 and S2 on E2; admin submits S_admin on E2.
         let r1 = request
             .post(&format!("/api/v1/events/{e1}/speaker-submissions"))
-            .authorization_bearer(&u1_token)
+            .with_session(&u1_token)
             .json(&json!({
                 "topic_title": "Ownership Guards in Rust",
                 "notes_to_admin": "Private speaker note"
@@ -140,7 +143,7 @@ async fn tc_az_04_and_tc_az_10_submissions_me_routes_are_owner_only_even_for_adm
 
         let r2 = request
             .post(&format!("/api/v1/events/{e2}/speaker-submissions"))
-            .authorization_bearer(&u1_token)
+            .with_session(&u1_token)
             .json(&json!({"topic_title": "Second Event Proposal"}))
             .await;
         assert_eq!(r2.status_code().as_u16(), 201, "{}", r2.text());
@@ -148,7 +151,7 @@ async fn tc_az_04_and_tc_az_10_submissions_me_routes_are_owner_only_even_for_adm
 
         let ra = request
             .post(&format!("/api/v1/events/{e2}/speaker-submissions"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({"topic_title": "Admin Own Proposal"}))
             .await;
         assert_eq!(ra.status_code().as_u16(), 201, "{}", ra.text());
@@ -187,7 +190,7 @@ async fn tc_az_04_and_tc_az_10_submissions_me_routes_are_owner_only_even_for_adm
 
             let resp_patch = request
                 .patch(&format!("{ME}/{s1}"))
-                .authorization_bearer(actor_token)
+                .with_session(actor_token)
                 .json(&json!({"topic_title": "Tampered Title"}))
                 .await;
             assert_eq!(resp_patch.status_code().as_u16(), 404);
@@ -195,7 +198,7 @@ async fn tc_az_04_and_tc_az_10_submissions_me_routes_are_owner_only_even_for_adm
 
             let resp_wd = request
                 .post(&format!("{ME}/{s1}/withdraw"))
-                .authorization_bearer(actor_token)
+                .with_session(actor_token)
                 .await;
             assert_eq!(resp_wd.status_code().as_u16(), 404);
             assert_eq!(json_body(&resp_wd.text()), unk_body);
@@ -607,7 +610,7 @@ async fn api21_save_as_default_bio_updates_users_default_speaker_bio_and_admin_a
 
         let patch_profile = request
             .patch("/api/v1/me")
-            .authorization_bearer(&spk_token)
+            .with_session(&spk_token)
             .json(&json!({
                 "headline": "Systems Architect",
                 "github_url": "https://github.com/sysarch",
@@ -619,7 +622,7 @@ async fn api21_save_as_default_bio_updates_users_default_speaker_bio_and_admin_a
 
         let create_res = request
             .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
-            .authorization_bearer(&spk_token)
+            .with_session(&spk_token)
             .json(&json!({
                 "topic_title": "Zero-Copy Parsers in Rust",
                 "speaker_bio": "  Built parsers for 10 years.  ",
@@ -631,10 +634,7 @@ async fn api21_save_as_default_bio_updates_users_default_speaker_bio_and_admin_a
         assert_eq!(create_body["speaker_bio"], "Built parsers for 10 years.");
         let sub_pid = create_body["id"].as_str().unwrap();
 
-        let me_res = request
-            .get("/api/v1/me")
-            .authorization_bearer(&spk_token)
-            .await;
+        let me_res = request.get("/api/v1/me").with_session(&spk_token).await;
         assert_eq!(me_res.status_code(), 200);
         assert_eq!(
             json_body(&me_res.text())["default_speaker_bio"],
@@ -643,7 +643,7 @@ async fn api21_save_as_default_bio_updates_users_default_speaker_bio_and_admin_a
 
         let admin_list = request
             .get("/api/v1/admin/speaker-submissions")
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(admin_list.status_code(), 200, "{}", admin_list.text());
         let list_body = json_body(&admin_list.text());
@@ -656,7 +656,7 @@ async fn api21_save_as_default_bio_updates_users_default_speaker_bio_and_admin_a
 
         let admin_detail = request
             .get(&format!("/api/v1/admin/speaker-submissions/{sub_pid}"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(admin_detail.status_code(), 200, "{}", admin_detail.text());
         let detail_app = &json_body(&admin_detail.text())["applicant"];
@@ -692,14 +692,14 @@ async fn api21_save_as_default_bio_skips_blank_bio_and_false_flag() {
 
         let set_default = request
             .patch("/api/v1/me")
-            .authorization_bearer(&spk_token)
+            .with_session(&spk_token)
             .json(&json!({ "default_speaker_bio": "Keep Existing Bio" }))
             .await;
         assert_eq!(set_default.status_code(), 200);
 
         let res_false = request
             .post(&format!("/api/v1/events/{ev_a}/speaker-submissions"))
-            .authorization_bearer(&spk_token)
+            .with_session(&spk_token)
             .json(&json!({
                 "topic_title": "One-off Event Talk",
                 "speaker_bio": "Temporary Event Bio",
@@ -711,7 +711,7 @@ async fn api21_save_as_default_bio_skips_blank_bio_and_false_flag() {
         let me_after_false = json_body(
             &request
                 .get("/api/v1/me")
-                .authorization_bearer(&spk_token)
+                .with_session(&spk_token)
                 .await
                 .text(),
         );
@@ -719,7 +719,7 @@ async fn api21_save_as_default_bio_skips_blank_bio_and_false_flag() {
 
         let res_blank = request
             .post(&format!("/api/v1/events/{ev_b}/speaker-submissions"))
-            .authorization_bearer(&spk_token)
+            .with_session(&spk_token)
             .json(&json!({
                 "topic_title": "Blank Bio Talk",
                 "speaker_bio": "   ",
@@ -731,7 +731,7 @@ async fn api21_save_as_default_bio_skips_blank_bio_and_false_flag() {
         let me_after_blank = json_body(
             &request
                 .get("/api/v1/me")
-                .authorization_bearer(&spk_token)
+                .with_session(&spk_token)
                 .await
                 .text(),
         );
@@ -765,7 +765,7 @@ async fn api21_concurrent_save_as_default_bio_submissions_do_not_deadlock() {
 
         let req_a = request
             .post(&format!("/api/v1/events/{ev_a}/speaker-submissions"))
-            .authorization_bearer(&spk_token)
+            .with_session(&spk_token)
             .json(&json!({
                 "topic_title": "Concurrent Talk A",
                 "speaker_bio": "Concurrent Bio A",
@@ -773,7 +773,7 @@ async fn api21_concurrent_save_as_default_bio_submissions_do_not_deadlock() {
             }));
         let req_b = request
             .post(&format!("/api/v1/events/{ev_b}/speaker-submissions"))
-            .authorization_bearer(&spk_token)
+            .with_session(&spk_token)
             .json(&json!({
                 "topic_title": "Concurrent Talk B",
                 "speaker_bio": "Concurrent Bio B",
@@ -787,7 +787,7 @@ async fn api21_concurrent_save_as_default_bio_submissions_do_not_deadlock() {
         let me_after = json_body(
             &request
                 .get("/api/v1/me")
-                .authorization_bearer(&spk_token)
+                .with_session(&spk_token)
                 .await
                 .text(),
         );
@@ -796,6 +796,82 @@ async fn api21_concurrent_save_as_default_bio_submissions_do_not_deadlock() {
             saved == "Concurrent Bio A" || saved == "Concurrent Bio B",
             "unexpected default_speaker_bio: {me_after}"
         );
+    })
+    .await;
+}
+
+/// CR-S1/CR-S2: API-21 reports `attendee_application_result` as `not_requested`, `created` or
+/// `already_exists`; the response of API-22 never carries it.
+#[tokio::test]
+#[serial]
+async fn cr_s1_s2_submit_reports_attendee_application_result() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "s12-admin@example.com").await;
+        let event_pid = insert_event(&ctx, admin.id, "published", &[]).await;
+        let reason = "Attending to learn production Rust and observability.";
+        let submit_path = format!("/api/v1/events/{event_pid}/speaker-submissions");
+
+        let mut tokens = Vec::new();
+        for n in 0..3 {
+            let email = format!("s12-user-{n}@example.com");
+            create_user(&ctx, &email, TEST_PASSWORD, true).await;
+            tokens.push(login(&request, &email, TEST_PASSWORD).await);
+        }
+
+        // not_requested: flag absent.
+        let r = request
+            .post(&submit_path)
+            .with_session(&tokens[0])
+            .json(&json!({ "topic_title": "Plain talk" }))
+            .await;
+        assert_eq!(r.status_code(), 201, "{}", r.text());
+        assert_eq!(
+            json_body(&r.text())["attendee_application_result"],
+            "not_requested"
+        );
+
+        // created: flag set, no attendee row yet.
+        let r = request
+            .post(&submit_path)
+            .with_session(&tokens[1])
+            .json(&json!({
+                "topic_title": "Talk plus attendee",
+                "apply_as_attendee": true,
+                "attendee_reason": reason,
+            }))
+            .await;
+        assert_eq!(r.status_code(), 201, "{}", r.text());
+        assert_eq!(
+            json_body(&r.text())["attendee_application_result"],
+            "created"
+        );
+
+        // already_exists: an attendee row exists before the speaker submit.
+        let a = request
+            .post(&format!("/api/v1/events/{event_pid}/registrations"))
+            .with_session(&tokens[2])
+            .json(&json!({ "reason": reason }))
+            .await;
+        assert_eq!(a.status_code(), 201, "{}", a.text());
+        let r = request
+            .post(&submit_path)
+            .with_session(&tokens[2])
+            .json(&json!({
+                "topic_title": "Talk with existing attendee",
+                "apply_as_attendee": true,
+                "attendee_reason": reason,
+            }))
+            .await;
+        assert_eq!(r.status_code(), 201, "{}", r.text());
+        assert_eq!(
+            json_body(&r.text())["attendee_application_result"],
+            "already_exists"
+        );
+
+        // The list view does not carry the submit-only key.
+        let (s, list) = get(&request, Some(&tokens[1]), ME, &[]).await;
+        assert_eq!(s, 200, "{list}");
+        assert!(list["data"][0].get("attendee_application_result").is_none());
     })
     .await;
 }

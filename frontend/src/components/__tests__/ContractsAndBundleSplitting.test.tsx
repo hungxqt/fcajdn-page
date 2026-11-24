@@ -11,14 +11,13 @@ import {
   isChunkLoadError,
 } from '../../lib/lazyRoute';
 import { extractPresignedDownloadUrl } from '../../lib/submissionFilesApi';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { AdminEventsPage } from '../../pages/admin/AdminEventsPage';
 import { AdminNotificationsPage } from '../../pages/admin/AdminNotificationsPage';
 import { AdminReviewQueuePage } from '../../pages/admin/AdminReviewQueuePage';
 import { ApplyToSpeakPage } from '../../pages/me/ApplyToSpeakPage';
 import {
-  isActiveAttendeeParticipationStatus,
   type AdminEmailView,
   type AdminEventSummaryView,
   type AdminEventView,
@@ -40,6 +39,7 @@ function makePublicEvent(overrides: Partial<EventView> = {}): EventView {
     id: 'ev-1',
     title: 'Rust Systems Workshop',
     description: 'Chi tiết sự kiện Rust.',
+    selection_criteria_note: null,
     status: 'published',
     starts_at: '2027-09-10T02:00:00Z',
     ends_at: '2027-09-10T06:00:00Z',
@@ -53,13 +53,13 @@ function makePublicEvent(overrides: Partial<EventView> = {}): EventView {
     capacity: 50,
     registered_count: 50,
     seats_remaining: 0,
+    registration_opens_at: null,
     registration_closes_at: null,
     registration_window: {
+      opens_at: null,
       closes_at: null,
       is_open: true,
-      waitlist_available: true,
     },
-    cancellation_deadline: null,
     speaker_application_window: {
       enabled: true,
       closes_at: null,
@@ -83,18 +83,10 @@ function makePublicEvent(overrides: Partial<EventView> = {}): EventView {
 function makeAdminEvent(overrides: Partial<AdminEventView> = {}): AdminEventView {
   return {
     ...makePublicEvent(),
-    venue_capacity_limit: null,
-    general_registered_count: 50,
-    extra_registered_count: 0,
-    total_registered_count: 50,
-    allocated_extra_count: 0,
-    active_allocated_extra_count: 0,
-    effective_capacity: 50,
-    eligible_general_pending_count: 4,
-    stalled_pending_count: 0,
+    venue_capacity_limit: 50,
     stale_pending_count: 0,
     pending_application_count: 4,
-    waitlisted_count: 7,
+    finalized_at: null,
     ...overrides,
   };
 }
@@ -112,9 +104,9 @@ function makeAdminEventSummary(overrides: Partial<AdminEventSummaryView> = {}): 
     capacity: full.capacity,
     registered_count: full.registered_count,
     seats_remaining: full.seats_remaining,
+    registration_opens_at: full.registration_opens_at,
     registration_closes_at: full.registration_closes_at,
     registration_window: full.registration_window,
-    cancellation_deadline: full.cancellation_deadline,
     speaker_application_window: full.speaker_application_window,
     speaker_materials_closes_at: full.speaker_materials_closes_at,
     max_speakers: full.max_speakers,
@@ -127,24 +119,16 @@ function makeAdminEventSummary(overrides: Partial<AdminEventSummaryView> = {}): 
     created_at: full.created_at,
     updated_at: full.updated_at,
     venue_capacity_limit: full.venue_capacity_limit,
-    general_registered_count: full.general_registered_count,
-    extra_registered_count: full.extra_registered_count,
-    total_registered_count: full.total_registered_count,
-    allocated_extra_count: full.allocated_extra_count,
-    active_allocated_extra_count: full.active_allocated_extra_count,
-    effective_capacity: full.effective_capacity,
-    eligible_general_pending_count: full.eligible_general_pending_count,
-    stalled_pending_count: full.stalled_pending_count,
     stale_pending_count: full.stale_pending_count,
     pending_application_count: full.pending_application_count,
-    waitlisted_count: full.waitlisted_count,
+    finalized_at: full.finalized_at,
     ...overrides,
   };
 }
 
 describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     try {
       window.sessionStorage.clear();
     } catch {
@@ -154,12 +138,12 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
 
   afterEach(() => {
     cleanup();
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 
   it('fixes AdminEmailView 6-field drift on AdminNotificationsPage (event link, last_error_code, failed_at, 0 inline styles)', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const rows: AdminEmailView[] = [
       {
         id: 'em-failed-1',
@@ -177,7 +161,7 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
       },
       {
         id: 'em-no-event',
-        notification_type: 'admin_stalled_pending_alert',
+        notification_type: 'admin_finalize_reminder',
         status: 'sent',
         recipient_email: 'a***@example.com',
         attempts: 1,
@@ -221,14 +205,13 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
     expect(container.querySelector('[style]')).toBeNull();
   });
 
-  it('fixes AdminEventSummaryView waitlisted_count badge on AdminEventsPage', async () => {
-    saveSession('admin-jwt', 3600);
+  it('shows AdminEventSummaryView pending review badge on AdminEventsPage', async () => {
+    setCsrfToken('csrf-admin');
     const items: AdminEventSummaryView[] = [
       makeAdminEventSummary({
-        id: 'ev-wait-1',
-        title: 'Sự kiện Có Danh Sách Chờ',
+        id: 'ev-curated-1',
+        title: 'Sự kiện Tuyển Chọn',
         pending_application_count: 4,
-        waitlisted_count: 7,
       }),
     ];
 
@@ -252,11 +235,10 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
     );
 
     expect(await screen.findByText('4 pending review')).toBeInTheDocument();
-    expect(screen.getByText('7 waitlisted')).toBeInTheDocument();
   });
 
-  it('fixes AdminEventDetailPage waitlist stat card, filter option, null-safe attendee email, and submissions fallback badges', async () => {
-    saveSession('admin-jwt', 3600);
+  it('renders AdminEventDetailPage filter counts, null-safe attendee email, and speaker proposals', async () => {
+    setCsrfToken('csrf-admin');
     const pubEv = makePublicEvent({ id: 'ev-det-1', title: 'Sự Kiện Chi Tiết', status: 'draft' });
     const adminSub: AdminSpeakerSubmissionSummaryView = {
       id: 'sub-1',
@@ -287,19 +269,21 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
       session_ends_at: null,
       session_room: null,
       slides_shared_publicly: false,
-      attendee_fallback: {
-        requested: true,
-        intent_status: 'requested',
-        effective_status: 'requested',
-        outcome_reason: null,
-        activated_registration_id: null,
-      },
       submitted_at: '2027-01-05T00:00:00Z',
       reviewed_at: null,
     };
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/admin/events/ev-det-1')) {
+        return jsonResponse(
+          makeAdminEvent({
+            id: 'ev-det-1',
+            title: 'Sự Kiện Chi Tiết',
+            status: pubEv.status,
+          }),
+        );
+      }
       if (url.endsWith('/api/v1/events/ev-det-1')) {
         return jsonResponse(pubEv);
       }
@@ -310,18 +294,8 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
             title: 'Sự Kiện Chi Tiết',
             status: 'published',
             pending_application_count: 6,
-            waitlisted_count: 9,
           }),
         );
-      }
-      if (url.includes('/capacity')) {
-        return jsonResponse({ error: 'not_found' }, 404);
-      }
-      if (url.includes('/extra-slots')) {
-        return jsonResponse({
-          data: [],
-          meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 },
-        });
       }
       if (url.includes('/registrations')) {
         return jsonResponse({
@@ -330,7 +304,6 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
               id: 'reg-null-email',
               status: 'registered',
               effective_status: 'registered',
-              capacity_source: 'general',
               applied_at: '2027-01-02T00:00:00Z',
               registered_at: '2027-01-03T00:00:00Z',
               checked_in_at: null,
@@ -344,14 +317,12 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
               application: null,
               review: {
                 can_approve: false,
-                can_approve_with_priority_override: false,
                 can_reject: false,
                 approve_blocked_reason: 'not_pending',
               },
             },
           ],
           summary: {
-            waitlisted: 9,
             pending: 6,
             registered: 40,
             checked_in: 0,
@@ -359,14 +330,6 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
             cancelled: 0,
             capacity: 50,
             seats_remaining: 10,
-            base_capacity: 50,
-            general_registered: 40,
-            extra_registered: 0,
-            allocated_extra: 0,
-            active_allocated_extra: 0,
-            expired_extra: 0,
-            effective_capacity: 50,
-            stalled_pending: 0,
             stale_pending_count: 0,
           },
           meta: { page: 1, page_size: 20, total_items: 1, total_pages: 1 },
@@ -396,25 +359,18 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
     const row = screen.getByText('Lê Ẩn Email').closest('tr')!;
     expect(within(row).getByText('—')).toBeInTheDocument();
 
-    // Stat card for waitlist + link
-    expect(screen.getByText('Waitlist')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Manage waitlist' })).toHaveAttribute(
-      'href',
-      '/admin/waitlist?event_id=ev-det-1',
-    );
     const statusFilter = screen.getByLabelText('Status') as HTMLSelectElement;
-    expect(statusFilter.querySelector('option[value="waitlisted"]')?.textContent).toBe(
-      'Waitlisted (9)',
+    expect(statusFilter.querySelector('option[value="pending"]')?.textContent).toBe(
+      'Pending review (6)',
     );
 
-    // Submissions tab shows attendee_fallback badge
     fireEvent.click(screen.getByRole('tab', { name: /Speaker proposals/i }));
-    expect(await screen.findByText('Fallback requested')).toBeInTheDocument();
+    expect(await screen.findByText('Async Rust Internals')).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
   });
 
-  it('renders attendee_fallback badge on AdminReviewQueuePage and simplifies DownloadUrlView extraction', async () => {
-    saveSession('admin-jwt', 3600);
+  it('renders AdminReviewQueuePage and simplifies DownloadUrlView extraction', async () => {
+    setCsrfToken('csrf-admin');
     expect(
       extractPresignedDownloadUrl({
         url: 'https://example.test/legacy',
@@ -423,7 +379,7 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
       }),
     ).toBe('https://example.test/canonical');
 
-    const subWithFallback: AdminSpeakerSubmissionSummaryView = {
+    const subItem: AdminSpeakerSubmissionSummaryView = {
       id: 'sub-q-1',
       event: {
         id: 'ev-1',
@@ -452,13 +408,6 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
       session_ends_at: null,
       session_room: null,
       slides_shared_publicly: false,
-      attendee_fallback: {
-        requested: false,
-        intent_status: 'activated',
-        effective_status: 'activated',
-        outcome_reason: 'created_waitlisted',
-        activated_registration_id: 'reg-w-1',
-      },
       submitted_at: '2027-01-01T00:00:00Z',
       reviewed_at: '2027-01-02T00:00:00Z',
     };
@@ -467,7 +416,7 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
       const url = typeof input === 'string' ? input : input.toString();
       if (url.includes('/api/v1/admin/speaker-submissions')) {
         return jsonResponse({
-          data: [subWithFallback],
+          data: [subItem],
           meta: { page: 1, page_size: 20, total_items: 1, total_pages: 1 },
         });
       }
@@ -483,25 +432,17 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
     );
 
     expect(await screen.findByText('Zero-Drift Contracts')).toBeInTheDocument();
-    expect(screen.getByText('Fallback registration created')).toBeInTheDocument();
   });
 
-  it('blocks waitlisted attendees on ApplyToSpeakPage with leave-waitlist guidance before form entry', async () => {
-    expect(isActiveAttendeeParticipationStatus('registered')).toBe(true);
-    expect(isActiveAttendeeParticipationStatus('pending')).toBe(true);
-    expect(isActiveAttendeeParticipationStatus('waitlisted')).toBe(true);
-    expect(isActiveAttendeeParticipationStatus('rejected')).toBe(false);
-    expect(isActiveAttendeeParticipationStatus('cancelled')).toBe(false);
-    expect(isActiveAttendeeParticipationStatus(null)).toBe(false);
-
-    saveSession('wl-jwt', 3600);
+  it('allows pending attendees to open the speaker submission wizard on ApplyToSpeakPage', async () => {
+    setCsrfToken('csrf-pending-att');
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {
         return jsonResponse({
-          id: 'u-wl',
-          email: 'wl@example.com',
-          name: 'Waitlisted User',
+          id: 'u-att',
+          email: 'att@example.com',
+          name: 'Pending Attendee',
           role: 'user',
           status: 'active',
           email_verified: true,
@@ -518,22 +459,39 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
           github_url: null,
           linkedin_url: null,
           website_url: null,
+          profile: {
+            occupation_status: null,
+            school_name: null,
+            cloud_experience_band: null,
+            job_title: null,
+            company_name: null,
+            linkedin_url: null,
+            facebook_url: null,
+            complete: true,
+            missing_fields: [],
+          },
         });
       }
-      if (url === '/api/v1/events/ev-wl') {
+      if (url === '/api/v1/events/ev-att') {
         return jsonResponse(
           makePublicEvent({
-            id: 'ev-wl',
+            id: 'ev-att',
             viewer: {
               can_manage: false,
-              can_join_waitlist: false,
+              attendee_participation: {
+                type: 'attendee',
+                status: 'pending',
+                effective_status: 'pending',
+                registration_id: 'reg-att-1',
+                submission_id: null,
+              },
+              speaker_participation: null,
               participation: {
                 type: 'attendee',
-                status: 'waitlisted',
-                effective_status: 'waitlisted',
-                registration_id: 'reg-wl-1',
+                status: 'pending',
+                effective_status: 'pending',
+                registration_id: 'reg-att-1',
                 submission_id: null,
-                waitlist_position: 3,
               },
             },
           }),
@@ -544,7 +502,7 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
 
     render(
       <AuthProvider>
-        <MemoryRouter initialEntries={['/events/ev-wl/apply']}>
+        <MemoryRouter initialEntries={['/events/ev-att/apply']}>
           <Routes>
             <Route path="/events/:eventId/apply" element={<ApplyToSpeakPage />} />
           </Routes>
@@ -552,13 +510,7 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
       </AuthProvider>,
     );
 
-    expect(
-      await screen.findByText(/You are on the waitlist for this event/i),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole('link', { name: 'Return to event to leave waitlist' }),
-    ).toHaveAttribute('href', '/events/ev-wl');
-    expect(screen.queryByLabelText(/Topic title/i)).not.toBeInTheDocument();
+    expect(await screen.findByLabelText(/Topic title/i)).toBeInTheDocument();
   });
 
   it('guards lazy /admin/events for guests & non-admins and resolves Suspense for authenticated admins', async () => {
@@ -576,7 +528,7 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
     vi.restoreAllMocks();
 
     // 2. Non-admin member is blocked by RequireAdmin before lazy route mounts
-    saveSession('member-jwt', 3600);
+    setCsrfToken('csrf-member');
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {
@@ -611,11 +563,11 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
     );
     expect(await screen.findByText('Access denied')).toBeInTheDocument();
     memberView.unmount();
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
 
     // 3. Authenticated admin resolves lazy route inside Suspense
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {

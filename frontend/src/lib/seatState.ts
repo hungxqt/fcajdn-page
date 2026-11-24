@@ -3,21 +3,12 @@ import { eventStatusText } from '@/lib/eventFormat';
 
 export type SeatTone = 'success' | 'warning' | 'error' | 'neutral';
 
-const LOW_SEAT_COUNT = 10;
-const LOW_SEAT_RATIO = 0.2;
-
-/** Seat availability label and colour tone for event cards. */
+/** Public event cards show registration state, never internal attendee counts. */
 export function seatState(event: EventSummaryView): { text: string; tone: SeatTone } {
   if (event.status !== 'published') return { text: eventStatusText(event.status), tone: 'neutral' };
-  const remaining = event.seats_remaining;
-  if (remaining <= 0) {
-    return event.registration_window?.waitlist_available
-      ? { text: 'Waitlist open', tone: 'warning' }
-      : { text: 'Full', tone: 'error' };
-  }
-  const label = `${remaining} ${remaining === 1 ? 'spot' : 'spots'} left`;
-  const low = remaining <= LOW_SEAT_COUNT || (event.capacity > 0 && remaining / event.capacity <= LOW_SEAT_RATIO);
-  return low ? { text: `Only ${label}`, tone: 'warning' } : { text: label, tone: 'success' };
+  return event.registration_window?.is_open
+    ? { text: 'Applications open', tone: 'success' }
+    : { text: 'Applications closed', tone: 'neutral' };
 }
 
 export const seatToneClass: Record<SeatTone, string> = {

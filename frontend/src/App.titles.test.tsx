@@ -6,7 +6,7 @@ import {
   DEFAULT_DOCUMENT_TITLE,
   resetDocumentTitleTrackerForTest,
 } from './lib/useDocumentTitle';
-import { clearSession, saveSession } from './lib/storage';
+import { clearCsrfToken, setCsrfToken } from './lib/csrf';
 
 const PUBLIC_EVENT = {
   id: 'ev-pub-1',
@@ -26,7 +26,6 @@ const PUBLIC_EVENT = {
   registered_count: 10,
   seats_remaining: 50,
   registration_closes_at: null,
-  cancellation_deadline: null,
   registration_window: {
     is_open: true,
     closes_at: null,
@@ -104,7 +103,9 @@ function installFetchMock(role: 'guest' | 'user' | 'admin') {
 
     if (url === '/api/v1/events/ev-pub-1') return jsonResp(PUBLIC_EVENT);
     if (url === '/api/v1/events/ev-canc-1') return jsonResp(CANCELLED_EVENT);
-    if (url === '/api/v1/events/ev-admin-1') return jsonResp(ADMIN_EVENT);
+    if (url === '/api/v1/events/ev-admin-1' || url === '/api/v1/admin/events/ev-admin-1') {
+      return jsonResp(ADMIN_EVENT);
+    }
     if (url === '/api/v1/events/ev-missing') {
       return jsonResp({ error: 'not_found', description: 'Không tìm thấy' }, 404);
     }
@@ -145,12 +146,40 @@ function installFetchMock(role: 'guest' | 'user' | 'admin') {
     if (url === '/api/v1/notification-preferences/unsubscribe') {
       return jsonResp({ status: 'unsubscribed' });
     }
-    if (url === '/api/v1/me/participations/part-1/ticket') {
+    if (url.startsWith('/api/v1/me/registrations')) {
+      return jsonResp({
+        data: [
+          {
+            id: 'part-1',
+            status: 'registered',
+            effective_status: 'registered',
+            applied_at: '2027-01-10T00:00:00Z',
+            registered_at: '2027-01-11T00:00:00Z',
+            cancelled_at: null,
+            can_cancel_until: null,
+            application: { reason: 'Learn Rust', reviewed_at: null },
+            event: {
+              id: 'ev-pub-1',
+              title: 'Workshop Rust Cơ Bản',
+              status: 'published',
+              starts_at: '2027-08-15T02:00:00Z',
+              ends_at: '2027-08-15T06:00:00Z',
+            },
+          },
+        ],
+        meta: { page: 1, page_size: 100, total_pages: 1, total_items: 1 },
+      });
+    }
+    if (url.startsWith('/api/v1/me/speaker-submissions') && !url.includes('/sub-1')) {
+      return jsonResp(paginatedEmpty());
+    }
+    if (url === '/api/v1/me/participations/part-1/ticket' || url === '/api/v1/me/participations/part-spk-1/ticket') {
+      const isSpeaker = url.includes('part-spk-1');
       return jsonResp({
         ticket_id: '00129C10BD63E08452AC',
         qr_payload: 'EH1:00129C10BD63E08452AC',
-        participation_id: 'part-1',
-        participant: { name: 'Nguyễn Văn Member', type: 'attendee' },
+        participation_id: isSpeaker ? 'part-spk-1' : 'part-1',
+        participant: { name: 'Nguyễn Văn Member', type: isSpeaker ? 'speaker' : 'attendee' },
         event: {
           id: 'ev-pub-1',
           title: 'Community Rust & React Sharing',
@@ -414,7 +443,7 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
 
   beforeEach(() => {
     window.localStorage.clear();
-    clearSession();
+    clearCsrfToken();
     resetDocumentTitleTrackerForTest();
     document.title = DEFAULT_DOCUMENT_TITLE;
     cspViolations = [];
@@ -425,7 +454,7 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     window.removeEventListener('securitypolicyviolation', onCspViolation);
     expect(cspViolations).toHaveLength(0);
     cleanup();
-    clearSession();
+    clearCsrfToken();
     window.localStorage.clear();
     vi.restoreAllMocks();
   });
@@ -466,19 +495,21 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
   });
 
   const memberCases: Array<[string, string]> = [
-    ['/me', 'My tickets — FCAJ Da Nang'],
+    ['/me', 'My events — FCAJ Da Nang'],
+    ['/me/events/ev-pub-1', 'Workshop Rust Cơ Bản — My events — FCAJ Da Nang'],
     ['/settings/notifications', 'Account settings — FCAJ Da Nang'],
     ['/me/email-ownership', 'Verify email ownership — FCAJ Da Nang'],
     ['/me/email-change', 'Confirm email change — FCAJ Da Nang'],
     ['/events/ev-pub-1/apply', 'Apply to speak: Workshop Rust Cơ Bản — FCAJ Da Nang'],
-    ['/me/participations', 'My participations — FCAJ Da Nang'],
-    ['/me/participations?tab=submissions', 'My speaker submissions — FCAJ Da Nang'],
-    ['/me/participations/part-1/ticket', 'Event ticket: Community Rust & React Sharing — FCAJ Da Nang'],
+    ['/me/participations', 'My events — FCAJ Da Nang'],
+    ['/me/participations?tab=history', 'My events — FCAJ Da Nang'],
+    ['/me/participations/part-1/ticket', 'Workshop Rust Cơ Bản — My events — FCAJ Da Nang'],
+    ['/me/participations/part-spk-1/ticket', 'Event ticket: Community Rust & React Sharing — FCAJ Da Nang'],
     ['/me/submissions/sub-1', 'Loco Framework Patterns — My submission — FCAJ Da Nang'],
   ];
 
   it.each(memberCases)('authenticated member route %s sets document.title = %s without leaking PII/tickets', async (path, expectedTitle) => {
-    saveSession('member-jwt', 3600);
+    setCsrfToken('csrf-member');
     installFetchMock('user');
 
     render(
@@ -503,7 +534,6 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     ['/admin/check-in', 'Event check-in — FCAJ Da Nang'],
     ['/admin/registrations', 'Attendee review queue — FCAJ Da Nang'],
     ['/admin/registrations/reg-1', 'Application: Trần Thảo Vy — FCAJ Da Nang'],
-    ['/admin/waitlist', 'Waitlist management — FCAJ Da Nang'],
     ['/admin/review', 'Speaker review queue — FCAJ Da Nang'],
     ['/admin/submissions/sub-admin-1', 'Review speaker: Loco Framework Patterns — FCAJ Da Nang'],
     ['/admin/users', 'Manage users — FCAJ Da Nang'],
@@ -515,7 +545,7 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
   ];
 
   it.each(adminCases)('admin route %s sets document.title = %s without leaking PII/emails', async (path, expectedTitle) => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     installFetchMock('admin');
 
     render(
@@ -539,6 +569,9 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     let resolveEvent: ((res: Response) => void) | undefined;
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') {
+        return jsonResp({ error: 'unauthorized', description: 'Unauthorized' }, 401);
+      }
       if (url === '/api/v1/events/ev-pub-1') {
         return new Promise<Response>((res) => {
           resolveEvent = res;
@@ -603,7 +636,7 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     expect(document.documentElement.getAttribute('lang')).toBe('en');
     guestView.unmount();
 
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     resetDocumentTitleTrackerForTest();
     installFetchMock('admin');
 

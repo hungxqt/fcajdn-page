@@ -4,7 +4,7 @@
 //! - F1: In-Place Table Rename (`event_registrations` -> `event_participations`) (5 tests)
 //! - F2: Schema Expansion for `events` (5 tests)
 //! - F3: `speaker_submissions` Table & Composite FK (5 tests)
-//! - F4: Partial Unique Index `uq_event_participations_active` (5 tests)
+//! - F4: Partial unique indexes `uq_ep_active_*_per_event_user` (5 tests)
 //! - F5: Legacy `speaker_id` Backfill (5 tests)
 //! - F6: User Role Migration (5 tests)
 //! - F7: Slide Metadata Table `speaker_submission_files` (5 tests)
@@ -402,7 +402,7 @@ async fn test_f03_05_tags_array_and_duration() {
 }
 
 // =================================================================================================
-// F4: Partial Unique Index `uq_event_participations_active`
+// F4: Partial unique indexes `uq_ep_active_attendee_per_event_user` / `uq_ep_active_speaker_per_event_user`
 // =================================================================================================
 
 #[tokio::test]
@@ -414,20 +414,23 @@ async fn test_f04_01_allows_one_active_attendee() {
 
         let stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "SELECT indexdef FROM pg_indexes WHERE tablename = 'event_participations' AND indexname = 'uq_event_participations_active'",
+            "SELECT indexdef FROM pg_indexes WHERE tablename = 'event_participations' AND indexname = 'uq_ep_active_attendee_per_event_user'",
             vec![],
         );
         let row = ctx.db.query_one_raw(stmt).await.expect("query index");
         assert!(
             row.is_some(),
-            "Requirement F4: Index 'uq_event_participations_active' must exist"
+            "Requirement F4: Index 'uq_ep_active_attendee_per_event_user' must exist"
         );
         let def: String = row.unwrap().try_get_by_index(0).unwrap_or_default();
         assert!(
             def.contains("UNIQUE INDEX") && def.contains("event_id, user_id"),
-            "Requirement F4: uq_event_participations_active must be UNIQUE on (event_id, user_id): {def}"
+            "Requirement F4: uq_ep_active_attendee_per_event_user must be UNIQUE on (event_id, user_id): {def}"
         );
-        assert!(!user.token.is_empty(), "User token available for test setup: {event_id}");
+        assert!(
+            !user.session.secret.is_empty(),
+            "User session available for test setup: {event_id}"
+        );
     })
     .await;
 }
@@ -438,15 +441,15 @@ async fn test_f04_02_allows_one_active_speaker() {
     run_test(|_server, ctx| async move {
         let stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "SELECT indexdef FROM pg_indexes WHERE tablename = 'event_participations' AND indexname = 'uq_event_participations_active'",
+            "SELECT indexdef FROM pg_indexes WHERE tablename = 'event_participations' AND indexname = 'uq_ep_active_speaker_per_event_user'",
             vec![],
         );
         let row = ctx.db.query_one_raw(stmt).await.expect("query index");
         assert!(row.is_some(), "Requirement F4: Partial unique index must exist");
         let def: String = row.unwrap().try_get_by_index(0).unwrap_or_default();
         assert!(
-            def.contains("registered") && def.contains("pending") && def.contains("approved"),
-            "Requirement F4: Index predicate must cover active statuses ('registered', 'pending', 'approved'): {def}"
+            def.contains("revision_requested") && def.contains("pending") && def.contains("approved"),
+            "Requirement F4: Index predicate must cover active statuses ('pending', 'revision_requested', 'approved'): {def}"
         );
     })
     .await;
@@ -520,7 +523,7 @@ async fn test_f04_05_allows_multiple_cancelled_or_withdrawn() {
     run_test(|_server, ctx| async move {
         let stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "SELECT indexdef FROM pg_indexes WHERE tablename = 'event_participations' AND indexname = 'uq_event_participations_active'",
+            "SELECT indexdef FROM pg_indexes WHERE tablename = 'event_participations' AND indexname = 'uq_ep_active_speaker_per_event_user'",
             vec![],
         );
         let row = ctx.db.query_one_raw(stmt).await.expect("query index");

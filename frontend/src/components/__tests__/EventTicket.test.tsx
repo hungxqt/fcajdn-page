@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import QrScanner from 'qr-scanner';
 import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
 import { EventTicket } from '../tickets/EventTicket';
-import { MyParticipationsPage } from '../../pages/me/MyParticipationsPage';
+import { MyEventsPage } from '../../pages/me/MyEventsPage';
 import { MySubmissionDetailPage } from '../../pages/me/MySubmissionDetailPage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { TicketView } from '../../types/api';
 
 function sampleTicket(overrides: Partial<TicketView> = {}): TicketView {
@@ -197,7 +197,7 @@ describe('Participant Ticket UI (Task 4)', () => {
   beforeEach(() => {
     document.documentElement.style.setProperty('--color-surface-base', '#ffffff');
     document.documentElement.style.setProperty('--color-surface-inverse', '#000000');
-    clearSession();
+    clearCsrfToken();
     localStorage.clear();
     sessionStorage.clear();
   });
@@ -206,7 +206,7 @@ describe('Participant Ticket UI (Task 4)', () => {
     document.documentElement.style.removeProperty('--color-surface-base');
     document.documentElement.style.removeProperty('--color-surface-inverse');
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
     localStorage.clear();
     sessionStorage.clear();
   });
@@ -288,8 +288,8 @@ describe('Participant Ticket UI (Task 4)', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(/Ticket code copied/i);
   });
 
-  it('uses participation_id on speaker links, registration id on attendee links, hides ticket links on pending rows, and avoids per-row ticket fetches', async () => {
-    saveSession('user-jwt', 3600);
+  it('links My events cards to the event view (speaker links keep participation_id), hides ticket links on pending rows, and avoids per-row ticket fetches', async () => {
+    setCsrfToken('csrf-user');
     const fetchedUrls: string[] = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -434,36 +434,28 @@ describe('Participant Ticket UI (Task 4)', () => {
     });
 
     const { unmount } = render(
-      <MemoryRouter initialEntries={['/me/participations']}>
+      <MemoryRouter initialEntries={['/me']}>
         <Routes>
-          <Route path="/me/participations" element={<MyParticipationsPage />} />
+          <Route path="/me" element={<MyEventsPage />} />
         </Routes>
       </MemoryRouter>,
     );
 
     expect(await screen.findByText('Confirmed Event')).toBeInTheDocument();
-    const attendeeTicketLinks = screen.getAllByRole('link', { name: /View ticket/i });
-    expect(attendeeTicketLinks).toHaveLength(1);
-    expect(attendeeTicketLinks[0]).toHaveAttribute(
-      'href',
-      '/me/participations/part-att-ok/ticket',
-    );
+    // Registered attendee: "Show ticket" goes to the event view; the pending row has none. The speaker entry
+    // of the same event is on the same card.
+    const showTicketLinks = screen.getAllByRole('link', { name: /Show ticket/i });
+    expect(showTicketLinks).toHaveLength(1);
+    expect(showTicketLinks[0]).toHaveAttribute('href', '/me/events/ev-1#ticket');
     expect(screen.queryByRole('img', { name: 'Ticket QR code 00129C10BD63E08452AC' })).toBeNull();
+    expect(screen.getAllByRole('article')).toHaveLength(2);
 
-    const participationNavigation = screen.getByRole('navigation', { name: 'Account' });
-    const submissionsLink = within(participationNavigation).getByRole('link', { name: /My proposals/i });
-    expect(submissionsLink).not.toHaveAttribute('aria-current');
-    fireEvent.click(submissionsLink);
-    expect(within(participationNavigation).getByRole('link', { name: /My proposals/i })).toHaveAttribute('aria-current', 'page');
-    expect(await screen.findByText('Approved Rust Talk')).toBeInTheDocument();
-    expect(screen.getByText('Pending Rust Talk')).toBeInTheDocument();
-
-    const speakerTicketLinks = screen.getAllByRole('link', { name: /View ticket/i });
-    expect(speakerTicketLinks).toHaveLength(1);
-    expect(speakerTicketLinks[0]).toHaveAttribute(
-      'href',
-      '/me/participations/part-spk-real-uuid/ticket',
-    );
+    // Speaker proposals are managed on the existing submission page.
+    const manageLinks = screen.getAllByRole('link', { name: /Manage proposal and slides/i });
+    expect(manageLinks.map((link) => link.getAttribute('href'))).toEqual([
+      '/me/submissions/sub-approved-id',
+      '/me/submissions/sub-pending-id',
+    ]);
     expect(fetchedUrls.some((u) => u.includes('/ticket'))).toBe(false);
     unmount();
 
@@ -483,7 +475,7 @@ describe('Participant Ticket UI (Task 4)', () => {
   });
 
   it('handles ticket_not_issued, another-owner 404, visibility/focus revalidation, abort on unmount, zero storage persistence, and clears ticket on logout', async () => {
-    saveSession('owner-jwt', 3600);
+    setCsrfToken('csrf-owner');
     let ticketFetches = 0;
     const signals: AbortSignal[] = [];
 
@@ -536,6 +528,37 @@ describe('Participant Ticket UI (Task 4)', () => {
           { status: 200 },
         );
       }
+      if (url.startsWith('/api/v1/me/registrations')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'part-valid',
+                status: 'registered',
+                effective_status: 'registered',
+                registered_at: '2026-12-01T00:00:00Z',
+                cancelled_at: null,
+                can_cancel_until: null,
+                event: {
+                  id: '5b166c36-f283-41c4-8fc2-7a034348c98d',
+                  title: 'Community Rust & React Sharing',
+                  status: 'published',
+                  starts_at: '2026-12-20T02:00:00Z',
+                  ends_at: '2026-12-20T05:00:00Z',
+                },
+              },
+            ],
+            meta: { page: 1, page_size: 100, total_pages: 1, total_items: 1 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith('/api/v1/me/speaker-submissions')) {
+        return new Response(
+          JSON.stringify({ data: [], meta: { page: 1, page_size: 100, total_pages: 0, total_items: 0 } }),
+          { status: 200 },
+        );
+      }
       if (url.startsWith('/api/v1/events')) {
         return new Response(
           JSON.stringify({
@@ -574,9 +597,9 @@ describe('Participant Ticket UI (Task 4)', () => {
     expect(screen.queryByLabelText('Ticket code 0012 9C10 BD63 E084 52AC')).toBeNull();
     otherView.unmount();
 
-    // 3. Valid ticket -> revalidates on visibility restore, never persists in storage, clears on logout
+    // 3. Valid ticket in the event view -> revalidates on visibility restore, never persists in storage, clears on logout
     const validView = render(
-      <MemoryRouter initialEntries={['/me/participations/part-valid/ticket']}>
+      <MemoryRouter initialEntries={['/me/events/5b166c36-f283-41c4-8fc2-7a034348c98d']}>
         <AuthProvider>
           <AppRoutes />
         </AuthProvider>

@@ -16,8 +16,8 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    create_admin, create_user, execute, insert_event, login, registration_insert_sql, row,
-    TEST_PASSWORD,
+    create_admin, create_user, execute, fetch_guest_csrf, insert_event, login,
+    registration_insert_sql, row, TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 const VALID_REASON: &str = "Attending to learn production Rust and observability.";
@@ -35,14 +35,14 @@ struct Reply {
     location: Option<String>,
 }
 
-async fn apply(request: &TestServer, token: &str, event: &str) -> Reply {
+async fn apply(request: &TestServer, token: &TestSession, event: &str) -> Reply {
     apply_json(request, token, event, &json!({ "reason": VALID_REASON })).await
 }
 
-async fn apply_json(request: &TestServer, token: &str, event: &str, body: &Value) -> Reply {
+async fn apply_json(request: &TestServer, token: &TestSession, event: &str, body: &Value) -> Reply {
     let response = request
         .post(&format!("/api/v1/events/{event}/registrations"))
-        .authorization_bearer(token)
+        .with_session(token)
         .json(body)
         .await;
     Reply {
@@ -56,7 +56,7 @@ async fn apply_json(request: &TestServer, token: &str, event: &str, body: &Value
 
 async fn approve(
     request: &TestServer,
-    token: &str,
+    token: &TestSession,
     registration: &str,
     note: Option<&str>,
 ) -> Reply {
@@ -64,7 +64,7 @@ async fn approve(
         .post(&format!(
             "/api/v1/admin/registrations/{registration}/approve"
         ))
-        .authorization_bearer(token);
+        .with_session(token);
     if let Some(n) = note {
         req = req.json(&json!({ "review_note": n }));
     }
@@ -76,12 +76,17 @@ async fn approve(
     }
 }
 
-async fn reject(request: &TestServer, token: &str, registration: &str, note: &str) -> Reply {
+async fn reject(
+    request: &TestServer,
+    token: &TestSession,
+    registration: &str,
+    note: &str,
+) -> Reply {
     let response = request
         .post(&format!(
             "/api/v1/admin/registrations/{registration}/reject"
         ))
-        .authorization_bearer(token)
+        .with_session(token)
         .json(&json!({ "review_note": note }))
         .await;
     Reply {
@@ -91,10 +96,10 @@ async fn reject(request: &TestServer, token: &str, registration: &str, note: &st
     }
 }
 
-async fn cancel(request: &TestServer, token: &str, registration: &str) -> Reply {
+async fn cancel(request: &TestServer, token: &TestSession, registration: &str) -> Reply {
     let response = request
         .post(&format!("/api/v1/me/registrations/{registration}/cancel"))
-        .authorization_bearer(token)
+        .with_session(token)
         .await;
     Reply {
         status: response.status_code().as_u16(),
@@ -108,13 +113,13 @@ fn code(reply: &Reply) -> &str {
 }
 
 /// A verified user and a token.
-async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, String) {
+async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, TestSession) {
     let u = create_user(ctx, email, TEST_PASSWORD, true).await;
     (u.id, login(request, email, TEST_PASSWORD).await)
 }
 
 /// A verified admin (`reviewer`) and a token.
-async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, String) {
+async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, TestSession) {
     let u = create_admin(ctx, email).await;
     (u.id, login(request, email, TEST_PASSWORD).await)
 }
@@ -207,16 +212,15 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
                 "applied_at",
                 "can_cancel_until",
                 "cancelled_at",
+                "closed_reason",
                 "effective_status",
                 "event",
                 "id",
                 "registered_at",
-                "status",
-                "waitlist_position"
+                "status"
             ]
         );
         assert_eq!(body["status"], "pending");
-        assert_eq!(body["waitlist_position"], Value::Null);
         assert_eq!(body["effective_status"], "pending");
         assert!(body["applied_at"].as_str().unwrap().ends_with('Z'));
         assert_eq!(body["registered_at"], Value::Null);
@@ -228,12 +232,7 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
             body["application"],
             json!({
                 "reason": VALID_REASON,
-                "source_type": "direct",
-                "source_speaker_submission_id": null,
-                "waitlisted_at": null,
-                "promoted_at": null,
-                "reviewed_at": null,
-                "review_note": null
+                "reviewed_at": null
             })
         );
         let mut event_keys: Vec<&str> = body["event"]
@@ -254,12 +253,12 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
         // API-15 still shows registered_count = 0, seats_remaining = 5, viewer pending.
         let ev_resp = request
             .get(&format!("/api/v1/events/{event}"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .await;
         assert_eq!(ev_resp.status_code(), 200);
         let ev_body = json_body(&ev_resp.text());
-        assert_eq!(ev_body["registered_count"], 0);
-        assert_eq!(ev_body["seats_remaining"], 5);
+        assert!(ev_body["registered_count"].is_null());
+        assert!(ev_body["seats_remaining"].is_null());
         assert_eq!(ev_body["viewer"]["participation"]["status"], "pending");
         assert_eq!(ev_body["viewer"]["participation"]["registration_id"], id);
 
@@ -291,7 +290,7 @@ async fn tc_app_02_apply_validates_reason_and_ignores_extra_fields() {
         let path = format!("/api/v1/events/{event}/registrations");
 
         // Missing field / invalid JSON -> 400 invalid_request.
-        let r_empty = request.post(&path).authorization_bearer(&token).await;
+        let r_empty = request.post(&path).with_session(&token).await;
         assert_eq!(r_empty.status_code(), 400);
         assert_eq!(json_body(&r_empty.text())["error"], "invalid_request");
 
@@ -384,15 +383,11 @@ async fn tc_app_03_pending_applications_may_exceed_capacity_without_affecting_co
 
 #[tokio::test]
 #[serial]
-async fn can_cancel_until_switches_from_starts_at_to_cancellation_deadline_after_approval() {
+async fn can_cancel_until_stays_the_event_start_after_approval() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, token) = user(&request, &ctx, "an@example.com").await;
         let (_, admin_token) = admin(&request, &ctx, "rev@example.com").await;
-        let event = published(
-            &ctx,
-            &[("cancellation_deadline", "now() + interval '12 hours'")],
-        )
-        .await;
+        let event = published(&ctx, &[]).await;
         let pending = apply(&request, &token, &event).await;
         assert_eq!(pending.status, 201, "{}", pending.body);
         assert_eq!(
@@ -406,12 +401,13 @@ async fn can_cancel_until_switches_from_starts_at_to_cancellation_deadline_after
 
         let show = request
             .get(&format!("/api/v1/me/registrations/{reg_id}"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .await;
         assert_eq!(show.status_code(), 200);
         let body = json_body(&show.text());
         assert_eq!(body["status"], "registered");
-        let want = row(&ctx, &event).await.cancellation_deadline.unwrap();
+        // No cancellation deadline in the curated model: the limit stays the event start.
+        let want = row(&ctx, &event).await.starts_at;
         assert_eq!(
             body["can_cancel_until"],
             want.to_utc()
@@ -520,7 +516,7 @@ async fn applying_twice_reports_already_applied_then_already_registered_with_id(
 
 #[tokio::test]
 #[serial]
-async fn a_full_event_rejects_new_applications_and_active_conflicts_win_over_event_full() {
+async fn a_full_event_still_accepts_applications_and_duplicates_conflict() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, t1) = user(&request, &ctx, "a1@example.com").await;
         let (_, t2) = user(&request, &ctx, "a2@example.com").await;
@@ -546,9 +542,10 @@ async fn a_full_event_rejects_new_applications_and_active_conflicts_win_over_eve
             200
         );
 
-        // t3 (fresh) hits event_full.
+        // Capacity is advisory: a fresh applicant is accepted as pending even when the target is reached.
         let full = apply(&request, &t3, &event).await;
-        assert_eq!((full.status, code(&full)), (409, "event_full"));
+        assert_eq!(full.status, 201, "{}", full.body);
+        assert_eq!(full.body["status"], "pending");
 
         // t1 (registered) hits already_registered and t2 (pending) hits already_applied before event_full.
         let dup_reg = apply(&request, &t1, &event).await;
@@ -590,7 +587,7 @@ async fn tc_app_13_reapplying_after_withdraw_reject_or_legacy_cancel_creates_new
         assert_eq!(r1_again.body["status"], "pending");
         assert_ne!(r1_again.body["id"], id1);
 
-        // u2 is rejected, then reapplies.
+        // u2 is rejected: under immediate visible rejection, u2 can re-apply (creates a new pending row).
         let r2 = apply(&request, &t2, &event).await;
         let id2 = r2.body["id"].as_str().unwrap();
         assert_eq!(
@@ -640,15 +637,18 @@ async fn tc_app_13_reapplying_after_withdraw_reject_or_legacy_cancel_creates_new
 async fn tc_app_14_reapplication_limit_blocks_sixth_application() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, t1) = user(&request, &ctx, "limit@example.com").await;
-        let (_, admin_token) = admin(&request, &ctx, "rev@example.com").await;
         let event = published(&ctx, &[]).await;
 
         for attempt in 0..5 {
             let applied = apply(&request, &t1, &event).await;
             assert_eq!(applied.status, 201, "attempt {attempt}: {}", applied.body);
             let id = applied.body["id"].as_str().unwrap();
-            let rejected = reject(&request, &admin_token, id, "Retry with more details.").await;
-            assert_eq!(rejected.status, 200, "attempt {attempt}: {}", rejected.body);
+            let withdrawn = cancel(&request, &t1, id).await;
+            assert_eq!(
+                withdrawn.status, 200,
+                "attempt {attempt}: {}",
+                withdrawn.body
+            );
         }
 
         let sixth = apply(&request, &t1, &event).await;
@@ -663,10 +663,10 @@ async fn tc_app_14_reapplication_limit_blocks_sixth_application() {
     .await;
 }
 
-/// TC-APP-15: cross-role conflicts with speaker submissions while rejected speaker submissions do not block.
+/// TC-APP-15: attendee applications and speaker proposals are independent while pending.
 #[tokio::test]
 #[serial]
-async fn tc_app_15_speaker_attendee_conflict_and_nonblocking_rejected_speaker() {
+async fn tc_app_15_attendee_and_speaker_applications_are_independent() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, t1) = user(&request, &ctx, "sp1@example.com").await;
         let (_, t2) = user(&request, &ctx, "att2@example.com").await;
@@ -677,7 +677,7 @@ async fn tc_app_15_speaker_attendee_conflict_and_nonblocking_rejected_speaker() 
         // u1 submits a pending speaker proposal.
         let sub_resp = request
             .post(&format!("/api/v1/events/{event}/speaker-submissions"))
-            .authorization_bearer(&t1)
+            .with_session(&t1)
             .json(&json!({
                 "topic_title": "Async Rust in Prod",
                 "topic_description": "Talk about async runtime metrics.",
@@ -689,22 +689,19 @@ async fn tc_app_15_speaker_attendee_conflict_and_nonblocking_rejected_speaker() 
         assert_eq!(sub_resp.status_code(), 201, "{}", sub_resp.text());
         let sub_pid = json_body(&sub_resp.text())["id"].as_str().unwrap().to_string();
 
-        // u1 cannot apply as attendee while speaker proposal is pending.
-        let conflict1 = apply(&request, &t1, &event).await;
-        assert_eq!(
-            (conflict1.status, code(&conflict1)),
-            (409, "participation_conflict")
-        );
-        assert_eq!(conflict1.body["errors"]["participation_type"], "speaker");
-        assert_eq!(conflict1.body["errors"]["submission_id"], sub_pid);
+        // A pending speaker proposal no longer blocks the attendee application (independent roles).
+        let both = apply(&request, &t1, &event).await;
+        assert_eq!(both.status, 201, "{}", both.body);
+        assert_eq!(both.body["status"], "pending");
+        let _ = &sub_pid;
 
-        // u2 applies as attendee -> cannot submit a speaker proposal while pending.
+        // A pending attendee application does not block a speaker proposal.
         let reg2 = apply(&request, &t2, &event).await;
         assert_eq!(reg2.status, 201);
         let reg2_pid = reg2.body["id"].as_str().unwrap();
         let conflict2 = request
             .post(&format!("/api/v1/events/{event}/speaker-submissions"))
-            .authorization_bearer(&t2)
+            .with_session(&t2)
             .json(&json!({
                 "topic_title": "Another Talk",
                 "topic_description": "Detailed description here.",
@@ -713,11 +710,9 @@ async fn tc_app_15_speaker_attendee_conflict_and_nonblocking_rejected_speaker() 
                 "estimated_duration_minutes": 30
             }))
             .await;
-        assert_eq!(conflict2.status_code(), 409, "{}", conflict2.text());
-        let c2_body = json_body(&conflict2.text());
-        assert_eq!(c2_body["error"], "participation_conflict");
-        assert_eq!(c2_body["errors"]["participation_type"], "attendee");
-        assert_eq!(c2_body["errors"]["registration_id"], reg2_pid);
+        assert_eq!(conflict2.status_code(), 201, "{}", conflict2.text());
+        assert_eq!(json_body(&conflict2.text())["status"], "pending");
+        assert_ne!(json_body(&conflict2.text())["participation_id"], reg2_pid);
 
         // u3 with rejected speaker submission can apply as attendee.
         execute(
@@ -768,14 +763,20 @@ async fn apply_requires_a_valid_active_account() {
         let (id, token) = user(&request, &ctx, "an@example.com").await;
         let event = published(&ctx, &[]).await;
         let path = format!("/api/v1/events/{event}/registrations");
+        let guest = fetch_guest_csrf(&request).await;
         let response = request
             .post(&path)
+            .with_guest_csrf(&guest)
             .json(&json!({ "reason": VALID_REASON }))
             .await;
         assert_eq!(response.status_code(), 401);
         let response = request
             .post(&path)
-            .authorization_bearer("garbage")
+            .with_guest_csrf(&guest)
+            .add_header(
+                axum::http::header::COOKIE,
+                axum::http::HeaderValue::from_static("eh_session=garbage"),
+            )
             .json(&json!({ "reason": VALID_REASON }))
             .await;
         assert_eq!(response.status_code(), 401);
@@ -925,6 +926,7 @@ async fn cancel_rejected_application_is_409_registration_not_active() {
                 .status,
             200
         );
+        // A rejected application cannot be withdrawn or cancelled by the applicant.
 
         let reply = cancel(&request, &token, id).await;
         assert_eq!(
@@ -985,7 +987,7 @@ async fn cancel_on_a_cancelled_or_completed_event_reports_the_reason() {
             execute(&ctx, &registration_insert_sql(e.id, uid, &[]), vec![]).await;
             execute(
                 &ctx,
-                "UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = $1",
+                "UPDATE events SET registered_count = 1 WHERE id = $1",
                 vec![e.id.into()],
             )
             .await;
@@ -1011,15 +1013,9 @@ async fn cancel_after_the_window_is_rejected() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, token) = user(&request, &ctx, "an@example.com").await;
         let (_, admin_token) = admin(&request, &ctx, "rev@example.com").await;
-        let by_deadline = published(&ctx, &[]).await;
         let by_start = published(&ctx, &[]).await;
         let pending_started = published(&ctx, &[]).await;
 
-        let id_a = apply(&request, &token, &by_deadline).await.body["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        assert_eq!(approve(&request, &admin_token, &id_a, None).await.status, 200);
         let id_b = apply(&request, &token, &by_start).await.body["id"]
             .as_str()
             .unwrap()
@@ -1032,18 +1028,12 @@ async fn cancel_after_the_window_is_rejected() {
 
         execute(
             &ctx,
-            "UPDATE events SET cancellation_deadline = now() - interval '1 minute' WHERE pid = $1::uuid",
-            vec![by_deadline.clone().into()],
-        )
-        .await;
-        execute(
-            &ctx,
             "UPDATE events SET starts_at = now() - interval '1 hour', ends_at = now() + interval '1 hour' WHERE pid = $1::uuid OR pid = $2::uuid",
             vec![by_start.clone().into(), pending_started.clone().into()],
         )
         .await;
 
-        for (event, id) in [(&by_deadline, &id_a), (&by_start, &id_b)] {
+        for (event, id) in [(&by_start, &id_b)] {
             let reply = cancel(&request, &token, id).await;
             assert_eq!(
                 (reply.status, code(&reply)),
@@ -1068,11 +1058,13 @@ async fn cancel_after_the_window_is_rejected() {
 #[serial]
 async fn cancel_requires_authentication() {
     request::<App, _, _>(|request, ctx| async move {
+        let guest = fetch_guest_csrf(&request).await;
         let response = request
             .post(&format!(
                 "/api/v1/me/registrations/{}/cancel",
                 Uuid::new_v4()
             ))
+            .with_guest_csrf(&guest)
             .await;
         assert_eq!(response.status_code(), 401);
         assert_invariant(&ctx).await;
@@ -1135,7 +1127,6 @@ async fn counter_follows_a_mixed_sequence() {
             .to_string();
         assert_eq!(approve(&request, &admin_token, &ra, None).await.status, 200);
         assert_eq!(approve(&request, &admin_token, &rb, None).await.status, 200);
-        assert_eq!(code(&apply(&request, &c, &event).await), "event_full");
         assert_eq!(count_of(&ctx, &event).await, 2);
 
         assert_eq!(cancel(&request, &a, &ra).await.status, 200);
@@ -1147,9 +1138,9 @@ async fn counter_follows_a_mixed_sequence() {
             .to_string();
         assert_eq!(approve(&request, &admin_token, &rc, None).await.status, 200);
         let again = apply(&request, &a, &event).await;
-        assert_eq!((again.status, code(&again)), (409, "event_full"));
+        assert_eq!(again.status, 201, "{}", again.body);
         assert_eq!(count_of(&ctx, &event).await, 2);
-        assert_eq!(registrations_of(&ctx, &event).await.len(), 3);
+        assert_eq!(registrations_of(&ctx, &event).await.len(), 4);
         assert_invariant(&ctx).await;
     })
     .await;
@@ -1161,13 +1152,9 @@ async fn an_already_cancelled_registration_cancels_to_200_whatever_the_event_sta
     request::<App, _, _>(|request, ctx| async move {
         let (uid, token) = user(&request, &ctx, "an@example.com").await;
         let owner = create_admin(&ctx, "owner@example.com").await;
-        let cases: [(&str, &[(&str, &str)]); 4] = [
+        let cases: [(&str, &[(&str, &str)]); 3] = [
             ("cancelled", &[]),
             ("completed", &[]),
-            (
-                "published",
-                &[("cancellation_deadline", "now() - interval '1 hour'")],
-            ),
             (
                 "published",
                 &[
@@ -1214,7 +1201,7 @@ async fn cancel_ignores_any_request_body() {
             .to_string();
         let response = request
             .post(&format!("/api/v1/me/registrations/{id}/cancel"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&json!({"status": "registered", "user_id": 1, "garbage": [1, 2]}))
             .await;
         assert_eq!(response.status_code(), 200, "{}", response.text());
@@ -1226,7 +1213,7 @@ async fn cancel_ignores_any_request_body() {
             .to_string();
         let response = request
             .post(&format!("/api/v1/me/registrations/{id}/cancel"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .text("{not json")
             .await;
         assert_eq!(response.status_code(), 200, "{}", response.text());

@@ -1,52 +1,17 @@
-const TOKEN_KEY = 'eventhub_access_token';
-const EXPIRES_KEY = 'eventhub_token_expires_at';
+//! Legacy browser token storage cleanup. Authentication now relies exclusively on
+//! backend-managed HttpOnly cookies; no access token, refresh token, or session secret
+//! is ever read from or written to Web Storage.
 
-export interface StoredSession {
-  accessToken: string;
-  expiresAtMs: number;
-}
+const LEGACY_TOKEN_KEY = 'eventhub_access_token';
+const LEGACY_EXPIRES_KEY = 'eventhub_token_expires_at';
 
-/**
- * Persists only the short-lived bearer token and its expiration timestamp in
- * sessionStorage. User profile data remains strictly in React memory.
- */
-export function saveSession(accessToken: string, expiresInSeconds: number): void {
-  const expiresAtMs = Date.now() + Math.max(0, expiresInSeconds) * 1000;
+export function purgeLegacyAuthStorage(): void {
   try {
-    window.sessionStorage.setItem(TOKEN_KEY, accessToken);
-    window.sessionStorage.setItem(EXPIRES_KEY, String(expiresAtMs));
+    window.sessionStorage.removeItem(LEGACY_TOKEN_KEY);
+    window.sessionStorage.removeItem(LEGACY_EXPIRES_KEY);
+    window.localStorage.removeItem(LEGACY_TOKEN_KEY);
+    window.localStorage.removeItem(LEGACY_EXPIRES_KEY);
   } catch {
-    // Ignore storage unavailability in restricted browsing contexts.
-  }
-}
-
-export function loadSession(): StoredSession | null {
-  try {
-    const accessToken = window.sessionStorage.getItem(TOKEN_KEY);
-    const rawExpires = window.sessionStorage.getItem(EXPIRES_KEY);
-    if (!accessToken || !rawExpires) {
-      return null;
-    }
-    const expiresAtMs = Number(rawExpires);
-    if (!Number.isFinite(expiresAtMs) || Date.now() >= expiresAtMs) {
-      clearSession();
-      return null;
-    }
-    return { accessToken, expiresAtMs };
-  } catch {
-    return null;
-  }
-}
-
-export function getAccessToken(): string | null {
-  return loadSession()?.accessToken ?? null;
-}
-
-export function clearSession(): void {
-  try {
-    window.sessionStorage.removeItem(TOKEN_KEY);
-    window.sessionStorage.removeItem(EXPIRES_KEY);
-  } catch {
-    // Ignore storage errors.
+    // Storage may be unavailable in restricted contexts.
   }
 }

@@ -12,7 +12,8 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    create_admin, create_user, execute, insert_event, login, outbox_insert_sql, row, TEST_PASSWORD,
+    create_admin, create_user, execute, insert_event, login, outbox_insert_sql, row,
+    TestRequestSessionExt, TEST_PASSWORD,
 };
 
 fn json_body(text: &str) -> Value {
@@ -46,14 +47,14 @@ async fn api96_ops_health_requires_admin_and_reports_clean_then_threshold_breach
 
         let forbidden = request
             .get("/api/v1/admin/ops/health")
-            .authorization_bearer(&member_token)
+            .with_session(&member_token)
             .await;
         assert_eq!(forbidden.status_code(), 403);
 
         // Baseline healthy snapshot returns 200 OK + Cache-Control: no-store.
         let clean = request
             .get("/api/v1/admin/ops/health")
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(clean.status_code(), 200, "{}", clean.text());
         assert_eq!(
@@ -99,7 +100,7 @@ async fn api96_ops_health_requires_admin_and_reports_clean_then_threshold_breach
 
         let degraded = request
             .get("/api/v1/admin/ops/health")
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(degraded.status_code(), 200, "{}", degraded.text());
         assert_eq!(
@@ -146,7 +147,7 @@ async fn api97_audit_logs_enforce_admin_record_actions_filter_and_resolve_delete
         assert_eq!(
             request
                 .get("/api/v1/admin/audit-logs")
-                .authorization_bearer(&member_token)
+                .with_session(&member_token)
                 .await
                 .status_code(),
             403
@@ -155,13 +156,13 @@ async fn api97_audit_logs_enforce_admin_record_actions_filter_and_resolve_delete
         // Validation errors on invalid query filters.
         let bad_action = request
             .get("/api/v1/admin/audit-logs?action=unknown.action")
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(bad_action.status_code(), 400, "{}", bad_action.text());
 
         let bad_target_type = request
             .get("/api/v1/admin/audit-logs?target_type=bogus")
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(bad_target_type.status_code(), 400, "{}", bad_target_type.text());
 
@@ -173,7 +174,7 @@ async fn api97_audit_logs_enforce_admin_record_actions_filter_and_resolve_delete
                 pct_encode(&future_from),
                 pct_encode(&past_to)
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(bad_range.status_code(), 400, "{}", bad_range.text());
 
@@ -195,40 +196,40 @@ async fn api97_audit_logs_enforce_admin_record_actions_filter_and_resolve_delete
 
         let r_pub = request
             .post(&format!("/api/v1/admin/events/{pub_ev}/publish"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(r_pub.status_code(), 200, "{}", r_pub.text());
 
         let r_can = request
             .post(&format!("/api/v1/admin/events/{pub_ev}/cancel"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "reason": "Venue maintenance" }))
             .await;
         assert_eq!(r_can.status_code(), 200, "{}", r_can.text());
 
         let r_del = request
             .delete(&format!("/api/v1/admin/events/{del_ev}"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(r_del.status_code(), 204, "{}", r_del.text());
 
         let r_susp = request
             .post(&format!("/api/v1/admin/users/{}/suspend", member.pid))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "reason": "Policy review" }))
             .await;
         assert_eq!(r_susp.status_code(), 200, "{}", r_susp.text());
 
         let r_react = request
             .post(&format!("/api/v1/admin/users/{}/reactivate", member.pid))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "reason": "Cleared review" }))
             .await;
         assert_eq!(r_react.status_code(), 200, "{}", r_react.text());
 
         let r_role = request
             .patch(&format!("/api/v1/admin/users/{}/role", member.pid))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "role": "admin" }))
             .await;
         assert_eq!(r_role.status_code(), 200, "{}", r_role.text());
@@ -238,7 +239,7 @@ async fn api97_audit_logs_enforce_admin_record_actions_filter_and_resolve_delete
                 "/api/v1/admin/users/{}/verify-account",
                 unverified.pid
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "confirm": true, "reason": "Verified in person" }))
             .await;
         assert_eq!(r_verify.status_code(), 200, "{}", r_verify.text());
@@ -246,7 +247,7 @@ async fn api97_audit_logs_enforce_admin_record_actions_filter_and_resolve_delete
         // Unfiltered listing has Cache-Control: no-store and all 7 entries.
         let list = request
             .get("/api/v1/admin/audit-logs?page_size=50")
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(list.status_code(), 200, "{}", list.text());
         assert_eq!(
@@ -278,7 +279,7 @@ async fn api97_audit_logs_enforce_admin_record_actions_filter_and_resolve_delete
             .get(&format!(
                 "/api/v1/admin/audit-logs?action=event.draft_deleted&target_id={del_ev}"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(deleted_q.status_code(), 200, "{}", deleted_q.text());
         let drows = json_body(&deleted_q.text())["data"].as_array().unwrap().clone();
@@ -300,7 +301,7 @@ async fn api97_audit_logs_enforce_admin_record_actions_filter_and_resolve_delete
                 pct_encode(&win_from),
                 pct_encode(&win_to),
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(user_q.status_code(), 200, "{}", user_q.text());
         let urows = json_body(&user_q.text())["data"].as_array().unwrap().clone();
@@ -314,7 +315,7 @@ async fn api97_audit_logs_enforce_admin_record_actions_filter_and_resolve_delete
                 "/api/v1/admin/audit-logs?from={}",
                 pct_encode(&future_from)
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(empty_q.status_code(), 200);
         assert_eq!(json_body(&empty_q.text())["data"], json!([]));

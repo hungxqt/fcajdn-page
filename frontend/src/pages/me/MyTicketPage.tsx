@@ -161,7 +161,7 @@ export function MyTicketPage() {
     <AccountFrame>
       <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
         <Link to="/me" className="ui-flex min-h-7 ui-items-center text-sm font-medium text-text-default outline-none hover:underline focus-visible:shadow-focus">
-          ← Back to my tickets
+          ← Back to My events
         </Link>
         {activeTicket ? (
           <Button
@@ -184,7 +184,7 @@ export function MyTicketPage() {
             <Info className="size-6 shrink-0" aria-hidden="true" />
             <div><h1 className="m-0 text-lg font-semibold text-text-strong">Ticket not issued</h1><p className="ui-m-0 ui-mt-2 text-sm">Tickets and QR codes are issued only after the organizers approve a registration or speaker proposal.</p></div>
           </div>
-          <Link to="/me/participations" className="ui-flex min-h-ext-48 w-fit ui-items-center rounded-lg border border-solid border-action-primary bg-action-primary px-7 py-2 text-sm font-medium text-text-inverse no-underline outline-none focus-visible:shadow-focus">View my application status</Link>
+          <Link to="/me" className="ui-flex min-h-ext-48 w-fit ui-items-center rounded-lg border border-solid border-action-primary bg-action-primary px-7 py-2 text-sm font-medium text-text-inverse no-underline outline-none focus-visible:shadow-focus">View my application status</Link>
         </div>
       ) : state.status === 'error' ? (
         <div className="ui-flex-col [gap:var(--spacing-5)] rounded-md border border-solid border-border-hairline bg-surface-base p-7 shadow-card">
@@ -194,7 +194,7 @@ export function MyTicketPage() {
           </div>
           <div className="ui-flex ui-flex-wrap ui-gap-3">
             <Button variant="outline" onClick={() => void fetchTicket(false)}>Try again</Button>
-            <Button asChild><Link to="/me">Back to my tickets</Link></Button>
+            <Button asChild><Link to="/me">Back to My events</Link></Button>
           </div>
         </div>
       ) : activeTicket ? (

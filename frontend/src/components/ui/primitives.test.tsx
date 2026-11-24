@@ -98,7 +98,6 @@ describe('FCAJ UI primitives', () => {
 
   it('maps backend statuses and only honors the exact expired override', () => {
     expect(resolveStatusBadgeState({ status: 'registered' })).toBe('approved');
-    expect(resolveStatusBadgeState({ status: 'waitlisted' })).toBe('waitlist');
     expect(resolveStatusBadgeState({ status: 'registered', effectiveStatus: 'expired' })).toBe('past');
     expect(resolveStatusBadgeState({ status: 'registered', effectiveStatus: 'event_completed' })).toBe(
       'approved',
@@ -108,6 +107,10 @@ describe('FCAJ UI primitives', () => {
     const badge = screen.getByText('Changes requested');
     expect(badge).toHaveAttribute('data-state', 'pending');
     expect(badge).toHaveClass('border-dashed');
+
+    render(<StatusBadge status="revoked" />);
+    const revokedBadge = screen.getByText('Revoked');
+    expect(revokedBadge).toHaveAttribute('data-state', 'declined');
   });
 
   it('reserves red treatment for destructive alerts', () => {

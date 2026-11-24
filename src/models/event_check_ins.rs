@@ -136,6 +136,8 @@ pub struct UserAttendanceSummary {
     pub checked_in_speaker_count: i64,
     pub tracked_completed_registered_count: i64,
     pub no_show_count: i64,
+    pub cancelled_after_approval: i64,
+    pub admin_revoked: i64,
     pub last_checked_in_at: Option<DateTime<FixedOffset>>,
 }
 
@@ -185,7 +187,7 @@ impl UserAttendanceOutcomeFilter {
             Some(_) => Err(AppError::validation(
                 "outcome",
                 "invalid_outcome",
-                "Bộ lọc kết quả điểm danh không hợp lệ.",
+                "The check-in result filter is invalid.",
             )),
         }
     }
@@ -214,6 +216,8 @@ struct BatchUserAttendanceRow {
     checked_in_speaker_count: i64,
     tracked_completed_registered_count: i64,
     no_show_count: i64,
+    cancelled_after_approval: i64,
+    admin_revoked: i64,
     last_checked_in_at: Option<DateTime<FixedOffset>>,
 }
 
@@ -259,7 +263,7 @@ fn ensure_canonical_ticket_code(ticket_code: &str) -> Result<(), AppError> {
         return Err(AppError::validation(
             "ticket_id",
             "invalid_ticket_id",
-            "Mã vé không hợp lệ.",
+            "The ticket code is invalid.",
         ));
     }
     Ok(())
@@ -744,9 +748,23 @@ reg_outcomes AS (
     LEFT JOIN event_check_ins ci
            ON ci.event_id = ep.event_id AND ci.user_id = ep.user_id
    WHERE ep.user_id = ANY($1::bigint[])
-     AND ep.participation_type = 'attendee'
-     AND ep.status = 'registered'
+     AND ((ep.participation_type = 'attendee' AND ep.status = 'registered')
+       OR (ep.participation_type = 'speaker' AND ep.status = 'approved'))
    GROUP BY ep.user_id
+),
+cancel_outcomes AS (
+  SELECT user_id,
+         COUNT(*) FILTER (WHERE
+           (participation_type = 'attendee' AND (
+             (status = 'cancelled' AND cancelled_from_status = 'registered' AND cancelled_by IN ('user','admin'))
+             OR status = 'revoked'))
+           OR (participation_type = 'speaker' AND status = 'revoked'))::bigint AS cancelled_after_approval,
+         COUNT(*) FILTER (WHERE
+           (participation_type = 'attendee' AND (
+             status = 'revoked'
+             OR (status = 'cancelled' AND cancelled_from_status = 'registered' AND cancelled_by = 'admin')))
+           OR (participation_type = 'speaker' AND status = 'revoked'))::bigint AS admin_revoked
+    FROM event_participations WHERE user_id = ANY($1::bigint[]) GROUP BY user_id
 ),
 checkin_totals AS (
   SELECT ci.user_id,
@@ -764,10 +782,13 @@ SELECT tu.user_id,
        COALESCE(ct.checked_in_speaker_count, 0)           AS checked_in_speaker_count,
        COALESCE(ro.tracked_completed_registered_count, 0) AS tracked_completed_registered_count,
        COALESCE(ro.no_show_count, 0)                      AS no_show_count,
+       COALESCE(co.cancelled_after_approval, 0)           AS cancelled_after_approval,
+       COALESCE(co.admin_revoked, 0)                      AS admin_revoked,
        ct.last_checked_in_at                              AS last_checked_in_at
   FROM target_users tu
   LEFT JOIN checkin_totals ct ON ct.user_id = tu.user_id
-  LEFT JOIN reg_outcomes ro   ON ro.user_id = tu.user_id",
+  LEFT JOIN reg_outcomes ro   ON ro.user_id = tu.user_id
+  LEFT JOIN cancel_outcomes co ON co.user_id = tu.user_id",
             [unique_ids.into()],
         ))
         .all(db)
@@ -783,6 +804,8 @@ SELECT tu.user_id,
                         checked_in_speaker_count: r.checked_in_speaker_count,
                         tracked_completed_registered_count: r.tracked_completed_registered_count,
                         no_show_count: r.no_show_count,
+                        cancelled_after_approval: r.cancelled_after_approval,
+                        admin_revoked: r.admin_revoked,
                         last_checked_in_at: r.last_checked_in_at,
                     },
                 )
@@ -859,8 +882,8 @@ SELECT tu.user_id,
                 r"(
                     ci.id IS NOT NULL
                     OR (
-                      ep.participation_type = 'attendee'
-                      AND ep.status = 'registered'
+                      ((ep.participation_type = 'attendee' AND ep.status = 'registered')
+                        OR (ep.participation_type = 'speaker' AND ep.status = 'approved'))
                       AND e.status = 'completed'
                       AND EXISTS (SELECT 1 FROM event_tickets t WHERE t.participation_id = ep.id)
                       AND EXISTS (SELECT 1 FROM event_check_ins ci_any WHERE ci_any.event_id = e.id)
@@ -871,8 +894,8 @@ SELECT tu.user_id,
             UserAttendanceOutcomeFilter::NoShow => {
                 r"(
                     ci.id IS NULL
-                    AND ep.participation_type = 'attendee'
-                    AND ep.status = 'registered'
+                    AND ((ep.participation_type = 'attendee' AND ep.status = 'registered')
+                      OR (ep.participation_type = 'speaker' AND ep.status = 'approved'))
                     AND e.status = 'completed'
                     AND EXISTS (SELECT 1 FROM event_tickets t WHERE t.participation_id = ep.id)
                     AND EXISTS (SELECT 1 FROM event_check_ins ci_any WHERE ci_any.event_id = e.id)

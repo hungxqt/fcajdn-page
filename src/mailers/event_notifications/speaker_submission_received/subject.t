@@ -1,1 +1,1 @@
-Đã nhận đề xuất trình bày: {{ event.title }}
+[FCAJ] We received your talk proposal: {{ event.title }}

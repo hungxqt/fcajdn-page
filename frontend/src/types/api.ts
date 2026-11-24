@@ -4,8 +4,9 @@ export * from './generated';
 
 import type {
   AdminApplicantBrief,
+  AdminApplicationDetailView,
   AdminEmailView,
-  AdminEventCapacityView,
+  AdminEventView,
   AdminFeedbackAttendeeBriefView,
   AdminFeedbackItemView,
   AdminFeedbackSubmissionBriefView,
@@ -15,10 +16,12 @@ import type {
   AdminOpsQueueHealthView,
   AdminOpsStorageCleanupHealthView,
   AdminRegistrationEventBrief,
+  AdminRegistrationView,
   AdminReviewHintsView,
   AdminUserView,
   AdminVerifyAccountView,
   AnnouncementAudience,
+  ApplicantView,
   AttendeeBrief,
   AttendeeSummaryView,
   AttendeeView,
@@ -28,14 +31,12 @@ import type {
   DownloadUrlView,
   EmailEventView,
   FeedbackDistributionView,
-  GrantExtraSlotsResponseView,
   InitUploadView,
   ListResponse,
   LoginResponse,
   MyRegistrationApplicationView,
   PreferenceView,
   PreferencesResponse,
-  PromoteNextView,
   PublicProgramSpeakerView,
   RegistrationEventBrief,
   ReviewerView,
@@ -51,7 +52,6 @@ import type {
   UserView,
   ViewerParticipationView,
   ViewerView,
-  WaitlistItemView,
 } from './generated';
 
 // ============================================================================
@@ -91,6 +91,19 @@ export interface LoginAuthenticatedResponse extends LoginResponse {
   status?: 'authenticated';
 }
 
+export type OccupationStatus = 'student' | 'working';
+export type CloudExperienceBand = 'lt_1' | '1_3' | '3_5' | 'gt_5';
+
+export interface ProfileUpdatePayload {
+  occupation_status?: OccupationStatus | null;
+  school_name?: string | null;
+  cloud_experience_band?: CloudExperienceBand | null;
+  job_title?: string | null;
+  company_name?: string | null;
+  linkedin_url?: string | null;
+  facebook_url?: string | null;
+}
+
 export interface LoginMfaRequiredResponse {
   status: 'mfa_required';
   mfa_challenge_token: string;
@@ -119,58 +132,33 @@ export type LocationType = 'in_person' | 'online' | 'hybrid';
 export type ViewerParticipationType = 'attendee' | 'speaker';
 export type EventViewerView = ViewerView;
 
-/**
- * Mirrors backend `participation::is_active_attendee_status` (`waitlisted` | `pending` | `registered`).
- * Used to determine whether an attendee participation blocks submitting a speaker proposal.
- */
-export function isActiveAttendeeParticipationStatus(
-  status: string | null | undefined,
-): boolean {
-  return status === 'registered' || status === 'pending' || status === 'waitlisted';
-}
-
-export interface AdminEventCapacitySummaryFields {
-  venue_capacity_limit?: number | null;
-  general_registered_count?: number;
-  extra_registered_count?: number;
-  total_registered_count?: number;
-  allocated_extra_count?: number;
-  active_allocated_extra_count?: number;
-  effective_capacity?: number;
-  eligible_general_pending_count?: number;
-  stalled_pending_count?: number;
-  stale_pending_count?: number;
-  pending_application_count?: number;
-  waitlisted_count?: number;
-}
+/** Admin-only event figures: the real room limit and the pending application count. */
+export type AdminEventFigures = Pick<
+  AdminEventView,
+  'venue_capacity_limit' | 'pending_application_count' | 'finalized_at'
+>;
 
 export type PublicSpeakerView = PublicProgramSpeakerView;
 export type PublicSharedSlideView = SharedSlideProgramView;
 
-export type RegistrationStatus = 'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled';
-export type ApplicationSourceType = 'direct' | 'speaker_fallback';
-export type CapacitySource = 'general' | 'targeted_extra';
-export type LifecycleFilter = 'all' | 'active' | 'expired';
-export type QueueCategory = 'direct_pending' | 'promoted_waitlist' | 'targeted_extra';
-export type QueueCategoryFilter = 'all' | QueueCategory;
-export type PromotionMode =
-  | 'auto_fifo'
-  | 'admin_fifo'
-  | 'admin_override'
-  | 'admin_batch'
-  | 'targeted_extra';
+/** Admin-entered agenda slot (`/events/{id}/agenda`, `/admin/events/{id}/agenda`). */
+export interface AgendaItemView {
+  id: string;
+  starts_at: string;
+  ends_at: string;
+  title: string;
+  description: string | null;
+  speaker_name: string | null;
+  room: string | null;
+  display_order: number;
+}
 
-export type ExtraSlotStatus =
-  | 'allocated'
-  | 'consumed'
-  | 'revoked'
-  | 'released_withdrawn'
-  | 'released_rejected'
-  | 'released_cancelled'
-  | 'voided_event_cancelled'
-  | 'expired';
-
-export type ExtraSlotStatusFilter = 'all' | 'active' | ExtraSlotStatus;
+export type RegistrationStatus = 'pending' | 'registered' | 'rejected' | 'cancelled' | 'revoked';
+export type RegistrationClosedReason =
+  | 'converted_to_speaker'
+  | 'withdrawn'
+  | 'rejected_by_admin'
+  | 'revoked_by_admin';
 
 export type RegistrationEventSummary = RegistrationEventBrief;
 export type RegistrationApplicationView = MyRegistrationApplicationView;
@@ -181,29 +169,11 @@ export interface AttendeeListResponse extends ListResponse<AttendeeView> {
   summary?: AttendeeSummaryView;
 }
 
-export interface AdminRegistrationListResponse extends ListResponse<
-  import('./generated').AdminRegistrationView
-> {
+export interface AdminRegistrationListResponse extends ListResponse<AdminRegistrationView> {
   stale_pending_count?: number;
 }
 
-export interface AdminRegistrationApplicationDetail {
-  reason: string;
-  source_type?: ApplicationSourceType;
-  source_speaker_submission_id?: string | null;
-  waitlisted_at?: string | null;
-  promoted_at?: string | null;
-  promoted_by?: ReviewerView | null;
-  promotion_mode?: PromotionMode | null;
-  original_waitlist_position?: number | null;
-  promotion_override_reason?: string | null;
-  approval_priority_overridden?: boolean;
-  approval_override_reason?: string | null;
-  approval_priority_rank_at_decision?: number | null;
-  reviewed_by: ReviewerView | null;
-  reviewed_at: string | null;
-  review_note: string | null;
-}
+export type AdminRegistrationApplicationDetail = AdminApplicationDetailView;
 
 export type BatchReviewDecision = 'approve' | 'reject';
 export type BatchReviewItemOutcomeKind =
@@ -236,18 +206,11 @@ export type SubmissionFileStatus =
   | 'expired'
   | 'deleted';
 
-export type FallbackIntentStatus =
-  | 'requested'
-  | 'cancelled'
-  | 'superseded_approved'
-  | 'activated'
-  | 'unavailable';
-
 export type UploadPresignInstruction = UploadTargetView;
 export type SubmissionUploadInitResponse = InitUploadView;
 export type SubmissionDownloadUrlResponse = DownloadUrlView;
 
-export type AdminApplicantView = import('./generated').ApplicantView;
+export type AdminApplicantView = ApplicantView;
 export type AdminReviewerSummary = ReviewerView;
 
 export type NotificationPreferenceView = PreferenceView;
@@ -259,12 +222,6 @@ export type AdminVerifyAccountResult = AdminVerifyAccountView;
 
 export type EmailNotificationType = AdminEmailView['notification_type'];
 export type AdminEmailEventBrief = EmailEventView;
-
-export type AdminWaitlistItemView = WaitlistItemView;
-export type PromoteNextResult = PromoteNextView;
-export type CapacityAuditSource = 'capacity_patch' | 'event_update';
-export type EventCapacityBreakdownView = AdminEventCapacityView;
-export type GrantExtraSlotsResult = GrantExtraSlotsResponseView;
 
 export type TicketAdmissionStatus = 'eligible' | 'ineligible';
 export type TicketBlockedReason =
@@ -322,7 +279,6 @@ export type AdminAuditAction =
   | 'event.cancelled'
   | 'event.draft_deleted'
   | 'event.deleted'
-  | 'waitlist.promoted'
   | 'policy.email_ownership_updated'
   | string;
 
@@ -361,37 +317,33 @@ export interface CloneEventPayload {
 
 export interface RegistrationApplyPayload {
   reason: string;
+  answers?: Array<{ question_id: string; answer: string }>;
 }
 
 export interface BatchReviewRegistrationsPayload {
   decision: BatchReviewDecision;
   registration_ids: string[];
   review_note?: string | null;
+  confirm_over_limit?: boolean;
 }
 
 export interface ApproveRegistrationParams {
   review_note?: string;
-  override_priority?: boolean;
-  override_reason?: string;
+  /** Repeat after `409 confirmation_required` to approve over the target or room limit. */
+  confirm_over_limit?: boolean;
 }
 
-export type AdminRegistrationSort =
-  | 'priority'
-  | 'applied_at'
-  | '-applied_at'
-  | 'pending_since'
-  | '-pending_since';
+export type AdminRegistrationSort = 'applied_at' | '-applied_at' | 'links_first';
 
 export interface AdminRegistrationsQueryParams {
   event_id?: string;
   status?: RegistrationStatus;
-  lifecycle?: LifecycleFilter;
-  queue_category?: QueueCategoryFilter;
-  stalled?: boolean;
-  stalled_only?: boolean;
   stale_hours?: number;
   q?: string;
   sort?: AdminRegistrationSort;
+  occupation_status?: OccupationStatus;
+  cloud_experience_band?: CloudExperienceBand;
+  has_links?: boolean;
   page?: number;
   page_size?: number;
 }
@@ -423,9 +375,9 @@ export interface EventMutationPayload {
   };
   capacity: number;
   venue_capacity_limit?: number | null;
-  capacity_change_reason?: string;
+  registration_opens_at?: string | null;
   registration_closes_at?: string | null;
-  cancellation_deadline?: string | null;
+  selection_criteria_note?: string | null;
   speaker_applications_enabled?: boolean;
   speaker_application_closes_at?: string | null;
   speaker_materials_closes_at?: string | null;
@@ -440,42 +392,9 @@ export interface SubmissionPayload {
   estimated_duration_minutes?: number | null;
   notes_to_admin?: string | null;
   speaker_share_slides?: boolean;
-  attendee_fallback_requested?: boolean;
-  attendee_fallback_reason?: string | null;
+  apply_as_attendee?: boolean;
+  attendee_reason?: string | null;
   save_as_default_bio?: boolean;
-}
-
-export interface AdminWaitlistQueryParams {
-  event_id?: string;
-  lifecycle?: LifecycleFilter;
-  source_type?: ApplicationSourceType | '';
-  applicant_status?: UserStatus | '';
-  q?: string;
-  sort?: 'waitlisted_at' | '-waitlisted_at';
-  page?: number;
-  page_size?: number;
-}
-
-export interface PromoteNextParams {
-  count?: number;
-  confirm_over_capacity?: boolean;
-}
-
-export interface AdjustCapacityParams {
-  capacity: number;
-  venue_capacity_limit?: number | null;
-  reason: string;
-}
-
-export interface GrantExtraSlotsParams {
-  registration_ids: string[];
-  grant_reason: string;
-  override_fifo?: boolean;
-  fifo_override_reason?: string;
-}
-
-export interface RevokeExtraSlotParams {
-  reason: string;
 }
 
 export interface UpsertEventFeedbackPayload {
@@ -511,8 +430,6 @@ export type ManualEmailType = AuthManualEmailType | EmailNotificationType;
 
 export interface EmailPreviewVariant {
   decision?: 'approved' | 'rejected';
-  fallback_source?: boolean;
-  outcome_reason?: string;
   location_type?: LocationType;
   topic_title?: string;
 }

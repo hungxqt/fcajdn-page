@@ -15,8 +15,9 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    create_admin, create_user, email_notification_insert_sql, execute, insert_event, login,
-    preference_insert_sql, row, TEST_PASSWORD,
+    create_admin, create_user, email_notification_insert_sql, execute, fetch_guest_csrf,
+    insert_event, login, preference_insert_sql, row, TestRequestSessionExt, TestSession,
+    TEST_PASSWORD,
 };
 
 const LIST: &str = "/api/v1/admin/email-notifications";
@@ -26,18 +27,18 @@ fn json_body(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
 }
 
-async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, String) {
+async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, TestSession) {
     let admin = create_admin(ctx, email).await;
     (admin.id, login(request, email, TEST_PASSWORD).await)
 }
 
-async fn get(request: &TestServer, token: &str, path: &str) -> (u16, Value) {
-    let r = request.get(path).authorization_bearer(token).await;
+async fn get(request: &TestServer, token: &TestSession, path: &str) -> (u16, Value) {
+    let r = request.get(path).with_session(token).await;
     (r.status_code().as_u16(), json_body(&r.text()))
 }
 
-async fn list(request: &TestServer, token: &str, query: &[(&str, &str)]) -> (u16, Value) {
-    let mut req = request.get(LIST).authorization_bearer(token);
+async fn list(request: &TestServer, token: &TestSession, query: &[(&str, &str)]) -> (u16, Value) {
+    let mut req = request.get(LIST).with_session(token);
     for (k, v) in query {
         req = req.add_query_param(k, v);
     }
@@ -45,15 +46,15 @@ async fn list(request: &TestServer, token: &str, query: &[(&str, &str)]) -> (u16
     (r.status_code().as_u16(), json_body(&r.text()))
 }
 
-async fn retry(request: &TestServer, token: &str, id: &str) -> (u16, Value) {
+async fn retry(request: &TestServer, token: &TestSession, id: &str) -> (u16, Value) {
     let r = request
         .post(&format!("{LIST}/{id}/retry"))
-        .authorization_bearer(token)
+        .with_session(token)
         .await;
     (r.status_code().as_u16(), json_body(&r.text()))
 }
 
-async fn summary(request: &TestServer, token: &str, event: &str) -> (u16, Value) {
+async fn summary(request: &TestServer, token: &TestSession, event: &str) -> (u16, Value) {
     get(
         request,
         token,
@@ -138,20 +139,21 @@ async fn every_route_needs_an_admin() {
             ("GET", LIST.to_string()),
             ("POST", format!("{LIST}/{UNKNOWN}/retry")),
         ];
+        let guest = fetch_guest_csrf(&request).await;
         for (method, path) in &paths {
             let anonymous = if *method == "GET" {
                 request.get(path).await
             } else {
-                request.post(path).await
+                request.post(path).with_guest_csrf(&guest).await
             };
             assert_eq!(anonymous.status_code().as_u16(), 401, "{method} {path}");
         }
         let token = login(&request, "plain@example.com", TEST_PASSWORD).await;
         for (method, path) in &paths {
             let r = if *method == "GET" {
-                request.get(path).authorization_bearer(&token).await
+                request.get(path).with_session(&token).await
             } else {
-                request.post(path).authorization_bearer(&token).await
+                request.post(path).with_session(&token).await
             };
             assert_eq!(r.status_code().as_u16(), 403, "plain: {method} {path}");
             assert_eq!(json_body(&r.text())["error"], "forbidden");
@@ -343,7 +345,7 @@ async fn summary_of_an_unknown_or_malformed_event_is_404() {
 // ---------------------------------------------------------------------------------------------
 
 struct Fixture {
-    token: String,
+    token: TestSession,
     user_id: i64,
     event_a: (String, i64),
     event_b: (String, i64),
@@ -403,7 +405,7 @@ async fn list_defaults_to_failed_masks_the_address_and_shows_the_event() {
         )
         .await;
 
-        let r = request.get(LIST).authorization_bearer(&f.token).await;
+        let r = request.get(LIST).with_session(&f.token).await;
         let text = r.text();
         assert_eq!(r.status_code().as_u16(), 200, "{text}");
         let body = json_body(&text);
@@ -740,9 +742,11 @@ async fn opted_in_signup_then_publish_sends_one_email_and_the_summary_shows_it()
         let (boss, token) = admin(&request, &ctx, "boss@example.com").await;
 
         // Two verified signups through the API: one opted in, one not.
+        let guest = fetch_guest_csrf(&request).await;
         for (email, opt_in) in [("yes.user@rcpt.test", true), ("no.user@rcpt.test", false)] {
             let r = request
                 .post("/api/v1/auth/register")
+                .with_guest_csrf(&guest)
                 .json(&json!({
                     "email": email, "password": TEST_PASSWORD, "name": "Rcpt User",
                     "subscribe_event_announcements": opt_in
@@ -762,7 +766,7 @@ async fn opted_in_signup_then_publish_sends_one_email_and_the_summary_shows_it()
 
         let r = request
             .post(&format!("/api/v1/admin/events/{pid}/publish"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .await;
         assert_eq!(r.status_code().as_u16(), 200, "{}", r.text());
 
@@ -909,30 +913,34 @@ async fn summary_excludes_attendee_application_emails_and_list_reports_notificat
 
 #[tokio::test]
 #[serial]
-async fn api47_status_all_and_notification_type_filter_across_all_13_types() {
+async fn api47_status_all_and_notification_type_filter_across_all_12_types() {
     request::<App, _, _>(|request, ctx| async move {
         let (boss, token) = admin(&request, &ctx, "api47-boss@example.com").await;
         let user = create_user(&ctx, "api47-rcpt@example.com", TEST_PASSWORD, true).await;
         let event_pid = insert_event(&ctx, boss, "published", &[]).await;
         let event_id = row(&ctx, &event_pid).await.id;
 
-        let all_11_types = [
+        let all_types = [
             ("event_published", "'sent'", "now()", "NULL"),
             ("attendee_application_received", "'sent'", "now()", "NULL"),
             ("attendee_application_reviewed", "'failed'", "NULL", "now()"),
-            ("waitlist_joined", "'pending'", "NULL", "NULL"),
-            ("waitlist_promoted", "'sending'", "NULL", "NULL"),
-            ("speaker_fallback_unavailable", "'skipped'", "NULL", "NULL"),
+            ("attendee_registration_revoked", "'pending'", "NULL", "NULL"),
+            ("speaker_submission_revoked", "'sending'", "NULL", "NULL"),
+            (
+                "speaker_submission_revision_requested",
+                "'skipped'",
+                "NULL",
+                "NULL",
+            ),
             ("speaker_submission_received", "'sent'", "now()", "NULL"),
             ("speaker_submission_reviewed", "'failed'", "NULL", "now()"),
             ("event_cancelled", "'sent'", "now()", "NULL"),
             ("event_schedule_changed", "'skipped'", "NULL", "NULL"),
             ("event_reminder_24h", "'sent'", "now()", "NULL"),
-            ("extra_slot_allocated", "'sent'", "now()", "NULL"),
-            ("admin_stalled_pending_alert", "'sent'", "now()", "NULL"),
+            ("admin_finalize_reminder", "'sent'", "now()", "NULL"),
         ];
 
-        for (i, (nt, st, sent_at, failed_at)) in all_11_types.iter().enumerate() {
+        for (i, (nt, st, sent_at, failed_at)) in all_types.iter().enumerate() {
             let nt_lit = format!("'{nt}'");
             let dk_lit = format!("'api47:{nt}:{i}'");
             let mut ov: Vec<(&str, &str)> = vec![
@@ -967,7 +975,7 @@ async fn api47_status_all_and_notification_type_filter_across_all_13_types() {
             assert_eq!(item["status"], "failed");
         }
 
-        // 2. `status=all` returns all 13 rows across every status, including NULL `failed_at` rows under `-failed_at`.
+        // 2. `status=all` returns all 12 rows across every status, including NULL `failed_at` rows under `-failed_at`.
         let (code, all_list) = list(
             &request,
             &token,
@@ -979,11 +987,11 @@ async fn api47_status_all_and_notification_type_filter_across_all_13_types() {
         )
         .await;
         assert_eq!(code, 200, "{all_list}");
-        assert_eq!(all_list["meta"]["total_items"], 13);
-        assert_eq!(all_list["data"].as_array().unwrap().len(), 13);
+        assert_eq!(all_list["meta"]["total_items"], 12);
+        assert_eq!(all_list["data"].as_array().unwrap().len(), 12);
 
-        // 3. `notification_type` filters cleanly for each of the 13 supported types.
-        for (nt, expected_status_lit, _, _) in &all_11_types {
+        // 3. `notification_type` filters cleanly for each of the 12 supported types.
+        for (nt, expected_status_lit, _, _) in &all_types {
             let (code, filtered) = list(
                 &request,
                 &token,
@@ -1016,6 +1024,26 @@ async fn api47_status_all_and_notification_type_filter_across_all_13_types() {
             bad_nt["errors"]["notification_type"][0]["code"],
             "invalid_notification_type"
         );
+        // Retired waitlist, fallback, extra-slot and stalled-alert types are no longer filters.
+        for retired in [
+            "waitlist_joined",
+            "waitlist_promoted",
+            "speaker_fallback_unavailable",
+            "extra_slot_allocated",
+            "admin_stalled_pending_alert",
+        ] {
+            let (code, body) = list(
+                &request,
+                &token,
+                &[("status", "all"), ("notification_type", retired)],
+            )
+            .await;
+            assert_eq!(code, 400, "{retired}: {body}");
+            assert_eq!(
+                body["errors"]["notification_type"][0]["code"], "invalid_notification_type",
+                "{retired}"
+            );
+        }
 
         // 5. `API-37` summary counts ONLY `event_published` (`total = 1`, `sent = 1`).
         let (code, sum) = summary(&request, &token, &event_pid).await;

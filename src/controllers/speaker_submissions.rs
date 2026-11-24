@@ -27,41 +27,54 @@ use crate::{
     views::{
         common::{rfc3339, ListResponse},
         speaker_submissions::{
-            AttendeeFallbackView, DownloadUrlView, InitUploadView, SpeakerSubmissionView,
-            SubmissionFileView, UploadTargetView,
+            DownloadUrlView, InitUploadView, SpeakerSubmissionView, SubmissionFileView,
+            UploadTargetView,
         },
     },
 };
 
 #[derive(Debug, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
 pub struct CreateSubmissionParams {
     #[serde(deserialize_with = "single_line")]
     #[validate(length(
         min = 3,
         max = 200,
-        message = "Tiêu đề đề xuất phải từ 3 đến 200 ký tự."
+        message = "The proposal title must be between 3 and 200 characters."
     ))]
     pub topic_title: String,
     #[serde(default, deserialize_with = "multi_line_opt")]
-    #[validate(length(max = 5000, message = "Mô tả tối đa 5000 ký tự."))]
+    #[validate(length(
+        max = 5000,
+        message = "The description must not exceed 5,000 characters."
+    ))]
     pub topic_description: Option<String>,
     #[serde(default, deserialize_with = "multi_line_opt")]
-    #[validate(length(max = 2000, message = "Tiểu sử tối đa 2000 ký tự."))]
+    #[validate(length(
+        max = 2000,
+        message = "The biography must not exceed 2,000 characters."
+    ))]
     pub speaker_bio: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
-    #[validate(range(min = 5, max = 480, message = "Thời lượng phải từ 5 đến 480 phút."))]
+    #[validate(range(
+        min = 5,
+        max = 480,
+        message = "The duration must be between 5 and 480 minutes."
+    ))]
     pub estimated_duration_minutes: Option<i32>,
     #[serde(default, deserialize_with = "multi_line_opt")]
-    #[validate(length(max = 2000, message = "Ghi chú cho ban tổ chức tối đa 2000 ký tự."))]
+    #[validate(length(
+        max = 2000,
+        message = "The note to organizers must not exceed 2,000 characters."
+    ))]
     pub notes_to_admin: Option<String>,
-    /// v1.7: opt in to an attendee fallback application if this proposal is rejected (D5).
+    /// Submit an attendee application in parallel with this speaker proposal.
     #[serde(default)]
-    pub attendee_fallback_requested: Option<bool>,
-    /// v1.7: required when `attendee_fallback_requested` is `true`, validated by the service.
+    pub apply_as_attendee: Option<bool>,
     #[serde(default, deserialize_with = "multi_line_opt")]
-    pub attendee_fallback_reason: Option<String>,
+    pub attendee_reason: Option<String>,
     /// Wave 1 Feature 2: speaker opt-in for post-start attendee slide sharing.
     #[serde(default)]
     pub speaker_share_slides: Option<bool>,
@@ -71,12 +84,13 @@ pub struct CreateSubmissionParams {
 }
 
 #[derive(Debug, Default, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateSubmissionParams {
     #[serde(default, deserialize_with = "single_line_present")]
     #[validate(length(
         min = 3,
         max = 200,
-        message = "Tiêu đề đề xuất phải từ 3 đến 200 ký tự."
+        message = "The proposal title must be between 3 and 200 characters."
     ))]
     pub topic_title: Option<String>,
     #[serde(default, deserialize_with = "double_option")]
@@ -89,11 +103,6 @@ pub struct UpdateSubmissionParams {
     pub estimated_duration_minutes: Option<Option<i32>>,
     #[serde(default, deserialize_with = "double_option")]
     pub notes_to_admin: Option<Option<String>>,
-    /// v1.7: `false` cancels the fallback, `true` requests or keeps it, absent leaves it (D5).
-    #[serde(default)]
-    pub attendee_fallback_requested: Option<bool>,
-    #[serde(default, deserialize_with = "multi_line_opt")]
-    pub attendee_fallback_reason: Option<String>,
     /// Wave 1 Feature 2: speaker opt-in for post-start attendee slide sharing.
     #[serde(default)]
     pub speaker_share_slides: Option<bool>,
@@ -148,7 +157,7 @@ async fn create(
     Path(event_id): Path<String>,
     ValidJson(params): ValidJson<CreateSubmissionParams>,
 ) -> Result<Response> {
-    let (submission, participation, event, fallback) = speaker_submissions::submit_proposal(
+    let (submission, participation, event, attendee_result) = speaker_submissions::submit_proposal(
         &ctx,
         &current.actor,
         &event_id,
@@ -159,8 +168,8 @@ async fn create(
             tags: params.tags,
             estimated_duration_minutes: params.estimated_duration_minutes,
             notes_to_admin: params.notes_to_admin,
-            attendee_fallback_requested: params.attendee_fallback_requested,
-            attendee_fallback_reason: params.attendee_fallback_reason,
+            apply_as_attendee: params.apply_as_attendee,
+            attendee_reason: params.attendee_reason,
             speaker_share_slides: params.speaker_share_slides,
             save_as_default_bio: params.save_as_default_bio,
         },
@@ -168,7 +177,7 @@ async fn create(
     .await?;
 
     let view = SpeakerSubmissionView::new(&submission, &participation, &event)
-        .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event));
+        .with_attendee_application_result(Some(attendee_result));
     format::render()
         .status(201)
         .header(
@@ -195,18 +204,9 @@ async fn index(
 
     let sub_ids: Vec<i64> = page.page.iter().map(|(s, _, _)| s.id).collect();
     let files_map = speaker_submissions::load_active_files_map(&ctx, &sub_ids).await?;
-    let fallbacks = speaker_submissions::load_fallback_view_data(&ctx.db, &sub_ids).await?;
-
     format::json(ListResponse::from_page(page, |(sub, part, event)| {
         let active_file = files_map.get(&sub.id);
-        let fallback = fallbacks
-            .get(&sub.id)
-            .map_or_else(AttendeeFallbackView::none, |(fb, activated)| {
-                AttendeeFallbackView::build(Some(fb), activated.as_ref(), &event)
-            });
-        SpeakerSubmissionView::new(&sub, &part, &event)
-            .with_file(active_file)
-            .with_fallback(fallback)
+        SpeakerSubmissionView::new(&sub, &part, &event).with_file(active_file)
     }))
 }
 
@@ -219,17 +219,7 @@ async fn show(
 ) -> Result<Response> {
     let (sub, part, event) = speaker_submissions::get_mine(&ctx, &current.actor, &id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
-    let fallbacks = speaker_submissions::load_fallback_view_data(&ctx.db, &[sub.id]).await?;
-    let fallback = fallbacks
-        .get(&sub.id)
-        .map_or_else(AttendeeFallbackView::none, |(fb, activated)| {
-            AttendeeFallbackView::build(Some(fb), activated.as_ref(), &event)
-        });
-    format::json(
-        SpeakerSubmissionView::new(&sub, &part, &event)
-            .with_file(active_file.as_ref())
-            .with_fallback(fallback),
-    )
+    format::json(SpeakerSubmissionView::new(&sub, &part, &event).with_file(active_file.as_ref()))
 }
 
 /// `PATCH /api/v1/me/speaker-submissions/{id}` (API-24).
@@ -245,7 +235,7 @@ async fn update(
             return Err(AppError::validation(
                 "topic_description",
                 "too_long",
-                "Mô tả tối đa 5000 ký tự.",
+                "The description must not exceed 5,000 characters.",
             )
             .into());
         }
@@ -255,7 +245,7 @@ async fn update(
             return Err(AppError::validation(
                 "speaker_bio",
                 "too_long",
-                "Tiểu sử tối đa 2000 ký tự.",
+                "The biography must not exceed 2,000 characters.",
             )
             .into());
         }
@@ -265,7 +255,7 @@ async fn update(
             return Err(AppError::validation(
                 "estimated_duration_minutes",
                 "out_of_range",
-                "Thời lượng phải từ 5 đến 480 phút.",
+                "The duration must be between 5 and 480 minutes.",
             )
             .into());
         }
@@ -275,13 +265,13 @@ async fn update(
             return Err(AppError::validation(
                 "notes_to_admin",
                 "too_long",
-                "Ghi chú cho ban tổ chức tối đa 2000 ký tự.",
+                "The note to organizers must not exceed 2,000 characters.",
             )
             .into());
         }
     }
 
-    let (sub, part, event, fallback) = speaker_submissions::edit_pending_proposal(
+    let (sub, part, event) = speaker_submissions::edit_pending_proposal(
         &ctx,
         &current.actor,
         &id,
@@ -292,19 +282,13 @@ async fn update(
             tags: params.tags,
             estimated_duration_minutes: params.estimated_duration_minutes,
             notes_to_admin: params.notes_to_admin,
-            attendee_fallback_requested: params.attendee_fallback_requested,
-            attendee_fallback_reason: params.attendee_fallback_reason,
             speaker_share_slides: params.speaker_share_slides,
         },
     )
     .await?;
 
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
-    format::json(
-        SpeakerSubmissionView::new(&sub, &part, &event)
-            .with_file(active_file.as_ref())
-            .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
-    )
+    format::json(SpeakerSubmissionView::new(&sub, &part, &event).with_file(active_file.as_ref()))
 }
 
 /// `PATCH /api/v1/me/speaker-submissions/{id}/slide-sharing` (API-74).
@@ -315,7 +299,7 @@ async fn update_slide_sharing(
     Path(id): Path<String>,
     ValidJson(params): ValidJson<UpdateSlideSharingParams>,
 ) -> Result<Response> {
-    let (sub, part, event, fallback) = speaker_submissions::update_owner_slide_sharing(
+    let (sub, part, event) = speaker_submissions::update_owner_slide_sharing(
         &ctx,
         &current.actor,
         &id,
@@ -323,11 +307,7 @@ async fn update_slide_sharing(
     )
     .await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
-    format::json(
-        SpeakerSubmissionView::new(&sub, &part, &event)
-            .with_file(active_file.as_ref())
-            .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
-    )
+    format::json(SpeakerSubmissionView::new(&sub, &part, &event).with_file(active_file.as_ref()))
 }
 
 /// `POST /api/v1/me/speaker-submissions/{id}/withdraw` (API-25).
@@ -337,14 +317,10 @@ async fn withdraw(
     current: CurrentUser,
     Path(id): Path<String>,
 ) -> Result<Response> {
-    let (sub, part, event, fallback) =
+    let (sub, part, event) =
         speaker_submissions::withdraw_proposal(&ctx, &current.actor, &id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
-    format::json(
-        SpeakerSubmissionView::new(&sub, &part, &event)
-            .with_file(active_file.as_ref())
-            .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
-    )
+    format::json(SpeakerSubmissionView::new(&sub, &part, &event).with_file(active_file.as_ref()))
 }
 
 /// `POST /api/v1/me/speaker-submissions/{id}/resubmit` (`API-100`).
@@ -354,14 +330,12 @@ async fn resubmit(
     current: CurrentUser,
     Path(id): Path<String>,
 ) -> Result<Response> {
-    let (sub, part, event, fallback) =
+    let (sub, part, event) =
         speaker_submissions::resubmit_proposal(&ctx, &current.actor, &id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
-    format::render().header("Cache-Control", "no-store").json(
-        SpeakerSubmissionView::new(&sub, &part, &event)
-            .with_file(active_file.as_ref())
-            .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
-    )
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(SpeakerSubmissionView::new(&sub, &part, &event).with_file(active_file.as_ref()))
 }
 
 /// `POST /api/v1/me/speaker-submissions/{id}/files` (API-26).

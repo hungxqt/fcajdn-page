@@ -1,0 +1,1 @@
+[FCAJ] Your seat for {{ event.title }} has been withdrawn

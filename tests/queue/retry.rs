@@ -16,8 +16,9 @@ use crate::{
     support::{
         create_user,
         fake_smtp::Reply,
+        fetch_guest_csrf,
         queue_harness::{QueueHarness, QueueRow},
-        TEST_PASSWORD,
+        TestRequestSessionExt, TEST_PASSWORD,
     },
     workers::auth_email::{args, open_request},
 };
@@ -149,10 +150,12 @@ async fn tc_authmail_01_third_run_delivers_and_only_the_last_token_works() {
     ])
     .await;
     h.start_worker();
+    let guest = fetch_guest_csrf(&h.server).await;
 
     let response = h
         .server
         .post("/api/v1/auth/register")
+        .with_guest_csrf(&guest)
         .json(&json!({
             "email": "authmail01@example.test",
             "password": TEST_PASSWORD,
@@ -203,6 +206,7 @@ async fn tc_authmail_01_third_run_delivers_and_only_the_last_token_works() {
         let r = h
             .server
             .post("/api/v1/auth/verify-email")
+            .with_guest_csrf(&guest)
             .json(&json!({"token": old}))
             .await;
         assert_eq!(r.status_code(), 400);
@@ -214,6 +218,7 @@ async fn tc_authmail_01_third_run_delivers_and_only_the_last_token_works() {
     let ok = h
         .server
         .post("/api/v1/auth/verify-email")
+        .with_guest_csrf(&guest)
         .json(&json!({"token": sent[2]}))
         .await;
     assert_eq!(ok.status_code(), 200, "{}", ok.text());

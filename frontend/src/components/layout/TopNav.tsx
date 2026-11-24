@@ -47,13 +47,13 @@ export function TopNav() {
   const inAdminArea = isAdmin && location.pathname.startsWith('/admin');
 
   const handleLogout = () => {
-    logout();
-    navigate('/events');
+    void logout().finally(() => {
+      navigate('/events');
+    });
   };
 
   const mainLinks = [
     { to: '/events', label: 'Events' },
-    { to: '/events?tab=cfp', label: 'Submit a talk' },
   ];
 
   return (
@@ -97,7 +97,7 @@ export function TopNav() {
                   <DropdownMenuItem asChild>
                     <Link to="/me">
                       <Ticket aria-hidden="true" className="size-ext-16" />
-                      My tickets
+                      My events
                     </Link>
                   </DropdownMenuItem>
                   {isAdmin ? (
@@ -154,7 +154,7 @@ export function TopNav() {
             <SheetContent side="right" className="w-full max-w-full">
               <SheetHeader>
                 <SheetTitle>Navigation</SheetTitle>
-                <SheetDescription>Go to events, tickets, and your account.</SheetDescription>
+                <SheetDescription>Go to events, your events, and your account.</SheetDescription>
               </SheetHeader>
               <nav aria-label="Mobile navigation" className="flex flex-col gap-1">
                 {mainLinks.map((item) => (
@@ -174,16 +174,23 @@ export function TopNav() {
                       <Link
                         to="/me"
                         className={mobileLinkClass}
-                        aria-current={location.pathname === '/me' ? 'page' : undefined}
+                        aria-current={location.pathname === '/me' || location.pathname.startsWith('/me/events/') ? 'page' : undefined}
                       >
-                        <Ticket aria-hidden="true" className="size-5" />
-                        My tickets
+                        My events
+                      </Link>
+                    </SheetClose>
+                    <SheetClose asChild>
+                      <Link
+                        to="/settings/notifications"
+                        className={mobileLinkClass}
+                        aria-current={location.pathname === '/settings/notifications' ? 'page' : undefined}
+                      >
+                        Profile
                       </Link>
                     </SheetClose>
                     {isAdmin ? (
                       <SheetClose asChild>
                         <Link to="/admin/events" className={mobileLinkClass}>
-                          <Shield aria-hidden="true" className="size-5" />
                           Admin
                         </Link>
                       </SheetClose>

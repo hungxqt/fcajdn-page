@@ -41,7 +41,9 @@ use serde_json::{json, Value};
 use serial_test::serial;
 use tokio::sync::Barrier;
 
-use crate::support::{create_admin, insert_event, login, reload, row, TEST_PASSWORD};
+use crate::support::{
+    create_admin, insert_event, login, reload, row, TestRequestSessionExt, TEST_PASSWORD,
+};
 
 /// Every job reports `Ok(Some(event))`, `Ok(None)` (no event to report) or the service error.
 pub(crate) type Out = Result<Option<EventModel>, AppError>;
@@ -240,8 +242,9 @@ fn new_event() -> NewEvent {
         },
         capacity: 10,
         venue_capacity_limit: None,
+        registration_opens_at: None,
         registration_closes_at: None,
-        cancellation_deadline: None,
+        selection_criteria_note: None,
         speaker_id: None,
     }
 }
@@ -542,7 +545,7 @@ async fn capacity_change_is_judged_against_the_registrations_committed_while_it_
         "events",
         event.id,
         &format!(
-            "UPDATE events SET registered_count = 9, general_registered_count = 9 WHERE id = {}",
+            "UPDATE events SET registered_count = 9 WHERE id = {}",
             event.id
         ),
         update(&w.ctx, &admin, &pid, capacity_patch(8)),
@@ -916,7 +919,7 @@ async fn publish_on_a_locked_event_is_503_with_retry_after() {
         let started = std::time::Instant::now();
         let response = request
             .post(&path)
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&json!({}))
             .await;
         let waited = started.elapsed();
@@ -938,7 +941,7 @@ async fn publish_on_a_locked_event_is_503_with_retry_after() {
         holder.rollback().await.unwrap();
         let retry = request
             .post(&path)
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&json!({}))
             .await;
         assert_eq!(retry.status_code(), 200, "{}", retry.text());

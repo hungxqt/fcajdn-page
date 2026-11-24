@@ -45,7 +45,7 @@ pub fn validate_declared_container(
     if bytes.is_empty() {
         return Err(file_validation_error(
             "invalid_image",
-            "Tệp ảnh rỗng hoặc không hợp lệ.",
+            "The image file is empty or invalid.",
         ));
     }
 
@@ -54,19 +54,19 @@ pub fn validate_declared_container(
         Some(_) => {
             return Err(file_validation_error(
                 "mime_mismatch",
-                "Nội dung tệp không khớp với định dạng ảnh JPEG, PNG hoặc WebP.",
+                "The file content does not match a JPEG, PNG, or WebP image.",
             ));
         }
         None => {
             if is_truncated_magic_prefix(declared, bytes) {
                 return Err(file_validation_error(
                     "invalid_image",
-                    "Tệp ảnh bị cắt cụt hoặc không đầy đủ.",
+                    "The image file is truncated or incomplete.",
                 ));
             }
             return Err(file_validation_error(
                 "mime_mismatch",
-                "Nội dung tệp không khớp với định dạng ảnh đã khai báo.",
+                "The file content does not match the declared image format.",
             ));
         }
     }
@@ -80,10 +80,7 @@ pub fn validate_declared_container(
 
 fn validate_png_container(bytes: &[u8]) -> Result<(), AppError> {
     if bytes.len() < PNG_MAGIC.len() + 12 {
-        return Err(file_validation_error(
-            "invalid_image",
-            "Tệp PNG không hợp lệ.",
-        ));
+        return Err(file_validation_error("invalid_image", "Invalid PNG file."));
     }
 
     let mut pos = PNG_MAGIC.len();
@@ -92,15 +89,12 @@ fn validate_png_container(bytes: &[u8]) -> Result<(), AppError> {
 
     while pos < bytes.len() {
         let Some(header_end) = pos.checked_add(8) else {
-            return Err(file_validation_error(
-                "invalid_image",
-                "Tệp PNG không hợp lệ.",
-            ));
+            return Err(file_validation_error("invalid_image", "Invalid PNG file."));
         };
         if header_end > bytes.len() {
             return Err(file_validation_error(
                 "invalid_image",
-                "Tệp PNG bị cắt cụt.",
+                "The PNG file is truncated.",
             ));
         }
 
@@ -108,35 +102,29 @@ fn validate_png_container(bytes: &[u8]) -> Result<(), AppError> {
             as usize;
         let chunk_type = &bytes[pos + 4..pos + 8];
         let Some(data_end) = header_end.checked_add(len) else {
-            return Err(file_validation_error(
-                "invalid_image",
-                "Tệp PNG không hợp lệ.",
-            ));
+            return Err(file_validation_error("invalid_image", "Invalid PNG file."));
         };
         let Some(crc_end) = data_end.checked_add(4) else {
-            return Err(file_validation_error(
-                "invalid_image",
-                "Tệp PNG không hợp lệ.",
-            ));
+            return Err(file_validation_error("invalid_image", "Invalid PNG file."));
         };
         if crc_end > bytes.len() {
             return Err(file_validation_error(
                 "invalid_image",
-                "Tệp PNG bị cắt cụt.",
+                "The PNG file is truncated.",
             ));
         }
 
         if chunk_index == 0 && (chunk_type != b"IHDR" || len != 13) {
             return Err(file_validation_error(
                 "invalid_image",
-                "Header PNG không hợp lệ.",
+                "Invalid PNG header.",
             ));
         }
 
         if matches!(chunk_type, b"acTL" | b"fcTL" | b"fdAT") {
             return Err(file_validation_error(
                 "animated_image",
-                "Không hỗ trợ ảnh động. Vui lòng chọn ảnh tĩnh.",
+                "Animated images are not supported. Choose a static image.",
             ));
         }
 
@@ -146,15 +134,12 @@ fn validate_png_container(bytes: &[u8]) -> Result<(), AppError> {
 
         if chunk_type == b"IEND" {
             if len != 0 || !idat_seen || bytes[data_end..crc_end] != PNG_IEND_CRC {
-                return Err(file_validation_error(
-                    "invalid_image",
-                    "Tệp PNG không hợp lệ.",
-                ));
+                return Err(file_validation_error("invalid_image", "Invalid PNG file."));
             }
             if crc_end != bytes.len() {
                 return Err(file_validation_error(
                     "invalid_image",
-                    "Tệp PNG chứa dữ liệu dư thừa ngoài container.",
+                    "The PNG file contains trailing data outside its container.",
                 ));
             }
             return Ok(());
@@ -166,41 +151,32 @@ fn validate_png_container(bytes: &[u8]) -> Result<(), AppError> {
 
     Err(file_validation_error(
         "invalid_image",
-        "Tệp PNG bị thiếu phần kết thúc hợp lệ.",
+        "The PNG file is missing a valid end marker.",
     ))
 }
 
 fn validate_webp_container(bytes: &[u8]) -> Result<(), AppError> {
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
-        return Err(file_validation_error(
-            "invalid_image",
-            "Tệp WebP không hợp lệ.",
-        ));
+        return Err(file_validation_error("invalid_image", "Invalid WebP file."));
     }
 
     let riff_size = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
     if riff_size < 4 {
-        return Err(file_validation_error(
-            "invalid_image",
-            "Tệp WebP không hợp lệ.",
-        ));
+        return Err(file_validation_error("invalid_image", "Invalid WebP file."));
     }
     let Some(riff_end) = 8_usize.checked_add(riff_size) else {
-        return Err(file_validation_error(
-            "invalid_image",
-            "Tệp WebP không hợp lệ.",
-        ));
+        return Err(file_validation_error("invalid_image", "Invalid WebP file."));
     };
     if bytes.len() < riff_end {
         return Err(file_validation_error(
             "invalid_image",
-            "Tệp WebP bị cắt cụt.",
+            "The WebP file is truncated.",
         ));
     }
     if bytes.len() > riff_end {
         return Err(file_validation_error(
             "invalid_image",
-            "Tệp WebP chứa dữ liệu dư thừa ngoài container.",
+            "The WebP file contains trailing data outside its container.",
         ));
     }
 
@@ -208,15 +184,12 @@ fn validate_webp_container(bytes: &[u8]) -> Result<(), AppError> {
     let mut image_chunk_seen = false;
     while pos < bytes.len() {
         let Some(header_end) = pos.checked_add(8) else {
-            return Err(file_validation_error(
-                "invalid_image",
-                "Tệp WebP không hợp lệ.",
-            ));
+            return Err(file_validation_error("invalid_image", "Invalid WebP file."));
         };
         if header_end > bytes.len() {
             return Err(file_validation_error(
                 "invalid_image",
-                "Tệp WebP bị cắt cụt.",
+                "The WebP file is truncated.",
             ));
         }
         let fourcc = &bytes[pos..pos + 4];
@@ -227,35 +200,29 @@ fn validate_webp_container(bytes: &[u8]) -> Result<(), AppError> {
             bytes[pos + 7],
         ]) as usize;
         let Some(padded_size) = chunk_size.checked_add(chunk_size & 1) else {
-            return Err(file_validation_error(
-                "invalid_image",
-                "Tệp WebP không hợp lệ.",
-            ));
+            return Err(file_validation_error("invalid_image", "Invalid WebP file."));
         };
         let Some(next_pos) = header_end.checked_add(padded_size) else {
-            return Err(file_validation_error(
-                "invalid_image",
-                "Tệp WebP không hợp lệ.",
-            ));
+            return Err(file_validation_error("invalid_image", "Invalid WebP file."));
         };
         if next_pos > bytes.len() {
             return Err(file_validation_error(
                 "invalid_image",
-                "Tệp WebP bị cắt cụt.",
+                "The WebP file is truncated.",
             ));
         }
 
         if matches!(fourcc, b"ANIM" | b"ANMF") {
             return Err(file_validation_error(
                 "animated_image",
-                "Không hỗ trợ ảnh động. Vui lòng chọn ảnh tĩnh.",
+                "Animated images are not supported. Choose a static image.",
             ));
         }
         if matches!(fourcc, b"VP8 " | b"VP8L") {
             if image_chunk_seen {
                 return Err(file_validation_error(
                     "animated_image",
-                    "Không hỗ trợ ảnh WebP nhiều khung hình.",
+                    "Animated WebP images are not supported.",
                 ));
             }
             image_chunk_seen = true;
@@ -266,7 +233,7 @@ fn validate_webp_container(bytes: &[u8]) -> Result<(), AppError> {
     if !image_chunk_seen {
         return Err(file_validation_error(
             "invalid_image",
-            "Tệp WebP không có dữ liệu ảnh.",
+            "The WebP file contains no image data.",
         ));
     }
 
@@ -282,10 +249,7 @@ fn is_jpeg_sof_marker(marker: u8) -> bool {
 
 fn validate_jpeg_container(bytes: &[u8]) -> Result<(), AppError> {
     if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
-        return Err(file_validation_error(
-            "invalid_image",
-            "Tệp JPEG không hợp lệ.",
-        ));
+        return Err(file_validation_error("invalid_image", "Invalid JPEG file."));
     }
 
     let mut pos = 2_usize;
@@ -297,7 +261,7 @@ fn validate_jpeg_container(bytes: &[u8]) -> Result<(), AppError> {
         if bytes[pos] != 0xFF {
             return Err(file_validation_error(
                 "invalid_image",
-                "Cấu trúc marker JPEG không hợp lệ.",
+                "Invalid JPEG marker structure.",
             ));
         }
         while pos < bytes.len() && bytes[pos] == 0xFF {
@@ -306,7 +270,7 @@ fn validate_jpeg_container(bytes: &[u8]) -> Result<(), AppError> {
         if pos >= bytes.len() {
             return Err(file_validation_error(
                 "invalid_image",
-                "Tệp JPEG bị cắt cụt.",
+                "The JPEG file is truncated.",
             ));
         }
         let marker = bytes[pos];
@@ -316,20 +280,17 @@ fn validate_jpeg_container(bytes: &[u8]) -> Result<(), AppError> {
             0x00 | 0xD8 => {
                 return Err(file_validation_error(
                     "invalid_image",
-                    "Cấu trúc JPEG chứa marker hoặc ảnh lồng nhau không hợp lệ.",
+                    "The JPEG structure contains an invalid nested marker or image.",
                 ));
             }
             0xD9 => {
                 if sof_count != 1 || sos_count == 0 {
-                    return Err(file_validation_error(
-                        "invalid_image",
-                        "Tệp JPEG không hợp lệ.",
-                    ));
+                    return Err(file_validation_error("invalid_image", "Invalid JPEG file."));
                 }
                 if pos != bytes.len() {
                     return Err(file_validation_error(
                         "invalid_image",
-                        "Tệp JPEG chứa dữ liệu dư thừa ngoài container.",
+                        "The JPEG file contains trailing data outside its container.",
                     ));
                 }
                 eoi_seen = true;
@@ -342,39 +303,30 @@ fn validate_jpeg_container(bytes: &[u8]) -> Result<(), AppError> {
                 // Hierarchical progression (DHP) implies multi-frame structure.
                 return Err(file_validation_error(
                     "animated_image",
-                    "Không hỗ trợ ảnh JPEG nhiều khung hình.",
+                    "Multi-frame JPEG images are not supported.",
                 ));
             }
             _ => {
                 let Some(len_end) = pos.checked_add(2) else {
-                    return Err(file_validation_error(
-                        "invalid_image",
-                        "Tệp JPEG không hợp lệ.",
-                    ));
+                    return Err(file_validation_error("invalid_image", "Invalid JPEG file."));
                 };
                 if len_end > bytes.len() {
                     return Err(file_validation_error(
                         "invalid_image",
-                        "Tệp JPEG bị cắt cụt.",
+                        "The JPEG file is truncated.",
                     ));
                 }
                 let seg_len = u16::from_be_bytes([bytes[pos], bytes[pos + 1]]) as usize;
                 if seg_len < 2 {
-                    return Err(file_validation_error(
-                        "invalid_image",
-                        "Tệp JPEG không hợp lệ.",
-                    ));
+                    return Err(file_validation_error("invalid_image", "Invalid JPEG file."));
                 }
                 let Some(seg_end) = pos.checked_add(seg_len) else {
-                    return Err(file_validation_error(
-                        "invalid_image",
-                        "Tệp JPEG không hợp lệ.",
-                    ));
+                    return Err(file_validation_error("invalid_image", "Invalid JPEG file."));
                 };
                 if seg_end > bytes.len() {
                     return Err(file_validation_error(
                         "invalid_image",
-                        "Tệp JPEG bị cắt cụt.",
+                        "The JPEG file is truncated.",
                     ));
                 }
 
@@ -382,7 +334,7 @@ fn validate_jpeg_container(bytes: &[u8]) -> Result<(), AppError> {
                 if marker == 0xE0 && payload.starts_with(b"AVI1\0") {
                     return Err(file_validation_error(
                         "animated_image",
-                        "Không hỗ trợ ảnh động Motion-JPEG.",
+                        "Motion JPEG images are not supported.",
                     ));
                 }
 
@@ -391,7 +343,7 @@ fn validate_jpeg_container(bytes: &[u8]) -> Result<(), AppError> {
                     if sof_count > 1 {
                         return Err(file_validation_error(
                             "animated_image",
-                            "Không hỗ trợ ảnh JPEG nhiều khung hình.",
+                            "Multi-frame JPEG images are not supported.",
                         ));
                     }
                 }
@@ -405,14 +357,14 @@ fn validate_jpeg_container(bytes: &[u8]) -> Result<(), AppError> {
                         let Some(rel) = bytes[pos..].iter().position(|&b| b == 0xFF) else {
                             return Err(file_validation_error(
                                 "invalid_image",
-                                "Tệp JPEG bị cắt cụt trước khi kết thúc.",
+                                "The JPEG file is truncated before its end marker.",
                             ));
                         };
                         pos += rel + 1;
                         if pos >= bytes.len() {
                             return Err(file_validation_error(
                                 "invalid_image",
-                                "Tệp JPEG bị cắt cụt.",
+                                "The JPEG file is truncated.",
                             ));
                         }
                         if bytes[pos] == 0x00 {
@@ -425,7 +377,7 @@ fn validate_jpeg_container(bytes: &[u8]) -> Result<(), AppError> {
                         if pos >= bytes.len() {
                             return Err(file_validation_error(
                                 "invalid_image",
-                                "Tệp JPEG bị cắt cụt.",
+                                "The JPEG file is truncated.",
                             ));
                         }
                         let next_byte = bytes[pos];
@@ -445,7 +397,7 @@ fn validate_jpeg_container(bytes: &[u8]) -> Result<(), AppError> {
     if !eoi_seen {
         return Err(file_validation_error(
             "invalid_image",
-            "Tệp JPEG bị thiếu phần kết thúc hợp lệ.",
+            "The JPEG file is missing a valid end marker.",
         ));
     }
 

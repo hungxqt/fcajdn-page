@@ -98,7 +98,7 @@ async fn seed_participation_and_ticket(
         execute(
             ctx,
             &format!(
-                "UPDATE event_participations SET status = $1, capacity_source = NULL, cancelled_at = {cancelled} WHERE id = $2"
+                "UPDATE event_participations SET status = $1, cancelled_at = {cancelled} WHERE id = $2"
             ),
             vec![status.into(), part.id.into()],
         )
@@ -158,8 +158,8 @@ async fn check_in_attendee_and_speaker() {
             tags: vec![],
             estimated_duration_minutes: None,
             notes_to_admin: None,
-            attendee_fallback_requested: None,
-            attendee_fallback_reason: None,
+            apply_as_attendee: None,
+            attendee_reason: None,
             speaker_share_slides: None,
             save_as_default_bio: None,
         },
@@ -354,10 +354,9 @@ async fn check_in_rejects_ineligible_state() {
     let actor = admin.to_actor().unwrap();
     let (event_pid, event_id) = seed_open_event(ctx, admin.id).await;
 
-    // 1. All non-admissible participation states (including v1.7 `waitlisted`).
+    // 1. All non-admissible participation states.
     for (i, (ptype, st)) in [
         ("attendee", "pending"),
-        ("attendee", "waitlisted"),
         ("attendee", "rejected"),
         ("attendee", "cancelled"),
         ("speaker", "pending"),

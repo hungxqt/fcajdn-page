@@ -30,9 +30,9 @@ async fn setup_event_and_proposal(
     let admin = create_test_user(ctx, "admin").await;
     let user = create_test_user(ctx, "user").await;
     let (event_pid, _) =
-        create_published_event(server, &admin.token, &CreateTestEventParams::default()).await;
+        create_published_event(server, &admin.session, &CreateTestEventParams::default()).await;
 
-    let user_client = TestClient::new(server, Some(&user.token));
+    let user_client = TestClient::new(server, Some(&user.session));
     let sub_res = user_client
         .post(
             &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -71,7 +71,7 @@ async fn test_f15_01_storage_bucket_configured() {
 async fn test_f15_02_private_access_enforced() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let res = user_client
             .post(
@@ -104,7 +104,7 @@ async fn test_f15_02_private_access_enforced() {
 async fn test_f15_03_key_prefix_submission_files() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let res = user_client
             .post(
@@ -133,7 +133,7 @@ async fn test_f15_03_key_prefix_submission_files() {
 async fn test_f15_04_storage_credentials_not_exposed() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let res = user_client
             .post(
@@ -190,7 +190,7 @@ async fn test_f15_05_file_role_slides() {
 async fn test_f16_01_row_created_in_pending_status() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let res = user_client
             .post(
@@ -216,7 +216,7 @@ async fn test_f16_01_row_created_in_pending_status() {
 async fn test_f16_02_presigned_put_url_generated_with_ttl() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let res = user_client
             .post(
@@ -243,7 +243,7 @@ async fn test_f16_02_presigned_put_url_generated_with_ttl() {
 async fn test_f16_03_file_upload_rate_limit_5_per_hour() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let mut last_res = None;
         for i in 1..=6 {
@@ -274,7 +274,7 @@ async fn test_f16_03_file_upload_rate_limit_5_per_hour() {
 async fn test_f16_04_pending_upload_marked_deleted_on_new_init() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let res1 = user_client
             .post(
@@ -316,10 +316,10 @@ async fn test_f16_05_upload_window_deadline_enforced() {
 
         let now = chrono::Utc::now();
         let past = (now - chrono::Duration::hours(1)).to_rfc3339();
-        let params = CreateTestEventParams::default().with_deadlines(None, None, None, Some(past));
-        let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;
+        let params = CreateTestEventParams::default().with_deadlines(None, None, Some(past));
+        let (event_pid, _) = create_published_event(&server, &admin.session, &params).await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
         let sub_res = user_client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -351,7 +351,7 @@ async fn test_f16_05_upload_window_deadline_enforced() {
 async fn test_f17_01_complete_validates_declared_size() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let init_res = user_client
             .post(
@@ -443,7 +443,7 @@ async fn test_f17_05_supersedes_prior_active_file() {
 async fn test_f18_01_owner_gets_presigned_get_url() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let dummy_fid = uuid::Uuid::new_v4().to_string();
         let res = user_client
@@ -461,7 +461,7 @@ async fn test_f18_01_owner_gets_presigned_get_url() {
 async fn test_f18_02_admin_gets_presigned_get_url() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, admin, _user) = setup_event_and_proposal(&server, &ctx).await;
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
 
         let dummy_fid = uuid::Uuid::new_v4().to_string();
         let res = admin_client
@@ -480,7 +480,7 @@ async fn test_f18_03_non_owner_non_admin_forbidden() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, _owner) = setup_event_and_proposal(&server, &ctx).await;
         let other_user = create_test_user(&ctx, "user").await;
-        let other_client = TestClient::new(&server, Some(&other_user.token));
+        let other_client = TestClient::new(&server, Some(&other_user.session));
 
         let dummy_fid = uuid::Uuid::new_v4().to_string();
         let res = other_client
@@ -508,7 +508,7 @@ async fn test_f18_04_presigned_url_only_issued_for_active_files() {
 async fn test_f18_05_superseded_or_deleted_files_return_404() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let dummy_fid = uuid::Uuid::new_v4().to_string();
         let res = user_client

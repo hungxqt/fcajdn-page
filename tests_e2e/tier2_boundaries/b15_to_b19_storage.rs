@@ -27,9 +27,9 @@ async fn setup_event_and_proposal(
     let admin = create_test_user(ctx, "admin").await;
     let user = create_test_user(ctx, "user").await;
     let (event_pid, _) =
-        create_published_event(server, &admin.token, &CreateTestEventParams::default()).await;
+        create_published_event(server, &admin.session, &CreateTestEventParams::default()).await;
 
-    let user_client = TestClient::new(server, Some(&user.token));
+    let user_client = TestClient::new(server, Some(&user.session));
     let sub_res = user_client
         .post(
             &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -54,7 +54,7 @@ async fn setup_event_and_proposal(
 async fn test_b15_01_invalid_file_extension_rejected_at_presign() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         // Executable extension .exe rejected
         let res_exe = user_client
@@ -90,7 +90,7 @@ async fn test_b15_01_invalid_file_extension_rejected_at_presign() {
 async fn test_b15_02_filename_with_path_traversal_sanitized_or_rejected() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let res = user_client
             .post(
@@ -126,7 +126,7 @@ async fn test_b15_02_filename_with_path_traversal_sanitized_or_rejected() {
 async fn test_b15_03_storage_key_adheres_to_format() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let res = user_client
             .post(
@@ -165,7 +165,7 @@ async fn test_b15_03_storage_key_adheres_to_format() {
 async fn test_b15_04_mismatched_extension_and_content_type_rejected() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         // PDF filename with PPTX mime type
         let res = user_client
@@ -188,7 +188,7 @@ async fn test_b15_04_mismatched_extension_and_content_type_rejected() {
 async fn test_b15_05_unsupported_image_mime_rejected() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let res = user_client
             .post(
@@ -214,7 +214,7 @@ async fn test_b15_05_unsupported_image_mime_rejected() {
 async fn test_b16_01_hourly_rate_limit_5_succeed_6th_fails_409() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let mut statuses = Vec::new();
         for i in 1..=6 {
@@ -249,15 +249,11 @@ async fn test_b16_02_upload_init_past_materials_closes_at_fails_409() {
         let user = create_test_user(&ctx, "user").await;
 
         let past = Utc::now() - chrono::Duration::hours(1);
-        let params = CreateTestEventParams::default().with_deadlines(
-            None,
-            None,
-            None,
-            Some(past.to_rfc3339()),
-        );
-        let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;
+        let params =
+            CreateTestEventParams::default().with_deadlines(None, None, Some(past.to_rfc3339()));
+        let (event_pid, _) = create_published_event(&server, &admin.session, &params).await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
         let sub_res = user_client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -292,7 +288,7 @@ async fn test_b16_03_upload_init_on_cancelled_event_fails_409() {
         let (event_pid, sub_id, admin, user) = setup_event_and_proposal(&server, &ctx).await;
 
         // Cancel the event
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
         let cancel_res = admin_client
             .post::<Value>(
                 &format!("/api/v1/admin/events/{event_pid}/cancel"),
@@ -302,7 +298,7 @@ async fn test_b16_03_upload_init_on_cancelled_event_fails_409() {
         assert_status_code(&cancel_res, 200);
 
         // Attempt upload init on cancelled event -> 409
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
         let upload_res = user_client
             .post(
                 &format!("/api/v1/me/speaker-submissions/{sub_id}/files"),
@@ -326,7 +322,7 @@ async fn test_b16_04_upload_init_on_rejected_submission_fails_409() {
         let (_event_pid, sub_id, admin, user) = setup_event_and_proposal(&server, &ctx).await;
 
         // Admin rejects proposal
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
         admin_client
             .post(
                 &format!("/api/v1/admin/speaker-submissions/{sub_id}/reject"),
@@ -335,7 +331,7 @@ async fn test_b16_04_upload_init_on_rejected_submission_fails_409() {
             .await;
 
         // Attempt upload init on rejected submission -> 409 submission_not_pending
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
         let upload_res = user_client
             .post(
                 &format!("/api/v1/me/speaker-submissions/{sub_id}/files"),
@@ -359,7 +355,7 @@ async fn test_b16_05_upload_init_on_withdrawn_submission_fails_409() {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
 
         // User withdraws proposal
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
         user_client
             .post::<Value>(
                 &format!("/api/v1/me/speaker-submissions/{sub_id}/withdraw"),
@@ -393,7 +389,7 @@ async fn test_b16_05_upload_init_on_withdrawn_submission_fails_409() {
 async fn test_b17_01_complete_expired_upload_fails_409_upload_expired() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let init_res = user_client
             .post(
@@ -445,7 +441,7 @@ async fn test_b17_01_complete_expired_upload_fails_409_upload_expired() {
 async fn test_b17_02_complete_declared_size_mismatch_fails() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let init_res = user_client
             .post(
@@ -511,7 +507,7 @@ async fn test_b17_04_complete_invalid_pptx_magic_bytes_fails() {
 async fn test_b17_05_complete_already_active_file_fails_409_upload_not_pending() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let init_res = user_client
             .post(
@@ -595,7 +591,7 @@ async fn test_b18_02_other_regular_user_download_fails_404() {
         let other_user = create_test_user(&ctx, "user").await;
         let fake_fid = Uuid::new_v4().to_string();
 
-        let client = TestClient::new(&server, Some(&other_user.token));
+        let client = TestClient::new(&server, Some(&other_user.session));
         let res = client
             .get(&format!(
                 "/api/v1/me/speaker-submissions/{sub_id}/files/{fake_fid}/download-url"
@@ -612,7 +608,7 @@ async fn test_b18_02_other_regular_user_download_fails_404() {
 async fn test_b18_03_non_active_or_deleted_file_download_fails_404() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, _admin, user) = setup_event_and_proposal(&server, &ctx).await;
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         let init_res = user_client
             .post(
@@ -648,7 +644,7 @@ async fn test_b18_03_non_active_or_deleted_file_download_fails_404() {
 async fn test_b18_04_admin_can_download_speaker_slides() {
     run_test(|server, ctx| async move {
         let (_event_pid, sub_id, admin, _user) = setup_event_and_proposal(&server, &ctx).await;
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
         let fake_fid = Uuid::new_v4().to_string();
 
         let res = admin_client
@@ -705,7 +701,7 @@ async fn test_b19_01_abandoned_pending_uploads_swept_by_cleanup() {
         );
         let count = ctx.db.query_one_raw(query).await;
         assert!(count.is_ok(), "Cleanup sweep query must be valid");
-        assert!(!admin.token.is_empty());
+        assert!(!admin.session.secret.is_empty());
     })
     .await;
 }
