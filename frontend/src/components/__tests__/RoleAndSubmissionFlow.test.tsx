@@ -12,11 +12,11 @@ import { MyEventsPage } from '../../pages/me/MyEventsPage';
 import { MySubmissionDetailPage } from '../../pages/me/MySubmissionDetailPage';
 import { ApiError } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 
 describe('Role guards & slide uploader security', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
   });
 
   afterEach(() => {
@@ -24,7 +24,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('shows Admin nav for admin role only and hides legacy speaker/host management links', async () => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.startsWith('/api/v1/me')) {
@@ -66,7 +66,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('uploads slide directly to presigned URL via XHR without Authorization header', async () => {
-    saveSession('speaker-jwt', 3600);
+    setCsrfToken('csrf-speaker');
     const setRequestHeaderSpy = vi.fn();
 
     class MockXHR {
@@ -156,7 +156,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('shows "Verify again" ONLY after transient 503/500 of API-27 and calls API-27 on same file_id (error -> verifying)', async () => {
-    saveSession('speaker-jwt', 3600);
+    setCsrfToken('csrf-speaker');
 
     class MockXHR {
       upload: { onprogress: ((e: ProgressEvent) => void) | null } = { onprogress: null };
@@ -276,7 +276,7 @@ describe('Role guards & slide uploader security', () => {
   it('disables "Verify again" during 503 Retry-After countdown and enables once expired', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      saveSession('speaker-jwt', 3600);
+      setCsrfToken('csrf-speaker');
 
       class MockXHR {
         upload: { onprogress: ((e: ProgressEvent) => void) | null } = { onprogress: null };
@@ -380,7 +380,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('clears pendingFileId and hides "Verify again" on 400/409 from API-27 and restarts fresh init on retry (error -> selected)', async () => {
-    saveSession('speaker-jwt', 3600);
+    setCsrfToken('csrf-speaker');
 
     class MockXHR {
       upload: { onprogress: ((e: ProgressEvent) => void) | null } = { onprogress: null };
@@ -501,7 +501,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('clears pendingFileId and hides "Verify again" on XHR PUT failure, timeout, abort, and file replacement', async () => {
-    saveSession('speaker-jwt', 3600);
+    setCsrfToken('csrf-speaker');
 
     let xhrMode: 'fail_403' | 'timeout' | 'abort_manual' | 'ok' = 'fail_403';
     let sendCount = 0;
@@ -625,7 +625,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('displays last_admin_protected error on AdminUsersPage role demotion 409 without mutating role', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
 
     const apiErr = new ApiError({
       status: 409,
@@ -718,7 +718,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('hides Approve/Reject on AdminSubmissionDetailPage for pending submission on completed/cancelled event while keeping slide download', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     let eventStatus: 'completed' | 'cancelled' = 'completed';
 
@@ -846,7 +846,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('disables edit/withdraw/upload on MySubmissionDetailPage for pending submission on completed/cancelled event while preserving download until retention purge', async () => {
-    saveSession('speaker-jwt', 3600);
+    setCsrfToken('csrf-speaker');
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     let hasFile = true;
     let eventStatus: 'completed' | 'cancelled' = 'completed';
@@ -1016,7 +1016,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('loads every page of speaker proposals into My events without an account sidebar (V46)', async () => {
-    saveSession('speaker-jwt', 3600);
+    setCsrfToken('csrf-speaker');
     const requestedUrls: string[] = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -1157,7 +1157,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('renders effective_status badges and tones on AdminReviewQueuePage for completed/cancelled events (V39)', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -1250,7 +1250,7 @@ describe('Role guards & slide uploader security', () => {
   });
 
   it('renders effective_status badges and tones on AdminEventDetailPage submissions tab for completed/cancelled events (V39)', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
 
     let eventStatus: 'completed' | 'cancelled' = 'completed';
 

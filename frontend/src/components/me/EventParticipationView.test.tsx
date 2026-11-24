@@ -1,12 +1,18 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { eventWindow, mockMyEventsApi, registration, submission, ticketFor } from '../../test/myEventsFixtures';
 import { EventParticipationView } from './EventParticipationView';
 
+beforeEach(() => {
+  setCsrfToken('csrf-member');
+});
+
 afterEach(() => {
   cleanup();
+  clearCsrfToken();
   vi.restoreAllMocks();
 });
 

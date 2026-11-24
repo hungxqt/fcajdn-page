@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import * as calendarIcs from '../../lib/calendarIcs';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { EventView, UserView } from '../../types/api';
 import { EventDetailPage } from './EventDetailPage';
 
@@ -77,17 +77,17 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
 
 describe('EventDetailPage characterization suite', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
     cleanup();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('renders hero banner + SafeMarkdown overview, hides online_url for non-confirmed viewers, switches tabs, and triggers .ics download', async () => {
-    saveSession('user-jwt', 3600);
+    setCsrfToken('csrf-user');
     const ev = makeEvent();
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -169,7 +169,7 @@ describe('EventDetailPage characterization suite', () => {
   });
 
   it('accepts an attendee application at target capacity and keeps it independent from approval', async () => {
-    saveSession('user-jwt', 3600);
+    setCsrfToken('csrf-user');
     let currentEvent = makeEvent();
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {

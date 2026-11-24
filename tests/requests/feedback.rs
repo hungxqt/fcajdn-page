@@ -17,7 +17,10 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde_json::{json, Value};
 use serial_test::serial;
 
-use crate::support::{create_admin, create_user, execute, insert_event, login, row, TEST_PASSWORD};
+use crate::support::{
+    create_admin, create_user, execute, fetch_guest_csrf, insert_event, login, row,
+    TestRequestSessionExt, TEST_PASSWORD,
+};
 
 const UNKNOWN: &str = "00000000-0000-4000-8000-000000000000";
 
@@ -83,7 +86,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
         let reg_id = json_body(
             &request
                 .post(&format!("/api/v1/events/{event_pid}/registrations"))
-                .authorization_bearer(&att_token)
+                .with_session(&att_token)
                 .json(&json!({ "reason": "Attending meetup" }))
                 .await
                 .text(),
@@ -93,12 +96,12 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
             .to_string();
         request
             .post(&format!("/api/v1/admin/registrations/{reg_id}/approve"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
 
         request
             .post(&format!("/api/v1/events/{event_pid}/registrations"))
-            .authorization_bearer(&pending_token)
+            .with_session(&pending_token)
             .json(&json!({ "reason": "Still pending" }))
             .await;
 
@@ -107,7 +110,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
         let sub1_id = json_body(
             &request
                 .post(&format!("/api/v1/events/{event_pid}/speaker-submissions"))
-                .authorization_bearer(&spk1_token)
+                .with_session(&spk1_token)
                 .json(&json!({
                     "topic_title": "Lock Ordering in Practice",
                     "topic_description": "Avoiding deadlocks in PostgreSQL.",
@@ -123,13 +126,13 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{sub1_id}/approve"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
 
         let sub_pending_id = json_body(
             &request
                 .post(&format!("/api/v1/events/{event_pid}/speaker-submissions"))
-                .authorization_bearer(&spk_unapproved_token)
+                .with_session(&spk_unapproved_token)
                 .json(&json!({
                     "topic_title": "Pending Proposal",
                     "topic_description": "Not approved.",
@@ -147,7 +150,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
                 .post(&format!(
                     "/api/v1/events/{other_event_pid}/speaker-submissions"
                 ))
-                .authorization_bearer(&spk1_token)
+                .with_session(&spk1_token)
                 .json(&json!({
                     "topic_title": "Other Event Talk",
                     "topic_description": "Different event.",
@@ -163,17 +166,19 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_other_ev_id}/approve"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
 
         let my_fb_url = format!("/api/v1/events/{event_pid}/my-feedback");
         let ses_fb_url = format!("/api/v1/events/{event_pid}/program/{sub1_id}/my-feedback");
 
         // 0. Guest -> 401; draft/unknown event -> 404.
+        let guest = fetch_guest_csrf(&request).await;
         assert_eq!(request.get(&my_fb_url).await.status_code(), 401);
         assert_eq!(
             request
                 .put(&my_fb_url)
+                .with_guest_csrf(&guest)
                 .json(&json!({ "overall_rating": 5 }))
                 .await
                 .status_code(),
@@ -183,7 +188,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
             assert_eq!(
                 request
                     .get(&format!("/api/v1/events/{bad_ev}/my-feedback"))
-                    .authorization_bearer(&att_token)
+                    .with_session(&att_token)
                     .await
                     .status_code(),
                 404
@@ -191,10 +196,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
         }
 
         // 1. Before `event.ends_at`: API-78 reports `event_not_ended`; API-79/80 return 409.
-        let pre_state = request
-            .get(&my_fb_url)
-            .authorization_bearer(&att_token)
-            .await;
+        let pre_state = request.get(&my_fb_url).with_session(&att_token).await;
         assert_eq!(pre_state.status_code(), 200);
         assert_eq!(cache_control(&pre_state).as_deref(), Some("no-store"));
         let pre_body = json_body(&pre_state.text());
@@ -204,12 +206,12 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
         for pre_put in [
             request
                 .put(&my_fb_url)
-                .authorization_bearer(&att_token)
+                .with_session(&att_token)
                 .json(&json!({ "overall_rating": 5 }))
                 .await,
             request
                 .put(&ses_fb_url)
-                .authorization_bearer(&att_token)
+                .with_session(&att_token)
                 .json(&json!({ "rating": 5 }))
                 .await,
         ] {
@@ -235,7 +237,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
         for bad_rating in [0, 6, -1] {
             let r = request
                 .put(&my_fb_url)
-                .authorization_bearer(&att_token)
+                .with_session(&att_token)
                 .json(&json!({ "overall_rating": bad_rating }))
                 .await;
             assert_eq!(r.status_code(), 400);
@@ -246,7 +248,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
         }
         let over_ev = request
             .put(&my_fb_url)
-            .authorization_bearer(&att_token)
+            .with_session(&att_token)
             .json(&json!({ "overall_rating": 5, "comment": "x".repeat(2001) }))
             .await;
         assert_eq!(over_ev.status_code(), 400);
@@ -256,7 +258,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
         );
         let over_ses = request
             .put(&ses_fb_url)
-            .authorization_bearer(&att_token)
+            .with_session(&att_token)
             .json(&json!({ "rating": 5, "comment": "x".repeat(1001) }))
             .await;
         assert_eq!(over_ses.status_code(), 400);
@@ -266,13 +268,13 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
         );
         let nul_resp = request
             .put(&my_fb_url)
-            .authorization_bearer(&att_token)
+            .with_session(&att_token)
             .json(&json!({ "overall_rating": 4, "comment": "bad\u{0000}text" }))
             .await;
         assert_eq!(nul_resp.status_code(), 400);
         let extra_field = request
             .put(&my_fb_url)
-            .authorization_bearer(&att_token)
+            .with_session(&att_token)
             .json(&json!({ "overall_rating": 4, "unexpected": true }))
             .await;
         assert_eq!(extra_field.status_code(), 400);
@@ -280,7 +282,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
         // First PUT while `status == "published"` past `ends_at` -> 201 Created!
         let create_ev = request
             .put(&my_fb_url)
-            .authorization_bearer(&att_token)
+            .with_session(&att_token)
             .json(&json!({ "overall_rating": 4, "comment": "  Great event!  " }))
             .await;
         assert_eq!(create_ev.status_code(), 201, "{}", create_ev.text());
@@ -292,7 +294,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
 
         let create_ses = request
             .put(&ses_fb_url)
-            .authorization_bearer(&att_token)
+            .with_session(&att_token)
             .json(&json!({ "rating": 5, "comment": "Clear lock-ordering diagrams!" }))
             .await;
         assert_eq!(create_ses.status_code(), 201, "{}", create_ses.text());
@@ -312,7 +314,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
         .await;
         let upd_ev = request
             .put(&my_fb_url)
-            .authorization_bearer(&att_token)
+            .with_session(&att_token)
             .json(&json!({ "overall_rating": 5, "comment": "   " }))
             .await;
         assert_eq!(upd_ev.status_code(), 200, "{}", upd_ev.text());
@@ -323,7 +325,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
 
         let upd_ses = request
             .put(&ses_fb_url)
-            .authorization_bearer(&att_token)
+            .with_session(&att_token)
             .json(&json!({ "rating": 4, "comment": "Updated session comment." }))
             .await;
         assert_eq!(upd_ses.status_code(), 200);
@@ -332,10 +334,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
         assert_eq!(upd_ses_body["rating"], 4);
 
         // API-78 returns `can_submit: true`, `event_feedback`, and `session_feedbacks` map.
-        let open_state = request
-            .get(&my_fb_url)
-            .authorization_bearer(&att_token)
-            .await;
+        let open_state = request.get(&my_fb_url).with_session(&att_token).await;
         assert_eq!(open_state.status_code(), 200);
         let open_body = json_body(&open_state.text());
         assert_eq!(open_body["can_submit"], true);
@@ -347,7 +346,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
         for tok in [&pending_token, &outsider_token, &spk1_token] {
             let r = request
                 .put(&my_fb_url)
-                .authorization_bearer(tok)
+                .with_session(tok)
                 .json(&json!({ "overall_rating": 5 }))
                 .await;
             assert_eq!(r.status_code(), 403, "{}", r.text());
@@ -356,7 +355,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
         // Speaker rating their OWN approved talk -> `403 cannot_rate_own_session`!
         let self_rate = request
             .put(&ses_fb_url)
-            .authorization_bearer(&spk1_token)
+            .with_session(&spk1_token)
             .json(&json!({ "rating": 5 }))
             .await;
         assert_eq!(self_rate.status_code(), 403, "{}", self_rate.text());
@@ -371,7 +370,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
                 .put(&format!(
                     "/api/v1/events/{event_pid}/program/{bad_sub}/my-feedback"
                 ))
-                .authorization_bearer(&att_token)
+                .with_session(&att_token)
                 .json(&json!({ "rating": 5 }))
                 .await;
             assert_eq!(r.status_code(), 404, "bad_sub={bad_sub}: {}", r.text());
@@ -388,10 +387,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
             vec![ev.id.into()],
         )
         .await;
-        let closed_state = request
-            .get(&my_fb_url)
-            .authorization_bearer(&att_token)
-            .await;
+        let closed_state = request.get(&my_fb_url).with_session(&att_token).await;
         assert_eq!(closed_state.status_code(), 200);
         let closed_body = json_body(&closed_state.text());
         assert_eq!(closed_body["can_submit"], false);
@@ -402,12 +398,12 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
         for closed_put in [
             request
                 .put(&my_fb_url)
-                .authorization_bearer(&att_token)
+                .with_session(&att_token)
                 .json(&json!({ "overall_rating": 3 }))
                 .await,
             request
                 .put(&ses_fb_url)
-                .authorization_bearer(&att_token)
+                .with_session(&att_token)
                 .json(&json!({ "rating": 3 }))
                 .await,
         ] {
@@ -431,7 +427,7 @@ async fn attendee_feedback_window_lifecycle_eligibility_and_validation() {
         .await;
         let canc_put = request
             .put(&format!("/api/v1/events/{canc_pid}/my-feedback"))
-            .authorization_bearer(&att_token)
+            .with_session(&att_token)
             .json(&json!({ "overall_rating": 3 }))
             .await;
         assert_eq!(canc_put.status_code(), 409);
@@ -477,7 +473,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
             let rid = json_body(
                 &request
                     .post(&format!("/api/v1/events/{event_pid}/registrations"))
-                    .authorization_bearer(tok)
+                    .with_session(tok)
                     .json(&json!({ "reason": "Registering for analytics test" }))
                     .await
                     .text(),
@@ -487,7 +483,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
                 .to_string();
             request
                 .post(&format!("/api/v1/admin/registrations/{rid}/approve"))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .await;
         }
         let att1_part = event_platform::models::_entities::event_participations::Entity::find()
@@ -507,7 +503,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
             .unwrap();
         let ci_resp = request
             .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "method": "manual", "ticket_id": att1_ticket.ticket_code }))
             .await;
         assert_eq!(ci_resp.status_code(), 201);
@@ -516,7 +512,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
         let sub1_id = json_body(
             &request
                 .post(&format!("/api/v1/events/{event_pid}/speaker-submissions"))
-                .authorization_bearer(&spk1_token)
+                .with_session(&spk1_token)
                 .json(&json!({
                     "topic_title": "Zero-Downtime Migrations",
                     "topic_description": "PostgreSQL 17 techniques.",
@@ -532,13 +528,13 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{sub1_id}/approve"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
 
         let sub2_id = json_body(
             &request
                 .post(&format!("/api/v1/events/{event_pid}/speaker-submissions"))
-                .authorization_bearer(&spk2_token)
+                .with_session(&spk2_token)
                 .json(&json!({
                     "topic_title": "Async Rust Pitfalls",
                     "topic_description": "Cancel safety.",
@@ -554,7 +550,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{sub2_id}/approve"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
 
         let spk1_summary_url = format!("/api/v1/me/speaker-submissions/{sub1_id}/feedback-summary");
@@ -565,7 +561,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
             assert_eq!(
                 request
                     .get(&spk1_summary_url)
-                    .authorization_bearer(non_owner_tok)
+                    .with_session(non_owner_tok)
                     .await
                     .status_code(),
                 404,
@@ -574,7 +570,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
         }
         let early_spk = request
             .get(&spk1_summary_url)
-            .authorization_bearer(&spk1_token)
+            .with_session(&spk1_token)
             .await;
         assert_eq!(early_spk.status_code(), 200);
         assert_eq!(cache_control(&early_spk).as_deref(), Some("no-store"));
@@ -605,7 +601,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
         });
         let att2_gated_state = request
             .get(&format!("/api/v1/events/{event_pid}/my-feedback"))
-            .authorization_bearer(&att2_token)
+            .with_session(&att2_token)
             .await;
         assert_eq!(
             json_body(&att2_gated_state.text())["unavailable_reason"],
@@ -613,7 +609,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
         );
         let att2_gated_put = request
             .put(&format!("/api/v1/events/{event_pid}/my-feedback"))
-            .authorization_bearer(&att2_token)
+            .with_session(&att2_token)
             .json(&json!({ "overall_rating": 4 }))
             .await;
         assert_eq!(att2_gated_put.status_code(), 403);
@@ -625,7 +621,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
         assert_eq!(
             request
                 .put(&format!("/api/v1/events/{event_pid}/my-feedback"))
-                .authorization_bearer(&att1_token)
+                .with_session(&att1_token)
                 .json(&json!({ "overall_rating": 5, "comment": "Well organized!" }))
                 .await
                 .status_code(),
@@ -636,7 +632,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
                 .put(&format!(
                     "/api/v1/events/{event_pid}/program/{sub1_id}/my-feedback"
                 ))
-                .authorization_bearer(&att1_token)
+                .with_session(&att1_token)
                 .json(&json!({ "rating": 5, "comment": "Super clear zero-downtime patterns." }))
                 .await
                 .status_code(),
@@ -650,7 +646,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
         assert_eq!(
             request
                 .put(&format!("/api/v1/events/{event_pid}/my-feedback"))
-                .authorization_bearer(&att2_token)
+                .with_session(&att2_token)
                 .json(&json!({ "overall_rating": 4, "comment": "Loved the Q&A." }))
                 .await
                 .status_code(),
@@ -661,7 +657,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
                 .put(&format!(
                     "/api/v1/events/{event_pid}/program/{sub1_id}/my-feedback"
                 ))
-                .authorization_bearer(&att2_token)
+                .with_session(&att2_token)
                 .json(&json!({ "rating": 4, "comment": "Would love a live EXPLAIN demo." }))
                 .await
                 .status_code(),
@@ -671,7 +667,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
         // API-81 strict anonymization check (`min_responses_for_speaker_comments = 1`):
         let spk_resp = request
             .get(&spk1_summary_url)
-            .authorization_bearer(&spk1_token)
+            .with_session(&spk1_token)
             .await;
         assert_eq!(spk_resp.status_code(), 200);
         let spk_raw = spk_resp.text();
@@ -715,7 +711,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
         });
         let hidden_resp = request
             .get(&spk1_summary_url)
-            .authorization_bearer(&spk1_token)
+            .with_session(&spk1_token)
             .await;
         let hidden_body = json_body(&hidden_resp.text());
         assert_eq!(hidden_body["rating_count"], 2);
@@ -730,7 +726,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
         assert_eq!(
             request
                 .get(&adm_sum_url)
-                .authorization_bearer(&att1_token)
+                .with_session(&att1_token)
                 .await
                 .status_code(),
             403
@@ -739,16 +735,13 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
         assert_eq!(
             request
                 .get(&adm_list_url)
-                .authorization_bearer(&att1_token)
+                .with_session(&att1_token)
                 .await
                 .status_code(),
             403
         );
 
-        let sum_resp = request
-            .get(&adm_sum_url)
-            .authorization_bearer(&admin_token)
-            .await;
+        let sum_resp = request.get(&adm_sum_url).with_session(&admin_token).await;
         assert_eq!(sum_resp.status_code(), 200);
         assert_eq!(cache_control(&sum_resp).as_deref(), Some("no-store"));
         let sum_body = json_body(&sum_resp.text());
@@ -771,10 +764,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
         assert!(s2["average_rating"].is_null());
 
         // API-83 `scope=event` & `scope=sessions` + filters + validation (`400`) + no email leak.
-        let ev_list_resp = request
-            .get(&adm_list_url)
-            .authorization_bearer(&admin_token)
-            .await;
+        let ev_list_resp = request.get(&adm_list_url).with_session(&admin_token).await;
         assert_eq!(ev_list_resp.status_code(), 200);
         assert_eq!(cache_control(&ev_list_resp).as_deref(), Some("no-store"));
         let ev_list_raw = ev_list_resp.text();
@@ -789,7 +779,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
             .add_query_param("scope", "sessions")
             .add_query_param("submission_id", &sub1_id)
             .add_query_param("rating", "5")
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(ses_5_resp.status_code(), 200);
         let ses_5 = json_body(&ses_5_resp.text());
@@ -810,10 +800,7 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
             if k != "scope" {
                 req = req.add_query_param("scope", "sessions");
             }
-            let bad = req
-                .add_query_param(k, v)
-                .authorization_bearer(&admin_token)
-                .await;
+            let bad = req.add_query_param(k, v).with_session(&admin_token).await;
             assert_eq!(bad.status_code(), 400, "{k}={v}: {}", bad.text());
         }
 

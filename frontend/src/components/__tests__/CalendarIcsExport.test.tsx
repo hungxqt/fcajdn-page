@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
 import { EventParticipationView } from '../me/EventParticipationView';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 
 function makeEvent(status: 'draft' | 'published' | 'completed' | 'cancelled') {
   return {
@@ -35,7 +35,7 @@ function makeEvent(status: 'draft' | 'published' | 'completed' | 'cancelled') {
 
 describe('CalendarIcsExport UI (Feature 3)', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:http://localhost/cal.ics');
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
@@ -43,7 +43,7 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('renders "Add to calendar (.ics)" on published, completed, and cancelled EventDetailPage (hiding on draft), guards double clicks, and surfaces inline errors', async () => {
@@ -149,7 +149,7 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
   });
 
   it('renders "Add to calendar" in the event view ONLY for registered attendees and approved speakers across published, completed, and cancelled events', async () => {
-    saveSession('participant-token', 3600);
+    setCsrfToken('csrf-participant');
     const downloadedUrls: string[] = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { AdminEventSummaryView, EventStatus } from '../../types/api';
 import { AdminEventsPage } from './AdminEventsPage';
 
@@ -64,12 +64,12 @@ function jsonResponse(body: unknown, status = 200) {
 
 describe('AdminEventsPage remove event flow', () => {
   beforeEach(() => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
   });
 
   afterEach(() => {
     cleanup();
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 

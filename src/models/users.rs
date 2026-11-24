@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use loco_rs::{auth::jwt, hash, prelude::*};
+use loco_rs::{hash, prelude::*};
 use sea_orm::{ActiveValue::Set, DatabaseTransaction, QueryOrder, QuerySelect};
 use serde::Deserialize;
 use serde_json::{json, Map};
@@ -681,19 +681,6 @@ impl Model {
             role: self.role()?,
             status: self.account_status()?,
         })
-    }
-
-    /// Creates a JWT carrying `pid`, `exp` and the revocation counter `tv` (design 7.3).
-    ///
-    /// # Errors
-    ///
-    /// When the JWT secret is invalid or the claims cannot be encoded.
-    pub fn generate_jwt(&self, secret: &str, expiration: u64) -> ModelResult<String> {
-        let mut claims = Map::new();
-        claims.insert("tv".to_string(), json!(self.token_version));
-        jwt::JWT::new(secret)
-            .generate_token(expiration, self.pid.to_string(), claims)
-            .map_err(ModelError::from)
     }
 }
 

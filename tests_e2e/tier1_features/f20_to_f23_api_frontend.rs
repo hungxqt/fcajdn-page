@@ -41,7 +41,7 @@ async fn test_f20_01_standard_uuids_in_paths() {
 async fn test_f20_02_standardized_error_detail_json() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
 
         // Send invalid payload to trigger validation error
         let params = crate::common::CreateTestEventParams::default().with_title("ab");
@@ -86,7 +86,7 @@ async fn test_f20_03_pagination_parameters() {
 async fn test_f20_04_consistent_http_status_codes() {
     run_test(|server, ctx| async move {
         let user = create_test_user(&ctx, "user").await;
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
 
         // 200 OK
         let res_200 = client.get("/api/v1/me").await;
@@ -138,7 +138,7 @@ async fn test_f20_05_correct_content_type_json() {
 async fn test_f21_01_me_events_returns_404_or_405() {
     run_test(|server, ctx| async move {
         let user = create_test_user(&ctx, "user").await;
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
 
         let res = client.get("/api/v1/me/events").await;
         let code = res.status_code();
@@ -155,7 +155,7 @@ async fn test_f21_01_me_events_returns_404_or_405() {
 async fn test_f21_02_me_speaker_profile_returns_404_or_405() {
     run_test(|server, ctx| async move {
         let user = create_test_user(&ctx, "user").await;
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
 
         let res = client.get("/api/v1/me/speaker-profile").await;
         let code = res.status_code();
@@ -187,7 +187,7 @@ async fn test_f21_03_speakers_id_returns_404_or_405() {
 async fn test_f21_04_admin_revoke_speaker_returns_404_or_405() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
         let dummy_id = uuid::Uuid::new_v4().to_string();
 
         let res = admin_client
@@ -210,7 +210,7 @@ async fn test_f21_04_admin_revoke_speaker_returns_404_or_405() {
 async fn test_f21_05_me_speaker_applications_returns_404_or_405() {
     run_test(|server, ctx| async move {
         let user = create_test_user(&ctx, "user").await;
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
 
         let res = client.get("/api/v1/me/speaker-applications").await;
         let code = res.status_code();

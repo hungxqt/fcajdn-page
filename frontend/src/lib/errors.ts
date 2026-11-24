@@ -16,6 +16,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   token_already_used: 'This link has already been used.',
   unauthorized: 'Your session has expired. Sign in again.',
   forbidden: 'You do not have permission to do this.',
+  csrf_invalid: 'Your security token expired or did not match. Refresh the page and try again.',
+  csrf_origin_rejected: 'This request origin is not permitted.',
   invalid_role: 'Select a valid role.',
   last_admin_protected: 'The last active admin cannot be demoted.',
   cannot_review_own_submission: 'You cannot review your own proposal.',

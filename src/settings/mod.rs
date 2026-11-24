@@ -1,5 +1,6 @@
 //! Application settings read from the `settings:` block of `config/<env>.yaml` (design 13.4).
 
+mod auth_session;
 mod notifications;
 mod participation;
 mod production_guard;
@@ -10,6 +11,12 @@ use std::sync::Arc;
 use loco_rs::{app::AppContext, config::Config, Error, Result};
 use serde::Deserialize;
 
+pub use auth_session::{
+    canonical_origin_from_url, normalize_origin, AuthSessionSettings, CookieSameSite,
+    DEFAULT_CSRF_COOKIE_NAME, DEFAULT_SESSION_COOKIE_NAME, MAX_SESSION_TTL_SECONDS,
+    MIN_CSRF_SECRET_LEN, MIN_PRODUCTION_CSRF_SECRET_LEN,
+};
+
 pub use notifications::{
     AdminManualEmailSettings, FeedbackSettings, NotificationSettings,
     MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN, MIN_UNSUBSCRIBE_SECRET_LEN,
@@ -17,10 +24,7 @@ pub use notifications::{
 pub use participation::{
     ParticipationSettings, RegistrationSettings, MAX_APPLICATIONS_PER_EVENT_LIMIT,
 };
-pub use production_guard::{
-    enforce_production, production_findings, production_storage_findings,
-    MIN_PRODUCTION_JWT_SECRET_BYTES,
-};
+pub use production_guard::{enforce_production, production_findings, production_storage_findings};
 pub use storage_assets::{
     AvatarsSettings, EventBannersSettings, SubmissionFilesSettings, AVATAR_DECODE_MEMORY_CAP,
     AVATAR_MAX_BODY_BYTES_CAP, AVATAR_MAX_DIMENSION_CAP, AVATAR_MAX_PIXELS_CAP,
@@ -35,6 +39,8 @@ pub struct AppSettings {
     pub mail: MailSettings,
     pub auth: AuthSettings,
     pub auth_email: AuthEmailSettings,
+    #[serde(default)]
+    pub auth_session: AuthSessionSettings,
     #[serde(default)]
     pub notifications: NotificationSettings,
     #[serde(default)]
@@ -139,6 +145,10 @@ impl AppSettings {
             .settings::<Self>()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
+            .auth_session
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
             .notifications
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
@@ -201,7 +211,10 @@ mod tests {
                 "email_resend_cooldown_seconds": 60,
                 "auth_request_max_age_minutes": 60
             },
-            "auth_email": {"max_retries": 3, "retry_backoff_seconds": 30, "priority": 100}
+            "auth_email": {"max_retries": 3, "retry_backoff_seconds": 30, "priority": 100},
+            "auth_session": {
+                "csrf_secret": "test-only-csrf-secret-012345"
+            }
         })
     }
 

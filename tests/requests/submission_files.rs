@@ -45,7 +45,8 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::support::{
-    create_admin, create_user, execute, insert_event, log_capture, login, TEST_PASSWORD,
+    create_admin, create_user, execute, insert_event, log_capture, login, TestRequestSessionExt,
+    TestSession, TEST_PASSWORD,
 };
 
 const MINIO_ENDPOINT: &str = "http://127.0.0.1:9000";
@@ -115,13 +116,13 @@ async fn create_submission(
     ctx: &AppContext,
     server: &TestServer,
     admin_id: i64,
-    speaker_token: &str,
+    speaker_token: &TestSession,
     title: &str,
 ) -> String {
     let event_pid = insert_event(ctx, admin_id, "published", &[]).await;
     let res = server
         .post(&format!("/api/v1/events/{event_pid}/speaker-submissions"))
-        .authorization_bearer(speaker_token)
+        .with_session(speaker_token)
         .json(&json!({ "topic_title": title }))
         .await;
     assert_eq!(
@@ -140,7 +141,7 @@ async fn setup_actor_and_submission(
     ctx: &AppContext,
     server: &TestServer,
     suffix: &str,
-) -> (users::Model, String, users::Model, String, String) {
+) -> (users::Model, TestSession, users::Model, TestSession, String) {
     let speaker = create_user(
         ctx,
         &format!("spk-{suffix}@example.test"),
@@ -164,7 +165,7 @@ async fn setup_actor_and_submission(
 
 async fn init_upload_via_api(
     server: &TestServer,
-    token: &str,
+    token: &TestSession,
     submission_pid: &str,
     filename: &str,
     content_type: &str,
@@ -174,7 +175,7 @@ async fn init_upload_via_api(
         .post(&format!(
             "/api/v1/me/speaker-submissions/{submission_pid}/files"
         ))
-        .authorization_bearer(token)
+        .with_session(token)
         .json(&json!({
             "filename": filename,
             "content_type": content_type,
@@ -194,7 +195,7 @@ fn response_header(
 
 async fn complete_upload_via_api(
     server: &TestServer,
-    token: &str,
+    token: &TestSession,
     submission_pid: &str,
     file_pid: &str,
 ) -> (u16, Value, Option<String>) {
@@ -202,7 +203,7 @@ async fn complete_upload_via_api(
         .post(&format!(
             "/api/v1/me/speaker-submissions/{submission_pid}/files/{file_pid}/complete"
         ))
-        .authorization_bearer(token)
+        .with_session(token)
         .await;
     let retry_after = response_header(&res, RETRY_AFTER);
     (
@@ -350,7 +351,7 @@ async fn minio_live_full_lifecycle_pdf_and_pptx_end_to_end() {
             .get(&format!(
                 "/api/v1/me/speaker-submissions/{sub_pid}/files/{pdf_pid}/download-url"
             ))
-            .authorization_bearer(&speaker_token)
+            .with_session(&speaker_token)
             .await;
         assert_eq!(dl_res.status_code(), 200, "download-url: {}", dl_res.text());
         assert_eq!(
@@ -420,7 +421,7 @@ async fn minio_live_full_lifecycle_pdf_and_pptx_end_to_end() {
             .get(&format!(
                 "/api/v1/me/speaker-submissions/{sub_pid}/files/{pptx_pid}/download-url"
             ))
-            .authorization_bearer(&speaker_token)
+            .with_session(&speaker_token)
             .await;
         assert_eq!(pptx_dl_res.status_code(), 200);
         let pptx_dl_url = json_body(&pptx_dl_res.text())["download_url"]
@@ -443,7 +444,7 @@ async fn minio_live_full_lifecycle_pdf_and_pptx_end_to_end() {
             .delete(&format!(
                 "/api/v1/me/speaker-submissions/{sub_pid}/files/{pptx_pid}"
             ))
-            .authorization_bearer(&speaker_token)
+            .with_session(&speaker_token)
             .await;
         assert_eq!(
             del_res.status_code(),
@@ -460,7 +461,7 @@ async fn minio_live_full_lifecycle_pdf_and_pptx_end_to_end() {
             .get(&format!(
                 "/api/v1/me/speaker-submissions/{sub_pid}/files/{pptx_pid}/download-url"
             ))
-            .authorization_bearer(&speaker_token)
+            .with_session(&speaker_token)
             .await;
         assert_eq!(after_del_dl.status_code(), 404);
 
@@ -627,7 +628,7 @@ async fn minio_authorization_bola_and_admin_download_access() {
             .get(&format!(
                 "/api/v1/me/speaker-submissions/{sub_pid}/files/{file_pid}/download-url"
             ))
-            .authorization_bearer(&intruder_token)
+            .with_session(&intruder_token)
             .await;
         assert_eq!(other_dl.status_code(), 404);
 
@@ -635,7 +636,7 @@ async fn minio_authorization_bola_and_admin_download_access() {
             .delete(&format!(
                 "/api/v1/me/speaker-submissions/{sub_pid}/files/{file_pid}"
             ))
-            .authorization_bearer(&intruder_token)
+            .with_session(&intruder_token)
             .await;
         assert_eq!(other_del.status_code(), 404);
 
@@ -659,7 +660,7 @@ async fn minio_authorization_bola_and_admin_download_access() {
             .delete(&format!(
                 "/api/v1/me/speaker-submissions/{sub_pid}/files/{file_pid}"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(admin_me_del.status_code(), 404);
 
@@ -668,7 +669,7 @@ async fn minio_authorization_bola_and_admin_download_access() {
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_pid}/approve"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(
             approve_res.status_code(),
@@ -681,7 +682,7 @@ async fn minio_authorization_bola_and_admin_download_access() {
             .get(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_pid}/files/{file_pid}/download-url"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(
             admin_dl.status_code(),
@@ -711,7 +712,7 @@ async fn minio_authorization_bola_and_admin_download_access() {
             .get(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_pid}/files/{file_pid}/download-url"
             ))
-            .authorization_bearer(&speaker_token)
+            .with_session(&speaker_token)
             .await;
         assert_eq!(non_admin_route.status_code(), 403);
 
@@ -1132,7 +1133,7 @@ async fn minio_cleanup_task_probes_expires_pending_and_purges_real_objects() {
             .delete(&format!(
                 "/api/v1/me/speaker-submissions/{sub_deleted}/files/{deleted_pid}"
             ))
-            .authorization_bearer(&speaker_token)
+            .with_session(&speaker_token)
             .await;
         assert_eq!(del_resp.status_code(), 204);
 
@@ -1240,7 +1241,7 @@ async fn minio_cleanup_task_probes_expires_pending_and_purges_real_objects() {
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_retention}/reject"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "review_note": "Outside conference track" }))
             .await;
         assert_eq!(reject_sub_resp.status_code(), 200);
@@ -1391,13 +1392,13 @@ fn override_submission_files_settings(
 
 async fn create_submission_for_event(
     server: &TestServer,
-    speaker_token: &str,
+    speaker_token: &TestSession,
     event_pid: &str,
     title: &str,
 ) -> String {
     let res = server
         .post(&format!("/api/v1/events/{event_pid}/speaker-submissions"))
-        .authorization_bearer(speaker_token)
+        .with_session(speaker_token)
         .json(&json!({ "topic_title": title }))
         .await;
     assert_eq!(res.status_code(), 201, "create submission: {}", res.text());
@@ -1410,7 +1411,7 @@ async fn create_submission_for_event(
 async fn upload_valid_pdf_via_api(
     server: &TestServer,
     http: &reqwest::Client,
-    token: &str,
+    token: &TestSession,
     submission_pid: &str,
     filename: &str,
 ) -> (String, String, Value) {
@@ -1599,7 +1600,7 @@ async fn minio_upload_quota_enforced_across_withdraw_resubmit_and_concurrency() 
             .delete(&format!(
                 "/api/v1/me/speaker-submissions/{s1}/files/{first_file_pid}"
             ))
-            .authorization_bearer(&t1)
+            .with_session(&t1)
             .await;
         assert_eq!(del_res.status_code(), 204);
 
@@ -1722,7 +1723,7 @@ async fn minio_upload_quota_enforced_across_withdraw_resubmit_and_concurrency() 
         }
         let withdraw_res = request
             .post(&format!("/api/v1/me/speaker-submissions/{s4}/withdraw"))
-            .authorization_bearer(&t4)
+            .with_session(&t4)
             .await;
         assert_eq!(withdraw_res.status_code(), 200, "withdraw s4");
         let s4_prime = create_submission_for_event(&request, &t4, &e1_pid, "S4-resubmit").await;
@@ -1772,7 +1773,7 @@ async fn minio_upload_quota_enforced_across_withdraw_resubmit_and_concurrency() 
         }
         let w5 = request
             .post(&format!("/api/v1/me/speaker-submissions/{s5}/withdraw"))
-            .authorization_bearer(&t5)
+            .with_session(&t5)
             .await;
         assert_eq!(w5.status_code(), 200);
         let s5_prime = create_submission_for_event(&request, &t5, &e1_pid, "S5-new").await;
@@ -2176,7 +2177,7 @@ async fn minio_slow_put_spanning_expiry_and_grace_purge_behavior() {
             .get(&format!(
                 "/api/v1/me/speaker-submissions/{sub_pid}/files/{file_25_pid}/download-url"
             ))
-            .authorization_bearer(&speaker_token)
+            .with_session(&speaker_token)
             .await;
         assert_eq!(dl_25.status_code(), 200);
         let dl_25_url = json_body(&dl_25.text())["url"].as_str().unwrap().to_string();
@@ -2234,7 +2235,7 @@ async fn minio_completed_event_pending_submission_retention_and_approved_kept() 
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_a}/approve"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "review_note": "See you on stage" }))
             .await;
         assert_eq!(approve_res.status_code(), 200, "approve sub_a");
@@ -2270,7 +2271,7 @@ async fn minio_completed_event_pending_submission_retention_and_approved_kept() 
         // write endpoints (API-25, API-26, API-28, API-40, API-41) return 409 event_not_open_for_speaker_applications.
         let show_p = request
             .get(&format!("/api/v1/me/speaker-submissions/{sub_p}"))
-            .authorization_bearer(&token_p)
+            .with_session(&token_p)
             .await;
         assert_eq!(show_p.status_code(), 200);
         let show_p_json = json_body(&show_p.text());
@@ -2280,7 +2281,7 @@ async fn minio_completed_event_pending_submission_retention_and_approved_kept() 
 
         let w_res = request
             .post(&format!("/api/v1/me/speaker-submissions/{sub_p}/withdraw"))
-            .authorization_bearer(&token_p)
+            .with_session(&token_p)
             .await;
         assert_eq!(w_res.status_code(), 409);
         assert_eq!(
@@ -2300,7 +2301,7 @@ async fn minio_completed_event_pending_submission_retention_and_approved_kept() 
             .delete(&format!(
                 "/api/v1/me/speaker-submissions/{sub_p}/files/{file_p_pid}"
             ))
-            .authorization_bearer(&token_p)
+            .with_session(&token_p)
             .await;
         assert_eq!(del_completed.status_code(), 409);
         assert_eq!(
@@ -2312,7 +2313,7 @@ async fn minio_completed_event_pending_submission_retention_and_approved_kept() 
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_p}/approve"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({}))
             .await;
         assert_eq!(approve_completed.status_code(), 409);
@@ -2323,7 +2324,7 @@ async fn minio_completed_event_pending_submission_retention_and_approved_kept() 
 
         let reject_completed = request
             .post(&format!("/api/v1/admin/speaker-submissions/{sub_p}/reject"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "review_note": "Too late" }))
             .await;
         assert_eq!(reject_completed.status_code(), 409);
@@ -2337,14 +2338,14 @@ async fn minio_completed_event_pending_submission_retention_and_approved_kept() 
             .get(&format!(
                 "/api/v1/me/speaker-submissions/{sub_p}/files/{file_p_pid}/download-url"
             ))
-            .authorization_bearer(&token_p)
+            .with_session(&token_p)
             .await;
         assert_eq!(dl_me.status_code(), 200);
         let dl_adm = request
             .get(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_p}/files/{file_p_pid}/download-url"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(dl_adm.status_code(), 200);
 
@@ -2393,7 +2394,7 @@ async fn minio_completed_event_pending_submission_retention_and_approved_kept() 
             .get(&format!(
                 "/api/v1/me/speaker-submissions/{sub_p}/files/{file_p_pid}/download-url"
             ))
-            .authorization_bearer(&token_p)
+            .with_session(&token_p)
             .await;
         assert_eq!(dl_after_retention.status_code(), 404);
 
@@ -2457,14 +2458,14 @@ async fn minio_completed_event_pending_submission_retention_and_approved_kept() 
             .get(&format!(
                 "/api/v1/me/speaker-submissions/{sub_a}/files/{file_a_pid}/download-url"
             ))
-            .authorization_bearer(&token_a)
+            .with_session(&token_a)
             .await;
         assert_eq!(dl_a_me.status_code(), 200);
         let dl_a_adm = request
             .get(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_a}/files/{file_a_pid}/download-url"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(dl_a_adm.status_code(), 200);
 
@@ -2497,7 +2498,7 @@ async fn minio_admin_me_download_blocked_and_mixed_ids_return_404() {
             .get(&format!(
                 "/api/v1/me/speaker-submissions/{fake_id}/files/{fake_id}/download"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(nonexistent_res.status_code(), 404);
         let nonexistent_json = json_body(&nonexistent_res.text());
@@ -2511,7 +2512,7 @@ async fn minio_admin_me_download_blocked_and_mixed_ids_return_404() {
             format!("/api/v1/speaker-submissions/{sub1}/files/{file1}/download"),
             format!("/api/v1/speaker-submissions/{sub1}/files/{file1}/download-url"),
         ] {
-            let res = request.get(&path).authorization_bearer(&admin_token).await;
+            let res = request.get(&path).with_session(&admin_token).await;
             assert_eq!(res.status_code(), 404, "admin on {path} must get 404");
             assert_eq!(json_body(&res.text()), nonexistent_json);
         }
@@ -2534,7 +2535,7 @@ async fn minio_admin_me_download_blocked_and_mixed_ids_return_404() {
             .delete(&format!(
                 "/api/v1/me/speaker-submissions/{sub1}/files/{file1}"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(admin_del_me.status_code(), 404);
 
@@ -2543,10 +2544,7 @@ async fn minio_admin_me_download_blocked_and_mixed_ids_return_404() {
             format!("/api/v1/admin/speaker-submissions/{sub1}/files/{file1}/download-url"),
             format!("/api/v1/admin/speaker-submissions/{sub1}/files/{file1}/download"),
         ] {
-            let res = request
-                .get(&admin_path)
-                .authorization_bearer(&admin_token)
-                .await;
+            let res = request.get(&admin_path).with_session(&admin_token).await;
             assert_eq!(res.status_code(), 200, "API-42 {admin_path}");
             let body = json_body(&res.text());
             let dl_url = body["url"].as_str().expect("download url");
@@ -2586,7 +2584,7 @@ async fn minio_admin_me_download_blocked_and_mixed_ids_return_404() {
                 format!("/api/v1/me/speaker-submissions/{sub1}/files/{file2}/download"),
             ),
         ] {
-            let res = request.get(&path).authorization_bearer(tok).await;
+            let res = request.get(&path).with_session(tok).await;
             assert_eq!(res.status_code(), 404, "mixed IDs on {path} must get 404");
         }
 
@@ -2771,14 +2769,14 @@ async fn minio_complete_and_delete_barrier_concurrency_races() {
             .get(&format!(
                 "/api/v1/me/speaker-submissions/{sub_pid}/files/{f1_active_pid}/download-url"
             ))
-            .authorization_bearer(&speaker_token)
+            .with_session(&speaker_token)
             .await;
         assert_eq!(dl_f1.status_code(), 404);
         let dl_f2 = request
             .get(&format!(
                 "/api/v1/me/speaker-submissions/{sub_pid}/files/{f2_pid}/download-url"
             ))
-            .authorization_bearer(&speaker_token)
+            .with_session(&speaker_token)
             .await;
         assert_eq!(dl_f2.status_code(), 200);
 
@@ -3481,7 +3479,7 @@ async fn minio_sts_policy_b_without_list_bucket_v28() {
                 .get(&format!(
                     "/api/v1/me/speaker-submissions/{sub_b1}/files/{file_pid}/download-url"
                 ))
-                .authorization_bearer(&speaker_token)
+                .with_session(&speaker_token)
                 .await;
             assert_eq!(dl_res.status_code(), 200);
             let dl_url = json_body(&dl_res.text())["url"].as_str().unwrap().to_string();

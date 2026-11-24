@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '@/context/AuthContext';
-import { clearSession, saveSession } from '@/lib/storage';
+import { clearCsrfToken, setCsrfToken } from '@/lib/csrf';
 import { AppShell } from './AppShell';
 
 function renderShell(pathname = '/events') {
@@ -20,13 +20,13 @@ function renderShell(pathname = '/events') {
 
 describe('Phase 3 application shell', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
     cleanup();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('places the skip link first and replaces the EventHub brand with the FCAJ logo', () => {
@@ -94,7 +94,7 @@ describe('Phase 3 application shell', () => {
   });
 
   it('lists the current destinations in the mobile menu and no longer offers the talk link', async () => {
-    saveSession('menu-token', 3600);
+    setCsrfToken('csrf-menu');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       new Response(
         JSON.stringify({
@@ -119,7 +119,7 @@ describe('Phase 3 application shell', () => {
   });
 
   it('does not expose admin chrome to a non-admin on an admin URL', async () => {
-    saveSession('user-token', 3600);
+    setCsrfToken('csrf-user');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -144,7 +144,7 @@ describe('Phase 3 application shell', () => {
   });
 
   it('keeps My events in the account menu and marks the bottom My events link on its routes', async () => {
-    saveSession('user-token', 3600);
+    setCsrfToken('csrf-user');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -169,7 +169,7 @@ describe('Phase 3 application shell', () => {
   });
 
   it('shows the QR shortcut in the admin mobile header', async () => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
         JSON.stringify({

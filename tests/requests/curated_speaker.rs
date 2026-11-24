@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::support::{
     create_admin, create_user, execute, insert_event, login, registration_insert_sql, row,
-    valid_event_body, TEST_PASSWORD,
+    valid_event_body, TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 const REASON: &str = "Attending to learn production Rust and observability.";
@@ -63,12 +63,12 @@ async fn scalar(ctx: &AppContext, sql: &str) -> i64 {
         .unwrap()
 }
 
-async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, String) {
+async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, TestSession) {
     let u = create_user(ctx, email, TEST_PASSWORD, true).await;
     (u.id, login(request, email, TEST_PASSWORD).await)
 }
 
-async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, String) {
+async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, TestSession) {
     let u = create_admin(ctx, email).await;
     (u.id, login(request, email, TEST_PASSWORD).await)
 }
@@ -79,40 +79,33 @@ async fn event_of(ctx: &AppContext, admin_id: i64, extra: &[(&str, &str)]) -> St
     insert_event(ctx, admin_id, "published", &all).await
 }
 
-async fn apply(request: &TestServer, token: &str, event: &str) -> Reply {
+async fn apply(request: &TestServer, token: &TestSession, event: &str) -> Reply {
     reply(
         request
             .post(&format!("/api/v1/events/{event}/registrations"))
-            .authorization_bearer(token)
+            .with_session(token)
             .json(&json!({ "reason": REASON }))
             .await,
     )
     .await
 }
 
-async fn submit(request: &TestServer, token: &str, event: &str, body: Value) -> Reply {
+async fn submit(request: &TestServer, token: &TestSession, event: &str, body: Value) -> Reply {
     reply(
         request
             .post(&format!("/api/v1/events/{event}/speaker-submissions"))
-            .authorization_bearer(token)
+            .with_session(token)
             .json(&body)
             .await,
     )
     .await
 }
 
-async fn post_admin(request: &TestServer, token: &str, path: &str, body: Value) -> Reply {
-    reply(
-        request
-            .post(path)
-            .authorization_bearer(token)
-            .json(&body)
-            .await,
-    )
-    .await
+async fn post_admin(request: &TestServer, token: &TestSession, path: &str, body: Value) -> Reply {
+    reply(request.post(path).with_session(token).json(&body).await).await
 }
 
-async fn approve_attendee(request: &TestServer, token: &str, id: &str) -> Reply {
+async fn approve_attendee(request: &TestServer, token: &TestSession, id: &str) -> Reply {
     post_admin(
         request,
         token,
@@ -122,7 +115,12 @@ async fn approve_attendee(request: &TestServer, token: &str, id: &str) -> Reply 
     .await
 }
 
-async fn approve_speaker(request: &TestServer, token: &str, sub: &str, body: Value) -> Reply {
+async fn approve_speaker(
+    request: &TestServer,
+    token: &TestSession,
+    sub: &str,
+    body: Value,
+) -> Reply {
     post_admin(
         request,
         token,
@@ -132,11 +130,11 @@ async fn approve_speaker(request: &TestServer, token: &str, sub: &str, body: Val
     .await
 }
 
-async fn ticket(request: &TestServer, token: &str, participation: &str) -> Reply {
+async fn ticket(request: &TestServer, token: &TestSession, participation: &str) -> Reply {
     reply(
         request
             .get(&format!("/api/v1/me/participations/{participation}/ticket"))
-            .authorization_bearer(token)
+            .with_session(token)
             .await,
     )
     .await
@@ -601,7 +599,7 @@ async fn cr_s10_private_notes_never_reach_the_applicant() {
                 .patch(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_id}/private-notes"
                 ))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({"private_notes": PRIVATE_NOTE}))
                 .await,
         )
@@ -610,7 +608,7 @@ async fn cr_s10_private_notes_never_reach_the_applicant() {
         let admin_view = reply(
             request
                 .get(&format!("/api/v1/admin/speaker-submissions/{sub_id}"))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .await,
         )
         .await;
@@ -631,7 +629,7 @@ async fn cr_s10_private_notes_never_reach_the_applicant() {
             format!("/api/v1/events/{event}"),
             "/api/v1/me/registrations".to_string(),
         ] {
-            let r = reply(request.get(&path).authorization_bearer(&token).await).await;
+            let r = reply(request.get(&path).with_session(&token).await).await;
             assert_eq!(r.status, 200, "{path}: {}", r.raw);
             assert!(
                 !r.raw.contains(PRIVATE_NOTE),
@@ -763,11 +761,11 @@ async fn cr_s12_over_the_speaker_limit_needs_confirmation() {
     .await;
 }
 
-async fn my_registrations(request: &TestServer, token: &str, event: &str) -> Reply {
+async fn my_registrations(request: &TestServer, token: &TestSession, event: &str) -> Reply {
     reply(
         request
             .get(&format!("/api/v1/me/registrations?event_id={event}"))
-            .authorization_bearer(token)
+            .with_session(token)
             .await,
     )
     .await
@@ -808,7 +806,7 @@ async fn closed_reason_tells_a_conversion_from_a_withdrawal_without_leaking() {
         let cancelled = reply(
             request
                 .post(&format!("/api/v1/me/registrations/{withdrawn_id}/cancel"))
-                .authorization_bearer(&withdrawer_token)
+                .with_session(&withdrawer_token)
                 .json(&json!({}))
                 .await,
         )
@@ -832,7 +830,7 @@ async fn closed_reason_tells_a_conversion_from_a_withdrawal_without_leaking() {
         let foreign = reply(
             request
                 .get(&format!("/api/v1/me/registrations/{attendee_id}"))
-                .authorization_bearer(&other_token)
+                .with_session(&other_token)
                 .await,
         )
         .await;
@@ -845,7 +843,7 @@ async fn closed_reason_tells_a_conversion_from_a_withdrawal_without_leaking() {
         let admin_view = reply(
             request
                 .get(&format!("/api/v1/admin/registrations/{attendee_id}"))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .await,
         )
         .await;

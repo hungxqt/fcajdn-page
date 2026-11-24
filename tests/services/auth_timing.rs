@@ -46,7 +46,7 @@ async fn tc_auth_timing_01_all_branches_single_argon2_outside_tx_and_503_saturat
     let ctx = boot.app_context;
 
     // Warm dummy_hash OnceLock before resetting call counters.
-    let _ = identity::login(&ctx, "warmup-missing@example.test", TEST_PASSWORD).await;
+    let _ = identity::login(&ctx, "warmup-missing@example.test", TEST_PASSWORD, None).await;
 
     let existing = create_user(&ctx, "timing-active@example.test", TEST_PASSWORD, true).await;
     let locked = create_user(&ctx, "timing-locked@example.test", TEST_PASSWORD, true).await;
@@ -82,19 +82,19 @@ async fn tc_auth_timing_01_all_branches_single_argon2_outside_tx_and_503_saturat
 
     // 3. Login missing email -> 0 hash, 1 verify (dummy_verify).
     identity::reset_argon2_call_counts();
-    let res = identity::login(&ctx, "missing-user@example.test", TEST_PASSWORD).await;
+    let res = identity::login(&ctx, "missing-user@example.test", TEST_PASSWORD, None).await;
     assert!(matches!(res, Err(AppError::InvalidCredentials)));
     assert_eq!(identity::argon2_call_counts(), (0, 1), "login missing");
 
     // 4. Login locked user -> 0 hash, 1 verify (dummy_verify).
     identity::reset_argon2_call_counts();
-    let res = identity::login(&ctx, &locked.email, TEST_PASSWORD).await;
+    let res = identity::login(&ctx, &locked.email, TEST_PASSWORD, None).await;
     assert!(matches!(res, Err(AppError::InvalidCredentials)));
     assert_eq!(identity::argon2_call_counts(), (0, 1), "login locked");
 
     // 5. Login wrong password -> 0 hash, 1 verify.
     identity::reset_argon2_call_counts();
-    let res = identity::login(&ctx, &existing.email, "wrong horse battery staple").await;
+    let res = identity::login(&ctx, &existing.email, "wrong horse battery staple", None).await;
     assert!(matches!(res, Err(AppError::InvalidCredentials)));
     assert_eq!(identity::argon2_call_counts(), (0, 1), "login wrong pass");
 
@@ -108,19 +108,19 @@ async fn tc_auth_timing_01_all_branches_single_argon2_outside_tx_and_503_saturat
 
     // 6. Login unverified right password -> 0 hash, 1 verify.
     identity::reset_argon2_call_counts();
-    let res = identity::login(&ctx, &unverified.email, TEST_PASSWORD).await;
+    let res = identity::login(&ctx, &unverified.email, TEST_PASSWORD, None).await;
     assert!(matches!(res, Err(AppError::EmailNotVerified)));
     assert_eq!(identity::argon2_call_counts(), (0, 1), "login unverified");
 
     // 7. Login suspended right password -> 0 hash, 1 verify.
     identity::reset_argon2_call_counts();
-    let res = identity::login(&ctx, &suspended.email, TEST_PASSWORD).await;
+    let res = identity::login(&ctx, &suspended.email, TEST_PASSWORD, None).await;
     assert!(matches!(res, Err(AppError::AccountSuspended)));
     assert_eq!(identity::argon2_call_counts(), (0, 1), "login suspended");
 
     // 8. Login active verified right password -> 0 hash, 1 verify.
     identity::reset_argon2_call_counts();
-    let res = identity::login(&ctx, &existing.email, TEST_PASSWORD).await;
+    let res = identity::login(&ctx, &existing.email, TEST_PASSWORD, None).await;
     assert!(res.is_ok());
     assert_eq!(identity::argon2_call_counts(), (0, 1), "login valid");
 
@@ -129,7 +129,7 @@ async fn tc_auth_timing_01_all_branches_single_argon2_outside_tx_and_503_saturat
     let mut held_slot = Some(held);
     let tx_check_params = register_params("timing-tx-check@example.test");
     let reg_fut = identity::register(&ctx, &tx_check_params);
-    let login_fut = identity::login(&ctx, &existing.email, TEST_PASSWORD);
+    let login_fut = identity::login(&ctx, &existing.email, TEST_PASSWORD, None);
     let inspector_fut = async {
         tokio::time::sleep(Duration::from_millis(150)).await;
         let idle_in_tx: i64 = ctx
@@ -171,12 +171,12 @@ async fn tc_auth_timing_01_all_branches_single_argon2_outside_tx_and_503_saturat
     let (s_reg_new, s_reg_old, s_miss, s_lock, s_wrong, s_unv, s_susp, s_ok) = tokio::join!(
         identity::register(&ctx, &p_new),
         identity::register(&ctx, &p_old),
-        identity::login(&ctx, "missing-503@example.test", TEST_PASSWORD),
-        identity::login(&ctx, &locked.email, TEST_PASSWORD),
-        identity::login(&ctx, &existing.email, "wrong horse battery staple"),
-        identity::login(&ctx, &unverified.email, TEST_PASSWORD),
-        identity::login(&ctx, &suspended.email, TEST_PASSWORD),
-        identity::login(&ctx, &existing.email, TEST_PASSWORD),
+        identity::login(&ctx, "missing-503@example.test", TEST_PASSWORD, None),
+        identity::login(&ctx, &locked.email, TEST_PASSWORD, None),
+        identity::login(&ctx, &existing.email, "wrong horse battery staple", None),
+        identity::login(&ctx, &unverified.email, TEST_PASSWORD, None),
+        identity::login(&ctx, &suspended.email, TEST_PASSWORD, None),
+        identity::login(&ctx, &existing.email, TEST_PASSWORD, None),
     );
     drop(_saturated);
 
@@ -231,9 +231,13 @@ async fn tc_auth_timing_01_http_bodies_identical_and_503_on_saturation() {
         )
         .await;
 
+        let guest = crate::support::fetch_guest_csrf(&request).await;
+        use crate::support::TestRequestSessionExt;
+
         // Warm dummy_hash before resetting counts.
         let _ = request
             .post("/api/v1/auth/login")
+            .with_guest_csrf(&guest)
             .json(&json!({"email": "warmup@example.test", "password": TEST_PASSWORD}))
             .await;
 
@@ -241,6 +245,7 @@ async fn tc_auth_timing_01_http_bodies_identical_and_503_on_saturation() {
         identity::reset_argon2_call_counts();
         let r_new = request
             .post("/api/v1/auth/register")
+            .with_guest_csrf(&guest)
             .json(&json!({"email": "http-new@example.test", "password": TEST_PASSWORD, "name": "New"}))
             .await;
         assert_eq!(identity::argon2_call_counts(), (1, 0));
@@ -248,6 +253,7 @@ async fn tc_auth_timing_01_http_bodies_identical_and_503_on_saturation() {
         identity::reset_argon2_call_counts();
         let r_old = request
             .post("/api/v1/auth/register")
+            .with_guest_csrf(&guest)
             .json(&json!({"email": active.email, "password": TEST_PASSWORD, "name": "Dup"}))
             .await;
         assert_eq!(identity::argon2_call_counts(), (1, 0));
@@ -265,6 +271,7 @@ async fn tc_auth_timing_01_http_bodies_identical_and_503_on_saturation() {
             identity::reset_argon2_call_counts();
             let resp = request
                 .post("/api/v1/auth/login")
+                .with_guest_csrf(&guest)
                 .json(&json!({"email": email_pass.0, "password": email_pass.1}))
                 .await;
             assert_eq!(resp.status_code().as_u16(), 401);
@@ -278,6 +285,7 @@ async fn tc_auth_timing_01_http_bodies_identical_and_503_on_saturation() {
         identity::reset_argon2_call_counts();
         let resp_unv = request
             .post("/api/v1/auth/login")
+            .with_guest_csrf(&guest)
             .json(&json!({"email": unverified.email, "password": TEST_PASSWORD}))
             .await;
         assert_eq!(resp_unv.status_code().as_u16(), 403);
@@ -286,6 +294,7 @@ async fn tc_auth_timing_01_http_bodies_identical_and_503_on_saturation() {
         identity::reset_argon2_call_counts();
         let resp_susp = request
             .post("/api/v1/auth/login")
+            .with_guest_csrf(&guest)
             .json(&json!({"email": suspended.email, "password": TEST_PASSWORD}))
             .await;
         assert_eq!(resp_susp.status_code().as_u16(), 403);
@@ -304,28 +313,43 @@ async fn tc_auth_timing_01_http_bodies_identical_and_503_on_saturation() {
         identity::reset_argon2_call_counts();
         let _saturated = identity::drain_argon2_permits();
         let (h1, h2, h3, h4, h5) = tokio::join!(
-            request.post("/api/v1/auth/register").json(&json!({
-                "email": "http-503-new@example.test",
-                "password": TEST_PASSWORD,
-                "name": "Blocked"
-            })),
-            request.post("/api/v1/auth/register").json(&json!({
-                "email": active.email,
-                "password": TEST_PASSWORD,
-                "name": "Blocked"
-            })),
-            request.post("/api/v1/auth/login").json(&json!({
-                "email": "http-503-missing@example.test",
-                "password": TEST_PASSWORD
-            })),
-            request.post("/api/v1/auth/login").json(&json!({
-                "email": locked.email,
-                "password": TEST_PASSWORD
-            })),
-            request.post("/api/v1/auth/login").json(&json!({
-                "email": active.email,
-                "password": "wrong horse battery staple"
-            })),
+            request
+                .post("/api/v1/auth/register")
+                .with_guest_csrf(&guest)
+                .json(&json!({
+                    "email": "http-503-new@example.test",
+                    "password": TEST_PASSWORD,
+                    "name": "Blocked"
+                })),
+            request
+                .post("/api/v1/auth/register")
+                .with_guest_csrf(&guest)
+                .json(&json!({
+                    "email": active.email,
+                    "password": TEST_PASSWORD,
+                    "name": "Blocked"
+                })),
+            request
+                .post("/api/v1/auth/login")
+                .with_guest_csrf(&guest)
+                .json(&json!({
+                    "email": "http-503-missing@example.test",
+                    "password": TEST_PASSWORD
+                })),
+            request
+                .post("/api/v1/auth/login")
+                .with_guest_csrf(&guest)
+                .json(&json!({
+                    "email": locked.email,
+                    "password": TEST_PASSWORD
+                })),
+            request
+                .post("/api/v1/auth/login")
+                .with_guest_csrf(&guest)
+                .json(&json!({
+                    "email": active.email,
+                    "password": "wrong horse battery staple"
+                })),
         );
         drop(_saturated);
 

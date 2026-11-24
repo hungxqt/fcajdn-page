@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { AdminUserDetailPage } from '../../pages/admin/AdminUserDetailPage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { AdminUserDetailView, EventView } from '../../types/api';
 
 function makeEvent(): EventView {
@@ -78,11 +78,11 @@ function jsonResponse(body: unknown, status = 200) {
 
 describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage Wave 2 integrations', () => {
   beforeEach(() => {
-    saveSession('admin-jwt-token', 3600);
+    setCsrfToken('admin-csrf-token');
   });
 
   afterEach(() => {
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 
@@ -138,13 +138,19 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
     });
   }
 
-  it('downloads roster CSV via downloadApiFile with Bearer header, include param, and Blob URL cleanup', async () => {
-    const csvCalls: { url: string; auth: string | null; accept: string | null }[] = [];
+  it('downloads roster CSV via downloadApiFile with credentials: "include" (no Authorization header), include param, and Blob URL cleanup', async () => {
+    const csvCalls: {
+      url: string;
+      credentials: RequestCredentials | undefined;
+      auth: string | null;
+      accept: string | null;
+    }[] = [];
     const attendeeQueries: string[] = [];
     mockEventDetailFetch((url, init) => {
       const headers = new Headers(init?.headers);
       csvCalls.push({
         url,
+        credentials: init?.credentials,
         auth: headers.get('Authorization'),
         accept: headers.get('Accept'),
       });
@@ -190,7 +196,8 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
     await waitFor(() => expect(csvCalls).toHaveLength(1));
     expect(csvCalls[0]?.url).toContain('/api/v1/admin/events/ev-roster-1/roster.csv');
     expect(csvCalls[0]?.url).toContain('include=confirmed');
-    expect(csvCalls[0]?.auth).toBe('Bearer admin-jwt-token');
+    expect(csvCalls[0]?.credentials).toBe('include');
+    expect(csvCalls[0]?.auth).toBeNull();
     expect(csvCalls[0]?.accept).toContain('text/csv');
     expect(createUrlSpy).toHaveBeenCalledTimes(1);
     expect(clickSpy).toHaveBeenCalledTimes(1);

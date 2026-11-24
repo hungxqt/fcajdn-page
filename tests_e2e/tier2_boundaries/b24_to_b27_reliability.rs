@@ -10,7 +10,7 @@
 
 use crate::common::{
     assert_error_code, assert_status_code, create_published_event, create_test_user, parse_json,
-    run_test, send_get, CreateTestEventParams, TestClient,
+    run_test, send_get, CreateTestEventParams, TestClient, TestRequestSessionExt,
 };
 use chrono::Utc;
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
@@ -62,7 +62,7 @@ async fn test_b24_01_duplicate_dedupe_key_violates_unique_constraint() {
             err.contains("uq_outbox_events_dedupe_key") || err.contains("unique") || err.contains("duplicate key"),
             "Expected unique violation on dedupe_key, got: {err}"
         );
-        assert!(!admin.token.is_empty());
+        assert!(!admin.session.secret.is_empty());
     })
     .await;
 }
@@ -73,7 +73,7 @@ async fn test_b24_02_publish_failure_rollback_atomicity() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default()).await;
 
         // Count outbox events for this event
         let count_stmt = Statement::from_sql_and_values(
@@ -87,7 +87,7 @@ async fn test_b24_02_publish_failure_rollback_atomicity() {
         // Attempt invalid publish on already published event
         let re_pub_res = server
             .post(&format!("/api/v1/admin/events/{event_pid}/publish"))
-            .authorization_bearer(&admin.token)
+            .with_session(&admin.session)
             .await;
         // Should fail with 409 invalid_state_transition or similar
         assert_ne!(re_pub_res.status_code().as_u16(), 201);
@@ -108,7 +108,7 @@ async fn test_b24_03_outbox_payload_excludes_single_speaker_model() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default()).await;
 
         let stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
@@ -150,7 +150,7 @@ async fn test_b24_04_outbox_event_status_defaults_to_pending() {
 
         let admin = create_test_user(&ctx, "admin").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default()).await;
 
         let stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
@@ -178,10 +178,11 @@ async fn test_b24_05_cancellation_outbox_event_recorded() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         // Cancel event
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
         let cancel_res = admin_client
             .post::<Value>(
                 &format!("/api/v1/admin/events/{event_pid}/cancel"),
@@ -278,7 +279,8 @@ async fn test_b25_03_event_with_zero_approved_speakers_renders_clean_notificatio
         let admin = create_test_user(&ctx, "admin").await;
         // Event created with 0 approved speakers
         let (_event_pid, pub_res) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
         assert_status_code(&pub_res, 200);
 
         let body: Value = parse_json(&pub_res);

@@ -23,7 +23,7 @@ use serial_test::serial;
 use crate::{
     support::{
         app_server, create_admin, fake_smtp::Reply, insert_event, log_capture, login,
-        queue_harness::QueueHarness, row, valid_event_body, TEST_PASSWORD,
+        queue_harness::QueueHarness, row, valid_event_body, TestRequestSessionExt, TEST_PASSWORD,
     },
     workers::outbox::{bulk_users, email_count, int, outbox_row, sql, tune, within},
 };
@@ -174,7 +174,7 @@ async fn tc_pub_04_a_draft_never_produces_an_outbox_or_an_email() {
         // Create, then edit, a draft through the API.
         let created = server
             .post("/api/v1/admin/events")
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&valid_event_body())
             .await;
         assert_eq!(created.status_code(), 201, "{}", created.text());
@@ -182,7 +182,7 @@ async fn tc_pub_04_a_draft_never_produces_an_outbox_or_an_email() {
         let id = body["id"].as_str().expect("event id").to_string();
         let patched = server
             .patch(&format!("/api/v1/admin/events/{id}"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&json!({ "title": "Edited draft" }))
             .await;
         assert_eq!(patched.status_code(), 200, "{}", patched.text());
@@ -338,7 +338,7 @@ async fn tc_obx_02_a_failing_enqueue_does_not_change_the_200() {
         let response = h
             .server
             .post(&format!("/api/v1/admin/events/{pid}/publish"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .await;
         let logs = log_capture::stop();
         sql(
@@ -398,7 +398,7 @@ async fn publish_enqueues_a_unique_id_only_job_and_the_worker_completes_it() {
         let response = h
             .server
             .post(&format!("/api/v1/admin/events/{pid}/publish"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .await;
         assert_eq!(response.status_code(), 200, "{}", response.text());
         let outbox_id = int(&ctx, "SELECT id FROM outbox_events").await;
@@ -464,7 +464,7 @@ async fn publishing_through_the_api_dispatches_inline_in_foreground_mode() {
 
         let response = server
             .post(&format!("/api/v1/admin/events/{pid}/publish"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .await;
         assert_eq!(response.status_code(), 200, "{}", response.text());
         // The response body is the unchanged event view: no outbox detail leaks into it.

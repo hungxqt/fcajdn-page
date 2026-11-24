@@ -55,8 +55,8 @@ cargo test --workspace
 ## Configuration
 
 `config/{development,test,test_queue,production}.yaml`. Development and test values are fake and local only.
-Production has no defaults for secrets or addresses (`DATABASE_URL`, `QUEUE_URL`, `JWT_SECRET`, `UNSUBSCRIBE_TOKEN_SECRET`, `HOST`, `FRONTEND_URL`,
-`FRONTEND_ORIGIN`, `MAILER_HOST`, `MAILER_USER`, `MAILER_PASSWORD`, `MAIL_FROM`, `MAIL_DOMAIN`) and refuses to boot when one is unset.
+Production has no defaults for secrets or addresses (`DATABASE_URL`, `QUEUE_URL`, `CSRF_SECRET`, `UNSUBSCRIBE_TOKEN_SECRET`, `HOST`, `FRONTEND_URL`,
+`MAILER_HOST`, `MAILER_USER`, `MAILER_PASSWORD`, `MAIL_FROM`, `MAIL_DOMAIN`, `STORAGE_*`) and refuses to boot when one is unset.
 Run production with `LOCO_ENV=production`. `.env.example` lists every variable with placeholders; never commit a real `.env`.
 
 ## Production stack (one VM)

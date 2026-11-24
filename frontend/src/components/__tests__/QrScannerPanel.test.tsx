@@ -64,7 +64,7 @@ vi.mock('qr-scanner', () => ({
 import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
 import { QrScannerPanel } from '../check-in/QrScannerPanel';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 
 function installMediaDevicesStub() {
   const trackStop = vi.fn();
@@ -90,7 +90,7 @@ function installMediaDevicesStub() {
 describe('Phone Camera QR Scanner (Task 6)', () => {
   beforeEach(() => {
     scannerMocks.reset();
-    clearSession();
+    clearCsrfToken();
     localStorage.clear();
     sessionStorage.clear();
     Object.defineProperty(document, 'visibilityState', {
@@ -102,7 +102,7 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('does not request camera until clicking Scan QR, explains local QR decoding, configures playsInline + muted + environment camera, and handles permission denial with recoverable restart', async () => {
@@ -332,7 +332,7 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
   it('integrates with AdminCheckInPage: submits scanned QR with BarcodeDetector absent, and disposes scanner on event switch, manual mode, and logout', async () => {
     installMediaDevicesStub();
     scannerMocks.setNextStartImpl(null);
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
 
     const now = Date.now();
     const ev1 = {

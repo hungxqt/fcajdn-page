@@ -9,8 +9,8 @@
 //! Total: 20 tests
 
 use crate::common::{
-    assert_error_code, assert_status_code, create_test_user, parse_json, run_test, send_get,
-    TestClient,
+    assert_error_code, assert_status_code, create_test_user, fetch_guest_csrf, parse_json,
+    run_test, send_get, TestClient, TestRequestSessionExt,
 };
 use axum::http::StatusCode;
 use serde_json::{json, Value};
@@ -25,9 +25,11 @@ use std::path::Path;
 #[serial]
 async fn test_b20_01_malformed_json_body_returns_400_invalid_request() {
     run_test(|server, _ctx| async move {
+        let guest = fetch_guest_csrf(&server).await;
         // Raw malformed JSON payload (missing closing brace)
         let res = server
             .post("/api/v1/auth/login")
+            .with_guest_csrf(&guest)
             .add_header("content-type", "application/json")
             .bytes(r#"{"email": "broken"#.into())
             .await;
@@ -46,9 +48,11 @@ async fn test_b20_01_malformed_json_body_returns_400_invalid_request() {
 #[serial]
 async fn test_b20_02_missing_required_fields_returns_400_validation_failed() {
     run_test(|server, _ctx| async move {
+        let guest = fetch_guest_csrf(&server).await;
         // Empty payload to login endpoint missing email and password
         let res = server
             .post("/api/v1/auth/login")
+            .with_guest_csrf(&guest)
             .json(&json!({}))
             .await;
         assert_status_code(&res, 400);
@@ -134,7 +138,7 @@ async fn test_b20_05_errordetail_contract_presence_on_all_error_codes() {
 async fn test_b21_01_post_me_events_returns_404_or_405() {
     run_test(|server, ctx| async move {
         let user = create_test_user(&ctx, "user").await;
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
 
         let res = client.post("/api/v1/me/events", &json!({})).await;
         let code = res.status_code();
@@ -151,7 +155,7 @@ async fn test_b21_01_post_me_events_returns_404_or_405() {
 async fn test_b21_02_delete_me_events_returns_404_or_405() {
     run_test(|server, ctx| async move {
         let user = create_test_user(&ctx, "user").await;
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
 
         let res = client.delete("/api/v1/me/events").await;
         let code = res.status_code();
@@ -168,7 +172,7 @@ async fn test_b21_02_delete_me_events_returns_404_or_405() {
 async fn test_b21_03_put_me_speaker_profile_returns_404_or_405() {
     run_test(|server, ctx| async move {
         let user = create_test_user(&ctx, "user").await;
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
 
         let res = client
             .put("/api/v1/me/speaker-profile", &json!({ "bio": "New bio" }))
@@ -187,7 +191,7 @@ async fn test_b21_03_put_me_speaker_profile_returns_404_or_405() {
 async fn test_b21_04_post_speaker_applications_returns_404_or_405() {
     run_test(|server, ctx| async move {
         let user = create_test_user(&ctx, "user").await;
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
 
         let res = client
             .post(
@@ -209,7 +213,7 @@ async fn test_b21_04_post_speaker_applications_returns_404_or_405() {
 async fn test_b21_05_delete_speakers_returns_404_or_405() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
-        let client = TestClient::new(&server, Some(&admin.token));
+        let client = TestClient::new(&server, Some(&admin.session));
 
         let res = client.delete("/api/v1/speakers/1").await;
         let code = res.status_code();

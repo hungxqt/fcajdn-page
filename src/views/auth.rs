@@ -3,25 +3,29 @@ use serde::{Deserialize, Serialize};
 use super::users::UserView;
 use crate::services::identity::LoginResult;
 
-/// Response of login and change-password (design 8.3.4).
+/// Non-secret session response returned by login, change-password, and confirm-email-change.
+/// Authentication material stays strictly in the HttpOnly session cookie (`Set-Cookie`).
 #[derive(Debug, Serialize, Deserialize)]
 pub struct LoginResponse {
-    pub access_token: String,
-    pub token_type: String,
-    pub expires_in: u64,
     pub user: UserView,
+    pub expires_in: u64,
+    pub csrf_token: String,
 }
 
 impl LoginResponse {
     #[must_use]
     pub fn new(result: &LoginResult) -> Self {
         Self {
-            access_token: result.access_token.clone(),
-            token_type: "Bearer".to_string(),
-            expires_in: result.expires_in,
             user: UserView::with_avatar(&result.user, result.avatar.as_ref()),
+            expires_in: result.expires_in,
+            csrf_token: result.csrf_token.clone(),
         }
     }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CsrfTokenResponse {
+    pub csrf_token: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

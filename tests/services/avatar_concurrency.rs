@@ -36,7 +36,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::support::{create_user, execute, reload, TEST_PASSWORD};
+use crate::support::{create_user, execute, reload, TEST_ORIGIN, TEST_PASSWORD};
 
 fn make_png(w: u32, h: u32) -> Vec<u8> {
     let img = RgbImage::from_fn(w, h, |x, y| {
@@ -227,22 +227,74 @@ async fn spawn_gated_http_app(
     (ctx, base_url, handle)
 }
 
-async fn login_http(client: &reqwest::Client, base_url: &str, email: &str) -> String {
+#[derive(Clone)]
+struct HttpSession {
+    cookie: String,
+    csrf_token: String,
+}
+
+fn cookie_pair_from_headers(
+    headers: &reqwest::header::HeaderMap,
+    name_fragment: &str,
+) -> Option<String> {
+    headers
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .find_map(|v| {
+            let s = v.to_str().ok()?;
+            let pair = s.split(';').next()?.trim();
+            pair.contains(name_fragment).then(|| pair.to_string())
+        })
+}
+
+async fn login_http(client: &reqwest::Client, base_url: &str, email: &str) -> HttpSession {
+    let csrf_res = client
+        .get(format!("{base_url}/api/v1/auth/csrf"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(csrf_res.status().as_u16(), 200);
+    let pre_cookie = cookie_pair_from_headers(csrf_res.headers(), "eh_csrf_pre=")
+        .expect("pre-auth csrf Set-Cookie header");
+    let csrf_body: Value = csrf_res.json().await.unwrap();
+    let pre_token = csrf_body["csrf_token"].as_str().unwrap();
+
     let res = client
         .post(format!("{base_url}/api/v1/auth/login"))
+        .header(reqwest::header::ORIGIN, TEST_ORIGIN)
+        .header(reqwest::header::COOKIE, &pre_cookie)
+        .header("x-csrf-token", pre_token)
         .json(&json!({ "email": email, "password": TEST_PASSWORD }))
         .send()
         .await
         .unwrap();
     assert_eq!(res.status().as_u16(), 200);
+    let session_cookie =
+        cookie_pair_from_headers(res.headers(), "eh_session=").expect("session Set-Cookie header");
     let body: Value = res.json().await.unwrap();
-    body["access_token"].as_str().unwrap().to_string()
+    let session_csrf = if let Some(tok) = body.get("csrf_token").and_then(Value::as_str) {
+        tok.to_string()
+    } else {
+        let csrf_res2 = client
+            .get(format!("{base_url}/api/v1/auth/csrf"))
+            .header(reqwest::header::COOKIE, &session_cookie)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(csrf_res2.status().as_u16(), 200);
+        let csrf_body2: Value = csrf_res2.json().await.unwrap();
+        csrf_body2["csrf_token"].as_str().unwrap().to_string()
+    };
+    HttpSession {
+        cookie: session_cookie,
+        csrf_token: session_csrf,
+    }
 }
 
 async fn put_avatar_http(
     client: &reqwest::Client,
     base_url: &str,
-    token: &str,
+    session: &HttpSession,
     if_match: &str,
     attempt_id: &str,
     ct: &str,
@@ -250,7 +302,9 @@ async fn put_avatar_http(
 ) -> (u16, Value) {
     let res = client
         .put(format!("{base_url}/api/v1/me/avatar"))
-        .bearer_auth(token)
+        .header(reqwest::header::ORIGIN, TEST_ORIGIN)
+        .header(reqwest::header::COOKIE, &session.cookie)
+        .header("x-csrf-token", &session.csrf_token)
         .header("if-match", if_match)
         .header("upload-attempt-id", attempt_id)
         .header("content-type", ct)
@@ -322,7 +376,9 @@ async fn tc_av_14_concurrent_retries_serialized_by_user_lock_and_unblocked_via_a
         .post(format!(
             "{base_url}/api/v1/me/avatar/uploads/{conflict_aid}/abandon"
         ))
-        .bearer_auth(&token)
+        .header(reqwest::header::ORIGIN, TEST_ORIGIN)
+        .header(reqwest::header::COOKIE, &token.cookie)
+        .header("x-csrf-token", &token.csrf_token)
         .header("if-match", "\"avatar-0\"")
         .send()
         .await
@@ -418,7 +474,9 @@ async fn tc_av_04_12_late_put_after_delete_expire_and_suspend_never_activates() 
 
     let del = client
         .delete(format!("{base_url}/api/v1/me/avatar"))
-        .bearer_auth(&token)
+        .header(reqwest::header::ORIGIN, TEST_ORIGIN)
+        .header(reqwest::header::COOKIE, &token.cookie)
+        .header("x-csrf-token", &token.csrf_token)
         .header("if-match", "\"avatar-1\"")
         .send()
         .await

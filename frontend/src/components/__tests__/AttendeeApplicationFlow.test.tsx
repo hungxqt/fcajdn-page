@@ -9,7 +9,7 @@ import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { AdminRegistrationsQueuePage } from '../../pages/admin/AdminRegistrationsQueuePage';
 import { AdminRegistrationDetailPage } from '../../pages/admin/AdminRegistrationDetailPage';
 import { AdminUsersPage } from '../../pages/admin/AdminUsersPage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 
 const futureIso = (hoursOffset: number) =>
   new Date(Date.now() + hoursOffset * 3600 * 1000).toISOString();
@@ -61,7 +61,7 @@ function buildPublicEvent(overrides: Record<string, unknown> = {}) {
 
 describe('v1.4 Attendee Application & Admin Approval flows', () => {
   beforeEach(() => {
-    saveSession('test-access', 3600);
+    setCsrfToken('csrf-test');
     mockUseAuth.mockReturnValue({
       user: { id: 'u-user', name: 'Nguyen Van A', email: 'a@example.com', role: 'user' },
       loading: false,
@@ -71,7 +71,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('requires reason on EventDetailPage, shows pending state, and supports reapplication after withdrawal', async () => {

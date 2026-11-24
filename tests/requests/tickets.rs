@@ -13,7 +13,7 @@ use serial_test::serial;
 
 use crate::support::{
     create_admin, create_user, execute, insert_event, login, registration_insert_sql, row,
-    TEST_PASSWORD,
+    TestRequestSessionExt, TEST_PASSWORD,
 };
 
 fn json_body(text: &str) -> Value {
@@ -57,7 +57,7 @@ async fn owner_attendee_and_speaker_ticket_contract_and_submission_participation
         // 1. Attendee applies -> pending: API-70 returns 409 `ticket_not_issued` with zero side effects.
         let reg_resp = request
             .post(&format!("/api/v1/events/{event_pid}/registrations"))
-            .authorization_bearer(&att_token)
+            .with_session(&att_token)
             .json(&json!({ "reason": "Attending community Rust meetup." }))
             .await;
         assert_eq!(reg_resp.status_code(), 201);
@@ -68,7 +68,7 @@ async fn owner_attendee_and_speaker_ticket_contract_and_submission_participation
 
         let pending_tkt = request
             .get(&format!("/api/v1/me/participations/{reg_id}/ticket"))
-            .authorization_bearer(&att_token)
+            .with_session(&att_token)
             .await;
         assert_eq!(pending_tkt.status_code(), 409, "{}", pending_tkt.text());
         assert_eq!(cache_control(&pending_tkt).as_deref(), Some("no-store"));
@@ -86,13 +86,13 @@ async fn owner_attendee_and_speaker_ticket_contract_and_submission_participation
         // Approve attendee -> API-70 returns 200 with exact allowlisted keys and `Cache-Control: no-store`.
         let app_resp = request
             .post(&format!("/api/v1/admin/registrations/{reg_id}/approve"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(app_resp.status_code(), 200);
 
         let att_tkt_resp = request
             .get(&format!("/api/v1/me/participations/{reg_id}/ticket"))
-            .authorization_bearer(&att_token)
+            .with_session(&att_token)
             .await;
         assert_eq!(att_tkt_resp.status_code(), 200, "{}", att_tkt_resp.text());
         assert_eq!(cache_control(&att_tkt_resp).as_deref(), Some("no-store"));
@@ -130,14 +130,14 @@ async fn owner_attendee_and_speaker_ticket_contract_and_submission_participation
         // Repeated GET returns the exact same ticket code (never regenerates).
         let att_tkt_again = request
             .get(&format!("/api/v1/me/participations/{reg_id}/ticket"))
-            .authorization_bearer(&att_token)
+            .with_session(&att_token)
             .await;
         assert_eq!(json_body(&att_tkt_again.text())["ticket_id"], att_code);
 
         // 2. Speaker submission exposes `participation_id` on owner views (API-21..25) and never on public program!
         let sub_resp = request
             .post(&format!("/api/v1/events/{event_pid}/speaker-submissions"))
-            .authorization_bearer(&spk_token)
+            .with_session(&spk_token)
             .json(&json!({ "topic_title": "Event Tickets in Loco" }))
             .await;
         assert_eq!(sub_resp.status_code(), 201, "{}", sub_resp.text());
@@ -180,7 +180,7 @@ async fn owner_attendee_and_speaker_ticket_contract_and_submission_participation
         // List & detail owner endpoints also return `participation_id`.
         let list_sub = request
             .get("/api/v1/me/speaker-submissions")
-            .authorization_bearer(&spk_token)
+            .with_session(&spk_token)
             .await;
         assert_eq!(
             json_body(&list_sub.text())["data"][0]["participation_id"],
@@ -188,14 +188,14 @@ async fn owner_attendee_and_speaker_ticket_contract_and_submission_participation
         );
         let show_sub = request
             .get(&format!("/api/v1/me/speaker-submissions/{sub_id}"))
-            .authorization_bearer(&spk_token)
+            .with_session(&spk_token)
             .await;
         assert_eq!(json_body(&show_sub.text())["participation_id"], spk_part_id);
 
         // Passing `sub_id` (wrong UUID type) to `/me/participations/{id}/ticket` returns 404!
         let wrong_kind = request
             .get(&format!("/api/v1/me/participations/{sub_id}/ticket"))
-            .authorization_bearer(&spk_token)
+            .with_session(&spk_token)
             .await;
         assert_eq!(wrong_kind.status_code(), 404);
 
@@ -204,13 +204,13 @@ async fn owner_attendee_and_speaker_ticket_contract_and_submission_participation
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_id}/approve"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(spk_approve.status_code(), 200);
 
         let spk_tkt_resp = request
             .get(&format!("/api/v1/me/participations/{spk_part_id}/ticket"))
-            .authorization_bearer(&spk_token)
+            .with_session(&spk_token)
             .await;
         assert_eq!(spk_tkt_resp.status_code(), 200);
         let spk_tkt = json_body(&spk_tkt_resp.text());
@@ -255,7 +255,7 @@ async fn owner_ticket_live_ineligible_reasons_and_historical_checked_in_at() {
 
         let reg1_resp = request
             .post(&format!("/api/v1/events/{event_pid}/registrations"))
-            .authorization_bearer(&u_token)
+            .with_session(&u_token)
             .json(&json!({ "reason": "Initial registration before check-in." }))
             .await;
         let reg1_id = json_body(&reg1_resp.text())["id"]
@@ -264,13 +264,13 @@ async fn owner_ticket_live_ineligible_reasons_and_historical_checked_in_at() {
             .to_string();
         request
             .post(&format!("/api/v1/admin/registrations/{reg1_id}/approve"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
 
         let t1_body = json_body(
             &request
                 .get(&format!("/api/v1/me/participations/{reg1_id}/ticket"))
-                .authorization_bearer(&u_token)
+                .with_session(&u_token)
                 .await
                 .text(),
         );
@@ -279,7 +279,7 @@ async fn owner_ticket_live_ineligible_reasons_and_historical_checked_in_at() {
         // Check in on ticket #1 via API-71.
         let ci_resp = request
             .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "method": "manual", "ticket_id": t1_code }))
             .await;
         assert_eq!(ci_resp.status_code(), 201);
@@ -291,14 +291,14 @@ async fn owner_ticket_live_ineligible_reasons_and_historical_checked_in_at() {
         // Cancel reg1 -> reg1's ticket stays viewable by owner with `ineligible` / `participation_ineligible` AND `checked_in_at`!
         let cancel_resp = request
             .post(&format!("/api/v1/me/registrations/{reg1_id}/cancel"))
-            .authorization_bearer(&u_token)
+            .with_session(&u_token)
             .await;
         assert_eq!(cancel_resp.status_code(), 200);
 
         let t1_after_cancel = json_body(
             &request
                 .get(&format!("/api/v1/me/participations/{reg1_id}/ticket"))
-                .authorization_bearer(&u_token)
+                .with_session(&u_token)
                 .await
                 .text(),
         );
@@ -309,7 +309,7 @@ async fn owner_ticket_live_ineligible_reasons_and_historical_checked_in_at() {
         // Reapply & approve reg2 -> replacement ticket #2 ALSO shows `checked_in_at` from the earlier ticket!
         let reg2_resp = request
             .post(&format!("/api/v1/events/{event_pid}/registrations"))
-            .authorization_bearer(&u_token)
+            .with_session(&u_token)
             .json(&json!({ "reason": "Second registration after cancelling first." }))
             .await;
         let reg2_id = json_body(&reg2_resp.text())["id"]
@@ -318,13 +318,13 @@ async fn owner_ticket_live_ineligible_reasons_and_historical_checked_in_at() {
             .to_string();
         request
             .post(&format!("/api/v1/admin/registrations/{reg2_id}/approve"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
 
         let t2_body = json_body(
             &request
                 .get(&format!("/api/v1/me/participations/{reg2_id}/ticket"))
-                .authorization_bearer(&u_token)
+                .with_session(&u_token)
                 .await
                 .text(),
         );
@@ -341,7 +341,7 @@ async fn owner_ticket_live_ineligible_reasons_and_historical_checked_in_at() {
         let ended_view = json_body(
             &request
                 .get(&format!("/api/v1/me/participations/{reg2_id}/ticket"))
-                .authorization_bearer(&u_token)
+                .with_session(&u_token)
                 .await
                 .text(),
         );
@@ -357,7 +357,7 @@ async fn owner_ticket_live_ineligible_reasons_and_historical_checked_in_at() {
         let comp_view = json_body(
             &request
                 .get(&format!("/api/v1/me/participations/{reg2_id}/ticket"))
-                .authorization_bearer(&u_token)
+                .with_session(&u_token)
                 .await
                 .text(),
         );
@@ -372,7 +372,7 @@ async fn owner_ticket_live_ineligible_reasons_and_historical_checked_in_at() {
         let canc_view = json_body(
             &request
                 .get(&format!("/api/v1/me/participations/{reg2_id}/ticket"))
-                .authorization_bearer(&u_token)
+                .with_session(&u_token)
                 .await
                 .text(),
         );
@@ -408,7 +408,7 @@ async fn owner_ticket_live_ineligible_reasons_and_historical_checked_in_at() {
         let draft_view = json_body(
             &request
                 .get(&format!("/api/v1/me/participations/{dp_pid}/ticket"))
-                .authorization_bearer(&u_token)
+                .with_session(&u_token)
                 .await
                 .text(),
         );
@@ -502,7 +502,7 @@ async fn owner_ticket_lazily_backfills_pre_v1_8_approved_participations() {
         // First GET lazily issues durable ticket for pre-v1.8 approved attendee.
         let att_resp_1 = request
             .get(&format!("/api/v1/me/participations/{att_part_pid}/ticket"))
-            .authorization_bearer(&att_token)
+            .with_session(&att_token)
             .await;
         assert_eq!(att_resp_1.status_code(), 200, "{}", att_resp_1.text());
         let att_body_1 = json_body(&att_resp_1.text());
@@ -520,7 +520,7 @@ async fn owner_ticket_lazily_backfills_pre_v1_8_approved_participations() {
         // Subsequent GET returns the exact same ticket_id.
         let att_resp_2 = request
             .get(&format!("/api/v1/me/participations/{att_part_pid}/ticket"))
-            .authorization_bearer(&att_token)
+            .with_session(&att_token)
             .await;
         assert_eq!(att_resp_2.status_code(), 200);
         assert_eq!(json_body(&att_resp_2.text())["ticket_id"], att_code);
@@ -528,7 +528,7 @@ async fn owner_ticket_lazily_backfills_pre_v1_8_approved_participations() {
         // First GET lazily issues durable ticket for pre-v1.8 approved speaker.
         let spk_resp_1 = request
             .get(&format!("/api/v1/me/participations/{spk_part_pid}/ticket"))
-            .authorization_bearer(&spk_token)
+            .with_session(&spk_token)
             .await;
         assert_eq!(spk_resp_1.status_code(), 200, "{}", spk_resp_1.text());
         let spk_body_1 = json_body(&spk_resp_1.text());
@@ -545,7 +545,7 @@ async fn owner_ticket_lazily_backfills_pre_v1_8_approved_participations() {
 
         let spk_resp_2 = request
             .get(&format!("/api/v1/me/participations/{spk_part_pid}/ticket"))
-            .authorization_bearer(&spk_token)
+            .with_session(&spk_token)
             .await;
         assert_eq!(spk_resp_2.status_code(), 200);
         assert_eq!(json_body(&spk_resp_2.text())["ticket_id"], spk_code);

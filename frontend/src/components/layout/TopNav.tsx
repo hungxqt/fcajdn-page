@@ -47,8 +47,9 @@ export function TopNav() {
   const inAdminArea = isAdmin && location.pathname.startsWith('/admin');
 
   const handleLogout = () => {
-    logout();
-    navigate('/events');
+    void logout().finally(() => {
+      navigate('/events');
+    });
   };
 
   const mainLinks = [

@@ -1,5 +1,4 @@
 import { ApiError, notifyUnauthorized } from './api';
-import { getAccessToken } from './storage';
 import type { ErrorDetailBody } from '../types/api';
 
 async function parseErrorDetail(res: Response): Promise<ErrorDetailBody | null> {
@@ -25,8 +24,8 @@ function parseRetryAfterSeconds(header: string | null): number | null {
 
 /**
  * Downloads an RFC 5545 `.ics` file from `GET /api/v1/events/{event_id}/calendar.ics` (`API-76`).
- * Attaches `Authorization: Bearer` when signed in so confirmed attendees/speakers receive
- * authorized details (`online_url`) without leaking tokens in query strings.
+ * Uses HttpOnly cookie credentials (`credentials: 'include'`) so confirmed attendees/speakers
+ * receive authorized details (`online_url`) without storing or passing bearer tokens in JS.
  */
 export async function downloadEventIcs(eventId: string, signal?: AbortSignal): Promise<void> {
   const url = `/api/v1/events/${encodeURIComponent(eventId)}/calendar.ics`;
@@ -34,15 +33,11 @@ export async function downloadEventIcs(eventId: string, signal?: AbortSignal): P
     Accept: 'text/calendar, application/json',
   };
 
-  const token = getAccessToken();
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-
   let res: Response;
   try {
     res = await fetch(url, {
       method: 'GET',
+      credentials: 'include',
       headers,
       signal,
     });
@@ -64,7 +59,7 @@ export async function downloadEventIcs(eventId: string, signal?: AbortSignal): P
     const code = body?.error || `http_${res.status}`;
     const description = body?.description || 'The request failed.';
 
-    if (res.status === 401 && token && code !== 'invalid_credentials') {
+    if (res.status === 401 && code !== 'invalid_credentials') {
       notifyUnauthorized();
     }
 

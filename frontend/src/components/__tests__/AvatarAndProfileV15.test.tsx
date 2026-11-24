@@ -12,7 +12,7 @@ import {
   loadPendingAvatarAttempt,
   savePendingAvatarAttempt,
 } from '../../lib/avatarCache';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, getCachedCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { AccountPage } from '../../pages/me/AccountPage';
 import { EmailOwnershipConfirmPage } from '../../pages/me/EmailOwnershipConfirmPage';
 import type { AvatarView, UserView } from '../../types/api';
@@ -67,6 +67,7 @@ class MockXMLHttpRequest {
   static handler: ((rec: MockXhrRecord) => void) | null = null;
 
   status = 0;
+  withCredentials = false;
   responseText = '';
   upload = {
     onprogress: null as ((evt: ProgressEvent) => void) | null,
@@ -163,7 +164,7 @@ function LocationSpy() {
 
 describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     clearAvatarCache();
     clearPendingAvatarAttempt();
     MockXMLHttpRequest.instances = [];
@@ -175,7 +176,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
     clearAvatarCache();
     clearPendingAvatarAttempt();
     globalThis.XMLHttpRequest = originalXhr;
@@ -184,7 +185,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
   });
 
   it('never retries PUT/DELETE avatar, abandon, or email-ownership POSTs in apiFetch (TC-AV-15)', async () => {
-    saveSession('jwt-1', 3600);
+    setCsrfToken('csrf-1');
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
       return new Response(JSON.stringify({ error: 'service_unavailable' }), {
         status: 503,
@@ -252,7 +253,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
   });
 
   it('deduplicates, caps concurrent avatar fetches at 4, revokes on replacement/logout, and handles errors once (TC-AV-08)', async () => {
-    saveSession('jwt-cache', 3600);
+    setCsrfToken('csrf-cache');
 
     let activeFetches = 0;
     let peakFetches = 0;
@@ -365,7 +366,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
   });
 
   it('uploads avatar via XHR with If-Match & Upload-Attempt-ID, updates profile + header immediately, and deletes with 412 reconciliation (TC-AV-08, TC-AV-15)', async () => {
-    saveSession('jwt-user', 3600);
+    setCsrfToken('csrf-user');
     const initialUser = makeUser({ avatar_version: '0', avatar: null });
     const uploadedAvatar = makeAvatar('av-new-1');
     const updatedUser = makeUser({ avatar_version: '1', avatar: uploadedAvatar });
@@ -427,7 +428,9 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     const req = MockXMLHttpRequest.instances[0];
     expect(req.method).toBe('PUT');
     expect(req.url).toBe('/api/v1/me/avatar');
-    expect(req.headers.Authorization).toBe('Bearer jwt-user');
+    expect(req.xhr.withCredentials).toBe(true);
+    expect(req.headers['X-CSRF-Token']).toBe('csrf-user');
+    expect(req.headers.Authorization).toBeUndefined();
     expect(req.headers['If-Match']).toBe('"avatar-0"');
     expect(req.headers['Upload-Attempt-ID']).toMatch(UUID_V4_RE);
     expect(loadPendingAvatarAttempt('user-1')).toBe(req.headers['Upload-Attempt-ID']);
@@ -464,7 +467,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
   });
 
   it('handles 503 state=retired with max 1 automatic retry using a new UUID, and 412 conflict without silent overwrite (TC-AV-08, TC-AV-15)', async () => {
-    saveSession('jwt-retry', 3600);
+    setCsrfToken('csrf-retry');
     let serverUser = makeUser({ avatar_version: '2', avatar: null });
     const nextUser = makeUser({ avatar_version: '3', avatar: makeAvatar('av-3') });
 
@@ -571,7 +574,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
   });
 
   it('calls API-60 abandon when cancelling after upload starts, and handles 409 in_progress from another tab explicitly (TC-AV-15)', async () => {
-    saveSession('jwt-cancel', 3600);
+    setCsrfToken('csrf-cancel');
     const userV1 = makeUser({ avatar_version: '1', avatar: makeAvatar('av-1') });
     const abandonCalls: Array<{ url: string; ifMatch: string }> = [];
 
@@ -665,7 +668,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
   });
 
   it('recovers persisted Upload-Attempt-ID across reload with bounded 2-loop 412 limit (TC-AV-15)', async () => {
-    saveSession('jwt-reload', 3600);
+    setCsrfToken('csrf-reload');
     const savedAttempt = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
     savePendingAvatarAttempt(savedAttempt, 'user-1');
 
@@ -717,7 +720,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
   });
 
   it('prevents stale focus GET /me from overwriting newer avatar mutation and clears blob cache on 401 (TC-AV-08)', async () => {
-    saveSession('jwt-focus', 3600);
+    setCsrfToken('csrf-focus');
     const v0User = makeUser({ avatar_version: '0', avatar: null });
     const v1User = makeUser({ avatar_version: '1', avatar: makeAvatar('av-fresh') });
 
@@ -798,11 +801,13 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
 
     // Logout revokes blob URLs and clears user
     fireEvent.click(screen.getByRole('button', { name: 'DoLogout' }));
-    expect(screen.getByTestId('ver')).toHaveTextContent('none');
+    await waitFor(() => {
+      expect(screen.getByTestId('ver')).toHaveTextContent('none');
+    });
     expect(URL.revokeObjectURL).toHaveBeenCalled();
 
-    // Verify 401 from apiFetch also clears session and avatar cache
-    saveSession('jwt-expiring', 3600);
+    // Verify 401 from apiFetch also clears CSRF cache, leaves Web Storage empty, and clears avatar cache
+    setCsrfToken('csrf-expiring');
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(JSON.stringify({ error: 'unauthorized', description: 'Expired' }), {
         status: 401,
@@ -811,11 +816,12 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     await act(async () => {
       await expect(apiFetch('/api/v1/me/registrations')).rejects.toBeInstanceOf(ApiError);
     });
+    expect(getCachedCsrfToken()).toBeNull();
     expect(sessionStorage.getItem('eventhub_access_token')).toBeNull();
   });
 
   it('handles EmailOwnershipSection requests without logging out on wrong password and EmailOwnershipConfirmPage token scrub + explicit confirm (TC-OWN-03)', async () => {
-    saveSession('jwt-own', 3600);
+    setCsrfToken('csrf-own');
     let currentUser = makeUser({ email_ownership: { status: 'unproven', verified_at: null } });
     const confirmedUser = makeUser({
       email_ownership: { status: 'proven', verified_at: '2026-11-16T06:30:00Z' },
@@ -924,7 +930,10 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
   });
 
   it('redirects unauthenticated /me/email-ownership?token=... visitors to /login preserving target', async () => {
-    clearSession();
+    clearCsrfToken();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 }),
+    );
 
     function LoginProbe() {
       const loc = useLocation();

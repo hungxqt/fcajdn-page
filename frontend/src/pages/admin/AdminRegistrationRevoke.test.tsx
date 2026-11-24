@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { AdminRegistrationDetailPage } from './AdminRegistrationDetailPage';
 import type { AdminRegistrationView } from '../../types/api';
 
@@ -22,7 +23,11 @@ const registered: AdminRegistrationView = {
   review: { can_approve: false, can_reject: false, approve_blocked_reason: null },
 };
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+beforeEach(() => {
+  setCsrfToken('csrf-admin');
+});
+
+afterEach(() => { cleanup(); clearCsrfToken(); vi.restoreAllMocks(); });
 
 describe('admin revoke of a registered attendee', () => {
   it('requires a note, posts it to the revoke endpoint and shows the updated status', async () => {

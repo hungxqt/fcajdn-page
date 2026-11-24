@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { AdminUserDetailView, UserView } from '../../types/api';
 import { AdminUserDetailPage } from './AdminUserDetailPage';
 
@@ -60,17 +60,17 @@ function jsonResponse(body: unknown, status = 200) {
 
 describe('AdminUserDetailPage characterization suite', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
     cleanup();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('loads user + policy, opens VerifyAccountModal with focus trap & Escape restore, and submits verify-account', async () => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
     let currentDetail = makeTargetUser();
     const verifyBodies: Record<string, unknown>[] = [];
 
@@ -189,7 +189,7 @@ describe('AdminUserDetailPage characterization suite', () => {
   });
 
   it('handles role updates, mandatory suspend reason modal, and reactivation', async () => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
     let currentDetail = makeTargetUser({ email_verified: true });
     const calls: string[] = [];
 

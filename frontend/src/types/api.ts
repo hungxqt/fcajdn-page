@@ -148,10 +148,13 @@ export interface UserView {
 }
 
 export interface LoginResponse {
-  access_token: string;
-  token_type: string;
-  expires_in: number;
   user: UserView;
+  expires_in: number;
+  csrf_token: string;
+}
+
+export interface CsrfTokenResponse {
+  csrf_token: string;
 }
 
 export interface MessageResponse {

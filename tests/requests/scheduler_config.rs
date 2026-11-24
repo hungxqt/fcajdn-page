@@ -10,7 +10,7 @@ fn scheduled_runs(config: &str) -> Vec<String> {
 }
 
 #[test]
-fn event_banner_cleanup_is_scheduled_in_development_and_production() {
+fn event_banner_and_session_cleanup_are_scheduled_in_development_and_production() {
     for path in ["config/development.yaml", "config/production.yaml"] {
         let text = std::fs::read_to_string(format!("{}/{path}", env!("CARGO_MANIFEST_DIR")))
             .expect("read config");
@@ -18,6 +18,10 @@ fn event_banner_cleanup_is_scheduled_in_development_and_production() {
         assert!(
             runs.iter().any(|r| r == "event_banner_cleanup"),
             "{path} does not schedule event_banner_cleanup (retired banner objects would never be purged)"
+        );
+        assert!(
+            runs.iter().any(|r| r == "session_cleanup"),
+            "{path} does not schedule session_cleanup (expired and revoked sessions would never be purged)"
         );
     }
 }

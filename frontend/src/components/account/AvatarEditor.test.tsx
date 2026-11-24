@@ -9,7 +9,7 @@ import {
   loadPendingAvatarAttempt,
   savePendingAvatarAttempt,
 } from '../../lib/avatarCache';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { AvatarView, UserView } from '../../types/api';
 import { AvatarEditor } from './AvatarEditor';
 
@@ -45,7 +45,7 @@ describe('AvatarEditor characterization suite', () => {
   const originalRevokeObjectURL = URL.revokeObjectURL;
 
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     clearAvatarCache();
     clearPendingAvatarAttempt();
     vi.restoreAllMocks();
@@ -55,7 +55,7 @@ describe('AvatarEditor characterization suite', () => {
 
   afterEach(() => {
     cleanup();
-    clearSession();
+    clearCsrfToken();
     clearAvatarCache();
     clearPendingAvatarAttempt();
     URL.createObjectURL = originalCreateObjectURL;
@@ -63,7 +63,7 @@ describe('AvatarEditor characterization suite', () => {
   });
 
   it('rejects > 2 MiB and unsupported MIME files, and previews valid PNG/JPEG/WebP selection', async () => {
-    saveSession('user-jwt', 3600);
+    setCsrfToken('csrf-user');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {
@@ -104,7 +104,7 @@ describe('AvatarEditor characterization suite', () => {
   });
 
   it('uploads with progress and reconciles pending attempts on mount', async () => {
-    saveSession('user-jwt', 3600);
+    setCsrfToken('csrf-user');
     const pendingAttemptId = '11111111-1111-4111-8111-111111111111';
     savePendingAvatarAttempt(pendingAttemptId, 'user-1');
 
@@ -162,7 +162,7 @@ describe('AvatarEditor characterization suite', () => {
   });
 
   it('handles 412 conflict refresh on removal and completes subsequent deletion', async () => {
-    saveSession('user-jwt', 3600);
+    setCsrfToken('csrf-user');
     let currentVersion = '1';
     const currentAvatar = makeAvatar('av-1');
 

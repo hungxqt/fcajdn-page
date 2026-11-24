@@ -5,7 +5,7 @@ import { AuthProvider } from '../../context/AuthContext';
 import { AdminSubmissionDetailPage } from '../../pages/admin/AdminSubmissionDetailPage';
 import { MySubmissionDetailPage } from '../../pages/me/MySubmissionDetailPage';
 import { MyEventsPage } from '../../pages/me/MyEventsPage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { AdminSpeakerSubmissionView, SpeakerSubmissionView } from '../../types/api';
 
 const futureIso = (hoursOffset: number) =>
@@ -82,16 +82,16 @@ function makeOwnerSub(overrides: Partial<SpeakerSubmissionView> = {}): SpeakerSu
 
 describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMarkdown', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('supports API-99 request-changes on AdminSubmissionDetailPage, reviewing revision_requested, and SafeMarkdown rendering', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     let currentSub = makeAdminSub({ status: 'pending', effective_status: 'pending' });
     const requestBodies: Record<string, unknown>[] = [];
 
@@ -229,7 +229,7 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
   });
 
   it('opens "Revoke talk" modal (API-98) for approved submissions and blocks self-revocation', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     let currentAdminId = 'admin-other';
     let currentSub = makeAdminSub({
       applicant: { id: 'admin-self', name: 'Speaker Admin', email: 'spk@example.com' },
@@ -338,7 +338,7 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
   });
 
   it('renders revision_requested alert + edit + API-100 resubmit and revoked alert + ticket link on MySubmissionDetailPage, and the My events entry', async () => {
-    saveSession('speaker-jwt', 3600);
+    setCsrfToken('csrf-speaker');
     let mySub = makeOwnerSub({ status: 'revision_requested', effective_status: 'revision_requested' });
     let resubmitCalls = 0;
     const requestedUrls: string[] = [];

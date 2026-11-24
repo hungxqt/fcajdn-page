@@ -21,4 +21,5 @@ pub use super::speaker_session_feedbacks::Entity as SpeakerSessionFeedbacks;
 pub use super::speaker_submission_files::Entity as SpeakerSubmissionFiles;
 pub use super::speaker_submissions::Entity as SpeakerSubmissions;
 pub use super::user_avatars::Entity as UserAvatars;
+pub use super::user_sessions::Entity as UserSessions;
 pub use super::users::Entity as Users;

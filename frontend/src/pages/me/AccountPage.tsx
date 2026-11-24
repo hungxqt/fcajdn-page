@@ -16,7 +16,6 @@ import { LoadingState } from '../../components/ui/Feedback';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch, getMyEmailOwnershipPolicy } from '../../lib/api';
-import { saveSession } from '../../lib/storage';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import { validateName, validatePassword } from '../../lib/validation';
@@ -167,7 +166,6 @@ export function AccountPage() {
         method: 'POST',
         body: { current_password: currentPassword, new_password: newPassword },
       });
-      saveSession(res.access_token, res.expires_in);
       setUserDirectly(res.user);
       setCurrentPassword('');
       setNewPassword('');

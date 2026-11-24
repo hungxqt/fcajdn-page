@@ -34,8 +34,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
 use crate::support::{
-    app_server, auth_header, create_admin, create_manual_verified_user, create_user, execute,
-    login, mock_server, reload, TEST_PASSWORD,
+    app_server, create_admin, create_manual_verified_user, create_user, execute, fetch_guest_csrf,
+    login, mock_server, reload, TestRequestSessionExt, TestSession, TEST_ORIGIN, TEST_PASSWORD,
 };
 
 // ---------------------------------------------------------------------------
@@ -259,16 +259,15 @@ async fn build_custom_server(
 
 async fn put_avatar_req(
     server: &TestServer,
-    token: &str,
+    token: &TestSession,
     if_match: Option<&str>,
     attempt_id: Option<&str>,
     ct: &str,
     body: Vec<u8>,
 ) -> axum_test::TestResponse {
-    let auth = auth_header(token);
     let mut req = server
         .put("/api/v1/me/avatar")
-        .add_header(auth.0, auth.1)
+        .with_session(token)
         .content_type(ct);
     if let Some(tag) = if_match {
         req = req.add_header(header::IF_MATCH, HeaderValue::from_str(tag).unwrap());
@@ -491,11 +490,7 @@ async fn tc_av_01_live_minio_upload_formats_exif_alpha_and_private_delivery() {
     let av1_pid = Uuid::parse_str(av1["id"].as_str().unwrap()).unwrap();
 
     // Verify private GET endpoint returns exact bytes + security headers
-    let auth = auth_header(&token);
-    let get1 = server
-        .get(&url1)
-        .add_header(auth.0.clone(), auth.1.clone())
-        .await;
+    let get1 = server.get(&url1).with_session(&token).await;
     assert_eq!(get1.status_code(), 200);
     assert_eq!(
         get1.header(header::CONTENT_TYPE).to_str().unwrap(),
@@ -556,10 +551,7 @@ async fn tc_av_01_live_minio_upload_formats_exif_alpha_and_private_delivery() {
     assert_eq!(view2["avatar"]["height"], 60);
 
     // Old avatar URL now returns 404, old DB row retired as `replaced`
-    let get_old = server
-        .get(&url1)
-        .add_header(auth.0.clone(), auth.1.clone())
-        .await;
+    let get_old = server.get(&url1).with_session(&token).await;
     assert_eq!(get_old.status_code(), 404);
     let db_row1_after = user_avatars::Entity::find_by_id(db_row1.id)
         .one(&ctx.db)
@@ -572,10 +564,7 @@ async fn tc_av_01_live_minio_upload_formats_exif_alpha_and_private_delivery() {
 
     // New avatar preserves alpha pixels
     let url2 = view2["avatar"]["url"].as_str().unwrap();
-    let get2 = server
-        .get(url2)
-        .add_header(auth.0.clone(), auth.1.clone())
-        .await;
+    let get2 = server.get(url2).with_session(&token).await;
     assert_eq!(get2.status_code(), 200);
     let decoded2 = image::load_from_memory_with_format(get2.as_bytes(), ImageFormat::WebP)
         .unwrap()
@@ -949,12 +938,11 @@ async fn tc_av_05_11_preconditions_delete_and_abandon_fencing() {
 
     let user = create_user(ctx, "av11@example.test", TEST_PASSWORD, true).await;
     let token = login(&server, "av11@example.test", TEST_PASSWORD).await;
-    let auth = auth_header(&token);
 
     // 1. Missing If-Match -> 428 precondition_required
     let missing = server
         .delete("/api/v1/me/avatar")
-        .add_header(auth.0.clone(), auth.1.clone())
+        .with_session(&token)
         .await;
     assert_eq!(missing.status_code(), 428);
     assert_eq!(
@@ -975,7 +963,7 @@ async fn tc_av_05_11_preconditions_delete_and_abandon_fencing() {
     ] {
         let r = server
             .delete("/api/v1/me/avatar")
-            .add_header(auth.0.clone(), auth.1.clone())
+            .with_session(&token)
             .add_header(header::IF_MATCH, HeaderValue::from_str(bad).unwrap())
             .await;
         assert_eq!(r.status_code(), 400, "bad tag {bad}: {}", r.text());
@@ -987,7 +975,7 @@ async fn tc_av_05_11_preconditions_delete_and_abandon_fencing() {
     // 3. Version mismatch on DELETE when user has NO avatar -> 412 BEFORE no-op!
     let mismatch_noop = server
         .delete("/api/v1/me/avatar")
-        .add_header(auth.0.clone(), auth.1.clone())
+        .with_session(&token)
         .add_header(header::IF_MATCH, HeaderValue::from_static("\"avatar-1\""))
         .await;
     assert_eq!(mismatch_noop.status_code(), 412);
@@ -999,7 +987,7 @@ async fn tc_av_05_11_preconditions_delete_and_abandon_fencing() {
     // 4. Version matches + no avatar -> 200 no-op, version unchanged (0)
     let ok_noop = server
         .delete("/api/v1/me/avatar")
-        .add_header(auth.0.clone(), auth.1.clone())
+        .with_session(&token)
         .add_header(header::IF_MATCH, HeaderValue::from_static("\"avatar-0\""))
         .await;
     assert_eq!(ok_noop.status_code(), 200);
@@ -1029,7 +1017,7 @@ async fn tc_av_05_11_preconditions_delete_and_abandon_fencing() {
     // Abandoning an ALREADY ACTIVE attempt returns 409 avatar_already_committed and keeps avatar active!
     let abandon_active = server
         .post(&format!("/api/v1/me/avatar/uploads/{aid_active}/abandon"))
-        .add_header(auth.0.clone(), auth.1.clone())
+        .with_session(&token)
         .add_header(header::IF_MATCH, HeaderValue::from_static("\"avatar-1\""))
         .await;
     assert_eq!(abandon_active.status_code(), 409);
@@ -1038,25 +1026,21 @@ async fn tc_av_05_11_preconditions_delete_and_abandon_fencing() {
         "avatar_already_committed"
     );
     assert_eq!(
-        server
-            .get(&url1)
-            .add_header(auth.0.clone(), auth.1.clone())
-            .await
-            .status_code(),
+        server.get(&url1).with_session(&token).await.status_code(),
         200
     );
 
     // 6. Stale DELETE with old "avatar-0" fails 412; valid DELETE with "avatar-1" removes -> version 2
     let stale_del = server
         .delete("/api/v1/me/avatar")
-        .add_header(auth.0.clone(), auth.1.clone())
+        .with_session(&token)
         .add_header(header::IF_MATCH, HeaderValue::from_static("\"avatar-0\""))
         .await;
     assert_eq!(stale_del.status_code(), 412);
 
     let del = server
         .delete("/api/v1/me/avatar")
-        .add_header(auth.0.clone(), auth.1.clone())
+        .with_session(&token)
         .add_header(header::IF_MATCH, HeaderValue::from_static("\"avatar-1\""))
         .await;
     assert_eq!(del.status_code(), 200);
@@ -1068,16 +1052,12 @@ async fn tc_av_05_11_preconditions_delete_and_abandon_fencing() {
     // Repeat DELETE with "avatar-1" -> 412; old URL -> 404
     let repeat_del = server
         .delete("/api/v1/me/avatar")
-        .add_header(auth.0.clone(), auth.1.clone())
+        .with_session(&token)
         .add_header(header::IF_MATCH, HeaderValue::from_static("\"avatar-1\""))
         .await;
     assert_eq!(repeat_del.status_code(), 412);
     assert_eq!(
-        server
-            .get(&url1)
-            .add_header(auth.0.clone(), auth.1.clone())
-            .await
-            .status_code(),
+        server.get(&url1).with_session(&token).await.status_code(),
         404
     );
 
@@ -1165,10 +1145,7 @@ async fn tc_av_07_auth_isolation_storage_errors_and_feature_flag() {
         serde_json::from_str::<Value>(&r_unver.text()).unwrap()["error"],
         "email_not_verified"
     );
-    let get_unver = server
-        .get(&url)
-        .add_header(auth_header(&tok_bob).0, auth_header(&tok_bob).1)
-        .await;
+    let get_unver = server.get(&url).with_session(&tok_bob).await;
     assert_eq!(get_unver.status_code(), 403);
 
     // Restore bob verified -> bob still gets 404 on Alice's avatar (non-enumerating!)
@@ -1178,33 +1155,21 @@ async fn tc_av_07_auth_isolation_storage_errors_and_feature_flag() {
         vec![bob.id.into()],
     )
     .await;
-    let get_bob = server
-        .get(&url)
-        .add_header(auth_header(&tok_bob).0, auth_header(&tok_bob).1)
-        .await;
+    let get_bob = server.get(&url).with_session(&tok_bob).await;
     assert_eq!(get_bob.status_code(), 404);
 
     // Guest -> 401
     assert_eq!(server.get(&url).await.status_code(), 401);
     // Suspended admin -> 403 account_suspended
-    let get_sadmin = server
-        .get(&url)
-        .add_header(auth_header(&tok_sadmin).0, auth_header(&tok_sadmin).1)
-        .await;
+    let get_sadmin = server.get(&url).with_session(&tok_sadmin).await;
     assert_eq!(get_sadmin.status_code(), 403);
     // Active admin -> 200
-    let get_admin = server
-        .get(&url)
-        .add_header(auth_header(&tok_admin).0, auth_header(&tok_admin).1)
-        .await;
+    let get_admin = server.get(&url).with_session(&tok_admin).await;
     assert_eq!(get_admin.status_code(), 200);
 
     // Active row with missing S3 object -> 404 avatar_unavailable
     *mock_s3.mode.lock().unwrap() = MockS3Mode::Get404;
-    let g404 = server
-        .get(&url)
-        .add_header(auth_header(&tok_alice).0, auth_header(&tok_alice).1)
-        .await;
+    let g404 = server.get(&url).with_session(&tok_alice).await;
     assert_eq!(g404.status_code(), 404);
     assert_eq!(
         serde_json::from_str::<Value>(&g404.text()).unwrap()["error"],
@@ -1218,10 +1183,7 @@ async fn tc_av_07_auth_isolation_storage_errors_and_feature_flag() {
         MockS3Mode::GetDelay(Duration::from_millis(1200)),
     ] {
         *mock_s3.mode.lock().unwrap() = mode;
-        let g = server
-            .get(&url)
-            .add_header(auth_header(&tok_alice).0, auth_header(&tok_alice).1)
-            .await;
+        let g = server.get(&url).with_session(&tok_alice).await;
         assert_eq!(g.status_code(), 503, "{}", g.text());
     }
 
@@ -1247,14 +1209,14 @@ async fn tc_av_07_auth_isolation_storage_errors_and_feature_flag() {
     assert_eq!(r_off_put.status_code(), 503);
     let r_off_del = server_off
         .delete("/api/v1/me/avatar")
-        .add_header(auth_header(&tok_alice).0, auth_header(&tok_alice).1)
+        .with_session(&tok_alice)
         .add_header(header::IF_MATCH, HeaderValue::from_static("\"avatar-1\""))
         .await;
     assert_eq!(r_off_del.status_code(), 503);
     assert_eq!(
         server_off
             .get(&url)
-            .add_header(auth_header(&tok_alice).0, auth_header(&tok_alice).1)
+            .with_session(&tok_alice)
             .await
             .status_code(),
         200
@@ -1280,20 +1242,18 @@ async fn tc_av_10_reconciliation_tombstones_and_hourly_quota_429() {
     let bob = create_user(ctx, "av10-b@example.test", TEST_PASSWORD, true).await;
     let tok_alice = login(&server, &alice.email, TEST_PASSWORD).await;
     let tok_bob = login(&server, &bob.email, TEST_PASSWORD).await;
-    let a_auth = auth_header(&tok_alice);
-    let b_auth = auth_header(&tok_bob);
 
     // 1. Pre-insert lost attempt: API-61 -> 404; API-60 -> 200 creates tombstone (object_key NULL), version 0 -> 1
     let lost_aid = Uuid::new_v4().to_string();
     let st_missing = server
         .get(&format!("/api/v1/me/avatar/uploads/{lost_aid}"))
-        .add_header(a_auth.0.clone(), a_auth.1.clone())
+        .with_session(&tok_alice)
         .await;
     assert_eq!(st_missing.status_code(), 404);
 
     let abandon_tomb = server
         .post(&format!("/api/v1/me/avatar/uploads/{lost_aid}/abandon"))
-        .add_header(a_auth.0.clone(), a_auth.1.clone())
+        .with_session(&tok_alice)
         .add_header(header::IF_MATCH, HeaderValue::from_static("\"avatar-0\""))
         .await;
     assert_eq!(abandon_tomb.status_code(), 200, "{}", abandon_tomb.text());
@@ -1322,7 +1282,7 @@ async fn tc_av_10_reconciliation_tombstones_and_hourly_quota_429() {
     assert_eq!(
         server
             .get(&format!("/api/v1/me/avatar/uploads/{lost_aid}"))
-            .add_header(b_auth.0.clone(), b_auth.1.clone())
+            .with_session(&tok_bob)
             .await
             .status_code(),
         404
@@ -1361,7 +1321,7 @@ async fn tc_av_10_reconciliation_tombstones_and_hourly_quota_429() {
         let aid = Uuid::new_v4().to_string();
         let r = server
             .post(&format!("/api/v1/me/avatar/uploads/{aid}/abandon"))
-            .add_header(a_auth.0.clone(), a_auth.1.clone())
+            .with_session(&tok_alice)
             .add_header(
                 header::IF_MATCH,
                 HeaderValue::from_str(&format!("\"avatar-{ver}\"")).unwrap(),
@@ -1406,7 +1366,6 @@ async fn tc_av_13_route_scoped_body_limits_and_chunked_transfer() {
 
     let user = create_user(&ctx, "av13@example.test", TEST_PASSWORD, true).await;
     let token = login(&mock_srv, &user.email, TEST_PASSWORD).await;
-    let auth = auth_header(&token);
 
     // 1. Exact 2,097,152-byte valid PNG -> 200 OK even with outer 1,000,000-byte DefaultBodyLimit!
     let exact_2mib = make_exact_size_png(2_097_152);
@@ -1443,7 +1402,7 @@ async fn tc_av_13_route_scoped_body_limits_and_chunked_transfer() {
     // 3a. Total body 2,162,689 bytes with explicit Content-Length -> rejected early by RequestBodyLimitLayer with 413 JSON
     let r_over_cl = mock_srv
         .put("/api/v1/me/avatar")
-        .add_header(auth.0.clone(), auth.1.clone())
+        .with_session(&token)
         .add_header(header::IF_MATCH, HeaderValue::from_static("\"avatar-1\""))
         .add_header(
             HeaderName::from_static("upload-attempt-id"),
@@ -1481,7 +1440,7 @@ async fn tc_av_13_route_scoped_body_limits_and_chunked_transfer() {
     let big_1mb_plus = vec![b'x'; 1_000_001];
     let del_big = mock_srv
         .delete("/api/v1/me/avatar")
-        .add_header(auth.0.clone(), auth.1.clone())
+        .with_session(&token)
         .add_header(header::IF_MATCH, HeaderValue::from_static("\"avatar-1\""))
         .bytes(Bytes::from(big_1mb_plus.clone()))
         .await;
@@ -1492,14 +1451,16 @@ async fn tc_av_13_route_scoped_body_limits_and_chunked_transfer() {
             "/api/v1/me/avatar/uploads/{}/abandon",
             Uuid::new_v4()
         ))
-        .add_header(auth.0.clone(), auth.1.clone())
+        .with_session(&token)
         .add_header(header::IF_MATCH, HeaderValue::from_static("\"avatar-1\""))
         .bytes(Bytes::from(big_1mb_plus.clone()))
         .await;
     assert_eq!(abandon_big.status_code(), 413, "abandon > 1MB must be 413");
 
+    let guest = fetch_guest_csrf(&mock_srv).await;
     let login_big = mock_srv
         .post("/api/v1/auth/login")
+        .with_guest_csrf(&guest)
         .content_type("application/json")
         .bytes(Bytes::from(big_1mb_plus))
         .await;
@@ -1512,14 +1473,14 @@ async fn tc_av_13_route_scoped_body_limits_and_chunked_transfer() {
     // Trailing slash does NOT match PUT /api/v1/me/avatar
     let trailing = mock_srv
         .put("/api/v1/me/avatar/")
-        .add_header(auth.0.clone(), auth.1.clone())
+        .with_session(&token)
         .await;
     assert_eq!(trailing.status_code(), 404);
 
     // POST /api/v1/me/avatar is 405 Method Not Allowed
     let post_same = mock_srv
         .post("/api/v1/me/avatar")
-        .add_header(auth.0.clone(), auth.1.clone())
+        .with_session(&token)
         .await;
     assert_eq!(post_same.status_code(), 405);
 
@@ -1544,7 +1505,10 @@ async fn tc_av_13_route_scoped_body_limits_and_chunked_transfer() {
     let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
     let aid_chunk = Uuid::new_v4().to_string();
     let req_head = format!(
-        "PUT /api/v1/me/avatar HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nIf-Match: \"avatar-1\"\r\nUpload-Attempt-ID: {aid_chunk}\r\nContent-Type: {}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+        "PUT /api/v1/me/avatar HTTP/1.1\r\nHost: localhost\r\nOrigin: {TEST_ORIGIN}\r\nCookie: {}={}\r\nX-CSRF-Token: {}\r\nIf-Match: \"avatar-1\"\r\nUpload-Attempt-ID: {aid_chunk}\r\nContent-Type: {}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+        token.cookie_name,
+        token.secret,
+        token.csrf_token,
         multipart_content_type()
     );
     stream.write_all(req_head.as_bytes()).await.unwrap();
@@ -1570,7 +1534,10 @@ async fn tc_av_13_route_scoped_body_limits_and_chunked_transfer() {
     let (mut rx2, mut tx2) = stream2.into_split();
     let aid_chunk_over = Uuid::new_v4().to_string();
     let req_head2 = format!(
-        "PUT /api/v1/me/avatar HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nIf-Match: \"avatar-2\"\r\nUpload-Attempt-ID: {aid_chunk_over}\r\nContent-Type: {}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+        "PUT /api/v1/me/avatar HTTP/1.1\r\nHost: localhost\r\nOrigin: {TEST_ORIGIN}\r\nCookie: {}={}\r\nX-CSRF-Token: {}\r\nIf-Match: \"avatar-2\"\r\nUpload-Attempt-ID: {aid_chunk_over}\r\nContent-Type: {}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+        token.cookie_name,
+        token.secret,
+        token.csrf_token,
         multipart_content_type()
     );
     let part_prefix = format!(

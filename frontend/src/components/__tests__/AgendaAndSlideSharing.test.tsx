@@ -9,18 +9,18 @@ import { AdminSubmissionDetailPage } from '../../pages/admin/AdminSubmissionDeta
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { ApiError } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { PublicProgramItemView } from '../../types/api';
 import { changeDateTime24 } from '../../test/dateTime24';
 
 describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('formats Feature 2 domain and contextual errors in English', () => {
@@ -92,7 +92,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
   });
 
   it('renders Asia/Ho_Chi_Minh timeline, multi-day dates, room badges, unscheduled fallback, and gated API-75 slide downloads', async () => {
-    saveSession('attendee-token', 3600);
+    setCsrfToken('csrf-attendee');
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
 
     let resolveDownload!: (res: Response) => void;
@@ -242,7 +242,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
     formRender.unmount();
 
     // Owner detail page: schedule display + API-74 toggle + dual-gate status + replacement reset notice
-    saveSession('speaker-token', 3600);
+    setCsrfToken('csrf-speaker');
     let speakerOptIn = false;
     const patchCalls: unknown[] = [];
 
@@ -349,7 +349,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
   });
 
   it('manages session schedule & slide approval via API-73 on AdminSubmissionDetailPage (blocking self-approval & missing file) and shows chips on AdminEventDetailPage', async () => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
 
     let currentAdminId = 'admin-self';
     let hasFile = false;

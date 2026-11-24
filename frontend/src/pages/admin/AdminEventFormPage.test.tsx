@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AdminEventFormPage } from './AdminEventFormPage';
-import { clearSession } from '../../lib/storage';
+import { clearCsrfToken } from '../../lib/csrf';
 import type { AdminEventView } from '../../types/api';
 
 const event: AdminEventView = {
@@ -22,7 +22,7 @@ const event: AdminEventView = {
   venue_capacity_limit: 120, pending_application_count: 0, finalized_at: null,
 };
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); clearSession(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); clearCsrfToken(); });
 
 describe('AdminEventFormPage edit mode', () => {
   it('loads the event from the admin endpoint and fills the form', async () => {

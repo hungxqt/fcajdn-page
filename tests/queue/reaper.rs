@@ -16,8 +16,9 @@ use crate::{
     support::{
         create_user, execute,
         fake_smtp::Reply,
+        fetch_guest_csrf,
         queue_harness::{QueueHarness, QueueRow},
-        reload, TEST_PASSWORD,
+        reload, TestRequestSessionExt, TEST_PASSWORD,
     },
     workers::auth_email::{args, open_request},
 };
@@ -50,9 +51,11 @@ async fn tc_auth_stale_04_reaped_job_finishes_as_stale() {
     let user = create_user(&h.ctx, "stale04@example.test", TEST_PASSWORD, true).await;
 
     // Accepted request, job enqueued by the API.
+    let guest = fetch_guest_csrf(&h.server).await;
     let response = h
         .server
         .post("/api/v1/auth/forgot-password")
+        .with_guest_csrf(&guest)
         .json(&serde_json::json!({"email": "stale04@example.test"}))
         .await;
     assert_eq!(response.status_code(), 202);

@@ -467,9 +467,9 @@ async fn tc_phase2_is_forward_only() {
         Migrator::up(&db, None)
             .await
             .expect("fresh database migrates fully");
-        Migrator::down(&db, Some(1))
+        Migrator::down(&db, Some(2))
             .await
-            .expect("add_attendee_revoked_status must roll back cleanly");
+            .expect("user_sessions and add_attendee_revoked_status must roll back cleanly");
         let err = Migrator::down(&db, Some(1))
             .await
             .expect_err("Phase 2 must refuse to roll back")

@@ -1,18 +1,17 @@
 import http from 'k6/http';
 import crypto from 'k6/crypto';
-import encoding from 'k6/encoding';
 import { check } from 'k6';
 import { Counter, Trend } from 'k6/metrics';
 
 const BASE_URL = __ENV.BASE_URL || 'https://127.0.0.1';
-const JWT_SECRET = __ENV.JWT_SECRET;
+const ORIGIN = __ENV.ORIGIN || BASE_URL;
+const COOKIE_NAME = __ENV.SESSION_COOKIE_NAME || '__Host-eh_session';
+const CSRF_SECRET = __ENV.CSRF_SECRET;
 const OTHER_USER_PID = '00000000-0000-4000-8000-000000000001';
 
-if (!JWT_SECRET) {
-  throw new Error('JWT_SECRET environment variable is required');
+if (!CSRF_SECRET) {
+  throw new Error('CSRF_SECRET environment variable is required');
 }
-
-const KEY_BYTES = encoding.b64decode(JWT_SECRET, 'std');
 
 const status500 = new Counter('status_500');
 const completeStatus400 = new Counter('complete_status_400');
@@ -39,13 +38,18 @@ export const options = {
   },
 };
 
-function signJwt(pid) {
-  const header = encoding.b64encode(JSON.stringify({ typ: 'JWT', alg: 'HS512' }), 'rawurl');
-  const exp = Math.floor(Date.now() / 1000) + 3600;
-  const payload = encoding.b64encode(JSON.stringify({ pid: pid, exp: exp, tv: 0 }), 'rawurl');
-  const signingInput = `${header}.${payload}`;
-  const sig = crypto.hmac('sha512', KEY_BYTES, signingInput, 'base64rawurl');
-  return `${signingInput}.${sig}`;
+function authHeaders(userPid, jsonBody) {
+  const sessionPid = `00000000-0000-4000-a${userPid.slice(20)}`;
+  const ts = Math.floor(Date.now() / 1000);
+  const salt = 'loadtest0123456789';
+  const sig = crypto.hmac('sha256', CSRF_SECRET, `a:${sessionPid}:${ts}:${salt}`, 'base64rawurl');
+  const headers = {
+    Cookie: `${COOKIE_NAME}=loadtest-session-${userPid}`,
+    Origin: ORIGIN,
+    'X-CSRF-Token': `a.${ts}.${salt}.${sig}`,
+  };
+  if (jsonBody) headers['Content-Type'] = 'application/json';
+  return headers;
 }
 
 function recordStatus(res, allow503) {
@@ -54,15 +58,12 @@ function recordStatus(res, allow503) {
   }
 }
 
-function postInit(subPid, token, payload, expectedStatuses) {
+function postInit(subPid, ownerPid, payload, expectedStatuses) {
   return http.post(
     `${BASE_URL}/api/v1/me/speaker-submissions/${subPid}/files`,
     JSON.stringify(payload),
     {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
+      headers: authHeaders(ownerPid, true),
       tags: { phase: 'local_api' },
       responseCallback: http.expectedStatuses(...expectedStatuses),
     }
@@ -74,8 +75,6 @@ export default function () {
   const ownerPadded = ('000000000000' + (10 + __VU)).slice(-12);
   const subPid = `00000000-0000-4000-b400-${subPadded}`;
   const ownerPid = `00000000-0000-4000-8000-${ownerPadded}`;
-  const ownerToken = signJwt(ownerPid);
-  const otherToken = signJwt(OTHER_USER_PID);
 
   const validPayload = {
     filename: 'slides.pdf',
@@ -86,7 +85,7 @@ export default function () {
   // 1. Disallowed extension / MIME rejected (400 validation_failed; does not consume hourly quota)
   const badExtRes = postInit(
     subPid,
-    ownerToken,
+    ownerPid,
     {
       filename: 'slides.exe',
       content_type: 'application/octet-stream',
@@ -103,7 +102,7 @@ export default function () {
   // 2. Oversize file (> 25 MiB) rejected (400 validation_failed; does not consume hourly quota)
   const oversizeRes = postInit(
     subPid,
-    ownerToken,
+    ownerPid,
     {
       filename: 'slides.pdf',
       content_type: 'application/pdf',
@@ -118,7 +117,7 @@ export default function () {
   });
 
   // 3. Anti-BOLA: another user cannot initialize upload on this submission (404 not_found)
-  const bolaRes = postInit(subPid, otherToken, validPayload, [404]);
+  const bolaRes = postInit(subPid, OTHER_USER_PID, validPayload, [404]);
   recordStatus(bolaRes, false);
   check(bolaRes, {
     'BOLA upload init returns 404 not_found': (r) =>
@@ -126,7 +125,7 @@ export default function () {
   });
 
   // 4. Valid upload init #1 (201 Created with InitUploadView: file + upload)
-  const init1Res = postInit(subPid, ownerToken, validPayload, [201]);
+  const init1Res = postInit(subPid, ownerPid, validPayload, [201]);
   recordStatus(init1Res, false);
   let init1Body = null;
   try {
@@ -151,7 +150,7 @@ export default function () {
       `${BASE_URL}/api/v1/me/speaker-submissions/${subPid}/files/${fileId}/complete`,
       null,
       {
-        headers: { Authorization: `Bearer ${ownerToken}` },
+        headers: authHeaders(ownerPid, false),
         tags: { phase: 'storage_complete' },
         responseCallback: http.expectedStatuses(400, 409, 503),
       }
@@ -186,7 +185,7 @@ export default function () {
   for (let i = 2; i <= 5; i += 1) {
     const res = postInit(
       subPid,
-      ownerToken,
+      ownerPid,
       {
         filename: `slides-v${i}.pdf`,
         content_type: 'application/pdf',
@@ -208,7 +207,7 @@ export default function () {
   }
 
   // 7. 6th upload init within 1h triggers per-submission rate limit (409 upload_limit_reached)
-  const rateLimitRes = postInit(subPid, ownerToken, validPayload, [409]);
+  const rateLimitRes = postInit(subPid, ownerPid, validPayload, [409]);
   recordStatus(rateLimitRes, false);
   check(rateLimitRes, {
     '6th upload init returns 409 upload_limit_reached': (r) =>

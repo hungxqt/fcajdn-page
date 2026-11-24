@@ -11,6 +11,7 @@ use loco_rs::{
     Result,
 };
 use migration::Migrator;
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use std::{path::Path, time::Duration};
 
 use crate::{
@@ -20,7 +21,7 @@ use crate::{
         email_ownership_policies, email_ownership_policy_audits, event_banners, event_check_ins,
         event_feedbacks, event_participations, event_tickets, events, notification_preferences,
         outbox_events, speaker_applications, speaker_profiles, speaker_session_feedbacks,
-        speaker_submission_files, speaker_submissions, user_avatars, users,
+        speaker_submission_files, speaker_submissions, user_avatars, user_sessions, users,
     },
     services::{ops::QueueMonitorPool, rate_limiter::RateLimiter},
     settings::AppSettings,
@@ -158,6 +159,7 @@ impl Hooks for App {
         tasks.register(tasks::auth_email_sweep::AuthEmailSweep);
         tasks.register(tasks::email_notification_sweep::EmailNotificationSweep);
         tasks.register(tasks::purge_history::PurgeHistory);
+        tasks.register(tasks::session_cleanup::SessionCleanup);
         tasks.register(tasks::submission_file_cleanup::SubmissionFileCleanup);
         tasks.register(tasks::avatar_cleanup::AvatarCleanup);
         tasks.register(tasks::event_banner_cleanup::EventBannerCleanup);
@@ -194,6 +196,18 @@ impl Hooks for App {
         truncate_table(&ctx.db, speaker_profiles::Entity).await?;
         truncate_table(&ctx.db, speaker_applications::Entity).await?;
         truncate_table(&ctx.db, user_avatars::Entity).await?;
+        // Migration parity tests run `App::truncate` against pre-`user_sessions` schemas too.
+        let has_user_sessions = ctx
+            .db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT to_regclass('user_sessions') IS NOT NULL AS exists".to_string(),
+            ))
+            .await?
+            .is_some_and(|row| row.try_get::<bool>("", "exists").unwrap_or(false));
+        if has_user_sessions {
+            truncate_table(&ctx.db, user_sessions::Entity).await?;
+        }
         truncate_table(&ctx.db, admin_audit_logs::Entity).await?;
         truncate_table(&ctx.db, account_verification_audits::Entity).await?;
         truncate_table(&ctx.db, email_ownership_policy_audits::Entity).await?;

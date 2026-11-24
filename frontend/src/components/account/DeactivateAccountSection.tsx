@@ -52,7 +52,7 @@ export function DeactivateAccountSection() {
     setSubmitting(true);
     try {
       await deactivateMyAccount(currentPassword, reason);
-      logout();
+      await logout({ localOnly: true });
       navigate('/login', {
         replace: true,
         state: { accountDeactivated: true },

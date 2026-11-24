@@ -126,15 +126,25 @@ impl Default for SubmissionFilesSettings {
 }
 
 /// Parse an origin URL (`scheme://host[:port]`) with no path, query, fragment, or userinfo.
-pub(super) fn parse_origin(raw: &str) -> Option<(&str, &str, u16)> {
-    let trimmed = raw.trim();
-    let (scheme, authority, default_port) = if let Some(rest) = trimmed.strip_prefix("https://") {
-        ("https", rest, 443)
-    } else if let Some(rest) = trimmed.strip_prefix("http://") {
-        ("http", rest, 80)
+pub(crate) fn split_http_scheme(trimmed: &str) -> Option<(&'static str, &str, u16)> {
+    if trimmed
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"))
+    {
+        Some(("https", &trimmed[8..], 443))
+    } else if trimmed
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("http://"))
+    {
+        Some(("http", &trimmed[7..], 80))
     } else {
-        return None;
-    };
+        None
+    }
+}
+
+pub(crate) fn parse_origin(raw: &str) -> Option<(&str, &str, u16)> {
+    let trimmed = raw.trim();
+    let (scheme, authority, default_port) = split_http_scheme(trimmed)?;
     if authority.is_empty()
         || authority.contains('/')
         || authority.contains('?')
@@ -163,7 +173,7 @@ pub(super) fn parse_endpoint_host_port(raw: &str) -> Option<(&str, u16)> {
     parse_authority(authority, default_port)
 }
 
-fn parse_authority(authority: &str, default_port: u16) -> Option<(&str, u16)> {
+pub(crate) fn parse_authority(authority: &str, default_port: u16) -> Option<(&str, u16)> {
     if let Some(rest) = authority.strip_prefix('[') {
         let (host, after) = rest.split_once(']')?;
         if host.is_empty() {

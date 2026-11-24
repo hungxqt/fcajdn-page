@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::support::{
     create_admin, create_user, execute, insert_event, login, registration_insert_sql, row,
-    TEST_PASSWORD,
+    TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 const ME: &str = "/api/v1/me/registrations";
@@ -29,13 +29,13 @@ fn json_body(text: &str) -> Value {
 
 async fn get(
     request: &TestServer,
-    token: Option<&str>,
+    token: Option<&TestSession>,
     path: &str,
     query: &[(&str, &str)],
 ) -> (u16, Value) {
     let mut req = request.get(path);
     if let Some(token) = token {
-        req = req.authorization_bearer(token);
+        req = req.with_session(token);
     }
     for (k, v) in query {
         req = req.add_query_param(k, v);
@@ -44,12 +44,12 @@ async fn get(
     (response.status_code().as_u16(), json_body(&response.text()))
 }
 
-async fn plain(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
+async fn plain(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, TestSession) {
     let user = create_user(ctx, email, TEST_PASSWORD, true).await;
     (user, login(request, email, TEST_PASSWORD).await)
 }
 
-async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
+async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, TestSession) {
     let user = create_admin(ctx, email).await;
     (user, login(request, email, TEST_PASSWORD).await)
 }
@@ -1051,7 +1051,7 @@ async fn tc_az_10_admin_on_me_registrations_gets_404_while_admin_attendee_route_
 
         let cancel_foreign = request
             .post(&format!("{ME}/{u1_reg}/cancel"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(cancel_foreign.status_code().as_u16(), 404);
         assert_eq!(json_body(&cancel_foreign.text()), b_unknown);
@@ -1105,20 +1105,20 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
         // Post-v1.4 flow on E2: u1 applies, is rejected, applies again (pending); u2 approved.
         let r_rej = request
             .post(&format!("{EVENTS}/{e2}/registrations"))
-            .authorization_bearer(&u1_token)
+            .with_session(&u1_token)
             .json(&serde_json::json!({ "reason": "First try motivation statement." }))
             .await;
         assert_eq!(r_rej.status_code(), 201);
         let r_rej_id = json_body(&r_rej.text())["id"].as_str().unwrap().to_string();
         let rej_resp = request
             .post(&format!("/api/v1/me/registrations/{r_rej_id}/cancel"))
-            .authorization_bearer(&u1_token)
+            .with_session(&u1_token)
             .await;
         assert_eq!(rej_resp.status_code(), 200);
 
         let r_pend = request
             .post(&format!("{EVENTS}/{e2}/registrations"))
-            .authorization_bearer(&u1_token)
+            .with_session(&u1_token)
             .json(&serde_json::json!({ "reason": "Second try with detailed motivation." }))
             .await;
         assert_eq!(r_pend.status_code(), 201);
@@ -1129,14 +1129,14 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
 
         let r_u2 = request
             .post(&format!("{EVENTS}/{e2}/registrations"))
-            .authorization_bearer(&u2_token)
+            .with_session(&u2_token)
             .json(&serde_json::json!({ "reason": "Confirmed attendee motivation." }))
             .await;
         assert_eq!(r_u2.status_code(), 201);
         let r_u2_id = json_body(&r_u2.text())["id"].as_str().unwrap().to_string();
         let app_resp = request
             .post(&format!("/api/v1/admin/registrations/{r_u2_id}/approve"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&serde_json::json!({ "review_note": "Approved for E2." }))
             .await;
         assert_eq!(app_resp.status_code(), 200);

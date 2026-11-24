@@ -44,6 +44,7 @@ mod m20261121_000002_allow_revoked_cancel_timestamp;
 mod m20261121_000003_preserve_speaker_withdrawal_timestamps;
 mod m20261122_141653_curated_registration_phase2_contract;
 mod m20261123_121327_add_attendee_revoked_status;
+mod m20261123_163915_user_sessions;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -91,6 +92,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261121_000001_add_event_agenda_items::Migration),
             Box::new(m20261122_141653_curated_registration_phase2_contract::Migration),
             Box::new(m20261123_121327_add_attendee_revoked_status::Migration),
+            Box::new(m20261123_163915_user_sessions::Migration),
             // inject-above (do not remove this comment)
         ]
     }

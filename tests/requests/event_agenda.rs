@@ -8,7 +8,10 @@ use loco_rs::{testing::prelude::*, TestServer};
 use serde_json::{json, Value};
 use serial_test::serial;
 
-use crate::support::{create_admin, create_user, execute, insert_event, login, TEST_PASSWORD};
+use crate::support::{
+    create_admin, create_user, execute, insert_event, login, TestRequestSessionExt, TestSession,
+    TEST_PASSWORD,
+};
 
 fn json_body(text: &str) -> Value {
     if text.is_empty() {
@@ -21,19 +24,24 @@ fn fmt(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-async fn put_agenda(request: &TestServer, token: &str, pid: &str, body: &Value) -> (u16, Value) {
+async fn put_agenda(
+    request: &TestServer,
+    token: &TestSession,
+    pid: &str,
+    body: &Value,
+) -> (u16, Value) {
     let res = request
         .put(&format!("/api/v1/admin/events/{pid}/agenda"))
-        .authorization_bearer(token)
+        .with_session(token)
         .json(body)
         .await;
     (res.status_code().as_u16(), json_body(&res.text()))
 }
 
-async fn get_json(request: &TestServer, path: &str, token: Option<&str>) -> (u16, Value) {
+async fn get_json(request: &TestServer, path: &str, token: Option<&TestSession>) -> (u16, Value) {
     let mut builder = request.get(path);
     if let Some(token) = token {
-        builder = builder.authorization_bearer(token);
+        builder = builder.with_session(token);
     }
     let res = builder.await;
     (res.status_code().as_u16(), json_body(&res.text()))

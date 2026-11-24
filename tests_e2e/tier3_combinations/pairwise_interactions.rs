@@ -54,16 +54,16 @@ async fn test_p01_f01_f10_attendee_registration_persists_in_renamed_participatio
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default()).await;
 
-        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
+        let reg_res = apply_registration(&server, &event_pid, &user.session).await;
         assert_status_code(&reg_res, 201);
         let reg_json: Value = parse_json(&reg_res);
         assert_eq!(reg_json["status"], "pending");
         let reg_id = reg_json["id"].as_str().unwrap().to_string();
 
         // Approve so the participation transitions to registered and increments registered_count
-        let app_res = approve_registration(&server, &reg_id, &admin.token).await;
+        let app_res = approve_registration(&server, &reg_id, &admin.session).await;
         assert_status_code(&app_res, 200);
 
         // 1. Verify old event_registrations table does not exist
@@ -134,9 +134,9 @@ async fn test_p02_f02_f12_speaker_proposal_respects_event_schema_and_deadlines()
         let disabled_params =
             CreateTestEventParams::default().with_speaker_applications_enabled(false);
         let (disabled_pid, _) =
-            create_published_event(&server, &admin.token, &disabled_params).await;
+            create_published_event(&server, &admin.session, &disabled_params).await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
         let res_disabled = user_client
             .post(
                 &format!("/api/v1/events/{disabled_pid}/speaker-submissions"),
@@ -149,7 +149,7 @@ async fn test_p02_f02_f12_speaker_proposal_respects_event_schema_and_deadlines()
         // Subtest B: deadline closed in past
         let past = (Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
         let past_params = CreateTestEventParams::default().with_deadlines(None, Some(past), None);
-        let (past_pid, _) = create_published_event(&server, &admin.token, &past_params).await;
+        let (past_pid, _) = create_published_event(&server, &admin.session, &past_params).await;
 
         let res_past = user_client
             .post(
@@ -162,7 +162,8 @@ async fn test_p02_f02_f12_speaker_proposal_respects_event_schema_and_deadlines()
 
         // Subtest C: enabled and within deadline succeeds
         let (valid_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
         let res_valid = user_client
             .post(
                 &format!("/api/v1/events/{valid_pid}/speaker-submissions"),
@@ -188,10 +189,10 @@ async fn test_p03_f02_f13_proposal_approval_enforces_max_speakers_and_increments
 
         // Create event with max_speakers = 1
         let params = CreateTestEventParams::default().with_max_speakers(Some(1));
-        let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;
+        let (event_pid, _) = create_published_event(&server, &admin.session, &params).await;
 
         // User1 submits
-        let c1 = TestClient::new(&server, Some(&user1.token));
+        let c1 = TestClient::new(&server, Some(&user1.session));
         let sub1_res = c1
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -205,7 +206,7 @@ async fn test_p03_f02_f13_proposal_approval_enforces_max_speakers_and_increments
             .to_string();
 
         // User2 submits
-        let c2 = TestClient::new(&server, Some(&user2.token));
+        let c2 = TestClient::new(&server, Some(&user2.session));
         let sub2_res = c2
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -218,7 +219,7 @@ async fn test_p03_f02_f13_proposal_approval_enforces_max_speakers_and_increments
             .unwrap()
             .to_string();
 
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
 
         // Approve proposal 1 -> succeeds, approved_speaker_count becomes 1
         let app1 = admin_client
@@ -276,9 +277,9 @@ async fn test_p04_f03_f04_speaker_submission_linked_to_participation_unique_acti
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default()).await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
         let sub_res = user_client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -352,12 +353,12 @@ async fn test_p05_f04_f11_partial_unique_index_allows_cross_type_but_blocks_dupl
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default()).await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         // Submit attendee application -> status = pending (active in uq_ep_active_attendee_per_event_user)
-        let _reg_id = apply_pending(&server, &event_pid, &user.token).await;
+        let _reg_id = apply_pending(&server, &event_pid, &user.session).await;
 
         // One attendee and one speaker participation may coexist.
         let sub_res = user_client
@@ -409,7 +410,7 @@ async fn test_p06_f05_f08_legacy_backfilled_speaker_has_user_role_and_cannot_adm
         let user = create_test_user(&ctx, "user").await;
         let admin = create_test_user(&ctx, "admin").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default()).await;
 
         // Simulate a backfilled speaker participation
         let get_event_id_stmt = Statement::from_sql_and_values(
@@ -445,7 +446,7 @@ async fn test_p06_f05_f08_legacy_backfilled_speaker_has_user_role_and_cannot_adm
         ctx.db.execute_raw(sub_stmt).await.expect("insert submission");
 
         // Verify platform role is strictly 'user'
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
         let me_res = user_client.get("/api/v1/me").await;
         assert_status_code(&me_res, 200);
         let me_json: Value = parse_json(&me_res);
@@ -490,7 +491,7 @@ async fn test_p07_f06_f09_migrated_speaker_role_denied_admin_event_management() 
 
         // Standard user (former speaker role) calling admin event management routes gets 403
         let user = create_test_user(&ctx, "user").await;
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
 
         let res_create = client
             .post("/api/v1/admin/events", &CreateTestEventParams::default())
@@ -528,9 +529,10 @@ async fn test_p08_f07_f16_slide_upload_init_populates_metadata_table_with_pendin
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
         let sub_res = user_client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -600,9 +602,9 @@ async fn test_p09_f07_f17_slide_upload_complete_transitions_metadata_status_to_a
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default()).await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
         let sub_res = user_client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -674,26 +676,27 @@ async fn test_p10_f08_f10_platform_roles_can_register_as_attendees() {
         let admin2 = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         // User role applies as attendee -> 201 pending
-        let u_reg_id = apply_pending(&server, &event_pid, &user.token).await;
+        let u_reg_id = apply_pending(&server, &event_pid, &user.session).await;
 
         // Admin2 role applies as attendee -> 201 pending
-        let a_reg_id = apply_pending(&server, &event_pid, &admin2.token).await;
+        let a_reg_id = apply_pending(&server, &event_pid, &admin2.session).await;
         assert_eq!(registered_count(&ctx, &event_pid).await, 0);
 
         // Co-admin approves both (admin2 self-approve is forbidden 403)
         assert_status_code(
-            &approve_registration(&server, &a_reg_id, &admin2.token).await,
+            &approve_registration(&server, &a_reg_id, &admin2.session).await,
             403,
         );
         assert_status_code(
-            &approve_registration(&server, &u_reg_id, &admin.token).await,
+            &approve_registration(&server, &u_reg_id, &admin.session).await,
             200,
         );
         assert_status_code(
-            &approve_registration(&server, &a_reg_id, &admin.token).await,
+            &approve_registration(&server, &a_reg_id, &admin.session).await,
             200,
         );
 
@@ -714,9 +717,10 @@ async fn test_p11_f08_f12_authenticated_users_can_submit_and_manage_proposals() 
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
         let sub_res = user_client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -767,7 +771,7 @@ async fn test_p12_f09_f14_admin_draft_event_hides_program_until_published() {
 
         // Admin creates draft event
         let draft_res =
-            create_draft_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_draft_event(&server, &admin.session, &CreateTestEventParams::default()).await;
         assert_status_code(&draft_res, 201);
         let draft_pid = parse_json::<Value>(&draft_res)["id"]
             .as_str()
@@ -784,7 +788,7 @@ async fn test_p12_f09_f14_admin_draft_event_hides_program_until_published() {
         assert_status_code(&prog_draft, 404);
 
         // Admin publishes event
-        let pub_res = crate::common::publish_event(&server, &admin.token, &draft_pid).await;
+        let pub_res = crate::common::publish_event(&server, &admin.session, &draft_pid).await;
         assert_status_code(&pub_res, 200);
 
         // Public program on published event returns 200
@@ -810,12 +814,13 @@ async fn test_p13_f10_f11_attendee_registration_and_speaker_application_coexist(
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         // 1. User applies as Attendee -> 201 pending
-        let reg_id = apply_pending(&server, &event_pid, &user.token).await;
+        let reg_id = apply_pending(&server, &event_pid, &user.session).await;
 
         // 2. A speaker proposal coexists with the pending attendee application.
         let sub_res = user_client
@@ -831,7 +836,7 @@ async fn test_p13_f10_f11_attendee_registration_and_speaker_application_coexist(
             .to_string();
 
         // 3. User withdraws pending Attendee application -> 200
-        let cancel_res = cancel_registration(&server, &reg_id, &user.token).await;
+        let cancel_res = cancel_registration(&server, &reg_id, &user.session).await;
         assert_status_code(&cancel_res, 200);
 
         // 4. Withdrawing the attendee side leaves the speaker application pending.
@@ -855,9 +860,10 @@ async fn test_p14_f11_f12_pending_speaker_proposal_is_independent_of_attendee_re
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
 
         // 1. User submits speaker proposal -> 201
         let sub_res = user_client
@@ -873,7 +879,7 @@ async fn test_p14_f11_f12_pending_speaker_proposal_is_independent_of_attendee_re
             .to_string();
 
         // 2. A pending proposal does not block an attendee application (independent rows)
-        let _reg_pending = apply_pending(&server, &event_pid, &user.token).await;
+        let _reg_pending = apply_pending(&server, &event_pid, &user.session).await;
 
         // 3. User withdraws proposal -> 200
         let withdraw_res = user_client
@@ -885,7 +891,7 @@ async fn test_p14_f11_f12_pending_speaker_proposal_is_independent_of_attendee_re
         assert_status_code(&withdraw_res, 200);
 
         // 4. The attendee application is unaffected by the withdrawal
-        let dup = apply_registration(&server, &event_pid, &user.token).await;
+        let dup = apply_registration(&server, &event_pid, &user.session).await;
         assert_status_code(&dup, 409);
         assert_error_code(&dup, "already_applied");
     })
@@ -903,9 +909,10 @@ async fn test_p15_f11_f13_approved_speaker_cannot_register_as_attendee() {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
         let sub_res = user_client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -918,7 +925,7 @@ async fn test_p15_f11_f13_approved_speaker_cannot_register_as_attendee() {
             .to_string();
 
         // Admin approves proposal
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
         let app_res = admin_client
             .post(
                 &format!("/api/v1/admin/speaker-submissions/{sub_id}/approve"),
@@ -928,7 +935,7 @@ async fn test_p15_f11_f13_approved_speaker_cannot_register_as_attendee() {
         assert_status_code(&app_res, 200);
 
         // User attempts attendee application -> 409 participation_conflict
-        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
+        let reg_res = apply_registration(&server, &event_pid, &user.session).await;
         assert_status_code(&reg_res, 409);
         assert_error_code(&reg_res, "participation_conflict");
     })
@@ -946,9 +953,10 @@ async fn test_p16_f12_f13_proposal_submission_and_admin_review_lifecycle() {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
         let sub_res = user_client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -966,7 +974,7 @@ async fn test_p16_f12_f13_proposal_submission_and_admin_review_lifecycle() {
             .unwrap()
             .to_string();
 
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
 
         // Admin reads proposal and reviews notes_to_admin
         let admin_view = admin_client
@@ -1009,9 +1017,9 @@ async fn test_p17_f12_f16_only_proposal_owner_can_initiate_slide_upload() {
         let user1 = create_test_user(&ctx, "user").await;
         let user2 = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default()).await;
 
-        let user1_client = TestClient::new(&server, Some(&user1.token));
+        let user1_client = TestClient::new(&server, Some(&user1.session));
         let sub_res = user1_client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -1024,7 +1032,7 @@ async fn test_p17_f12_f16_only_proposal_owner_can_initiate_slide_upload() {
             .to_string();
 
         // User 2 attempts to initiate slide upload for User 1's submission -> 404
-        let user2_client = TestClient::new(&server, Some(&user2.token));
+        let user2_client = TestClient::new(&server, Some(&user2.session));
         let hijack_upload = user2_client
             .post(
                 &format!("/api/v1/me/speaker-submissions/{sub_id}/files"),
@@ -1058,12 +1066,12 @@ async fn test_p18_f13_f14_public_program_filters_approved_proposals_only() {
         let user2 = create_test_user(&ctx, "user").await;
         let user3 = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default()).await;
 
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
 
         // User 1 submits and is approved
-        let c1 = TestClient::new(&server, Some(&user1.token));
+        let c1 = TestClient::new(&server, Some(&user1.session));
         let s1 = c1
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -1079,7 +1087,7 @@ async fn test_p18_f13_f14_public_program_filters_approved_proposals_only() {
             .await;
 
         // User 2 submits and is rejected
-        let c2 = TestClient::new(&server, Some(&user2.token));
+        let c2 = TestClient::new(&server, Some(&user2.session));
         let s2 = c2
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -1095,7 +1103,7 @@ async fn test_p18_f13_f14_public_program_filters_approved_proposals_only() {
             .await;
 
         // User 3 submits and remains pending
-        let c3 = TestClient::new(&server, Some(&user3.token));
+        let c3 = TestClient::new(&server, Some(&user3.session));
         c3.post(
             &format!("/api/v1/events/{event_pid}/speaker-submissions"),
             &json!({ "topic_title": "Pending Presentation" }),
@@ -1138,9 +1146,10 @@ async fn test_p19_f13_f18_presigned_download_access_for_approved_speaker_and_adm
         let user = create_test_user(&ctx, "user").await;
         let other_user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
         let sub_res = user_client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -1152,7 +1161,7 @@ async fn test_p19_f13_f18_presigned_download_access_for_approved_speaker_and_adm
             .unwrap()
             .to_string();
 
-        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let admin_client = TestClient::new(&server, Some(&admin.session));
         admin_client
             .post(
                 &format!("/api/v1/admin/speaker-submissions/{sub_id}/approve"),
@@ -1163,7 +1172,7 @@ async fn test_p19_f13_f18_presigned_download_access_for_approved_speaker_and_adm
         let dummy_fid = Uuid::new_v4().to_string();
 
         // 1. Third-party regular user requesting download gets 404
-        let other_client = TestClient::new(&server, Some(&other_user.token));
+        let other_client = TestClient::new(&server, Some(&other_user.session));
         let third_party_res = other_client
             .get(&format!(
                 "/api/v1/me/speaker-submissions/{sub_id}/files/{dummy_fid}/download-url"
@@ -1199,7 +1208,8 @@ async fn test_p20_f14_f20_public_program_conforms_to_rest_api_standards() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         // 1. Non-UUID path parameter rejected
         let bad_uuid_res = send_get(&server, "/api/v1/events/not-a-uuid/program", None).await;
@@ -1249,9 +1259,10 @@ async fn test_p21_f15_f17_upload_completion_validates_storage_prefix_and_file_fo
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
         let sub_res = user_client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -1297,9 +1308,10 @@ async fn test_p22_f16_f19_upload_rate_limit_and_uncompleted_file_retention_clean
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
+        let user_client = TestClient::new(&server, Some(&user.session));
         let sub_res = user_client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -1363,7 +1375,7 @@ async fn test_p22_f16_f19_upload_rate_limit_and_uncompleted_file_retention_clean
 async fn test_p23_f18_f21_obsolete_speaker_download_routes_locked_down() {
     run_test(|server, ctx| async move {
         let user = create_test_user(&ctx, "user").await;
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
 
         // Obsolete legacy routes return 404 or 405
         let res_events = client.get("/api/v1/me/events").await;
@@ -1435,7 +1447,8 @@ async fn test_p25_f24_f25_atomic_publish_creates_outbox_event_for_decoupled_noti
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let (event_pid, pub_res) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
         assert_status_code(&pub_res, 200);
 
         // Verify outbox_events record created atomically
@@ -1501,7 +1514,7 @@ async fn test_p27_f25_f26_notification_dispatch_with_lease_fencing_and_template_
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default()).await;
 
         let get_outbox_stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,

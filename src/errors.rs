@@ -31,6 +31,10 @@ pub enum AppError {
     TestRecipientRestricted,
     /// 403 `forbidden`.
     Forbidden,
+    /// 403 `csrf_invalid`. Missing, expired, malformed, or scope-mismatched CSRF token.
+    CsrfInvalid,
+    /// 403 `csrf_origin_rejected`. Missing, opaque, or untrusted `Origin`/`Referer` header.
+    CsrfOriginRejected,
     /// 403 `cannot_review_own_submission`.
     CannotReviewOwnSubmission,
     /// 403 `feedback_ineligible`. Caller does not hold `attendee/registered` on the event.
@@ -220,6 +224,8 @@ impl AppError {
             | Self::AccountDeactivated
             | Self::TestRecipientRestricted
             | Self::Forbidden
+            | Self::CsrfInvalid
+            | Self::CsrfOriginRejected
             | Self::CannotReviewOwnSubmission
             | Self::FeedbackIneligible
             | Self::CannotRateOwnSession
@@ -312,6 +318,8 @@ impl AppError {
             Self::AccountDeactivated => "account_deactivated",
             Self::TestRecipientRestricted => "test_recipient_restricted",
             Self::Forbidden => "forbidden",
+            Self::CsrfInvalid => "csrf_invalid",
+            Self::CsrfOriginRejected => "csrf_origin_rejected",
             Self::CannotReviewOwnSubmission => "cannot_review_own_submission",
             Self::FeedbackIneligible => "feedback_ineligible",
             Self::CannotRateOwnSession => "cannot_rate_own_session",

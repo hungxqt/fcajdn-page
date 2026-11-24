@@ -37,26 +37,45 @@ MAIL_WAIT="${SMOKE_MAIL_WAIT:-40}"
 CURL_OPTS=(-sS --max-time 20 ${SMOKE_CURL_OPTS:--k})
 
 body="$(mktemp)"
-trap 'rm -f "$body"' EXIT
+cookie_jar="$(mktemp)"
+trap 'rm -f "$body" "$cookie_jar"' EXIT
 status=0
 failures=0
+csrf_token=""
 
 step() { printf '%-34s' "$1"; }
 ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; failures=$((failures + 1)); }
 
-# request METHOD PATH [JSON] [BEARER]: sets $status and $body. Retries a 429 (the proxy rate limit
-# is per IP, so repeated smoke runs can hit it) after the Retry-After the proxy sends.
+ensure_csrf() {
+  local code
+  code="$(curl "${CURL_OPTS[@]}" -b "$cookie_jar" -c "$cookie_jar" -o "$body" -w '%{http_code}' "$BASE/api/v1/auth/csrf")" || code=000
+  if [ "$code" = "200" ]; then
+    csrf_token="$(json_top_field csrf_token < "$body")"
+  fi
+}
+
+# request METHOD PATH [JSON]: sets $status and $body using the HttpOnly session cookie jar + CSRF.
+# Retries a 429 (proxy rate limit per IP) after Retry-After.
 request() {
-  local method="$1" path="$2" data="${3:-}" token="${4:-}" attempt
-  local args=("${CURL_OPTS[@]}" -o "$body" -w '%{http_code}' -X "$method" "$BASE$path")
+  local method="$1" path="$2" data="${3:-}" attempt args new_csrf
+  if [ "$method" != "GET" ] && [ "$method" != "HEAD" ] && [ "$method" != "OPTIONS" ]; then
+    [ -n "$csrf_token" ] || ensure_csrf
+  fi
+  args=("${CURL_OPTS[@]}" -b "$cookie_jar" -c "$cookie_jar" -o "$body" -w '%{http_code}' -X "$method" "$BASE$path")
+  if [ "$method" != "GET" ] && [ "$method" != "HEAD" ] && [ "$method" != "OPTIONS" ]; then
+    args+=(-H "Origin: $BASE")
+    [ -n "$csrf_token" ] && args+=(-H "X-CSRF-Token: $csrf_token")
+  fi
   [ -n "$data" ] && args+=(-H 'Content-Type: application/json' --data "$data")
-  [ -n "$token" ] && args+=(-H "Authorization: Bearer $token")
   for attempt in 1 2 3 4; do
     status="$(curl "${args[@]}")" || status=000
-    [ "$status" = "429" ] || return 0
+    [ "$status" = "429" ] || break
     sleep 7
   done
+  new_csrf="$(json_top_field csrf_token < "$body" 2>/dev/null || true)"
+  [ -n "$new_csrf" ] && csrf_token="$new_csrf"
+  return 0
 }
 
 json_field() { # json_field NAME < json: first string value of "NAME" in document order
@@ -150,13 +169,20 @@ else
 fi
 
 # 5. Login
-access=""
+logged_in=0
 if [ "$registered" = 1 ] || { [ -n "${SMOKE_EMAIL:-}" ] && [ -n "${SMOKE_PASSWORD:-}" ]; }; then
   step "POST /auth/login"
+  csrf_token=""
   request POST /api/v1/auth/login "{\"email\":\"$email\",\"password\":\"$password\"}"
   if [ "$status" = "200" ]; then
-    access="$(json_field access_token < "$body")"
-    if [ -n "$access" ]; then ok "200 (token redacted)"; else bad "200 without access_token"; fi
+    if grep -qE '"(access_token|refresh_token)"' "$body"; then
+      bad "login response must not expose token secrets"
+    elif grep -qE '(^|[[:space:]])(__Host-)?eh_session[[:space:]]' "$cookie_jar" && [ -n "$csrf_token" ]; then
+      ok "200 (HttpOnly session cookie + CSRF)"
+      logged_in=1
+    else
+      bad "200 without HttpOnly session cookie or csrf_token"
+    fi
   else
     bad "expected 200, got $status"
   fi
@@ -164,9 +190,15 @@ else
   echo "login skipped (no registered user: set SMOKE_EMAIL and SMOKE_PASSWORD)"
 fi
 
-# 6. List events (public; sent with the token when there is one)
+if [ "$logged_in" = 1 ]; then
+  step "GET /api/v1/me (cookie session)"
+  request GET /api/v1/me
+  if [ "$status" = "200" ] && grep -q '"email"' "$body"; then ok "200"; else bad "expected 200 from /api/v1/me, got $status"; fi
+fi
+
+# 6. List events (public; sent with session cookie when logged in)
 step "GET /api/v1/events"
-request GET /api/v1/events "" "$access"
+request GET /api/v1/events
 if [ "$status" = "200" ] && grep -q '"data"' "$body"; then ok "200"; else bad "expected 200 with data, got $status"; fi
 
 first_event_id=""
@@ -194,7 +226,7 @@ fi
 
 # 9. API fallback returns JSON 404 not_found, never SPA HTML (V21)
 step "GET /api/v1/does-not-exist"
-request GET /api/v1/does-not-exist "" "$access"
+request GET /api/v1/does-not-exist
 if [ "$status" = "404" ] && grep -q '"not_found"' "$body" && ! grep -qiE '<!doctype html>|<div id="root">' "$body"; then
   ok "404 JSON not_found"
 else
@@ -204,7 +236,7 @@ fi
 # 10. Public event program route (API-16)
 if [ -n "$first_event_id" ]; then
   step "GET /api/v1/events/${first_event_id}/program"
-  request GET "/api/v1/events/${first_event_id}/program" "" "$access"
+  request GET "/api/v1/events/${first_event_id}/program"
   if [ "$status" = "200" ] && grep -q '"data"' "$body"; then
     ok "200"
   else
@@ -212,7 +244,7 @@ if [ -n "$first_event_id" ]; then
   fi
 else
   step "GET /api/v1/events/.../program (empty DB)"
-  request GET /api/v1/events/00000000-0000-4000-8000-000000000000/program "" "$access"
+  request GET /api/v1/events/00000000-0000-4000-8000-000000000000/program
   if [ "$status" = "404" ] && grep -q '"not_found"' "$body" && ! grep -qiE '<!doctype html>|<div id="root">' "$body"; then
     ok "404 JSON not_found"
   else
@@ -225,10 +257,10 @@ reg_target_event="${SMOKE_CHECK_REGISTRATION_EVENT_ID:-}"
 if [ -z "$reg_target_event" ] && [ "$registered" = 1 ] && [ -n "$first_event_id" ]; then
   reg_target_event="$first_event_id"
 fi
-if [ -n "$access" ] && [ -n "$reg_target_event" ]; then
+if [ "$logged_in" = 1 ] && [ -n "$reg_target_event" ]; then
   step "POST /events/{id}/registrations (v1.4 pending)"
   request POST "/api/v1/events/${reg_target_event}/registrations" \
-    '{"reason":"Smoke verification of v1.4 approval-based attendee registration."}' "$access"
+    '{"reason":"Smoke verification of v1.4 approval-based attendee registration."}'
   if [ "$status" = "201" ]; then
     reg_status="$(json_top_field status < "$body")"
     reg_pid="$(json_top_field id < "$body")"
@@ -239,7 +271,7 @@ if [ -n "$access" ] && [ -n "$reg_target_event" ]; then
     fi
     if [ -n "$reg_pid" ]; then
       step "POST /me/registrations/{id}/cancel (withdraw)"
-      request POST "/api/v1/me/registrations/${reg_pid}/cancel" "{}" "$access"
+      request POST "/api/v1/me/registrations/${reg_pid}/cancel" "{}"
       if [ "$status" = "200" ]; then ok "200 withdrawn"; else bad "expected 200 withdrawing smoke application, got $status"; fi
     fi
   elif [ "${SMOKE_REQUIRE_REGISTRATION_CHECK:-0}" = "1" ]; then

@@ -20,7 +20,8 @@ use crate::{
     support::{
         app_server, by_email, create_user,
         fake_smtp::{FakeSmtp, Reply},
-        log_capture, plant_reset_token, reload, request_was_accepted_seconds_ago, TEST_PASSWORD,
+        fetch_guest_csrf, log_capture, plant_reset_token, reload, request_was_accepted_seconds_ago,
+        TestRequestSessionExt, TEST_PASSWORD,
     },
     workers::auth_email::{args, open_request, with_smtp},
 };
@@ -106,8 +107,10 @@ async fn successful_reset_invalidates_a_job_that_is_still_queued() {
 
     let j1 = reset_request(&ctx, "stale-reset@example.test").await;
     let raw = plant_reset_token(&ctx, &user, 1).await;
+    let guest = fetch_guest_csrf(&server).await;
     let reset = server
         .post("/api/v1/auth/reset-password")
+        .with_guest_csrf(&guest)
         .json(&json!({"token": raw, "password": NEW_PASSWORD}))
         .await;
     assert_eq!(reset.status_code(), 200, "{}", reset.text());
@@ -187,8 +190,10 @@ async fn tc_auth_stale_02a_only_the_newer_job_issues_a_token_in_both_orders() {
             Some(tokens::hash(&t2).as_str())
         );
 
+        let guest = fetch_guest_csrf(&server).await;
         let reset = server
             .post("/api/v1/auth/reset-password")
+            .with_guest_csrf(&guest)
             .json(&json!({"token": t2, "password": NEW_PASSWORD}))
             .await;
         assert_eq!(
@@ -226,8 +231,10 @@ async fn tc_auth_stale_03_retry_after_a_delivered_but_timed_out_mail_does_not_re
     assert_eq!(messages.len(), 1);
     let t1 = messages[0].token();
 
+    let guest = fetch_guest_csrf(&server).await;
     let reset = server
         .post("/api/v1/auth/reset-password")
+        .with_guest_csrf(&guest)
         .json(&json!({"token": t1, "password": NEW_PASSWORD}))
         .await;
     assert_eq!(reset.status_code(), 200, "{}", reset.text());
@@ -245,6 +252,7 @@ async fn tc_auth_stale_03_retry_after_a_delivered_but_timed_out_mail_does_not_re
     // The password is the new one.
     let login = server
         .post("/api/v1/auth/login")
+        .with_guest_csrf(&guest)
         .json(&json!({"email": "stale03@example.test", "password": NEW_PASSWORD}))
         .await;
     assert_eq!(login.status_code(), 200, "{}", login.text());
@@ -374,14 +382,17 @@ async fn tc_auth_stale_05b_concurrent_duplicate_jobs_leave_exactly_one_valid_tok
         .filter(|t| tokens::hash(t) != stored)
         .collect();
 
+    let guest = fetch_guest_csrf(&server).await;
     let bad = server
         .post("/api/v1/auth/verify-email")
+        .with_guest_csrf(&guest)
         .json(&json!({"token": invalid[0]}))
         .await;
     assert_eq!(bad.status_code(), 400);
     assert_eq!(json_body(&bad.text())["error"], "invalid_token");
     let good = server
         .post("/api/v1/auth/verify-email")
+        .with_guest_csrf(&guest)
         .json(&json!({"token": valid[0]}))
         .await;
     assert_eq!(good.status_code(), 200, "{}", good.text());
@@ -431,8 +442,10 @@ async fn tc_authmail_02_resend_supersedes_the_first_verification_job() {
         after.email_verification_token.as_deref(),
         Some(tokens::hash(&t2).as_str())
     );
+    let guest = fetch_guest_csrf(&server).await;
     let verify = server
         .post("/api/v1/auth/verify-email")
+        .with_guest_csrf(&guest)
         .json(&json!({"token": t2}))
         .await;
     assert_eq!(verify.status_code(), 200, "{}", verify.text());
@@ -477,8 +490,10 @@ async fn tc_authmail_02_variant_verified_before_the_second_job_runs() {
 
     // The first token no longer verifies either (its hash was cleared by the resend).
     let server = app_server(&boot);
+    let guest = fetch_guest_csrf(&server).await;
     let old = server
         .post("/api/v1/auth/verify-email")
+        .with_guest_csrf(&guest)
         .json(&json!({"token": t1}))
         .await;
     assert_eq!(old.status_code(), 400);

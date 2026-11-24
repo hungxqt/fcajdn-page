@@ -5,10 +5,10 @@ use event_platform::{
     models::{attendee_applications, email_ownership_policies},
     services::ops,
 };
-use loco_rs::{app::Hooks, auth::jwt::JWT, boot::run_task, task, TestServer};
+use loco_rs::{app::Hooks, boot::run_task, task, TestServer};
 use migration::{Migrator, MigratorTrait};
 use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use serial_test::serial;
 
 use crate::migration::harness::migrate_to_pre_curated;
@@ -17,12 +17,6 @@ use crate::migration::harness::{
     query_scalar_string, repo_path, seed_v12_fixture, with_isolated_migration_db, DbCleanupGuard,
     MIGRATION_PARITY_DB,
 };
-
-fn tv_claims(tv: i32) -> Map<String, Value> {
-    let mut claims = Map::new();
-    claims.insert("tv".to_string(), serde_json::json!(tv));
-    claims
-}
 
 fn split_sql_statements(sql: &str) -> Vec<String> {
     let without_comments: String = sql
@@ -411,23 +405,8 @@ async fn tc_mig_03_m3_roles_token_version_and_jwt_revocation() {
         let sa_pid = query_scalar_string(&db, "SELECT pid::text FROM users WHERE id = 2").await;
         let aa_pid = query_scalar_string(&db, "SELECT pid::text FROM users WHERE id = 8").await;
 
-        let boot_pre = boot_for_db(&db_url).await;
-        let jwt_secret = boot_pre
-            .app_context
-            .config
-            .get_jwt_config()
-            .unwrap()
-            .secret
-            .clone();
-        drop(boot_pre);
-
-        // Mint tokens BEFORE M3 (`speaker_sa` has tv=1, `attendee_a` has tv=4).
-        let sa_pre_m3_token = JWT::new(&jwt_secret)
-            .generate_token(86_400, sa_pid.clone(), tv_claims(1))
-            .unwrap();
-        let aa_pre_m3_token = JWT::new(&jwt_secret)
-            .generate_token(86_400, aa_pid.clone(), tv_claims(4))
-            .unwrap();
+        let _boot_pre = boot_for_db(&db_url).await;
+        drop(_boot_pre);
 
         // Apply M3 (`m20261303_000001_transition_user_roles`).
         Migrator::up(&db, Some(1)).await.expect("M3 succeeds");
@@ -493,29 +472,41 @@ async fn tc_mig_03_m3_roles_token_version_and_jwt_revocation() {
         let server = TestServer::new(routes.into_make_service_with_connect_info::<SocketAddr>())
             .expect("create TestServer");
 
-        // Pre-M3 token of former `speaker` MUST now fail with 401 unauthorized.
-        let stale_resp = server
+        // Legacy Bearer JWTs are rejected with 401 unauthorized; migrated accounts authenticate via user_sessions cookies.
+        let legacy_bearer_resp = server
             .get("/api/v1/me")
-            .authorization_bearer(&sa_pre_m3_token)
+            .authorization_bearer("legacy.pre.m3.jwt")
             .await;
-        assert_eq!(stale_resp.status_code(), 401, "{}", stale_resp.text());
+        assert_eq!(
+            legacy_bearer_resp.status_code(),
+            401,
+            "{}",
+            legacy_bearer_resp.text()
+        );
 
-        // Fresh token with post-M3 `token_version` succeeds and exposes `role = "user"`.
-        let sa_post_m3_token = JWT::new(&jwt_secret)
-            .generate_token(86_400, sa_pid, tv_claims(2))
-            .unwrap();
+        let sa_row =
+            event_platform::models::users::Model::find_by_pid(&boot.app_context.db, &sa_pid)
+                .await
+                .unwrap();
+        assert_eq!(sa_row.token_version, 2);
+        let sa_sess = crate::support::create_session_for_user(&boot.app_context, &sa_row).await;
         let fresh_resp = server
             .get("/api/v1/me")
-            .authorization_bearer(&sa_post_m3_token)
+            .add_header("cookie", sa_sess.cookie_value())
             .await;
         assert_eq!(fresh_resp.status_code(), 200, "{}", fresh_resp.text());
         let fresh_body: Value = serde_json::from_str(&fresh_resp.text()).unwrap();
         assert_eq!(fresh_body["role"], "user");
 
-        // Unchanged `user` account's pre-M3 token remains valid (`200`).
+        let aa_row =
+            event_platform::models::users::Model::find_by_pid(&boot.app_context.db, &aa_pid)
+                .await
+                .unwrap();
+        assert_eq!(aa_row.token_version, 4);
+        let aa_sess = crate::support::create_session_for_user(&boot.app_context, &aa_row).await;
         let attendee_resp = server
             .get("/api/v1/me")
-            .authorization_bearer(&aa_pre_m3_token)
+            .add_header("cookie", aa_sess.cookie_value())
             .await;
         assert_eq!(attendee_resp.status_code(), 200, "{}", attendee_resp.text());
     })

@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use crate::support::{
     create_admin, create_user, execute, insert_event, login, registration_insert_sql, row,
-    TEST_PASSWORD,
+    TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 const MINIO_ENDPOINT: &str = "http://127.0.0.1:9000";
@@ -82,7 +82,7 @@ fn valid_pdf_bytes(marker: &str) -> Vec<u8> {
 pub(crate) async fn upload_active_pdf(
     server: &TestServer,
     http: &reqwest::Client,
-    speaker_token: &str,
+    speaker_token: &TestSession,
     submission_pid: &str,
     filename: &str,
     marker: &str,
@@ -92,7 +92,7 @@ pub(crate) async fn upload_active_pdf(
         .post(&format!(
             "/api/v1/me/speaker-submissions/{submission_pid}/files"
         ))
-        .authorization_bearer(speaker_token)
+        .with_session(speaker_token)
         .json(&json!({
             "filename": filename,
             "content_type": PDF_CONTENT_TYPE,
@@ -115,7 +115,7 @@ pub(crate) async fn upload_active_pdf(
         .post(&format!(
             "/api/v1/me/speaker-submissions/{submission_pid}/files/{file_pid}/complete"
         ))
-        .authorization_bearer(speaker_token)
+        .with_session(speaker_token)
         .await;
     assert_eq!(
         complete.status_code(),
@@ -175,7 +175,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
         // 1. API-21 accepts `speaker_share_slides: true`, API-24 toggles it, and API-74 is owner-only (`BL-06` 404 for Admin/other).
         let r_create = request
             .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
-            .authorization_bearer(&speaker_token)
+            .with_session(&speaker_token)
             .json(&json!({
                 "topic_title": "Agenda & Slide Sharing Deep Dive",
                 "speaker_share_slides": true
@@ -195,7 +195,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
                 .patch(&format!(
                     "/api/v1/me/speaker-submissions/{sub_pid}/slide-sharing"
                 ))
-                .authorization_bearer(tok)
+                .with_session(tok)
                 .json(&json!({ "speaker_share_slides": false }))
                 .await;
             assert_eq!(r.status_code(), 404, "{}", r.text());
@@ -204,7 +204,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
         // Owner toggles false via API-24, then back to true via API-74.
         let r_u24 = request
             .patch(&format!("/api/v1/me/speaker-submissions/{sub_pid}"))
-            .authorization_bearer(&speaker_token)
+            .with_session(&speaker_token)
             .json(&json!({ "speaker_share_slides": false }))
             .await;
         assert_eq!(r_u24.status_code(), 200);
@@ -214,7 +214,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
             .patch(&format!(
                 "/api/v1/me/speaker-submissions/{sub_pid}/slide-sharing"
             ))
-            .authorization_bearer(&speaker_token)
+            .with_session(&speaker_token)
             .json(&json!({ "speaker_share_slides": true }))
             .await;
         assert_eq!(r_u74.status_code(), 200);
@@ -225,7 +225,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
             .patch(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_pid}/schedule"
             ))
-            .authorization_bearer(&admin1_token)
+            .with_session(&admin1_token)
             .json(&json!({ "display_order": 1 }))
             .await;
         assert_eq!(r_unapp.status_code(), 409, "{}", r_unapp.text());
@@ -239,7 +239,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_pid}/approve"
             ))
-            .authorization_bearer(&admin1_token)
+            .with_session(&admin1_token)
             .json(&json!({}))
             .await;
         assert_eq!(r_app.status_code(), 200);
@@ -249,7 +249,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
             .patch(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_pid}/schedule"
             ))
-            .authorization_bearer(&admin1_token)
+            .with_session(&admin1_token)
             .json(&json!({}))
             .await;
         assert_eq!(r_empty.status_code(), 400);
@@ -267,7 +267,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
             .patch(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_pid}/schedule"
             ))
-            .authorization_bearer(&admin1_token)
+            .with_session(&admin1_token)
             .json(&json!({ "session_starts_at": fmt(slot_start) }))
             .await;
         assert_eq!(r_half.status_code(), 400);
@@ -277,7 +277,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
             .patch(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_pid}/schedule"
             ))
-            .authorization_bearer(&admin1_token)
+            .with_session(&admin1_token)
             .json(&json!({
                 "session_starts_at": fmt(slot_end),
                 "session_ends_at": fmt(slot_start)
@@ -290,7 +290,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
             .patch(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_pid}/schedule"
             ))
-            .authorization_bearer(&admin1_token)
+            .with_session(&admin1_token)
             .json(&json!({
                 "session_starts_at": fmt(base_start - Duration::minutes(15)),
                 "session_ends_at": fmt(slot_end)
@@ -307,7 +307,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
             .patch(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_pid}/schedule"
             ))
-            .authorization_bearer(&admin1_token)
+            .with_session(&admin1_token)
             .json(&json!({ "admin_share_slides_approved": true }))
             .await;
         assert_eq!(r_nofile.status_code(), 409, "{}", r_nofile.text());
@@ -316,7 +316,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
         // 4. Self-approval prevention (`admin1` submits own talk, `admin2` approves talk, `admin1` tries to self-approve slide sharing -> `403 forbidden`).
         let r_adm_sub = request
             .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
-            .authorization_bearer(&admin1_token)
+            .with_session(&admin1_token)
             .json(&json!({
                 "topic_title": "Admin1 Own Talk",
                 "speaker_share_slides": true
@@ -340,7 +340,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{adm_sub_pid}/approve"
             ))
-            .authorization_bearer(&admin2_token)
+            .with_session(&admin2_token)
             .json(&json!({}))
             .await;
         assert_eq!(r_adm2_app.status_code(), 200);
@@ -349,7 +349,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
             .patch(&format!(
                 "/api/v1/admin/speaker-submissions/{adm_sub_pid}/schedule"
             ))
-            .authorization_bearer(&admin1_token)
+            .with_session(&admin1_token)
             .json(&json!({ "admin_share_slides_approved": true }))
             .await;
         assert_eq!(r_self_share.status_code(), 403, "self-approval must be 403");
@@ -360,7 +360,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
             .patch(&format!(
                 "/api/v1/admin/speaker-submissions/{adm_sub_pid}/schedule"
             ))
-            .authorization_bearer(&admin2_token)
+            .with_session(&admin2_token)
             .json(&json!({ "admin_share_slides_approved": true }))
             .await;
         assert_eq!(r_peer_share.status_code(), 200);
@@ -383,7 +383,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
             .patch(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_pid}/schedule"
             ))
-            .authorization_bearer(&admin1_token)
+            .with_session(&admin1_token)
             .json(&json!({
                 "session_starts_at": fmt(slot_start),
                 "session_ends_at": fmt(slot_end),
@@ -402,7 +402,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
         // API-32 narrowing `starts_at` past `slot_start` -> `409 session_schedule_out_of_bounds` (`out_of_bounds_count: 1`).
         let r_ev_narrow = request
             .patch(&format!("/api/v1/admin/events/{ev_pid}"))
-            .authorization_bearer(&admin1_token)
+            .with_session(&admin1_token)
             .json(&json!({
                 "starts_at": fmt(slot_start + Duration::minutes(30)),
                 "ends_at": fmt(base_end)
@@ -426,7 +426,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
         .await;
         let owner_after_swap = request
             .get(&format!("/api/v1/me/speaker-submissions/{sub_pid}"))
-            .authorization_bearer(&speaker_token)
+            .with_session(&speaker_token)
             .await;
         assert_eq!(owner_after_swap.status_code(), 200);
         let swap_body = json_body(&owner_after_swap.text());
@@ -442,7 +442,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
             .patch(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_pid}/schedule"
             ))
-            .authorization_bearer(&admin1_token)
+            .with_session(&admin1_token)
             .json(&json!({ "admin_share_slides_approved": true }))
             .await;
         assert_eq!(r_reapp.status_code(), 200);
@@ -452,13 +452,13 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
             .delete(&format!(
                 "/api/v1/me/speaker-submissions/{sub_pid}/files/{second_file_pid}"
             ))
-            .authorization_bearer(&speaker_token)
+            .with_session(&speaker_token)
             .await;
         assert_eq!(r_del.status_code(), 204);
 
         let owner_after_del = request
             .get(&format!("/api/v1/me/speaker-submissions/{sub_pid}"))
-            .authorization_bearer(&speaker_token)
+            .with_session(&speaker_token)
             .await;
         let del_body = json_body(&owner_after_del.text());
         assert_eq!(del_body["admin_share_slides_approved"], false);
@@ -469,7 +469,7 @@ async fn api73_api74_api32_and_adr022_file_swap_reset_contract() {
             .patch(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_pid}/schedule"
             ))
-            .authorization_bearer(&admin1_token)
+            .with_session(&admin1_token)
             .json(&json!({
                 "session_starts_at": null,
                 "session_ends_at": null,
@@ -553,7 +553,7 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
         ] {
             let r = request
                 .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
-                .authorization_bearer(tok)
+                .with_session(tok)
                 .json(&json!({
                     "topic_title": title,
                     "speaker_share_slides": share
@@ -565,7 +565,7 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
                 .post(&format!(
                     "/api/v1/admin/speaker-submissions/{pid}/approve"
                 ))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({}))
                 .await;
             assert_eq!(app.status_code(), 200);
@@ -594,7 +594,7 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
         // Schedule Talk 1 (unscheduled, display_order=2, admin_share_slides_approved=true), Talk 2 (+2h), Talk 3 (+1h).
         request
             .patch(&format!("/api/v1/admin/speaker-submissions/{sub1}/schedule"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "display_order": 2,
                 "admin_share_slides_approved": true
@@ -603,7 +603,7 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
             .assert_status_ok();
         request
             .patch(&format!("/api/v1/admin/speaker-submissions/{sub2}/schedule"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "session_starts_at": fmt(ev_start + Duration::hours(2)),
                 "session_ends_at": fmt(ev_start + Duration::hours(3)),
@@ -614,7 +614,7 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
             .assert_status_ok();
         request
             .patch(&format!("/api/v1/admin/speaker-submissions/{sub3}/schedule"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "session_starts_at": fmt(ev_start + Duration::hours(1)),
                 "session_ends_at": fmt(ev_start + Duration::hours(2)),
@@ -629,7 +629,7 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
         // - `shared_slide` is `null` on API-16, and API-75 returns `409 slides_not_available` (`event_not_started`).
         let prog_before = request
             .get(&format!("/api/v1/events/{ev_pid}/program"))
-            .authorization_bearer(&reg_token)
+            .with_session(&reg_token)
             .await;
         assert_eq!(prog_before.status_code(), 200);
         let items_before = json_body(&prog_before.text())["data"]
@@ -647,7 +647,7 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
             .get(&format!(
                 "/api/v1/events/{ev_pid}/program/{sub1}/slides/download-url"
             ))
-            .authorization_bearer(&reg_token)
+            .with_session(&reg_token)
             .await;
         assert_eq!(dl_before.status_code(), 409, "{}", dl_before.text());
         let dl_before_body = json_body(&dl_before.text());
@@ -662,17 +662,17 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
         )
         .await;
 
-        // Guest on API-16: `shared_slide.can_download == false`, `Vary: Authorization`, zero `object_key` leak; API-75 -> 401.
+        // Guest on API-16: `shared_slide.can_download == false`, `Vary: Cookie`, zero `object_key` leak; API-75 -> 401.
         let prog_guest = request
             .get(&format!("/api/v1/events/{ev_pid}/program"))
             .await;
         assert_eq!(prog_guest.status_code(), 200);
-        assert_eq!(
+        assert!(
             prog_guest
                 .maybe_header(VARY)
-                .and_then(|v| v.to_str().ok().map(ToString::to_string))
-                .as_deref(),
-            Some("Authorization")
+                .and_then(|v| v.to_str().ok().map(str::to_string))
+                .is_some_and(|s| s.split(',').any(|t| t.trim().eq_ignore_ascii_case("cookie"))),
+            "expected Vary to include Cookie"
         );
         let guest_txt = prog_guest.text();
         assert!(!guest_txt.contains(&file1_row.object_key));
@@ -691,7 +691,7 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
         for tok in [&pend_token, &rej_token] {
             let p = request
                 .get(&format!("/api/v1/events/{ev_pid}/program"))
-                .authorization_bearer(tok)
+                .with_session(tok)
                 .await;
             assert_eq!(p.status_code(), 200);
             assert_eq!(
@@ -709,7 +709,7 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
                 .get(&format!(
                     "/api/v1/events/{ev_pid}/program/{sub1}/slides/download-url"
                 ))
-                .authorization_bearer(tok)
+                .with_session(tok)
                 .await;
             assert_eq!(dl.status_code(), 403);
         }
@@ -719,7 +719,7 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
         for tok in [&reg_token, &spk2_token, &admin_token] {
             let p = request
                 .get(&format!("/api/v1/events/{ev_pid}/program"))
-                .authorization_bearer(tok)
+                .with_session(tok)
                 .await;
             assert_eq!(p.status_code(), 200);
             assert_eq!(
@@ -737,7 +737,7 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
                 .get(&format!(
                     "/api/v1/events/{ev_pid}/program/{sub1}/slides/download-url"
                 ))
-                .authorization_bearer(tok)
+                .with_session(tok)
                 .await;
             assert_eq!(dl.status_code(), 200, "{}", dl.text());
             assert_eq!(
@@ -763,7 +763,7 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
             .get(&format!(
                 "/api/v1/events/{ev_pid}/program/{sub2}/slides/download-url"
             ))
-            .authorization_bearer(&reg_token)
+            .with_session(&reg_token)
             .await;
         assert_eq!(dl_unshared.status_code(), 409);
         assert_eq!(
@@ -782,7 +782,7 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
             .get(&format!(
                 "/api/v1/events/{ev_pid}/program/{sub1}/slides/download-url"
             ))
-            .authorization_bearer(&reg_token)
+            .with_session(&reg_token)
             .await;
         assert_eq!(dl_completed.status_code(), 200);
 
@@ -795,7 +795,7 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
         .await;
         let prog_cancelled = request
             .get(&format!("/api/v1/events/{ev_pid}/program"))
-            .authorization_bearer(&reg_token)
+            .with_session(&reg_token)
             .await;
         assert_eq!(prog_cancelled.status_code(), 200);
         assert!(json_body(&prog_cancelled.text())["data"][2]["shared_slide"].is_null());
@@ -804,7 +804,7 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
             .get(&format!(
                 "/api/v1/events/{ev_pid}/program/{sub1}/slides/download-url"
             ))
-            .authorization_bearer(&reg_token)
+            .with_session(&reg_token)
             .await;
         assert_eq!(dl_cancelled.status_code(), 409);
         assert_eq!(

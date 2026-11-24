@@ -7,7 +7,7 @@ import { AuthProvider } from '../../context/AuthContext';
 import { EventTicket } from '../tickets/EventTicket';
 import { MyEventsPage } from '../../pages/me/MyEventsPage';
 import { MySubmissionDetailPage } from '../../pages/me/MySubmissionDetailPage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { TicketView } from '../../types/api';
 
 function sampleTicket(overrides: Partial<TicketView> = {}): TicketView {
@@ -197,7 +197,7 @@ describe('Participant Ticket UI (Task 4)', () => {
   beforeEach(() => {
     document.documentElement.style.setProperty('--color-surface-base', '#ffffff');
     document.documentElement.style.setProperty('--color-surface-inverse', '#000000');
-    clearSession();
+    clearCsrfToken();
     localStorage.clear();
     sessionStorage.clear();
   });
@@ -206,7 +206,7 @@ describe('Participant Ticket UI (Task 4)', () => {
     document.documentElement.style.removeProperty('--color-surface-base');
     document.documentElement.style.removeProperty('--color-surface-inverse');
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
     localStorage.clear();
     sessionStorage.clear();
   });
@@ -289,7 +289,7 @@ describe('Participant Ticket UI (Task 4)', () => {
   });
 
   it('links My events cards to the event view (speaker links keep participation_id), hides ticket links on pending rows, and avoids per-row ticket fetches', async () => {
-    saveSession('user-jwt', 3600);
+    setCsrfToken('csrf-user');
     const fetchedUrls: string[] = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -475,7 +475,7 @@ describe('Participant Ticket UI (Task 4)', () => {
   });
 
   it('handles ticket_not_issued, another-owner 404, visibility/focus revalidation, abort on unmount, zero storage persistence, and clears ticket on logout', async () => {
-    saveSession('owner-jwt', 3600);
+    setCsrfToken('csrf-owner');
     let ticketFetches = 0;
     const signals: AbortSignal[] = [];
 

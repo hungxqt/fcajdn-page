@@ -7,7 +7,7 @@ import { AdminRegistrationDetailPage } from '../../pages/admin/AdminRegistration
 import { AdminRegistrationsQueuePage } from '../../pages/admin/AdminRegistrationsQueuePage';
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { clearAvatarCache } from '../../lib/avatarCache';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { AdminUserDetailView, AdminUserView } from '../../types/api';
 
 function makeAdminMe(): AdminUserView {
@@ -36,15 +36,15 @@ function makeAdminMe(): AdminUserView {
 
 describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     clearAvatarCache();
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
   });
 
   afterEach(() => {
     clearAvatarCache();
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('renders AdminUserDetailPage attendance_summary counters, cutover rule caption, API-77 history table, and outcome filter resetting page to 1', async () => {

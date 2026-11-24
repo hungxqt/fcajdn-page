@@ -1,4 +1,3 @@
-import { clearSession, getAccessToken } from './storage';
 import type { AvatarView } from '../types/api';
 
 const MAX_CONCURRENT_AVATAR_FETCHES = 4;
@@ -33,15 +32,14 @@ interface QueueItem {
   avatarId: string;
   url: string;
   sessionKey: string;
-  token: string;
   userKey: string | null;
   entry: InFlightEntry;
   resolve: (url: string | null) => void;
 }
 
-const sessionKeyMap = new Map<string, string>();
-let nextSessionSeq = 0;
-let activeSessionKey: string | null = null;
+let sessionSeq = 1;
+let activeAuthUserId: string | null = null;
+let activeSessionKey: string | null = 's1';
 
 const blobCache = new Map<string, CacheEntry>();
 const failedKeys = new Set<string>();
@@ -50,14 +48,32 @@ const latestAvatarByUser = new Map<string, string>();
 const pendingQueue: QueueItem[] = [];
 let activeFetches = 0;
 
-function getSessionKeyForToken(token: string): string {
-  let key = sessionKeyMap.get(token);
-  if (!key) {
-    nextSessionSeq += 1;
-    key = `s${nextSessionSeq}`;
-    sessionKeyMap.set(token, key);
+/**
+ * Syncs avatar cache partitioning with the current authenticated user from `AuthContext`.
+ * Switching users clears previous cached blob URLs; logging out clears and closes the cache.
+ */
+export function setAvatarAuthUser(userId: string | null): void {
+  if (!userId) {
+    activeAuthUserId = null;
+    clearAvatarCache();
+    return;
   }
-  return key;
+  if (activeAuthUserId !== userId || activeSessionKey === null) {
+    clearAvatarCache();
+    sessionSeq += 1;
+    activeAuthUserId = userId;
+    activeSessionKey = `u:${userId}:${sessionSeq}`;
+  }
+}
+
+function getOrEnsureSessionKey(): string {
+  if (activeSessionKey === null) {
+    sessionSeq += 1;
+    activeSessionKey = activeAuthUserId
+      ? `u:${activeAuthUserId}:${sessionSeq}`
+      : `s${sessionSeq}`;
+  }
+  return activeSessionKey;
 }
 
 function makeCacheKey(sessionKey: string, avatarId: string): string {
@@ -99,21 +115,6 @@ function deleteCacheEntry(cacheKey: string): void {
   }
 }
 
-function ensureActiveSession(token: string | null): string | null {
-  if (!token) {
-    if (activeSessionKey !== null) {
-      clearAvatarCache();
-    }
-    return null;
-  }
-  const sessionKey = getSessionKeyForToken(token);
-  if (activeSessionKey !== null && activeSessionKey !== sessionKey) {
-    clearAvatarCache();
-  }
-  activeSessionKey = sessionKey;
-  return sessionKey;
-}
-
 function evictIfOverCapacity(): void {
   while (blobCache.size >= MAX_CACHE_ENTRIES) {
     const oldestKey = blobCache.keys().next().value;
@@ -140,7 +141,7 @@ function pumpQueue(): void {
 }
 
 async function executeAvatarFetch(item: QueueItem): Promise<void> {
-  const { cacheKey, avatarId, url, sessionKey, token, userKey, entry, resolve } = item;
+  const { cacheKey, avatarId, url, sessionKey, userKey, entry, resolve } = item;
   try {
     if (entry.cancelled || activeSessionKey !== sessionKey) {
       resolve(null);
@@ -149,9 +150,7 @@ async function executeAvatarFetch(item: QueueItem): Promise<void> {
 
     const res = await fetch(url, {
       method: 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
+      credentials: 'include',
       signal: entry.controller.signal,
     });
 
@@ -162,7 +161,6 @@ async function executeAvatarFetch(item: QueueItem): Promise<void> {
 
     if (res.status === 401) {
       failedKeys.add(cacheKey);
-      clearSession();
       clearAvatarCache();
       onUnauthorizedCallback?.();
       resolve(null);
@@ -221,7 +219,7 @@ async function executeAvatarFetch(item: QueueItem): Promise<void> {
 }
 
 export function getCachedAvatarBlobUrl(avatarId: string): string | null {
-  const sessionKey = ensureActiveSession(getAccessToken());
+  const sessionKey = activeSessionKey;
   if (!sessionKey) return null;
   const cacheKey = makeCacheKey(sessionKey, avatarId);
   if (failedKeys.has(cacheKey)) return null;
@@ -265,8 +263,7 @@ export function revokeUserPreviousAvatar(
 }
 
 export function markAvatarLoadFailed(avatarId: string): void {
-  const token = getAccessToken();
-  const sessionKey = token ? getSessionKeyForToken(token) : activeSessionKey;
+  const sessionKey = activeSessionKey;
   if (sessionKey) {
     const cacheKey = makeCacheKey(sessionKey, avatarId);
     failedKeys.add(cacheKey);
@@ -299,15 +296,11 @@ export function acquireAvatarBlobUrl(
   avatar: Pick<AvatarView, 'id' | 'url'>,
   options?: { userId?: string },
 ): { promise: Promise<string | null>; cancel: () => void } {
-  const token = getAccessToken();
-  const sessionKey = ensureActiveSession(token);
-  if (!token || !sessionKey) {
-    return { promise: Promise.resolve(null), cancel: () => {} };
-  }
-
   if (!isSafeSameOriginApiUrl(avatar.url)) {
     return { promise: Promise.resolve(null), cancel: () => {} };
   }
+
+  const sessionKey = getOrEnsureSessionKey();
 
   const userKey = options?.userId ?? parseUserKeyFromAvatarUrl(avatar.url);
   if (userKey) {
@@ -353,7 +346,6 @@ export function acquireAvatarBlobUrl(
       avatarId: avatar.id,
       url: avatar.url,
       sessionKey,
-      token,
       userKey,
       entry: inFlight,
       resolve: resolveFn,

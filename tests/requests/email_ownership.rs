@@ -14,8 +14,9 @@ use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    create_legacy_verified_user, create_manual_verified_user, create_user, login,
-    plant_ownership_token, plant_reset_token, reload, request_was_accepted_seconds_ago,
+    create_legacy_verified_user, create_manual_verified_user, create_session_for_user, create_user,
+    extract_session_from_login_response, fetch_guest_csrf, login, plant_ownership_token,
+    plant_reset_token, reload, request_was_accepted_seconds_ago, TestRequestSessionExt,
     TEST_PASSWORD,
 };
 
@@ -34,7 +35,7 @@ async fn tc_own_03_api58_and_api59_establish_ownership_for_manual_and_legacy_acc
         // API-58: correct password sets purpose='email_ownership', request_tv=tv, bumps gen.
         let req_res = request
             .post("/api/v1/me/email-ownership/requests")
-            .authorization_bearer(&tok)
+            .with_session(&tok)
             .json(&json!({"current_password": TEST_PASSWORD}))
             .await;
         assert_eq!(req_res.status_code(), 202, "{}", req_res.text());
@@ -62,7 +63,7 @@ async fn tc_own_03_api58_and_api59_establish_ownership_for_manual_and_legacy_acc
         // Second request within cooldown -> 202 generic no-op, does not rotate generation.
         let cooldown_res = request
             .post("/api/v1/me/email-ownership/requests")
-            .authorization_bearer(&tok)
+            .with_session(&tok)
             .json(&json!({"current_password": TEST_PASSWORD}))
             .await;
         assert_eq!(cooldown_res.status_code(), 202);
@@ -80,7 +81,7 @@ async fn tc_own_03_api58_and_api59_establish_ownership_for_manual_and_legacy_acc
         let raw_token = plant_ownership_token(&ctx, &after_cd, 0).await;
         let confirm = request
             .post("/api/v1/me/email-ownership/confirm")
-            .authorization_bearer(&tok)
+            .with_session(&tok)
             .json(&json!({"token": raw_token}))
             .await;
         assert_eq!(confirm.status_code(), 200, "{}", confirm.text());
@@ -133,7 +134,7 @@ async fn tc_own_03_api58_and_api59_establish_ownership_for_manual_and_legacy_acc
         // Consumed token replay is rejected (400 invalid_token).
         let replay = request
             .post("/api/v1/me/email-ownership/confirm")
-            .authorization_bearer(&tok)
+            .with_session(&tok)
             .json(&json!({"token": raw_token}))
             .await;
         assert_eq!(replay.status_code(), 400);
@@ -141,8 +142,10 @@ async fn tc_own_03_api58_and_api59_establish_ownership_for_manual_and_legacy_acc
 
         // Now password reset succeeds and preserves admin_manual account gate method.
         let reset_tok = plant_reset_token(&ctx, &after_confirm, 1).await;
+        let guest = fetch_guest_csrf(&request).await;
         let reset = request
             .post("/api/v1/auth/reset-password")
+            .with_guest_csrf(&guest)
             .json(&json!({"token": reset_tok, "password": "brand new passphrase 88"}))
             .await;
         assert_eq!(reset.status_code(), 200, "{}", reset.text());
@@ -159,7 +162,7 @@ async fn tc_own_03_api58_and_api59_establish_ownership_for_manual_and_legacy_acc
         let leg_raw = plant_ownership_token(&ctx, &legacy, 0).await;
         let leg_ok = request
             .post("/api/v1/me/email-ownership/confirm")
-            .authorization_bearer(&leg_tok)
+            .with_session(&leg_tok)
             .json(&json!({"token": leg_raw}))
             .await;
         assert_eq!(leg_ok.status_code(), 200, "{}", leg_ok.text());
@@ -171,7 +174,7 @@ async fn tc_own_03_api58_and_api59_establish_ownership_for_manual_and_legacy_acc
             .await;
         let proven_noop = request
             .post("/api/v1/me/email-ownership/requests")
-            .authorization_bearer(&leg_tok)
+            .with_session(&leg_tok)
             .json(&json!({"current_password": TEST_PASSWORD}))
             .await;
         assert_eq!(proven_noop.status_code(), 202);
@@ -195,7 +198,7 @@ async fn api58_and_api59_reject_wrong_password_wrong_user_stale_tv_expired_and_u
         // Wrong password returns 401 invalid_credentials and increments failed_login_attempts.
         let bad_pw = request
             .post("/api/v1/me/email-ownership/requests")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({"current_password": "wrong password"}))
             .await;
         assert_eq!(bad_pw.status_code(), 401);
@@ -205,7 +208,7 @@ async fn api58_and_api59_reject_wrong_password_wrong_user_stale_tv_expired_and_u
         // Even for already-proven Bob, wrong current_password returns 401 invalid_credentials.
         let bob_bad_pw = request
             .post("/api/v1/me/email-ownership/requests")
-            .authorization_bearer(&bob_tok)
+            .with_session(&bob_tok)
             .json(&json!({"current_password": "wrong password"}))
             .await;
         assert_eq!(bob_bad_pw.status_code(), 401);
@@ -214,13 +217,13 @@ async fn api58_and_api59_reject_wrong_password_wrong_user_stale_tv_expired_and_u
         // Missing or empty body / fields -> 400.
         let missing = request
             .post("/api/v1/me/email-ownership/requests")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({}))
             .await;
         assert_eq!(missing.status_code(), 400);
         let empty_confirm = request
             .post("/api/v1/me/email-ownership/confirm")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({"token": ""}))
             .await;
         assert_eq!(empty_confirm.status_code(), 400);
@@ -229,7 +232,7 @@ async fn api58_and_api59_reject_wrong_password_wrong_user_stale_tv_expired_and_u
         let alice_ownership_raw = plant_ownership_token(&ctx, &alice, 0).await;
         let cross_user = request
             .post("/api/v1/me/email-ownership/confirm")
-            .authorization_bearer(&bob_tok)
+            .with_session(&bob_tok)
             .json(&json!({"token": alice_ownership_raw}))
             .await;
         assert_eq!(cross_user.status_code(), 400);
@@ -239,39 +242,36 @@ async fn api58_and_api59_reject_wrong_password_wrong_user_stale_tv_expired_and_u
         let expired_tok = plant_ownership_token(&ctx, &alice, 25).await;
         let expired = request
             .post("/api/v1/me/email-ownership/confirm")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({"token": expired_tok}))
             .await;
         assert_eq!(expired.status_code(), 400);
         assert_eq!(json_body(&expired.text())["error"], "invalid_token");
 
-        // Re-plant fresh token, then change password -> old JWT rejected (401) AND new JWT rejected
+        // Re-plant fresh token, then change password -> old session rejected (401) AND new session rejected
         // on that old challenge because request_tv != new token_version (400 invalid_token).
         let bound_tok = plant_ownership_token(&ctx, &alice, 0).await;
         let pw_change = request
             .post("/api/v1/me/password")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({
                 "current_password": TEST_PASSWORD,
                 "new_password": "alice new long passphrase"
             }))
             .await;
         assert_eq!(pw_change.status_code(), 200);
-        let alice_new_tok = json_body(&pw_change.text())["access_token"]
-            .as_str()
-            .unwrap()
-            .to_string();
+        let alice_new_tok = extract_session_from_login_response(&pw_change, "eh_session");
 
         let stale_jwt = request
             .post("/api/v1/me/email-ownership/confirm")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({"token": bound_tok}))
             .await;
         assert_eq!(stale_jwt.status_code(), 401);
 
         let tv_mismatch = request
             .post("/api/v1/me/email-ownership/confirm")
-            .authorization_bearer(&alice_new_tok)
+            .with_session(&alice_new_tok)
             .json(&json!({"token": bound_tok}))
             .await;
         assert_eq!(tv_mismatch.status_code(), 400);
@@ -281,17 +281,12 @@ async fn api58_and_api59_reject_wrong_password_wrong_user_stale_tv_expired_and_u
             .email_ownership_verified_at
             .is_none());
 
-        // Account-unverified user cannot call API-58 or API-59 -> 403 email_not_verified (even with forged active JWT).
+        // Account-unverified user cannot call API-58 or API-59 -> 403 email_not_verified (even with active session row).
         let unverified = create_user(&ctx, "unv-own@example.com", TEST_PASSWORD, false).await;
-        let jwt_config = ctx.config.get_jwt_config().unwrap();
-        let mut claims = serde_json::Map::new();
-        claims.insert("tv".to_string(), json!(unverified.token_version));
-        let unv_jwt = loco_rs::auth::jwt::JWT::new(&jwt_config.secret)
-            .generate_token(3600, unverified.pid.to_string(), claims)
-            .unwrap();
+        let unv_sess = create_session_for_user(&ctx, &unverified).await;
         let unv_req = request
             .post("/api/v1/me/email-ownership/requests")
-            .authorization_bearer(&unv_jwt)
+            .with_session(&unv_sess)
             .json(&json!({"current_password": TEST_PASSWORD}))
             .await;
         assert_eq!(unv_req.status_code(), 403);
@@ -307,7 +302,7 @@ async fn api58_and_api59_reject_wrong_password_wrong_user_stale_tv_expired_and_u
             .unwrap();
         let sus_res = request
             .post("/api/v1/me/email-ownership/confirm")
-            .authorization_bearer(&alice_new_tok)
+            .with_session(&alice_new_tok)
             .json(&json!({"token": bound_tok}))
             .await;
         assert_eq!(sus_res.status_code(), 403);
@@ -338,7 +333,7 @@ async fn generation_overflow_at_i32_max_returns_503_and_rolls_back() {
             .unwrap();
         let req_503 = request
             .post("/api/v1/me/email-ownership/requests")
-            .authorization_bearer(&tok)
+            .with_session(&tok)
             .json(&json!({"current_password": TEST_PASSWORD}))
             .await;
         assert_eq!(req_503.status_code(), 503, "{}", req_503.text());
@@ -348,7 +343,7 @@ async fn generation_overflow_at_i32_max_returns_503_and_rolls_back() {
         let own_raw = plant_ownership_token(&ctx, &manual, 0).await;
         let conf_503 = request
             .post("/api/v1/me/email-ownership/confirm")
-            .authorization_bearer(&tok)
+            .with_session(&tok)
             .json(&json!({"token": own_raw}))
             .await;
         assert_eq!(conf_503.status_code(), 503, "{}", conf_503.text());

@@ -54,16 +54,18 @@ sha="$(git rev-parse --short HEAD)"
 export IMAGE_TAG="${IMAGE_TAG:-$sha}"
 # Secrets travel as exported env vars and `-e NAME` pass-through, never as `-e NAME=value`
 # arguments that would show up in process listings.
-JWT_SECRET="$(env_val JWT_SECRET)"
+CSRF_SECRET="$(env_val CSRF_SECRET)"
+ORIGIN="$(env_val FRONTEND_URL)"
+ORIGIN="${ORIGIN:-https://127.0.0.1}"
 PGPASSWORD="$(env_val APP_OWNER_PASSWORD)"
-export JWT_SECRET PGPASSWORD
+export CSRF_SECRET ORIGIN PGPASSWORD
 pg_db="$(env_val POSTGRES_DB)"
 pg_db="${pg_db:-event_platform}"
 sslmode="$(env_val DB_SSLMODE)"
 sslmode="${sslmode:-require}"
 
-[ -n "$JWT_SECRET" ] && [ -n "$PGPASSWORD" ] || {
-  echo "JWT_SECRET or APP_OWNER_PASSWORD missing in $env_file" >&2
+[ -n "$CSRF_SECRET" ] && [ -n "$PGPASSWORD" ] || {
+  echo "CSRF_SECRET or APP_OWNER_PASSWORD missing in $env_file" >&2
   exit 2
 }
 
@@ -108,7 +110,9 @@ run_k6() {
   docker run --rm -i \
     --network "container:${proxy_cid}" \
     -e BASE_URL="https://127.0.0.1" \
-    -e JWT_SECRET \
+    -e ORIGIN \
+    -e SESSION_COOKIE_NAME="__Host-eh_session" \
+    -e CSRF_SECRET \
     "$@" \
     "$k6_image" run - < "$script"
 }

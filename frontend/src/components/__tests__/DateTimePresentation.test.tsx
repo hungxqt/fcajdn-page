@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { EventRowCard } from '../events/EventRowCard';
@@ -6,7 +6,7 @@ import { AdminEventFormPage } from '../../pages/admin/AdminEventFormPage';
 import { AdminEventsPage } from '../../pages/admin/AdminEventsPage';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
 import { AuthProvider } from '../../context/AuthContext';
-import { clearSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { EventView } from '../../types/api';
 import { changeDateTime24, dateTime24Value } from '../../test/dateTime24';
 
@@ -24,7 +24,7 @@ const event: EventView = {
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', viewer: null,
 };
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); clearSession(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); clearCsrfToken(); });
 
 describe('shared date/time rendering', () => {
   it('shows a Vietnam-time range in an event card and preserves meaningful badges', () => {
@@ -79,6 +79,10 @@ describe('shared date/time rendering', () => {
 });
 
 describe('Admin event editor keeps instants intact', () => {
+  beforeEach(() => {
+    setCsrfToken('csrf-admin');
+  });
+
   it.each(['Asia/Ho_Chi_Minh', 'Europe/Paris'])(
     'retains all API instants when editing and changing the event zone from %s', async (zone) => {
       let payload: Record<string, unknown> | undefined;

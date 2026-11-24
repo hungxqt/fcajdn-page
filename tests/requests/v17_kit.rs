@@ -7,7 +7,10 @@ use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::support::{create_admin, create_user, insert_event, login, row, TEST_PASSWORD};
+use crate::support::{
+    create_admin, create_user, fetch_guest_csrf, insert_event, login, row, TestRequestSessionExt,
+    TestSession, TEST_PASSWORD,
+};
 
 pub(crate) const REASON: &str = "Tôi muốn tham dự để học hỏi kinh nghiệm vận hành thực tế.";
 
@@ -33,14 +36,16 @@ fn json_body(text: &str) -> Value {
 
 pub(crate) async fn post(
     request: &TestServer,
-    token: Option<&str>,
+    session: Option<&TestSession>,
     path: &str,
     body: Option<Value>,
 ) -> Reply {
-    let mut req = request.post(path);
-    if let Some(t) = token {
-        req = req.authorization_bearer(t);
-    }
+    let mut req = if let Some(s) = session {
+        request.post(path).with_session(s)
+    } else {
+        let guest = fetch_guest_csrf(request).await;
+        request.post(path).with_guest_csrf(&guest)
+    };
     if let Some(b) = body {
         req = req.json(&b);
     }
@@ -54,12 +59,13 @@ pub(crate) async fn post(
     }
 }
 
-pub(crate) async fn patch(request: &TestServer, token: &str, path: &str, body: Value) -> Reply {
-    let response = request
-        .patch(path)
-        .authorization_bearer(token)
-        .json(&body)
-        .await;
+pub(crate) async fn patch(
+    request: &TestServer,
+    session: &TestSession,
+    path: &str,
+    body: Value,
+) -> Reply {
+    let response = request.patch(path).with_session(session).json(&body).await;
     Reply {
         status: response.status_code().as_u16(),
         location: None,
@@ -69,13 +75,13 @@ pub(crate) async fn patch(request: &TestServer, token: &str, path: &str, body: V
 
 pub(crate) async fn get(
     request: &TestServer,
-    token: Option<&str>,
+    session: Option<&TestSession>,
     path: &str,
     query: &[(&str, &str)],
 ) -> Reply {
     let mut req = request.get(path);
-    if let Some(t) = token {
-        req = req.authorization_bearer(t);
+    if let Some(s) = session {
+        req = req.with_session(s);
     }
     for (k, v) in query {
         req = req.add_query_param(k, v);
@@ -88,12 +94,12 @@ pub(crate) async fn get(
     }
 }
 
-/// A verified active user: `(id, pid, token)`.
+/// A verified active user: `(id, pid, session)`.
 pub(crate) async fn user(
     request: &TestServer,
     ctx: &AppContext,
     email: &str,
-) -> (i64, String, String) {
+) -> (i64, String, TestSession) {
     let u = create_user(ctx, email, TEST_PASSWORD, true).await;
     (
         u.id,
@@ -102,12 +108,12 @@ pub(crate) async fn user(
     )
 }
 
-/// A verified active admin: `(id, pid, token)`.
+/// A verified active admin: `(id, pid, session)`.
 pub(crate) async fn admin(
     request: &TestServer,
     ctx: &AppContext,
     email: &str,
-) -> (i64, String, String) {
+) -> (i64, String, TestSession) {
     let u = create_admin(ctx, email).await;
     (
         u.id,

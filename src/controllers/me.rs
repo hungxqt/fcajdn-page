@@ -26,7 +26,7 @@ use crate::{
             PASSWORD_MIN_LENGTH,
         },
     },
-    services::{email_ownership_policies, identity},
+    services::{cookies, email_ownership_policies, identity},
     settings::AppSettings,
     views::{
         auth::{LoginResponse, MessageResponse},
@@ -166,11 +166,13 @@ fn map_me_err(err: AppError) -> Result<Response> {
 async fn show(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Response> {
     let settings = AppSettings::get(&ctx)?;
     let avatar = user_avatars::Model::find_active_for_user(&ctx.db, current.user.id).await?;
-    format::json(UserView::with_avatar_and_ttl(
-        &current.user,
-        avatar.as_ref(),
-        settings.auth.email_verification_ttl_hours,
-    ))
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(UserView::with_avatar_and_ttl(
+            &current.user,
+            avatar.as_ref(),
+            settings.auth.email_verification_ttl_hours,
+        ))
 }
 
 /// `PATCH /api/v1/me` (#9).
@@ -198,6 +200,7 @@ async fn change_password(
     current: CurrentUser,
     ValidJson(params): ValidJson<ChangePasswordParams>,
 ) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
     let result = identity::change_password(
         &ctx,
         &current.actor,
@@ -205,7 +208,12 @@ async fn change_password(
         &params.new_password,
     )
     .await?;
-    format::json(LoginResponse::new(&result))
+    let body = LoginResponse::new(&result);
+    Ok(cookies::session_json_response(
+        &settings.auth_session,
+        &result,
+        &body,
+    )?)
 }
 
 /// `POST /api/v1/me/email-ownership/requests` (API-58).
@@ -301,6 +309,7 @@ async fn confirm_email_change(
     current: CurrentUser,
     ValidJson(params): ValidJson<EmailChangeConfirmParams>,
 ) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
     let result = identity::confirm_email_change(
         &ctx,
         &current.actor,
@@ -308,9 +317,12 @@ async fn confirm_email_change(
         &params.token,
     )
     .await?;
-    format::render()
-        .header("Cache-Control", "no-store")
-        .json(LoginResponse::new(&result))
+    let body = LoginResponse::new(&result);
+    Ok(cookies::session_json_response(
+        &settings.auth_session,
+        &result,
+        &body,
+    )?)
 }
 
 /// `DELETE /api/v1/me/email-change` (API-94).
@@ -338,6 +350,7 @@ async fn deactivate_account(
     current: CurrentUser,
     ValidJson(params): ValidJson<DeactivateAccountParams>,
 ) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
     identity::deactivate_account(
         &ctx,
         &current.actor,
@@ -346,9 +359,13 @@ async fn deactivate_account(
         params.reason.as_deref(),
     )
     .await?;
-    format::render()
-        .header("Cache-Control", "no-store")
-        .json(MessageResponse::new("account_deactivated"))
+    let mut response = (
+        StatusCode::OK,
+        AxumJson(MessageResponse::new("account_deactivated")),
+    )
+        .into_response();
+    cookies::attach_clear_session_cookie(&mut response, &settings.auth_session)?;
+    Ok(response)
 }
 
 pub fn routes() -> Routes {

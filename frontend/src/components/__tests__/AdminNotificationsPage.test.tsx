@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { AdminNotificationsPage } from '../../pages/admin/AdminNotificationsPage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 
 const ALL_NOTIFICATION_TYPES = [
   'event_published',
@@ -24,12 +24,12 @@ function LocationProbe() {
 
 describe('AdminNotificationsPage (Features 1 & 3)', () => {
   beforeEach(() => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('sends explicit status=all by default and renders Vietnamese labels for all 13 notification types', async () => {

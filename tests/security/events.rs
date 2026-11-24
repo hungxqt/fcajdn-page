@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    create_admin, create_user, insert_event, login, row, valid_event_body, TEST_PASSWORD,
+    create_admin, create_user, fetch_guest_csrf, insert_event, login, row, valid_event_body,
+    TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 const BASE: &str = "/api/v1/events";
@@ -34,7 +35,7 @@ async fn send(
     request: &TestServer,
     method: &str,
     path: &str,
-    token: Option<&str>,
+    session: Option<&TestSession>,
     body: Option<&Value>,
 ) -> Answer {
     let mut req = match method {
@@ -44,8 +45,11 @@ async fn send(
         "DELETE" => request.delete(path),
         other => panic!("method {other}"),
     };
-    if let Some(token) = token {
-        req = req.authorization_bearer(token);
+    if let Some(session) = session {
+        req = req.with_session(session);
+    } else if method != "GET" {
+        let guest = fetch_guest_csrf(request).await;
+        req = req.with_guest_csrf(&guest);
     }
     if let Some(body) = body {
         req = req.json(body);
@@ -57,12 +61,12 @@ async fn send(
     }
 }
 
-async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
+async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, TestSession) {
     let user = create_user(ctx, email, TEST_PASSWORD, true).await;
     (user, login(request, email, TEST_PASSWORD).await)
 }
 
-async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
+async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, TestSession) {
     let user = create_admin(ctx, email).await;
     (user, login(request, email, TEST_PASSWORD).await)
 }
@@ -105,11 +109,7 @@ async fn a_foreign_draft_is_indistinguishable_from_a_missing_event() {
 
         // On GET, plain users and guests get one identical 404 body as an unknown id.
         let mut not_found_bodies = BTreeSet::new();
-        for token in [
-            None,
-            Some(other_user_token.as_str()),
-            Some(plain_token.as_str()),
-        ] {
+        for token in [None, Some(&other_user_token), Some(&plain_token)] {
             let foreign = send(&request, "GET", &format!("{BASE}/{pid}"), token, None).await;
             let missing = send(&request, "GET", &format!("{BASE}/{UNKNOWN}"), token, None).await;
             assert_eq!(foreign.status, 404, "{}", foreign.text);
@@ -379,7 +379,7 @@ async fn submitted_text_is_never_echoed_in_write_errors() {
         // Garbage bodies and paths.
         let broken = request
             .post(ADMIN_EVENTS)
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .content_type("application/json")
             .bytes(format!("{{\"title\": \"{MARKER}").into())
             .await;
@@ -425,7 +425,7 @@ async fn submitted_text_is_never_echoed_in_write_errors() {
         ] {
             let answer = request
                 .get(list)
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .add_query_param(key, MARKER)
                 .await;
             let answer = Answer {
@@ -505,9 +505,9 @@ async fn views_carry_no_secrets_and_no_numeric_ids() {
         // EventView for guest, plain user and admin; the draft for admin.
         let views = [
             (format!("{BASE}/{pid}"), None),
-            (format!("{BASE}/{pid}"), Some(plain_token.as_str())),
-            (format!("{BASE}/{pid}"), Some(admin_token.as_str())),
-            (format!("{BASE}/{draft}"), Some(admin_token.as_str())),
+            (format!("{BASE}/{pid}"), Some(&plain_token)),
+            (format!("{BASE}/{pid}"), Some(&admin_token)),
+            (format!("{BASE}/{draft}"), Some(&admin_token)),
         ];
         for (path, token) in &views {
             let answer = send(&request, "GET", path, *token, None).await;
@@ -538,8 +538,8 @@ async fn views_carry_no_secrets_and_no_numeric_ids() {
         // Summary views of public and admin lists.
         for (list, token) in [
             (BASE, None),
-            (BASE, Some(plain_token.as_str())),
-            (ADMIN_EVENTS, Some(admin_token.as_str())),
+            (BASE, Some(&plain_token)),
+            (ADMIN_EVENTS, Some(&admin_token)),
         ] {
             let answer = send(&request, "GET", list, token, None).await;
             assert_eq!(answer.status, 200, "{list}: {}", answer.text);
@@ -604,15 +604,15 @@ async fn online_url_never_leaks_in_a_list() {
 
         for (list, token) in [
             (BASE, None),
-            (BASE, Some(plain_token.as_str())),
-            (BASE, Some(admin_token.as_str())),
-            (ADMIN_EVENTS, Some(admin_token.as_str())),
+            (BASE, Some(&plain_token)),
+            (BASE, Some(&admin_token)),
+            (ADMIN_EVENTS, Some(&admin_token)),
         ] {
             for status in ["published", "completed", "cancelled", "draft"] {
                 let answer = {
                     let mut req = request.get(list).add_query_param("status", status);
                     if let Some(token) = token {
-                        req = req.authorization_bearer(token);
+                        req = req.with_session(token);
                     }
                     let response = req.await;
                     Answer {
@@ -665,7 +665,7 @@ async fn online_url_never_leaks_in_a_list() {
         )
         .await;
         let path = format!("{BASE}/{pid}");
-        for (who, token) in [("guest", None), ("user", Some(plain_token.as_str()))] {
+        for (who, token) in [("guest", None), ("user", Some(&plain_token))] {
             let answer = send(&request, "GET", &path, token, None).await;
             assert_eq!(answer.status, 200, "{who}");
             assert!(!answer.text.contains(MARKER), "{who}: {}", answer.text);

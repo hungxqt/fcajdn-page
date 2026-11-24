@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { CheckInHistoryResponse, CheckInResponse, EventSummaryView } from '../../types/api';
 
 function makeEvent(overrides: Partial<EventSummaryView> = {}): EventSummaryView {
@@ -67,19 +67,19 @@ function emptyHistory(overrides: Partial<CheckInHistoryResponse> = {}): CheckInH
 
 describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     localStorage.clear();
     sessionStorage.clear();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('guards /admin/check-in for admins only and exposes Check-in links in AppShell and AdminEventDetailPage', async () => {
     // 1. Regular user blocked
-    saveSession('user-token', 3600);
+    setCsrfToken('csrf-user');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {
@@ -112,7 +112,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
 
     // 2. Admin sees Check-in link in AdminEventDetailPage and AppShell sidebar
     vi.restoreAllMocks();
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
     const ev1 = makeEvent();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -184,7 +184,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
   });
 
   it('preselects event from URL without submitting, normalizes leading-zero ID on Enter, distinguishes checked_in vs already_checked_in vs errors, and filters/refreshes history', async () => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
     const ev1 = makeEvent();
     const postBodies: unknown[] = [];
     const historyUrls: string[] = [];
@@ -341,7 +341,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
   });
 
   it('explains unavailable check-in window for closed/cancelled events and handles server check_in_unavailable', async () => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
     const cancelledEvent = makeEvent({
       id: 'ev-cancelled',
       title: 'Cancelled Summit',
@@ -441,7 +441,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
   });
 
   it('enforces synchronous in-flight guard and supports lost-response timeout retry without hidden POST retries', async () => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
     const ev1 = makeEvent();
     let postCalls = 0;
     let resolveFirstPost: ((res: Response) => void) | null = null;
@@ -537,7 +537,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
   });
 
   it('aborts/ignores stale history reads on event switch while keeping in-flight write bound to original event', async () => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
     const ev1 = makeEvent({ id: 'ev-1', title: 'Event Alpha' });
     const ev2 = makeEvent({ id: 'ev-2', title: 'Event Beta' });
 

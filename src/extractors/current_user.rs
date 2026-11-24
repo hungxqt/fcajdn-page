@@ -1,28 +1,39 @@
-//! Authentication extractors (design 7.4): `CurrentUser`, `OptionalUser`, `RequireAdmin`.
+//! Cookie-backed authentication extractors: `CurrentUser`, `OptionalUser`, `RequireAdmin`.
 //!
-//! Loco's `JWTWithUser` verifies signature and `exp` and loads the user by `pid`. On top of that
-//! this module checks the revocation counter `tv`, the account status, and builds the `Actor`.
+//! Authentication relies exclusively on the HttpOnly session cookie validated against `user_sessions`
+//! in PostgreSQL (no `Authorization: Bearer` JWT fallback for browser/API endpoints).
 
 use axum::{
     extract::{FromRef, FromRequestParts},
-    http::{header::AUTHORIZATION, request::Parts},
+    http::request::Parts,
 };
-use loco_rs::{app::AppContext, controller::extractor::auth::JWTWithUser, Error};
+use loco_rs::{app::AppContext, Error};
 
 use crate::{
-    authz::{AccountStatus, Actor, Role},
+    authz::{AccountStatus, Actor},
     errors::AppError,
-    models::users,
+    middleware::auth_security::AuthenticatedSession,
+    models::{
+        _entities::{user_sessions, users},
+        user_sessions as session_model,
+    },
+    services::{
+        cookies::{self, CookieReadError},
+        tokens,
+    },
+    settings::AppSettings,
 };
 
-/// An authenticated, active user whose token has not been revoked.
+/// An authenticated, active user whose backend session is active and not revoked/expired.
 pub struct CurrentUser {
     pub actor: Actor,
     pub user: users::Model,
+    pub session: user_sessions::Model,
 }
 
-/// Public routes that behave differently for a signed-in viewer. No `Authorization` header means
-/// guest; a header that does not pass `CurrentUser` is an error, never a silent downgrade.
+/// Public routes that adjust output for a signed-in viewer. Absent session cookie means guest;
+/// a session cookie that is invalid, expired, revoked, or belongs to a non-active user is an
+/// explicit error, never a silent downgrade.
 pub struct OptionalUser(pub Option<CurrentUser>);
 
 /// `CurrentUser` whose role is `admin`.
@@ -36,21 +47,43 @@ where
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let JWTWithUser { claims, user } =
-            JWTWithUser::<users::Model>::from_request_parts(parts, state).await?;
+        let ctx = AppContext::from_ref(state);
+        let (session, user) = if let Some(prevalidated) =
+            parts.extensions.get::<AuthenticatedSession>().cloned()
+        {
+            (prevalidated.session, prevalidated.user)
+        } else {
+            let settings = AppSettings::get(&ctx)?;
+            let raw = match cookies::read_cookie(&parts.headers, &settings.auth_session.cookie_name)
+            {
+                Ok(Some(v)) if !v.is_empty() => v,
+                Ok(_) | Err(CookieReadError::Duplicate) => {
+                    return Err(AppError::Unauthorized.into())
+                }
+            };
+            let token_hash = tokens::hash(&raw);
+            let Some((session, user)) =
+                session_model::find_active_with_user_by_token_hash(&ctx.db, &token_hash)
+                    .await
+                    .map_err(Error::from)?
+            else {
+                return Err(AppError::Unauthorized.into());
+            };
+            session_model::touch_last_seen_if_stale(&ctx.db, session.id).await;
+            (session, user)
+        };
 
-        // Missing, non-integer or stale `tv`: the token was revoked (or never carried one).
-        let tv = claims.claims.get("tv").and_then(serde_json::Value::as_i64);
-        if tv != Some(i64::from(user.token_version)) {
-            return Err(AppError::Unauthorized.into());
-        }
         match user.account_status().map_err(Error::from)? {
             AccountStatus::Active => {}
             AccountStatus::Suspended => return Err(AppError::AccountSuspended.into()),
             AccountStatus::Deactivated => return Err(AppError::AccountDeactivated.into()),
         }
         let actor = user.to_actor().map_err(Error::from)?;
-        Ok(Self { actor, user })
+        Ok(Self {
+            actor,
+            user,
+            session,
+        })
     }
 }
 
@@ -62,8 +95,11 @@ where
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        if !parts.headers.contains_key(AUTHORIZATION) {
-            return Ok(Self(None));
+        let ctx = AppContext::from_ref(state);
+        let settings = AppSettings::get(&ctx)?;
+        match cookies::read_cookie(&parts.headers, &settings.auth_session.cookie_name) {
+            Ok(None) => return Ok(Self(None)),
+            Ok(Some(_)) | Err(CookieReadError::Duplicate) => {}
         }
         Ok(Self(Some(
             CurrentUser::from_request_parts(parts, state).await?,
@@ -80,7 +116,7 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let current = CurrentUser::from_request_parts(parts, state).await?;
-        if current.actor.role != Role::Admin {
+        if !current.actor.is_admin() {
             return Err(AppError::Forbidden.into());
         }
         Ok(Self(current))

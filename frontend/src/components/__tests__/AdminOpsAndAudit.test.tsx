@@ -5,7 +5,7 @@ import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
 import { AdminHealthPage } from '../../pages/admin/AdminHealthPage';
 import { AdminAuditLogsPage } from '../../pages/admin/AdminAuditLogsPage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { AdminOpsHealthView, AdminAuditLogView } from '../../types/api';
 
 function makeHealth(overrides: Partial<AdminOpsHealthView> = {}): AdminOpsHealthView {
@@ -89,16 +89,16 @@ function LocationProbe() {
 
 describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireAdmin', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('adds sidebar links for admins and blocks non-admins on /admin/health and /admin/audit-logs', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {
@@ -151,7 +151,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     adminView.unmount();
 
     // Non-admin blocked on /admin/health and /admin/audit-logs
-    saveSession('user-jwt', 3600);
+    setCsrfToken('csrf-user');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {
@@ -192,7 +192,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
   });
 
   it('renders healthy and degraded system status, invariant checkmarks, and race-safe manual refresh on AdminHealthPage', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     let callCount = 0;
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -247,7 +247,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
   });
 
   it('renders AdminAuditLogsPage with URL-synced filters, live target links, and deleted draft text', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const requestedUrls: string[] = [];
 
     const logs: AdminAuditLogView[] = [

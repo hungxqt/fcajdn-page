@@ -17,7 +17,14 @@ BEGIN
   END IF;
 END $$;
 
--- Clean up prior load-test events and their dependent rows (FK-safe order).
+-- Clean up prior load-test sessions and events and their dependent rows (FK-safe order).
+DELETE FROM user_sessions
+ WHERE user_id IN (
+   SELECT id FROM users
+    WHERE email LIKE 'loaduser%@loadtest.local'
+       OR email IN ('load-speaker@loadtest.local', 'load-admin@loadtest.local', 'load-admin2@loadtest.local')
+ );
+
 DELETE FROM email_notifications
  WHERE event_id IN (
    SELECT id FROM events
@@ -668,5 +675,19 @@ WHERE e.pid = '00000000-0000-4000-9000-000000000001'::uuid
    OR e.pid = '00000000-0000-4000-9000-000000000004'::uuid
    OR e.pid = '00000000-0000-4000-9000-000000000005'::uuid
    OR e.pid::text LIKE '00000000-0000-4000-9100-%';
+
+INSERT INTO user_sessions (
+  pid, user_id, token_hash, created_at, expires_at, last_seen_at
+)
+SELECT
+  ('00000000-0000-4000-a' || substr(u.pid::text, 21))::uuid,
+  u.id,
+  encode(sha256(('loadtest-session-' || u.pid::text)::bytea), 'hex'),
+  now(),
+  now() + interval '1 day',
+  now()
+FROM users u
+WHERE u.email IN ('load-speaker@loadtest.local', 'load-admin@loadtest.local', 'load-admin2@loadtest.local')
+   OR u.email LIKE 'loaduser%@loadtest.local';
 
 COMMIT;

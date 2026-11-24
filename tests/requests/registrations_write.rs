@@ -16,8 +16,8 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    create_admin, create_user, execute, insert_event, login, registration_insert_sql, row,
-    TEST_PASSWORD,
+    create_admin, create_user, execute, fetch_guest_csrf, insert_event, login,
+    registration_insert_sql, row, TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 const VALID_REASON: &str = "Attending to learn production Rust and observability.";
@@ -35,14 +35,14 @@ struct Reply {
     location: Option<String>,
 }
 
-async fn apply(request: &TestServer, token: &str, event: &str) -> Reply {
+async fn apply(request: &TestServer, token: &TestSession, event: &str) -> Reply {
     apply_json(request, token, event, &json!({ "reason": VALID_REASON })).await
 }
 
-async fn apply_json(request: &TestServer, token: &str, event: &str, body: &Value) -> Reply {
+async fn apply_json(request: &TestServer, token: &TestSession, event: &str, body: &Value) -> Reply {
     let response = request
         .post(&format!("/api/v1/events/{event}/registrations"))
-        .authorization_bearer(token)
+        .with_session(token)
         .json(body)
         .await;
     Reply {
@@ -56,7 +56,7 @@ async fn apply_json(request: &TestServer, token: &str, event: &str, body: &Value
 
 async fn approve(
     request: &TestServer,
-    token: &str,
+    token: &TestSession,
     registration: &str,
     note: Option<&str>,
 ) -> Reply {
@@ -64,7 +64,7 @@ async fn approve(
         .post(&format!(
             "/api/v1/admin/registrations/{registration}/approve"
         ))
-        .authorization_bearer(token);
+        .with_session(token);
     if let Some(n) = note {
         req = req.json(&json!({ "review_note": n }));
     }
@@ -76,12 +76,17 @@ async fn approve(
     }
 }
 
-async fn reject(request: &TestServer, token: &str, registration: &str, note: &str) -> Reply {
+async fn reject(
+    request: &TestServer,
+    token: &TestSession,
+    registration: &str,
+    note: &str,
+) -> Reply {
     let response = request
         .post(&format!(
             "/api/v1/admin/registrations/{registration}/reject"
         ))
-        .authorization_bearer(token)
+        .with_session(token)
         .json(&json!({ "review_note": note }))
         .await;
     Reply {
@@ -91,10 +96,10 @@ async fn reject(request: &TestServer, token: &str, registration: &str, note: &st
     }
 }
 
-async fn cancel(request: &TestServer, token: &str, registration: &str) -> Reply {
+async fn cancel(request: &TestServer, token: &TestSession, registration: &str) -> Reply {
     let response = request
         .post(&format!("/api/v1/me/registrations/{registration}/cancel"))
-        .authorization_bearer(token)
+        .with_session(token)
         .await;
     Reply {
         status: response.status_code().as_u16(),
@@ -108,13 +113,13 @@ fn code(reply: &Reply) -> &str {
 }
 
 /// A verified user and a token.
-async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, String) {
+async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, TestSession) {
     let u = create_user(ctx, email, TEST_PASSWORD, true).await;
     (u.id, login(request, email, TEST_PASSWORD).await)
 }
 
 /// A verified admin (`reviewer`) and a token.
-async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, String) {
+async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, TestSession) {
     let u = create_admin(ctx, email).await;
     (u.id, login(request, email, TEST_PASSWORD).await)
 }
@@ -248,7 +253,7 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
         // API-15 still shows registered_count = 0, seats_remaining = 5, viewer pending.
         let ev_resp = request
             .get(&format!("/api/v1/events/{event}"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .await;
         assert_eq!(ev_resp.status_code(), 200);
         let ev_body = json_body(&ev_resp.text());
@@ -285,7 +290,7 @@ async fn tc_app_02_apply_validates_reason_and_ignores_extra_fields() {
         let path = format!("/api/v1/events/{event}/registrations");
 
         // Missing field / invalid JSON -> 400 invalid_request.
-        let r_empty = request.post(&path).authorization_bearer(&token).await;
+        let r_empty = request.post(&path).with_session(&token).await;
         assert_eq!(r_empty.status_code(), 400);
         assert_eq!(json_body(&r_empty.text())["error"], "invalid_request");
 
@@ -396,7 +401,7 @@ async fn can_cancel_until_stays_the_event_start_after_approval() {
 
         let show = request
             .get(&format!("/api/v1/me/registrations/{reg_id}"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .await;
         assert_eq!(show.status_code(), 200);
         let body = json_body(&show.text());
@@ -672,7 +677,7 @@ async fn tc_app_15_attendee_and_speaker_applications_are_independent() {
         // u1 submits a pending speaker proposal.
         let sub_resp = request
             .post(&format!("/api/v1/events/{event}/speaker-submissions"))
-            .authorization_bearer(&t1)
+            .with_session(&t1)
             .json(&json!({
                 "topic_title": "Async Rust in Prod",
                 "topic_description": "Talk about async runtime metrics.",
@@ -696,7 +701,7 @@ async fn tc_app_15_attendee_and_speaker_applications_are_independent() {
         let reg2_pid = reg2.body["id"].as_str().unwrap();
         let conflict2 = request
             .post(&format!("/api/v1/events/{event}/speaker-submissions"))
-            .authorization_bearer(&t2)
+            .with_session(&t2)
             .json(&json!({
                 "topic_title": "Another Talk",
                 "topic_description": "Detailed description here.",
@@ -758,14 +763,20 @@ async fn apply_requires_a_valid_active_account() {
         let (id, token) = user(&request, &ctx, "an@example.com").await;
         let event = published(&ctx, &[]).await;
         let path = format!("/api/v1/events/{event}/registrations");
+        let guest = fetch_guest_csrf(&request).await;
         let response = request
             .post(&path)
+            .with_guest_csrf(&guest)
             .json(&json!({ "reason": VALID_REASON }))
             .await;
         assert_eq!(response.status_code(), 401);
         let response = request
             .post(&path)
-            .authorization_bearer("garbage")
+            .with_guest_csrf(&guest)
+            .add_header(
+                axum::http::header::COOKIE,
+                axum::http::HeaderValue::from_static("eh_session=garbage"),
+            )
             .json(&json!({ "reason": VALID_REASON }))
             .await;
         assert_eq!(response.status_code(), 401);
@@ -1047,11 +1058,13 @@ async fn cancel_after_the_window_is_rejected() {
 #[serial]
 async fn cancel_requires_authentication() {
     request::<App, _, _>(|request, ctx| async move {
+        let guest = fetch_guest_csrf(&request).await;
         let response = request
             .post(&format!(
                 "/api/v1/me/registrations/{}/cancel",
                 Uuid::new_v4()
             ))
+            .with_guest_csrf(&guest)
             .await;
         assert_eq!(response.status_code(), 401);
         assert_invariant(&ctx).await;
@@ -1188,7 +1201,7 @@ async fn cancel_ignores_any_request_body() {
             .to_string();
         let response = request
             .post(&format!("/api/v1/me/registrations/{id}/cancel"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&json!({"status": "registered", "user_id": 1, "garbage": [1, 2]}))
             .await;
         assert_eq!(response.status_code(), 200, "{}", response.text());
@@ -1200,7 +1213,7 @@ async fn cancel_ignores_any_request_body() {
             .to_string();
         let response = request
             .post(&format!("/api/v1/me/registrations/{id}/cancel"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .text("{not json")
             .await;
         assert_eq!(response.status_code(), 200, "{}", response.text());

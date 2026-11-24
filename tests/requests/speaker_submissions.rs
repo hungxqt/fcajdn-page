@@ -9,7 +9,10 @@ use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde_json::{json, Value};
 use serial_test::serial;
 
-use crate::support::{create_admin, create_user, execute, insert_event, login, row, TEST_PASSWORD};
+use crate::support::{
+    create_admin, create_user, execute, insert_event, login, row, TestRequestSessionExt,
+    TestSession, TEST_PASSWORD,
+};
 
 const ME: &str = "/api/v1/me/speaker-submissions";
 const ADMIN: &str = "/api/v1/admin/speaker-submissions";
@@ -21,13 +24,13 @@ fn json_body(text: &str) -> Value {
 
 async fn get(
     request: &TestServer,
-    token: Option<&str>,
+    token: Option<&TestSession>,
     path: &str,
     query: &[(&str, &str)],
 ) -> (u16, Value) {
     let mut req = request.get(path);
     if let Some(t) = token {
-        req = req.authorization_bearer(t);
+        req = req.with_session(t);
     }
     for (k, v) in query {
         req = req.add_query_param(k, v);
@@ -126,7 +129,7 @@ async fn tc_az_04_and_tc_az_10_submissions_me_routes_are_owner_only_even_for_adm
         // u1 submits S1 on E1 and S2 on E2; admin submits S_admin on E2.
         let r1 = request
             .post(&format!("/api/v1/events/{e1}/speaker-submissions"))
-            .authorization_bearer(&u1_token)
+            .with_session(&u1_token)
             .json(&json!({
                 "topic_title": "Ownership Guards in Rust",
                 "notes_to_admin": "Private speaker note"
@@ -140,7 +143,7 @@ async fn tc_az_04_and_tc_az_10_submissions_me_routes_are_owner_only_even_for_adm
 
         let r2 = request
             .post(&format!("/api/v1/events/{e2}/speaker-submissions"))
-            .authorization_bearer(&u1_token)
+            .with_session(&u1_token)
             .json(&json!({"topic_title": "Second Event Proposal"}))
             .await;
         assert_eq!(r2.status_code().as_u16(), 201, "{}", r2.text());
@@ -148,7 +151,7 @@ async fn tc_az_04_and_tc_az_10_submissions_me_routes_are_owner_only_even_for_adm
 
         let ra = request
             .post(&format!("/api/v1/events/{e2}/speaker-submissions"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({"topic_title": "Admin Own Proposal"}))
             .await;
         assert_eq!(ra.status_code().as_u16(), 201, "{}", ra.text());
@@ -187,7 +190,7 @@ async fn tc_az_04_and_tc_az_10_submissions_me_routes_are_owner_only_even_for_adm
 
             let resp_patch = request
                 .patch(&format!("{ME}/{s1}"))
-                .authorization_bearer(actor_token)
+                .with_session(actor_token)
                 .json(&json!({"topic_title": "Tampered Title"}))
                 .await;
             assert_eq!(resp_patch.status_code().as_u16(), 404);
@@ -195,7 +198,7 @@ async fn tc_az_04_and_tc_az_10_submissions_me_routes_are_owner_only_even_for_adm
 
             let resp_wd = request
                 .post(&format!("{ME}/{s1}/withdraw"))
-                .authorization_bearer(actor_token)
+                .with_session(actor_token)
                 .await;
             assert_eq!(resp_wd.status_code().as_u16(), 404);
             assert_eq!(json_body(&resp_wd.text()), unk_body);
@@ -609,7 +612,7 @@ async fn cr_s1_s2_submit_reports_attendee_application_result() {
         // not_requested: flag absent.
         let r = request
             .post(&submit_path)
-            .authorization_bearer(&tokens[0])
+            .with_session(&tokens[0])
             .json(&json!({ "topic_title": "Plain talk" }))
             .await;
         assert_eq!(r.status_code(), 201, "{}", r.text());
@@ -621,7 +624,7 @@ async fn cr_s1_s2_submit_reports_attendee_application_result() {
         // created: flag set, no attendee row yet.
         let r = request
             .post(&submit_path)
-            .authorization_bearer(&tokens[1])
+            .with_session(&tokens[1])
             .json(&json!({
                 "topic_title": "Talk plus attendee",
                 "apply_as_attendee": true,
@@ -637,13 +640,13 @@ async fn cr_s1_s2_submit_reports_attendee_application_result() {
         // already_exists: an attendee row exists before the speaker submit.
         let a = request
             .post(&format!("/api/v1/events/{event_pid}/registrations"))
-            .authorization_bearer(&tokens[2])
+            .with_session(&tokens[2])
             .json(&json!({ "reason": reason }))
             .await;
         assert_eq!(a.status_code(), 201, "{}", a.text());
         let r = request
             .post(&submit_path)
-            .authorization_bearer(&tokens[2])
+            .with_session(&tokens[2])
             .json(&json!({
                 "topic_title": "Talk with existing attendee",
                 "apply_as_attendee": true,

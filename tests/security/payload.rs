@@ -11,10 +11,11 @@ use serde_json::json;
 use serial_test::serial;
 
 use crate::support::{
+    all_set_cookies, extract_cookie_value,
     fake_smtp::Reply,
-    log_capture,
+    fetch_guest_csrf, log_capture,
     queue_harness::{QueueHarness, QueueRow},
-    TEST_PASSWORD,
+    TestRequestSessionExt, TEST_PASSWORD,
 };
 
 const EMAIL: &str = "payload.check@example.test";
@@ -67,10 +68,13 @@ async fn tokens_links_addresses_and_passwords_stay_out_of_the_queue_the_users_ta
     let mut h = QueueHarness::boot(vec![Reply::Accept250]).await;
     h.start_worker();
 
+    let guest = fetch_guest_csrf(&h.server).await;
+
     // Registration -> verification mail.
     let response = h
         .server
         .post("/api/v1/auth/register")
+        .with_guest_csrf(&guest)
         .json(&json!({"email": EMAIL, "password": TEST_PASSWORD, "name": "Payload Check"}))
         .await;
     assert_eq!(response.status_code(), 202, "{}", response.text());
@@ -86,12 +90,14 @@ async fn tokens_links_addresses_and_passwords_stay_out_of_the_queue_the_users_ta
     let verify = h
         .server
         .post("/api/v1/auth/verify-email")
+        .with_guest_csrf(&guest)
         .json(&json!({"token": verification_token}))
         .await;
     assert_eq!(verify.status_code(), 200, "{}", verify.text());
     let forgot = h
         .server
         .post("/api/v1/auth/forgot-password")
+        .with_guest_csrf(&guest)
         .json(&json!({"email": EMAIL}))
         .await;
     assert_eq!(forgot.status_code(), 202);
@@ -104,16 +110,21 @@ async fn tokens_links_addresses_and_passwords_stay_out_of_the_queue_the_users_ta
     let reset = h
         .server
         .post("/api/v1/auth/reset-password")
+        .with_guest_csrf(&guest)
         .json(&json!({"token": reset_token, "password": NEW_PASSWORD}))
         .await;
     assert_eq!(reset.status_code(), 200, "{}", reset.text());
     let login = h
         .server
         .post("/api/v1/auth/login")
+        .with_guest_csrf(&guest)
         .json(&json!({"email": EMAIL, "password": NEW_PASSWORD}))
         .await;
     assert_eq!(login.status_code(), 200);
-    let access_token = login.json::<serde_json::Value>()["access_token"]
+    let set_cookies = all_set_cookies(&login);
+    let session_secret =
+        extract_cookie_value(&set_cookies, "eh_session").expect("eh_session cookie");
+    let csrf_token = login.json::<serde_json::Value>()["csrf_token"]
         .as_str()
         .unwrap()
         .to_string();
@@ -171,8 +182,15 @@ async fn tokens_links_addresses_and_passwords_stay_out_of_the_queue_the_users_ta
     );
     assert_absent(
         &logs,
-        &access_token,
-        "JWT access token",
+        &session_secret,
+        "session cookie secret",
+        "the captured logs",
+    );
+    assert_absent(&logs, &csrf_token, "CSRF token", "the captured logs");
+    assert_absent(
+        &logs,
+        &guest.pre_id,
+        "pre-auth CSRF cookie id",
         "the captured logs",
     );
 }

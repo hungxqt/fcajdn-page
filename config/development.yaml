@@ -76,12 +76,6 @@ database:
   dangerously_truncate: false
   dangerously_recreate: false
 
-auth:
-  jwt:
-    # Fake, development-only secret (base64 of an ASCII placeholder, 77 bytes). Never use in production.
-    secret: <%= get_env(name="JWT_SECRET", default="ZGV2LW9ubHktZmFrZS1qd3Qtc2VjcmV0LWRvLW5vdC11c2UtaW4tcHJvZHVjdGlvbi0wMTIzNDU2Nzg5LWFiY2RlZmdoaWprbG1ub3A=") %>
-    expiration: 86400
-
 storage:
   kind: Aws
   bucket: <%= get_env(name="STORAGE_BUCKET", default="event-platform-dev") %>
@@ -126,6 +120,9 @@ scheduler:
     purge_history:
       run: "purge_history"
       schedule: "0 0 3 * * * *"
+    session_cleanup:
+      run: "session_cleanup"
+      schedule: "run every 15 minutes"
 
 # Application settings (deserialized into src/settings.rs::AppSettings).
 settings:
@@ -147,6 +144,23 @@ settings:
     max_retries: 3              # at most 4 runs in total
     retry_backoff_seconds: 30   # Loco: 30 s, 60 s, 120 s (doubling, capped at 1 hour)
     priority: 100
+  auth_session:
+    cookie_name: "eh_session"
+    csrf_cookie_name: "eh_csrf_pre"
+    cookie_secure: false
+    cookie_same_site: "lax"
+    cookie_path: "/"
+    ttl_seconds: 86400
+    cleanup_retention_days: 7
+    csrf_secret: <%= get_env(name="CSRF_SECRET", default="dev-only-fake-csrf-secret-do-not-use-0123456789") %>
+    allow_cross_origin_cors: true
+    allowed_origins:
+      - "http://localhost:5173"
+      - "http://127.0.0.1:5173"
+      - "http://localhost:5150"
+      - "http://127.0.0.1:5150"
+      - "http://localhost:3000"
+    cors_allow_origins_env: "<%= get_env(name="CORS_ALLOW_ORIGINS", default="") %>"
   notifications:
     unsubscribe_token_secret: <%= get_env(name="UNSUBSCRIBE_TOKEN_SECRET", default="dev-only-fake-unsubscribe-secret-do-not-use") %>
     # Outbox and email notifications: the DB manages retries, Loco max_retries = 0 (design 10.4)

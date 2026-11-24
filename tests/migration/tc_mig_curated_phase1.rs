@@ -270,7 +270,7 @@ async fn tc_curated_wipe_on_an_empty_database_needs_no_confirmation() {
         Migrator::up(&db, None)
             .await
             .expect("fresh databases migrate without EVENT_DATA_WIPE_CONFIRM");
-        assert_eq!(count(&db, "seaql_migrations").await, 41);
+        assert_eq!(count(&db, "seaql_migrations").await, 42);
         // Accounts alone (a kept table) never trigger the guard.
         db.execute_unprepared(
             "INSERT INTO users (pid, email, password, name, api_key) \

@@ -12,7 +12,10 @@ use serde_json::{json, Value};
 use serial_test::serial;
 use uuid::Uuid;
 
-use crate::support::{by_email, create_user, execute, login, TEST_PASSWORD};
+use crate::support::{
+    by_email, create_user, execute, fetch_guest_csrf, login, TestRequestSessionExt, TestSession,
+    TEST_PASSWORD,
+};
 
 const PREFS: &str = "/api/v1/me/notification-preferences";
 const UNSUBSCRIBE: &str = "/api/v1/notification-preferences/unsubscribe";
@@ -22,28 +25,33 @@ fn json_body(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
 }
 
-async fn user_token(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
+async fn user_token(
+    request: &TestServer,
+    ctx: &AppContext,
+    email: &str,
+) -> (users::Model, TestSession) {
     let user = create_user(ctx, email, TEST_PASSWORD, true).await;
     let token = login(request, email, TEST_PASSWORD).await;
     (user, token)
 }
 
-async fn get_prefs(request: &TestServer, token: &str) -> (u16, Value) {
-    let r = request.get(PREFS).authorization_bearer(token).await;
+async fn get_prefs(request: &TestServer, token: &TestSession) -> (u16, Value) {
+    let r = request.get(PREFS).with_session(token).await;
     (r.status_code().as_u16(), json_body(&r.text()))
 }
 
-async fn put_prefs(request: &TestServer, token: &str, body: &Value) -> (u16, Value) {
-    let r = request
-        .put(PREFS)
-        .authorization_bearer(token)
-        .json(body)
-        .await;
+async fn put_prefs(request: &TestServer, token: &TestSession, body: &Value) -> (u16, Value) {
+    let r = request.put(PREFS).with_session(token).json(body).await;
     (r.status_code().as_u16(), json_body(&r.text()))
 }
 
 async fn unsubscribe(request: &TestServer, body: &Value) -> (u16, Value) {
-    let r = request.post(UNSUBSCRIBE).json(body).await;
+    let guest = fetch_guest_csrf(request).await;
+    let r = request
+        .post(UNSUBSCRIBE)
+        .with_guest_csrf(&guest)
+        .json(body)
+        .await;
     (r.status_code().as_u16(), json_body(&r.text()))
 }
 
@@ -77,7 +85,12 @@ async fn register(request: &TestServer, email: &str, extra: Value) -> (u16, Valu
     if let (Some(obj), Some(more)) = (body.as_object_mut(), extra.as_object()) {
         obj.extend(more.clone());
     }
-    let r = request.post(REGISTER).json(&body).await;
+    let guest = fetch_guest_csrf(request).await;
+    let r = request
+        .post(REGISTER)
+        .with_guest_csrf(&guest)
+        .json(&body)
+        .await;
     (r.status_code().as_u16(), json_body(&r.text()))
 }
 
@@ -169,9 +182,14 @@ async fn signup_of_an_existing_email_changes_no_preference() {
 #[serial]
 async fn get_requires_authentication() {
     request::<App, _, _>(|request, _ctx| async move {
+        let guest = fetch_guest_csrf(&request).await;
         let r = request.get(PREFS).await;
         assert_eq!(r.status_code().as_u16(), 401);
-        let r = request.put(PREFS).json(&enable(true)).await;
+        let r = request
+            .put(PREFS)
+            .with_guest_csrf(&guest)
+            .json(&enable(true))
+            .await;
         assert_eq!(r.status_code().as_u16(), 401);
     })
     .await;

@@ -38,8 +38,10 @@ x-app-env: &app-env
   FRONTEND_URL: ${FRONTEND_URL:?set FRONTEND_URL}
   CONTACT_URL: ${CONTACT_URL:-https://www.facebook.com/groups/1829595901579920}
   LOG_LEVEL: ${LOG_LEVEL:-info}
-  JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+  CSRF_SECRET: ${CSRF_SECRET:?set CSRF_SECRET}
   UNSUBSCRIBE_TOKEN_SECRET: ${UNSUBSCRIBE_TOKEN_SECRET:?set UNSUBSCRIBE_TOKEN_SECRET}
+  CORS_ENABLED: ${CORS_ENABLED:-false}
+  CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-}
   # DATABASE_URL: least-privilege DML role. QUEUE_URL: the queue owner. TLS defaults to `require`.
   DATABASE_URL: postgres://app_runtime:${APP_RUNTIME_PASSWORD:?set APP_RUNTIME_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}
   QUEUE_URL: postgres://app_queue:${APP_QUEUE_PASSWORD:?set APP_QUEUE_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}

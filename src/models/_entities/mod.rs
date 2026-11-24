@@ -23,4 +23,5 @@ pub mod speaker_session_feedbacks;
 pub mod speaker_submission_files;
 pub mod speaker_submissions;
 pub mod user_avatars;
+pub mod user_sessions;
 pub mod users;

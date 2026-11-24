@@ -7,6 +7,8 @@ pub mod admin_users;
 pub mod auth_email;
 pub mod avatar_codec;
 pub mod avatars;
+pub mod cookies;
+pub mod csrf;
 pub mod email_notifications;
 pub mod email_ownership_policies;
 pub mod event_banners;

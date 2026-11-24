@@ -55,18 +55,18 @@ async fn ticket_and_check_in_bola_rbac_revocation_and_log_hygiene() {
 
         let reg_r = request
             .post(&format!("/api/v1/events/{event_pid}/registrations"))
-            .authorization_bearer(&holder_token)
+            .with_session(&holder_token)
             .json(&json!({ "reason": "Security test attendee registration." }))
             .await;
         let reg_id = json_body(&reg_r.text())["id"].as_str().unwrap().to_string();
         request
             .post(&format!("/api/v1/admin/registrations/{reg_id}/approve"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
 
         let own_tkt = request
             .get(&format!("/api/v1/me/participations/{reg_id}/ticket"))
-            .authorization_bearer(&holder_token)
+            .with_session(&holder_token)
             .await;
         assert_eq!(own_tkt.status_code(), 200);
         let ticket_code = json_body(&own_tkt.text())["ticket_id"]
@@ -74,6 +74,8 @@ async fn ticket_and_check_in_bola_rbac_revocation_and_log_hygiene() {
             .unwrap()
             .to_string();
 
+        let guest = crate::support::fetch_guest_csrf(&request).await;
+        use crate::support::TestRequestSessionExt;
         // 1. Guests receive 401 across all three endpoints (`Cache-Control: no-store`).
         for resp in [
             request
@@ -81,6 +83,7 @@ async fn ticket_and_check_in_bola_rbac_revocation_and_log_hygiene() {
                 .await,
             request
                 .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
+                .with_guest_csrf(&guest)
                 .json(&json!({ "method": "manual", "ticket_id": ticket_code }))
                 .await,
             request
@@ -102,7 +105,7 @@ async fn ticket_and_check_in_bola_rbac_revocation_and_log_hygiene() {
             for target in [reg_id.as_str(), UNKNOWN, "not-a-uuid"] {
                 let r = request
                     .get(&format!("/api/v1/me/participations/{target}/ticket"))
-                    .authorization_bearer(tok)
+                    .with_session(tok)
                     .await;
                 assert_eq!(r.status_code(), 404);
                 assert!(!r.text().contains(&reg_id));
@@ -115,7 +118,7 @@ async fn ticket_and_check_in_bola_rbac_revocation_and_log_hygiene() {
         // 3. Regular users cannot POST or GET admin check-ins -> 403 `forbidden`.
         let user_post = request
             .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&intruder_token)
+            .with_session(&intruder_token)
             .json(&json!({ "method": "manual", "ticket_id": ticket_code }))
             .await;
         assert_eq!(user_post.status_code(), 403);
@@ -123,12 +126,12 @@ async fn ticket_and_check_in_bola_rbac_revocation_and_log_hygiene() {
 
         let user_get = request
             .get(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&intruder_token)
+            .with_session(&intruder_token)
             .await;
         assert_eq!(user_get.status_code(), 403);
         assert_eq!(json_body(&user_get.text())["error"], "forbidden");
 
-        // 4. Demoted admin -> 403 `forbidden` (or 401 if tv bumped); suspended admin -> 403 `account_suspended`; stale token -> 401!
+        // 4. Demoted admin -> 403 `forbidden`; suspended admin -> 403 `account_suspended`; revoked session -> 401!
         execute(
             &ctx,
             "UPDATE users SET role = 'user' WHERE id = $1",
@@ -137,7 +140,7 @@ async fn ticket_and_check_in_bola_rbac_revocation_and_log_hygiene() {
         .await;
         let demoted_post = request
             .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&demote_token)
+            .with_session(&demote_token)
             .json(&json!({ "method": "manual", "ticket_id": ticket_code }))
             .await;
         assert_eq!(demoted_post.status_code(), 403);
@@ -151,7 +154,7 @@ async fn ticket_and_check_in_bola_rbac_revocation_and_log_hygiene() {
         .await;
         let susp_post = request
             .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&susp_admin_token)
+            .with_session(&susp_admin_token)
             .json(&json!({ "method": "manual", "ticket_id": ticket_code }))
             .await;
         assert_eq!(susp_post.status_code(), 403);
@@ -163,9 +166,15 @@ async fn ticket_and_check_in_bola_rbac_revocation_and_log_hygiene() {
             vec![admin_demote.id.into()],
         )
         .await;
+        execute(
+            &ctx,
+            "UPDATE user_sessions SET revoked_at = now(), revoked_reason = 'role_changed' WHERE user_id = $1 AND revoked_at IS NULL",
+            vec![admin_demote.id.into()],
+        )
+        .await;
         let stale_post = request
             .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&demote_token)
+            .with_session(&demote_token)
             .json(&json!({ "method": "manual", "ticket_id": ticket_code }))
             .await;
         assert_eq!(stale_post.status_code(), 401);
@@ -174,21 +183,21 @@ async fn ticket_and_check_in_bola_rbac_revocation_and_log_hygiene() {
         log_capture::start();
         let _ = request
             .get(&format!("/api/v1/me/participations/{reg_id}/ticket"))
-            .authorization_bearer(&holder_token)
+            .with_session(&holder_token)
             .await;
         let ok = request
             .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "method": "qr", "qr_payload": format!("EH1:{ticket_code}") }))
             .await;
         let _ = request
             .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "method": "manual", "ticket_id": "BAD-SECRET-TICKET-99" }))
             .await;
         let _ = request
             .get(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         let combined_logs = log_capture::stop();
         assert_eq!(ok.status_code(), 201);
@@ -198,8 +207,10 @@ async fn ticket_and_check_in_bola_rbac_revocation_and_log_hygiene() {
             "BAD-SECRET-TICKET-99",
             "Secret Holder Name",
             "sec-holder-secret@example.test",
-            admin_token.as_str(),
-            holder_token.as_str(),
+            admin_token.secret.as_str(),
+            admin_token.csrf_token.as_str(),
+            holder_token.secret.as_str(),
+            holder_token.csrf_token.as_str(),
         ] {
             assert!(
                 !combined_logs.contains(forbidden_secret),

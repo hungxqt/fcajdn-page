@@ -1472,27 +1472,26 @@ async fn test_b06_04_valid_roles_user_and_admin_accepted() {
 
 #[tokio::test]
 #[serial]
-async fn test_b06_05_token_version_bump_invalidates_jwt() {
+async fn test_b06_05_session_revocation_and_token_version_bump_invalidate_session() {
     run_test(|server, ctx| async move {
         let user = create_test_user(&ctx, "user").await;
-        let client = TestClient::new(&server, Some(&user.token));
+        let client = TestClient::new(&server, Some(&user.session));
 
-        // 1. Initial request with token succeeds
+        // 1. Initial request with active session succeeds
         let me_ok = client.get("/api/v1/me").await;
         assert_status_code(&me_ok, 200);
 
-        // 2. Increment token_version in database
-        let bump_stmt = Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            "UPDATE users SET token_version = token_version + 1 WHERE id = $1",
-            vec![user.id.into()],
-        );
-        ctx.db
-            .execute_raw(bump_stmt)
+        // 2. Revoke sessions + bump token_version via logout_all service
+        let model =
+            event_platform::models::users::Model::find_by_pid(&ctx.db, &user.pid.to_string())
+                .await
+                .expect("find user");
+        let actor = model.to_actor().expect("to_actor");
+        event_platform::services::identity::logout_all(&ctx, &actor)
             .await
-            .expect("bump token_version");
+            .expect("logout_all");
 
-        // 3. Subsequent request with previous JWT must return 401 unauthorized
+        // 3. Subsequent request with previous session cookie must return 401 unauthorized
         let me_unauth = client.get("/api/v1/me").await;
         assert_status_code(&me_unauth, 401);
     })

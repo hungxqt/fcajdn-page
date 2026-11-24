@@ -815,6 +815,7 @@ mod tests {
             feedback: Default::default(),
             event_banners: Default::default(),
             admin_manual_email: Default::default(),
+            auth_session: Default::default(),
         }
     }
 
