@@ -183,3 +183,87 @@ async fn metrics_endpoint_exports_all_families_zero_pii_and_records_http_counts(
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn metrics_endpoint_exports_resilient_auth_families_with_zero_pii_or_secrets() {
+    use serde_json::json;
+
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "auth-metrics@example.test", TEST_PASSWORD, true).await;
+        let guest = crate::support::fetch_guest_csrf(&request).await;
+
+        // Exercise bootstrap (guest), retry header on bootstrap, login (invalid & success),
+        // CSRF failure (missing header -> 403), and session-recovery match on bootstrap.
+        let boot_retry = request
+            .get("/api/v1/auth/bootstrap")
+            .add_header("x-auth-attempt", "2")
+            .await;
+        assert_eq!(boot_retry.status_code(), 200);
+
+        let bad_login = request
+            .post("/api/v1/auth/login")
+            .add_header("origin", crate::support::TEST_ORIGIN)
+            .add_header("cookie", format!("{}={}", guest.cookie_name, guest.pre_id))
+            .add_header("x-csrf-token", &guest.csrf_token)
+            .json(&json!({ "email": user.email, "password": "WrongPassword123!" }))
+            .await;
+        assert_eq!(bad_login.status_code(), 401);
+
+        let csrf_fail = request
+            .post("/api/v1/auth/login")
+            .add_header("origin", crate::support::TEST_ORIGIN)
+            .json(&json!({ "email": user.email, "password": TEST_PASSWORD }))
+            .await;
+        assert_eq!(csrf_fail.status_code(), 403);
+
+        let ok_login = request
+            .post("/api/v1/auth/login")
+            .add_header("origin", crate::support::TEST_ORIGIN)
+            .add_header("cookie", format!("{}={}", guest.cookie_name, guest.pre_id))
+            .add_header("x-csrf-token", &guest.csrf_token)
+            .add_header("x-login-attempt-id", "metrics-attempt-correlation-1")
+            .json(&json!({ "email": user.email, "password": TEST_PASSWORD }))
+            .await;
+        assert_eq!(ok_login.status_code(), 200);
+        let sess = crate::support::extract_session_from_login_response(&ok_login, "eh_session");
+
+        let boot_matched = request
+            .get("/api/v1/auth/bootstrap")
+            .add_header("cookie", sess.cookie_value())
+            .add_header("x-login-attempt-id", "metrics-attempt-correlation-1")
+            .await;
+        assert_eq!(boot_matched.status_code(), 200);
+
+        if let Some(cache) = ctx.shared_store.get::<Arc<MetricsSnapshotCache>>() {
+            cache.invalidate().await;
+        }
+        let metrics = request.get("/_metrics").await;
+        assert_eq!(metrics.status_code(), 200);
+        let body = metrics.text();
+
+        assert!(!body.contains("auth-metrics@example.test"));
+        assert!(!body.contains("metrics-attempt-correlation-1"));
+        assert!(!body.contains(&sess.secret));
+        assert!(!body.contains(&guest.csrf_token));
+
+        for prefix in [
+            "event_platform_auth_bootstrap_total{outcome=\"authenticated\"} ",
+            "event_platform_auth_bootstrap_total{outcome=\"guest\"} ",
+            "event_platform_auth_bootstrap_duration_seconds_bucket{le=\"+Inf\"} ",
+            "event_platform_auth_login_total{outcome=\"authenticated\"} ",
+            "event_platform_auth_login_total{outcome=\"invalid_credentials\"} ",
+            "event_platform_auth_login_duration_seconds_bucket{le=\"+Inf\"} ",
+            "event_platform_auth_csrf_initialization_failures_total{reason=\"missing_header\"} ",
+            "event_platform_auth_retry_total{endpoint=\"bootstrap\"} ",
+            "event_platform_auth_session_recovery_total{outcome=\"matched\"} ",
+            "event_platform_auth_rate_limited_total{scope=\"auth_ip\"} ",
+        ] {
+            assert!(
+                body.contains(prefix),
+                "missing metric `{prefix}` in /_metrics:\n{body}"
+            );
+        }
+    })
+    .await;
+}

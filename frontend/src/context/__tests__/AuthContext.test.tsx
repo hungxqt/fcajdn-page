@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -85,14 +86,23 @@ class MockBroadcastChannel {
 
 const originalBroadcastChannel = globalThis.BroadcastChannel;
 
-function AuthProbe() {
-  const { user, status, loading, login, logout, logoutAll, refreshUser } = useAuth();
+function AuthProbe({ onOutcome }: { onOutcome?: (value: unknown) => void }) {
+  const { user, status, authPhase, loading, login, logout, logoutAll, refreshUser } = useAuth();
   return (
     <div>
       <div data-testid="auth-status">{status}</div>
+      <div data-testid="auth-phase">{authPhase}</div>
       <div data-testid="auth-loading">{String(loading)}</div>
       <div data-testid="auth-user">{user ? `${user.email}:${user.role}` : 'none'}</div>
-      <button type="button" onClick={() => void login('member@example.com', 'Password123!')}>
+      <button
+        type="button"
+        onClick={() => {
+          login('member@example.com', 'Password123!').then(
+            (res) => onOutcome?.(res),
+            (err) => onOutcome?.(err),
+          );
+        }}
+      >
         DoLogin
       </button>
       <button type="button" onClick={() => void logout()}>
@@ -108,7 +118,7 @@ function AuthProbe() {
   );
 }
 
-describe('AuthProvider, Guards & multi-tab BroadcastChannel sync', () => {
+describe('AuthProvider, bootstrap, recovery & multi-tab BroadcastChannel sync', () => {
   beforeEach(() => {
     clearCsrfToken();
     localStorage.clear();
@@ -127,14 +137,197 @@ describe('AuthProvider, Guards & multi-tab BroadcastChannel sync', () => {
     vi.restoreAllMocks();
   });
 
-  it('keeps RequireAuth in loading state until /api/v1/me settles, then allows authenticated or redirects unauthenticated', async () => {
-    let resolveMe!: (res: Response) => void;
-    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(
-      () =>
-        new Promise<Response>((resolve) => {
-          resolveMe = resolve;
-        }),
+  it('initializes with a single GET /api/v1/auth/bootstrap under StrictMode and completes login in 2 requests', async () => {
+    const member = makeUser();
+    const calls: Array<{ url: string; method: string; attemptId: string | null }> = [];
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      const attemptId = new Headers(init?.headers).get('X-Login-Attempt-Id');
+      calls.push({ url, method, attemptId });
+
+      if (url === '/api/v1/auth/bootstrap') {
+        return new Response(
+          JSON.stringify({ authenticated: false, user: null, csrf_token: 'p.boot-token' }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/auth/login') {
+        expect(new Headers(init?.headers).get('X-CSRF-Token')).toBe('p.boot-token');
+        expect(attemptId).toBeTruthy();
+        return new Response(
+          JSON.stringify({ csrf_token: 'a.session-token', user: member }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <StrictMode>
+        <MemoryRouter>
+          <AuthProvider>
+            <AuthProbe />
+          </AuthProvider>
+        </MemoryRouter>
+      </StrictMode>,
     );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-phase')).toHaveTextContent('guest');
+    });
+    expect(getCachedCsrfToken()).toBe('p.boot-token');
+
+    fireEvent.click(screen.getByRole('button', { name: 'DoLogin' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-status')).toHaveTextContent('authenticated');
+    });
+
+    expect(calls.map((c) => c.url)).toEqual(['/api/v1/auth/bootstrap', '/api/v1/auth/login']);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(getCachedCsrfToken()).toBe('a.session-token');
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('reconciles ambiguous login network error using X-Login-Attempt-Id and completes only when attempt_matched is true', async () => {
+    const member = makeUser({ id: 'user-rec', email: 'recovered@example.com' });
+    let capturedAttemptId: string | null = null;
+    let outcome: unknown = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const attemptId = new Headers(init?.headers).get('X-Login-Attempt-Id');
+      if (url === '/api/v1/auth/bootstrap' && !attemptId) {
+        return new Response(
+          JSON.stringify({ authenticated: false, user: null, csrf_token: 'p.boot' }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/auth/login') {
+        capturedAttemptId = attemptId;
+        throw new TypeError('Failed to fetch');
+      }
+      if (url === '/api/v1/auth/bootstrap' && attemptId) {
+        expect(attemptId).toBe(capturedAttemptId);
+        return new Response(
+          JSON.stringify({
+            authenticated: true,
+            user: member,
+            csrf_token: 'a.recovered-csrf',
+            attempt_matched: true,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <AuthProbe onOutcome={(res) => { outcome = res; }} />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-phase')).toHaveTextContent('guest');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'DoLogin' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-status')).toHaveTextContent('authenticated');
+    });
+    expect(screen.getByTestId('auth-user')).toHaveTextContent('recovered@example.com:user');
+    expect(getCachedCsrfToken()).toBe('a.recovered-csrf');
+    expect(outcome).toMatchObject({ status: 'authenticated', user: { id: 'user-rec' } });
+  });
+
+  it('refuses auto-completing when attempt_matched is false or mfa_pending is true after dropped login response', async () => {
+    let scenario: 'stale_session' | 'mfa_pending' = 'stale_session';
+    let outcome: unknown = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const attemptId = new Headers(init?.headers).get('X-Login-Attempt-Id');
+      if (url === '/api/v1/auth/bootstrap' && !attemptId) {
+        return new Response(
+          JSON.stringify({ authenticated: false, user: null, csrf_token: 'p.boot' }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/auth/login') {
+        throw new TypeError('network reset');
+      }
+      if (url === '/api/v1/auth/bootstrap' && attemptId) {
+        if (scenario === 'stale_session') {
+          return new Response(
+            JSON.stringify({
+              authenticated: true,
+              user: makeUser({ email: 'other-tab@example.com' }),
+              csrf_token: 'a.other',
+              attempt_matched: false,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            authenticated: false,
+            user: null,
+            csrf_token: 'p.still-preauth',
+            attempt_matched: false,
+            mfa_pending: true,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <AuthProbe onOutcome={(res) => { outcome = res; }} />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-phase')).toHaveTextContent('guest');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'DoLogin' }));
+    await waitFor(() => {
+      expect(outcome).toMatchObject({ code: 'auth_outcome_uncertain' });
+    });
+    expect(screen.getByTestId('auth-status')).toHaveTextContent('unauthenticated');
+
+    scenario = 'mfa_pending';
+    outcome = null;
+    fireEvent.click(screen.getByRole('button', { name: 'DoLogin' }));
+    await waitFor(() => {
+      expect(outcome).toMatchObject({ code: 'auth_outcome_uncertain' });
+    });
+    expect(screen.getByTestId('auth-status')).toHaveTextContent('unauthenticated');
+  });
+
+  it('keeps RequireAuth in loading state until fallback /api/v1/me settles, then allows authenticated or redirects unauthenticated', async () => {
+    let resolveMe!: (res: Response) => void;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/bootstrap') {
+        return new Response('Not Found', { status: 404 });
+      }
+      if (url === '/api/v1/auth/csrf') {
+        return new Response(JSON.stringify({ csrf_token: 'p.fallback' }), { status: 200 });
+      }
+      return new Promise<Response>((resolve) => {
+        resolveMe = resolve;
+      });
+    });
 
     render(
       <MemoryRouter initialEntries={['/me']}>
@@ -163,17 +356,22 @@ describe('AuthProvider, Guards & multi-tab BroadcastChannel sync', () => {
     });
 
     await act(async () => {
-      resolveMe(
-        new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 }),
-      );
+      resolveMe(new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 }));
     });
 
     expect(await screen.findByTestId('login-screen')).toBeInTheDocument();
   });
 
-  it('waits for RequireAdmin and renders admin content or access denied based on server /me', async () => {
+  it('waits for RequireAdmin and renders admin content or access denied based on server state', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(JSON.stringify(makeUser({ role: 'user' })), { status: 200 }),
+      new Response(
+        JSON.stringify({
+          authenticated: true,
+          user: makeUser({ role: 'user' }),
+          csrf_token: 'a.user-token',
+        }),
+        { status: 200 },
+      ),
     );
 
     render(
@@ -194,7 +392,9 @@ describe('AuthProvider, Guards & multi-tab BroadcastChannel sync', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText(/The admin area is only available to admin accounts/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/The admin area is only available to admin accounts/i),
+    ).toBeInTheDocument();
     expect(screen.queryByTestId('admin-area')).not.toBeInTheDocument();
   });
 
@@ -202,19 +402,28 @@ describe('AuthProvider, Guards & multi-tab BroadcastChannel sync', () => {
     let call = 0;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/me') {
+      if (url === '/api/v1/auth/bootstrap') {
         call += 1;
-        if (call === 1) {
-          return new Response(JSON.stringify({ error: 'service_unavailable', description: 'DB down' }), {
-            status: 503,
-          });
+        if (call <= 3) {
+          return new Response(
+            JSON.stringify({ error: 'service_unavailable', description: 'DB down' }),
+            { status: 503, headers: { 'Retry-After': '0' } },
+          );
         }
-        if (call === 2) {
-          return new Response(JSON.stringify(makeUser()), { status: 200 });
+        if (call === 4) {
+          return new Response(
+            JSON.stringify({
+              authenticated: true,
+              user: makeUser(),
+              csrf_token: 'a.boot-ok',
+            }),
+            { status: 200 },
+          );
         }
-        return new Response(JSON.stringify({ error: 'service_unavailable', description: 'Outage' }), {
-          status: 503,
-        });
+        return new Response(
+          JSON.stringify({ error: 'service_unavailable', description: 'Outage' }),
+          { status: 503, headers: { 'Retry-After': '0' } },
+        );
       }
       return new Response('{}', { status: 404 });
     });
@@ -237,7 +446,7 @@ describe('AuthProvider, Guards & multi-tab BroadcastChannel sync', () => {
       </MemoryRouter>,
     );
 
-    // Initial 503 stays off /login and shows Retry
+    // Initial bounded retry exhaustion stays off /login and shows Retry
     expect(await screen.findByText(/Could not verify session/i)).toBeInTheDocument();
     expect(screen.queryByTestId('login-screen')).not.toBeInTheDocument();
 
@@ -261,29 +470,31 @@ describe('AuthProvider, Guards & multi-tab BroadcastChannel sync', () => {
     });
 
     const requests: Array<{ url: string; method: string }> = [];
-    let meAuthed = false;
+    let authed = false;
     const member = makeUser({ id: 'user-77', email: 'multi@example.com' });
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       const method = init?.method ?? 'GET';
       requests.push({ url, method });
-      if (url === '/api/v1/me') {
-        return meAuthed
-          ? new Response(JSON.stringify(member), { status: 200 })
-          : new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 });
-      }
-      if (url === '/api/v1/auth/csrf') {
-        return new Response(JSON.stringify({ csrf_token: 'p.pre-token' }), { status: 200 });
+      if (url === '/api/v1/auth/bootstrap') {
+        return new Response(
+          JSON.stringify({
+            authenticated: authed,
+            user: authed ? member : null,
+            csrf_token: authed ? 'a.boot-session' : 'p.pre-token',
+          }),
+          { status: 200 },
+        );
       }
       if (url === '/api/v1/auth/login') {
-        meAuthed = true;
+        authed = true;
         return new Response(JSON.stringify({ csrf_token: 'a.session-csrf', user: member }), {
           status: 200,
         });
       }
       if (url === '/api/v1/auth/logout' || url === '/api/v1/auth/logout-all') {
-        meAuthed = false;
+        authed = false;
         return new Response(null, { status: 204 });
       }
       return new Response('{}', { status: 404 });
@@ -317,24 +528,25 @@ describe('AuthProvider, Guards & multi-tab BroadcastChannel sync', () => {
     expect(screen.getByTestId('auth-status')).toHaveTextContent('unauthenticated');
     expect(getCachedCsrfToken()).toBeNull();
 
-    // Another tab logs in -> peerChannel broadcasts login -> this tab clears CSRF & calls /me
-    meAuthed = true;
-    setCsrfToken('stale-csrf');
+    // Another tab logs in -> peerChannel broadcasts login -> this tab refreshes via /bootstrap
+    authed = true;
+    setCsrfToken('p.stale-csrf');
     act(() => {
       peerChannel.postMessage({ type: 'login', userId: 'user-77' });
     });
     await waitFor(() => {
       expect(screen.getByTestId('auth-status')).toHaveTextContent('authenticated');
     });
-    expect(getCachedCsrfToken()).toBeNull();
+    expect(getCachedCsrfToken()).toBe('a.boot-session');
 
     // Local logoutAll revokes via backend and broadcasts logout
-    setCsrfToken('a.session-csrf');
     fireEvent.click(screen.getByRole('button', { name: 'DoLogoutAll' }));
     await waitFor(() => {
       expect(screen.getByTestId('auth-status')).toHaveTextContent('unauthenticated');
     });
-    expect(requests.some((r) => r.url === '/api/v1/auth/logout-all' && r.method === 'POST')).toBe(true);
+    expect(requests.some((r) => r.url === '/api/v1/auth/logout-all' && r.method === 'POST')).toBe(
+      true,
+    );
     expect(observerMessages.at(-1)).toEqual({ type: 'logout' });
     expect(getCachedCsrfToken()).toBeNull();
     peerChannel.close();

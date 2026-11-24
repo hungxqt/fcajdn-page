@@ -100,6 +100,32 @@ pub async fn create_with_meta<C: ConnectionTrait>(
     auth_method: &str,
     device_label: Option<&str>,
 ) -> Result<CreatedSession, AppError> {
+    create_with_meta_and_attempt(
+        db,
+        user_id,
+        ttl_seconds,
+        max_lifetime_seconds,
+        auth_method,
+        device_label,
+        None,
+    )
+    .await
+}
+
+/// Create a new persisted login session with explicit metadata and optional login-attempt
+/// correlation hash (used by `GET /api/v1/auth/bootstrap` safe recovery).
+///
+/// # Errors
+/// Propagates database insert errors or invalid duration bounds.
+pub async fn create_with_meta_and_attempt<C: ConnectionTrait>(
+    db: &C,
+    user_id: i64,
+    ttl_seconds: u64,
+    max_lifetime_seconds: u64,
+    auth_method: &str,
+    device_label: Option<&str>,
+    login_attempt_hash: Option<&str>,
+) -> Result<CreatedSession, AppError> {
     let ttl_i64 = i64::try_from(ttl_seconds)
         .map_err(|_| AppError::Internal("session ttl_seconds out of range".to_string()))?;
     let max_i64 = i64::try_from(max_lifetime_seconds.max(ttl_seconds))
@@ -122,6 +148,7 @@ pub async fn create_with_meta<C: ConnectionTrait>(
         auth_method: Set(auth_method.to_string()),
         device_label: Set(sanitize_device_label(device_label)),
         max_expires_at: Set(max_expires_at),
+        login_attempt_hash: Set(login_attempt_hash.map(ToString::to_string)),
         ..Default::default()
     }
     .insert(db)

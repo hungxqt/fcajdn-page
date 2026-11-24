@@ -185,12 +185,15 @@ async fn login_finish(
             .and_then(|v| v.to_str().ok()),
     );
 
-    let res = webauthn::finish_authentication(
+    let attempt_hash = crate::services::csrf::parse_login_attempt_hash(&headers);
+
+    let res = webauthn::finish_authentication_with_attempt(
         &ctx,
         params.challenge_id,
         &params.credential,
         replaced_hash.as_deref(),
         device_label.as_deref(),
+        attempt_hash.as_deref(),
     )
     .await?;
     let body = LoginResponse::new(&res);

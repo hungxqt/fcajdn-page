@@ -154,6 +154,24 @@ pub struct CsrfTokenResponse {
     pub csrf_token: String,
 }
 
+/// Consolidated session & CSRF initialization response returned by `GET /api/v1/auth/bootstrap`.
+///
+/// Always paired with `Cache-Control: no-store` and `Vary: Cookie`. Never exposes internal session
+/// identifiers or authentication secrets; `attempt_matched` is only included when the caller
+/// provides `X-Login-Attempt-Id` during ambiguous login recovery.
+#[derive(Debug, Serialize, Deserialize, TS)]
+pub struct AuthBootstrapResponse {
+    pub authenticated: bool,
+    pub user: Option<UserView>,
+    pub csrf_token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub attempt_matched: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mfa_pending: Option<bool>,
+}
+
 #[derive(Debug, Serialize, Deserialize, TS)]
 pub struct MessageResponse {
     pub message: String,

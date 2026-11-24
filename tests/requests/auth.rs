@@ -1082,3 +1082,375 @@ async fn resend_verification_sets_purpose_and_is_noop_for_manual_and_legacy_acco
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn bootstrap_guest_reuses_cookie_correlates_attempt_and_avoids_extending_session() {
+    use axum::http::header;
+    use chrono::Utc;
+    use event_platform::models::_entities::user_sessions;
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "boot-reuse@example.test", TEST_PASSWORD, true).await;
+
+        // 1. First guest GET /bootstrap mints eh_csrf_pre + no-store + Vary: Cookie.
+        let boot1 = request.get("/api/v1/auth/bootstrap").await;
+        assert_eq!(boot1.status_code(), 200, "{}", boot1.text());
+        assert_eq!(
+            boot1.header(header::CACHE_CONTROL).to_str().unwrap(),
+            "no-store"
+        );
+        let vary_val = boot1
+            .header(header::VARY)
+            .to_str()
+            .unwrap()
+            .to_ascii_lowercase();
+        assert!(vary_val.contains("cookie"), "Vary={vary_val}");
+        let body1 = json_body(&boot1.text());
+        assert_eq!(body1["authenticated"], false);
+        assert!(body1["user"].is_null());
+        let csrf1 = body1["csrf_token"].as_str().unwrap().to_string();
+        assert!(csrf1.starts_with("p."), "expected p.* token, got {csrf1}");
+        assert!(body1.get("attempt_matched").is_none());
+
+        let cookies1 = crate::support::all_set_cookies(&boot1);
+        let pre_cookie = crate::support::extract_cookie_value(&cookies1, "eh_csrf_pre")
+            .expect("first guest bootstrap must set eh_csrf_pre");
+
+        // 2. Second guest GET /bootstrap with valid eh_csrf_pre reuses cookie (no Set-Cookie).
+        let boot2 = request
+            .get("/api/v1/auth/bootstrap")
+            .add_header("cookie", format!("eh_csrf_pre={pre_cookie}"))
+            .await;
+        assert_eq!(boot2.status_code(), 200);
+        let body2 = json_body(&boot2.text());
+        assert_eq!(body2["authenticated"], false);
+        assert!(body2["csrf_token"].as_str().unwrap().starts_with("p."));
+        assert!(
+            crate::support::find_set_cookie_header(
+                &crate::support::all_set_cookies(&boot2),
+                "eh_csrf_pre"
+            )
+            .is_none(),
+            "valid pre-auth cookie must be reused without re-issuing Set-Cookie"
+        );
+
+        // 3. Corrupted eh_csrf_pre cookie recovers by issuing a fresh cookie cleanly.
+        let boot_bad = request
+            .get("/api/v1/auth/bootstrap")
+            .add_header("cookie", "eh_csrf_pre=corrupted-invalid-cookie")
+            .await;
+        assert_eq!(boot_bad.status_code(), 200);
+        assert!(
+            crate::support::extract_cookie_value(
+                &crate::support::all_set_cookies(&boot_bad),
+                "eh_csrf_pre"
+            )
+            .is_some(),
+            "corrupted pre-auth cookie must mint a fresh eh_csrf_pre"
+        );
+
+        // 4. Sign in with p.* + X-Login-Attempt-Id, then verify /bootstrap returns a.*, attempt_matched,
+        // and leaves expires_at / pid untouched.
+        let attempt_id = "attempt-correlation-bootstrap-01";
+        let login_res = request
+            .post("/api/v1/auth/login")
+            .add_header("origin", crate::support::TEST_ORIGIN)
+            .add_header("cookie", format!("eh_csrf_pre={pre_cookie}"))
+            .add_header("x-csrf-token", csrf1)
+            .add_header("x-login-attempt-id", attempt_id)
+            .json(&json!({ "email": user.email, "password": TEST_PASSWORD }))
+            .await;
+        assert_eq!(login_res.status_code(), 200, "{}", login_res.text());
+        let sess = crate::support::extract_session_from_login_response(&login_res, "eh_session");
+        assert!(sess.csrf_token.starts_with("a."));
+
+        let row_before = user_sessions::Entity::find()
+            .filter(user_sessions::Column::UserId.eq(user.id))
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .expect("session row created");
+        assert!(row_before.login_attempt_hash.is_some());
+
+        let boot_auth = request
+            .get("/api/v1/auth/bootstrap")
+            .add_header("cookie", sess.cookie_value())
+            .add_header("x-login-attempt-id", attempt_id)
+            .await;
+        assert_eq!(boot_auth.status_code(), 200);
+        assert_eq!(
+            boot_auth.header(header::CACHE_CONTROL).to_str().unwrap(),
+            "no-store"
+        );
+        let auth_json = json_body(&boot_auth.text());
+        assert_eq!(auth_json["authenticated"], true);
+        assert_eq!(auth_json["user"]["email"], user.email);
+        assert!(auth_json["csrf_token"].as_str().unwrap().starts_with("a."));
+        assert_eq!(auth_json["attempt_matched"], true);
+        assert!(
+            crate::support::all_set_cookies(&boot_auth).is_empty(),
+            "bootstrap must not rotate or extend session cookie"
+        );
+
+        let row_after = user_sessions::Entity::find_by_id(row_before.id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row_before.pid, row_after.pid);
+        assert_eq!(row_before.expires_at, row_after.expires_at);
+        assert!(row_after.expires_at > Utc::now().fixed_offset());
+
+        // Mismatched attempt header on active session reports attempt_matched: false.
+        let boot_mismatch = request
+            .get("/api/v1/auth/bootstrap")
+            .add_header("cookie", sess.cookie_value())
+            .add_header("x-login-attempt-id", "attempt-mismatch-9999")
+            .await;
+        assert_eq!(json_body(&boot_mismatch.text())["attempt_matched"], false);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn bootstrap_clears_expired_revoked_suspended_sessions_and_isolates_mfa_pending() {
+    use crate::support::{
+        all_set_cookies, extract_cookie_value, find_set_cookie_header, TestRequestSessionExt,
+    };
+    use event_platform::services::totp_mfa::{totp_code_for_step, TotpSecret, TOTP_PERIOD_SECONDS};
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+
+    request::<App, _, _>(|request, ctx| async move {
+        // 1. Revoked session clears cookie and downgrades to guest pre-auth token.
+        let rev_user = create_user(&ctx, "boot-revoked@example.test", TEST_PASSWORD, true).await;
+        let rev_sess = crate::support::login(&request, &rev_user.email, TEST_PASSWORD).await;
+        assert_eq!(
+            request
+                .post("/api/v1/auth/logout")
+                .with_session(&rev_sess)
+                .await
+                .status_code(),
+            204
+        );
+        let rev_boot = request
+            .get("/api/v1/auth/bootstrap")
+            .add_header("cookie", rev_sess.cookie_value())
+            .await;
+        assert_eq!(rev_boot.status_code(), 200);
+        assert_eq!(json_body(&rev_boot.text())["authenticated"], false);
+        let rev_cookies = all_set_cookies(&rev_boot);
+        assert!(
+            find_set_cookie_header(&rev_cookies, "eh_session")
+                .is_some_and(|c| c.contains("Max-Age=0")),
+            "revoked cookie must be cleared: {rev_cookies:?}"
+        );
+        assert!(extract_cookie_value(&rev_cookies, "eh_csrf_pre").is_some());
+
+        // 2. Expired session clears cookie and downgrades to guest.
+        let exp_user = create_user(&ctx, "boot-expired@example.test", TEST_PASSWORD, true).await;
+        let exp_sess = crate::support::login(&request, &exp_user.email, TEST_PASSWORD).await;
+        ctx.db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE user_sessions SET created_at = now() - interval '2 hours', expires_at = now() - interval '10 minutes' WHERE user_id = $1",
+                [exp_user.id.into()],
+            ))
+            .await
+            .unwrap();
+        let exp_boot = request
+            .get("/api/v1/auth/bootstrap")
+            .add_header("cookie", exp_sess.cookie_value())
+            .await;
+        assert_eq!(json_body(&exp_boot.text())["authenticated"], false);
+        assert!(
+            find_set_cookie_header(&all_set_cookies(&exp_boot), "eh_session")
+                .is_some_and(|c| c.contains("Max-Age=0"))
+        );
+
+        // 3. Suspended account clears session cookie and does not return authenticated user.
+        let susp_user = create_user(&ctx, "boot-susp@example.test", TEST_PASSWORD, true).await;
+        let susp_sess = crate::support::login(&request, &susp_user.email, TEST_PASSWORD).await;
+        ctx.db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE users SET status = 'suspended', status_reason = 'Policy violation', status_changed_at = now() WHERE id = $1",
+                [susp_user.id.into()],
+            ))
+            .await
+            .unwrap();
+        let susp_boot = request
+            .get("/api/v1/auth/bootstrap")
+            .add_header("cookie", susp_sess.cookie_value())
+            .await;
+        assert_eq!(json_body(&susp_boot.text())["authenticated"], false);
+        assert!(
+            find_set_cookie_header(&all_set_cookies(&susp_boot), "eh_session")
+                .is_some_and(|c| c.contains("Max-Age=0"))
+        );
+
+        // 4. MFA-pending login does NOT mint an authenticated session on /bootstrap.
+        let mfa_user = create_user(&ctx, "boot-mfa@example.test", TEST_PASSWORD, true).await;
+        let mfa_sess = crate::support::login(&request, &mfa_user.email, TEST_PASSWORD).await;
+        let setup_res = request
+            .post("/api/v1/me/mfa/totp/setup")
+            .with_session(&mfa_sess)
+            .json(&json!({ "current_password": TEST_PASSWORD }))
+            .await;
+        assert_eq!(setup_res.status_code(), 200);
+        let b32 = json_body(&setup_res.text())["secret_base32"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // Decode base32 secret into 20 bytes cleanly.
+        let mut bits: u32 = 0;
+        let mut bit_count: u8 = 0;
+        let mut raw = Vec::with_capacity(20);
+        for ch in b32.bytes() {
+            if ch == b'=' {
+                break;
+            }
+            let val = match ch {
+                b'A'..=b'Z' => u32::from(ch - b'A'),
+                b'2'..=b'7' => u32::from(ch - b'2' + 26),
+                other => panic!("unexpected base32 byte {other}"),
+            };
+            bits = (bits << 5) | val;
+            bit_count += 5;
+            if bit_count >= 8 {
+                bit_count -= 8;
+                raw.push(((bits >> bit_count) & 0xff) as u8);
+            }
+        }
+        let secret = TotpSecret::from_bytes(raw.try_into().unwrap());
+        let ts_row = ctx
+            .db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT EXTRACT(EPOCH FROM now())::bigint AS ts",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        let step = ts_row.try_get::<i64>("", "ts").unwrap().div_euclid(TOTP_PERIOD_SECONDS);
+        let code = totp_code_for_step(&secret, step).unwrap();
+        let enable_res = request
+            .post("/api/v1/me/mfa/totp/enable")
+            .with_session(&mfa_sess)
+            .json(&json!({ "code": code }))
+            .await;
+        assert_eq!(enable_res.status_code(), 200);
+        let mfa_sess2 =
+            crate::support::extract_session_from_login_response(&enable_res, "eh_session");
+        assert_eq!(
+            request
+                .post("/api/v1/auth/logout")
+                .with_session(&mfa_sess2)
+                .await
+                .status_code(),
+            204
+        );
+
+        let guest = crate::support::fetch_guest_csrf(&request).await;
+        let mfa_login = request
+            .post("/api/v1/auth/login")
+            .with_guest_csrf(&guest)
+            .add_header("x-login-attempt-id", "mfa-pending-corr-01")
+            .json(&json!({ "email": mfa_user.email, "password": TEST_PASSWORD }))
+            .await;
+        assert_eq!(mfa_login.status_code(), 200);
+        assert_eq!(json_body(&mfa_login.text())["status"], "mfa_required");
+
+        let boot_mfa = request
+            .get("/api/v1/auth/bootstrap")
+            .add_header("cookie", format!("{}={}", guest.cookie_name, guest.pre_id))
+            .add_header("x-login-attempt-id", "mfa-pending-corr-01")
+            .await;
+        assert_eq!(boot_mfa.status_code(), 200);
+        let boot_mfa_json = json_body(&boot_mfa.text());
+        assert_eq!(boot_mfa_json["authenticated"], false);
+        assert!(boot_mfa_json["user"].is_null());
+        assert_ne!(boot_mfa_json["attempt_matched"], json!(true));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn bootstrap_returns_5xx_on_database_error_instead_of_guest() {
+    use event_platform::settings::AppSettings;
+    use loco_rs::{
+        app::Hooks,
+        boot::{create_app, StartMode},
+        environment::Environment,
+    };
+    use sea_orm::{ConnectionTrait, Database};
+
+    let mut cfg = App::load_config(&Environment::Test).await.unwrap();
+    let (base, query) = match cfg.database.uri.split_once('?') {
+        Some((b, q)) => (b, Some(q)),
+        None => (cfg.database.uri.as_str(), None),
+    };
+    let (prefix, _) = base.rsplit_once('/').unwrap();
+    let admin_url = match query {
+        Some(q) => format!("{prefix}/postgres?{q}"),
+        None => format!("{prefix}/postgres"),
+    };
+    let empty_db_name = "event_platform_test_boot_dberr";
+    let empty_url = match query {
+        Some(q) => format!("{prefix}/{empty_db_name}?{q}"),
+        None => format!("{prefix}/{empty_db_name}"),
+    };
+
+    let admin = Database::connect(&admin_url).await.unwrap();
+    let _ = admin
+        .execute_unprepared(&format!(
+            "DROP DATABASE IF EXISTS {empty_db_name} WITH (FORCE);"
+        ))
+        .await;
+    admin
+        .execute_unprepared(&format!("CREATE DATABASE {empty_db_name};"))
+        .await
+        .unwrap();
+
+    cfg.database.uri = empty_url;
+    cfg.database.dangerously_recreate = false;
+    cfg.database.auto_migrate = false;
+    cfg.database.dangerously_truncate = false;
+
+    let boot =
+        create_app::<App, migration::Migrator>(StartMode::ServerOnly, &Environment::Test, cfg)
+            .await
+            .expect("boot app with empty db");
+    let mut custom = (*AppSettings::get(&boot.app_context).unwrap()).clone();
+    custom.http_rate_limit.enabled = false;
+    boot.app_context
+        .shared_store
+        .insert(std::sync::Arc::new(custom));
+
+    let server = axum_test::TestServer::builder()
+        .mock_transport()
+        .build(boot.router.expect("router"))
+        .unwrap();
+
+    let resp = server
+        .get("/api/v1/auth/bootstrap")
+        .add_header("cookie", "eh_session=any-nonempty-token")
+        .await;
+    assert!(
+        resp.status_code().is_server_error(),
+        "database error during bootstrap must return 5xx, got {} ({})",
+        resp.status_code(),
+        resp.text()
+    );
+
+    drop(server);
+    drop(boot.app_context);
+    let _ = admin
+        .execute_unprepared(&format!(
+            "DROP DATABASE IF EXISTS {empty_db_name} WITH (FORCE);"
+        ))
+        .await;
+}

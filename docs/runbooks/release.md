@@ -9,7 +9,7 @@ Matches design section 14.6 and section 16.3.3.
 
 ## 1. Standard Zero-Downtime Release (`deploy/release.sh`)
 
-Use for application deploys and strictly additive migrations (for example, adding a nullable column or additive index such as `m20261306_000001_add_participation_user_event_index`):
+Use for application deploys and strictly additive migrations (for example, adding a nullable column or additive index such as `m20261306_000001_add_participation_user_event_index` or `m20261124_235900_add_auth_attempt_correlation`, keeping existing frontends/backends compatible across rolling restarts via `GET /api/v1/auth/bootstrap` and its `404`/`405` fallback to `/me` + `/auth/csrf`):
 
 ```bash
 ./deploy/release.sh --env-file deploy/.env.prod.local --s3

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
@@ -7,7 +7,9 @@ import { Input } from '../../components/ui/Input';
 import { Label } from '../../components/ui/Label';
 import { Alert } from '../../components/ui/Alert';
 import { useAuth } from '../../context/AuthContext';
-import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import { useRateLimitCooldown } from '../../hooks/useRateLimitCooldown';
+import { extractFieldErrors } from '../../lib/errors';
+import { guardImeEnterSubmit, presentAuthError } from '../../lib/formGuards';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail, validateName, validatePassword } from '../../lib/validation';
 
@@ -20,13 +22,31 @@ export function RegisterPage() {
   const [password, setPassword] = useState('');
   const [subscribe, setSubscribe] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorBanner, setErrorBanner] = useState<{
+    tone: 'warning' | 'destructive';
+    message: string;
+  } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [registeredEmail, setRegisteredEmail] = useState<string | null>(null);
 
+  const submitGuardRef = useRef(false);
+  const mountedRef = useRef(true);
+  const cooldown = useRateLimitCooldown();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      submitGuardRef.current = false;
+    };
+  }, []);
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
+    if (submitGuardRef.current || cooldown.isCoolingDown) {
+      return;
+    }
+    setErrorBanner(null);
 
     const localErrs: Record<string, string> = {};
     const nameErr = validateName(name);
@@ -39,6 +59,7 @@ export function RegisterPage() {
     setFieldErrors(localErrs);
     if (Object.keys(localErrs).length > 0) return;
 
+    submitGuardRef.current = true;
     setSubmitting(true);
     try {
       await register({
@@ -47,12 +68,24 @@ export function RegisterPage() {
         password,
         subscribe_event_announcements: subscribe,
       });
+      if (!mountedRef.current) return;
       setRegisteredEmail(email.trim());
     } catch (err) {
+      if (!mountedRef.current) return;
       setFieldErrors(extractFieldErrors(err));
-      setErrorMsg(getFriendlyErrorMessage(err));
+      const presented = presentAuthError(err);
+      if (presented.retryAfterSeconds !== null) {
+        cooldown.startCooldown(presented.retryAfterSeconds);
+      }
+      setErrorBanner({
+        tone: presented.tone,
+        message: presented.message,
+      });
     } finally {
-      setSubmitting(false);
+      submitGuardRef.current = false;
+      if (mountedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -60,13 +93,12 @@ export function RegisterPage() {
     return (
       <div className="auth-container">
         <Card>
-          <h1 className="page-title text-2xl!">
-            Check your inbox
-          </h1>
+          <h1 className="page-title text-2xl!">Check your inbox</h1>
           <Alert tone="success" className="mt-4">
-            Your registration request for <strong>{registeredEmail}</strong> has been received. Open the link in the verification email to activate your account before signing in.
+            Your registration request for <strong>{registeredEmail}</strong> has been received.
+            Open the link in the verification email to activate your account before signing in.
           </Alert>
-          <div className="flex items-center gap-2 mt-6">
+          <div className="mt-6 flex items-center gap-2">
             <Link to="/login" className="btn btn-primary">
               Go to sign in
             </Link>
@@ -79,18 +111,28 @@ export function RegisterPage() {
     );
   }
 
+  const bannerMessage =
+    errorBanner && cooldown.isCoolingDown
+      ? `${errorBanner.message} You can retry in ${cooldown.remainingSeconds}s.`
+      : errorBanner?.message;
+
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title text-2xl!">
-          Create an account
-        </h1>
+        <h1 className="page-title text-2xl!">Create an account</h1>
         <p className="page-subtitle">
           Use one account to register for events or submit speaker proposals for each event.
         </p>
 
-        <form className="form-stack mt-6" onSubmit={handleSubmit} noValidate>
-          {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
+        <form
+          className="form-stack mt-6"
+          onSubmit={handleSubmit}
+          onKeyDown={guardImeEnterSubmit}
+          noValidate
+        >
+          {bannerMessage ? (
+            <Alert tone={errorBanner?.tone ?? 'destructive'}>{bannerMessage}</Alert>
+          ) : null}
 
           <TextInput
             id="reg-name"
@@ -140,13 +182,22 @@ export function RegisterPage() {
             </Label>
           </div>
 
-          <Button type="submit" size="lg" loading={submitting} className="mt-2">
-            Register
+          <Button
+            type="submit"
+            size="lg"
+            loading={submitting}
+            disabled={cooldown.isCoolingDown}
+            className="mt-2"
+          >
+            {cooldown.isCoolingDown ? `Wait ${cooldown.remainingSeconds}s` : 'Register'}
           </Button>
 
           <div className="text-xs text-subtle">
             Already have an account?{' '}
-            <Link to="/login" className="ui-flex min-h-control-lg ui-items-center text-primary font-medium underline md:min-h-7">
+            <Link
+              to="/login"
+              className="ui-flex min-h-control-lg ui-items-center font-medium text-primary underline md:min-h-7"
+            >
               Sign in now
             </Link>
           </div>

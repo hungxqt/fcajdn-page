@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { KeyRound } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Card } from '../../components/ui/Card';
@@ -6,8 +6,10 @@ import { TextInput } from '../../components/ui/FormFields';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { useAuth } from '../../context/AuthContext';
+import { useRateLimitCooldown } from '../../hooks/useRateLimitCooldown';
 import { ApiError, apiFetch, beginPasskeyLogin, finishPasskeyLogin } from '../../lib/api';
-import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import { extractFieldErrors } from '../../lib/errors';
+import { createClientAttemptId, guardImeEnterSubmit, presentAuthError } from '../../lib/formGuards';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail } from '../../lib/validation';
 import {
@@ -24,9 +26,24 @@ function sanitizeRedirectTarget(raw: unknown): string {
   return raw;
 }
 
+interface LoginErrorBanner {
+  tone: 'warning' | 'destructive';
+  message: string;
+  isUncertainOutcome: boolean;
+}
+
 export function LoginPage() {
   useDocumentTitle('Sign in');
-  const { login, completeMfaLogin, completePasskeyLogin, deactivatedReason, clearDeactivatedFlag } = useAuth();
+  const {
+    authPhase,
+    login,
+    completeMfaLogin,
+    completePasskeyLogin,
+    reconcilePasskeyLogin,
+    refreshUser,
+    deactivatedReason,
+    clearDeactivatedFlag,
+  } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const navState = location.state as { from?: string; accountDeactivated?: boolean } | null;
@@ -36,7 +53,8 @@ export function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [checkingSession, setCheckingSession] = useState(false);
+  const [errorBanner, setErrorBanner] = useState<LoginErrorBanner | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [needsVerification, setNeedsVerification] = useState(false);
   const [resending, setResending] = useState(false);
@@ -53,89 +71,213 @@ export function LoginPage() {
   });
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const conditionalAbortRef = useRef<AbortController | null>(null);
+  const conditionalStartedRef = useRef(false);
+
+  // Synchronous guards block double-clicks and rapid Enter presses before React state flushes.
+  const submitGuardRef = useRef(false);
+  const mfaGuardRef = useRef(false);
+  const passkeyGuardRef = useRef(false);
+  const resendGuardRef = useRef(false);
+  const sessionCheckGuardRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  const cooldown = useRateLimitCooldown();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      submitGuardRef.current = false;
+      mfaGuardRef.current = false;
+      passkeyGuardRef.current = false;
+      resendGuardRef.current = false;
+      sessionCheckGuardRef.current = false;
+      conditionalAbortRef.current?.abort();
+      conditionalAbortRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (mfaChallenge) {
+      conditionalAbortRef.current?.abort();
+      conditionalAbortRef.current = null;
+      conditionalStartedRef.current = false;
       mfaHeadingRef.current?.focus();
     }
   }, [mfaChallenge]);
 
+  // Capability check runs locally without hitting backend APIs so initial guest load triggers only /bootstrap.
   useEffect(() => {
     if (mfaChallenge) return undefined;
     let active = true;
+    void (async () => {
+      const capabilities = await getPasskeyCapabilities();
+      if (active && mountedRef.current) {
+        setPasskeyCap(capabilities);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [mfaChallenge]);
+
+  const startConditionalPasskey = useCallback(() => {
+    if (
+      mfaChallenge ||
+      !passkeyCap.conditionalGet ||
+      conditionalStartedRef.current ||
+      passkeyGuardRef.current ||
+      submitGuardRef.current
+    ) {
+      return;
+    }
+    conditionalStartedRef.current = true;
     const abortController = new AbortController();
     conditionalAbortRef.current = abortController;
 
     void (async () => {
-      const capabilities = await getPasskeyCapabilities();
-      if (!active || abortController.signal.aborted) return;
-      setPasskeyCap(capabilities);
-      if (!capabilities.conditionalGet) return;
-
       try {
         const optResp = await beginPasskeyLogin();
         const rawRpId = (optResp.options as { rpId?: unknown } | undefined)?.rpId;
         const rpId = typeof rawRpId === 'string' ? rawRpId : '';
-        if (!active || abortController.signal.aborted) return;
+        if (!mountedRef.current || abortController.signal.aborted) return;
         const publicKey = parseRequestOptions(optResp.options);
         const credential = (await navigator.credentials.get({
           publicKey,
           mediation: 'conditional',
           signal: abortController.signal,
         })) as PublicKeyCredential | null;
-        if (!credential || !active || abortController.signal.aborted) return;
+        if (!credential || !mountedRef.current || abortController.signal.aborted) return;
+        if (passkeyGuardRef.current) return;
 
+        passkeyGuardRef.current = true;
         setPasskeyBusy(true);
+        const attemptId = createClientAttemptId();
         try {
-          const authResp = await finishPasskeyLogin({
-            challenge_id: optResp.challenge_id,
-            credential: serializeCredentialToJSON(credential),
-          });
-          if (!active) return;
+          const authResp = await finishPasskeyLogin(
+            {
+              challenge_id: optResp.challenge_id,
+              credential: serializeCredentialToJSON(credential),
+            },
+            { attemptId },
+          );
+          if (!mountedRef.current) return;
           completePasskeyLogin(authResp);
           navigate(redirectTarget, { replace: true });
         } catch (err) {
           if (err instanceof ApiError && err.status === 404 && rpId && credential.id) {
             await safeSignalUnknownCredential(rpId, credential.id);
           }
-          if (!active) return;
-          if (err instanceof ApiError && err.code === 'account_suspended') {
-            navigate('/account-suspended', { replace: true });
+          try {
+            const recoveredUser = await reconcilePasskeyLogin(attemptId, err);
+            if (!mountedRef.current) return;
+            void recoveredUser;
+            navigate(redirectTarget, { replace: true });
             return;
+          } catch (finalErr) {
+            if (!mountedRef.current) return;
+            if (finalErr instanceof ApiError && finalErr.code === 'account_suspended') {
+              navigate('/account-suspended', { replace: true });
+              return;
+            }
+            if (finalErr instanceof ApiError && finalErr.code === 'account_deactivated') {
+              setErrorBanner({
+                tone: 'destructive',
+                message: 'This account has been deactivated and cannot sign in again.',
+                isUncertainOutcome: false,
+              });
+              return;
+            }
+            const presented = presentAuthError(finalErr);
+            if (presented.retryAfterSeconds !== null) {
+              cooldown.startCooldown(presented.retryAfterSeconds);
+            }
+            setErrorBanner({
+              tone: presented.tone,
+              message: presented.message,
+              isUncertainOutcome: presented.isUncertainOutcome,
+            });
           }
-          if (err instanceof ApiError && err.code === 'account_deactivated') {
-            setErrorMsg('This account has been deactivated and cannot sign in again.');
-            return;
-          }
-          setErrorMsg(getFriendlyErrorMessage(err));
         } finally {
-          if (active) setPasskeyBusy(false);
+          passkeyGuardRef.current = false;
+          if (mountedRef.current) setPasskeyBusy(false);
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         // Conditional mediation autofill failures stay silent until user triggers explicit passkey sign-in.
       }
     })();
+  }, [
+    completePasskeyLogin,
+    cooldown,
+    mfaChallenge,
+    navigate,
+    passkeyCap.conditionalGet,
+    reconcilePasskeyLogin,
+    redirectTarget,
+  ]);
 
-    return () => {
-      active = false;
-      abortController.abort();
-      if (conditionalAbortRef.current === abortController) {
-        conditionalAbortRef.current = null;
+  const applyPresentedError = useCallback(
+    (err: unknown) => {
+      const presented = presentAuthError(err);
+      if (presented.retryAfterSeconds !== null) {
+        cooldown.startCooldown(presented.retryAfterSeconds);
       }
-    };
-  }, [completePasskeyLogin, mfaChallenge, navigate, redirectTarget]);
+      setErrorBanner({
+        tone: presented.tone,
+        message: presented.message,
+        isUncertainOutcome: presented.isUncertainOutcome,
+      });
+    },
+    [cooldown],
+  );
+
+  const handleCheckSessionStatus = async () => {
+    if (sessionCheckGuardRef.current) return;
+    sessionCheckGuardRef.current = true;
+    setCheckingSession(true);
+    try {
+      const resolvedUser = await refreshUser({ forceRefresh: true });
+      if (!mountedRef.current) return;
+      if (resolvedUser) {
+        navigate(redirectTarget, { replace: true });
+        return;
+      }
+      setErrorBanner({
+        tone: 'warning',
+        message:
+          'No active session was found yet. Your connection may still be unstable—submit again when ready.',
+        isUncertainOutcome: false,
+      });
+    } catch (err) {
+      if (mountedRef.current) {
+        applyPresentedError(err);
+      }
+    } finally {
+      sessionCheckGuardRef.current = false;
+      if (mountedRef.current) {
+        setCheckingSession(false);
+      }
+    }
+  };
 
   const handlePasskeySignIn = async () => {
+    if (passkeyGuardRef.current || submitGuardRef.current || cooldown.isCoolingDown) {
+      return;
+    }
+    passkeyGuardRef.current = true;
     conditionalAbortRef.current?.abort();
     conditionalAbortRef.current = null;
-    setErrorMsg(null);
+    conditionalStartedRef.current = false;
+
+    setErrorBanner(null);
     setFieldErrors({});
     setNeedsVerification(false);
     setPasskeyBusy(true);
 
     let rpId = '';
     let chosenId = '';
+    const attemptId = createClientAttemptId();
     try {
       const optResp = await beginPasskeyLogin();
       const rawRpId = (optResp.options as { rpId?: unknown } | undefined)?.rpId;
@@ -143,42 +285,76 @@ export function LoginPage() {
       const publicKey = parseRequestOptions(optResp.options);
       const credential = (await navigator.credentials.get({ publicKey })) as PublicKeyCredential | null;
       if (!credential) {
-        setErrorMsg('No passkey was selected.');
+        if (mountedRef.current) {
+          setErrorBanner({
+            tone: 'warning',
+            message: 'No passkey was selected.',
+            isUncertainOutcome: false,
+          });
+        }
         return;
       }
       chosenId = credential.id;
-      const authResp = await finishPasskeyLogin({
-        challenge_id: optResp.challenge_id,
-        credential: serializeCredentialToJSON(credential),
-      });
+      const authResp = await finishPasskeyLogin(
+        {
+          challenge_id: optResp.challenge_id,
+          credential: serializeCredentialToJSON(credential),
+        },
+        { attemptId },
+      );
+      if (!mountedRef.current) return;
       completePasskeyLogin(authResp);
       navigate(redirectTarget, { replace: true });
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       if (err instanceof DOMException && err.name === 'NotAllowedError') {
-        setErrorMsg('Passkey sign-in was canceled or timed out.');
+        if (mountedRef.current) {
+          setErrorBanner({
+            tone: 'warning',
+            message: 'Passkey sign-in was canceled or timed out.',
+            isUncertainOutcome: false,
+          });
+        }
         return;
       }
       if (err instanceof ApiError && err.status === 404 && rpId && chosenId) {
         await safeSignalUnknownCredential(rpId, chosenId);
       }
-      if (err instanceof ApiError && err.code === 'account_suspended') {
-        navigate('/account-suspended', { replace: true });
-        return;
+      try {
+        await reconcilePasskeyLogin(attemptId, err);
+        if (!mountedRef.current) return;
+        navigate(redirectTarget, { replace: true });
+      } catch (finalErr) {
+        if (!mountedRef.current) return;
+        if (finalErr instanceof ApiError && finalErr.code === 'account_suspended') {
+          navigate('/account-suspended', { replace: true });
+          return;
+        }
+        if (finalErr instanceof ApiError && finalErr.code === 'account_deactivated') {
+          setErrorBanner({
+            tone: 'destructive',
+            message: 'This account has been deactivated and cannot sign in again.',
+            isUncertainOutcome: false,
+          });
+          return;
+        }
+        applyPresentedError(finalErr);
       }
-      if (err instanceof ApiError && err.code === 'account_deactivated') {
-        setErrorMsg('This account has been deactivated and cannot sign in again.');
-        return;
-      }
-      setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
-      setPasskeyBusy(false);
+      passkeyGuardRef.current = false;
+      if (mountedRef.current) {
+        setPasskeyBusy(false);
+      }
     }
   };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
+    if (submitGuardRef.current || passkeyGuardRef.current || cooldown.isCoolingDown) {
+      return;
+    }
+
+    setErrorBanner(null);
     setNeedsVerification(false);
     setResendDone(false);
     clearDeactivatedFlag?.();
@@ -190,43 +366,58 @@ export function LoginPage() {
     setFieldErrors(localErrs);
     if (Object.keys(localErrs).length > 0) return;
 
+    conditionalAbortRef.current?.abort();
+    conditionalAbortRef.current = null;
+    submitGuardRef.current = true;
     setSubmitting(true);
     try {
       const outcome = await login(email, password);
+      if (!mountedRef.current) return;
       if (outcome.status === 'mfa_required') {
         setPassword('');
         setFactorMode('totp');
         setMfaCode('');
         setFieldErrors({});
-        setErrorMsg(null);
+        setErrorBanner(null);
+        cooldown.clearCooldown();
         setMfaChallenge({ token: outcome.mfaChallengeToken });
         return;
       }
       navigate(redirectTarget, { replace: true });
     } catch (err) {
+      if (!mountedRef.current) return;
       if (err instanceof ApiError && err.code === 'account_suspended') {
         navigate('/account-suspended', { replace: true });
         return;
       }
       if (err instanceof ApiError && err.code === 'account_deactivated') {
         setFieldErrors({});
-        setErrorMsg('This account has been deactivated and cannot sign in again.');
+        setErrorBanner({
+          tone: 'destructive',
+          message: 'This account has been deactivated and cannot sign in again.',
+          isUncertainOutcome: false,
+        });
         return;
       }
       if (err instanceof ApiError && err.code === 'email_not_verified') {
         setNeedsVerification(true);
       }
       setFieldErrors(extractFieldErrors(err));
-      setErrorMsg(getFriendlyErrorMessage(err));
+      applyPresentedError(err);
     } finally {
-      setSubmitting(false);
+      submitGuardRef.current = false;
+      if (mountedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 
   const handleMfaSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!mfaChallenge) return;
-    setErrorMsg(null);
+    if (!mfaChallenge || mfaGuardRef.current || cooldown.isCoolingDown) {
+      return;
+    }
+    setErrorBanner(null);
 
     const trimmed = mfaCode.trim();
     const localErrs: Record<string, string> = {};
@@ -240,6 +431,7 @@ export function LoginPage() {
     setFieldErrors(localErrs);
     if (Object.keys(localErrs).length > 0) return;
 
+    mfaGuardRef.current = true;
     setSubmitting(true);
     try {
       await completeMfaLogin({
@@ -247,8 +439,10 @@ export function LoginPage() {
         code: factorMode === 'totp' ? trimmed : undefined,
         recoveryCode: factorMode === 'recovery' ? trimmed : undefined,
       });
+      if (!mountedRef.current) return;
       navigate(redirectTarget, { replace: true });
     } catch (err) {
+      if (!mountedRef.current) return;
       if (err instanceof ApiError && err.code === 'account_suspended') {
         navigate('/account-suspended', { replace: true });
         return;
@@ -257,13 +451,17 @@ export function LoginPage() {
         setMfaChallenge(null);
         setMfaCode('');
         setFieldErrors({});
-        setErrorMsg('This account has been deactivated and cannot sign in again.');
+        setErrorBanner({
+          tone: 'destructive',
+          message: 'This account has been deactivated and cannot sign in again.',
+          isUncertainOutcome: false,
+        });
         return;
       }
       if (err instanceof ApiError && err.code === 'invalid_mfa_code') {
         setMfaCode('');
         setFieldErrors(extractFieldErrors(err));
-        setErrorMsg(getFriendlyErrorMessage(err));
+        applyPresentedError(err);
         return;
       }
       if (
@@ -274,18 +472,23 @@ export function LoginPage() {
         setMfaCode('');
       }
       setFieldErrors(extractFieldErrors(err));
-      setErrorMsg(getFriendlyErrorMessage(err));
+      applyPresentedError(err);
     } finally {
-      setSubmitting(false);
+      mfaGuardRef.current = false;
+      if (mountedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 
   const handleResendVerification = async () => {
+    if (resendGuardRef.current || cooldown.isCoolingDown) return;
     const emailErr = validateEmail(email);
     if (emailErr) {
       setFieldErrors({ email: emailErr });
       return;
     }
+    resendGuardRef.current = true;
     setResending(true);
     try {
       await apiFetch('/api/v1/auth/resend-verification', {
@@ -293,13 +496,28 @@ export function LoginPage() {
         body: { email: email.trim() },
         skipAuthRedirect: true,
       });
-      setResendDone(true);
+      if (mountedRef.current) {
+        setResendDone(true);
+      }
     } catch (err) {
-      setErrorMsg(getFriendlyErrorMessage(err));
+      if (mountedRef.current) {
+        applyPresentedError(err);
+      }
     } finally {
-      setResending(false);
+      resendGuardRef.current = false;
+      if (mountedRef.current) {
+        setResending(false);
+      }
     }
   };
+
+  const bannerMessage =
+    errorBanner && cooldown.isCoolingDown
+      ? `${errorBanner.message} You can retry in ${cooldown.remainingSeconds}s.`
+      : errorBanner?.message;
+
+  const isFormBusy = submitting || passkeyBusy;
+  const submitDisabled = passkeyBusy || cooldown.isCoolingDown;
 
   return (
     <div className="auth-container">
@@ -308,7 +526,12 @@ export function LoginPage() {
         <p className="page-subtitle">Access your FCAJ Da Nang account.</p>
 
         {mfaChallenge ? (
-          <form className="form-stack mt-6" onSubmit={handleMfaSubmit} noValidate>
+          <form
+            className="form-stack mt-6"
+            onSubmit={handleMfaSubmit}
+            onKeyDown={guardImeEnterSubmit}
+            noValidate
+          >
             <h2
               ref={mfaHeadingRef}
               tabIndex={-1}
@@ -320,7 +543,29 @@ export function LoginPage() {
               The account <strong>{email.trim()}</strong> requires a second factor to complete
               sign-in.
             </p>
-            {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
+            {authPhase === 'recovering_session' ? (
+              <Alert tone="info">Confirming whether your verification succeeded...</Alert>
+            ) : null}
+            {bannerMessage ? (
+              <Alert
+                tone={errorBanner?.tone ?? 'destructive'}
+                action={
+                  errorBanner?.isUncertainOutcome ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      loading={checkingSession}
+                      onClick={() => void handleCheckSessionStatus()}
+                    >
+                      Check sign-in status
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {bannerMessage}
+              </Alert>
+            ) : null}
 
             {factorMode === 'totp' ? (
               <TextInput
@@ -363,8 +608,16 @@ export function LoginPage() {
               />
             )}
 
-            <Button type="submit" size="lg" loading={submitting} className="mt-2">
-              Verify and sign in
+            <Button
+              type="submit"
+              size="lg"
+              loading={submitting}
+              disabled={cooldown.isCoolingDown}
+              className="mt-2"
+            >
+              {cooldown.isCoolingDown
+                ? `Wait ${cooldown.remainingSeconds}s`
+                : 'Verify and sign in'}
             </Button>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -377,7 +630,8 @@ export function LoginPage() {
                   setFactorMode((prev) => (prev === 'totp' ? 'recovery' : 'totp'));
                   setMfaCode('');
                   setFieldErrors({});
-                  setErrorMsg(null);
+                  setErrorBanner(null);
+                  cooldown.clearCooldown();
                 }}
               >
                 {factorMode === 'totp' ? 'Use a recovery code instead' : 'Use 6-digit code'}
@@ -391,7 +645,8 @@ export function LoginPage() {
                   setMfaChallenge(null);
                   setMfaCode('');
                   setFieldErrors({});
-                  setErrorMsg(null);
+                  setErrorBanner(null);
+                  cooldown.clearCooldown();
                 }}
               >
                 Back to sign in
@@ -399,31 +654,52 @@ export function LoginPage() {
             </div>
           </form>
         ) : (
-          <form className="form-stack mt-6" onSubmit={handleSubmit} noValidate>
-            {showDeactivatedBanner && !errorMsg ? (
+          <form
+            className="form-stack mt-6"
+            onSubmit={handleSubmit}
+            onKeyDown={guardImeEnterSubmit}
+            noValidate
+          >
+            {showDeactivatedBanner && !bannerMessage ? (
               <Alert tone="info">
                 {deactivatedReason ||
                   'Your account has been deactivated. Your sessions have been revoked.'}
               </Alert>
             ) : null}
 
-            {errorMsg ? (
+            {authPhase === 'recovering_session' ? (
+              <Alert tone="info">Confirming whether your previous sign-in succeeded...</Alert>
+            ) : null}
+
+            {bannerMessage ? (
               <Alert
-                tone="destructive"
+                tone={errorBanner?.tone ?? 'destructive'}
                 action={
-                  needsVerification ? (
+                  errorBanner?.isUncertainOutcome ? (
                     <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      loading={checkingSession}
+                      onClick={() => void handleCheckSessionStatus()}
+                    >
+                      Check sign-in status
+                    </Button>
+                  ) : needsVerification ? (
+                    <Button
+                      type="button"
                       size="sm"
                       variant="outline"
                       loading={resending}
-                      onClick={handleResendVerification}
+                      disabled={cooldown.isCoolingDown}
+                      onClick={() => void handleResendVerification()}
                     >
                       Resend email
                     </Button>
                   ) : undefined
                 }
               >
-                {errorMsg}
+                {bannerMessage}
               </Alert>
             ) : null}
 
@@ -437,12 +713,13 @@ export function LoginPage() {
             <TextInput
               id="login-email"
               type="email"
-              autoComplete="email webauthn"
+              autoComplete="username webauthn"
               spellCheck={false}
               label="Email"
               required
               placeholder="you@example.com"
               value={email}
+              onFocus={startConditionalPasskey}
               onChange={(e) => setEmail(e.target.value)}
               error={fieldErrors.email}
             />
@@ -473,8 +750,14 @@ export function LoginPage() {
               </Link>
             </div>
 
-            <Button type="submit" size="lg" loading={submitting} disabled={passkeyBusy} className="mt-2">
-              Sign in
+            <Button
+              type="submit"
+              size="lg"
+              loading={submitting}
+              disabled={submitDisabled}
+              className="mt-2"
+            >
+              {cooldown.isCoolingDown ? `Wait ${cooldown.remainingSeconds}s` : 'Sign in'}
             </Button>
 
             {passkeyCap.supported ? (
@@ -483,7 +766,7 @@ export function LoginPage() {
                 variant="secondary"
                 size="lg"
                 loading={passkeyBusy}
-                disabled={submitting}
+                disabled={isFormBusy || cooldown.isCoolingDown}
                 onClick={() => void handlePasskeySignIn()}
               >
                 <KeyRound className="size-ext-16" aria-hidden="true" />

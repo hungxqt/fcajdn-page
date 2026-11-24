@@ -22,7 +22,14 @@ import {
   setAvatarAuthUser,
   setAvatarUnauthorizedHandler,
 } from '../lib/avatarCache';
-import { clearCsrfToken, setCsrfToken } from '../lib/csrf';
+import {
+  advanceSessionCsrfEpoch,
+  bootstrapAuth,
+  clearCsrfToken,
+  invalidateCsrfEpoch,
+} from '../lib/csrf';
+import { getFriendlyErrorMessage } from '../lib/errors';
+import { isAbortError } from '../lib/httpRetry';
 import { purgeLegacyAuthStorage } from '../lib/storage';
 import type {
   LoginFlowOutcome,
@@ -34,15 +41,55 @@ import type {
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated';
 
+export type AuthPhase =
+  | 'initializing'
+  | 'guest'
+  | 'authenticating'
+  | 'verifying_mfa'
+  | 'recovering_session'
+  | 'authenticated'
+  | 'error';
+
 const AUTH_CHANNEL_NAME = 'eventhub-auth';
+const LOGIN_OPERATION_TIMEOUT_MS = 30_000;
 
 type AuthBroadcastMessage =
   | { type: 'login'; userId: string }
   | { type: 'logout' };
 
+function createMemoryAttemptId(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    globalThis.crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return `att_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function isAmbiguousTransportError(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return false;
+  return (
+    err.status === 0 ||
+    err.code === 'network_error' ||
+    err.status === 408 ||
+    err.code === 'request_timeout' ||
+    err.code === 'http_408' ||
+    err.status === 502 ||
+    err.code === 'http_502' ||
+    err.status === 503 ||
+    err.code === 'http_503' ||
+    err.status === 504 ||
+    err.code === 'http_504'
+  );
+}
+
 interface AuthContextValue {
   user: UserView | null;
   status: AuthStatus;
+  authPhase: AuthPhase;
   loading: boolean;
   sessionError: string | null;
   suspendedReason: string | null;
@@ -56,6 +103,7 @@ interface AuthContextValue {
     recoveryCode?: string;
   }) => Promise<UserView>;
   completePasskeyLogin: (response: LoginResponse) => UserView;
+  reconcilePasskeyLogin: (attemptId: string, err: unknown) => Promise<UserView>;
   register: (params: {
     email: string;
     password: string;
@@ -64,7 +112,7 @@ interface AuthContextValue {
   }) => Promise<MessageResponse>;
   logout: (options?: unknown) => Promise<void>;
   logoutAll: () => Promise<void>;
-  refreshUser: () => Promise<UserView | null>;
+  refreshUser: (options?: { forceRefresh?: boolean }) => Promise<UserView | null>;
   setUserDirectly: (user: UserView | null) => void;
   clearSuspendedFlag: () => void;
   clearDeactivatedFlag?: () => void;
@@ -75,6 +123,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserView | null>(null);
   const [status, setStatus] = useState<AuthStatus>('loading');
+  const [authPhase, setAuthPhase] = useState<AuthPhase>('initializing');
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [suspendedReason, setSuspendedReason] = useState<string | null>(null);
   const [deactivatedReason, setDeactivatedReason] = useState<string | null>(null);
@@ -119,6 +168,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAdminMfaEnrollmentRequired(false);
     }
     setStatus(nextUser ? 'authenticated' : 'unauthenticated');
+    setAuthPhase(nextUser ? 'authenticated' : 'guest');
   }, []);
 
   const updateSessionError = useCallback((msg: string | null) => {
@@ -178,111 +228,125 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [clearLocalAuthState, postAuthBroadcast],
   );
 
-  const refreshUser = useCallback(async (): Promise<UserView | null> => {
-    activeMeAbortRef.current?.abort();
-    const controller = new AbortController();
-    activeMeAbortRef.current = controller;
-    const requestEpoch = ++stateEpochRef.current;
+  const refreshUser = useCallback(
+    async (options?: { forceRefresh?: boolean }): Promise<UserView | null> => {
+      activeMeAbortRef.current?.abort();
+      const controller = new AbortController();
+      activeMeAbortRef.current = controller;
+      const requestEpoch = ++stateEpochRef.current;
 
-    try {
-      const me = await apiFetch<UserView>('/api/v1/me', {
-        skipAuthRedirect: true,
-        retryOnTransient: false,
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted || stateEpochRef.current !== requestEpoch) {
-        return null;
-      }
-      if (me.status === 'suspended') {
-        clearCsrfToken();
-        purgeLegacyAuthStorage();
-        clearAvatarCache();
-        clearPendingAvatarAttempt();
-        triggerOfflineCheckInClear();
+      try {
+        const boot = await bootstrapAuth({
+          forceRefresh: options?.forceRefresh,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || stateEpochRef.current !== requestEpoch) {
+          return null;
+        }
+        if (!boot.authenticated || !boot.user) {
+          purgeLegacyAuthStorage();
+          clearAvatarCache();
+          clearPendingAvatarAttempt();
+          triggerOfflineCheckInClear();
+          updateSessionError(null);
+          applyUserState(null);
+          return null;
+        }
+        const me = boot.user;
+        if (me.status === 'suspended') {
+          clearCsrfToken();
+          purgeLegacyAuthStorage();
+          clearAvatarCache();
+          clearPendingAvatarAttempt();
+          triggerOfflineCheckInClear();
+          updateSessionError(null);
+          applyUserState(null);
+          setDeactivatedReason(null);
+          setSuspendedReason('Your account is suspended.');
+          return null;
+        }
+        if (me.status === 'deactivated') {
+          clearCsrfToken();
+          purgeLegacyAuthStorage();
+          clearAvatarCache();
+          clearPendingAvatarAttempt();
+          triggerOfflineCheckInClear();
+          updateSessionError(null);
+          applyUserState(null);
+          setSuspendedReason(null);
+          setDeactivatedReason('This account is deactivated.');
+          return null;
+        }
         updateSessionError(null);
-        applyUserState(null);
-        setDeactivatedReason(null);
-        setSuspendedReason('Your account is suspended.');
-        return null;
-      }
-      if (me.status === 'deactivated') {
-        clearCsrfToken();
-        purgeLegacyAuthStorage();
-        clearAvatarCache();
-        clearPendingAvatarAttempt();
-        triggerOfflineCheckInClear();
-        updateSessionError(null);
-        applyUserState(null);
+        applyUserState(me);
         setSuspendedReason(null);
-        setDeactivatedReason('This account is deactivated.');
-        return null;
-      }
-      updateSessionError(null);
-      applyUserState(me);
-      setSuspendedReason(null);
-      setDeactivatedReason(null);
-      return me;
-    } catch (err) {
-      if (
-        (err instanceof DOMException && err.name === 'AbortError') ||
-        controller.signal.aborted ||
-        stateEpochRef.current !== requestEpoch
-      ) {
-        return null;
-      }
-      if (err instanceof ApiError && err.code === 'account_suspended') {
-        clearCsrfToken();
-        purgeLegacyAuthStorage();
-        clearAvatarCache();
-        clearPendingAvatarAttempt();
-        triggerOfflineCheckInClear();
-        updateSessionError(null);
-        applyUserState(null);
         setDeactivatedReason(null);
-        setSuspendedReason('Your account is suspended.');
-        return null;
-      }
-      if (err instanceof ApiError && err.code === 'account_deactivated') {
-        clearCsrfToken();
-        purgeLegacyAuthStorage();
-        clearAvatarCache();
-        clearPendingAvatarAttempt();
-        triggerOfflineCheckInClear();
-        updateSessionError(null);
-        applyUserState(null);
-        setSuspendedReason(null);
-        setDeactivatedReason('This account is deactivated.');
-        return null;
-      }
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        clearCsrfToken();
-        purgeLegacyAuthStorage();
-        clearAvatarCache();
-        triggerOfflineCheckInClear();
-        updateSessionError(null);
-        applyUserState(null);
-        return null;
-      }
+        return me;
+      } catch (err) {
+        if (
+          isAbortError(err) ||
+          controller.signal.aborted ||
+          stateEpochRef.current !== requestEpoch
+        ) {
+          return null;
+        }
+        if (err instanceof ApiError && err.code === 'account_suspended') {
+          clearCsrfToken();
+          purgeLegacyAuthStorage();
+          clearAvatarCache();
+          clearPendingAvatarAttempt();
+          triggerOfflineCheckInClear();
+          updateSessionError(null);
+          applyUserState(null);
+          setDeactivatedReason(null);
+          setSuspendedReason('Your account is suspended.');
+          return null;
+        }
+        if (err instanceof ApiError && err.code === 'account_deactivated') {
+          clearCsrfToken();
+          purgeLegacyAuthStorage();
+          clearAvatarCache();
+          clearPendingAvatarAttempt();
+          triggerOfflineCheckInClear();
+          updateSessionError(null);
+          applyUserState(null);
+          setSuspendedReason(null);
+          setDeactivatedReason('This account is deactivated.');
+          return null;
+        }
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          clearCsrfToken();
+          purgeLegacyAuthStorage();
+          clearAvatarCache();
+          triggerOfflineCheckInClear();
+          updateSessionError(null);
+          applyUserState(null);
+          return null;
+        }
 
-      // Transient network or 5xx error: preserve any existing authenticated user and avoid
-      // concluding the session expired on a temporary outage.
-      if (userRef.current) {
-        setStatus('authenticated');
-        return userRef.current;
+        // Transient network or 5xx error: preserve any existing authenticated user and avoid
+        // concluding the session expired on a temporary outage.
+        if (userRef.current) {
+          setStatus('authenticated');
+          setAuthPhase('authenticated');
+          return userRef.current;
+        }
+        const message =
+          err instanceof ApiError
+            ? getFriendlyErrorMessage(err)
+            : 'Could not reach the server to check your session.';
+        updateSessionError(message);
+        setAuthPhase('error');
+        setStatus('unauthenticated');
+        return null;
+      } finally {
+        if (activeMeAbortRef.current === controller) {
+          activeMeAbortRef.current = null;
+        }
       }
-      const message =
-        err instanceof ApiError
-          ? err.description
-          : 'Could not reach the server to check your session.';
-      updateSessionError(message);
-      setStatus('unauthenticated');
-      return null;
-    } finally {
-      if (activeMeAbortRef.current === controller) {
-        activeMeAbortRef.current = null;
-      }
-    }
-  }, [applyUserState, updateSessionError]);
+    },
+    [applyUserState, updateSessionError],
+  );
 
   useEffect(() => {
     const handleUnauthorized = () => {
@@ -354,9 +418,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (msg.type === 'logout') {
         clearLocalAuthState();
       } else if (msg.type === 'login') {
-        clearCsrfToken();
+        invalidateCsrfEpoch();
         clearAvatarCache();
-        void refreshUser();
+        void refreshUser({ forceRefresh: true });
       }
     };
     channel.addEventListener('message', onMessage);
@@ -369,33 +433,126 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [clearLocalAuthState, refreshUser]);
 
+  const reconcileAttemptSession = useCallback(
+    async (attemptId: string, originalErr: unknown): Promise<UserView> => {
+      setAuthPhase('recovering_session');
+      try {
+        const boot = await bootstrapAuth({
+          forceRefresh: true,
+          attemptId,
+          retryOptions: {
+            maxAttempts: 2,
+            initialBackoffMs: 400,
+            backoffMultiplier: 2,
+            jitterMaxMs: 200,
+            attemptTimeoutMs: 5_000,
+            overallDeadlineMs: 10_000,
+          },
+        });
+        if (boot.authenticated && boot.user && boot.attempt_matched === true) {
+          cancelPendingMeFetch();
+          clearAvatarCache();
+          advanceSessionCsrfEpoch(boot.csrf_token);
+          applyUserState(boot.user);
+          postAuthBroadcast({ type: 'login', userId: boot.user.id });
+          return boot.user;
+        }
+        if (!boot.authenticated) {
+          if (boot.mfa_pending) {
+            setAuthPhase('verifying_mfa');
+          } else {
+            setAuthPhase('guest');
+          }
+          if (boot.mfa_pending || isAmbiguousTransportError(originalErr)) {
+            throw new ApiError({
+              status: originalErr instanceof ApiError ? originalErr.status : 408,
+              code: 'auth_outcome_uncertain',
+              description:
+                'Your connection was interrupted while signing in and we could not confirm whether authentication completed. Check sign-in status before trying again.',
+            });
+          }
+          throw originalErr;
+        }
+        setAuthPhase('error');
+        throw new ApiError({
+          status: originalErr instanceof ApiError ? originalErr.status : 408,
+          code: 'auth_outcome_uncertain',
+          description:
+            'Your connection dropped while signing in and we could not confirm whether authentication completed. Check sign-in status or try again.',
+        });
+      } catch (recoveryErr) {
+        if (recoveryErr === originalErr) {
+          throw originalErr;
+        }
+        if (recoveryErr instanceof ApiError && recoveryErr.code === 'auth_outcome_uncertain') {
+          throw recoveryErr;
+        }
+        if (
+          recoveryErr instanceof ApiError &&
+          (recoveryErr.status === 404 || recoveryErr.status === 405)
+        ) {
+          setAuthPhase('guest');
+          throw originalErr;
+        }
+        setAuthPhase('error');
+        throw new ApiError({
+          status: originalErr instanceof ApiError ? originalErr.status : 408,
+          code: 'auth_outcome_uncertain',
+          description:
+            'Your connection was interrupted while signing in and your session status could not be confirmed. Refresh or try signing in again.',
+        });
+      }
+    },
+    [applyUserState, cancelPendingMeFetch, postAuthBroadcast],
+  );
+
   const login = useCallback(
     async (email: string, password: string): Promise<LoginFlowOutcome> => {
       setSuspendedReason(null);
       setDeactivatedReason(null);
       updateSessionError(null);
-      const data = await apiFetch<LoginOutcomeResponse>('/api/v1/auth/login', {
-        method: 'POST',
-        body: { email: email.trim(), password },
-        skipAuthRedirect: true,
-      });
-      if ('status' in data && data.status === 'mfa_required') {
-        return {
-          status: 'mfa_required',
-          mfaChallengeToken: data.mfa_challenge_token,
-          expiresIn: data.expires_in,
-        };
+      setAuthPhase('authenticating');
+      const attemptId = createMemoryAttemptId();
+      try {
+        const data = await apiFetch<LoginOutcomeResponse>('/api/v1/auth/login', {
+          method: 'POST',
+          body: { email: email.trim(), password },
+          headers: { 'X-Login-Attempt-Id': attemptId },
+          timeoutMs: LOGIN_OPERATION_TIMEOUT_MS,
+          skipAuthRedirect: true,
+        });
+        if ('status' in data && data.status === 'mfa_required') {
+          setAuthPhase('verifying_mfa');
+          return {
+            status: 'mfa_required',
+            mfaChallengeToken: data.mfa_challenge_token,
+            expiresIn: data.expires_in,
+          };
+        }
+        cancelPendingMeFetch();
+        clearAvatarCache();
+        if (data.csrf_token) {
+          advanceSessionCsrfEpoch(data.csrf_token);
+        }
+        applyUserState(data.user);
+        postAuthBroadcast({ type: 'login', userId: data.user.id });
+        return { status: 'authenticated', user: data.user };
+      } catch (err) {
+        if (isAmbiguousTransportError(err)) {
+          const recoveredUser = await reconcileAttemptSession(attemptId, err);
+          return { status: 'authenticated', user: recoveredUser };
+        }
+        setAuthPhase('guest');
+        throw err;
       }
-      cancelPendingMeFetch();
-      clearAvatarCache();
-      if (data.csrf_token) {
-        setCsrfToken(data.csrf_token);
-      }
-      applyUserState(data.user);
-      postAuthBroadcast({ type: 'login', userId: data.user.id });
-      return { status: 'authenticated', user: data.user };
     },
-    [applyUserState, cancelPendingMeFetch, postAuthBroadcast, updateSessionError],
+    [
+      applyUserState,
+      cancelPendingMeFetch,
+      postAuthBroadcast,
+      reconcileAttemptSession,
+      updateSessionError,
+    ],
   );
 
   const completeMfaLogin = useCallback(
@@ -406,25 +563,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }): Promise<UserView> => {
       setSuspendedReason(null);
       setDeactivatedReason(null);
-      const data = await apiFetch<LoginResponse>('/api/v1/auth/login/mfa', {
-        method: 'POST',
-        body: {
-          mfa_challenge_token: params.mfaChallengeToken,
-          code: params.code ?? null,
-          recovery_code: params.recoveryCode ?? null,
-        },
-        skipAuthRedirect: true,
-      });
-      cancelPendingMeFetch();
-      clearAvatarCache();
-      if (data.csrf_token) {
-        setCsrfToken(data.csrf_token);
+      setAuthPhase('verifying_mfa');
+      const attemptId = createMemoryAttemptId();
+      try {
+        const data = await apiFetch<LoginResponse>('/api/v1/auth/login/mfa', {
+          method: 'POST',
+          body: {
+            mfa_challenge_token: params.mfaChallengeToken,
+            code: params.code ?? null,
+            recovery_code: params.recoveryCode ?? null,
+          },
+          headers: { 'X-Login-Attempt-Id': attemptId },
+          timeoutMs: LOGIN_OPERATION_TIMEOUT_MS,
+          skipAuthRedirect: true,
+        });
+        cancelPendingMeFetch();
+        clearAvatarCache();
+        if (data.csrf_token) {
+          advanceSessionCsrfEpoch(data.csrf_token);
+        }
+        applyUserState(data.user);
+        postAuthBroadcast({ type: 'login', userId: data.user.id });
+        return data.user;
+      } catch (err) {
+        if (isAmbiguousTransportError(err)) {
+          return await reconcileAttemptSession(attemptId, err);
+        }
+        setAuthPhase('verifying_mfa');
+        throw err;
       }
-      applyUserState(data.user);
-      postAuthBroadcast({ type: 'login', userId: data.user.id });
-      return data.user;
     },
-    [applyUserState, cancelPendingMeFetch, postAuthBroadcast],
+    [applyUserState, cancelPendingMeFetch, postAuthBroadcast, reconcileAttemptSession],
   );
 
   const completePasskeyLogin = useCallback(
@@ -435,13 +604,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       cancelPendingMeFetch();
       clearAvatarCache();
       if (data.csrf_token) {
-        setCsrfToken(data.csrf_token);
+        advanceSessionCsrfEpoch(data.csrf_token);
       }
       applyUserState(data.user);
       postAuthBroadcast({ type: 'login', userId: data.user.id });
       return data.user;
     },
     [applyUserState, cancelPendingMeFetch, postAuthBroadcast, updateSessionError],
+  );
+
+  const reconcilePasskeyLogin = useCallback(
+    async (attemptId: string, err: unknown): Promise<UserView> => {
+      if (isAmbiguousTransportError(err)) {
+        return await reconcileAttemptSession(attemptId, err);
+      }
+      throw err;
+    },
+    [reconcileAttemptSession],
   );
 
   const register = useCallback(
@@ -486,6 +665,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       user,
       status,
+      authPhase,
       loading: status === 'loading',
       sessionError,
       suspendedReason,
@@ -495,6 +675,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       completeMfaLogin,
       completePasskeyLogin,
+      reconcilePasskeyLogin,
       register,
       logout,
       logoutAll,
@@ -506,6 +687,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [
       user,
       status,
+      authPhase,
       sessionError,
       suspendedReason,
       deactivatedReason,
@@ -513,6 +695,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       completeMfaLogin,
       completePasskeyLogin,
+      reconcilePasskeyLogin,
       register,
       logout,
       logoutAll,

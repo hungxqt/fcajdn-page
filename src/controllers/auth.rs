@@ -1,6 +1,8 @@
 //! Authentication endpoints #1 to #7 (design 8.3). Handlers parse, call `services::identity`
 //! and render; no business rules live here.
 
+use std::time::Instant;
+
 use axum::{
     http::{header, HeaderMap, HeaderValue, StatusCode},
     Json as AxumJson,
@@ -10,6 +12,7 @@ use serde::Deserialize;
 use validator::Validate;
 
 use crate::{
+    errors::AppError,
     extractors::{
         current_user::CurrentUser,
         valid_json::{normalized_email, ValidJson},
@@ -19,6 +22,10 @@ use crate::{
         users::{RegisterParams, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH},
     },
     services::{
+        auth_metrics::{
+            self, BootstrapMetricOutcome, LoginMetricOutcome, RetryEndpointMetric,
+            SessionRecoveryOutcome,
+        },
         cookies::{self, CookieReadError},
         csrf,
         http_rate_limit::{self, RateLimitScope},
@@ -27,8 +34,8 @@ use crate::{
     },
     settings::AppSettings,
     views::auth::{
-        CsrfTokenResponse, LoginOutcomeResponse, LoginResponse, MessageResponse,
-        SessionRenewResponse,
+        AuthBootstrapResponse, CsrfTokenResponse, LoginOutcomeResponse, LoginResponse,
+        MessageResponse, SessionRenewResponse,
     },
     views::common::rfc3339,
     views::users::UserView,
@@ -104,10 +111,11 @@ async fn register(
     ip: RemoteIP,
     ValidJson(params): ValidJson<RegisterParams>,
 ) -> Result<Response> {
-    if let Some(resp) = http_rate_limit::check_auth_ip_and_email(
+    if let Some(resp) = http_rate_limit::check_scoped_ip_and_email(
         &ctx,
         ip,
         &params.email,
+        RateLimitScope::AuthRegisterIp,
         RateLimitScope::AuthRegisterEmail,
     )
     .await?
@@ -125,7 +133,10 @@ async fn verify_email(
     ip: RemoteIP,
     ValidJson(params): ValidJson<VerifyEmailParams>,
 ) -> Result<Response> {
-    if let Some(resp) = http_rate_limit::check_auth_ip_and_token(&ctx, ip).await? {
+    if let Some(resp) =
+        http_rate_limit::check_scoped_ip_and_token(&ctx, ip, RateLimitScope::AuthForgotPasswordIp)
+            .await?
+    {
         return Ok(resp);
     }
     identity::verify_email(&ctx, &params.token).await?;
@@ -139,10 +150,11 @@ async fn resend_verification(
     ip: RemoteIP,
     ValidJson(params): ValidJson<EmailParams>,
 ) -> Result<Response> {
-    if let Some(resp) = http_rate_limit::check_auth_ip_and_email(
+    if let Some(resp) = http_rate_limit::check_scoped_ip_and_email(
         &ctx,
         ip,
         &params.email,
+        RateLimitScope::AuthRegisterIp,
         RateLimitScope::AuthResendVerificationEmail,
     )
     .await?
@@ -153,32 +165,11 @@ async fn resend_verification(
     accepted(RESEND_MESSAGE)
 }
 
-/// `GET /api/v1/auth/csrf`: returns an HMAC-bound CSRF token for the active session, or issues
-/// a host-only HttpOnly pre-auth CSRF cookie and pre-auth token for guest forms (login/register).
-#[debug_handler]
-async fn get_csrf(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Response> {
-    let settings = AppSettings::get(&ctx)?;
-    let secret = settings.auth_session.csrf_secret.expose();
-
-    if let Ok(Some(raw_session)) =
-        cookies::read_cookie(&headers, &settings.auth_session.cookie_name)
-    {
-        if !raw_session.is_empty() {
-            let hash = tokens::hash(&raw_session);
-            if let Some((session, _user)) =
-                user_sessions::find_active_with_user_by_token_hash(&ctx.db, &hash).await?
-            {
-                let csrf_token = csrf::issue_session_token(secret, session.pid);
-                return format::render()
-                    .header("Cache-Control", "no-store")
-                    .header("Vary", "Cookie")
-                    .json(CsrfTokenResponse { csrf_token });
-            }
-        }
-    }
-
-    let existing_pre = match cookies::read_cookie(&headers, &settings.auth_session.csrf_cookie_name)
-    {
+fn resolve_or_issue_pre_auth_csrf(
+    headers: &HeaderMap,
+    auth_session: &crate::settings::AuthSessionSettings,
+) -> Result<(String, Option<HeaderValue>)> {
+    let existing_pre = match cookies::read_cookie(headers, &auth_session.csrf_cookie_name) {
         Ok(Some(v)) if csrf::is_valid_pre_auth_id(&v) => Some(v),
         Ok(_) | Err(CookieReadError::Duplicate) => None,
     };
@@ -189,22 +180,204 @@ async fn get_csrf(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<R
             let (raw, _) = tokens::generate();
             let raw_str = raw.expose().to_string();
             let cookie = cookies::build_set_cookie(
-                &settings.auth_session.csrf_cookie_name,
+                &auth_session.csrf_cookie_name,
                 &raw_str,
-                &settings.auth_session.cookie_path,
-                settings.auth_session.cookie_secure,
-                settings.auth_session.cookie_same_site,
-                settings.auth_session.ttl_seconds,
+                &auth_session.cookie_path,
+                auth_session.cookie_secure,
+                auth_session.cookie_same_site,
+                auth_session.ttl_seconds,
             )?;
             (raw_str, Some(cookie))
         }
     };
 
-    let csrf_token = csrf::issue_pre_auth_token(secret, &pre_id);
+    let csrf_token = csrf::issue_pre_auth_token(auth_session.csrf_secret.expose(), &pre_id);
+    Ok((csrf_token, set_pre_cookie))
+}
+
+fn attach_no_store_vary_cookie(headers: &mut HeaderMap) {
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+    headers.insert(header::VARY, HeaderValue::from_static("Cookie"));
+}
+
+/// `GET /api/v1/auth/bootstrap`: single-flight startup endpoint consolidating session resolution
+/// and CSRF initialization/cookie reuse. Never masks DB/infrastructure errors as guest state.
+#[debug_handler]
+async fn bootstrap(
+    State(ctx): State<AppContext>,
+    ip: RemoteIP,
+    headers: HeaderMap,
+) -> Result<Response> {
+    let started = Instant::now();
+    if auth_metrics::is_retry_attempt_header(&headers) {
+        auth_metrics::record_retry(RetryEndpointMetric::Bootstrap);
+    }
+    if let Some(resp) =
+        http_rate_limit::check_ip_scope(&ctx, ip, RateLimitScope::AuthInitIp).await?
+    {
+        return Ok(resp);
+    }
+
+    let settings = AppSettings::get(&ctx)?;
+    let secret = settings.auth_session.csrf_secret.expose();
+    let attempt_hash = csrf::parse_login_attempt_hash(&headers);
+    let mut should_clear_stale_session = false;
+
+    match cookies::read_cookie(&headers, &settings.auth_session.cookie_name) {
+        Ok(Some(raw_session)) if !raw_session.is_empty() => {
+            let hash = tokens::hash(&raw_session);
+            match user_sessions::find_active_with_user_by_token_hash(&ctx.db, &hash).await {
+                Ok(Some((session, user))) => {
+                    let is_active = user
+                        .account_status()
+                        .map(|s| identity::ensure_active_status(s).is_ok())
+                        .unwrap_or(false);
+                    if is_active {
+                        match identity::build_authenticated_user_view(
+                            &ctx.db,
+                            &user,
+                            settings.auth.email_verification_ttl_hours,
+                        )
+                        .await
+                        {
+                            Ok(view) => {
+                                let csrf_token = csrf::issue_session_token(secret, session.pid);
+                                let attempt_matched = attempt_hash.as_deref().map(|ah| {
+                                    let matched = session.login_attempt_hash.as_deref() == Some(ah);
+                                    auth_metrics::record_session_recovery(if matched {
+                                        SessionRecoveryOutcome::Matched
+                                    } else {
+                                        SessionRecoveryOutcome::Unmatched
+                                    });
+                                    matched
+                                });
+                                auth_metrics::record_bootstrap(
+                                    started.elapsed(),
+                                    BootstrapMetricOutcome::Authenticated,
+                                );
+                                let mut response = AxumJson(AuthBootstrapResponse {
+                                    authenticated: true,
+                                    user: Some(view),
+                                    csrf_token,
+                                    attempt_matched,
+                                    mfa_pending: None,
+                                })
+                                .into_response();
+                                attach_no_store_vary_cookie(response.headers_mut());
+                                return Ok(response);
+                            }
+                            Err(err) => {
+                                auth_metrics::record_bootstrap(
+                                    started.elapsed(),
+                                    BootstrapMetricOutcome::Error,
+                                );
+                                if attempt_hash.is_some() {
+                                    auth_metrics::record_session_recovery(
+                                        SessionRecoveryOutcome::Error,
+                                    );
+                                }
+                                return Err(err.into());
+                            }
+                        }
+                    }
+                    should_clear_stale_session = true;
+                }
+                Ok(None) => {
+                    should_clear_stale_session = true;
+                }
+                Err(err) => {
+                    auth_metrics::record_bootstrap(
+                        started.elapsed(),
+                        BootstrapMetricOutcome::Error,
+                    );
+                    if attempt_hash.is_some() {
+                        auth_metrics::record_session_recovery(SessionRecoveryOutcome::Error);
+                    }
+                    return Err(err.into());
+                }
+            }
+        }
+        Ok(Some(_)) | Err(CookieReadError::Duplicate) => {
+            should_clear_stale_session = true;
+        }
+        Ok(None) => {}
+    }
+
+    let (csrf_token, set_pre_cookie) =
+        resolve_or_issue_pre_auth_csrf(&headers, &settings.auth_session)?;
+    let attempt_matched = attempt_hash.as_ref().map(|_| {
+        auth_metrics::record_session_recovery(SessionRecoveryOutcome::Unauthenticated);
+        false
+    });
+    auth_metrics::record_bootstrap(started.elapsed(), BootstrapMetricOutcome::Guest);
+
+    let mut response = AxumJson(AuthBootstrapResponse {
+        authenticated: false,
+        user: None,
+        csrf_token,
+        attempt_matched,
+        mfa_pending: None,
+    })
+    .into_response();
+    if should_clear_stale_session {
+        cookies::attach_clear_session_cookie(&mut response, &settings.auth_session)?;
+    }
+    let res_headers = response.headers_mut();
+    attach_no_store_vary_cookie(res_headers);
+    if let Some(cookie) = set_pre_cookie {
+        res_headers.append(header::SET_COOKIE, cookie);
+    }
+    Ok(response)
+}
+
+/// `GET /api/v1/auth/csrf`: returns an HMAC-bound CSRF token for the active session, or reuses/issues
+/// a host-only HttpOnly pre-auth CSRF cookie and pre-auth token for guest forms (login/register).
+#[debug_handler]
+async fn get_csrf(
+    State(ctx): State<AppContext>,
+    ip: RemoteIP,
+    headers: HeaderMap,
+) -> Result<Response> {
+    if auth_metrics::is_retry_attempt_header(&headers) {
+        auth_metrics::record_retry(RetryEndpointMetric::Csrf);
+    }
+    if let Some(resp) =
+        http_rate_limit::check_ip_scope(&ctx, ip, RateLimitScope::AuthInitIp).await?
+    {
+        return Ok(resp);
+    }
+
+    let settings = AppSettings::get(&ctx)?;
+    let secret = settings.auth_session.csrf_secret.expose();
+
+    if let Ok(Some(raw_session)) =
+        cookies::read_cookie(&headers, &settings.auth_session.cookie_name)
+    {
+        if !raw_session.is_empty() {
+            let hash = tokens::hash(&raw_session);
+            if let Some((session, user)) =
+                user_sessions::find_active_with_user_by_token_hash(&ctx.db, &hash).await?
+            {
+                let is_active = user
+                    .account_status()
+                    .map(|s| identity::ensure_active_status(s).is_ok())
+                    .unwrap_or(false);
+                if is_active {
+                    let csrf_token = csrf::issue_session_token(secret, session.pid);
+                    let mut response = AxumJson(CsrfTokenResponse { csrf_token }).into_response();
+                    attach_no_store_vary_cookie(response.headers_mut());
+                    return Ok(response);
+                }
+            }
+        }
+    }
+
+    let (csrf_token, set_pre_cookie) =
+        resolve_or_issue_pre_auth_csrf(&headers, &settings.auth_session)?;
     let mut response = AxumJson(CsrfTokenResponse { csrf_token }).into_response();
     let res_headers = response.headers_mut();
-    res_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    res_headers.insert(header::VARY, HeaderValue::from_static("Cookie"));
+    attach_no_store_vary_cookie(res_headers);
     if let Some(cookie) = set_pre_cookie {
         res_headers.append(header::SET_COOKIE, cookie);
     }
@@ -219,6 +392,7 @@ async fn login(
     headers: HeaderMap,
     ValidJson(params): ValidJson<LoginParams>,
 ) -> Result<Response> {
+    let started = Instant::now();
     if let Some(resp) = http_rate_limit::check_auth_ip_and_email(
         &ctx,
         ip,
@@ -227,6 +401,7 @@ async fn login(
     )
     .await?
     {
+        auth_metrics::record_login(started.elapsed(), LoginMetricOutcome::RateLimited);
         return Ok(resp);
     }
     let settings = AppSettings::get(&ctx)?;
@@ -240,17 +415,34 @@ async fn login(
             .get(header::USER_AGENT)
             .and_then(|v| v.to_str().ok()),
     );
+    let attempt_hash = csrf::parse_login_attempt_hash(&headers);
 
-    let outcome = identity::login_with_device(
+    let outcome = match identity::login_with_device_and_attempt(
         &ctx,
         &params.email,
         &params.password,
         replaced_hash.as_deref(),
         device_label.as_deref(),
+        attempt_hash.as_deref(),
     )
-    .await?;
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(err) => {
+            let metric = match &err {
+                AppError::InvalidCredentials => LoginMetricOutcome::InvalidCredentials,
+                AppError::AccountSuspended | AppError::AccountDeactivated => {
+                    LoginMetricOutcome::Locked
+                }
+                _ => LoginMetricOutcome::Error,
+            };
+            auth_metrics::record_login(started.elapsed(), metric);
+            return Err(err.into());
+        }
+    };
     match outcome {
         LoginOutcome::Authenticated(res) => {
+            auth_metrics::record_login(started.elapsed(), LoginMetricOutcome::Authenticated);
             let body = LoginOutcomeResponse::Authenticated(Box::new(LoginResponse::new(&res)));
             Ok(cookies::session_json_response(
                 &settings.auth_session,
@@ -258,9 +450,12 @@ async fn login(
                 &body,
             )?)
         }
-        mfa @ LoginOutcome::MfaRequired { .. } => format::render()
-            .header("Cache-Control", "no-store")
-            .json(LoginOutcomeResponse::new(&mfa)),
+        mfa @ LoginOutcome::MfaRequired { .. } => {
+            auth_metrics::record_login(started.elapsed(), LoginMetricOutcome::MfaRequired);
+            format::render()
+                .header("Cache-Control", "no-store")
+                .json(LoginOutcomeResponse::new(&mfa))
+        }
     }
 }
 
@@ -286,14 +481,16 @@ async fn login_mfa(
             .get(header::USER_AGENT)
             .and_then(|v| v.to_str().ok()),
     );
+    let attempt_hash = csrf::parse_login_attempt_hash(&headers);
 
-    let result = totp_mfa::login_mfa_with_device(
+    let result = totp_mfa::login_mfa_with_device_and_attempt(
         &ctx,
         &params.mfa_challenge_token,
         params.code.as_deref(),
         params.recovery_code.as_deref(),
         replaced_hash.as_deref(),
         device_label.as_deref(),
+        attempt_hash.as_deref(),
     )
     .await?;
     let body = LoginResponse::new(&result.session)
@@ -312,10 +509,11 @@ async fn forgot_password(
     ip: RemoteIP,
     ValidJson(params): ValidJson<EmailParams>,
 ) -> Result<Response> {
-    if let Some(resp) = http_rate_limit::check_auth_ip_and_email(
+    if let Some(resp) = http_rate_limit::check_scoped_ip_and_email(
         &ctx,
         ip,
         &params.email,
+        RateLimitScope::AuthForgotPasswordIp,
         RateLimitScope::AuthForgotPasswordEmail,
     )
     .await?
@@ -333,7 +531,10 @@ async fn reset_password(
     ip: RemoteIP,
     ValidJson(params): ValidJson<ResetParams>,
 ) -> Result<Response> {
-    if let Some(resp) = http_rate_limit::check_auth_ip_and_token(&ctx, ip).await? {
+    if let Some(resp) =
+        http_rate_limit::check_scoped_ip_and_token(&ctx, ip, RateLimitScope::AuthForgotPasswordIp)
+            .await?
+    {
         return Ok(resp);
     }
     identity::reset_password(&ctx, &params.token, &params.password).await?;
@@ -408,6 +609,7 @@ async fn renew(
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/auth")
+        .add("/bootstrap", get(bootstrap))
         .add("/csrf", get(get_csrf))
         .add("/register", post(register))
         .add("/verify-email", post(verify_email))

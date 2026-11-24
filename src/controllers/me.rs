@@ -1,7 +1,7 @@
 //! Profile, credential, verified email change, and account closure endpoints (design 8.4, 8.19).
 
 use axum::{
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
     routing::delete,
     Json as AxumJson,
@@ -22,13 +22,14 @@ use crate::{
         },
     },
     models::{
-        user_avatars, user_recovery_codes, user_sessions,
+        user_avatars, user_sessions,
         users::{
             ProfilePatch, DEFAULT_SPEAKER_BIO_MAX_LENGTH, HEADLINE_MAX_LENGTH, NAME_MAX_LENGTH,
             NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, PROFILE_URL_MAX_LENGTH,
         },
     },
     services::{
+        auth_metrics::{self, RetryEndpointMetric},
         cookies, data_export, email_ownership_policies,
         http_rate_limit::{self, RateLimitScope},
         identity, totp_mfa,
@@ -252,21 +253,24 @@ fn map_me_err(err: AppError) -> Result<Response> {
 
 /// `GET /api/v1/me` (#8).
 #[debug_handler]
-async fn show(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Response> {
-    let settings = AppSettings::get(&ctx)?;
-    let avatar = user_avatars::Model::find_active_for_user(&ctx.db, current.user.id).await?;
-    let mut view = UserView::with_avatar_and_ttl(
-        &current.user,
-        avatar.as_ref(),
-        settings.auth.email_verification_ttl_hours,
-    );
-    if current.user.mfa_enabled_at.is_some() {
-        let remaining =
-            user_recovery_codes::Model::count_available_for_user(&ctx.db, current.user.id).await?;
-        view = view.with_mfa_recovery_codes_remaining(remaining);
+async fn show(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    current: CurrentUser,
+) -> Result<Response> {
+    if auth_metrics::is_retry_attempt_header(&headers) {
+        auth_metrics::record_retry(RetryEndpointMetric::Me);
     }
+    let settings = AppSettings::get(&ctx)?;
+    let view = identity::build_authenticated_user_view(
+        &ctx.db,
+        &current.user,
+        settings.auth.email_verification_ttl_hours,
+    )
+    .await?;
     format::render()
         .header("Cache-Control", "no-store")
+        .header("Vary", "Cookie")
         .json(view)
 }
 

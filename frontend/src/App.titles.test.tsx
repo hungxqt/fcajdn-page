@@ -83,6 +83,10 @@ function installFetchMock(role: 'guest' | 'user' | 'admin') {
   return vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
     const url = typeof input === 'string' ? input : input.toString();
 
+    if (url === '/api/v1/auth/bootstrap' || url === '/api/v1/auth/csrf') {
+      return jsonResp({ error: 'not_found' }, 404);
+    }
+
     if (url === '/api/v1/me') {
       if (role === 'guest') {
         return jsonResp({ error: 'unauthorized', description: 'Unauthorized' }, 401);

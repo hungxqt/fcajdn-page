@@ -278,3 +278,148 @@ async fn passkey_register_authenticate_rename_and_revoke_flow() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn passkey_login_endpoints_enforce_csrf_and_bootstrap_attempt_correlation() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "pk-resilient@example.test", TEST_PASSWORD, true).await;
+        let session = login(&request, &user.email, TEST_PASSWORD).await;
+
+        // 1. Both passkey login endpoints reject POST without CSRF header.
+        for path in [
+            "/api/v1/auth/passkeys/login/options",
+            "/api/v1/auth/passkeys/login/finish",
+        ] {
+            let rejected = request.post(path).with_csrf_origin().json(&json!({})).await;
+            assert_eq!(
+                rejected.status_code(),
+                403,
+                "{path} must enforce CSRF protection: {}",
+                rejected.text()
+            );
+            assert_eq!(json_body(&rejected.text())["error"], "csrf_invalid");
+        }
+
+        // 2. Enroll passkey, then sign in with X-Login-Attempt-Id and verify /bootstrap returns attempt_matched: true.
+        let reg_opts = request
+            .post("/api/v1/me/passkeys/register/options")
+            .with_session(&session)
+            .json(&json!({}))
+            .await;
+        assert_eq!(reg_opts.status_code(), 200);
+        let reg_opts_body = json_body(&reg_opts.text());
+        let reg_cid = reg_opts_body["challenge_id"].as_str().unwrap().to_string();
+        let reg_challenge_b64 = reg_opts_body["options"]["challenge"].as_str().unwrap();
+        let user_id_b64 = reg_opts_body["options"]["user"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
+        let kp = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref()).unwrap();
+        let cred_id = b"pk-resilient-cred-1".to_vec();
+        let cred_id_b64 = URL_SAFE_NO_PAD.encode(&cred_id);
+        let att_obj = build_attestation_object("localhost", &cred_id, kp.public_key().as_ref());
+        let reg_cd = json!({
+            "type": "webauthn.create",
+            "challenge": reg_challenge_b64,
+            "origin": "http://localhost:3000",
+            "crossOrigin": false
+        })
+        .to_string();
+
+        assert_eq!(
+            request
+                .post("/api/v1/me/passkeys/register/finish")
+                .with_session(&session)
+                .json(&json!({
+                    "challenge_id": reg_cid,
+                    "nickname": "Resilient Key",
+                    "credential": {
+                        "id": cred_id_b64,
+                        "rawId": cred_id_b64,
+                        "type": "public-key",
+                        "response": {
+                            "clientDataJSON": URL_SAFE_NO_PAD.encode(reg_cd.as_bytes()),
+                            "attestationObject": URL_SAFE_NO_PAD.encode(&att_obj),
+                            "transports": ["usb"]
+                        }
+                    }
+                }))
+                .await
+                .status_code(),
+            201
+        );
+
+        let guest = crate::support::fetch_guest_csrf(&request).await;
+        let auth_opts = request
+            .post("/api/v1/auth/passkeys/login/options")
+            .with_guest_csrf(&guest)
+            .json(&json!({}))
+            .await;
+        assert_eq!(auth_opts.status_code(), 200);
+        let auth_opts_body = json_body(&auth_opts.text());
+        let auth_cid = auth_opts_body["challenge_id"].as_str().unwrap().to_string();
+        let auth_challenge_b64 = auth_opts_body["options"]["challenge"].as_str().unwrap();
+
+        let assert_cd = json!({
+            "type": "webauthn.get",
+            "challenge": auth_challenge_b64,
+            "origin": "http://localhost:3000",
+            "crossOrigin": false
+        })
+        .to_string();
+        let rp_hash = digest(&SHA256, b"localhost");
+        let mut auth_data = Vec::new();
+        auth_data.extend_from_slice(rp_hash.as_ref());
+        auth_data.push(0x05);
+        auth_data.extend_from_slice(&2u32.to_be_bytes());
+        let cd_hash = digest(&SHA256, assert_cd.as_bytes());
+        let mut signed = Vec::new();
+        signed.extend_from_slice(&auth_data);
+        signed.extend_from_slice(cd_hash.as_ref());
+        let sig = kp.sign(&rng, &signed).unwrap();
+
+        let attempt_id = "passkey-attempt-correlation-123";
+        let auth_fin = request
+            .post("/api/v1/auth/passkeys/login/finish")
+            .with_guest_csrf(&guest)
+            .add_header("x-login-attempt-id", attempt_id)
+            .json(&json!({
+                "challenge_id": auth_cid,
+                "credential": {
+                    "id": cred_id_b64,
+                    "rawId": cred_id_b64,
+                    "type": "public-key",
+                    "response": {
+                        "clientDataJSON": URL_SAFE_NO_PAD.encode(assert_cd.as_bytes()),
+                        "authenticatorData": URL_SAFE_NO_PAD.encode(&auth_data),
+                        "signature": URL_SAFE_NO_PAD.encode(sig.as_ref()),
+                        "userHandle": user_id_b64
+                    }
+                }
+            }))
+            .await;
+        assert_eq!(auth_fin.status_code(), 200, "{}", auth_fin.text());
+        let pk_session =
+            crate::support::extract_session_from_login_response(&auth_fin, "eh_session");
+
+        let boot_matched = request
+            .get("/api/v1/auth/bootstrap")
+            .add_header("cookie", pk_session.cookie_value())
+            .add_header("x-login-attempt-id", attempt_id)
+            .await;
+        assert_eq!(boot_matched.status_code(), 200);
+        assert_eq!(json_body(&boot_matched.text())["attempt_matched"], true);
+
+        let boot_other = request
+            .get("/api/v1/auth/bootstrap")
+            .add_header("cookie", pk_session.cookie_value())
+            .add_header("x-login-attempt-id", "passkey-attempt-mismatch-999")
+            .await;
+        assert_eq!(json_body(&boot_other.text())["attempt_matched"], false);
+    })
+    .await;
+}

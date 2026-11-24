@@ -686,6 +686,29 @@ pub(crate) async fn issue_session_in_conn<C: ConnectionTrait>(
         .await
 }
 
+/// Build a hydrated [`crate::views::users::UserView`] for an authenticated account (shared by
+/// `GET /api/v1/me` and `GET /api/v1/auth/bootstrap`).
+///
+/// # Errors
+/// Propagates database read errors without masking them as unauthenticated.
+pub async fn build_authenticated_user_view<C: ConnectionTrait>(
+    db: &C,
+    user: &Model,
+    email_verification_ttl_hours: i64,
+) -> Result<crate::views::users::UserView, AppError> {
+    let avatar = user_avatars::Model::find_active_for_user(db, user.id).await?;
+    let mut view = crate::views::users::UserView::with_avatar_and_ttl(
+        user,
+        avatar.as_ref(),
+        email_verification_ttl_hours,
+    );
+    if user.mfa_enabled_at.is_some() {
+        let remaining = user_recovery_codes::Model::count_available_for_user(db, user.id).await?;
+        view = view.with_mfa_recovery_codes_remaining(remaining);
+    }
+    Ok(view)
+}
+
 pub(crate) async fn issue_session_in_conn_with_meta<C: ConnectionTrait>(
     conn: &C,
     ctx: &AppContext,
@@ -693,16 +716,29 @@ pub(crate) async fn issue_session_in_conn_with_meta<C: ConnectionTrait>(
     auth_method: &str,
     device_label: Option<&str>,
 ) -> Result<LoginResult, AppError> {
+    issue_session_in_conn_with_meta_and_attempt(conn, ctx, user, auth_method, device_label, None)
+        .await
+}
+
+pub(crate) async fn issue_session_in_conn_with_meta_and_attempt<C: ConnectionTrait>(
+    conn: &C,
+    ctx: &AppContext,
+    user: Model,
+    auth_method: &str,
+    device_label: Option<&str>,
+    login_attempt_hash: Option<&str>,
+) -> Result<LoginResult, AppError> {
     let settings = AppSettings::get(ctx)?;
     let ttl = settings.auth_session.ttl_seconds;
     let max_lifetime = settings.auth_session.max_lifetime_seconds;
-    let created = user_sessions::create_with_meta(
+    let created = user_sessions::create_with_meta_and_attempt(
         conn,
         user.id,
         ttl,
         max_lifetime,
         auth_method,
         device_label,
+        login_attempt_hash,
     )
     .await?;
     let csrf_token = csrf::issue_session_token(
@@ -828,6 +864,25 @@ pub async fn login_with_device(
     replaced_session_hash: Option<&str>,
     device_label: Option<&str>,
 ) -> Result<LoginOutcome, AppError> {
+    login_with_device_and_attempt(
+        ctx,
+        email,
+        password,
+        replaced_session_hash,
+        device_label,
+        None,
+    )
+    .await
+}
+
+pub async fn login_with_device_and_attempt(
+    ctx: &AppContext,
+    email: &str,
+    password: &str,
+    replaced_session_hash: Option<&str>,
+    device_label: Option<&str>,
+    login_attempt_hash: Option<&str>,
+) -> Result<LoginOutcome, AppError> {
     let settings = AppSettings::get(ctx)?;
 
     let user = match Model::find_by_email(&ctx.db, email).await {
@@ -905,12 +960,13 @@ pub async fn login_with_device(
         user_sessions::revoke_by_token_hash(&tx, old_hash, user_sessions::REASON_LOGIN_REPLACED)
             .await?;
     }
-    let result = issue_session_in_conn_with_meta(
+    let result = issue_session_in_conn_with_meta_and_attempt(
         &tx,
         ctx,
         user,
         user_sessions::AUTH_METHOD_PASSWORD,
         device_label,
+        login_attempt_hash,
     )
     .await?;
     tx.commit().await?;

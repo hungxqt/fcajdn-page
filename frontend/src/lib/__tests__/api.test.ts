@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiFetch, ApiError, setUnauthorizedHandler } from '../api';
-import { clearCsrfToken, setCsrfToken } from '../csrf';
+import { clearCsrfToken, getCachedCsrfToken, setCsrfToken } from '../csrf';
+import { classifyAuthFailure, getRateLimitRetrySeconds } from '../errors';
 import { purgeLegacyAuthStorage } from '../storage';
 
-describe('apiFetch HttpOnly cookie & CSRF handling', () => {
+describe('apiFetch HttpOnly cookie, CSRF & resilient transport handling', () => {
   beforeEach(() => {
     clearCsrfToken();
     purgeLegacyAuthStorage();
@@ -11,6 +12,7 @@ describe('apiFetch HttpOnly cookie & CSRF handling', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     clearCsrfToken();
   });
@@ -62,7 +64,7 @@ describe('apiFetch HttpOnly cookie & CSRF handling', () => {
     expect(new Headers(postInit?.headers).get('X-CSRF-Token')).toBe('p.guest-token-1');
   });
 
-  it('refreshes CSRF token and retries once on 403 csrf_invalid', async () => {
+  it('refreshes CSRF token and retries at most once on 403 csrf_invalid', async () => {
     setCsrfToken('p.stale-token');
 
     const fetchMock = vi
@@ -95,6 +97,28 @@ describe('apiFetch HttpOnly cookie & CSRF handling', () => {
     );
   });
 
+  it('never loops infinitely if repeated 403 csrf_invalid occurs after a refresh', async () => {
+    setCsrfToken('p.stale');
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: 'csrf_invalid' }), { status: 403 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ csrf_token: 'p.refreshed' }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: 'csrf_invalid', description: 'Still invalid' }), {
+          status: 403,
+        }),
+      );
+
+    await expect(
+      apiFetch('/api/v1/me', { method: 'PATCH', body: { name: 'A' } }),
+    ).rejects.toMatchObject({ code: 'csrf_invalid' });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it('refuses non-API absolute or external URLs so credentials and CSRF tokens never leak', async () => {
     setCsrfToken('a.secret');
     await expect(apiFetch('https://s3.example.com/upload')).rejects.toThrow(
@@ -102,7 +126,7 @@ describe('apiFetch HttpOnly cookie & CSRF handling', () => {
     );
   });
 
-  it('retries transient 503 responses respecting Retry-After on idempotent requests', async () => {
+  it('retries transient 503 responses respecting Retry-After on explicitly idempotent mutations', async () => {
     setCsrfToken('a.csrf-token');
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')
@@ -123,7 +147,90 @@ describe('apiFetch HttpOnly cookie & CSRF handling', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('clears CSRF state and triggers unauthorized handler on 401', async () => {
+  it('never retries non-idempotent authentication mutations on 503 or network failures', async () => {
+    for (const path of [
+      '/api/v1/auth/login',
+      '/api/v1/auth/login/mfa',
+      '/api/v1/auth/register',
+      '/api/v1/auth/forgot-password',
+      '/api/v1/auth/reset-password',
+      '/api/v1/auth/passkeys/login/finish',
+    ]) {
+      setCsrfToken('p.pre-auth');
+      const fetchMock = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValue(new Response(JSON.stringify({ error: 'service_unavailable' }), { status: 503 }));
+
+      await expect(
+        apiFetch(path, {
+          method: 'POST',
+          body: {},
+          retryOnTransient: true,
+          maxAttempts: 3,
+          skipAuthRedirect: true,
+        }),
+      ).rejects.toMatchObject({ status: 503 });
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('preserves pre-auth CSRF token after 401 invalid_credentials on POST /api/v1/auth/login', async () => {
+    setCsrfToken('p.guest-csrf');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: 'invalid_credentials', description: 'Wrong password' }), {
+        status: 401,
+      }),
+    );
+
+    await expect(
+      apiFetch('/api/v1/auth/login', {
+        method: 'POST',
+        body: { email: 'u@example.com', password: 'wrong' },
+        skipAuthRedirect: true,
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_credentials' });
+
+    expect(getCachedCsrfToken()).toBe('p.guest-csrf');
+  });
+
+  it('extracts Retry-After metadata on 429 and classifies network/timeout/rate-limit errors accurately', async () => {
+    setCsrfToken('p.guest-csrf');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: 'rate_limited',
+          description: 'Too many requests',
+          errors: { retry_after_seconds: 9 },
+        }),
+        { status: 429, headers: { 'Retry-After': '15' } },
+      ),
+    );
+
+    let thrown: unknown;
+    try {
+      await apiFetch('/api/v1/auth/login', {
+        method: 'POST',
+        body: { email: 'a@b.com', password: 'pw' },
+        skipAuthRedirect: true,
+      });
+    } catch (err) {
+      thrown = err;
+    }
+
+    expect(thrown).toBeInstanceOf(ApiError);
+    expect(getRateLimitRetrySeconds(thrown)).toBe(9);
+    expect(classifyAuthFailure(thrown)).toBe('rate_limited');
+    expect(
+      classifyAuthFailure(new ApiError({ status: 0, code: 'network_error', description: 'Offline' })),
+    ).toBe('network_unavailable');
+    expect(
+      classifyAuthFailure(new ApiError({ status: 408, code: 'request_timeout', description: 'Timed out' })),
+    ).toBe('timeout');
+  });
+
+  it('clears CSRF state and triggers unauthorized handler on 401 for non-login requests', async () => {
     setCsrfToken('a.csrf-token');
     const onUnauth = vi.fn();
     setUnauthorizedHandler(onUnauth);

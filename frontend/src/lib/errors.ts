@@ -95,7 +95,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_event_id: 'The event ID is invalid.',
   too_many_requests: 'Too many requests. Wait a moment and try again.',
   rate_limited: 'Too many requests. Wait a moment and try again.',
-  network_error: 'Could not connect to the server. Check your connection and try again.',
+  network_error: 'Network connection interrupted. Check your internet connection and try again.',
+  request_timeout: 'The request took too long to complete on the current network.',
 
   payload_too_large: 'The image exceeds the 2 MiB size limit.',
   unsupported_media_type: 'Select a JPEG, PNG, or WebP image.',
@@ -213,14 +214,14 @@ const ERROR_MESSAGES: Record<string, string> = {
   session_cannot_renew: 'This session has reached its maximum lifetime. Sign in again to continue.',
   cannot_revoke_current_session: 'Use Sign out to end your current session.',
 
-  http_408: 'The request timed out. Check the current status before trying again.',
+  http_408: 'The request timed out before confirmation was received.',
   http_413: 'The image exceeds the 2 MiB size limit.',
   http_415: 'Select a JPEG, PNG, or WebP image.',
   http_428: 'The current profile photo version is missing. Sync and try again.',
   http_429: 'Too many requests. Wait a moment and try again.',
-  http_502: 'The server response was interrupted. Check the current status.',
+  http_502: 'Temporary gateway error while reaching the server. Try again shortly.',
   http_503: 'The service is temporarily unavailable. Try again shortly.',
-  http_504: 'The server response timed out. Check the current status.',
+  http_504: 'The server response timed out. Check your session status before trying again.',
 };
 
 const FALLBACK_VALIDATION_MESSAGES: Record<string, string> = {
@@ -485,6 +486,65 @@ export function getFriendlyErrorMessage(err: unknown): string {
   if (err instanceof DOMException && err.name === 'AbortError') return GENERIC_ERROR_MESSAGE;
   if (err instanceof Error) return err.message;
   return GENERIC_ERROR_MESSAGE;
+}
+
+export function getRateLimitRetrySeconds(err: unknown): number | null {
+  if (!(err instanceof ApiError)) return null;
+  if (err.status !== 429 && err.code !== 'rate_limited' && err.code !== 'too_many_requests') {
+    return null;
+  }
+  const fromBody = readErrorNumber(err.errors, 'retry_after_seconds');
+  if (fromBody !== null && fromBody > 0) {
+    return Math.max(1, Math.ceil(fromBody));
+  }
+  if (typeof err.retryAfterSeconds === 'number' && Number.isFinite(err.retryAfterSeconds) && err.retryAfterSeconds > 0) {
+    return Math.max(1, Math.ceil(err.retryAfterSeconds));
+  }
+  return 6;
+}
+
+export type AuthFailureKind =
+  | 'cancelled'
+  | 'network_unavailable'
+  | 'timeout'
+  | 'rate_limited'
+  | 'invalid_credentials'
+  | 'account_suspended'
+  | 'account_deactivated'
+  | 'email_not_verified'
+  | 'csrf_invalid'
+  | 'server_error'
+  | 'validation'
+  | 'unknown';
+
+export function classifyAuthFailure(err: unknown): AuthFailureKind {
+  if ((err instanceof DOMException && err.name === 'AbortError') || (err instanceof Error && err.name === 'AbortError')) {
+    return 'cancelled';
+  }
+  if (!(err instanceof ApiError)) {
+    return 'unknown';
+  }
+  if (err.code === 'network_error' || err.status === 0) {
+    return 'network_unavailable';
+  }
+  if (err.code === 'request_timeout' || err.code === 'http_408' || err.status === 408) {
+    return 'timeout';
+  }
+  if (err.code === 'rate_limited' || err.code === 'too_many_requests' || err.status === 429) {
+    return 'rate_limited';
+  }
+  if (err.code === 'invalid_credentials' || err.code === 'invalid_mfa_code' || err.code === 'invalid_mfa_challenge_token') {
+    return 'invalid_credentials';
+  }
+  if (err.code === 'account_suspended') return 'account_suspended';
+  if (err.code === 'account_deactivated') return 'account_deactivated';
+  if (err.code === 'email_not_verified') return 'email_not_verified';
+  if (err.code === 'csrf_invalid' || err.code === 'csrf_origin_rejected') return 'csrf_invalid';
+  if (err.code === 'validation_failed') return 'validation';
+  if (err.status >= 500 || err.status === 502 || err.status === 503 || err.status === 504) {
+    return 'server_error';
+  }
+  return 'unknown';
 }
 
 export function extractFieldErrors(err: unknown): Record<string, string> {

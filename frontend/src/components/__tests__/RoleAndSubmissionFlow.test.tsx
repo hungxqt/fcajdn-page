@@ -27,6 +27,9 @@ describe('Role guards & slide uploader security', () => {
     setCsrfToken('csrf-admin');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/bootstrap' || url === '/api/v1/auth/csrf') {
+        return new Response('{}', { status: 404 });
+      }
       if (url.startsWith('/api/v1/me')) {
         return new Response(
           JSON.stringify({

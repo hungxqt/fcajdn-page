@@ -43,7 +43,7 @@ server:
       body_limit: 1mb
     timeout_request:
       enable: true
-      timeout: 10000
+      timeout: 15000
     secure_headers:
       enable: true
       preset: github
@@ -309,15 +309,24 @@ settings:
     key_secret: "<%= get_env(name="RATE_LIMIT_KEY_SECRET", default="") %>"
     purge_batch_size: 10000
     bucket_ttl_seconds: 1800
+    auth_init_ip:
+      per_minute: 300
+      burst: 100
     auth_ip:
-      per_minute: 60
-      burst: 20
+      per_minute: 120
+      burst: 60
+    auth_register_ip:
+      per_minute: 30
+      burst: 10
+    auth_forgot_password_ip:
+      per_minute: 20
+      burst: 5
     auth_email:
       per_minute: 5
       burst: 3
     auth_token_ip:
-      per_minute: 30
-      burst: 10
+      per_minute: 60
+      burst: 20
     sensitive_account:
       per_minute: 5
       burst: 3

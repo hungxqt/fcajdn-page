@@ -1,11 +1,13 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
+import { useRateLimitCooldown } from '../../hooks/useRateLimitCooldown';
 import { apiFetch } from '../../lib/api';
-import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import { extractFieldErrors } from '../../lib/errors';
+import { guardImeEnterSubmit, presentAuthError } from '../../lib/formGuards';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validatePassword } from '../../lib/validation';
 
@@ -18,13 +20,31 @@ export function ResetPasswordPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorBanner, setErrorBanner] = useState<{
+    tone: 'warning' | 'destructive';
+    message: string;
+  } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [done, setDone] = useState(false);
 
+  const submitGuardRef = useRef(false);
+  const mountedRef = useRef(true);
+  const cooldown = useRateLimitCooldown();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      submitGuardRef.current = false;
+    };
+  }, []);
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
+    if (submitGuardRef.current || cooldown.isCoolingDown) {
+      return;
+    }
+    setErrorBanner(null);
     const errs: Record<string, string> = {};
     if (!token.trim()) errs.token = 'Password reset token is required.';
     const pwErr = validatePassword(password);
@@ -33,6 +53,7 @@ export function ResetPasswordPage() {
     setFieldErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
+    submitGuardRef.current = true;
     setSubmitting(true);
     try {
       await apiFetch('/api/v1/auth/reset-password', {
@@ -40,21 +61,36 @@ export function ResetPasswordPage() {
         body: { token: token.trim(), password },
         skipAuthRedirect: true,
       });
+      if (!mountedRef.current) return;
       setDone(true);
     } catch (err) {
+      if (!mountedRef.current) return;
       setFieldErrors(extractFieldErrors(err));
-      setErrorMsg(getFriendlyErrorMessage(err));
+      const presented = presentAuthError(err);
+      if (presented.retryAfterSeconds !== null) {
+        cooldown.startCooldown(presented.retryAfterSeconds);
+      }
+      setErrorBanner({
+        tone: presented.tone,
+        message: presented.message,
+      });
     } finally {
-      setSubmitting(false);
+      submitGuardRef.current = false;
+      if (mountedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
+
+  const bannerMessage =
+    errorBanner && cooldown.isCoolingDown
+      ? `${errorBanner.message} You can retry in ${cooldown.remainingSeconds}s.`
+      : errorBanner?.message;
 
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title text-2xl!">
-          Reset password
-        </h1>
+        <h1 className="page-title text-2xl!">Reset password</h1>
 
         {done ? (
           <>
@@ -68,8 +104,15 @@ export function ResetPasswordPage() {
             </div>
           </>
         ) : (
-          <form className="form-stack mt-6" onSubmit={handleSubmit} noValidate>
-            {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
+          <form
+            className="form-stack mt-6"
+            onSubmit={handleSubmit}
+            onKeyDown={guardImeEnterSubmit}
+            noValidate
+          >
+            {bannerMessage ? (
+              <Alert tone={errorBanner?.tone ?? 'destructive'}>{bannerMessage}</Alert>
+            ) : null}
 
             {!tokenFromUrl ? (
               <TextInput
@@ -105,8 +148,8 @@ export function ResetPasswordPage() {
               error={fieldErrors.confirmPassword}
             />
 
-            <Button type="submit" loading={submitting}>
-              Update password
+            <Button type="submit" loading={submitting} disabled={cooldown.isCoolingDown}>
+              {cooldown.isCoolingDown ? `Wait ${cooldown.remainingSeconds}s` : 'Update password'}
             </Button>
           </form>
         )}
