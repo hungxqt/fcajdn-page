@@ -188,6 +188,7 @@ jobs:
       STORAGE_ENDPOINT: http://127.0.0.1:9000
       STORAGE_ACCESS_KEY_ID: minioadmin
       STORAGE_SECRET_ACCESS_KEY: minioadmin
+      TEST_DB_METRICS_FILE: /tmp/test-db-metrics.tsv
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -212,7 +213,33 @@ jobs:
           -e MC_HOST_local=http://minioadmin:minioadmin@127.0.0.1:9000
           cgr.dev/chainguard/minio-client@sha256:0eb48929846b3d61effcde76d44b651cd9b5e500f7e26445ec7378b528c69e8e
           mb --ignore-existing local/event-platform-test
-      - run: cargo test --workspace
+      - name: Run cargo test --workspace
+        run: cargo test --workspace
+      - name: Summarize template DB timings
+        if: always()
+        run: |
+          if [ ! -s /tmp/test-db-metrics.tsv ]; then
+            echo "No template DB metrics recorded."
+            exit 0
+          fi
+          awk -F '\t' '
+            $1 == "template_init" {
+              init_n++; init_us += $3
+              printf "init  %-32s %8.1f ms\n", $2, $3 / 1000.0
+            }
+            $1 == "template_clone" {
+              clone_n++; clone_us += $3
+              if ($3 > clone_max) clone_max = $3
+            }
+            END {
+              printf "\n### Template DB timing summary (B1-b)\n"
+              printf "- template_init:  %d call(s), total %.2f s\n", init_n, init_us / 1e6
+              if (clone_n > 0) {
+                printf "- template_clone: %d call(s), total %.2f s (mean %.1f ms, max %.1f ms)\n",
+                  clone_n, clone_us / 1e6, (clone_us / clone_n) / 1000.0, clone_max / 1000.0
+              }
+            }
+          ' /tmp/test-db-metrics.tsv | tee -a "$GITHUB_STEP_SUMMARY"
 
   security:
     name: Dependency audit
@@ -248,12 +275,18 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Build production Docker image
-        run: >-
-          docker build
-          -t event-platform:ci-${{ github.sha }}
-          --build-arg BUILD_SHA=${{ github.sha }}
-          .
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          provenance: false
+          tags: event-platform:ci-${{ github.sha }}
+          build-args: BUILD_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=event-platform
       - name: Scan production image with Trivy
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
         with:

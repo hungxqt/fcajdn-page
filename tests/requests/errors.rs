@@ -267,6 +267,9 @@ async fn valid_query_rejects_bad_types_and_out_of_range_values() {
 /// Boot the app with Loco's limit-payload layer set the way `development.yaml` sets it (1 MB).
 async fn server_with_one_megabyte_limit() -> TestServer {
     let mut config = App::load_config(&Environment::Test).await.unwrap();
+    config.database.dangerously_recreate = false;
+    config.database.auto_migrate = false;
+    config.database.dangerously_truncate = false;
     config.server.middlewares = serde_json::from_value(json!({
         "limit_payload": { "body_limit": "1mb" }
     }))
