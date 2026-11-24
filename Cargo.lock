@@ -1407,6 +1407,7 @@ name = "event_platform"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "aws-lc-rs",
  "axum",
  "axum-test",
  "base64 0.22.1",
@@ -1417,6 +1418,7 @@ dependencies = [
  "image",
  "include_dir",
  "insta",
+ "lettre",
  "loco-rs",
  "mailparse",
  "migration",
@@ -5026,6 +5028,7 @@ dependencies = [
  "chrono",
  "thiserror 2.0.21",
  "ts-rs-macros",
+ "uuid",
 ]
 
 [[package]]

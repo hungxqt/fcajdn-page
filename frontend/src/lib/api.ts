@@ -2,32 +2,107 @@ import { clearAvatarCache, isSafeSameOriginApiUrl } from './avatarCache';
 import { clearCsrfToken, ensureCsrfToken, getCachedCsrfToken, setCsrfToken } from './csrf';
 import { purgeLegacyAuthStorage } from './storage';
 import type {
+  AdminAnnouncementView,
   AdminAuditLogQueryParams,
   AdminAuditLogView,
   AdminEmailOwnershipSettingsPatchPayload,
   AdminEmailOwnershipSettingsView,
   AdminEmailView,
+  AdminEventStaffListResponse,
+  AdminEventStaffView,
   AdminEventView,
+  AdminIntakeQuestionsResponse,
   AdminOpsHealthView,
   AdminSpeakerSubmissionView,
+  AssignEventStaffPayload,
   AvatarUploadErrorPayload,
   AvatarUploadStatusView,
+  BatchReviewRegistrationsPayload,
+  BatchReviewRegistrationsView,
+  CertificateOwnerView,
+  CertificatePublicView,
+  CheckInPackResponse,
   CloneEventPayload,
+  CreateAnnouncementPayload,
   EmailChangeRequestResponse,
   EmailOwnershipConfirmResponse,
   EmailOwnershipPolicyView,
   EmailPreviewPayload,
   EmailPreviewView,
+  EmailSuppressionListResponse,
+  EmailSuppressionView,
   ErrorDetailBody,
+  LiftEmailSuppressionPayload,
+  ListEmailSuppressionsParams,
+  ListMyNotificationsParams,
+  ListMyStaffEventsParams,
   ListResponse,
   LoginResponse,
   ManualDispatchPayload,
   ManualDispatchResponse,
+  MarkAllNotificationsReadResponse,
+  MarkNotificationReadResponse,
   MessageResponse,
+  ParticipantAnnouncementView,
+  PutIntakeQuestionsPayload,
   SendTestEmailPayload,
   SendTestEmailView,
+  SpeakerPortfolioView,
   SpeakerSubmissionView,
+  StaffEventSummaryView,
+  SyncCheckInsPayload,
+  SyncCheckInsResponse,
+  TotpEnableResponse,
+  TotpSetupResponse,
+  UpdateEventRecapPayload,
+  UpdateMeProfilePayload,
+  UpdateSpeakerResourcesPayload,
+  UserNotificationListResponse,
   UserView,
+  AcceptCoSpeakerPayload,
+  ActiveSessionsListResponse,
+  AdminAnalyticsOverviewView,
+  AdminLiveEventAnalyticsView,
+  CoSpeakerInviteView,
+  CreateQuestionPayload,
+  CreateSeriesPayload,
+  CreateTopicRequestPayload,
+  EventPresenceSummaryView,
+  EventQuestionListResponse,
+  EventQuestionView,
+  EventReactionsSummaryView,
+  EventSeriesDetailView,
+  EventSeriesListResponse,
+  EventSeriesView,
+  EventVenueMapView,
+  FinishPasskeyAuthenticationPayload,
+  FinishPasskeyRegistrationPayload,
+  InviteCoSpeakerPayload,
+  ModerateQuestionPayload,
+  ModerateTopicRequestPayload,
+  MyBadgesResponse,
+  MyCalendarFeedView,
+  MyCoSpeakerInvitationView,
+  PasskeyAuthenticationOptionsResponse,
+  PasskeyRegistrationOptionsResponse,
+  PasskeyView,
+  PasskeysListResponse,
+  PersonalDataExportView,
+  PresenceSurface,
+  QuestionUpvoteResponseView,
+  ReactionKind,
+  SessionRenewResponse,
+  SubscriptionPreferenceView,
+  SubscriptionsResponse,
+  TopicRequestStatus,
+  TopicRequestView,
+  TopicVoteResponseView,
+  UiHintsResponse,
+  UpdateSeriesPayload,
+  UpdateTopicRequestPayload,
+  UpsertNotificationSubscriptionPayload,
+  UpsertVenueMapPayload,
+  UserEventRecapView,
 } from '../types/api';
 
 export class ApiError extends Error {
@@ -59,15 +134,36 @@ export class ApiError extends Error {
 
 type UnauthorizedHandler = () => void;
 let unauthorizedHandler: UnauthorizedHandler | null = null;
+type AdminMfaRequiredHandler = () => void;
+let adminMfaRequiredHandler: AdminMfaRequiredHandler | null = null;
+type OfflineCheckInClearHandler = () => Promise<void> | void;
+let offlineCheckInClearHandler: OfflineCheckInClearHandler | null = null;
 
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
   unauthorizedHandler = handler;
+}
+
+export function setAdminMfaRequiredHandler(handler: AdminMfaRequiredHandler | null): void {
+  adminMfaRequiredHandler = handler;
+}
+
+export function setOfflineCheckInClearHandler(handler: OfflineCheckInClearHandler | null): void {
+  offlineCheckInClearHandler = handler;
+}
+
+export function triggerOfflineCheckInClear(): void {
+  try {
+    void offlineCheckInClearHandler?.();
+  } catch {
+    // Best-effort local encrypted cache wipe.
+  }
 }
 
 export function notifyUnauthorized(): void {
   clearCsrfToken();
   purgeLegacyAuthStorage();
   clearAvatarCache();
+  triggerOfflineCheckInClear();
   unauthorizedHandler?.();
 }
 
@@ -115,6 +211,15 @@ function isNonRetryableMutation(method: string, path: string): boolean {
     return true;
   }
   if (method === 'POST' && cleanPath.startsWith('/api/v1/admin/emails/')) {
+    return true;
+  }
+  if (
+    method === 'POST' &&
+    (cleanPath === '/api/v1/auth/login' ||
+      cleanPath === '/api/v1/auth/login/mfa' ||
+      cleanPath.startsWith('/api/v1/me/mfa/') ||
+      /^\/api\/v1\/admin\/events\/[^/]+\/announcements$/.test(cleanPath))
+  ) {
     return true;
   }
   return false;
@@ -215,6 +320,7 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
         credentials: 'include',
         headers,
         body: bodyStr,
+        cache: 'no-store',
         signal: options.signal,
       });
     } catch (err) {
@@ -278,11 +384,19 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
       continue;
     }
 
-    if (res.status === 401 && !options.skipAuthRedirect && code !== 'invalid_credentials') {
+    if (
+      res.status === 401 &&
+      !options.skipAuthRedirect &&
+      code !== 'invalid_credentials' &&
+      code !== 'invalid_mfa_code'
+    ) {
       clearCsrfToken();
       purgeLegacyAuthStorage();
       clearAvatarCache();
       unauthorizedHandler?.();
+    }
+    if (res.status === 403 && code === 'admin_mfa_enrollment_required') {
+      adminMfaRequiredHandler?.();
     }
 
     throw new ApiError({
@@ -1062,4 +1176,862 @@ export function resendAdminEmailNotification(
       method: 'POST',
     },
   );
+}
+
+// ============================================================================
+// Wave 3 Finding 19: TOTP MFA
+// ============================================================================
+
+export function setupTotpMfa(currentPassword: string): Promise<TotpSetupResponse> {
+  return apiFetch<TotpSetupResponse>('/api/v1/me/mfa/totp/setup', {
+    method: 'POST',
+    body: { current_password: currentPassword },
+  });
+}
+
+export function enableTotpMfa(code: string): Promise<TotpEnableResponse> {
+  return apiFetch<TotpEnableResponse>('/api/v1/me/mfa/totp/enable', {
+    method: 'POST',
+    body: { code },
+  });
+}
+
+export function disableTotpMfa(payload: {
+  current_password: string;
+  code?: string | null;
+  recovery_code?: string | null;
+}): Promise<LoginResponse> {
+  return apiFetch<LoginResponse>('/api/v1/me/mfa/totp/disable', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+// ============================================================================
+// Wave 3 Finding 18: Speaker Profile Defaults & Public Portfolio
+// ============================================================================
+
+export function updateMyProfile(payload: UpdateMeProfilePayload): Promise<UserView> {
+  return apiFetch<UserView>('/api/v1/me', {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function getSpeakerPortfolio(
+  speakerId: string,
+  signal?: AbortSignal,
+): Promise<SpeakerPortfolioView> {
+  return apiFetch<SpeakerPortfolioView>(
+    `/api/v1/speakers/${encodeURIComponent(speakerId)}`,
+    { signal },
+  );
+}
+
+// ============================================================================
+// Wave 3 Finding 15: Organizer Event Announcements & Participant Broadcasts
+// ============================================================================
+
+export function createAdminEventAnnouncement(
+  eventId: string,
+  payload: CreateAnnouncementPayload,
+): Promise<AdminAnnouncementView> {
+  return apiFetch<AdminAnnouncementView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/announcements`,
+    {
+      method: 'POST',
+      body: payload,
+    },
+  );
+}
+
+export function listAdminEventAnnouncements(
+  eventId: string,
+  params?: { page?: number; page_size?: number; signal?: AbortSignal },
+): Promise<ListResponse<AdminAnnouncementView>> {
+  return apiFetch<ListResponse<AdminAnnouncementView>>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/announcements`,
+    {
+      method: 'GET',
+      query: { page: params?.page, page_size: params?.page_size },
+      signal: params?.signal,
+    },
+  );
+}
+
+export function listEventAnnouncements(
+  eventId: string,
+  params?: { page?: number; page_size?: number; signal?: AbortSignal },
+): Promise<ListResponse<ParticipantAnnouncementView>> {
+  return apiFetch<ListResponse<ParticipantAnnouncementView>>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/announcements`,
+    {
+      method: 'GET',
+      query: { page: params?.page, page_size: params?.page_size },
+      signal: params?.signal,
+    },
+  );
+}
+
+// ============================================================================
+// Wave 3 Finding 20: Transactional Batch Attendee Review (API-116)
+// ============================================================================
+
+export function batchReviewAdminRegistrations(
+  eventId: string,
+  payload: BatchReviewRegistrationsPayload,
+): Promise<BatchReviewRegistrationsView> {
+  return apiFetch<BatchReviewRegistrationsView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/registrations/batch-review`,
+    {
+      method: 'POST',
+      body: payload,
+    },
+  );
+}
+
+// ============================================================================
+// Wave 4 Finding 23: Scoped Event Staff Management & Caller Staff Events
+// ============================================================================
+
+export function listAdminEventStaff(
+  eventId: string,
+  params?: { status?: 'active' | 'revoked' | 'all'; page?: number; page_size?: number; signal?: AbortSignal },
+): Promise<AdminEventStaffListResponse> {
+  return apiFetch<AdminEventStaffListResponse>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/staff`,
+    {
+      method: 'GET',
+      query: {
+        status: params?.status,
+        page: params?.page,
+        page_size: params?.page_size,
+      },
+      signal: params?.signal,
+    },
+  );
+}
+
+export function assignAdminEventStaff(
+  eventId: string,
+  payload: AssignEventStaffPayload,
+): Promise<AdminEventStaffView> {
+  return apiFetch<AdminEventStaffView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/staff`,
+    {
+      method: 'POST',
+      body: payload,
+    },
+  );
+}
+
+export function revokeAdminEventStaff(
+  eventId: string,
+  staffId: string,
+): Promise<AdminEventStaffView> {
+  return apiFetch<AdminEventStaffView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/staff/${encodeURIComponent(staffId)}/revoke`,
+    {
+      method: 'POST',
+      body: {},
+    },
+  );
+}
+
+export function listMyStaffEvents(
+  params?: ListMyStaffEventsParams & { signal?: AbortSignal },
+): Promise<ListResponse<StaffEventSummaryView>> {
+  return apiFetch<ListResponse<StaffEventSummaryView>>('/api/v1/me/staff-events', {
+    method: 'GET',
+    query: {
+      status: params?.status,
+      staff_role: params?.staff_role,
+      q: params?.q,
+      sort: params?.sort,
+      page: params?.page,
+      page_size: params?.page_size,
+    },
+    signal: params?.signal,
+  });
+}
+
+// ============================================================================
+// Wave 4 Finding 24: Email Deliverability & Suppressions
+// ============================================================================
+
+export function listAdminEmailSuppressions(
+  params?: ListEmailSuppressionsParams & { signal?: AbortSignal },
+): Promise<EmailSuppressionListResponse> {
+  return apiFetch<EmailSuppressionListResponse>('/api/v1/admin/email-suppressions', {
+    method: 'GET',
+    query: {
+      status: params?.status,
+      reason: params?.reason,
+      q: params?.q,
+      page: params?.page,
+      page_size: params?.page_size,
+    },
+    signal: params?.signal,
+  });
+}
+
+export function liftAdminEmailSuppression(
+  suppressionId: string,
+  payload: LiftEmailSuppressionPayload,
+): Promise<EmailSuppressionView> {
+  return apiFetch<EmailSuppressionView>(
+    `/api/v1/admin/email-suppressions/${encodeURIComponent(suppressionId)}/lift`,
+    {
+      method: 'POST',
+      body: payload,
+    },
+  );
+}
+
+// ============================================================================
+// Wave 4 Finding 25: User In-App Notification Center (API-125..127)
+// ============================================================================
+
+export function listMyNotifications(
+  params?: ListMyNotificationsParams & { signal?: AbortSignal },
+): Promise<UserNotificationListResponse> {
+  return apiFetch<UserNotificationListResponse>('/api/v1/me/notifications', {
+    method: 'GET',
+    query: {
+      unread_only: params?.unread_only,
+      page: params?.page,
+      page_size: params?.page_size,
+    },
+    signal: params?.signal,
+  });
+}
+
+export function markNotificationRead(
+  notificationId: string,
+): Promise<MarkNotificationReadResponse> {
+  return apiFetch<MarkNotificationReadResponse>(
+    `/api/v1/me/notifications/${encodeURIComponent(notificationId)}/read`,
+    { method: 'POST' },
+  );
+}
+
+export function markAllNotificationsRead(): Promise<MarkAllNotificationsReadResponse> {
+  return apiFetch<MarkAllNotificationsReadResponse>('/api/v1/me/notifications/read-all', {
+    method: 'POST',
+  });
+}
+
+// ============================================================================
+// Wave 4 Finding 27: Knowledge Hub & Verifiable Certificates (API-128..131)
+// ============================================================================
+
+export function updateAdminEventRecap(
+  eventId: string,
+  payload: UpdateEventRecapPayload,
+): Promise<AdminEventView> {
+  return apiFetch<AdminEventView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/recap`,
+    {
+      method: 'PATCH',
+      body: payload,
+    },
+  );
+}
+
+export function updateMySubmissionResources(
+  submissionId: string,
+  payload: UpdateSpeakerResourcesPayload,
+): Promise<SpeakerSubmissionView> {
+  return apiFetch<SpeakerSubmissionView>(
+    `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/resources`,
+    {
+      method: 'PATCH',
+      body: payload,
+    },
+  );
+}
+
+export function issueMyCertificate(
+  participationId: string,
+): Promise<CertificateOwnerView> {
+  return apiFetch<CertificateOwnerView>(
+    `/api/v1/me/participations/${encodeURIComponent(participationId)}/certificate`,
+    {
+      method: 'POST',
+      retryOnTransient: false,
+    },
+  );
+}
+
+export function verifyPublicCertificate(
+  certificateCode: string,
+  signal?: AbortSignal,
+): Promise<CertificatePublicView> {
+  return apiFetch<CertificatePublicView>(
+    `/api/v1/certificates/${encodeURIComponent(certificateCode)}`,
+    {
+      method: 'GET',
+      signal,
+    },
+  );
+}
+
+// ============================================================================
+// Wave 4 Finding 29: Custom Intake Questions (API-132..133)
+// ============================================================================
+
+export function getAdminEventIntakeQuestions(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<AdminIntakeQuestionsResponse> {
+  return apiFetch<AdminIntakeQuestionsResponse>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/intake-questions`,
+    { method: 'GET', signal },
+  );
+}
+
+export function putAdminEventIntakeQuestions(
+  eventId: string,
+  payload: PutIntakeQuestionsPayload,
+): Promise<AdminIntakeQuestionsResponse> {
+  return apiFetch<AdminIntakeQuestionsResponse>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/intake-questions`,
+    {
+      method: 'PUT',
+      body: payload,
+    },
+  );
+}
+
+// ============================================================================
+// Wave 4 Finding 30: Offline Check-In Pack & Reconciliation Sync (API-134..135)
+// ============================================================================
+
+export function getEventCheckInPack(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<CheckInPackResponse> {
+  return apiFetch<CheckInPackResponse>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/check-in-pack`,
+    {
+      method: 'GET',
+      retryOnTransient: false,
+      signal,
+    },
+  );
+}
+
+export function syncEventCheckIns(
+  eventId: string,
+  payload: SyncCheckInsPayload,
+): Promise<SyncCheckInsResponse> {
+  return apiFetch<SyncCheckInsResponse>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/check-ins/sync`,
+    {
+      method: 'POST',
+      body: payload,
+      retryOnTransient: false,
+    },
+  );
+}
+
+// ============================================================================
+// Wave 5 Batch A: Multi-Device Sessions, Passkeys, & Data Export (F35, F38)
+// ============================================================================
+
+export function renewCurrentSession(): Promise<SessionRenewResponse> {
+  return apiFetch<SessionRenewResponse>('/api/v1/auth/renew', {
+    method: 'POST',
+    skipAuthRedirect: true,
+    retryOnTransient: false,
+  });
+}
+
+export function listMySessions(signal?: AbortSignal): Promise<ActiveSessionsListResponse> {
+  return apiFetch<ActiveSessionsListResponse>('/api/v1/me/sessions', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function revokeMySession(sessionId: string): Promise<void> {
+  return apiFetch<void>(`/api/v1/me/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+    retryOnTransient: false,
+  });
+}
+
+export function listMyPasskeys(signal?: AbortSignal): Promise<PasskeysListResponse> {
+  return apiFetch<PasskeysListResponse>('/api/v1/me/passkeys', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function beginPasskeyRegistration(): Promise<PasskeyRegistrationOptionsResponse> {
+  return apiFetch<PasskeyRegistrationOptionsResponse>('/api/v1/me/passkeys/register/options', {
+    method: 'POST',
+    retryOnTransient: false,
+  });
+}
+
+export function finishPasskeyRegistration(
+  payload: FinishPasskeyRegistrationPayload,
+): Promise<PasskeyView> {
+  return apiFetch<PasskeyView>('/api/v1/me/passkeys/register/finish', {
+    method: 'POST',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function renamePasskey(passkeyId: string, nickname: string): Promise<PasskeyView> {
+  return apiFetch<PasskeyView>(`/api/v1/me/passkeys/${encodeURIComponent(passkeyId)}`, {
+    method: 'PATCH',
+    body: { nickname },
+  });
+}
+
+export function deletePasskey(passkeyId: string): Promise<void> {
+  return apiFetch<void>(`/api/v1/me/passkeys/${encodeURIComponent(passkeyId)}`, {
+    method: 'DELETE',
+    retryOnTransient: false,
+  });
+}
+
+export function beginPasskeyLogin(): Promise<PasskeyAuthenticationOptionsResponse> {
+  return apiFetch<PasskeyAuthenticationOptionsResponse>('/api/v1/auth/passkeys/login/options', {
+    method: 'POST',
+    skipAuthRedirect: true,
+    retryOnTransient: false,
+  });
+}
+
+export function finishPasskeyLogin(
+  payload: FinishPasskeyAuthenticationPayload,
+): Promise<LoginResponse> {
+  return apiFetch<LoginResponse>('/api/v1/auth/passkeys/login/finish', {
+    method: 'POST',
+    body: payload,
+    skipAuthRedirect: true,
+    retryOnTransient: false,
+  });
+}
+
+export function exportMyPersonalData(currentPassword: string): Promise<PersonalDataExportView> {
+  return apiFetch<PersonalDataExportView>('/api/v1/me/data-export', {
+    method: 'POST',
+    body: { current_password: currentPassword },
+    retryOnTransient: false,
+  });
+}
+
+// ============================================================================
+// Wave 5 Batch B: Co-Speakers, Series, Subscriptions, Feeds, Topic Bank
+// ============================================================================
+
+export function listSubmissionCoSpeakers(
+  submissionId: string,
+  signal?: AbortSignal,
+): Promise<{ data: CoSpeakerInviteView[] }> {
+  return apiFetch<{ data: CoSpeakerInviteView[] }>(
+    `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/co-speakers`,
+    { method: 'GET', signal },
+  );
+}
+
+export function inviteSubmissionCoSpeaker(
+  submissionId: string,
+  payload: InviteCoSpeakerPayload,
+): Promise<CoSpeakerInviteView> {
+  return apiFetch<CoSpeakerInviteView>(
+    `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/co-speakers`,
+    { method: 'POST', body: payload, retryOnTransient: false },
+  );
+}
+
+export function revokeSubmissionCoSpeaker(submissionId: string, inviteId: string): Promise<void> {
+  return apiFetch<void>(
+    `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/co-speakers/${encodeURIComponent(inviteId)}`,
+    { method: 'DELETE', retryOnTransient: false },
+  );
+}
+
+export function listMyCoSpeakerInvitations(
+  signal?: AbortSignal,
+): Promise<{ data: MyCoSpeakerInvitationView[] }> {
+  return apiFetch<{ data: MyCoSpeakerInvitationView[] }>('/api/v1/me/co-speaker-invitations', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function acceptCoSpeakerInvitation(
+  invitationId: string,
+  payload: AcceptCoSpeakerPayload = {},
+): Promise<MyCoSpeakerInvitationView> {
+  return apiFetch<MyCoSpeakerInvitationView>(
+    `/api/v1/me/co-speaker-invitations/${encodeURIComponent(invitationId)}/accept`,
+    { method: 'POST', body: payload, retryOnTransient: false },
+  );
+}
+
+export function declineCoSpeakerInvitation(
+  invitationId: string,
+): Promise<MyCoSpeakerInvitationView> {
+  return apiFetch<MyCoSpeakerInvitationView>(
+    `/api/v1/me/co-speaker-invitations/${encodeURIComponent(invitationId)}/decline`,
+    { method: 'POST', retryOnTransient: false },
+  );
+}
+
+export function listPublicSeries(
+  includeArchived = false,
+  signal?: AbortSignal,
+): Promise<EventSeriesListResponse> {
+  return apiFetch<EventSeriesListResponse>('/api/v1/series', {
+    method: 'GET',
+    query: includeArchived ? { include_archived: true } : undefined,
+    signal,
+  });
+}
+
+export function getPublicSeries(
+  idOrSlug: string,
+  signal?: AbortSignal,
+): Promise<EventSeriesDetailView> {
+  return apiFetch<EventSeriesDetailView>(`/api/v1/series/${encodeURIComponent(idOrSlug)}`, {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function listAdminSeries(signal?: AbortSignal): Promise<EventSeriesListResponse> {
+  return apiFetch<EventSeriesListResponse>('/api/v1/admin/series', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function createAdminSeries(payload: CreateSeriesPayload): Promise<EventSeriesView> {
+  return apiFetch<EventSeriesView>('/api/v1/admin/series', {
+    method: 'POST',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function updateAdminSeries(
+  seriesId: string,
+  payload: UpdateSeriesPayload,
+): Promise<EventSeriesView> {
+  return apiFetch<EventSeriesView>(`/api/v1/admin/series/${encodeURIComponent(seriesId)}`, {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function listNotificationSubscriptions(signal?: AbortSignal): Promise<SubscriptionsResponse> {
+  return apiFetch<SubscriptionsResponse>('/api/v1/me/notification-preferences/subscriptions', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function upsertNotificationSubscription(
+  payload: UpsertNotificationSubscriptionPayload,
+): Promise<SubscriptionPreferenceView> {
+  return apiFetch<SubscriptionPreferenceView>('/api/v1/me/notification-preferences/subscriptions', {
+    method: 'POST',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function deleteNotificationSubscription(subscriptionId: string): Promise<void> {
+  return apiFetch<void>(
+    `/api/v1/me/notification-preferences/subscriptions/${encodeURIComponent(subscriptionId)}`,
+    { method: 'DELETE', retryOnTransient: false },
+  );
+}
+
+export function getMyCalendarFeed(signal?: AbortSignal): Promise<MyCalendarFeedView> {
+  return apiFetch<MyCalendarFeedView>('/api/v1/me/calendar-feed', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function rotateMyCalendarFeed(): Promise<MyCalendarFeedView> {
+  return apiFetch<MyCalendarFeedView>('/api/v1/me/calendar-feed/rotate', {
+    method: 'POST',
+    retryOnTransient: false,
+  });
+}
+
+export function buildPublicCalendarFeedUrl(filters?: { series?: string; tag?: string }): string {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const url = buildUrl('/api/v1/events/feed.ics', {
+    series: filters?.series,
+    tag: filters?.tag,
+  });
+  return origin ? `${origin}${url}` : url;
+}
+
+export function listTopicRequests(
+  params?: {
+    status?: TopicRequestStatus;
+    tag?: string;
+    q?: string;
+    sort?: 'votes' | 'newest';
+    page?: number;
+    page_size?: number;
+    signal?: AbortSignal;
+  },
+): Promise<ListResponse<TopicRequestView>> {
+  return apiFetch<ListResponse<TopicRequestView>>('/api/v1/topic-bank', {
+    method: 'GET',
+    query: {
+      status: params?.status,
+      tag: params?.tag,
+      q: params?.q,
+      sort: params?.sort,
+      page: params?.page,
+      page_size: params?.page_size,
+    },
+    signal: params?.signal,
+  });
+}
+
+export function createTopicRequest(payload: CreateTopicRequestPayload): Promise<TopicRequestView> {
+  return apiFetch<TopicRequestView>('/api/v1/topic-bank', {
+    method: 'POST',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function updateTopicRequest(
+  topicId: string,
+  payload: UpdateTopicRequestPayload,
+): Promise<TopicRequestView> {
+  return apiFetch<TopicRequestView>(`/api/v1/topic-bank/${encodeURIComponent(topicId)}`, {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function toggleTopicRequestVote(topicId: string): Promise<TopicVoteResponseView> {
+  return apiFetch<TopicVoteResponseView>(
+    `/api/v1/topic-bank/${encodeURIComponent(topicId)}/vote`,
+    { method: 'POST', retryOnTransient: false },
+  );
+}
+
+export function moderateAdminTopicRequest(
+  topicId: string,
+  payload: ModerateTopicRequestPayload,
+): Promise<TopicRequestView> {
+  return apiFetch<TopicRequestView>(`/api/v1/admin/topic-bank/${encodeURIComponent(topicId)}`, {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+// ============================================================================
+// Wave 5 Batch C: Q&A, Analytics, Badges, Reactions, Presence, Venue Maps, Recaps, UI Hints
+// ============================================================================
+
+export function listEventQuestions(
+  eventId: string,
+  params?: { session_id?: string; include_hidden?: boolean; signal?: AbortSignal },
+): Promise<EventQuestionListResponse> {
+  return apiFetch<EventQuestionListResponse>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/questions`,
+    {
+      method: 'GET',
+      query: {
+        session_id: params?.session_id,
+        include_hidden: params?.include_hidden,
+      },
+      signal: params?.signal,
+    },
+  );
+}
+
+export function createEventQuestion(
+  eventId: string,
+  payload: CreateQuestionPayload,
+): Promise<EventQuestionView> {
+  return apiFetch<EventQuestionView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/questions`,
+    { method: 'POST', body: payload, retryOnTransient: false },
+  );
+}
+
+export function toggleEventQuestionUpvote(
+  eventId: string,
+  questionId: string,
+): Promise<QuestionUpvoteResponseView> {
+  return apiFetch<QuestionUpvoteResponseView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/questions/${encodeURIComponent(questionId)}/upvote`,
+    { method: 'POST', retryOnTransient: false },
+  );
+}
+
+export function moderateAdminEventQuestion(
+  eventId: string,
+  questionId: string,
+  payload: ModerateQuestionPayload,
+): Promise<EventQuestionView> {
+  return apiFetch<EventQuestionView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/questions/${encodeURIComponent(questionId)}`,
+    { method: 'PATCH', body: payload },
+  );
+}
+
+export function getAdminAnalyticsOverview(
+  params?: { months?: number; series_id?: string; signal?: AbortSignal },
+): Promise<AdminAnalyticsOverviewView> {
+  return apiFetch<AdminAnalyticsOverviewView>('/api/v1/admin/analytics/overview', {
+    method: 'GET',
+    query: {
+      months: params?.months,
+      series_id: params?.series_id,
+    },
+    signal: params?.signal,
+  });
+}
+
+export function downloadAdminAnalyticsCsv(
+  params?: { months?: number; series_id?: string; signal?: AbortSignal },
+): Promise<void> {
+  return downloadApiFile(
+    '/api/v1/admin/analytics/overview.csv',
+    'fcaj-analytics-overview.csv',
+    {
+      query: {
+        months: params?.months,
+        series_id: params?.series_id,
+      },
+      accept: 'text/csv, application/json',
+      signal: params?.signal,
+    },
+  );
+}
+
+export function getAdminLiveEventAnalytics(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<AdminLiveEventAnalyticsView> {
+  return apiFetch<AdminLiveEventAnalyticsView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/live-analytics`,
+    { method: 'GET', signal },
+  );
+}
+
+export function getMyBadges(signal?: AbortSignal): Promise<MyBadgesResponse> {
+  return apiFetch<MyBadgesResponse>('/api/v1/me/badges', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function getEventReactions(
+  eventId: string,
+  windowMinutes = 60,
+  signal?: AbortSignal,
+): Promise<EventReactionsSummaryView> {
+  return apiFetch<EventReactionsSummaryView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/reactions`,
+    { method: 'GET', query: { window_minutes: windowMinutes }, signal },
+  );
+}
+
+export function postEventReaction(
+  eventId: string,
+  reactionKind: ReactionKind,
+): Promise<EventReactionsSummaryView> {
+  return apiFetch<EventReactionsSummaryView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/reactions`,
+    { method: 'POST', body: { reaction_kind: reactionKind }, retryOnTransient: false },
+  );
+}
+
+export function getEventPresence(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<EventPresenceSummaryView> {
+  return apiFetch<EventPresenceSummaryView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/presence`,
+    { method: 'GET', signal },
+  );
+}
+
+export function heartbeatEventPresence(
+  eventId: string,
+  payload: { surface?: PresenceSurface; is_typing?: boolean },
+): Promise<EventPresenceSummaryView> {
+  return apiFetch<EventPresenceSummaryView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/presence`,
+    { method: 'POST', body: payload, retryOnTransient: false },
+  );
+}
+
+export function getEventVenueMap(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<EventVenueMapView> {
+  return apiFetch<EventVenueMapView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/venue-map`,
+    { method: 'GET', signal },
+  );
+}
+
+export function upsertAdminEventVenueMap(
+  eventId: string,
+  payload: UpsertVenueMapPayload,
+): Promise<EventVenueMapView> {
+  return apiFetch<EventVenueMapView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/venue-map`,
+    { method: 'PUT', body: payload },
+  );
+}
+
+export function deleteAdminEventVenueMap(eventId: string): Promise<void> {
+  return apiFetch<void>(`/api/v1/admin/events/${encodeURIComponent(eventId)}/venue-map`, {
+    method: 'DELETE',
+    retryOnTransient: false,
+  });
+}
+
+export function getMyEventRecap(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<UserEventRecapView> {
+  return apiFetch<UserEventRecapView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/me/recap`,
+    { method: 'GET', signal },
+  );
+}
+
+export function generateMyEventRecap(eventId: string): Promise<UserEventRecapView> {
+  return apiFetch<UserEventRecapView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/me/recap`,
+    { method: 'POST', retryOnTransient: false },
+  );
+}
+
+export function getMyUiHints(signal?: AbortSignal): Promise<UiHintsResponse> {
+  return apiFetch<UiHintsResponse>('/api/v1/me/ui-hints', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function dismissMyUiHint(key: string): Promise<UiHintsResponse> {
+  return apiFetch<UiHintsResponse>(`/api/v1/me/ui-hints/${encodeURIComponent(key)}/dismiss`, {
+    method: 'POST',
+    retryOnTransient: false,
+  });
 }

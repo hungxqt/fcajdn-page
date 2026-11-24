@@ -311,27 +311,36 @@ textarea:not([data-slot]) {
   display: block;
   appearance: none;
   -webkit-appearance: none;
-  border: 1px solid var(--border-hairline);
+  border: 0 solid;
   border-radius: var(--radius-pill);
   background: var(--bg-subtle);
-  overflow: hidden;
+  overflow: clip;
   accent-color: var(--btn-primary-bg);
 }
 
 .progress-native::-webkit-progress-bar {
-  background: var(--bg-subtle);
+  background: transparent;
   border-radius: var(--radius-pill);
 }
 
 .progress-native::-webkit-progress-value {
   background: var(--btn-primary-bg);
   border-radius: var(--radius-pill);
-  transition: width 0.2s ease;
+  transition: inline-size 0.2s ease;
 }
 
 .progress-native::-moz-progress-bar {
   background: var(--btn-primary-bg);
   border-radius: var(--radius-pill);
+  transition: inline-size 0.2s ease;
+}
+
+.progress-native.is-over::-webkit-progress-value {
+  background: var(--destructive);
+}
+
+.progress-native.is-over::-moz-progress-bar {
+  background: var(--destructive);
 }
 
 /* Grids, Tables & Lists */
@@ -1084,4 +1093,26 @@ textarea:not([data-slot]) {
 
 .flex-1 {
   flex: 1 1 auto;
+}
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  .mfa-print-sheet,
+  .mfa-print-sheet *,
+  .certificate-print-sheet,
+  .certificate-print-sheet * {
+    visibility: visible;
+  }
+
+  .mfa-print-sheet,
+  .certificate-print-sheet {
+    position: fixed;
+    inset: 0;
+    padding: 24px;
+    background: #ffffff;
+    color: #000000;
+  }
 }

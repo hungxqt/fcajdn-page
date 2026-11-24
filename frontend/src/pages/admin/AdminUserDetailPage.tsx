@@ -40,6 +40,7 @@ import {
 } from "../../lib/api";
 import { extractFieldErrors, getFriendlyErrorMessage } from "../../lib/errors";
 import { formatEventDateTime } from "../../lib/format";
+import { useDocumentTitle } from "../../lib/useDocumentTitle";
 import { countChars } from "../../lib/validation";
 import type {
   AdminEmailOwnershipSettingsView,
@@ -54,6 +55,9 @@ export function AdminUserDetailPage() {
   const { user: currentUser, refreshUser } = useAuth();
 
   const [detail, setDetail] = useState<AdminUserDetailView | null>(null);
+  useDocumentTitle(detail ? `User: ${detail.name}` : null, {
+    fallbackTitle: "User details",
+  });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 

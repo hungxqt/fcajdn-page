@@ -270,7 +270,10 @@ async fn tc_curated_wipe_on_an_empty_database_needs_no_confirmation() {
         Migrator::up(&db, None)
             .await
             .expect("fresh databases migrate without EVENT_DATA_WIPE_CONFIRM");
-        assert_eq!(count(&db, "seaql_migrations").await, 42);
+        assert_eq!(
+            count(&db, "seaql_migrations").await,
+            i64::try_from(Migrator::migrations().len()).expect("migration count fits i64")
+        );
         // Accounts alone (a kept table) never trigger the guard.
         db.execute_unprepared(
             "INSERT INTO users (pid, email, password, name, api_key) \
@@ -527,6 +530,9 @@ async fn tc_curated_active_index_predicates_equal_the_state_machine_active_sets(
                     .filter(|s| s.is_active())
                     .map(|s| s.as_str().to_string())
                     .collect(),
+                ParticipationType::CoSpeaker => {
+                    unreachable!("co_speaker index is introduced in Wave 5")
+                }
             };
             let constants: BTreeSet<String> = active_statuses_for(kind)
                 .iter()

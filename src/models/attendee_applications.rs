@@ -206,6 +206,19 @@ impl Model {
             .await?)
     }
 
+    /// Batch lock attendee applications in ascending `id` order and return a map keyed by
+    /// `participation_id`.
+    pub async fn find_map_by_participation_ids_for_update(
+        tx: &DatabaseTransaction,
+        participation_ids: &[i64],
+    ) -> ModelResult<HashMap<i64, Self>> {
+        let rows = Self::find_by_participation_ids_for_update(tx, participation_ids).await?;
+        Ok(rows
+            .into_iter()
+            .map(|app| (app.participation_id, app))
+            .collect())
+    }
+
     /// Batch load attendee applications keyed by `participation_id`.
     pub async fn find_map_by_participation_ids<C: ConnectionTrait>(
         db: &C,

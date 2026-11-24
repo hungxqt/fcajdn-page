@@ -1,6 +1,8 @@
 //! Pagination parameters, search-pattern escaping and sort parsing shared by list endpoints
 //! (design 8.1).
 
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use chrono::{DateTime, Utc};
 use loco_rs::model::query::PaginationQuery;
 use serde::{de, Deserialize, Deserializer};
 use validator::Validate;
@@ -11,6 +13,8 @@ pub const DEFAULT_PAGE_SIZE: u64 = 25;
 pub const MAX_PAGE_SIZE: u64 = 100;
 /// Upper bound of `page`, so `(page - 1) * page_size` always fits an `i64` (SEC-05).
 pub const MAX_PAGE: u64 = 1_000_000;
+/// Unauthenticated public discovery `OFFSET` ceiling (`Finding 26`, `API-14` & `API-16`).
+pub const MAX_PUBLIC_PAGE: u64 = 1_000;
 
 const fn default_page() -> u64 {
     1
@@ -85,6 +89,120 @@ impl PageParams {
             page: self.page,
         }
     }
+}
+
+/// Bounded `?page=&page_size=` (`page <= 1_000`) for public unauthenticated endpoints (`API-14`, `API-16`).
+#[derive(Debug, Clone, Copy, Deserialize, Validate)]
+pub struct PublicPageParams {
+    #[serde(default = "default_page", deserialize_with = "lenient_u64")]
+    #[validate(range(min = 1, max = 1_000, message = "page must be between 1 and 1000."))]
+    pub page: u64,
+    #[serde(default = "default_page_size", deserialize_with = "lenient_u64")]
+    #[validate(range(min = 1, max = 100, message = "page_size must be between 1 and 100."))]
+    pub page_size: u64,
+}
+
+impl Default for PublicPageParams {
+    fn default() -> Self {
+        Self {
+            page: default_page(),
+            page_size: default_page_size(),
+        }
+    }
+}
+
+impl PublicPageParams {
+    #[must_use]
+    pub const fn to_page_params(self) -> PageParams {
+        PageParams {
+            page: self.page,
+            page_size: self.page_size,
+        }
+    }
+}
+
+const CURSOR_VERSION: u8 = 1;
+const CURSOR_BYTES_LEN: usize = 18;
+const CURSOR_ENCODED_LEN: usize = 24;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CursorScope {
+    EmailCreatedAt = 1,
+    EmailFailedAt = 2,
+    CheckInTime = 3,
+    AuditCreatedAt = 4,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimeIdCursor {
+    pub scope: CursorScope,
+    pub timestamp: DateTime<Utc>,
+    pub id: i64,
+}
+
+impl TimeIdCursor {
+    /// Encode `(scope, timestamp_micros, id)` into an opaque 24-char base64url keyset token.
+    #[must_use]
+    pub fn encode(self) -> String {
+        let mut buf = [0_u8; CURSOR_BYTES_LEN];
+        buf[0] = CURSOR_VERSION;
+        buf[1] = self.scope as u8;
+        buf[2..10].copy_from_slice(&self.timestamp.timestamp_micros().to_be_bytes());
+        buf[10..18].copy_from_slice(&self.id.to_be_bytes());
+        URL_SAFE_NO_PAD.encode(buf)
+    }
+
+    /// Decode and verify an opaque keyset token for `expected_scope`.
+    ///
+    /// # Errors
+    /// Returns `400 validation_failed` on field `"cursor"` (`code = "invalid_cursor"`) if malformed,
+    /// wrong version, out-of-range timestamp/id, or bound to a different endpoint/sort scope.
+    pub fn decode(raw: &str, expected_scope: CursorScope) -> Result<Self, AppError> {
+        let trimmed = raw.trim();
+        let invalid =
+            || AppError::validation("cursor", "invalid_cursor", "Giá trị cursor không hợp lệ.");
+        if trimmed.len() != CURSOR_ENCODED_LEN {
+            return Err(invalid());
+        }
+        let decoded = URL_SAFE_NO_PAD
+            .decode(trimmed.as_bytes())
+            .map_err(|_| invalid())?;
+        if decoded.len() != CURSOR_BYTES_LEN {
+            return Err(invalid());
+        }
+        if decoded[0] != CURSOR_VERSION || decoded[1] != expected_scope as u8 {
+            return Err(invalid());
+        }
+        let ts_bytes: [u8; 8] = decoded[2..10].try_into().map_err(|_| invalid())?;
+        let id_bytes: [u8; 8] = decoded[10..18].try_into().map_err(|_| invalid())?;
+        let micros = i64::from_be_bytes(ts_bytes);
+        let id = i64::from_be_bytes(id_bytes);
+        if id <= 0 {
+            return Err(invalid());
+        }
+        let timestamp = DateTime::from_timestamp_micros(micros).ok_or_else(invalid)?;
+        Ok(Self {
+            scope: expected_scope,
+            timestamp,
+            id,
+        })
+    }
+}
+
+/// Reject `?cursor=...` when combined with an explicit `?page=N` (`N > 1`).
+///
+/// # Errors
+/// Returns `400 validation_failed` on `"cursor"` (`code = "cursor_conflicts_with_page"`).
+pub fn reject_cursor_with_explicit_page(cursor: Option<&str>, page: u64) -> Result<(), AppError> {
+    if cursor.is_some() && page > 1 {
+        return Err(AppError::validation(
+            "cursor",
+            "cursor_conflicts_with_page",
+            "Không được truyền đồng thời cursor và page > 1.",
+        ));
+    }
+    Ok(())
 }
 
 /// `%…%` pattern for an `ILIKE ... ESCAPE '\'` match: `\`, `%` and `_` in `q` are literal.

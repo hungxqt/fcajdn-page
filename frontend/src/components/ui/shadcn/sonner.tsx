@@ -1,6 +1,16 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
-import type { ToasterProps } from 'sonner';
 import { TOAST_EVENT, type ToastRequest } from './toast';
+
+export type ToasterProps = {
+  position?:
+    | 'top-left'
+    | 'top-right'
+    | 'top-center'
+    | 'bottom-left'
+    | 'bottom-right'
+    | 'bottom-center';
+  duration?: number;
+};
 
 const ToasterRenderer = lazy(() => import('./sonner-renderer'));
 

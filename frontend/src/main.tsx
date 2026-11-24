@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import '@fontsource/geist/400.css';
 import '@fontsource/geist/500.css';
 import '@fontsource/geist/600.css';
@@ -12,12 +12,16 @@ import './styles/tokens.css';
 import './styles/tailwind.css';
 import './styles/global.css';
 import './styles/feedback.css';
-import App from './App';
+import './styles/wave5.css';
+import { registerWave5WebComponents } from './web-components';
+import { appRoutes } from './App';
+
+registerWave5WebComponents();
+
+const router = createBrowserRouter(appRoutes);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
+    <RouterProvider router={router} />
   </StrictMode>,
 );

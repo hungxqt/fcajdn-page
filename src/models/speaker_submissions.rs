@@ -166,6 +166,7 @@ impl Model {
             reviewed_at: sea_orm::ActiveValue::Set(None),
             review_note: sea_orm::ActiveValue::Set(None),
             speaker_share_slides: sea_orm::ActiveValue::Set(row.speaker_share_slides),
+            topic_request_id: sea_orm::ActiveValue::Set(row.topic_request_id),
             ..Default::default()
         };
         Ok(sea_orm::ActiveModelTrait::insert(sub_model, db).await?)
@@ -218,6 +219,7 @@ pub struct NewSubmissionRow {
     pub estimated_duration_minutes: Option<i32>,
     pub notes_to_admin: Option<String>,
     pub speaker_share_slides: bool,
+    pub topic_request_id: Option<i64>,
     pub submitted_at: DateTimeWithTimeZone,
 }
 
@@ -233,7 +235,7 @@ pub struct ProposalContentPatch {
     pub speaker_share_slides: Option<bool>,
 }
 
-/// Admin schedule slot and two-party slide-sharing persistence fields (`API-73`).
+/// Admin schedule slot, two-party slide-sharing, and post-event resource moderation (`API-73`).
 #[derive(Debug, Clone)]
 pub struct ScheduleAndSharingUpdate {
     pub session_starts_at: Option<DateTimeWithTimeZone>,
@@ -241,6 +243,9 @@ pub struct ScheduleAndSharingUpdate {
     pub session_room: Option<Option<String>>,
     pub display_order: Option<i32>,
     pub admin_share_slides_approved: Option<bool>,
+    pub recording_url: Option<Option<String>>,
+    pub repo_url: Option<Option<String>>,
+    pub resources_locked_by_admin: Option<bool>,
 }
 
 impl ActiveModel {
@@ -344,7 +349,27 @@ impl ActiveModel {
         self.touch_updated_at(db, now).await
     }
 
-    /// Persist admin schedule slot and slide-sharing approval changes (`API-73`).
+    /// Update owner `recording_url` and `repo_url` links (`API-129`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn set_owner_resources<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        recording_url: Option<Option<String>>,
+        repo_url: Option<Option<String>>,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        if let Some(val) = recording_url {
+            self.recording_url = sea_orm::ActiveValue::Set(val);
+        }
+        if let Some(val) = repo_url {
+            self.repo_url = sea_orm::ActiveValue::Set(val);
+        }
+        self.touch_updated_at(db, now).await
+    }
+
+    /// Persist admin schedule slot, slide-sharing approval, and resource moderation (`API-73`).
     ///
     /// # Errors
     /// A database error.
@@ -365,7 +390,252 @@ impl ActiveModel {
         if let Some(approved) = update.admin_share_slides_approved {
             self.admin_share_slides_approved = sea_orm::ActiveValue::Set(approved);
         }
+        if let Some(recording_url) = update.recording_url {
+            self.recording_url = sea_orm::ActiveValue::Set(recording_url);
+        }
+        if let Some(repo_url) = update.repo_url {
+            self.repo_url = sea_orm::ActiveValue::Set(repo_url);
+        }
+        if let Some(locked) = update.resources_locked_by_admin {
+            self.resources_locked_by_admin = sea_orm::ActiveValue::Set(locked);
+        }
         self.touch_updated_at(db, now).await
+    }
+}
+
+/// Approved public speaker submission paired with its parent event (`API-110`).
+#[derive(Debug, Clone)]
+pub struct PortfolioTalkRow {
+    pub submission: Model,
+    pub event: super::_entities::events::Model,
+}
+
+impl Model {
+    /// Returns `true` when `user_id` holds at least one `approved` speaker submission on any
+    /// non-draft event (`published`, `completed`, or `cancelled`) — gates `API-111`.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn has_approved_non_draft_speaker_talk<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+    ) -> ModelResult<bool> {
+        use std::collections::HashSet;
+        let _ = HashSet::<i64>::new;
+        use super::_entities::{event_participations, events};
+        use super::events::EventStatus;
+        use sea_orm::{JoinType, QuerySelect, RelationTrait};
+
+        let found: Option<i64> = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .join(
+                JoinType::InnerJoin,
+                speaker_submissions::Relation::EventParticipations.def(),
+            )
+            .join(
+                JoinType::InnerJoin,
+                event_participations::Relation::Events.def(),
+            )
+            .filter(event_participations::Column::UserId.eq(user_id))
+            .filter(event_participations::Column::ParticipationType.eq("speaker"))
+            .filter(event_participations::Column::Status.eq("approved"))
+            .filter(events::Column::Status.ne(EventStatus::Draft.as_str()))
+            .limit(1)
+            .into_tuple()
+            .one(db)
+            .await?;
+        Ok(found.is_some())
+    }
+
+    /// Batch-returns the subset of `user_ids` who have at least one `approved` speaker submission
+    /// on a `published` or `completed` event (used for `has_portfolio` on `Cancelled` events).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn find_ids_with_approved_public_talks<C: ConnectionTrait>(
+        db: &C,
+        user_ids: &[i64],
+    ) -> ModelResult<std::collections::HashSet<i64>> {
+        if user_ids.is_empty() {
+            return Ok(std::collections::HashSet::new());
+        }
+        use super::_entities::{event_participations, events};
+        use super::events::EventStatus;
+        use sea_orm::{JoinType, QuerySelect, RelationTrait};
+
+        let ids: Vec<i64> = Entity::find()
+            .select_only()
+            .column(event_participations::Column::UserId)
+            .distinct()
+            .join(
+                JoinType::InnerJoin,
+                speaker_submissions::Relation::EventParticipations.def(),
+            )
+            .join(
+                JoinType::InnerJoin,
+                event_participations::Relation::Events.def(),
+            )
+            .filter(event_participations::Column::UserId.is_in(user_ids.iter().copied()))
+            .filter(event_participations::Column::ParticipationType.eq("speaker"))
+            .filter(event_participations::Column::Status.eq("approved"))
+            .filter(events::Column::Status.is_in([
+                EventStatus::Published.as_str(),
+                EventStatus::Completed.as_str(),
+            ]))
+            .into_tuple()
+            .all(db)
+            .await?;
+        let mut set: std::collections::HashSet<i64> = ids.into_iter().collect();
+        let co_ids =
+            super::speaker_submission_co_speakers::Model::find_ids_with_approved_public_talks(
+                db, user_ids,
+            )
+            .await?;
+        set.extend(co_ids);
+        Ok(set)
+    }
+
+    /// Lists all `approved` speaker submissions for `user_id` on `published` or `completed` events,
+    /// ordered newest event/session first (`events.starts_at DESC, COALESCE(session_starts_at, events.starts_at) DESC, id DESC`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn list_approved_public_portfolio_talks<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+    ) -> ModelResult<Vec<PortfolioTalkRow>> {
+        use std::collections::HashMap;
+
+        use super::_entities::{event_participations, events};
+        use super::events::EventStatus;
+        use sea_orm::{
+            sea_query::{Expr, Func},
+            JoinType, Order, QueryOrder, RelationTrait,
+        };
+
+        let effective_session_ts = Func::coalesce([
+            Expr::col((Entity, Column::SessionStartsAt)),
+            Expr::col((events::Entity, events::Column::StartsAt)),
+        ]);
+
+        let rows = Entity::find()
+            .join(
+                JoinType::InnerJoin,
+                speaker_submissions::Relation::EventParticipations.def(),
+            )
+            .join(
+                JoinType::InnerJoin,
+                event_participations::Relation::Events.def(),
+            )
+            .select_also(event_participations::Entity)
+            .filter(event_participations::Column::UserId.eq(user_id))
+            .filter(event_participations::Column::ParticipationType.eq("speaker"))
+            .filter(event_participations::Column::Status.eq("approved"))
+            .filter(events::Column::Status.is_in([
+                EventStatus::Published.as_str(),
+                EventStatus::Completed.as_str(),
+            ]))
+            .order_by_desc(events::Column::StartsAt)
+            .order_by(effective_session_ts, Order::Desc)
+            .order_by_desc(Column::Id)
+            .all(db)
+            .await?;
+
+        let event_ids: Vec<i64> = rows
+            .iter()
+            .filter_map(|(_, p)| p.as_ref().map(|part| part.event_id))
+            .collect();
+        if event_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let events_map: HashMap<i64, events::Model> = events::Entity::find()
+            .filter(events::Column::Id.is_in(event_ids))
+            .all(db)
+            .await?
+            .into_iter()
+            .map(|e| (e.id, e))
+            .collect();
+
+        let mut combined: Vec<PortfolioTalkRow> = rows
+            .into_iter()
+            .filter_map(|(sub, part)| {
+                let part = part?;
+                let event = events_map.get(&part.event_id)?.clone();
+                Some(PortfolioTalkRow {
+                    submission: sub,
+                    event,
+                })
+            })
+            .collect();
+
+        let co_talks = super::speaker_submission_co_speakers::Entity::find()
+            .filter(super::speaker_submission_co_speakers::Column::UserId.eq(user_id))
+            .filter(
+                super::speaker_submission_co_speakers::Column::Status
+                    .eq(super::speaker_submission_co_speakers::STATUS_ACCEPTED),
+            )
+            .all(db)
+            .await?;
+        if !co_talks.is_empty() {
+            let co_sub_ids: Vec<i64> = co_talks.iter().map(|c| c.submission_id).collect();
+            let co_rows = Entity::find()
+                .join(
+                    JoinType::InnerJoin,
+                    speaker_submissions::Relation::EventParticipations.def(),
+                )
+                .join(
+                    JoinType::InnerJoin,
+                    event_participations::Relation::Events.def(),
+                )
+                .select_also(event_participations::Entity)
+                .filter(Column::Id.is_in(co_sub_ids))
+                .filter(event_participations::Column::ParticipationType.eq("speaker"))
+                .filter(event_participations::Column::Status.eq("approved"))
+                .filter(events::Column::Status.is_in([
+                    EventStatus::Published.as_str(),
+                    EventStatus::Completed.as_str(),
+                ]))
+                .all(db)
+                .await?;
+            let co_ev_ids: Vec<i64> = co_rows
+                .iter()
+                .filter_map(|(_, p)| p.as_ref().map(|part| part.event_id))
+                .collect();
+            if !co_ev_ids.is_empty() {
+                let co_events_map: HashMap<i64, events::Model> = events::Entity::find()
+                    .filter(events::Column::Id.is_in(co_ev_ids))
+                    .all(db)
+                    .await?
+                    .into_iter()
+                    .map(|e| (e.id, e))
+                    .collect();
+                let mut seen_sub_ids: std::collections::HashSet<i64> =
+                    combined.iter().map(|r| r.submission.id).collect();
+                for (sub, part) in co_rows {
+                    if let (Some(part), true) = (part, seen_sub_ids.insert(sub.id)) {
+                        if let Some(event) = co_events_map.get(&part.event_id) {
+                            combined.push(PortfolioTalkRow {
+                                submission: sub,
+                                event: event.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+            combined.sort_by(|a, b| {
+                let a_sess = a.submission.session_starts_at.unwrap_or(a.event.starts_at);
+                let b_sess = b.submission.session_starts_at.unwrap_or(b.event.starts_at);
+                b.event
+                    .starts_at
+                    .cmp(&a.event.starts_at)
+                    .then_with(|| b_sess.cmp(&a_sess))
+                    .then_with(|| b.submission.id.cmp(&a.submission.id))
+            });
+        }
+
+        Ok(combined)
     }
 }
 

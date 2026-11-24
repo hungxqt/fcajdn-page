@@ -13,7 +13,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::{
-    authz::{policies, AccountStatus, Actor},
+    authz::{policies, AccountStatus, Actor, EventStaffRole, Role},
     errors::AppError,
     models::{
         _entities::users,
@@ -22,13 +22,12 @@ use crate::{
         event_participations::{self, ParticipationType, RegistrationStatus},
         events::{self, capacity_warnings, EventStatus},
     },
-    services::{begin_locking_tx, outbox},
+    services::{begin_locking_tx, event_staff, outbox},
     settings::{AppSettings, RegistrationSettings},
 };
 
 use super::validation::{
-    ensure_active_review_admin, normalize_optional_review_note, normalize_required_review_note,
-    parse_pid, sorted_unique_pair,
+    normalize_optional_review_note, normalize_required_review_note, parse_pid, sorted_unique_pair,
 };
 
 /// Outcome of an admin approve/reject action (`API-50`, `API-51`) and R4 outbox emission seam.
@@ -50,6 +49,8 @@ pub(crate) struct LockedReviewContext {
     pub(crate) application: Option<AttendeeAppModel>,
     pub(crate) applicant: users::Model,
     pub(crate) admin_row: users::Model,
+    #[allow(dead_code)]
+    pub(crate) staff_role: Option<EventStaffRole>,
 }
 
 pub(crate) async fn load_reviewer_opt(
@@ -74,6 +75,8 @@ pub(crate) async fn lock_application_for_review(
     admin: &Actor,
     registration_pid: Uuid,
 ) -> Result<LockedReviewContext, AppError> {
+    event_staff::ensure_organizer_or_admin_candidate(tx, admin).await?;
+
     // Pre-read (unlocked) to discover parent event_id and participant user_id for global lock order.
     let part_pre = event_participations::Entity::find()
         .filter(event_participations::Column::Pid.eq(registration_pid))
@@ -91,6 +94,9 @@ pub(crate) async fn lock_application_for_review(
         .one(tx)
         .await?
         .ok_or(AppError::NotFound)?;
+    if admin.role != Role::Admin && event.status_enum()? == EventStatus::Draft {
+        return Err(AppError::NotFound);
+    }
 
     // 2. every (event, user) participation row FOR UPDATE, ascending id
     let rows =
@@ -104,6 +110,10 @@ pub(crate) async fn lock_application_for_review(
 
     // 3. attendee_applications FOR UPDATE
     let application = AttendeeAppModel::find_by_participation_id_for_update(tx, part.id).await?;
+
+    // 3b. event_staff_assignments FOR SHARE (strictly before `users FOR SHARE`)
+    let staff_role =
+        event_staff::lock_event_staff_role_in_tx(tx, event.id, event.status_enum()?, admin).await?;
 
     // 4. users FOR SHARE in ascending id order
     let user_ids = sorted_unique_pair(admin.id, part.user_id);
@@ -119,7 +129,7 @@ pub(crate) async fn lock_application_for_review(
         .cloned()
         .ok_or(AppError::Unauthorized)?;
 
-    // Active admin & self-review prevention BEFORE status/idempotency checks (design 7.10, 8.12.1)
+    // Active caller, scoped staff check, & self-review prevention BEFORE status/idempotency checks.
     let fresh_admin = Actor {
         id: admin_row.id,
         pid: admin_row.pid,
@@ -127,7 +137,12 @@ pub(crate) async fn lock_application_for_review(
         status: admin_row.account_status()?,
     };
     if fresh_admin.status != AccountStatus::Active
-        || !policies::can_review_attendee_application(&fresh_admin, part.user_id)
+        || !policies::can_review_attendee_application_for_event(
+            &fresh_admin,
+            admin_row.email_verified_at.is_some(),
+            staff_role,
+            part.user_id,
+        )
     {
         return Err(AppError::Forbidden);
     }
@@ -138,6 +153,7 @@ pub(crate) async fn lock_application_for_review(
         application,
         applicant,
         admin_row,
+        staff_role,
     })
 }
 
@@ -181,7 +197,7 @@ pub async fn approve_confirmed_in_tx_with_outbox(
     review_note: Option<String>,
     confirm_over_limit: bool,
 ) -> Result<(AttendeeReviewOutcome, Option<i64>), AppError> {
-    ensure_active_review_admin(admin)?;
+    event_staff::ensure_organizer_or_admin_candidate(tx, admin).await?;
     let cleaned_note = normalize_optional_review_note(review_note, settings)?;
     let pid = parse_pid(registration_pid)?;
 
@@ -191,6 +207,7 @@ pub async fn approve_confirmed_in_tx_with_outbox(
         application,
         applicant,
         admin_row,
+        ..
     } = lock_application_for_review(tx, admin, pid).await?;
 
     // Idempotent 200 if already registered (never modify note/reviewer/counter; ensure ticket exists)
@@ -315,7 +332,7 @@ pub async fn approve_confirmed(
     review_note: Option<String>,
     confirm_over_limit: bool,
 ) -> Result<AttendeeReviewOutcome, AppError> {
-    ensure_active_review_admin(admin)?;
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
     let settings = AppSettings::get(ctx)?;
     let cleaned_note = normalize_optional_review_note(review_note, &settings.registration)?;
     let _ = parse_pid(registration_pid)?;
@@ -371,7 +388,7 @@ pub async fn reject_in_tx_with_outbox(
     registration_pid: &str,
     review_note: &str,
 ) -> Result<(AttendeeReviewOutcome, Option<i64>), AppError> {
-    ensure_active_review_admin(admin)?;
+    event_staff::ensure_organizer_or_admin_candidate(tx, admin).await?;
     let cleaned_note = normalize_required_review_note(review_note, settings)?;
     let pid = parse_pid(registration_pid)?;
 
@@ -473,7 +490,7 @@ pub async fn reject(
     registration_pid: &str,
     review_note: &str,
 ) -> Result<AttendeeReviewOutcome, AppError> {
-    ensure_active_review_admin(admin)?;
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
     let settings = AppSettings::get(ctx)?;
     let cleaned_note = normalize_required_review_note(review_note, &settings.registration)?;
     let _ = parse_pid(registration_pid)?;
@@ -504,6 +521,622 @@ pub async fn reject(
             .and_then(|a| a.review_note.as_ref())
             .map_or(0, |s| s.chars().count()),
         "attendee application rejected"
+    );
+
+    Ok(outcome)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatchDecision {
+    Approve,
+    Reject,
+}
+
+impl BatchDecision {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Approve => "approve",
+            Self::Reject => "reject",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, AppError> {
+        match raw.trim() {
+            "approve" => Ok(Self::Approve),
+            "reject" => Ok(Self::Reject),
+            _ => Err(AppError::validation(
+                "decision",
+                "invalid_value",
+                "decision must be 'approve' or 'reject'.",
+            )),
+        }
+    }
+
+    #[must_use]
+    const fn target_status(self) -> &'static str {
+        match self {
+            Self::Approve => "registered",
+            Self::Reject => "rejected",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchReviewItemOutcome {
+    pub id: uuid::Uuid,
+    pub status: String,
+    pub effective_status: String,
+    pub outcome: &'static str,
+    pub ticket_issued: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchReviewOutcome {
+    pub event_pid: uuid::Uuid,
+    pub decision: BatchDecision,
+    pub processed_count: usize,
+    pub approved_count: usize,
+    pub rejected_count: usize,
+    pub already_target_count: usize,
+    pub items: Vec<BatchReviewItemOutcome>,
+}
+
+fn validate_batch_review_args(
+    admin: &Actor,
+    settings: &RegistrationSettings,
+    decision: BatchDecision,
+    registration_ids: &[uuid::Uuid],
+    review_note: Option<String>,
+) -> Result<Option<String>, AppError> {
+    if admin.status == AccountStatus::Deactivated {
+        return Err(AppError::AccountDeactivated);
+    }
+    super::validation::validate_batch_registration_ids(registration_ids, settings)?;
+    match decision {
+        BatchDecision::Approve => {
+            super::validation::normalize_optional_review_note(review_note, settings)
+        }
+        BatchDecision::Reject => {
+            let raw = review_note.as_deref().unwrap_or("");
+            Ok(Some(super::validation::normalize_required_review_note(
+                raw, settings,
+            )?))
+        }
+    }
+}
+
+/// Transactional batch approve/reject for curated pending attendee applications (`API-116`).
+///
+/// Global lock order (`design 5.13.2`):
+/// 1. `events` (`FOR UPDATE`)
+/// 2. `event_participations` (`FOR UPDATE ORDER BY id ASC`)
+/// 3. `attendee_applications` (`FOR UPDATE ORDER BY id ASC`)
+/// 4. `event_staff_assignments` (`FOR SHARE ORDER BY id ASC`)
+/// 5. `users` (`FOR SHARE ORDER BY id ASC`, covering `admin.id` and all applicants)
+/// 6. Leaf `outbox_events` inserts (on `approve` only; rejections defer email to `finalize`)
+///
+/// Error precedence: `404` -> `403` (active admin/co_organizer + zero self-review across entire
+/// batch) -> `409` (`invalid_state_transition` -> `event_not_open_for_registration` ->
+/// `applicant_not_active` -> `confirmation_required`).
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub async fn batch_review_in_tx_with_outbox(
+    tx: &DatabaseTransaction,
+    admin: &Actor,
+    settings: &RegistrationSettings,
+    event_pid: uuid::Uuid,
+    decision: BatchDecision,
+    registration_ids: &[uuid::Uuid],
+    review_note: Option<String>,
+    confirm_over_limit: bool,
+) -> Result<(BatchReviewOutcome, Vec<i64>), AppError> {
+    use std::collections::{HashMap, HashSet};
+
+    use crate::{
+        errors::BatchStateConflict,
+        models::{attendee_applications, event_tickets, users},
+    };
+
+    event_staff::ensure_organizer_or_admin_candidate(tx, admin).await?;
+    let normalized_note =
+        validate_batch_review_args(admin, settings, decision, registration_ids, review_note)?;
+
+    // (1) Lock event FOR UPDATE (missing or Draft returns 404 before child locks / 403 / 409).
+    let event = events::Model::find_by_pid_for_update(tx, event_pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let event_status = event.status_enum()?;
+    if event_status == EventStatus::Draft {
+        return Err(AppError::NotFound);
+    }
+
+    // (2) Lock all attendee participations for this event FOR UPDATE ORDER BY id ASC
+    let locked_parts = event_participations::Model::find_event_attendees_by_pids_for_update(
+        tx,
+        event.id,
+        registration_ids,
+    )
+    .await?;
+    if locked_parts.len() != registration_ids.len() {
+        return Err(AppError::NotFound);
+    }
+
+    let part_ids: Vec<i64> = locked_parts.iter().map(|p| p.id).collect();
+    let part_by_pid: HashMap<uuid::Uuid, &event_participations::Model> =
+        locked_parts.iter().map(|p| (p.pid, p)).collect();
+    for pid in registration_ids {
+        if !part_by_pid.contains_key(pid) {
+            return Err(AppError::NotFound);
+        }
+    }
+
+    // (3) Lock attendee_applications FOR UPDATE ORDER BY id ASC
+    let mut apps_by_part_id =
+        attendee_applications::Model::find_map_by_participation_ids_for_update(tx, &part_ids)
+            .await?;
+    for part in &locked_parts {
+        if !apps_by_part_id.contains_key(&part.id) {
+            return Err(AppError::Internal(format!(
+                "missing attendee_applications row for attendee participation id {}",
+                part.id
+            )));
+        }
+    }
+
+    // (4) Lock event_staff_assignments FOR SHARE strictly before users FOR SHARE
+    let staff_role =
+        event_staff::lock_event_staff_role_in_tx(tx, event.id, event_status, admin).await?;
+
+    // (5) Lock users FOR SHARE ORDER BY id ASC (admin + all applicants)
+    let mut user_ids = Vec::with_capacity(locked_parts.len() + 1);
+    user_ids.push(admin.id);
+    for part in &locked_parts {
+        user_ids.push(part.user_id);
+    }
+    let locked_users = users::Model::find_by_ids_for_share(tx, &user_ids).await?;
+    let users_by_id: HashMap<i64, users::Model> =
+        locked_users.into_iter().map(|u| (u.id, u)).collect();
+
+    let fresh_admin = users_by_id.get(&admin.id).ok_or(AppError::Forbidden)?;
+    let fresh_actor = Actor {
+        id: fresh_admin.id,
+        pid: fresh_admin.pid,
+        role: fresh_admin.role()?,
+        status: fresh_admin.account_status()?,
+    };
+    if fresh_actor.status != AccountStatus::Active
+        || !policies::can_access_event_as_staff(
+            &fresh_actor,
+            fresh_admin.email_verified_at.is_some(),
+            staff_role,
+            EventStaffRole::CoOrganizer,
+        )
+    {
+        return Err(AppError::Forbidden);
+    }
+
+    // 403 self-review check across the ENTIRE batch before any 409 conflict checks.
+    for pid in registration_ids {
+        let part = part_by_pid[pid];
+        if part.user_id == fresh_admin.id {
+            return Err(AppError::CannotReviewOwnSubmission);
+        }
+    }
+
+    let now_utc = Utc::now();
+    let now = now_utc.fixed_offset();
+
+    // (6) 409 invalid_state_transition: every item must be pending or already target_status.
+    let target_status = decision.target_status();
+    let mut conflicts = Vec::new();
+    for pid in registration_ids {
+        let part = part_by_pid[pid];
+        if part.status != RegistrationStatus::Pending.as_str() && part.status != target_status {
+            conflicts.push(BatchStateConflict {
+                registration_id: *pid,
+                status: part.status.clone(),
+            });
+        }
+    }
+    if !conflicts.is_empty() {
+        return Err(AppError::BatchInvalidStateTransition {
+            to: target_status,
+            conflicts,
+        });
+    }
+
+    let pending_part_ids: HashSet<i64> = locked_parts
+        .iter()
+        .filter(|p| p.status == RegistrationStatus::Pending.as_str())
+        .map(|p| p.id)
+        .collect();
+
+    // Idempotent replay when every requested row is already in target_status.
+    if pending_part_ids.is_empty() {
+        if decision == BatchDecision::Approve {
+            // Ensure ticket existence across idempotent replays without altering metadata/counters.
+            for part in &locked_parts {
+                event_tickets::Model::issue_in_tx(tx, part).await?;
+            }
+        }
+        let items = registration_ids
+            .iter()
+            .map(|pid| {
+                let part = part_by_pid[pid];
+                let status_enum = part.registration_status_enum()?;
+                let effective_status = event_participations::effective_attendee_status(
+                    status_enum,
+                    event_status,
+                    event.starts_at,
+                    now_utc,
+                )
+                .to_string();
+                let outcome = match decision {
+                    BatchDecision::Approve => "already_registered",
+                    BatchDecision::Reject => "already_rejected",
+                };
+                Ok(BatchReviewItemOutcome {
+                    id: *pid,
+                    status: part.status.clone(),
+                    effective_status,
+                    outcome,
+                    ticket_issued: false,
+                })
+            })
+            .collect::<Result<Vec<_>, AppError>>()?;
+
+        return Ok((
+            BatchReviewOutcome {
+                event_pid: event.pid,
+                decision,
+                processed_count: items.len(),
+                approved_count: 0,
+                rejected_count: 0,
+                already_target_count: items.len(),
+                items,
+            },
+            Vec::new(),
+        ));
+    }
+
+    // (7) 409 event_not_open_for_registration
+    match event_status {
+        EventStatus::Draft => return Err(AppError::NotFound),
+        EventStatus::Cancelled => {
+            return Err(AppError::EventNotOpenForRegistration {
+                reason: "cancelled",
+            });
+        }
+        EventStatus::Completed => {
+            return Err(AppError::EventNotOpenForRegistration {
+                reason: "completed",
+            });
+        }
+        EventStatus::Published => {}
+    }
+    if decision == BatchDecision::Approve && event.starts_at <= now_utc {
+        return Err(AppError::EventNotOpenForRegistration { reason: "started" });
+    }
+
+    // (8) 409 applicant_not_active (approve only; Q57 allows rejecting suspended accounts)
+    if decision == BatchDecision::Approve {
+        let mut inactive_pids = Vec::new();
+        for pid in registration_ids {
+            let part = part_by_pid[pid];
+            if !pending_part_ids.contains(&part.id) {
+                continue;
+            }
+            let applicant = users_by_id.get(&part.user_id).ok_or_else(|| {
+                AppError::Internal(format!("missing user row id {}", part.user_id))
+            })?;
+            if applicant.account_status()? != AccountStatus::Active {
+                inactive_pids.push(*pid);
+            }
+        }
+        if !inactive_pids.is_empty() {
+            return Err(AppError::BatchApplicantNotActive {
+                registration_ids: inactive_pids,
+            });
+        }
+    }
+
+    let pending_count = i32::try_from(pending_part_ids.len())
+        .map_err(|_| AppError::Internal("pending_count overflow".into()))?;
+
+    // (9) 409 confirmation_required when exceeding soft target N or room limit without confirmation.
+    if decision == BatchDecision::Approve && pending_count > 0 {
+        let warnings = capacity_warnings(&event.capacity_counts(), pending_count, 0);
+        if !warnings.is_empty() && !confirm_over_limit {
+            return Err(AppError::ConfirmationRequired {
+                warnings: warnings.codes(),
+            });
+        }
+    }
+
+    // (10) Execute mutations in ascending participation `id` order (`locked_parts`).
+    let mut outbox_ids = Vec::with_capacity(pending_part_ids.len());
+    let mut item_by_pid: HashMap<uuid::Uuid, BatchReviewItemOutcome> =
+        HashMap::with_capacity(locked_parts.len());
+    let mut approved_count = 0usize;
+    let mut rejected_count = 0usize;
+    let mut already_target_count = 0usize;
+
+    match decision {
+        BatchDecision::Approve => {
+            for part in &locked_parts {
+                if !pending_part_ids.contains(&part.id) {
+                    event_tickets::Model::issue_in_tx(tx, part).await?;
+                    let status_enum = part.registration_status_enum()?;
+                    let effective_status = event_participations::effective_attendee_status(
+                        status_enum,
+                        event_status,
+                        event.starts_at,
+                        now_utc,
+                    )
+                    .to_string();
+                    already_target_count += 1;
+                    item_by_pid.insert(
+                        part.pid,
+                        BatchReviewItemOutcome {
+                            id: part.pid,
+                            status: part.status.clone(),
+                            effective_status,
+                            outcome: "already_registered",
+                            ticket_issued: false,
+                        },
+                    );
+                    continue;
+                }
+
+                let updated_part =
+                    event_participations::Model::guarded_approve_attendee(tx, part.id, now).await?;
+
+                let app = apps_by_part_id.remove(&part.id).ok_or_else(|| {
+                    AppError::Internal(format!(
+                        "missing attendee_applications row for participation id {}",
+                        part.id
+                    ))
+                })?;
+                let updated_app = app
+                    .into_active_model()
+                    .record_review(tx, fresh_admin.id, normalized_note.clone(), now)
+                    .await?;
+
+                let _ticket = event_tickets::Model::issue_in_tx(tx, &updated_part).await?;
+                if let Some(outbox_id) = outbox::insert_attendee_application_reviewed(
+                    tx,
+                    updated_app.id,
+                    ApplicationDecision::Approved,
+                )
+                .await?
+                {
+                    outbox_ids.push(outbox_id);
+                }
+
+                let effective_status = event_participations::effective_attendee_status(
+                    updated_part.registration_status_enum()?,
+                    event_status,
+                    event.starts_at,
+                    now_utc,
+                )
+                .to_string();
+                approved_count += 1;
+                item_by_pid.insert(
+                    part.pid,
+                    BatchReviewItemOutcome {
+                        id: part.pid,
+                        status: updated_part.status,
+                        effective_status,
+                        outcome: "approved",
+                        ticket_issued: true,
+                    },
+                );
+            }
+
+            if pending_count > 0 {
+                events::Model::bump_registered_count_by(tx, event.id, pending_count).await?;
+            }
+
+            let items = registration_ids
+                .iter()
+                .map(|pid| {
+                    item_by_pid.remove(pid).ok_or_else(|| {
+                        AppError::Internal(format!("missing batch item outcome for {pid}"))
+                    })
+                })
+                .collect::<Result<Vec<_>, AppError>>()?;
+
+            Ok((
+                BatchReviewOutcome {
+                    event_pid: event.pid,
+                    decision,
+                    processed_count: items.len(),
+                    approved_count,
+                    rejected_count: 0,
+                    already_target_count,
+                    items,
+                },
+                outbox_ids,
+            ))
+        }
+        BatchDecision::Reject => {
+            for part in &locked_parts {
+                if !pending_part_ids.contains(&part.id) {
+                    let status_enum = part.registration_status_enum()?;
+                    let effective_status = event_participations::effective_attendee_status(
+                        status_enum,
+                        event_status,
+                        event.starts_at,
+                        now_utc,
+                    )
+                    .to_string();
+                    already_target_count += 1;
+                    item_by_pid.insert(
+                        part.pid,
+                        BatchReviewItemOutcome {
+                            id: part.pid,
+                            status: part.status.clone(),
+                            effective_status,
+                            outcome: "already_rejected",
+                            ticket_issued: false,
+                        },
+                    );
+                    continue;
+                }
+
+                let updated_part = event_participations::Model::guarded_transition_attendee(
+                    tx,
+                    part.id,
+                    RegistrationStatus::Pending,
+                    RegistrationStatus::Rejected,
+                    None,
+                    now,
+                )
+                .await?;
+
+                let app = apps_by_part_id.remove(&part.id).ok_or_else(|| {
+                    AppError::Internal(format!(
+                        "missing attendee_applications row for participation id {}",
+                        part.id
+                    ))
+                })?;
+                let updated_app = app
+                    .into_active_model()
+                    .record_review(tx, fresh_admin.id, normalized_note.clone(), now)
+                    .await?
+                    .into_active_model()
+                    .mark_rejection_notified(tx, now)
+                    .await?;
+
+                if let Some(outbox_id) = outbox::insert_attendee_application_reviewed(
+                    tx,
+                    updated_app.id,
+                    ApplicationDecision::Rejected,
+                )
+                .await?
+                {
+                    outbox_ids.push(outbox_id);
+                }
+
+                let effective_status = event_participations::effective_attendee_status(
+                    updated_part.registration_status_enum()?,
+                    event_status,
+                    event.starts_at,
+                    now_utc,
+                )
+                .to_string();
+                rejected_count += 1;
+                item_by_pid.insert(
+                    part.pid,
+                    BatchReviewItemOutcome {
+                        id: part.pid,
+                        status: updated_part.status,
+                        effective_status,
+                        outcome: "rejected",
+                        ticket_issued: false,
+                    },
+                );
+            }
+
+            let items = registration_ids
+                .iter()
+                .map(|pid| {
+                    item_by_pid.remove(pid).ok_or_else(|| {
+                        AppError::Internal(format!("missing batch item outcome for {pid}"))
+                    })
+                })
+                .collect::<Result<Vec<_>, AppError>>()?;
+
+            Ok((
+                BatchReviewOutcome {
+                    event_pid: event.pid,
+                    decision,
+                    processed_count: items.len(),
+                    approved_count: 0,
+                    rejected_count,
+                    already_target_count,
+                    items,
+                },
+                outbox_ids,
+            ))
+        }
+    }
+}
+
+/// Transactional batch approve/reject inside a caller-owned transaction (without post-commit queue push).
+#[allow(clippy::too_many_arguments)]
+pub async fn batch_review_in_tx(
+    tx: &DatabaseTransaction,
+    admin: &Actor,
+    settings: &RegistrationSettings,
+    event_pid: uuid::Uuid,
+    decision: BatchDecision,
+    registration_ids: &[uuid::Uuid],
+    review_note: Option<String>,
+    confirm_over_limit: bool,
+) -> Result<BatchReviewOutcome, AppError> {
+    let (outcome, _) = batch_review_in_tx_with_outbox(
+        tx,
+        admin,
+        settings,
+        event_pid,
+        decision,
+        registration_ids,
+        review_note,
+        confirm_over_limit,
+    )
+    .await?;
+    Ok(outcome)
+}
+
+/// Execute `API-116` batch review with commit + post-commit outbox dispatch + non-PII structured log.
+pub async fn batch_review(
+    ctx: &AppContext,
+    admin: &Actor,
+    event_pid: uuid::Uuid,
+    decision: BatchDecision,
+    registration_ids: &[uuid::Uuid],
+    review_note: Option<String>,
+    confirm_over_limit: bool,
+) -> Result<BatchReviewOutcome, AppError> {
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
+    let settings = AppSettings::get(ctx)?;
+    let _ = validate_batch_review_args(
+        admin,
+        &settings.registration,
+        decision,
+        registration_ids,
+        review_note.clone(),
+    )?;
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let (outcome, outbox_ids) = batch_review_in_tx_with_outbox(
+        &tx,
+        admin,
+        &settings.registration,
+        event_pid,
+        decision,
+        registration_ids,
+        review_note,
+        confirm_over_limit,
+    )
+    .await?;
+    tx.commit().await?;
+
+    for outbox_id in outbox_ids {
+        outbox::enqueue_after_commit(ctx, outbox_id).await;
+    }
+
+    tracing::info!(
+        event_id = %outcome.event_pid,
+        reviewer_id = %admin.pid,
+        decision = %outcome.decision.as_str(),
+        processed_count = outcome.processed_count,
+        approved_count = outcome.approved_count,
+        rejected_count = outcome.rejected_count,
+        already_target_count = outcome.already_target_count,
+        confirm_over_limit,
+        "batch_review completed"
     );
 
     Ok(outcome)

@@ -1,0 +1,239 @@
+//! Application-layer HTTP rate-limit settings (`settings.http_rate_limit`, Wave 4 Finding 28).
+
+use serde::Deserialize;
+
+use super::Secret;
+
+pub const MIN_PRODUCTION_RATE_LIMIT_KEY_SECRET_LEN: usize = 32;
+pub const MAX_BUCKET_PER_MINUTE: u32 = 100_000;
+pub const MAX_BUCKET_BURST: u32 = 100_000;
+pub const MIN_BUCKET_TTL_SECONDS: i64 = 60;
+pub const MAX_BUCKET_TTL_SECONDS: i64 = 86_400;
+pub const MIN_PURGE_BATCH_SIZE: usize = 1;
+pub const MAX_PURGE_BATCH_SIZE: usize = 100_000;
+
+/// Token-bucket parameters for a single named rate-limit scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct BucketRule {
+    pub per_minute: u32,
+    pub burst: u32,
+}
+
+impl BucketRule {
+    #[must_use]
+    pub const fn new(per_minute: u32, burst: u32) -> Self {
+        Self { per_minute, burst }
+    }
+
+    #[must_use]
+    pub fn refill_per_second(self) -> f64 {
+        f64::from(self.per_minute) / 60.0
+    }
+
+    #[must_use]
+    pub fn burst_f64(self) -> f64 {
+        f64::from(self.burst)
+    }
+
+    /// Validate that `per_minute` and `burst` are within allowed operational bounds.
+    ///
+    /// # Errors
+    /// Returns an error naming `settings.http_rate_limit.<scope>` when a value is out of range.
+    pub fn validate(self, scope: &str) -> Result<(), String> {
+        if !(1..=MAX_BUCKET_PER_MINUTE).contains(&self.per_minute) {
+            return Err(format!(
+                "settings.http_rate_limit.{scope}.per_minute must be between 1 and {MAX_BUCKET_PER_MINUTE}"
+            ));
+        }
+        if !(1..=MAX_BUCKET_BURST).contains(&self.burst) {
+            return Err(format!(
+                "settings.http_rate_limit.{scope}.burst must be between 1 and {MAX_BUCKET_BURST}"
+            ));
+        }
+        Ok(())
+    }
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+const fn default_purge_batch_size() -> usize {
+    10_000
+}
+
+const fn default_bucket_ttl_seconds() -> i64 {
+    1_800
+}
+
+const fn default_auth_ip() -> BucketRule {
+    BucketRule::new(60, 20)
+}
+
+const fn default_auth_email() -> BucketRule {
+    BucketRule::new(5, 3)
+}
+
+const fn default_auth_token_ip() -> BucketRule {
+    BucketRule::new(30, 10)
+}
+
+const fn default_sensitive_account() -> BucketRule {
+    BucketRule::new(5, 3)
+}
+
+const fn default_unsubscribe() -> BucketRule {
+    BucketRule::new(30, 10)
+}
+
+const fn default_certificate_verify() -> BucketRule {
+    BucketRule::new(30, 10)
+}
+
+const fn default_registrations_and_submissions() -> BucketRule {
+    BucketRule::new(10, 5)
+}
+
+const fn default_feedback() -> BucketRule {
+    BucketRule::new(20, 10)
+}
+
+const fn default_check_in_invalid() -> BucketRule {
+    BucketRule::new(30, 10)
+}
+
+const fn default_live_reactions() -> BucketRule {
+    BucketRule::new(60, 20)
+}
+
+/// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct HttpRateLimitSettings {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub enforce_unresolved_ip: bool,
+    #[serde(default)]
+    pub key_secret: Secret,
+    #[serde(default = "default_purge_batch_size")]
+    pub purge_batch_size: usize,
+    #[serde(default = "default_bucket_ttl_seconds")]
+    pub bucket_ttl_seconds: i64,
+    #[serde(default = "default_auth_ip")]
+    pub auth_ip: BucketRule,
+    #[serde(default = "default_auth_email")]
+    pub auth_email: BucketRule,
+    #[serde(default = "default_auth_token_ip")]
+    pub auth_token_ip: BucketRule,
+    #[serde(default = "default_sensitive_account")]
+    pub sensitive_account: BucketRule,
+    #[serde(default = "default_unsubscribe")]
+    pub unsubscribe: BucketRule,
+    #[serde(default = "default_certificate_verify")]
+    pub certificate_verify: BucketRule,
+    #[serde(default = "default_registrations_and_submissions")]
+    pub registrations_and_submissions: BucketRule,
+    #[serde(default = "default_feedback")]
+    pub feedback: BucketRule,
+    #[serde(default = "default_check_in_invalid")]
+    pub check_in_invalid: BucketRule,
+    #[serde(default = "default_live_reactions")]
+    pub live_reactions: BucketRule,
+}
+
+impl Default for HttpRateLimitSettings {
+    fn default() -> Self {
+        Self {
+            enabled: default_true(),
+            enforce_unresolved_ip: default_true(),
+            key_secret: Secret::default(),
+            purge_batch_size: default_purge_batch_size(),
+            bucket_ttl_seconds: default_bucket_ttl_seconds(),
+            auth_ip: default_auth_ip(),
+            auth_email: default_auth_email(),
+            auth_token_ip: default_auth_token_ip(),
+            sensitive_account: default_sensitive_account(),
+            unsubscribe: default_unsubscribe(),
+            certificate_verify: default_certificate_verify(),
+            registrations_and_submissions: default_registrations_and_submissions(),
+            feedback: default_feedback(),
+            check_in_invalid: default_check_in_invalid(),
+            live_reactions: default_live_reactions(),
+        }
+    }
+}
+
+impl HttpRateLimitSettings {
+    /// Validate every field of `settings.http_rate_limit`.
+    ///
+    /// # Errors
+    /// Returns a human-readable error naming `settings.http_rate_limit.<field>` on violation.
+    pub fn validate(&self) -> Result<(), String> {
+        if !(MIN_PURGE_BATCH_SIZE..=MAX_PURGE_BATCH_SIZE).contains(&self.purge_batch_size) {
+            return Err(format!(
+                "settings.http_rate_limit.purge_batch_size must be between {MIN_PURGE_BATCH_SIZE} and {MAX_PURGE_BATCH_SIZE}"
+            ));
+        }
+        if !(MIN_BUCKET_TTL_SECONDS..=MAX_BUCKET_TTL_SECONDS).contains(&self.bucket_ttl_seconds) {
+            return Err(format!(
+                "settings.http_rate_limit.bucket_ttl_seconds must be between {MIN_BUCKET_TTL_SECONDS} and {MAX_BUCKET_TTL_SECONDS}"
+            ));
+        }
+        self.auth_ip.validate("auth_ip")?;
+        self.auth_email.validate("auth_email")?;
+        self.auth_token_ip.validate("auth_token_ip")?;
+        self.sensitive_account.validate("sensitive_account")?;
+        self.unsubscribe.validate("unsubscribe")?;
+        self.certificate_verify.validate("certificate_verify")?;
+        self.registrations_and_submissions
+            .validate("registrations_and_submissions")?;
+        self.feedback.validate("feedback")?;
+        self.check_in_invalid.validate("check_in_invalid")?;
+        self.live_reactions.validate("live_reactions")?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn http_rate_limit_settings_defaults_and_bounds() {
+        let mut s = HttpRateLimitSettings::default();
+        assert!(s.enabled);
+        assert!(s.enforce_unresolved_ip);
+        assert_eq!(s.auth_ip, BucketRule::new(60, 20));
+        assert_eq!(s.auth_email, BucketRule::new(5, 3));
+        assert_eq!(s.sensitive_account, BucketRule::new(5, 3));
+        assert!(s.validate().is_ok());
+
+        s.purge_batch_size = 0;
+        assert!(s
+            .validate()
+            .unwrap_err()
+            .contains("settings.http_rate_limit.purge_batch_size"));
+        s.purge_batch_size = 10_000;
+
+        s.bucket_ttl_seconds = 59;
+        assert!(s
+            .validate()
+            .unwrap_err()
+            .contains("settings.http_rate_limit.bucket_ttl_seconds"));
+        s.bucket_ttl_seconds = 1800;
+
+        s.auth_email.burst = 0;
+        assert!(s
+            .validate()
+            .unwrap_err()
+            .contains("settings.http_rate_limit.auth_email.burst"));
+        s.auth_email.burst = 3;
+
+        s.auth_ip.per_minute = 0;
+        assert!(s
+            .validate()
+            .unwrap_err()
+            .contains("settings.http_rate_limit.auth_ip.per_minute"));
+    }
+}

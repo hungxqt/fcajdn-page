@@ -5,9 +5,14 @@ import { AdminPage } from "../../../components/admin/AdminPage";
 import { AdminEventAttendeesTab } from "../../../components/admin/AdminEventAttendeesTab";
 import { AdminEventAgendaTab } from "../../../components/admin/AdminEventAgendaTab";
 import { AdminEventHeaderStats } from "../../../components/admin/AdminEventHeaderStats";
+import { AdminEventIntakeTab } from "../../../components/admin/AdminEventIntakeTab";
 import { AdminEventLifecycleModals } from "../../../components/admin/AdminEventLifecycleModals";
 import { AdminEventNotificationsTab } from "../../../components/admin/AdminEventNotificationsTab";
+import { AdminEventLiveOpsTab } from "../../../components/admin/AdminEventLiveOpsTab";
+import { AdminEventRecapTab } from "../../../components/admin/AdminEventRecapTab";
+import { AdminEventStaffTab } from "../../../components/admin/AdminEventStaffTab";
 import { AdminEventSubmissionsTab } from "../../../components/admin/AdminEventSubmissionsTab";
+import { AdminEventAnnouncementsSection } from "../../../components/announcements/AdminEventAnnouncementsSection";
 import { CloneEventModal } from "../../../components/admin/CloneEventModal";
 import { ManualEmailModal } from "../../../components/admin/ManualEmailModal";
 import { AdminEventFeedbackTab } from "../../../components/feedback/AdminEventFeedbackTab";
@@ -30,6 +35,8 @@ export function AdminEventDetailView({
     setActiveTab,
     attendeeStatus,
     setAttendeeStatus,
+    attendeeStaleOnly,
+    setAttendeeStaleOnly,
     attendeeSearchInput,
     setAttendeeSearchInput,
     attendeeSort,
@@ -68,9 +75,14 @@ export function AdminEventDetailView({
     handlePublish,
     handleCancelEvent,
     handleDeleteDraft,
+    refreshAfterBatchReview,
   } = model;
   const cloneTriggerRef = useRef<HTMLButtonElement | null>(null);
   if (!event) return null;
+  const stalePendingCount =
+    attendees?.summary?.stale_pending_count ??
+    event.stale_pending_count ??
+    0;
   return (
     <AdminPage>
       <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
@@ -172,21 +184,106 @@ export function AdminEventDetailView({
           >
             Feedback
           </Toggle>
+          <Toggle
+            role="tab"
+            variant="tab"
+            selected={activeTab === "recap"}
+            aria-selected={activeTab === "recap"}
+            onClick={() => setActiveTab("recap")}
+          >
+            Recap &amp; recording
+          </Toggle>
+          <Toggle
+            role="tab"
+            variant="tab"
+            selected={activeTab === "live"}
+            aria-selected={activeTab === "live"}
+            onClick={() => setActiveTab("live")}
+          >
+            Live Q&amp;A &amp; map
+          </Toggle>
+          <Toggle
+            role="tab"
+            variant="tab"
+            selected={activeTab === "intake"}
+            aria-selected={activeTab === "intake"}
+            onClick={() => setActiveTab("intake")}
+          >
+            Intake questions{event.intake_questions?.length ? ` (${event.intake_questions.length})` : ""}
+          </Toggle>
+          {model.user?.role === "admin" ? (
+            <Toggle
+              role="tab"
+              variant="tab"
+              selected={activeTab === "staff"}
+              aria-selected={activeTab === "staff"}
+              onClick={() => setActiveTab("staff")}
+            >
+              Event staff
+            </Toggle>
+          ) : null}
         </div>
       </div>
+      {stalePendingCount > 0 ? (
+        <Alert
+          tone="warning"
+          title="Pending approval backlog"
+          action={
+            !(
+              activeTab === "attendees" &&
+              attendeeStatus === "pending" &&
+              attendeeStaleOnly
+            ) ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setActiveTab("attendees");
+                  setAttendeeStatus("pending");
+                  setAttendeeStaleOnly(true);
+                  setAttendeePage(1);
+                }}
+              >
+                Filter &gt; 48h
+              </Button>
+            ) : undefined
+          }
+        >
+          <strong className="tabular-nums">{stalePendingCount}</strong> applications
+          have been pending review for over 48 hours. Switch to Pending review to
+          filter and process them in batch.
+        </Alert>
+      ) : null}
+
       {activeTab === "attendees" ? (
         <AdminEventAttendeesTab
           event={event}
           attendees={attendees}
           attendeesLoading={attendeesLoading}
           attendeeStatus={attendeeStatus}
+          attendeeStaleOnly={attendeeStaleOnly}
+          stalePendingCount={stalePendingCount}
           attendeeSearchInput={attendeeSearchInput}
           attendeeSort={attendeeSort}
           csvInclude={csvInclude}
           exportingCsv={exportingCsv}
+          generalRegisteredCount={
+            event.registered_count ?? 0
+          }
           onSearchInputChange={setAttendeeSearchInput}
           onStatusChange={(status) => {
             setAttendeeStatus(status);
+            if (status !== "pending") {
+              setAttendeeStaleOnly(false);
+            }
+            setAttendeePage(1);
+          }}
+          onToggleStaleOnly={() => {
+            const next = !(attendeeStatus === "pending" && attendeeStaleOnly);
+            if (next) {
+              setAttendeeStatus("pending");
+            }
+            setAttendeeStaleOnly(next);
             setAttendeePage(1);
           }}
           onSortChange={(sort) => {
@@ -196,6 +293,7 @@ export function AdminEventDetailView({
           onCsvIncludeChange={setCsvInclude}
           onExportRosterCsv={() => void handleExportRosterCsv()}
           onPageChange={setAttendeePage}
+          onBatchRefresh={refreshAfterBatchReview}
         />
       ) : null}
       {activeTab === "agenda" ? <AdminEventAgendaTab event={event} /> : null}
@@ -208,14 +306,35 @@ export function AdminEventDetailView({
         />
       ) : null}
       {activeTab === "notifications" ? (
-        <AdminEventNotificationsTab
-          event={event}
-          notifSummary={notifSummary}
-          onOpenManualEmail={() => setManualEmailOpen(true)}
-        />
+        <div className="ui-flex ui-flex-col ui-gap-6">
+          <AdminEventNotificationsTab
+            event={event}
+            notifSummary={notifSummary}
+            onOpenManualEmail={() => setManualEmailOpen(true)}
+          />
+          <AdminEventAnnouncementsSection event={event} />
+        </div>
       ) : null}
       {activeTab === "feedback" ? (
         <AdminEventFeedbackTab eventId={event.id} eventStatus={event.status} />
+      ) : null}
+      {activeTab === "recap" ? (
+        <AdminEventRecapTab key={event.id} event={event} onUpdated={() => void loadEvent()} />
+      ) : null}
+      {activeTab === "live" ? (
+        <AdminEventLiveOpsTab eventId={event.id} />
+      ) : null}
+      {activeTab === "intake" ? (
+        <AdminEventIntakeTab
+          key={event.id}
+          eventId={event.id}
+          eventStatus={event.status}
+          isGlobalAdmin={model.user?.role === "admin"}
+          onUpdated={() => void loadEvent()}
+        />
+      ) : null}
+      {activeTab === "staff" && model.user?.role === "admin" ? (
+        <AdminEventStaffTab eventId={event.id} />
       ) : null}
       <AdminEventLifecycleModals
         event={event}

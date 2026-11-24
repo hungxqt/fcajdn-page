@@ -11,21 +11,28 @@ use validator::Validate;
 use crate::{
     errors::AppError,
     extractors::{
-        current_user::RequireAdmin,
+        current_user::{RequireAdmin, StaffOrAdmin},
         listing::PageParams,
         valid_json::{
             multi_line, multi_line_nonempty_opt, single_line_opt, OptionalValidJson, ValidJson,
             ValidQuery,
         },
     },
+    models::event_participations::Model as ParticipationModel,
     services::registrations::{self, AdminQueueFilter},
-    views::{common::ListResponse, registrations::AdminRegistrationView, tickets::with_no_store},
+    settings::AppSettings,
+    views::{
+        registrations::{AdminRegistrationView, AdminRegistrationsListResponse},
+        tickets::with_no_store,
+    },
 };
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct AdminRegistrationsQuery {
     pub event_id: Option<String>,
     pub status: Option<String>,
+    #[validate(range(min = 1, max = 720, message = "stale_hours phải từ 1 đến 720."))]
+    pub stale_hours: Option<u32>,
     #[serde(default, deserialize_with = "single_line_opt")]
     pub q: Option<String>,
     pub sort: Option<String>,
@@ -145,12 +152,13 @@ async fn people_lookup(
 #[debug_handler]
 async fn index(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     ValidQuery(query): ValidQuery<AdminRegistrationsQuery>,
 ) -> Result<Response> {
-    let filter = AdminQueueFilter::parse_with_q(
+    let filter = AdminQueueFilter::parse_full(
         query.event_id.as_deref(),
         query.status.as_deref(),
+        query.stale_hours,
         query.q.as_deref(),
         query.sort.as_deref(),
     )?
@@ -159,6 +167,8 @@ async fn index(
         query.cloud_experience_band.as_deref(),
         query.has_links.as_deref(),
     )?;
+    let event_pid_filter = filter.event_id;
+    let settings = AppSettings::get(&ctx)?;
     let page =
         registrations::admin_list_applications(&ctx, &admin.actor, filter, &query.page).await?;
     let meta = page.meta;
@@ -167,14 +177,24 @@ async fn index(
         .iter()
         .map(AdminRegistrationView::from_row)
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    format::json(ListResponse { data, meta })
+    let stale_pending_count = ParticipationModel::stale_pending_count_for_queue(
+        &ctx.db,
+        event_pid_filter,
+        settings.registration.default_stale_pending_hours,
+    )
+    .await?;
+    format::json(AdminRegistrationsListResponse {
+        data,
+        meta,
+        stale_pending_count,
+    })
 }
 
 /// `GET /api/v1/admin/registrations/{registration_id}` (API-53).
 #[debug_handler]
 async fn show(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(registration_id): Path<String>,
 ) -> Result<Response> {
     let row = registrations::admin_get_application(&ctx, &admin.actor, &registration_id).await?;
@@ -185,7 +205,7 @@ async fn show(
 #[debug_handler]
 async fn approve(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(registration_id): Path<String>,
     OptionalValidJson(params): OptionalValidJson<ApproveRegistrationParams>,
 ) -> Result<Response> {
@@ -205,7 +225,7 @@ async fn approve(
 #[debug_handler]
 async fn reject(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(registration_id): Path<String>,
     ValidJson(params): ValidJson<RejectRegistrationParams>,
 ) -> Result<Response> {

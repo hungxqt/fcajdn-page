@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { AccountFrame } from '../../components/me/AccountFrame';
+import { MyAccountSecurityExtensions } from '../../components/me/MyAccountSecurityExtensions';
+import { ScopedNotificationSubscriptionsCard } from '../../components/me/ScopedNotificationSubscriptionsCard';
 import { StatusPill } from '../../components/ui/StatusPill';
 import { ApplicantProfileSection } from '../../components/account/ApplicantProfileSection';
 import { AvatarEditor } from '../../components/account/AvatarEditor';
 import { DeactivateAccountSection } from '../../components/account/DeactivateAccountSection';
 import { EmailChangeSection } from '../../components/account/EmailChangeSection';
 import { EmailOwnershipSection } from '../../components/account/EmailOwnershipSection';
+import { SpeakerProfileCard } from '../../components/account/SpeakerProfileCard';
+import { TotpMfaSection } from '../../components/account/TotpMfaSection';
 import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
 import { Button } from '../../components/ui/Button';
@@ -18,7 +22,9 @@ import { useAuth } from '../../context/AuthContext';
 import { apiFetch, getMyEmailOwnershipPolicy } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateName, validatePassword } from '../../lib/validation';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import type {
   EmailOwnershipPolicyView,
   LoginResponse,
@@ -33,6 +39,9 @@ export function AccountPage() {
   const [searchParams] = useSearchParams();
   const { hash } = useLocation();
   const hasUser = Boolean(user);
+
+  useDocumentTitle('Account settings');
+
   useEffect(() => {
     if (hash && hasUser) document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: 'start' });
   }, [hash, hasUser]);
@@ -63,6 +72,20 @@ export function AccountPage() {
 
   const [logoutAllOpen, setLogoutAllOpen] = useState(false);
   const [loggingOutAll, setLoggingOutAll] = useState(false);
+  const [applicantProfileDirty, setApplicantProfileDirty] = useState(false);
+  const [speakerProfileDirty, setSpeakerProfileDirty] = useState(false);
+
+  const accountDirty = Boolean(
+    user &&
+      (name !== user.name ||
+        currentPassword !== '' ||
+        newPassword !== '' ||
+        applicantProfileDirty ||
+        speakerProfileDirty),
+  );
+  const { dialog: unsavedDialog, bypassNextNavigation } = useUnsavedChangesGuard(
+    accountDirty && !loggingOutAll,
+  );
 
   const loadPolicy = useCallback(async (externalSignal?: AbortSignal) => {
     policyControllerRef.current?.abort();
@@ -201,6 +224,7 @@ export function AccountPage() {
 
   const handleLogoutAll = async () => {
     setLoggingOutAll(true);
+    bypassNextNavigation();
     await logoutAll();
     navigate('/login');
   };
@@ -265,8 +289,18 @@ export function AccountPage() {
           </div>
         </form>
       </Card>
-      <ApplicantProfileSection incomplete={searchParams.get('incomplete') === '1'} next={searchParams.get('next')} />
+      <ApplicantProfileSection
+        incomplete={searchParams.get('incomplete') === '1'}
+        next={searchParams.get('next')}
+        onDirtyChange={setApplicantProfileDirty}
+      />
       <AvatarEditor />
+      <SpeakerProfileCard
+        key={user?.id ?? 'anon'}
+        user={user}
+        onUserUpdated={setUserDirectly}
+        onDirtyChange={setSpeakerProfileDirty}
+      />
       </section>
 
       <section id="email-settings" aria-labelledby="email-settings-title" className="account-group">
@@ -366,10 +400,14 @@ export function AccountPage() {
         )}
       </Card>
 
+      <ScopedNotificationSubscriptionsCard />
+
       </section>
 
       <section id="security" aria-labelledby="security-title" className="account-group">
         <h2 id="security-title" className="account-group-title">Security</h2>
+      <TotpMfaSection />
+      <MyAccountSecurityExtensions />
       <Card>
         <h3 className="section-title">Change password</h3>
         <form className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleChangePassword} noValidate>
@@ -451,6 +489,7 @@ export function AccountPage() {
           All current sign-in tokens will be invalidated immediately, and you will need to sign in again.
         </p>
       </Modal>
+      {unsavedDialog}
       </div>
     </AccountFrame>
   );

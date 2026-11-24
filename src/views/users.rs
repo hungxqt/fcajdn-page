@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
@@ -11,13 +12,14 @@ use crate::{
 };
 
 /// Public metadata for an active user avatar (design 8.13). Never exposes `object_key` or `sha256`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct AvatarView {
     pub id: Uuid,
     pub url: String,
     pub content_type: String,
     pub width: i32,
     pub height: i32,
+    #[ts(type = "number")]
     pub size_bytes: i64,
     pub updated_at: String,
 }
@@ -43,8 +45,9 @@ impl AvatarView {
 }
 
 /// Mailbox ownership evidence status (design 7.14, 8.13).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct EmailOwnershipView {
+    #[ts(type = "'proven' | 'unproven'")]
     pub status: String,
     pub verified_at: Option<String>,
 }
@@ -64,7 +67,7 @@ impl EmailOwnershipView {
 }
 
 /// Response of `POST /api/v1/me/email-ownership/confirm` (API-59, design 8.19).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct EmailOwnershipConfirmResponse {
     pub email_ownership: EmailOwnershipView,
 }
@@ -79,9 +82,11 @@ impl EmailOwnershipConfirmResponse {
 }
 
 /// Account verification gate status & method (design 7.14, 8.13).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct AccountVerificationView {
+    #[ts(type = "'verified' | 'unverified'")]
     pub status: String,
+    #[ts(type = "'email_link' | 'admin_manual' | null")]
     pub method: Option<String>,
     pub verified_at: Option<String>,
 }
@@ -108,10 +113,12 @@ impl AccountVerificationView {
 
 /// Snapshot view returned by `POST /api/v1/me/avatar/uploads/{attempt_id}/abandon` (API-60)
 /// and `GET /api/v1/me/avatar/uploads/{attempt_id}` (API-61, design 8.18.5).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct AvatarUploadStatusView {
     pub attempt_id: Uuid,
+    #[ts(type = "'pending' | 'active' | 'retired'")]
     pub status: String,
+    #[ts(type = "'failed' | 'abandoned' | 'expired' | 'replaced' | 'removed' | null")]
     pub retired_reason: Option<String>,
     pub avatar_version: String,
     pub avatar: Option<AvatarView>,
@@ -136,10 +143,11 @@ impl AvatarUploadStatusView {
 
 /// Effective global email ownership requirement policy returned to authenticated callers
 /// (API-64, design 8.20).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct EmailOwnershipPolicyView {
     pub require_email_ownership_for_password_reset: bool,
     pub require_email_ownership_for_event_emails: bool,
+    pub require_mfa_for_admins: bool,
 }
 
 impl EmailOwnershipPolicyView {
@@ -150,6 +158,7 @@ impl EmailOwnershipPolicyView {
                 .require_email_ownership_for_password_reset,
             require_email_ownership_for_event_emails: policy
                 .require_email_ownership_for_event_emails,
+            require_mfa_for_admins: policy.require_mfa_for_admins,
         }
     }
 }
@@ -158,7 +167,7 @@ const DEFAULT_EMAIL_VERIFICATION_TTL_HOURS: i64 = 24;
 
 /// Pending verified email-change challenge surfaced to the signed-in owner (API-08, API-92).
 /// Never exposes `email_change_token_hash`, `email_change_generation`, or `email_change_request_tv`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct PendingEmailChangeView {
     pub pending_email: String,
     pub requested_at: String,
@@ -181,7 +190,7 @@ impl PendingEmailChangeView {
 
 /// The applicant profile of the signed-in user (or of any user for an Admin). Owner-and-Admin
 /// only: no public, participant or speaker-facing view embeds it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ProfileView {
     pub occupation_status: Option<String>,
     pub school_name: Option<String>,
@@ -219,13 +228,15 @@ impl ProfileView {
 
 /// Public view of a user. Never carries the numeric id, password hash, api key, tokens or
 /// lockout counters (design 7.12, 8.13).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct UserView {
     /// The `pid`.
     pub id: Uuid,
     pub email: String,
     pub name: String,
+    #[ts(type = "'user' | 'admin'")]
     pub role: String,
+    #[ts(type = "'active' | 'suspended' | 'deactivated'")]
     pub status: String,
     pub email_verified: bool,
     /// RFC 3339, UTC, `Z` suffix.
@@ -236,12 +247,22 @@ pub struct UserView {
     /// Decimal string representation of `users.avatar_version` to avoid JS precision loss.
     pub avatar_version: String,
     pub avatar: Option<AvatarView>,
+    pub mfa_enabled: bool,
+    pub mfa_enabled_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mfa_recovery_codes_remaining: Option<u32>,
+    pub headline: Option<String>,
+    pub default_speaker_bio: Option<String>,
+    pub github_url: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub website_url: Option<String>,
     #[serde(default)]
     pub profile: ProfileView,
 }
 
 /// Response of `POST /api/v1/me/email-change` (`API-92`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct EmailChangeRequestResponse {
     pub message: String,
     pub user: UserView,
@@ -281,8 +302,24 @@ impl UserView {
             ),
             avatar_version: user.avatar_version.to_string(),
             avatar: avatar.and_then(|a| AvatarView::from_model(user.pid, a)),
+            mfa_enabled: user.mfa_enabled_at.is_some(),
+            mfa_enabled_at: user.mfa_enabled_at.map(rfc3339),
+            mfa_recovery_codes_remaining: None,
+            headline: user.headline.clone(),
+            default_speaker_bio: user.default_speaker_bio.clone(),
+            github_url: user.github_url.clone(),
+            linkedin_url: user.linkedin_url.clone(),
+            website_url: user.website_url.clone(),
             profile: ProfileView::from_user(user),
         }
+    }
+
+    /// Attach the remaining unused single-use recovery code count (populated on `API-08`,
+    /// `API-112`, and `API-114`).
+    #[must_use]
+    pub const fn with_mfa_recovery_codes_remaining(mut self, remaining: u32) -> Self {
+        self.mfa_recovery_codes_remaining = Some(remaining);
+        self
     }
 
     /// Build a `UserView` with an optional active avatar attached.
@@ -296,4 +333,85 @@ impl UserView {
     pub fn new(user: &users::Model) -> Self {
         Self::with_avatar(user, None)
     }
+}
+
+/// Active multi-device session item (`GET /api/v1/me/sessions`, Finding 35). Never exposes `token_hash`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ActiveSessionView {
+    pub id: Uuid,
+    pub auth_method: String,
+    pub device_label: Option<String>,
+    pub created_at: String,
+    pub last_seen_at: String,
+    pub expires_at: String,
+    pub max_expires_at: String,
+    pub is_current: bool,
+    pub can_renew: bool,
+}
+
+impl ActiveSessionView {
+    #[must_use]
+    pub fn from_model(
+        session: &crate::models::_entities::user_sessions::Model,
+        current_session_id: i64,
+    ) -> Self {
+        Self {
+            id: session.pid,
+            auth_method: session.auth_method.clone(),
+            device_label: session.device_label.clone(),
+            created_at: rfc3339(session.created_at),
+            last_seen_at: rfc3339(session.last_seen_at),
+            expires_at: rfc3339(session.expires_at),
+            max_expires_at: rfc3339(session.max_expires_at),
+            is_current: session.id == current_session_id,
+            can_renew: session.expires_at < session.max_expires_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ActiveSessionsListResponse {
+    pub data: Vec<ActiveSessionView>,
+    #[ts(type = "number")]
+    pub sliding_renewal_threshold_seconds: u64,
+}
+
+/// Safe public view of a registered passkey (`GET /api/v1/me/passkeys`, Finding 35).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PasskeyView {
+    pub id: Uuid,
+    pub credential_id: String,
+    pub nickname: String,
+    pub provider_name: Option<String>,
+    pub backup_eligible: bool,
+    pub backup_state: bool,
+    pub transports: Vec<String>,
+    pub last_used_at: Option<String>,
+    pub created_at: String,
+}
+
+impl PasskeyView {
+    #[must_use]
+    pub fn from_model(model: &crate::models::_entities::user_passkeys::Model) -> Self {
+        let transports =
+            serde_json::from_value::<Vec<String>>(model.transports.clone()).unwrap_or_default();
+        Self {
+            id: model.pid,
+            credential_id: model.credential_id_b64url.clone(),
+            nickname: model.nickname.clone(),
+            provider_name: model.provider_name().map(str::to_string),
+            backup_eligible: model.backup_eligible,
+            backup_state: model.backup_state,
+            transports,
+            last_used_at: model.last_used_at.map(rfc3339),
+            created_at: rfc3339(model.created_at),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct PasskeysListResponse {
+    pub data: Vec<PasskeyView>,
+    pub rp_id: String,
+    pub user_id_b64url: String,
 }

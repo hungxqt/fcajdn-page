@@ -69,6 +69,8 @@ async fn parallel_event_and_session_feedback_upserts_never_500_and_preserve_sing
             apply_as_attendee: None,
             attendee_reason: None,
             speaker_share_slides: None,
+            save_as_default_bio: None,
+            topic_request_id: None,
         },
     )
     .await

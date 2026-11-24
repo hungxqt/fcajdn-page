@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::errors::AppError;
 
 mod admin_review;
+pub mod co_speakers;
 mod proposals;
 mod queries;
 
@@ -21,8 +22,9 @@ pub use admin_review::{
     AdminScheduleAndSharingPatch,
 };
 pub use proposals::{
-    edit_pending_proposal, resubmit_proposal, submit_proposal, update_owner_slide_sharing,
-    withdraw_proposal, NewProposalInput, UpdateProposalInput,
+    edit_pending_proposal, resubmit_proposal, submit_proposal, update_owner_resources,
+    update_owner_slide_sharing, withdraw_proposal, NewProposalInput, SpeakerResourcesPatch,
+    UpdateProposalInput,
 };
 pub use queries::{
     admin_get, admin_list, get_mine, list_mine, load_active_file, load_active_files_map,

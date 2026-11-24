@@ -5,6 +5,7 @@
 use chrono::Utc;
 use loco_rs::controller::views::pagination::PagerMeta;
 use serde::Serialize;
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
@@ -26,10 +27,11 @@ use crate::{
     },
 };
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct RegistrationEventBrief {
     pub id: Uuid,
     pub title: String,
+    #[ts(type = "'draft' | 'published' | 'cancelled' | 'completed'")]
     pub status: String,
     pub starts_at: String,
     pub ends_at: String,
@@ -49,9 +51,10 @@ impl RegistrationEventBrief {
 }
 
 /// Application details exposed to the owner in `RegistrationView` (design 8.7.1, never includes `reviewed_by`).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct MyRegistrationApplicationView {
     pub reason: String,
+    pub answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
     pub reviewed_at: Option<String>,
 }
 
@@ -102,15 +105,17 @@ fn closed_reason(
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct RegistrationView {
     pub id: Uuid,
+    #[ts(type = "'pending' | 'registered' | 'rejected' | 'cancelled' | 'revoked'")]
     pub status: String,
     pub effective_status: String,
     pub applied_at: String,
     pub registered_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub can_cancel_until: Option<String>,
+    pub checked_in_at: Option<String>,
     /// `converted_to_speaker`, `withdrawn`, `rejected_by_admin`, `revoked_by_admin` or `null`.
     pub closed_reason: Option<&'static str>,
     pub application: Option<MyRegistrationApplicationView>,
@@ -124,6 +129,7 @@ impl RegistrationView {
         registration: &event_participations::Model,
         application: Option<&attendee_applications::Model>,
         event: &events::Model,
+        checked_in_at: Option<sea_orm::prelude::DateTimeWithTimeZone>,
     ) -> Result<Self, AppError> {
         let stored_status: RegistrationStatus = registration.status.parse()?;
         let reg_status = applicant_visible_status(
@@ -143,6 +149,7 @@ impl RegistrationView {
         };
         let app_view = application.map(|app| MyRegistrationApplicationView {
             reason: app.reason.clone(),
+            answers: Vec::new(),
             reviewed_at: if masked {
                 None
             } else {
@@ -163,10 +170,23 @@ impl RegistrationView {
             registered_at: confirmation_timestamp(reg_status, registration, application),
             cancelled_at: registration.cancelled_at.map(rfc3339),
             can_cancel_until,
+            checked_in_at: checked_in_at.map(rfc3339),
             closed_reason: closed_reason(reg_status, registration),
             application: app_view,
             event: RegistrationEventBrief::from_event(event),
         })
+    }
+
+    /// Attach submitted intake question answers (`Finding 29`).
+    #[must_use]
+    pub fn with_answers(
+        mut self,
+        answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
+    ) -> Self {
+        if let Some(ref mut app) = self.application {
+            app.answers = answers;
+        }
+        self
     }
 
     /// Build from a `MyApplicationRow`.
@@ -174,14 +194,21 @@ impl RegistrationView {
     /// # Errors
     /// `Internal` when a stored status is unknown.
     pub fn from_row(row: &MyApplicationRow) -> Result<Self, AppError> {
-        Self::new(&row.participation, row.application.as_ref(), &row.event)
+        Ok(Self::new(
+            &row.participation,
+            row.application.as_ref(),
+            &row.event,
+            row.checked_in_at,
+        )?
+        .with_answers(row.answers.clone()))
     }
 }
 
 /// Application details exposed to Admins in API-36 and API-50..53 (design 8.6.6, 8.12, 8.24.3).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminApplicationDetailView {
     pub reason: String,
+    pub answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
     pub reviewed_by: Option<ReviewerView>,
     pub reviewed_at: Option<String>,
     pub review_note: Option<String>,
@@ -191,9 +218,11 @@ impl AdminApplicationDetailView {
     fn from_opt(
         application: Option<&attendee_applications::Model>,
         reviewer: Option<&users::Model>,
+        answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
     ) -> Option<Self> {
         application.map(|app| Self {
             reason: app.reason.clone(),
+            answers,
             reviewed_by: reviewer.map(|u| ReviewerView {
                 id: u.pid,
                 name: u.name.clone(),
@@ -205,25 +234,30 @@ impl AdminApplicationDetailView {
 }
 
 /// `attendee {id, name, email}` of API-36; `email` is `null` unless the viewer may see it.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AttendeeBrief {
     pub id: Uuid,
     pub name: String,
     pub email: Option<String>,
+    #[ts(type = "'active' | 'suspended' | 'deactivated'")]
+    pub status: String,
 }
 
 /// An item of `GET /api/v1/admin/events/{id}/registrations` (API-36, design 8.6.6, 8.24.2).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AttendeeView {
     pub id: Uuid,
+    #[ts(type = "'pending' | 'registered' | 'rejected' | 'cancelled' | 'revoked'")]
     pub status: String,
     pub effective_status: String,
     pub applied_at: String,
     pub registered_at: Option<String>,
     pub checked_in_at: Option<String>,
+    #[ts(type = "'qr' | 'manual' | null")]
     pub check_in_method: Option<String>,
     pub attendee: AttendeeBrief,
     pub application: Option<AdminApplicationDetailView>,
+    pub review: AdminReviewHintsView,
 }
 
 impl AttendeeView {
@@ -234,8 +268,11 @@ impl AttendeeView {
         let event_status: EventStatus = event.status_enum()?;
         let registered_at =
             confirmation_timestamp(reg_status, &row.participation, row.application.as_ref());
-        let application =
-            AdminApplicationDetailView::from_opt(row.application.as_ref(), row.reviewer.as_ref());
+        let application = AdminApplicationDetailView::from_opt(
+            row.application.as_ref(),
+            row.reviewer.as_ref(),
+            row.answers,
+        );
         let (checked_in_at, check_in_method) = match row.check_in {
             Some(ci) => (Some(rfc3339(ci.checked_in_at)), Some(ci.method)),
             None => (None, None),
@@ -258,23 +295,39 @@ impl AttendeeView {
                 id: row.attendee.pid,
                 name: row.attendee.name,
                 email: row.email,
+                status: row.attendee.status,
             },
             application,
+            review: AdminReviewHintsView {
+                can_approve: row.can_approve,
+                can_reject: row.can_reject,
+                approve_blocked_reason: row
+                    .approve_blocked_reason
+                    .map(|reason| reason.as_str().to_string()),
+            },
         })
     }
 }
 
 /// Status & capacity summary of `GET /api/v1/admin/events/{id}/registrations` (API-36, design 8.6.6, 8.24.2).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AttendeeSummaryView {
+    #[ts(type = "number")]
     pub pending: i64,
+    #[ts(type = "number")]
     pub registered: i64,
+    #[ts(type = "number")]
     pub checked_in: i64,
+    #[ts(type = "number")]
     pub rejected: i64,
+    #[ts(type = "number")]
     pub cancelled: i64,
+    #[ts(type = "number")]
     pub revoked: i64,
     pub capacity: i32,
     pub seats_remaining: i32,
+    #[ts(type = "number")]
+    pub stale_pending_count: i64,
 }
 
 impl From<AttendeeSummary> for AttendeeSummaryView {
@@ -288,23 +341,88 @@ impl From<AttendeeSummary> for AttendeeSummaryView {
             revoked: s.revoked,
             capacity: s.capacity,
             seats_remaining: s.seats_remaining,
+            stale_pending_count: s.stale_pending_count,
         }
     }
 }
 
 /// Enveloped response for API-36 (`{ data, meta, summary }`).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AttendeesListResponse {
     pub data: Vec<AttendeeView>,
+    #[ts(as = "crate::views::common::PageMeta")]
     pub meta: PagerMeta,
     pub summary: AttendeeSummaryView,
 }
 
-#[derive(Debug, Serialize)]
+/// Enveloped response for API-52 (`GET /api/v1/admin/registrations`).
+#[derive(Debug, Serialize, TS)]
+pub struct AdminRegistrationsListResponse {
+    pub data: Vec<AdminRegistrationView>,
+    #[ts(as = "crate::views::common::PageMeta")]
+    pub meta: PagerMeta,
+    #[ts(type = "number")]
+    pub stale_pending_count: i64,
+}
+
+#[derive(Debug, Serialize, TS)]
+pub struct BatchReviewItemResultView {
+    pub id: Uuid,
+    #[ts(type = "'pending' | 'registered' | 'rejected' | 'cancelled'")]
+    pub status: String,
+    pub effective_status: String,
+    #[ts(type = "'approved' | 'rejected' | 'already_registered' | 'already_rejected'")]
+    pub outcome: String,
+    pub ticket_issued: bool,
+}
+
+#[derive(Debug, Serialize, TS)]
+pub struct BatchReviewRegistrationsView {
+    pub event_id: Uuid,
+    #[ts(type = "'approve' | 'reject'")]
+    pub decision: String,
+    #[ts(type = "number")]
+    pub processed_count: usize,
+    #[ts(type = "number")]
+    pub approved_count: usize,
+    #[ts(type = "number")]
+    pub rejected_count: usize,
+    #[ts(type = "number")]
+    pub already_target_count: usize,
+    pub items: Vec<BatchReviewItemResultView>,
+}
+
+impl BatchReviewRegistrationsView {
+    #[must_use]
+    pub fn from_outcome(outcome: crate::services::registrations::BatchReviewOutcome) -> Self {
+        Self {
+            event_id: outcome.event_pid,
+            decision: outcome.decision.as_str().to_string(),
+            processed_count: outcome.processed_count,
+            approved_count: outcome.approved_count,
+            rejected_count: outcome.rejected_count,
+            already_target_count: outcome.already_target_count,
+            items: outcome
+                .items
+                .into_iter()
+                .map(|item| BatchReviewItemResultView {
+                    id: item.id,
+                    status: item.status,
+                    effective_status: item.effective_status,
+                    outcome: item.outcome.to_string(),
+                    ticket_issued: item.ticket_issued,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, TS)]
 pub struct AdminApplicantBrief {
     pub id: Uuid,
     pub name: String,
     pub email: String,
+    #[ts(type = "'active' | 'suspended' | 'deactivated'")]
     pub status: String,
     /// Selection profile, visible to Admins only (never to the applicant, public or speaker views).
     pub occupation_status: Option<String>,
@@ -316,10 +434,11 @@ pub struct AdminApplicantBrief {
     pub facebook_url: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminRegistrationEventBrief {
     pub id: Uuid,
     pub title: String,
+    #[ts(type = "'draft' | 'published' | 'cancelled' | 'completed'")]
     pub status: String,
     pub starts_at: String,
     pub capacity: i32,
@@ -327,20 +446,25 @@ pub struct AdminRegistrationEventBrief {
     pub seats_remaining: i32,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminReviewHintsView {
     pub can_approve: bool,
     pub can_reject: bool,
+    #[ts(
+        type = "'own_application' | 'event_not_open' | 'started' | 'applicant_not_active' | 'not_pending' | null"
+    )]
     pub approve_blocked_reason: Option<String>,
 }
 
 /// Admin attendee registration/application view (`API-50`, `API-51`, `API-52`, `API-53`,
-/// `API-67`, `API-69`, design 8.12, 8.24.3).
-#[derive(Debug, Serialize)]
+/// design 8.12, 8.24.3).
+#[derive(Debug, Serialize, TS)]
 pub struct AdminRegistrationView {
     pub id: Uuid,
+    #[ts(type = "'pending' | 'registered' | 'rejected' | 'cancelled' | 'revoked'")]
     pub status: String,
     pub effective_status: String,
+    #[ts(type = "number | null")]
     pub pending_age_seconds: Option<i64>,
     pub applied_at: String,
     pub registered_at: Option<String>,
@@ -401,7 +525,11 @@ impl AdminRegistrationView {
                 registered_count: event.registered_count,
                 seats_remaining: (event.capacity - event.registered_count).max(0),
             },
-            application: AdminApplicationDetailView::from_opt(application, row.reviewer.as_ref()),
+            application: AdminApplicationDetailView::from_opt(
+                application,
+                row.reviewer.as_ref(),
+                row.answers.clone(),
+            ),
             review: AdminReviewHintsView {
                 can_approve: row.can_approve,
                 can_reject: row.can_reject,

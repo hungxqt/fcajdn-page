@@ -8,7 +8,9 @@ use crate::{
     workers::send_email_notification::{SendEmailArgs, SendEmailNotificationWorker},
 };
 use loco_rs::{app::AppContext, bgworker::BackgroundWorker};
-use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, TransactionTrait};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, TransactionTrait, Value,
+};
 use uuid::Uuid;
 
 /// One batch inside an open transaction: renew (b), event status check, select + insert CTE,
@@ -35,36 +37,76 @@ pub async fn fan_out_batch_in_tx(
     };
 
     // 2. cancelled (or otherwise unpublished) event: the run is over
-    let status = tx
+    let ev_row = tx
         .query_one_raw(stmt(
-            "SELECT status FROM events WHERE id = $1::bigint",
+            "SELECT status, pid, title, series_id, topic_tags FROM events WHERE id = $1::bigint",
             vec![st.aggregate_id.into()],
         ))
-        .await?
-        .map(|r| r.try_get::<String>("", "status"))
-        .transpose()?;
-    if status.as_deref() != Some("published") {
+        .await?;
+    let Some(ev_row) = ev_row else {
+        return Ok(BatchStep::Done);
+    };
+    let status: String = ev_row.try_get("", "status")?;
+    if status != "published" {
         return Ok(BatchStep::Done);
     }
+    let event_pid: Uuid = ev_row.try_get("", "pid")?;
+    let event_title: String = ev_row.try_get("", "title")?;
+    let event_series_id: Option<i64> = ev_row.try_get("", "series_id")?;
+    let event_topic_tags: Vec<String> = ev_row.try_get("", "topic_tags")?;
+    let safe_title: String = event_title
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(140)
+        .collect();
+    let in_app_body = if safe_title.is_empty() {
+        "A new event is now open for registration.".to_string()
+    } else {
+        format!("{safe_title} is now open for registration.")
+    };
+    let in_app_target_path = format!("/events/{event_pid}");
 
     let policy = email_ownership_policies::load_effective_policy(tx).await?;
 
-    // 3. select the batch and insert its rows in one statement (V15: data-modifying CTE)
+    // 3. select the batch and materialize both in-app notifications (all active verified opted-in
+    // users, bridging v1.6 ownership skips & F24 suppressions) and email rows (gated).
     let row = tx
         .query_one_raw(stmt(
             r"WITH batch AS (
-    SELECT p.user_id, u.email
+    SELECT DISTINCT ON (p.user_id)
+           p.user_id,
+           u.email,
+           (u.email_ownership_verified_at IS NOT NULL) AS ownership_verified
       FROM notification_preferences p
       JOIN users u ON u.id = p.user_id
      WHERE p.notification_type = 'event_published'
        AND p.email_enabled
+       AND (
+           (p.series_id IS NULL AND p.topic_tag IS NULL)
+           OR ($9::bigint IS NOT NULL AND p.series_id = $9::bigint)
+           OR (p.topic_tag IS NOT NULL AND p.topic_tag = ANY($10::text[]))
+       )
        AND u.status = 'active'
        AND u.email_verified_at IS NOT NULL
-       AND (NOT $6::boolean OR u.email_ownership_verified_at IS NOT NULL)
        AND p.user_id >  $1::bigint
        AND p.user_id <= $2::bigint
-     ORDER BY p.user_id ASC
+     ORDER BY p.user_id ASC, p.id ASC
      LIMIT $3::bigint
+),
+ins_in_app AS (
+    INSERT INTO user_notifications
+           (pid, user_id, event_id, outbox_event_id, notification_type, dedupe_key,
+            title, body, target_path, created_at, updated_at)
+    SELECT gen_random_uuid(), b.user_id, $4::bigint, $5::bigint, 'event_published',
+           'event_published:' || $4::bigint::text || ':' || b.user_id::text,
+           'New event published', $7::text, $8::text, now(), now()
+      FROM batch b
+    ON CONFLICT (dedupe_key) DO NOTHING
 ),
 ins AS (
     INSERT INTO email_notifications
@@ -74,6 +116,13 @@ ins AS (
            b.email, 'event_published:' || $4::bigint::text || ':' || b.user_id::text,
            'pending', now(), now()
       FROM batch b
+     WHERE (NOT $6::boolean OR b.ownership_verified)
+       AND NOT EXISTS (
+           SELECT 1
+             FROM email_suppressions es
+            WHERE es.email_normalized = lower(btrim(b.email))
+              AND es.active = true
+       )
     ON CONFLICT (dedupe_key) DO NOTHING
     RETURNING id
 )
@@ -87,6 +136,10 @@ SELECT (SELECT count(*)     FROM batch) AS selected_count,
                 st.aggregate_id.into(),
                 outbox_id.into(),
                 policy.require_email_ownership_for_event_emails.into(),
+                in_app_body.into(),
+                in_app_target_path.into(),
+                event_series_id.into(),
+                Value::from(event_topic_tags),
             ],
         ))
         .await?
@@ -263,7 +316,7 @@ async fn fan_out_event_participants_batch_in_tx(
 
     let event_row = tx
         .query_one_raw(stmt(
-            "SELECT status, (starts_at <= now()) AS already_started FROM events WHERE id = $1::bigint",
+            "SELECT status, (starts_at <= now()) AS already_started, pid, title FROM events WHERE id = $1::bigint",
             vec![st.aggregate_id.into()],
         ))
         .await?;
@@ -272,11 +325,31 @@ async fn fan_out_event_participants_batch_in_tx(
     };
     let status: String = ev.try_get("", "status")?;
     let already_started: bool = ev.try_get("", "already_started")?;
+    let event_pid: Uuid = ev.try_get("", "pid")?;
+    let event_title: String = ev.try_get("", "title")?;
+    let safe_title: String = event_title
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(140)
+        .collect();
+    let display_title = if safe_title.is_empty() {
+        "This event"
+    } else {
+        safe_title.as_str()
+    };
+    let in_app_target_path = format!("/events/{event_pid}");
 
-    let (notif_type, status_filter, dedupe_sql, extra_param): (
+    let (notif_type, status_filter, dedupe_sql, in_app_title, in_app_body, extra_param): (
         &'static str,
         &'static str,
         &'static str,
+        &'static str,
+        String,
         Option<i32>,
     ) = match st.event_type.as_str() {
         outbox_events::EVENT_CANCELLED => {
@@ -287,6 +360,8 @@ async fn fan_out_event_participants_batch_in_tx(
                 "event_cancelled",
                 "((ep.participation_type = 'attendee' AND ep.status IN ('registered', 'pending')) OR (ep.participation_type = 'speaker' AND ep.status = 'approved'))",
                 "$7::text || ':' || $4::bigint::text || ':' || b.user_id::text",
+                "Event cancelled",
+                format!("{display_title} has been cancelled."),
                 None,
             )
         }
@@ -300,7 +375,9 @@ async fn fan_out_event_participants_batch_in_tx(
             (
                 "event_schedule_changed",
                 "((ep.participation_type = 'attendee' AND ep.status = 'registered') OR (ep.participation_type = 'speaker' AND ep.status = 'approved'))",
-                "'event_schedule_changed:' || $4::bigint::text || ':' || $8::integer::text || ':' || b.user_id::text",
+                "'event_schedule_changed:' || $4::bigint::text || ':' || $11::integer::text || ':' || b.user_id::text",
+                "Event schedule updated",
+                format!("{display_title} schedule or location was updated. Check the event page for details."),
                 Some(rev),
             )
         }
@@ -312,6 +389,8 @@ async fn fan_out_event_participants_batch_in_tx(
                 "event_reminder_24h",
                 "((ep.participation_type = 'attendee' AND ep.status = 'registered') OR (ep.participation_type = 'speaker' AND ep.status = 'approved'))",
                 "$7::text || ':' || $4::bigint::text || ':' || b.user_id::text",
+                "Event reminder",
+                format!("{display_title} starts soon."),
                 None,
             )
         }
@@ -321,18 +400,30 @@ async fn fan_out_event_participants_batch_in_tx(
     let policy = email_ownership_policies::load_effective_policy(tx).await?;
     let sql = format!(
         r"WITH batch AS (
-    SELECT ep.id AS part_id, ep.user_id, u.email
+    SELECT ep.id AS part_id,
+           ep.user_id,
+           u.email,
+           (u.email_ownership_verified_at IS NOT NULL) AS ownership_verified
       FROM event_participations ep
       JOIN users u ON u.id = ep.user_id
      WHERE ep.event_id = $4::bigint
        AND {status_filter}
        AND u.status = 'active'
        AND u.email_verified_at IS NOT NULL
-       AND (NOT $6::boolean OR u.email_ownership_verified_at IS NOT NULL)
        AND ep.id >  $1::bigint
        AND ep.id <= $2::bigint
      ORDER BY ep.id ASC
      LIMIT $3::bigint
+),
+ins_in_app AS (
+    INSERT INTO user_notifications
+           (pid, user_id, event_id, outbox_event_id, notification_type, dedupe_key,
+            title, body, target_path, created_at, updated_at)
+    SELECT gen_random_uuid(), b.user_id, $4::bigint, $5::bigint, $7::text,
+           {dedupe_sql},
+           $8::text, $9::text, $10::text, now(), now()
+      FROM batch b
+    ON CONFLICT (dedupe_key) DO NOTHING
 ),
 ins AS (
     INSERT INTO email_notifications
@@ -342,6 +433,13 @@ ins AS (
            b.email, {dedupe_sql},
            'pending', now(), now()
       FROM batch b
+     WHERE (NOT $6::boolean OR b.ownership_verified)
+       AND NOT EXISTS (
+           SELECT 1
+             FROM email_suppressions es
+            WHERE es.email_normalized = lower(btrim(b.email))
+              AND es.active = true
+       )
     ON CONFLICT (dedupe_key) DO NOTHING
     RETURNING id
 )
@@ -357,6 +455,9 @@ SELECT (SELECT count(*)     FROM batch) AS selected_count,
         outbox_id.into(),
         policy.require_email_ownership_for_event_emails.into(),
         notif_type.into(),
+        in_app_title.into(),
+        in_app_body.into(),
+        in_app_target_path.into(),
     ];
     if let Some(rev) = extra_param {
         params.push(rev.into());
@@ -500,6 +601,12 @@ async fn fan_out_admin_finalize_batch_in_tx(
        AND u.status = 'active'
        AND u.email_verified_at IS NOT NULL
        AND (NOT $6::boolean OR u.email_ownership_verified_at IS NOT NULL)
+       AND NOT EXISTS (
+           SELECT 1
+             FROM email_suppressions es
+            WHERE es.email_normalized = lower(btrim(u.email))
+              AND es.active = true
+       )
        AND u.id >  $1::bigint
        AND u.id <= $2::bigint
      ORDER BY u.id ASC

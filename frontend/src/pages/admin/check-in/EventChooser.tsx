@@ -76,7 +76,7 @@ export function EventChooser({ model }: { model: AdminCheckInModel }) {
           <option value="published">Published</option>
           <option value="completed">Completed</option>
           <option value="cancelled">Canceled</option>
-          <option value="draft">Draft</option>
+          {model.isGlobalAdmin ? <option value="draft">Draft</option> : null}
         </NativeSelect>
       </div>
 

@@ -188,21 +188,35 @@ async fn run(ctx: &AppContext, id: i64, report: &mut Report) -> Result<()> {
 
     // 1. Send permit: wait a bounded time, before the claim, holding no lease.
     let limiter = RateLimiter::get(ctx)?;
-    if !limiter
-        .acquire_within(Duration::from_secs(s.rate_limit_max_wait_seconds))
+    match limiter
+        .acquire_within(db, Duration::from_secs(s.rate_limit_max_wait_seconds))
         .await
     {
-        return match svc::write(|| svc::defer(db, s, id)).await {
-            Ok(_) => {
-                report.set("deferred", None);
-                Ok(())
-            }
-            Err(err) => {
-                let (code, e) = db_error("defer", &err);
-                report.set("error", Some(&code));
-                Err(e)
-            }
-        };
+        Ok(true) => {}
+        Ok(false) => {
+            return match svc::write(|| svc::defer(db, s, id)).await {
+                Ok(_) => {
+                    report.set("deferred", None);
+                    Ok(())
+                }
+                Err(err) => {
+                    let (code, e) = db_error("defer", &err);
+                    report.set("error", Some(&code));
+                    Err(e)
+                }
+            };
+        }
+        Err(err) => {
+            let (code, e) = db_error("rate_limit", &err);
+            tracing::warn!(
+                worker = "SendEmailNotificationWorker",
+                email_notification_id = id,
+                error_code = code.as_str(),
+                "email rate limit check failed"
+            );
+            report.set("error", Some(&code));
+            return Err(e);
+        }
     }
 
     // 2. Claim with a short lease.
@@ -320,7 +334,8 @@ async fn run(ctx: &AppContext, id: i64, report: &mut Report) -> Result<()> {
     }
 
     // 5. SMTP (bounded by send_timeout), then 6. the fenced result.
-    let sent = svc::send(ctx, s, id, &email).await;
+    let recipient_email = email.email.to.clone();
+    let (sent, diag) = svc::send_with_diagnostic(ctx, s, id, &email).await;
     drop(email);
     match sent {
         SendResult::Sent => {
@@ -342,6 +357,27 @@ async fn run(ctx: &AppContext, id: i64, report: &mut Report) -> Result<()> {
                 svc::fail_permanent(db, id, token, code, code)
             })
             .await;
+            if matches!(code, "smtp_permanent" | "invalid_address") {
+                let event_key = format!("notif:{id}:{attempt}");
+                if let Err(rec_err) =
+                    crate::services::email_deliverability::record_smtp_permanent_bounce(
+                        db,
+                        &recipient_email,
+                        Some(&mid),
+                        Some(id),
+                        diag.as_deref().or(Some(code)),
+                        &event_key,
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        worker = "SendEmailNotificationWorker",
+                        email_notification_id = id,
+                        error = %rec_err,
+                        "failed to record synchronous SMTP permanent bounce"
+                    );
+                }
+            }
             finish_write(report, written, "failed", Some(code))
         }
     }

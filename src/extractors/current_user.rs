@@ -10,12 +10,12 @@ use axum::{
 use loco_rs::{app::AppContext, Error};
 
 use crate::{
-    authz::{AccountStatus, Actor},
+    authz::{AccountStatus, Actor, Role},
     errors::AppError,
     middleware::auth_security::AuthenticatedSession,
     models::{
         _entities::{user_sessions, users},
-        user_sessions as session_model,
+        email_ownership_policies, user_sessions as session_model,
     },
     services::{
         cookies::{self, CookieReadError},
@@ -117,6 +117,45 @@ where
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let current = CurrentUser::from_request_parts(parts, state).await?;
         if !current.actor.is_admin() {
+            return Err(AppError::Forbidden.into());
+        }
+        let ctx = AppContext::from_ref(state);
+        let policy = email_ownership_policies::Model::load_effective(&ctx.db)
+            .await
+            .map_err(|e| Error::from(AppError::from(e)))?;
+        if policy.require_mfa_for_admins && current.user.mfa_enabled_at.is_none() {
+            return Err(AppError::AdminMfaEnrollmentRequired.into());
+        }
+        Ok(Self(current))
+    }
+}
+
+/// Authenticated caller who is either a global active `Admin` (subject to admin 2FA policy) or an
+/// active email-verified `User` eligible to hold scoped per-event staff privileges (`check_in_staff`
+/// or `co_organizer`).
+pub struct StaffOrAdmin(pub CurrentUser);
+
+impl<S> FromRequestParts<S> for StaffOrAdmin
+where
+    AppContext: FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let current = CurrentUser::from_request_parts(parts, state).await?;
+        let ctx = AppContext::from_ref(state);
+        if current.actor.role == Role::Admin {
+            let policy = email_ownership_policies::Model::load_effective(&ctx.db)
+                .await
+                .map_err(|e| Error::from(AppError::from(e)))?;
+            if policy.require_mfa_for_admins && current.user.mfa_enabled_at.is_none() {
+                return Err(AppError::AdminMfaEnrollmentRequired.into());
+            }
+            return Ok(Self(current));
+        }
+        if current.actor.status != AccountStatus::Active || current.user.email_verified_at.is_none()
+        {
             return Err(AppError::Forbidden.into());
         }
         Ok(Self(current))

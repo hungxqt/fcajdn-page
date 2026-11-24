@@ -464,12 +464,10 @@ async fn tc_phase2_fresh_database_has_the_curated_schema_and_invariants() {
 #[serial]
 async fn tc_phase2_is_forward_only() {
     with_isolated_migration_db(|db, _db_url, _admin_url| async move {
-        Migrator::up(&db, None)
+        migrate_to_pre_phase2(&db).await;
+        Migrator::up(&db, Some(1))
             .await
-            .expect("fresh database migrates fully");
-        Migrator::down(&db, Some(2))
-            .await
-            .expect("user_sessions and add_attendee_revoked_status must roll back cleanly");
+            .expect("Phase 2 migration succeeds");
         let err = Migrator::down(&db, Some(1))
             .await
             .expect_err("Phase 2 must refuse to roll back")

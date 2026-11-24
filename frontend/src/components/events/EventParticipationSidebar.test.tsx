@@ -18,7 +18,15 @@ const event = {
 const user = { id: 'user-1' } as unknown as UserView;
 
 function speaker(status: string): ViewerParticipationView {
-  return { type: 'speaker', status, effective_status: status, registration_id: null, submission_id: 'sub-1' };
+  return {
+    type: 'speaker',
+    status: status as ViewerParticipationView['status'],
+    effective_status: status,
+    registration_id: null,
+    submission_id: 'sub-1',
+    participation_id: 'part-spk-1',
+    checked_in: false,
+  };
 }
 
 function closedReg(closedReason: RegistrationView['closed_reason']): RegistrationView {
@@ -26,10 +34,13 @@ function closedReg(closedReason: RegistrationView['closed_reason']): Registratio
     id: 'reg-1',
     status: 'cancelled',
     effective_status: 'cancelled',
+    applied_at: '2026-11-19T00:00:00Z',
     registered_at: null,
     cancelled_at: '2026-11-20T00:00:00Z',
     can_cancel_until: null,
+    checked_in_at: null,
     closed_reason: closedReason,
+    application: null,
     event: { id: 'event-1', title: 'FCAJ Da Nang', status: 'published', starts_at: event.starts_at, ends_at: event.ends_at },
   };
 }
@@ -80,7 +91,13 @@ describe('EventParticipationSidebar speaker conversion', () => {
 describe('EventParticipationSidebar ticket entry', () => {
   function renderWithAttendee(status: string, canAttend = false) {
     const attendee: ViewerParticipationView = {
-      type: 'attendee', status, effective_status: status, registration_id: 'reg-1', submission_id: null,
+      type: 'attendee',
+      status: status as ViewerParticipationView['status'],
+      effective_status: status,
+      participation_id: 'part-1',
+      checked_in: false,
+      registration_id: 'reg-1',
+      submission_id: null,
     };
     return render(
       <MemoryRouter>

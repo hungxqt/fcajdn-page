@@ -15,13 +15,18 @@ use validator::Validate;
 
 use crate::{
     errors::AppError,
-    extractors::{current_user::RequireAdmin, listing::PageParams, valid_json::ValidQuery},
+    extractors::{
+        current_user::RequireAdmin,
+        listing::PageParams,
+        valid_json::{ValidJson, ValidQuery},
+    },
     services::{
         admin_manual_emails,
         admin_notifications::{self, EmailFilter},
+        email_deliverability,
     },
     views::{
-        common::ListResponse,
+        common::CursorListResponse,
         notifications::{AdminEmailView, NotificationSummaryView},
         tickets::with_no_store,
     },
@@ -34,6 +39,7 @@ pub struct EmailListQuery {
     pub notification_type: Option<String>,
     pub event_id: Option<String>,
     pub sort: Option<String>,
+    pub cursor: Option<String>,
     #[serde(flatten)]
     #[validate(nested)]
     pub page: PageParams,
@@ -117,12 +123,28 @@ async fn index(
         query.event_id.as_deref(),
         query.sort.as_deref(),
     )?;
-    let result = admin_notifications::list_emails(&ctx, &admin.actor, &filter, &query.page).await?;
+    let result = admin_notifications::list_emails_with_cursor(
+        &ctx,
+        &admin.actor,
+        &filter,
+        &query.page,
+        query.cursor.as_deref(),
+    )
+    .await?;
     let events = result.events;
-    format::json(ListResponse::from_page(result.page, |email| {
-        let event = email.event_id.and_then(|id| events.get(&id).cloned());
-        AdminEmailView::new(&email, event)
-    }))
+    let data = result
+        .rows
+        .into_iter()
+        .map(|email| {
+            let event = email.event_id.and_then(|id| events.get(&id).cloned());
+            AdminEmailView::new(&email, event)
+        })
+        .collect();
+    format::json(CursorListResponse {
+        data,
+        meta: result.meta,
+        next_cursor: result.next_cursor,
+    })
 }
 
 /// `POST /api/v1/admin/email-notifications/{notification_id}/resend` (API-106).
@@ -250,6 +272,58 @@ async fn dispatch(
     Ok((StatusCode::ACCEPTED, AxumJson(res)).into_response())
 }
 
+#[derive(Debug, Deserialize, Validate)]
+pub struct SuppressionListQuery {
+    pub status: Option<String>,
+    pub reason: Option<String>,
+    pub q: Option<String>,
+    #[serde(flatten)]
+    #[validate(nested)]
+    pub page: PageParams,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct LiftSuppressionParams {
+    pub lift_reason: String,
+}
+
+/// `GET /api/v1/admin/email-suppressions` (`API-123`).
+#[debug_handler]
+async fn list_suppressions(
+    State(ctx): State<AppContext>,
+    RequireAdmin(_admin): RequireAdmin,
+    ValidQuery(query): ValidQuery<SuppressionListQuery>,
+) -> Result<Response> {
+    let res = email_deliverability::list_suppressions(
+        &ctx,
+        query.status.as_deref(),
+        query.reason.as_deref(),
+        query.q.as_deref(),
+        query.page,
+    )
+    .await?;
+    format::json(res)
+}
+
+/// `POST /api/v1/admin/email-suppressions/{suppression_id}/lift` (`API-124`).
+#[debug_handler]
+async fn lift_suppression(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(suppression_id): Path<String>,
+    ValidJson(params): ValidJson<LiftSuppressionParams>,
+) -> Result<Response> {
+    let view = email_deliverability::lift_suppression(
+        &ctx,
+        &admin.actor,
+        &suppression_id,
+        &params.lift_reason,
+    )
+    .await?;
+    format::json(view)
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/admin")
@@ -280,5 +354,13 @@ pub fn routes() -> Routes {
         .add(
             "/emails/dispatch",
             post(dispatch).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/email-suppressions",
+            get(list_suppressions).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/email-suppressions/{suppression_id}/lift",
+            post(lift_suppression).layer(axum::middleware::map_response(with_no_store)),
         )
 }

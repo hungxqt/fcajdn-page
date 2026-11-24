@@ -2012,6 +2012,7 @@ async fn v16_event_emails_policy_off_enqueues_manual_and_legacy_while_still_bloc
             PolicyPatch {
                 require_email_ownership_for_password_reset: None,
                 require_email_ownership_for_event_emails: Some(false),
+                require_mfa_for_admins: None,
             },
         )
         .await

@@ -13,6 +13,7 @@ export interface ManualEmailTypeSpec {
   hasDecisionVariant?: boolean;
   hasLocationVariant?: boolean;
   hasTopicVariant?: boolean;
+  previewOnly?: boolean;
 }
 
 export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
@@ -62,7 +63,7 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
     requiresEvent: false,
     supportsAudience: false,
   },
-  // 2. General event emails (4)
+  // 2. General event emails (5)
   {
     value: 'event_published',
     group: 'event',
@@ -103,7 +104,27 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
     supportsAudience: true,
     hasLocationVariant: true,
   },
-  // 3. Registrations / Speakers (5)
+  {
+    value: 'event_announcement',
+    group: 'event',
+    label: 'Organizer event announcement (event_announcement)',
+    precondition:
+      'Sent from the Event Announcements panel to confirmed attendees and/or approved speakers. Preview and test send only.',
+    requiresEvent: true,
+    supportsAudience: false,
+    previewOnly: true,
+  },
+  {
+    value: 'admin_finalize_reminder',
+    group: 'event',
+    label: 'Finalize event reminder for admins (admin_finalize_reminder)',
+    precondition:
+      'Sent automatically to admins when registration closes with pending applications remaining. Preview and test send only.',
+    requiresEvent: true,
+    supportsAudience: false,
+    previewOnly: true,
+  },
+  // 3. Registrations / Speakers (7)
   {
     value: 'attendee_application_received',
     group: 'participation',
@@ -123,6 +144,16 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
     requiresEvent: true,
     supportsAudience: false,
     hasDecisionVariant: true,
+    hasLocationVariant: true,
+  },
+  {
+    value: 'attendee_registration_revoked',
+    group: 'participation',
+    label: 'Registration revocation notice (attendee_registration_revoked)',
+    precondition:
+      'Database requirement: the event is published; the recipient had a confirmed registration revoked by an admin.',
+    requiresEvent: true,
+    supportsAudience: false,
     hasLocationVariant: true,
   },
   {

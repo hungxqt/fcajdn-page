@@ -4,6 +4,7 @@ import { ApplicantInspectorPanel } from '../../components/admin/workbench/Applic
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { getRegistrationDetailDerived } from './registration-detail/derived';
 import { RegistrationApplicationDetails } from './registration-detail/RegistrationApplicationDetails';
 import { RegistrationOverview } from './registration-detail/RegistrationOverview';
@@ -13,6 +14,11 @@ import { useRegistrationDetailPage } from './registration-detail/useRegistration
 export function AdminRegistrationDetailPage() {
   const controller = useRegistrationDetailPage();
   const { loading, registration, loadError, load } = controller;
+
+  useDocumentTitle(
+    registration ? `Application: ${registration.applicant.name}` : null,
+    { fallbackTitle: 'Registration details' },
+  );
 
   if (loading && !registration) {
     return <LoadingState label="Loading registration details..." />;

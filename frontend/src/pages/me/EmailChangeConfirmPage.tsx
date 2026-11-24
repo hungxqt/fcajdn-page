@@ -5,11 +5,13 @@ import { confirmEmailChange } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import { setCsrfToken } from '../../lib/csrf';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 
 export function EmailChangeConfirmPage() {
+  useDocumentTitle('Confirm email change');
   const { user, setUserDirectly } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 

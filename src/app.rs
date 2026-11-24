@@ -17,11 +17,15 @@ use std::{path::Path, time::Duration};
 use crate::{
     controllers,
     models::_entities::{
-        account_verification_audits, admin_audit_logs, attendee_applications, email_notifications,
-        email_ownership_policies, email_ownership_policy_audits, event_banners, event_check_ins,
-        event_feedbacks, event_participations, event_tickets, events, notification_preferences,
+        account_verification_audits, admin_audit_logs, attendee_application_answers,
+        attendee_applications, backup_runs, email_delivery_events, email_notifications,
+        email_ownership_policies, email_ownership_policy_audits, email_suppressions,
+        event_agenda_items, event_announcements, event_banners, event_certificates,
+        event_check_ins, event_feedbacks, event_intake_questions, event_participations,
+        event_staff_assignments, event_tickets, events, http_rate_limits, notification_preferences,
         outbox_events, speaker_applications, speaker_profiles, speaker_session_feedbacks,
-        speaker_submission_files, speaker_submissions, user_avatars, user_sessions, users,
+        speaker_submission_files, speaker_submissions, user_avatars, user_notifications,
+        user_recovery_codes, user_sessions, user_totp_credentials, users,
     },
     services::{ops::QueueMonitorPool, rate_limiter::RateLimiter},
     settings::AppSettings,
@@ -78,8 +82,14 @@ impl Hooks for App {
         ctx.shared_store
             .insert(std::sync::Arc::new(RateLimiter::new(
                 settings.notifications.max_sends_per_second,
+                settings.notifications.smtp_burst,
             )));
         ctx.shared_store.insert(std::sync::Arc::new(settings));
+        ctx.shared_store.insert(std::sync::Arc::new(
+            crate::services::metrics::MetricsSnapshotCache::default(),
+        ));
+        let spa_shell = crate::services::seo::SpaShellTemplate::load_for_boot(&ctx)?;
+        ctx.shared_store.insert(std::sync::Arc::new(spa_shell));
         Ok(ctx)
     }
 
@@ -89,6 +99,14 @@ impl Hooks for App {
 
     fn routes(ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes() // controller routes below
+            .add_route(controllers::metrics::routes())
+            .add_route(controllers::seo::routes())
+            .add_route(controllers::announcements::admin_routes())
+            .add_route(controllers::announcements::event_routes())
+            .add_route(controllers::speakers::routes())
+            .add_route(controllers::user_notifications::routes())
+            .add_route(controllers::event_staff::routes())
+            .add_route(controllers::webhooks::routes())
             .add_route(controllers::admin_audit_logs::routes())
             .add_route(controllers::admin_ops::routes())
             .add_route(controllers::admin_participation_tracking::routes())
@@ -97,6 +115,8 @@ impl Hooks for App {
             .add_route(controllers::admin_feedback::routes())
             .add_route(controllers::feedback::event_routes())
             .add_route(controllers::feedback::me_routes())
+            .add_route(controllers::certificates::me_routes())
+            .add_route(controllers::certificates::public_routes())
             .add_route(controllers::tickets::routes())
             .add_route(controllers::admin_notifications::routes())
             .add_route(controllers::notification_preferences::routes())
@@ -108,12 +128,29 @@ impl Hooks for App {
             .add_route(controllers::registrations::me_routes())
             .add_route(controllers::speaker_submissions::event_routes())
             .add_route(controllers::speaker_submissions::me_routes())
+            .add_route(controllers::speaker_submissions::co_speaker_routes())
+            .add_route(controllers::series::public_routes())
+            .add_route(controllers::series::admin_routes())
+            .add_route(controllers::topic_bank::public_routes())
+            .add_route(controllers::topic_bank::admin_routes())
+            .add_route(controllers::calendar_feeds::routes())
+            .add_route(controllers::event_qa::public_routes())
+            .add_route(controllers::event_qa::admin_routes())
+            .add_route(controllers::admin_analytics::routes())
+            .add_route(controllers::badges::routes())
+            .add_route(controllers::live_interaction::routes())
+            .add_route(controllers::venue_maps::public_routes())
+            .add_route(controllers::venue_maps::admin_routes())
+            .add_route(controllers::recaps::routes())
+            .add_route(controllers::ui_hints::routes())
             .add_route(controllers::speaker_submissions::alias_routes())
             .add_route(controllers::admin_speaker_submissions::routes())
             .add_route(controllers::admin_settings::routes())
             .add_route(controllers::admin_users::routes())
             .add_route(controllers::auth::routes())
+            .add_route(controllers::passkeys::auth_routes())
             .add_route(controllers::me::routes())
+            .add_route(controllers::passkeys::me_routes())
             .add_route(controllers::avatars::routes(ctx))
             .add_route(controllers::brand::routes())
             .add_route(api_fallback_routes())
@@ -126,9 +163,9 @@ impl Hooks for App {
     }
 
     async fn after_routes(router: axum::Router, _ctx: &AppContext) -> Result<axum::Router> {
-        // Every 503 gets `Retry-After: 1` (design 5.6): Loco's `CustomError` cannot carry headers.
+        // Every 503 and fallback 429 gets `Retry-After: 1`: Loco's `CustomError` cannot carry headers.
         Ok(router.layer(axum::middleware::map_response(
-            crate::errors::retry_after_on_503,
+            crate::errors::retry_after_headers,
         )))
     }
 
@@ -188,39 +225,153 @@ impl Hooks for App {
         // 11. user_avatars, account_verification_audits, admin_audit_logs,
         //     email_ownership_policy_audits, and email_ownership_policies reference users (ON DELETE RESTRICT)
         // 12. users is the root parent
+        // Truncate Wave 5 tables only when present so historical migration parity tests work.
+        async fn truncate_if_exists<E: sea_orm::EntityTrait>(
+            db: &sea_orm::DatabaseConnection,
+            table_name: &str,
+            entity: E,
+        ) -> Result<()> {
+            let exists = db
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT to_regclass($1) IS NOT NULL AS exists",
+                    [table_name.into()],
+                ))
+                .await?
+                .is_some_and(|row| row.try_get::<bool>("", "exists").unwrap_or(false));
+            if exists {
+                truncate_table(db, entity).await?;
+            }
+            Ok(())
+        }
+
+        truncate_if_exists(
+            &ctx.db,
+            "user_ui_hint_dismissals",
+            crate::models::_entities::user_ui_hint_dismissals::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "user_event_recaps",
+            crate::models::_entities::user_event_recaps::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_presence",
+            crate::models::_entities::event_presence::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_venue_maps",
+            crate::models::_entities::event_venue_maps::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_reactions",
+            crate::models::_entities::event_reactions::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "user_badges",
+            crate::models::_entities::user_badges::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_question_upvotes",
+            crate::models::_entities::event_question_upvotes::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_questions",
+            crate::models::_entities::event_questions::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "speaker_submission_co_speakers",
+            crate::models::_entities::speaker_submission_co_speakers::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "community_topic_votes",
+            crate::models::_entities::community_topic_votes::Entity,
+        )
+        .await?;
+
+        truncate_table(&ctx.db, http_rate_limits::Entity).await?;
+        truncate_table(&ctx.db, backup_runs::Entity).await?;
+        truncate_table(&ctx.db, event_certificates::Entity).await?;
         truncate_table(&ctx.db, speaker_session_feedbacks::Entity).await?;
         truncate_table(&ctx.db, event_feedbacks::Entity).await?;
         truncate_table(&ctx.db, event_check_ins::Entity).await?;
         truncate_table(&ctx.db, event_tickets::Entity).await?;
+        truncate_table(&ctx.db, attendee_application_answers::Entity).await?;
+        truncate_table(&ctx.db, event_agenda_items::Entity).await?;
         truncate_table(&ctx.db, speaker_submission_files::Entity).await?;
         truncate_table(&ctx.db, attendee_applications::Entity).await?;
         truncate_table(&ctx.db, speaker_submissions::Entity).await?;
+        truncate_table(&ctx.db, event_announcements::Entity).await?;
+        truncate_table(&ctx.db, email_delivery_events::Entity).await?;
+        truncate_table(&ctx.db, user_notifications::Entity).await?;
         truncate_table(&ctx.db, email_notifications::Entity).await?;
         truncate_table(&ctx.db, outbox_events::Entity).await?;
         truncate_table(&ctx.db, notification_preferences::Entity).await?;
+        truncate_table(&ctx.db, event_staff_assignments::Entity).await?;
+        truncate_table(&ctx.db, event_intake_questions::Entity).await?;
         truncate_table(&ctx.db, event_participations::Entity).await?;
         truncate_table(&ctx.db, event_banners::Entity).await?;
         truncate_table(&ctx.db, events::Entity).await?;
+        truncate_if_exists(
+            &ctx.db,
+            "community_topic_requests",
+            crate::models::_entities::community_topic_requests::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_series",
+            crate::models::_entities::event_series::Entity,
+        )
+        .await?;
         truncate_table(&ctx.db, speaker_profiles::Entity).await?;
         truncate_table(&ctx.db, speaker_applications::Entity).await?;
+        truncate_if_exists(
+            &ctx.db,
+            "user_calendar_feeds",
+            crate::models::_entities::user_calendar_feeds::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "webauthn_challenges",
+            crate::models::_entities::webauthn_challenges::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "user_passkeys",
+            crate::models::_entities::user_passkeys::Entity,
+        )
+        .await?;
+        truncate_table(&ctx.db, email_suppressions::Entity).await?;
         truncate_table(&ctx.db, user_avatars::Entity).await?;
-        // Migration parity tests run `App::truncate` against pre-`user_sessions` schemas too.
-        let has_user_sessions = ctx
-            .db
-            .query_one_raw(Statement::from_string(
-                DbBackend::Postgres,
-                "SELECT to_regclass('user_sessions') IS NOT NULL AS exists".to_string(),
-            ))
-            .await?
-            .is_some_and(|row| row.try_get::<bool>("", "exists").unwrap_or(false));
-        if has_user_sessions {
-            truncate_table(&ctx.db, user_sessions::Entity).await?;
-        }
+        truncate_if_exists(&ctx.db, "user_sessions", user_sessions::Entity).await?;
         truncate_table(&ctx.db, admin_audit_logs::Entity).await?;
         truncate_table(&ctx.db, account_verification_audits::Entity).await?;
         truncate_table(&ctx.db, email_ownership_policy_audits::Entity).await?;
         truncate_table(&ctx.db, email_ownership_policies::Entity).await?;
+        truncate_table(&ctx.db, user_recovery_codes::Entity).await?;
+        truncate_table(&ctx.db, user_totp_credentials::Entity).await?;
         truncate_table(&ctx.db, users::Entity).await?;
+        crate::models::smtp_rate_limits::Model::reset_singleton(&ctx.db, 1.0).await?;
         Ok(())
     }
     async fn seed(ctx: &AppContext, base: &Path) -> Result<()> {

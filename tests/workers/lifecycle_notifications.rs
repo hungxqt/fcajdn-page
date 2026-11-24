@@ -207,7 +207,10 @@ async fn prepare(ctx: &AppContext, email_id: i64) -> Prepared {
 
 async fn ready(ctx: &AppContext, email_id: i64) -> loco_rs::mailer::Email {
     match prepare(ctx, email_id).await {
-        Prepared::Ready(mail) => *mail,
+        Prepared::Ready(mail) => {
+            assert!(mail.extra_headers.is_empty());
+            mail.email
+        }
         other => panic!("expected Prepared::Ready, got {other:?}"),
     }
 }
@@ -234,6 +237,7 @@ async fn set_event_emails_policy(w: &World, required: bool) {
         PolicyPatch {
             require_email_ownership_for_password_reset: None,
             require_email_ownership_for_event_emails: Some(required),
+            require_mfa_for_admins: None,
         },
     )
     .await

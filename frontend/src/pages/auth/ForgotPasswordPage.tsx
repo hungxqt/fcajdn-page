@@ -6,9 +6,11 @@ import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail } from '../../lib/validation';
 
 export function ForgotPasswordPage() {
+  useDocumentTitle('Forgot password');
   const [email, setEmail] = useState('');
   const [emailErr, setEmailErr] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);

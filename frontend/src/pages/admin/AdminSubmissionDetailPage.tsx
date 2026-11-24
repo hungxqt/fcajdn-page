@@ -4,6 +4,7 @@ import { ApplicantInspectorPanel } from '../../components/admin/workbench/Applic
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { LoadingState } from '../../components/ui/Feedback';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { getSubmissionDetailDerived } from './submission-detail/derived';
 import { SubmissionOverview } from './submission-detail/SubmissionOverview';
 import { SubmissionReviewPanels } from './submission-detail/SubmissionReviewPanels';
@@ -14,6 +15,11 @@ import { useSubmissionDetailPage } from './submission-detail/useSubmissionDetail
 export function AdminSubmissionDetailPage() {
   const controller = useSubmissionDetailPage();
   const { loading, submission, loadError } = controller;
+
+  useDocumentTitle(
+    submission ? `Review speaker: ${submission.topic_title}` : null,
+    { fallbackTitle: 'Speaker submission' },
+  );
 
   if (loading && !submission) {
     return <LoadingState label="Loading speaker proposal..." />;

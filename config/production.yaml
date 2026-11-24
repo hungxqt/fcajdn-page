@@ -2,8 +2,8 @@
 #
 # Anything that is a secret or an address takes no default: `get_env(name="X")`
 # without `default` fails at boot when X is unset. Required variables:
-#   DATABASE_URL, QUEUE_URL, CSRF_SECRET, UNSUBSCRIBE_TOKEN_SECRET, HOST, FRONTEND_URL,
-#   MAILER_HOST, MAILER_USER, MAILER_PASSWORD, MAIL_FROM, MAIL_DOMAIN,
+#   DATABASE_URL, QUEUE_URL, CSRF_SECRET, UNSUBSCRIBE_TOKEN_SECRET, MFA_ENCRYPTION_KEY,
+#   HOST, FRONTEND_URL, MAILER_HOST, MAILER_USER, MAILER_PASSWORD, MAIL_FROM, MAIL_DOMAIN,
 #   STORAGE_BUCKET, STORAGE_REGION, STORAGE_ACCESS_KEY_ID, STORAGE_SECRET_ACCESS_KEY,
 #   STORAGE_PUBLIC_ORIGIN
 # Run with LOCO_ENV=production.
@@ -170,6 +170,9 @@ settings:
   mail:
     from: <%= get_env(name="MAIL_FROM") %>
     domain: <%= get_env(name="MAIL_DOMAIN") %>
+    webhook_enabled: <%= get_env(name="MAIL_WEBHOOK_ENABLED", default="false") %>
+    webhook_secret: "<%= get_env(name="MAIL_WEBHOOK_SECRET", default="") %>"
+    webhook_replay_window_seconds: <%= get_env(name="MAIL_WEBHOOK_REPLAY_WINDOW_SECONDS", default="300") %>
     # Where mails send people with questions (FCAJ Facebook group by default).
     contact_url: <%= get_env(name="CONTACT_URL", default="https://www.facebook.com/groups/1829595901579920") %>
   auth:
@@ -179,6 +182,11 @@ settings:
     password_reset_ttl_minutes: 30
     email_resend_cooldown_seconds: 60
     auth_request_max_age_minutes: 60
+    mfa_encryption_key: <%= get_env(name="MFA_ENCRYPTION_KEY") %>
+    mfa_issuer: "EventHub"
+    mfa_challenge_ttl_seconds: 300
+    mfa_setup_ttl_minutes: 30
+    unverified_reclaim_after_minutes: 1440
   auth_email:
     max_retries: 3
     retry_backoff_seconds: 30
@@ -190,8 +198,13 @@ settings:
     cookie_same_site: "lax"
     cookie_path: "/"
     ttl_seconds: 86400
+    max_lifetime_seconds: 604800
+    sliding_renewal_threshold_seconds: 21600
     cleanup_retention_days: 7
     csrf_secret: <%= get_env(name="CSRF_SECRET") %>
+    webauthn_rp_id: "<%= get_env(name="WEBAUTHN_RP_ID", default="") %>"
+    webauthn_rp_name: "FCAJ Da Nang"
+    webauthn_challenge_ttl_seconds: 300
     allow_cross_origin_cors: <%= get_env(name="CORS_ENABLED", default="false") %>
     cors_allow_origins_env: "<%= get_env(name="CORS_ALLOW_ORIGINS", default="") %>"
   notifications:
@@ -215,8 +228,11 @@ settings:
     requeue_after_seconds: 300        # sweep skips rows enqueued more recently than this
     sweep_batch_size: 500
     max_sends_per_second: 10
+    smtp_burst: 1
     outbox_retention_days: 30
     email_retention_days: 180
+    in_app_retention_days: 90
+    in_app_unread_retention_days: 180
     reminder_lead_hours: 24
     reminder_min_lead_minutes: 60
   submission_files:
@@ -235,6 +251,8 @@ settings:
     reason_max_length: 1000
     review_note_max_length: 1000
     max_applications_per_event: 5
+    max_batch_review: 50
+    default_stale_pending_hours: 48
   participation:
     pending_review_threshold_hours: 48
     max_venue_capacity: 100000
@@ -268,3 +286,62 @@ settings:
     test_allow_any_recipient: false
     test_max_per_window: 10
     test_window_seconds: 600
+  seo:
+    site_name: "FCAJ Da Nang"
+    default_title: "FCAJ Da Nang"
+    default_description: "Events, registration, and tickets for AWS First Cloud AI Journey Da Nang."
+    sitemap_max_events: 1000
+  announcements:
+    enabled: true
+    max_per_event_24h: 3
+    min_interval_seconds: 300
+  metrics:
+    enabled: true
+    scrape_token: "<%= get_env(name="METRICS_SCRAPE_TOKEN", default="") %>"
+    cache_ttl_seconds: 5
+    backup_max_age_hours: 36
+    backup_freshness_required: <%= get_env(name="BACKUP_FRESHNESS_REQUIRED", default="false") %>
+  event_staff:
+    max_active_per_event: 50
+  http_rate_limit:
+    enabled: true
+    enforce_unresolved_ip: true
+    key_secret: "<%= get_env(name="RATE_LIMIT_KEY_SECRET", default="") %>"
+    purge_batch_size: 10000
+    bucket_ttl_seconds: 1800
+    auth_ip:
+      per_minute: 60
+      burst: 20
+    auth_email:
+      per_minute: 5
+      burst: 3
+    auth_token_ip:
+      per_minute: 30
+      burst: 10
+    sensitive_account:
+      per_minute: 5
+      burst: 3
+    unsubscribe:
+      per_minute: 30
+      burst: 10
+    certificate_verify:
+      per_minute: 30
+      burst: 10
+    registrations_and_submissions:
+      per_minute: 10
+      burst: 5
+    feedback:
+      per_minute: 20
+      burst: 10
+    check_in_invalid:
+      per_minute: 30
+      burst: 10
+    live_reactions:
+      per_minute: 60
+      burst: 20
+  calendar_feeds:
+    cache_ttl_seconds: 300
+  live_interaction:
+    qa_max_per_event_user: 20
+    presence_ttl_seconds: 90
+    venue_map_max_zones: 40

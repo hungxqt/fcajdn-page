@@ -192,7 +192,7 @@ compose up -d --wait postgres
   --base-url "$base_url"
 
 log "Verifying Step 1 running topology & live DB sessions on v51-prev"
-for svc in postgres mailpit minio api worker proxy minio-proxy; do
+for svc in postgres mailpit minio api worker scheduler proxy minio-proxy; do
   cid="$(compose ps -q --status running "$svc" | head -n1)"
   [ -n "$cid" ] || fail "expected service '$svc' to be running after v51-prev release"
 done
@@ -276,7 +276,7 @@ fi
 log "Step 4: Verify all V51 post-conditions"
 
 # 4.1 Transcript & backup artifact checks
-grep -q '2a/6 maintenance stop-then-migrate: stopping api and worker cleanly' "$release_log" \
+grep -q '2a/6 maintenance stop-then-migrate: stopping api, worker, and scheduler cleanly' "$release_log" \
   || fail "transcript missing step 2a/6 stop-then-migrate"
 grep -q '2b/6 verifying zero active app_runtime/app_queue sessions in pg_stat_activity' "$release_log" \
   || fail "transcript missing step 2b/6 pg_stat_activity drain verification"

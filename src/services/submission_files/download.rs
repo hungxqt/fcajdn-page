@@ -10,17 +10,18 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use crate::{
     authz::{
         policies::{
-            can_download_shared_program_slide, can_download_submission_file,
+            can_download_shared_program_slide, can_download_submission_file_for_event,
             can_view_own_participation,
         },
-        AccountStatus, Actor, Role,
+        AccountStatus, Actor, EventStaffRole, Role,
     },
     errors::AppError,
     models::{
-        _entities::{event_participations, events},
+        _entities::{event_participations, events, users},
         events::EventStatus,
         speaker_submission_files, speaker_submissions,
     },
+    services::event_staff,
     settings::AppSettings,
 };
 
@@ -49,8 +50,8 @@ async fn presign_download_inner(
     if actor.status != AccountStatus::Active {
         return Err(AppError::Forbidden);
     }
-    if admin_route && actor.role != Role::Admin {
-        return Err(AppError::Forbidden);
+    if admin_route {
+        event_staff::ensure_organizer_or_admin_candidate(&ctx.db, actor).await?;
     }
 
     let sub_pid = parse_pid(submission_pid)?;
@@ -64,16 +65,35 @@ async fn presign_download_inner(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    if !admin_route && !can_view_own_participation(actor.id, part.user_id) {
-        return Err(AppError::NotFound);
-    }
+    let (actor_email_verified, staff_role) = if admin_route {
+        let event = events::Entity::find_by_id(part.event_id)
+            .one(&ctx.db)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        let role = event_staff::require_event_access(
+            &ctx.db,
+            event.id,
+            event.status_enum()?,
+            actor,
+            EventStaffRole::CoOrganizer,
+        )
+        .await?;
+        (true, role)
+    } else {
+        if !can_view_own_participation(actor.id, part.user_id) {
+            return Err(AppError::NotFound);
+        }
+        (false, None)
+    };
 
     let file = speaker_submission_files::Model::find_by_pid_and_submission(&ctx.db, f_pid, sub.id)
         .await?
         .ok_or(AppError::NotFound)?;
 
-    if !can_download_submission_file(
+    if !can_download_submission_file_for_event(
         actor,
+        actor_email_verified,
+        staff_role,
         part.user_id,
         sub.id,
         file.submission_id,
@@ -233,6 +253,14 @@ pub async fn presign_shared_program_slide(
         || part.participation_type != "speaker"
         || part.status != "approved"
     {
+        return Err(AppError::NotFound);
+    }
+
+    let speaker = users::Entity::find_by_id(part.user_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if speaker.account_status()? != AccountStatus::Active {
         return Err(AppError::NotFound);
     }
 

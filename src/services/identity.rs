@@ -6,7 +6,7 @@
 //! fails because of the queue (design 5.6, 7.2 step 4).
 
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicU64, AtomicUsize, Ordering},
     Arc, OnceLock,
 };
 
@@ -15,7 +15,7 @@ use loco_rs::{app::AppContext, hash, model::ModelError};
 use sea_orm::{
     sea_query::Expr, ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait,
     DatabaseTransaction, DbBackend, EntityTrait, ExprTrait, IntoActiveModel, QueryFilter,
-    QueryOrder, QuerySelect, Statement, TransactionTrait,
+    QueryOrder, QuerySelect, Statement,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
@@ -34,7 +34,8 @@ use crate::{
         events::EventStatus,
         notification_preferences::{Model as NotificationPreference, NotificationType},
         user_avatars::{self, AvatarRetiredReason, AvatarStatus},
-        user_sessions,
+        user_recovery_codes, user_sessions,
+        user_totp_credentials::{self, TotpStatus},
         users::{
             profile_violations_error, Model, ProfilePatch, RegisterParams, VerificationPurpose,
         },
@@ -55,6 +56,15 @@ pub struct LoginResult {
     pub expires_in: u64,
 }
 
+#[derive(Debug)]
+pub enum LoginOutcome {
+    Authenticated(Box<LoginResult>),
+    MfaRequired {
+        mfa_challenge_token: String,
+        expires_in: u64,
+    },
+}
+
 impl std::fmt::Debug for LoginResult {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LoginResult")
@@ -73,11 +83,11 @@ pub struct ManualVerifyResult {
     pub changed: bool,
 }
 
-fn now() -> chrono::DateTime<chrono::FixedOffset> {
+pub(crate) fn now() -> chrono::DateTime<chrono::FixedOffset> {
     Utc::now().fixed_offset()
 }
 
-async fn db_now(
+pub(crate) async fn db_now(
     tx: &DatabaseTransaction,
 ) -> Result<chrono::DateTime<chrono::FixedOffset>, AppError> {
     let row = tx
@@ -87,14 +97,14 @@ async fn db_now(
     Ok(row.try_get::<chrono::DateTime<chrono::FixedOffset>>("", "now")?)
 }
 
-fn checked_next_i32(value: i32, field: &str) -> Result<i32, AppError> {
+pub(crate) fn checked_next_i32(value: i32, field: &str) -> Result<i32, AppError> {
     value.checked_add(1).ok_or_else(|| {
         tracing::error!(field, "integer counter overflow reached i32::MAX");
         AppError::ServiceUnavailable("counter capacity reached".to_string())
     })
 }
 
-fn ensure_active_status(status: AccountStatus) -> Result<(), AppError> {
+pub(crate) fn ensure_active_status(status: AccountStatus) -> Result<(), AppError> {
     match status {
         AccountStatus::Active => Ok(()),
         AccountStatus::Suspended => Err(AppError::AccountSuspended),
@@ -144,6 +154,8 @@ fn argon2_semaphore() -> &'static Arc<Semaphore> {
     })
 }
 
+static ARGON2_SATURATED_TOTAL: AtomicU64 = AtomicU64::new(0);
+
 /// Take one permit, or fail with `503` when none frees up within `wait`.
 async fn acquire_permit(
     sem: &Arc<Semaphore>,
@@ -152,14 +164,44 @@ async fn acquire_permit(
     match tokio::time::timeout(wait, Arc::clone(sem).acquire_owned()).await {
         Ok(Ok(permit)) => Ok(permit),
         Ok(Err(_)) => Err(AppError::Internal("argon2 semaphore closed".to_string())),
-        Err(_) => Err(AppError::ServiceUnavailable(
-            "argon2 concurrency limit reached".to_string(),
-        )),
+        Err(_) => {
+            ARGON2_SATURATED_TOTAL.fetch_add(1, Ordering::Relaxed);
+            Err(AppError::ServiceUnavailable(
+                "argon2 concurrency limit reached".to_string(),
+            ))
+        }
     }
 }
 
 static HASH_CALLS: AtomicUsize = AtomicUsize::new(0);
 static VERIFY_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Argon2MetricsSnapshot {
+    pub capacity: usize,
+    pub available_permits: usize,
+    pub in_flight: usize,
+    pub hash_total: usize,
+    pub verify_total: usize,
+    pub saturated_total: u64,
+}
+
+/// Non-blocking snapshot of Argon2 concurrency permits and cumulative calls/saturations (`/_metrics`).
+#[must_use]
+pub fn argon2_metrics_snapshot() -> Argon2MetricsSnapshot {
+    let sem = argon2_semaphore();
+    let cores = std::thread::available_parallelism().map_or(2, std::num::NonZeroUsize::get);
+    let capacity = (cores * 2).max(2);
+    let available = sem.available_permits().min(capacity);
+    Argon2MetricsSnapshot {
+        capacity,
+        available_permits: available,
+        in_flight: capacity.saturating_sub(available),
+        hash_total: HASH_CALLS.load(Ordering::Relaxed),
+        verify_total: VERIFY_CALLS.load(Ordering::Relaxed),
+        saturated_total: ARGON2_SATURATED_TOTAL.load(Ordering::Relaxed),
+    }
+}
 
 /// Reset test-inspection counters for Argon2 hash and verify calls.
 #[doc(hidden)]
@@ -204,7 +246,7 @@ async fn hash_blocking(password: String) -> Result<String, AppError> {
     .map_err(AppError::from)
 }
 
-async fn verify_blocking(password: String, hashed: String) -> Result<bool, AppError> {
+pub(crate) async fn verify_blocking(password: String, hashed: String) -> Result<bool, AppError> {
     let permit = acquire_permit(argon2_semaphore(), ARGON2_WAIT).await?;
     VERIFY_CALLS.fetch_add(1, Ordering::SeqCst);
     tokio::task::spawn_blocking(move || {
@@ -278,13 +320,63 @@ pub async fn register_in_tx(
 ) -> Result<Option<AuthEmailArgs>, AppError> {
     // Hash before looking the email up, so a new and an existing address cost the same time
     // (no enumeration by timing) and no lock is held while Argon2 runs.
+    let settings = AppSettings::get(ctx)?;
     let password_hash = hash_blocking(p.password.clone()).await?;
 
-    let tx = ctx.db.begin().await?;
-    match Model::find_by_email(&tx, &p.email).await {
-        Ok(_) => return Ok(None),
-        Err(ModelError::EntityNotFound) => {}
-        Err(e) => return Err(e.into()),
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let tx_now = db_now(&tx).await?;
+    if let Some(existing) = Model::find_by_email_for_update(&tx, &p.email).await? {
+        // SEC-18: Reclaim stale unverified active account after the unclaimed verification TTL
+        // elapses so an email squatter cannot permanently DoS the real address holder.
+        let stale_after = Duration::minutes(settings.auth.unverified_reclaim_after_minutes);
+        let ref_ts = existing
+            .email_verification_requested_at
+            .unwrap_or(existing.created_at);
+        let can_reclaim = existing.email_verified_at.is_none()
+            && existing.account_status()? == AccountStatus::Active
+            && existing.locked_until.is_none()
+            && ref_ts + stale_after <= tx_now;
+        if !can_reclaim {
+            return Ok(None);
+        }
+
+        let next_tv = checked_next_i32(existing.token_version, "token_version")?;
+        let next_gen = checked_next_i32(
+            existing.email_verification_generation,
+            "email_verification_generation",
+        )?;
+        let user_id = existing.id;
+        let mut am = existing.into_active_model();
+        am.pid = Set(Uuid::new_v4());
+        am.password = Set(password_hash);
+        am.name = Set(p.name.clone());
+        am.token_version = Set(next_tv);
+        am.email_verification_token = Set(None);
+        am.email_verification_sent_at = Set(None);
+        am.email_verification_generation = Set(next_gen);
+        am.email_verification_purpose = Set(Some(
+            VerificationPurpose::AccountVerification
+                .as_str()
+                .to_string(),
+        ));
+        am.email_verification_requested_at = Set(Some(tx_now));
+        am.updated_at = Set(tx_now);
+        am.update(&tx).await?;
+
+        NotificationPreference::upsert(
+            &tx,
+            user_id,
+            NotificationType::EventPublished,
+            p.subscribe_event_announcements,
+        )
+        .await?;
+        tx.commit().await?;
+
+        return Ok(Some(AuthEmailArgs {
+            user_id,
+            kind: AuthEmailKind::Verification,
+            generation: next_gen,
+        }));
     }
 
     let insert = users::ActiveModel {
@@ -299,7 +391,7 @@ pub async fn register_in_tx(
                 .as_str()
                 .to_string(),
         )),
-        email_verification_requested_at: Set(Some(now())),
+        email_verification_requested_at: Set(Some(tx_now)),
         ..Default::default()
     }
     .insert(&tx)
@@ -538,14 +630,81 @@ pub async fn verify_email(ctx: &AppContext, raw_token: &str) -> Result<(), AppEr
 // login
 // ---------------------------------------------------------------------------------------------
 
-async fn issue_session_in_conn<C: ConnectionTrait>(
+pub struct RenewSessionResult {
+    pub user: Model,
+    pub avatar: Option<user_avatars::Model>,
+    pub csrf_token: String,
+    pub expires_in: u64,
+    pub expires_at: chrono::DateTime<chrono::FixedOffset>,
+    pub max_expires_at: chrono::DateTime<chrono::FixedOffset>,
+    pub can_renew: bool,
+}
+
+/// Derive a concise, safe device label from the request `User-Agent` header.
+#[must_use]
+pub fn parse_device_label(user_agent: Option<&str>) -> Option<String> {
+    let raw = user_agent?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let ua = raw.to_ascii_lowercase();
+    let browser = if ua.contains("edg/") {
+        "Edge"
+    } else if ua.contains("firefox/") {
+        "Firefox"
+    } else if ua.contains("chrome/") || ua.contains("crios/") {
+        "Chrome"
+    } else if ua.contains("safari/") {
+        "Safari"
+    } else if ua.contains("curl/") {
+        "curl"
+    } else {
+        "Browser"
+    };
+    let os = if ua.contains("windows") {
+        "Windows"
+    } else if ua.contains("iphone") || ua.contains("ipad") || ua.contains("ios") {
+        "iOS"
+    } else if ua.contains("android") {
+        "Android"
+    } else if ua.contains("mac os") || ua.contains("macintosh") {
+        "macOS"
+    } else if ua.contains("linux") {
+        "Linux"
+    } else {
+        "Web"
+    };
+    Some(format!("{browser} on {os}"))
+}
+
+pub(crate) async fn issue_session_in_conn<C: ConnectionTrait>(
     conn: &C,
     ctx: &AppContext,
     user: Model,
 ) -> Result<LoginResult, AppError> {
+    issue_session_in_conn_with_meta(conn, ctx, user, user_sessions::AUTH_METHOD_PASSWORD, None)
+        .await
+}
+
+pub(crate) async fn issue_session_in_conn_with_meta<C: ConnectionTrait>(
+    conn: &C,
+    ctx: &AppContext,
+    user: Model,
+    auth_method: &str,
+    device_label: Option<&str>,
+) -> Result<LoginResult, AppError> {
     let settings = AppSettings::get(ctx)?;
     let ttl = settings.auth_session.ttl_seconds;
-    let created = user_sessions::create(conn, user.id, ttl).await?;
+    let max_lifetime = settings.auth_session.max_lifetime_seconds;
+    let created = user_sessions::create_with_meta(
+        conn,
+        user.id,
+        ttl,
+        max_lifetime,
+        auth_method,
+        device_label,
+    )
+    .await?;
     let csrf_token = csrf::issue_session_token(
         settings.auth_session.csrf_secret.expose(),
         created.session.pid,
@@ -560,9 +719,65 @@ async fn issue_session_in_conn<C: ConnectionTrait>(
     })
 }
 
+/// Sliding-extend the current active session up to `max_expires_at` (`Finding 35`).
+///
+/// # Errors
+/// `Unauthorized`, `AccountSuspended`/`AccountDeactivated`, or `SessionCannotRenew`.
+pub async fn renew_current_session(
+    ctx: &AppContext,
+    session_id: i64,
+    user_id: i64,
+) -> Result<RenewSessionResult, AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let (session, expires_in) =
+        user_sessions::renew_session(&ctx.db, session_id, settings.auth_session.ttl_seconds)
+            .await?;
+    let user = users::Entity::find_by_id(user_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+    ensure_active_status(user.account_status()?)?;
+    let avatar = user_avatars::Model::find_active_for_user(&ctx.db, user.id).await?;
+    let csrf_token =
+        csrf::issue_session_token(settings.auth_session.csrf_secret.expose(), session.pid);
+    let can_renew = session.expires_at < session.max_expires_at;
+    Ok(RenewSessionResult {
+        user,
+        avatar,
+        csrf_token,
+        expires_in,
+        expires_at: session.expires_at,
+        max_expires_at: session.max_expires_at,
+        can_renew,
+    })
+}
+
+/// Verify an active actor's current password outside a transaction (used by self-service data export).
+///
+/// # Errors
+/// `Unauthorized`, `AccountSuspended`/`AccountDeactivated`, or `InvalidCredentials`.
+pub async fn verify_current_password(
+    ctx: &AppContext,
+    actor: &Actor,
+    current_password: &str,
+) -> Result<Model, AppError> {
+    let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
+        return Err(AppError::Unauthorized);
+    };
+    ensure_active_status(user.account_status()?)?;
+    if user.locked_until.is_some_and(|until| until > now()) {
+        dummy_verify(current_password.to_string()).await?;
+        return Err(AppError::InvalidCredentials);
+    }
+    if !verify_blocking(current_password.to_string(), user.password.clone()).await? {
+        return Err(AppError::InvalidCredentials);
+    }
+    Ok(user)
+}
+
 /// One atomic statement: increments the counter and, on reaching the limit, locks the account
 /// and resets the counter. Concurrent wrong passwords cannot lose updates.
-async fn record_failed_login(
+pub(crate) async fn record_failed_login(
     ctx: &AppContext,
     user_id: i64,
     max_attempts: i32,
@@ -597,7 +812,22 @@ pub async fn login(
     email: &str,
     password: &str,
     replaced_session_hash: Option<&str>,
-) -> Result<LoginResult, AppError> {
+) -> Result<LoginOutcome, AppError> {
+    login_with_device(ctx, email, password, replaced_session_hash, None).await
+}
+
+/// Authenticate and create a backend-managed HttpOnly session recording `device_label` and
+/// rotating out `replaced_session_hash`.
+///
+/// # Errors
+/// `InvalidCredentials`, `EmailNotVerified`, `AccountSuspended`, `AccountDeactivated`.
+pub async fn login_with_device(
+    ctx: &AppContext,
+    email: &str,
+    password: &str,
+    replaced_session_hash: Option<&str>,
+    device_label: Option<&str>,
+) -> Result<LoginOutcome, AppError> {
     let settings = AppSettings::get(ctx)?;
 
     let user = match Model::find_by_email(&ctx.db, email).await {
@@ -630,19 +860,61 @@ pub async fn login(
     }
     ensure_active_status(user.account_status()?)?;
 
-    let tx = ctx.db.begin().await?;
-    let mut am = user.into_active_model();
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let Some(locked) = Model::find_by_id_for_update(&tx, user.id).await? else {
+        return Err(AppError::InvalidCredentials);
+    };
+    let tx_now = db_now(&tx).await?;
+    if locked.locked_until.is_some_and(|until| until > tx_now) {
+        return Err(AppError::InvalidCredentials);
+    }
+    if locked.email_verified_at.is_none() {
+        return Err(AppError::EmailNotVerified);
+    }
+    ensure_active_status(locked.account_status()?)?;
+
+    let cred = user_totp_credentials::Model::find_for_user_for_share(&tx, locked.id).await?;
+    let mfa_active = locked.mfa_enabled_at.is_some()
+        && cred
+            .as_ref()
+            .and_then(user_totp_credentials::Model::parsed_status)
+            == Some(TotpStatus::Active);
+
+    if mfa_active {
+        let (raw, hash) = tokens::generate();
+        let ttl_seconds = settings.auth.mfa_challenge_ttl_seconds;
+        let mut am = locked.into_active_model();
+        am.mfa_challenge_token_hash = Set(Some(hash));
+        am.mfa_challenge_expires_at = Set(Some(tx_now + Duration::seconds(ttl_seconds)));
+        am.updated_at = Set(tx_now);
+        am.update(&tx).await?;
+        tx.commit().await?;
+        return Ok(LoginOutcome::MfaRequired {
+            mfa_challenge_token: raw.expose().to_string(),
+            expires_in: u64::try_from(ttl_seconds).unwrap_or(300),
+        });
+    }
+
+    let mut am = locked.into_active_model();
     am.failed_login_attempts = Set(0);
     am.locked_until = Set(None);
-    am.last_login_at = Set(Some(now()));
+    am.last_login_at = Set(Some(tx_now));
+    Model::clear_mfa_challenge(&mut am);
     let user = am.update(&tx).await?;
     if let Some(old_hash) = replaced_session_hash {
         user_sessions::revoke_by_token_hash(&tx, old_hash, user_sessions::REASON_LOGIN_REPLACED)
             .await?;
     }
-    let result = issue_session_in_conn(&tx, ctx, user).await?;
+    let result = issue_session_in_conn_with_meta(
+        &tx,
+        ctx,
+        user,
+        user_sessions::AUTH_METHOD_PASSWORD,
+        device_label,
+    )
+    .await?;
     tx.commit().await?;
-    Ok(result)
+    Ok(LoginOutcome::Authenticated(Box::new(result)))
 }
 
 /// Revoke a single login session identified by its raw cookie value (if present).
@@ -728,6 +1000,7 @@ pub async fn reset_password(
     am.failed_login_attempts = Set(0);
     am.locked_until = Set(None);
     Model::clear_email_change_challenge(&mut am, email_change_generation);
+    Model::clear_mfa_challenge(&mut am);
     am.update(&tx).await?;
     user_sessions::revoke_all_for_user(&tx, user_id, user_sessions::REASON_PASSWORD_RESET).await?;
     tx.commit().await?;
@@ -797,6 +1070,7 @@ pub async fn change_password(
     am.reset_token = Set(None);
     am.reset_sent_at = Set(None);
     Model::clear_email_change_challenge(&mut am, email_change_generation);
+    Model::clear_mfa_challenge(&mut am);
     let updated = am.update(&tx).await?;
     user_sessions::revoke_all_for_user(&tx, updated.id, user_sessions::REASON_PASSWORD_CHANGED)
         .await?;
@@ -821,6 +1095,7 @@ pub async fn logout_all(ctx: &AppContext, actor: &Actor) -> Result<(), AppError>
     let mut am = user.into_active_model();
     am.token_version = Set(next_tv);
     Model::clear_email_change_challenge(&mut am, next_ec_gen);
+    Model::clear_mfa_challenge(&mut am);
     am.update(&tx).await?;
     user_sessions::revoke_all_for_user(&tx, actor.id, user_sessions::REASON_LOGOUT_ALL).await?;
     tx.commit().await?;
@@ -835,28 +1110,82 @@ pub async fn logout_all(ctx: &AppContext, actor: &Actor) -> Result<(), AppError>
 ///
 /// # Errors
 /// `Unauthorized` when the user vanished; database failures.
+/// Patchable speaker profile fields on `PATCH /api/v1/me` (`API-09`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SpeakerProfilePatch {
+    pub headline: Option<Option<String>>,
+    pub default_speaker_bio: Option<Option<String>>,
+    pub github_url: Option<Option<String>>,
+    pub website_url: Option<Option<String>>,
+}
+
+impl SpeakerProfilePatch {
+    #[must_use]
+    pub const fn is_noop(&self) -> bool {
+        self.headline.is_none()
+            && self.default_speaker_bio.is_none()
+            && self.github_url.is_none()
+            && self.website_url.is_none()
+    }
+}
+
+fn canonicalize_optional_https_url(url: Option<String>) -> Option<String> {
+    url.map(|raw| {
+        if raw.len() >= 8 && raw[..8].eq_ignore_ascii_case("https://") {
+            format!("https://{}", &raw[8..])
+        } else {
+            raw
+        }
+    })
+}
+
 pub async fn update_profile(
     ctx: &AppContext,
     actor: &Actor,
     name: Option<String>,
     profile: &ProfilePatch,
+    speaker: &SpeakerProfilePatch,
 ) -> Result<Model, AppError> {
-    let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
+    if name.is_none() && profile.is_empty() && speaker.is_noop() {
+        let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
+            return Err(AppError::Unauthorized);
+        };
+        ensure_active_status(user.account_status()?)?;
+        return Ok(user);
+    }
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let Some(user) = Model::find_by_id_for_update(&tx, actor.id).await? else {
         return Err(AppError::Unauthorized);
     };
+    ensure_active_status(user.account_status()?)?;
+
     let violations = profile.violations(&user);
     if !violations.is_empty() {
         return Err(profile_violations_error(&violations));
     }
-    if name.is_none() && profile.is_empty() {
-        return Ok(user);
-    }
+
     let mut am = user.into_active_model();
     if let Some(name) = name {
         am.name = Set(name);
     }
     profile.apply(&mut am);
-    Ok(am.update(&ctx.db).await?)
+    if let Some(headline) = speaker.headline.clone() {
+        am.headline = Set(headline);
+    }
+    if let Some(default_speaker_bio) = speaker.default_speaker_bio.clone() {
+        am.default_speaker_bio = Set(default_speaker_bio);
+    }
+    if let Some(github_url) = speaker.github_url.clone() {
+        am.github_url = Set(canonicalize_optional_https_url(github_url));
+    }
+    if let Some(website_url) = speaker.website_url.clone() {
+        am.website_url = Set(canonicalize_optional_https_url(website_url));
+    }
+
+    let updated = am.update(&tx).await?;
+    tx.commit().await?;
+    Ok(updated)
 }
 
 /// Give a user the `admin` role. Used only by the `create_admin` task (design 7.9).
@@ -900,6 +1229,7 @@ pub async fn suspend_in_tx(
     am.reset_token = Set(None);
     am.reset_sent_at = Set(None);
     Model::clear_email_change_challenge(&mut am, email_change_generation);
+    Model::clear_mfa_challenge(&mut am);
     let updated = am.update(tx).await?;
     user_sessions::revoke_all_for_user(tx, updated.id, user_sessions::REASON_ACCOUNT_SUSPENDED)
         .await?;
@@ -1467,6 +1797,7 @@ pub async fn confirm_email_change(
     am.reset_sent_at = Set(None);
     am.password_reset_generation = Set(next_reset_gen);
     Model::clear_email_change_challenge(&mut am, next_ec_gen);
+    Model::clear_mfa_challenge(&mut am);
     let updated = am.update(&tx).await?;
 
     account_verification_audits::Model::record_in_tx(
@@ -1726,6 +2057,15 @@ pub async fn deactivate_account(
         }
 
         NotificationPreference::disable_all_for_user(&tx, actor.id).await?;
+        if let Some(cred) =
+            user_totp_credentials::Model::find_for_user_for_update(&tx, actor.id).await?
+        {
+            if cred.parsed_status() != Some(TotpStatus::Disabled) {
+                cred.disable_in_tx(&tx, tx_now.with_timezone(&Utc)).await?;
+            }
+        }
+        user_recovery_codes::Model::revoke_unused_in_tx(&tx, actor.id, tx_now.with_timezone(&Utc))
+            .await?;
 
         let next_tv = checked_next_i32(locked_self.token_version, "token_version")?;
         let next_ver_gen = checked_next_i32(
@@ -1768,7 +2108,9 @@ pub async fn deactivate_account(
         am.reset_sent_at = Set(None);
         am.reset_requested_at = Set(None);
         am.password_reset_generation = Set(next_reset_gen);
+        am.mfa_enabled_at = Set(None);
         Model::clear_email_change_challenge(&mut am, next_ec_gen);
+        Model::clear_mfa_challenge(&mut am);
         am.update(&tx).await?;
         user_sessions::revoke_all_for_user(
             &tx,
@@ -1776,6 +2118,11 @@ pub async fn deactivate_account(
             user_sessions::REASON_ACCOUNT_DEACTIVATED,
         )
         .await?;
+        crate::models::user_passkeys::Model::revoke_all_for_user(&tx, actor.id).await?;
+        crate::models::_entities::user_calendar_feeds::Entity::delete_many()
+            .filter(crate::models::_entities::user_calendar_feeds::Column::UserId.eq(actor.id))
+            .exec(&tx)
+            .await?;
 
         tx.commit().await?;
         return Ok(());

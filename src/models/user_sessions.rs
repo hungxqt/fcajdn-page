@@ -22,6 +22,13 @@ pub const REASON_EMAIL_CHANGED: &str = "email_changed";
 pub const REASON_ACCOUNT_DEACTIVATED: &str = "account_deactivated";
 pub const REASON_ACCOUNT_SUSPENDED: &str = "account_suspended";
 pub const REASON_ROLE_CHANGED: &str = "role_changed";
+pub const REASON_MFA_ENABLED: &str = "mfa_enabled";
+pub const REASON_MFA_DISABLED: &str = "mfa_disabled";
+pub const REASON_REVOKED_BY_USER: &str = "revoked_by_user";
+
+pub const AUTH_METHOD_PASSWORD: &str = "password";
+pub const AUTH_METHOD_PASSWORD_MFA: &str = "password_mfa";
+pub const AUTH_METHOD_PASSKEY: &str = "passkey";
 
 pub const CLEANUP_BATCH_SIZE: i64 = 500;
 
@@ -41,6 +48,25 @@ impl std::fmt::Debug for CreatedSession {
     }
 }
 
+#[async_trait::async_trait]
+impl sea_orm::ActiveModelBehavior for user_sessions::ActiveModel {}
+
+fn sanitize_device_label(raw: Option<&str>) -> Option<String> {
+    let cleaned: String = raw?
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(160)
+        .collect();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
 /// Persist a new session with 256-bit CSPRNG secret (`RawToken`) and SHA-256 digest at rest.
 ///
 /// # Errors
@@ -50,10 +76,37 @@ pub async fn create<C: ConnectionTrait>(
     user_id: i64,
     ttl_seconds: u64,
 ) -> Result<CreatedSession, AppError> {
+    let max_lifetime = ttl_seconds.max(7 * 86_400);
+    create_with_meta(
+        db,
+        user_id,
+        ttl_seconds,
+        max_lifetime,
+        AUTH_METHOD_PASSWORD,
+        None,
+    )
+    .await
+}
+
+/// Persist a new session recording explicit authentication method, device label, and absolute max lifetime.
+///
+/// # Errors
+/// `AppError::Internal` if lifetime bounds overflow, or database errors.
+pub async fn create_with_meta<C: ConnectionTrait>(
+    db: &C,
+    user_id: i64,
+    ttl_seconds: u64,
+    max_lifetime_seconds: u64,
+    auth_method: &str,
+    device_label: Option<&str>,
+) -> Result<CreatedSession, AppError> {
     let ttl_i64 = i64::try_from(ttl_seconds)
         .map_err(|_| AppError::Internal("session ttl_seconds out of range".to_string()))?;
+    let max_i64 = i64::try_from(max_lifetime_seconds.max(ttl_seconds))
+        .map_err(|_| AppError::Internal("session max_lifetime_seconds out of range".to_string()))?;
     let now = Utc::now().fixed_offset();
     let expires_at = now + Duration::seconds(ttl_i64);
+    let max_expires_at = now + Duration::seconds(max_i64);
     let (raw_token, token_hash) = tokens::generate();
     let pid = Uuid::new_v4();
 
@@ -66,12 +119,114 @@ pub async fn create<C: ConnectionTrait>(
         last_seen_at: Set(now),
         revoked_at: Set(None),
         revoked_reason: Set(None),
+        auth_method: Set(auth_method.to_string()),
+        device_label: Set(sanitize_device_label(device_label)),
+        max_expires_at: Set(max_expires_at),
         ..Default::default()
     }
     .insert(db)
     .await?;
 
     Ok(CreatedSession { session, raw_token })
+}
+
+/// List all active (non-revoked, non-expired) sessions for `user_id`, ordered by most recently seen.
+///
+/// # Errors
+/// Propagates database errors.
+pub async fn list_active_for_user<C: ConnectionTrait>(
+    db: &C,
+    user_id: i64,
+) -> Result<Vec<user_sessions::Model>, AppError> {
+    use sea_orm::QueryOrder;
+    let now = Utc::now().fixed_offset();
+    Ok(user_sessions::Entity::find()
+        .filter(user_sessions::Column::UserId.eq(user_id))
+        .filter(user_sessions::Column::RevokedAt.is_null())
+        .filter(user_sessions::Column::ExpiresAt.gt(now))
+        .order_by_desc(user_sessions::Column::LastSeenAt)
+        .order_by_desc(user_sessions::Column::Id)
+        .all(db)
+        .await?)
+}
+
+/// Revoke one non-current session owned by `user_id` identified by `target_pid`.
+///
+/// # Errors
+/// `SessionNotFound`, `CannotRevokeCurrentSession`, or database errors.
+pub async fn revoke_by_pid_for_user<C: ConnectionTrait>(
+    db: &C,
+    user_id: i64,
+    target_pid: Uuid,
+    current_session_id: i64,
+) -> Result<(), AppError> {
+    let Some(target) = user_sessions::Entity::find()
+        .filter(user_sessions::Column::UserId.eq(user_id))
+        .filter(user_sessions::Column::Pid.eq(target_pid))
+        .one(db)
+        .await?
+    else {
+        return Err(AppError::SessionNotFound);
+    };
+    if target.id == current_session_id {
+        return Err(AppError::CannotRevokeCurrentSession);
+    }
+    if target.revoked_at.is_some() {
+        return Ok(());
+    }
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE user_sessions \
+         SET revoked_at = now(), revoked_reason = $1 \
+         WHERE id = $2 AND user_id = $3 AND revoked_at IS NULL",
+        [
+            REASON_REVOKED_BY_USER.into(),
+            target.id.into(),
+            user_id.into(),
+        ],
+    ))
+    .await?;
+    Ok(())
+}
+
+/// Extend an active session's `expires_at` up to `min(now + ttl_seconds, max_expires_at)`.
+///
+/// # Errors
+/// `SessionCannotRenew` when already at `max_expires_at`, or database errors.
+pub async fn renew_session<C: ConnectionTrait>(
+    db: &C,
+    session_id: i64,
+    ttl_seconds: u64,
+) -> Result<(user_sessions::Model, u64), AppError> {
+    let ttl_i64 = i64::try_from(ttl_seconds)
+        .map_err(|_| AppError::Internal("session ttl_seconds out of range".to_string()))?;
+    let Some(existing) = user_sessions::Entity::find_by_id(session_id)
+        .one(db)
+        .await?
+    else {
+        return Err(AppError::Unauthorized);
+    };
+    let now = Utc::now().fixed_offset();
+    if existing.revoked_at.is_some() || existing.expires_at <= now {
+        return Err(AppError::Unauthorized);
+    }
+    if existing.max_expires_at <= now || existing.expires_at >= existing.max_expires_at {
+        return Err(AppError::SessionCannotRenew);
+    }
+    let next_expires = (now + Duration::seconds(ttl_i64)).min(existing.max_expires_at);
+    let remaining_secs = u64::try_from((next_expires - now).num_seconds().max(1)).unwrap_or(1);
+
+    let updated = user_sessions::Entity::find()
+        .filter(user_sessions::Column::Id.eq(session_id))
+        .filter(user_sessions::Column::RevokedAt.is_null())
+        .one(db)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+    let mut am: user_sessions::ActiveModel = updated.into();
+    am.expires_at = Set(next_expires);
+    am.last_seen_at = Set(now);
+    let saved = am.update(db).await?;
+    Ok((saved, remaining_secs))
 }
 
 /// Find any session row by `token_hash`, even if expired or revoked (for logout/rotation).

@@ -1,22 +1,63 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
 import { apiFetch, deleteAdminEvent, downloadApiFile } from '../../../lib/api';
 import { getFriendlyErrorMessage } from '../../../lib/errors';
 import { hasMinSearchTermLength } from '../../../lib/search';
-import type { AdminEventView, AdminSpeakerSubmissionSummaryView, AttendeeListResponse,
-  ListResponse, NotificationSummaryView, RegistrationStatus } from '../../../types/api';
+import type {
+  AdminEventView,
+  AdminSpeakerSubmissionSummaryView,
+  AttendeeListResponse,
+  ListResponse,
+  NotificationSummaryView,
+  RegistrationStatus,
+} from '../../../types/api';
+
+type AdminEventTab =
+  | 'attendees'
+  | 'agenda'
+  | 'submissions'
+  | 'notifications'
+  | 'feedback'
+  | 'staff'
+  | 'recap'
+  | 'intake'
+  | 'live';
+
+function normalizeInitialTab(raw: string | null): AdminEventTab {
+  if (
+    raw === 'agenda' ||
+    raw === 'submissions' ||
+    raw === 'notifications' ||
+    raw === 'feedback' ||
+    raw === 'staff' ||
+    raw === 'recap' ||
+    raw === 'intake' ||
+    raw === 'live'
+  ) {
+    return raw;
+  }
+  if (raw === 'announcements') {
+    return 'notifications';
+  }
+  return 'attendees';
+}
 
 export function useAdminEventDetail() {
   const { eventId } = useParams<{ eventId: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const user = useSafeAuthUser();
+  const [nowMs] = useState(() => Date.now());
   const [event, setEvent] = useState<AdminEventView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<
-    'attendees' | 'agenda' | 'submissions' | 'notifications' | 'feedback'
-  >('attendees');
+  const [activeTab, setActiveTab] = useState<AdminEventTab>(() =>
+    normalizeInitialTab(searchParams.get('tab')),
+  );
   // Attendees
   const [attendeeStatus, setAttendeeStatus] = useState<RegistrationStatus>('registered');
+  const [attendeeStaleOnly, setAttendeeStaleOnly] = useState(false);
   const [attendeeSearchInput, setAttendeeSearchInput] = useState('');
   const [attendeeQ, setAttendeeQ] = useState('');
   const [attendeeSort, setAttendeeSort] = useState<'-applied_at' | 'applied_at'>('-applied_at');
@@ -90,6 +131,7 @@ export function useAdminEventDetail() {
         {
           query: {
             status: attendeeStatus,
+            stale_hours: attendeeStatus === 'pending' && attendeeStaleOnly ? 48 : undefined,
             q: attendeeQ || undefined,
             sort: attendeeSort,
             page: attendeePage,
@@ -103,7 +145,7 @@ export function useAdminEventDetail() {
     } finally {
       setAttendeesLoading(false);
     }
-  }, [eventId, attendeeStatus, attendeeQ, attendeeSort, attendeePage]);
+  }, [eventId, attendeeStatus, attendeeStaleOnly, attendeeQ, attendeeSort, attendeePage]);
   const handleExportRosterCsv = async () => {
     if (!eventId) return;
     setExportingCsv(true);
@@ -156,6 +198,10 @@ export function useAdminEventDetail() {
       active = false;
     };
   }, [loadEvent]);
+
+  const refreshAfterBatchReview = useCallback(async () => {
+    await Promise.all([loadEvent(), loadAttendees()]);
+  }, [loadEvent, loadAttendees]);
 
   useEffect(() => {
     let active = true;
@@ -239,15 +285,15 @@ export function useAdminEventDetail() {
     }
   };
   return {
-    eventId, event, loading, loadError, activeTab, setActiveTab, attendeeStatus,
-    setAttendeeStatus, attendeeSearchInput, setAttendeeSearchInput, attendeeSort, setAttendeeSort,
+    eventId, user, nowMs, event, loading, loadError, activeTab, setActiveTab, attendeeStatus,
+    setAttendeeStatus, attendeeStaleOnly, setAttendeeStaleOnly, attendeeSearchInput,
+    setAttendeeSearchInput, attendeeSort, setAttendeeSort,
     setAttendeePage, attendees, attendeesLoading, loadAttendees, loadEvent, csvInclude, setCsvInclude,
     exportingCsv, submissions, setSubPage, subsLoading, notifSummary, setNotifSummary, publishOpen,
     setPublishOpen, cancelOpen, setCancelOpen, cancelReason, setCancelReason, deleteOpen,
     setDeleteOpen, deleteError, setDeleteError, cloneOpen, setCloneOpen, manualEmailOpen,
-    setManualEmailOpen, busyAction,
-    actionError, actionSuccess, handleExportRosterCsv, handlePublish, handleCancelEvent,
-    handleDeleteDraft,
+    setManualEmailOpen, busyAction, actionError, actionSuccess, handleExportRosterCsv,
+    handlePublish, handleCancelEvent, handleDeleteDraft, refreshAfterBatchReview,
   };
 }
 

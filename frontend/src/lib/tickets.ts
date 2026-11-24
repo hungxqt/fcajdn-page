@@ -27,7 +27,9 @@ export function isValidTicketQrPayload(raw: string): boolean {
 }
 
 export function participationRoleLabel(role: ViewerParticipationType): string {
-  return role === 'speaker' ? 'Speaker' : 'Attendee';
+  if (role === 'speaker') return 'Speaker';
+  if (role === 'co_speaker') return 'Co-speaker';
+  return 'Attendee';
 }
 
 export function ticketBlockedReasonLabel(reason: TicketBlockedReason | string | null): string {

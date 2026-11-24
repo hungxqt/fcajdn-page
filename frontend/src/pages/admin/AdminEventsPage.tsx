@@ -35,6 +35,7 @@ import {
   formatDateRange,
 } from "../../lib/format";
 import { hasMinSearchTermLength } from "../../lib/search";
+import { useDocumentTitle } from "../../lib/useDocumentTitle";
 import type {
   AdminEventSummaryView,
   EventStatus,
@@ -42,6 +43,7 @@ import type {
 } from "../../types/api";
 
 export function AdminEventsPage() {
+  useDocumentTitle("Manage events");
   const location = useLocation();
   const navigate = useNavigate();
   const routeNotice =

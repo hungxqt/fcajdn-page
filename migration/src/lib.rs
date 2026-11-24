@@ -35,6 +35,18 @@ mod m20261804_000001_add_event_check_ins_user_index;
 mod m20261805_000001_add_post_event_feedback;
 mod m20261901_000001_unified_capacity_priority_and_extra_slots;
 mod m20261902_000001_extra_slot_and_stalled_alert_notifications;
+mod m20261903_000001_add_event_announcements;
+mod m20261904_000001_add_user_speaker_profile_fields;
+mod m20261905_000001_add_user_totp_mfa;
+mod m20261906_000001_add_smtp_rate_limits;
+mod m20261907_000001_hard_delete_event_announcements;
+mod m20262001_000001_add_event_staff_assignments;
+mod m20262002_000001_add_email_suppressions_and_delivery_events;
+mod m20262003_000001_add_user_notifications;
+mod m20262004_000001_add_backup_runs_and_missing_indexes;
+mod m20262005_000001_add_knowledge_hub_and_certificates;
+mod m20262006_000001_add_http_rate_limits;
+mod m20262007_000001_add_event_intake_questions;
 
 mod m20261120_000001_enable_full_event_removal;
 mod m20261120_123145_curated_registration_phase1;
@@ -45,6 +57,8 @@ mod m20261121_000003_preserve_speaker_withdrawal_timestamps;
 mod m20261122_141653_curated_registration_phase2_contract;
 mod m20261123_121327_add_attendee_revoked_status;
 mod m20261123_163915_user_sessions;
+mod m20261124_081709_add_wave5_core_features;
+mod m20261124_081737_add_wave5_engagement_and_hard_delete;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -91,8 +105,22 @@ impl MigratorTrait for Migrator {
             Box::new(m20261121_000003_preserve_speaker_withdrawal_timestamps::Migration),
             Box::new(m20261121_000001_add_event_agenda_items::Migration),
             Box::new(m20261122_141653_curated_registration_phase2_contract::Migration),
+            Box::new(m20261903_000001_add_event_announcements::Migration),
+            Box::new(m20261904_000001_add_user_speaker_profile_fields::Migration),
+            Box::new(m20261905_000001_add_user_totp_mfa::Migration),
+            Box::new(m20261906_000001_add_smtp_rate_limits::Migration),
+            Box::new(m20261907_000001_hard_delete_event_announcements::Migration),
+            Box::new(m20262001_000001_add_event_staff_assignments::Migration),
+            Box::new(m20262002_000001_add_email_suppressions_and_delivery_events::Migration),
+            Box::new(m20262003_000001_add_user_notifications::Migration),
+            Box::new(m20262004_000001_add_backup_runs_and_missing_indexes::Migration),
+            Box::new(m20262005_000001_add_knowledge_hub_and_certificates::Migration),
+            Box::new(m20262006_000001_add_http_rate_limits::Migration),
+            Box::new(m20262007_000001_add_event_intake_questions::Migration),
             Box::new(m20261123_121327_add_attendee_revoked_status::Migration),
             Box::new(m20261123_163915_user_sessions::Migration),
+            Box::new(m20261124_081709_add_wave5_core_features::Migration),
+            Box::new(m20261124_081737_add_wave5_engagement_and_hard_delete::Migration),
             // inject-above (do not remove this comment)
         ]
     }

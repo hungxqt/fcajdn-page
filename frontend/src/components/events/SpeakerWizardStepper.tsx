@@ -7,6 +7,7 @@ import { Input } from '../ui/Input';
 import { Label } from '../ui/Label';
 import { TextareaField, TextInput } from '../ui/FormFields';
 import { parseTagsInput } from '../../lib/validation';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import type { SubmissionPayload } from '../../types/api';
 
 interface DraftState {
@@ -38,13 +39,30 @@ function firstErrorId(errors: Record<string, string>): string | undefined {
 }
 
 export function SpeakerWizardStepper({
-  eventId, userId, deadline, windowOpen, registrationOpen, submitting, formError, fieldErrors, onSubmit, onCancel,
+  eventId,
+  userId,
+  defaultSpeakerBio = '',
+  initialTopicTitle = '',
+  showSaveAsDefaultBio = false,
+  deadline,
+  windowOpen,
+  registrationOpen,
+  hasIntakeQuestions = false,
+  submitting,
+  formError,
+  fieldErrors,
+  onSubmit,
+  onCancel,
 }: {
   eventId: string;
   userId: string;
+  defaultSpeakerBio?: string | null;
+  initialTopicTitle?: string;
+  showSaveAsDefaultBio?: boolean;
   deadline: string | null;
   windowOpen: boolean;
   registrationOpen: boolean;
+  hasIntakeQuestions?: boolean;
   submitting: boolean;
   formError: string | null;
   fieldErrors: Record<string, string>;
@@ -52,19 +70,49 @@ export function SpeakerWizardStepper({
   onCancel: () => void;
 }) {
   const storageKey = `fcaj:speaker-draft:${eventId}:${userId}`;
+  const defaultBioClean = defaultSpeakerBio ?? '';
   const [step, setStep] = useState(1);
   const [draft, setDraft] = useState<DraftState>(() => {
     try {
       const stored = localStorage.getItem(storageKey);
-      return stored ? { ...EMPTY_DRAFT, ...JSON.parse(stored) as Partial<DraftState> } : EMPTY_DRAFT;
-    } catch { return EMPTY_DRAFT; }
+      if (stored) {
+        const parsed = JSON.parse(stored) as Partial<DraftState>;
+        return {
+          ...EMPTY_DRAFT,
+          ...parsed,
+          topic_title: parsed.topic_title || initialTopicTitle,
+          speaker_bio: parsed.speaker_bio || defaultBioClean,
+        };
+      }
+      return { ...EMPTY_DRAFT, topic_title: initialTopicTitle, speaker_bio: defaultBioClean };
+    } catch {
+      return { ...EMPTY_DRAFT, topic_title: initialTopicTitle, speaker_bio: defaultBioClean };
+    }
   });
+  const [saveAsDefaultBio, setSaveAsDefaultBio] = useState(false);
   const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
   const [saveStatus, setSaveStatus] = useState('');
   const [saveFailed, setSaveFailed] = useState(false);
   const [consent, setConsent] = useState(false);
   const [attemptedSubmit, setAttemptedSubmit] = useState(false);
   const isClosed = !windowOpen;
+  const hasUnsavedDraft =
+    !isClosed &&
+    Boolean(
+      draft.topic_title.trim() ||
+        draft.topic_description.trim() ||
+        draft.tagsRaw.trim() ||
+        draft.estimated_duration_minutes ||
+        draft.speaker_bio !== defaultBioClean ||
+        draft.speaker_share_slides ||
+        draft.apply_as_attendee ||
+        draft.notes_to_admin.trim() ||
+        saveAsDefaultBio ||
+        consent,
+    );
+  const { dialog: unsavedDialog, bypassNextNavigation } = useUnsavedChangesGuard(
+    hasUnsavedDraft && !submitting,
+  );
 
   const update = <K extends keyof DraftState>(key: K, value: DraftState[K]) => {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -126,6 +174,7 @@ export function SpeakerWizardStepper({
     const first = firstErrorId(errors);
     if (first) { setStep(first === 'notes_to_admin' || first === 'consent' ? 3 : first.startsWith('topic') || first === 'tagsRaw' || first === 'estimated_duration_minutes' ? 1 : 2); window.setTimeout(() => document.getElementById(first)?.focus()); return; }
     if (isClosed) return;
+    bypassNextNavigation();
     const submitted = await onSubmit({
       topic_title: draft.topic_title.trim(),
       topic_description: draft.topic_description.trim() || null,
@@ -133,6 +182,9 @@ export function SpeakerWizardStepper({
       estimated_duration_minutes: draft.estimated_duration_minutes ? Number(draft.estimated_duration_minutes) : null,
       speaker_bio: draft.speaker_bio.trim() || null,
       speaker_share_slides: draft.speaker_share_slides,
+      ...(showSaveAsDefaultBio && saveAsDefaultBio && draft.speaker_bio.trim()
+        ? { save_as_default_bio: true }
+        : {}),
       apply_as_attendee: draft.apply_as_attendee && registrationOpen,
       notes_to_admin: draft.notes_to_admin.trim() || null,
     });
@@ -174,11 +226,44 @@ export function SpeakerWizardStepper({
         </div>
       ) : step === 2 ? (
         <div className="ui-flex ui-flex-col ui-gap-4">
-          <TextareaField id="speaker_bio" label="Speaker bio" rows={6} maxLength={2000} value={draft.speaker_bio} onChange={(event) => update('speaker_bio', event.target.value)} error={errors.speaker_bio} />
+          <TextareaField
+            id="speaker_bio"
+            label="Speaker bio"
+            rows={6}
+            maxLength={2000}
+            value={draft.speaker_bio}
+            onChange={(event) => update('speaker_bio', event.target.value)}
+            error={errors.speaker_bio}
+            hint={
+              defaultBioClean
+                ? 'Pre-filled from your default speaker profile. You can customize it for this event.'
+                : 'Published alongside your talk after approval.'
+            }
+          />
+          {showSaveAsDefaultBio ? (
+            <div className="ui-flex ui-items-start ui-gap-3">
+              <Input
+                type="checkbox"
+                className="size-7 min-w-7 shrink-0 p-0 w-auto accent-action-primary"
+                id="save_as_default_bio"
+                checked={saveAsDefaultBio}
+                disabled={!draft.speaker_bio.trim() || submitting}
+                onChange={(event) => setSaveAsDefaultBio(event.target.checked)}
+              />
+              <Label htmlFor="save_as_default_bio">
+                Save this bio as my default speaker bio for future events
+              </Label>
+            </div>
+          ) : null}
           <Card compact className="ui-flex ui-flex-col ui-gap-4">
             <div className="ui-flex ui-items-start ui-gap-3"><Input type="checkbox" className="size-7 min-w-7 shrink-0 p-0 w-auto accent-action-primary" id="speaker_share_slides" checked={draft.speaker_share_slides} onChange={(event) => update('speaker_share_slides', event.target.checked)} /><Label htmlFor="speaker_share_slides">Share slides with confirmed attendees</Label></div>
             <div className="ui-flex ui-items-start ui-gap-3"><Input type="checkbox" className="size-7 min-w-7 shrink-0 p-0 w-auto accent-action-primary" id="apply_as_attendee" checked={draft.apply_as_attendee} disabled={!registrationOpen} onChange={(event) => update('apply_as_attendee', event.target.checked)} /><Label htmlFor="apply_as_attendee">Also apply to attend this event</Label></div>
             <p className="ui-m-0 text-sm text-text-muted">This creates a separate attendee application for admin review now. Its outcome is independent of your speaker proposal.</p>
+            {draft.apply_as_attendee && hasIntakeQuestions ? (
+              <p className="ui-m-0 text-xs text-text-muted">
+                Note: If this event has custom attendee intake questions, submit your speaker proposal first and complete or update attendee intake details on the event page if prompted.
+              </p>
+            ) : null}
             {!registrationOpen ? <p className="ui-m-0 text-sm text-text-muted">The attendee application window is closed.</p> : null}
           </Card>
         </div>
@@ -223,6 +308,7 @@ export function SpeakerWizardStepper({
         <Button size="lg" variant="secondary" onClick={step === 1 ? onCancel : () => setStep((current) => current - 1)}>{step === 1 ? 'Cancel' : 'Back'}</Button>
         {step < 3 ? <Button size="lg" onClick={continueStep}>Continue</Button> : <Button size="lg" type="submit" loading={submitting} disabled={isClosed} aria-disabled={isClosed || undefined}>Submit a talk</Button>}
       </div>
+      {unsavedDialog}
     </form>
   );
 }

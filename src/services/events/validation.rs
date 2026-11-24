@@ -72,6 +72,10 @@ pub struct EventPatch {
     pub speaker_materials_closes_at: Option<Option<DateTime<Utc>>>,
     pub max_speakers: Option<Option<i32>>,
     pub speaker_id: Option<Option<String>>,
+    pub series_id: Option<Option<String>>,
+    pub topic_tags: Option<Vec<String>>,
+    pub qa_enabled: Option<bool>,
+    pub qa_require_check_in: Option<bool>,
 }
 
 /// Collects field errors so one response can report several broken rules.

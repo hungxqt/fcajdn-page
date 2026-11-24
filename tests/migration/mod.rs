@@ -8,3 +8,4 @@ pub mod tc_mig_v110;
 pub mod tc_mig_v17;
 pub mod tc_mig_v18;
 pub mod tc_mig_v18_notifications;
+pub mod tc_mig_wave5;

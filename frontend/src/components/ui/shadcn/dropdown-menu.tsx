@@ -4,7 +4,7 @@ import { DropdownMenu as Primitive } from 'radix-ui';
 import { cn } from '@/lib/utils';
 
 const itemClass = 'relative ui-flex min-h-8 cursor-default select-none ui-items-center ui-gap-2 rounded-md px-3 py-2 font-sans ui-text-sm text-text-default outline-hidden focus:bg-surface-muted focus:shadow-focus data-disabled:pointer-events-none data-disabled:opacity-50';
-function DropdownMenu(props: React.ComponentProps<typeof Primitive.Root>) { return <Primitive.Root data-slot="dropdown-menu" {...props} />; }
+function DropdownMenu({ modal = false, ...props }: React.ComponentProps<typeof Primitive.Root>) { return <Primitive.Root modal={modal} data-slot="dropdown-menu" {...props} />; }
 function DropdownMenuPortal(props: React.ComponentProps<typeof Primitive.Portal>) { return <Primitive.Portal data-slot="dropdown-menu-portal" {...props} />; }
 function DropdownMenuTrigger(props: React.ComponentProps<typeof Primitive.Trigger>) { return <Primitive.Trigger data-slot="dropdown-menu-trigger" {...props} />; }
 function DropdownMenuContent({ className, sideOffset = 6, ...props }: React.ComponentProps<typeof Primitive.Content>) { return <Primitive.Portal><Primitive.Content sideOffset={sideOffset} className={cn('glass-strong z-50 min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) box-border overflow-y-auto rounded-md border border-solid border-glass-border p-1 shadow-overlay outline-hidden data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 motion-reduce:animate-none motion-reduce:transition-none', className)} data-slot="dropdown-menu-content" {...props} /></Primitive.Portal>; }

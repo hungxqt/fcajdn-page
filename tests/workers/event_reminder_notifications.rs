@@ -187,7 +187,10 @@ async fn event_reminder_24h_fans_out_to_confirmed_participants_and_enforces_stal
 
         // Delivers cleanly with event URL, zero List-Unsubscribe, and zero online_url leak.
         let mail = match prepare(&w.ctx, email_ids[0]).await {
-            Prepared::Ready(m) => *m,
+            Prepared::Ready(m) => {
+                assert!(m.extra_headers.is_empty());
+                m.email
+            }
             other => panic!("expected Ready, got {other:?}"),
         };
         assert!(mail.subject.starts_with("[FCAJ] Reminder: "), "{}", mail.subject);

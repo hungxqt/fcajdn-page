@@ -146,6 +146,9 @@ mod tests {
             mail: MailSettings {
                 from: "Event Platform <no-reply@example.test>".to_string(),
                 domain: "example.test".to_string(),
+                webhook_enabled: false,
+                webhook_secret: crate::settings::Secret::default(),
+                webhook_replay_window_seconds: 300,
                 contact_url: CONTACT.to_string(),
             },
             auth: AuthSettings {
@@ -155,6 +158,13 @@ mod tests {
                 password_reset_ttl_minutes: 30,
                 email_resend_cooldown_seconds: 60,
                 auth_request_max_age_minutes: 60,
+                mfa_encryption_key: crate::settings::Secret::new(
+                    crate::settings::TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER,
+                ),
+                mfa_issuer: "EventHub".to_string(),
+                mfa_challenge_ttl_seconds: 300,
+                mfa_setup_ttl_minutes: 30,
+                unverified_reclaim_after_minutes: 1440,
             },
             auth_email: AuthEmailSettings {
                 max_retries: 3,
@@ -171,6 +181,13 @@ mod tests {
             feedback: Default::default(),
             admin_manual_email: Default::default(),
             auth_session: Default::default(),
+            seo: Default::default(),
+            announcements: Default::default(),
+            metrics: Default::default(),
+            event_staff: Default::default(),
+            http_rate_limit: Default::default(),
+            calendar_feeds: Default::default(),
+            live_interaction: Default::default(),
         }
     }
 

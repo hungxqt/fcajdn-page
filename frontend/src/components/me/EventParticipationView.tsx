@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Calendar, Clock, ExternalLink, Info, MapPin, MessageSquare, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Award, Calendar, Clock, ExternalLink, Info, MapPin, MessageSquare, RefreshCw } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { CancelRegistrationModal } from '../participations/CancelRegistrationModal';
+import { IntakeAnswersList } from '../events/IntakeAnswersList';
+import { EventPersonalRecapCard } from './EventPersonalRecapCard';
 import { ActiveTicketHero } from '../tickets/ActiveTicketHero';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
@@ -13,6 +15,7 @@ import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventCardDate, formatEventLocation, formatEventTimeRange } from '../../lib/eventFormat';
 import { findMyEvent, type AttendeeEntry, type MyEvent } from '../../lib/myEvents';
 import { registrationTone, submissionTone } from '../../lib/statusTone';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { EventView, RegistrationView, TicketView } from '../../types/api';
 import { AccountFrame } from './AccountFrame';
 
@@ -116,6 +119,9 @@ export function EventParticipationView() {
   const navigate = useNavigate();
   const { entries, loading, error, loadedAt, reload } = useMyEvents();
   const entry: MyEvent | null = useMemo(() => findMyEvent(entries, eventId), [entries, eventId]);
+  useDocumentTitle(entry ? `${entry.event.title} — My events` : null, {
+    fallbackTitle: 'My events',
+  });
   const attendee = entry?.attendee ?? null;
   const speaker = entry?.speaker ?? null;
   const registration = attendee?.registration ?? null;
@@ -373,6 +379,9 @@ export function EventParticipationView() {
                 <p className="ui-m-0 ui-mt-1 whitespace-pre-wrap break-words text-sm text-text-default">{registration.application.reason}</p>
               </div>
             ) : null}
+            {registration?.application?.answers?.length ? (
+              <IntakeAnswersList answers={registration.application.answers} />
+            ) : null}
             {canWithdraw || canCancel || canReapply ? (
               <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                 {canWithdraw && registration ? (
@@ -386,6 +395,16 @@ export function EventParticipationView() {
                     <Link to={`/events/${encodeURIComponent(event.id)}`}>Apply again</Link>
                   </Button>
                 ) : null}
+              </div>
+            ) : null}
+            {event.status === 'completed' && attendee.kind === 'registered' && checkedIn && registration?.id ? (
+              <div>
+                <Button asChild variant="outline" className="min-h-ext-48 w-full sm:w-auto">
+                  <Link to={`/me/participations/${encodeURIComponent(registration.id)}/certificate`}>
+                    <Award className="size-ext-16" aria-hidden="true" />
+                    View attendance certificate
+                  </Link>
+                </Button>
               </div>
             ) : null}
           </>
@@ -405,10 +424,22 @@ export function EventParticipationView() {
           <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
             <StatusPill tone={submissionTone(speaker.status)}>{speaker.label}</StatusPill>
           </div>
-          <div className="flex flex-col sm:block">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
             <Button asChild variant="outline" className="min-h-ext-48 w-full sm:w-auto">
               <Link to={`/me/submissions/${encodeURIComponent(speaker.submission.id)}`}>Manage proposal and slides</Link>
             </Button>
+            {event.status === 'completed' &&
+            speaker.submission.status === 'approved' &&
+            speaker.submission.participation_id ? (
+              <Button asChild variant="outline" className="min-h-ext-48 w-full sm:w-auto">
+                <Link
+                  to={`/me/participations/${encodeURIComponent(speaker.submission.participation_id)}/certificate`}
+                >
+                  <Award className="size-ext-16" aria-hidden="true" />
+                  View speaker certificate
+                </Link>
+              </Button>
+            ) : null}
           </div>
         </section>
       ) : null}
@@ -431,6 +462,8 @@ export function EventParticipationView() {
           ) : null}
         </div>
       ) : null}
+
+      <EventPersonalRecapCard eventId={event.id} eventStatus={event.status} />
 
       <CancelRegistrationModal
         target={cancelTarget}

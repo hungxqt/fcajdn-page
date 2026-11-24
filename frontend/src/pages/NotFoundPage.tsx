@@ -1,7 +1,9 @@
 import { Link } from 'react-router-dom';
 import { Card } from '../components/ui/Card';
+import { useDocumentTitle } from '../lib/useDocumentTitle';
 
 export function NotFoundPage() {
+  useDocumentTitle('Page not found');
   return (
     <div className="auth-container">
       <Card>

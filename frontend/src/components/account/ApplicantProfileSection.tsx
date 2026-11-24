@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
@@ -23,10 +23,18 @@ type ProfileForm = {
   facebook_url: string;
 };
 
+function asOccupationStatus(v: string | null | undefined): OccupationStatus | '' {
+  return v === 'student' || v === 'working' ? v : '';
+}
+
+function asCloudExperienceBand(v: string | null | undefined): CloudExperienceBand | '' {
+  return v === 'lt_1' || v === '1_3' || v === '3_5' || v === 'gt_5' ? v : '';
+}
+
 const initialProfile = (user: UserView): ProfileForm => ({
-  occupation_status: user.profile?.occupation_status ?? '',
+  occupation_status: asOccupationStatus(user.profile?.occupation_status),
   school_name: user.profile?.school_name ?? '',
-  cloud_experience_band: user.profile?.cloud_experience_band ?? '',
+  cloud_experience_band: asCloudExperienceBand(user.profile?.cloud_experience_band),
   job_title: user.profile?.job_title ?? '',
   company_name: user.profile?.company_name ?? '',
   linkedin_url: user.profile?.linkedin_url ?? '',
@@ -50,16 +58,44 @@ function validate(values: ProfileForm): Record<string, string> {
   return errors;
 }
 
-export function ApplicantProfileSection({ incomplete, next }: { incomplete: boolean; next: string | null }) {
+export function ApplicantProfileSection({
+  incomplete,
+  next,
+  onDirtyChange,
+}: {
+  incomplete: boolean;
+  next: string | null;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const { user, setUserDirectly } = useAuth();
   const navigate = useNavigate();
-  const [values, setValues] = useState<ProfileForm>(() => user ? initialProfile(user) : {
-    occupation_status: '', school_name: '', cloud_experience_band: '', job_title: '', company_name: '', linkedin_url: '', facebook_url: '',
-  });
+  const baseline = useMemo(
+    () =>
+      user
+        ? initialProfile(user)
+        : {
+            occupation_status: '' as const,
+            school_name: '',
+            cloud_experience_band: '' as const,
+            job_title: '',
+            company_name: '',
+            linkedin_url: '',
+            facebook_url: '',
+          },
+    [user],
+  );
+  const [values, setValues] = useState<ProfileForm>(baseline);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const dirty = Boolean(user && JSON.stringify(values) !== JSON.stringify(baseline));
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
+
   if (!user) return null;
 
   const update = <K extends keyof ProfileForm>(key: K, value: ProfileForm[K]) => {

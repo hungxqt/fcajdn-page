@@ -6,9 +6,11 @@ import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validatePassword } from '../../lib/validation';
 
 export function ResetPasswordPage() {
+  useDocumentTitle('Reset password');
   const [searchParams] = useSearchParams();
   const tokenFromUrl = searchParams.get('token')?.trim() ?? '';
 

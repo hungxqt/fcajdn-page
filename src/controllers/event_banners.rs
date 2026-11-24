@@ -229,7 +229,17 @@ async fn upload(
 
     let counts =
         events_service::load_admin_event_counts(&ctx, &current.actor, &result.event).await?;
-    let view = AdminEventView::from_counts(&result.event, counts).with_banner(Some(&result.banner));
+    let intake_questions = crate::models::event_intake_questions::Model::find_active_for_event(
+        &ctx.db,
+        result.event.id,
+    )
+    .await?
+    .iter()
+    .map(crate::views::intake_questions::IntakeQuestionView::from)
+    .collect();
+    let view = AdminEventView::from_counts(&result.event, counts)
+        .with_banner(Some(&result.banner))
+        .with_intake_questions(intake_questions);
     json_with_etag_no_store(&view, &result.etag)
 }
 
@@ -269,7 +279,17 @@ async fn remove(
 
     let counts =
         events_service::load_admin_event_counts(&ctx, &current.actor, &result.event).await?;
-    let view = AdminEventView::from_counts(&result.event, counts).with_banner(None);
+    let intake_questions = crate::models::event_intake_questions::Model::find_active_for_event(
+        &ctx.db,
+        result.event.id,
+    )
+    .await?
+    .iter()
+    .map(crate::views::intake_questions::IntakeQuestionView::from)
+    .collect();
+    let view = AdminEventView::from_counts(&result.event, counts)
+        .with_banner(None)
+        .with_intake_questions(intake_questions);
     json_with_etag_no_store(&view, &result.etag)
 }
 

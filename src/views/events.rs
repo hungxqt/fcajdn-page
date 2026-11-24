@@ -3,24 +3,27 @@
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
-    authz::policies,
+    authz::{policies, EventStaffRole},
     models::_entities::{event_banners, events},
     services::events::{AdminEventCounts, AdminEventRow},
     views::common::rfc3339,
+    views::event_series::EventSeriesSummaryView,
 };
 
 /// Public metadata for an active event cover banner (`API-14`, `API-15`, `API-30..32`, `API-89..90`,
 /// Finding 7 §3.1). Never exposes `object_key`, `sha256`, or `uploaded_by`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct EventBannerView {
     pub id: Uuid,
     pub url: String,
     pub content_type: String,
     pub width: i32,
     pub height: i32,
+    #[ts(type = "number")]
     pub size_bytes: i64,
     pub updated_at: String,
 }
@@ -45,23 +48,24 @@ impl EventBannerView {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct LocationView {
     #[serde(rename = "type")]
+    #[ts(type = "'in_person' | 'online' | 'hybrid'")]
     pub kind: String,
     pub venue_name: Option<String>,
     pub venue_address: Option<String>,
     pub online_url: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct SpeakerApplicationWindowView {
     pub enabled: bool,
     pub closes_at: Option<String>,
     pub is_open: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct RegistrationWindowView {
     pub opens_at: Option<String>,
     pub closes_at: Option<String>,
@@ -103,39 +107,47 @@ fn build_speaker_application_window(
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct ViewerParticipationView {
     #[serde(rename = "type")]
+    #[ts(type = "'attendee' | 'speaker' | 'co_speaker'")]
     pub kind: String,
+    #[ts(
+        type = "'pending' | 'registered' | 'rejected' | 'cancelled' | 'approved' | 'withdrawn' | 'revision_requested' | 'revoked'"
+    )]
     pub status: String,
     pub effective_status: String,
+    pub participation_id: Uuid,
+    pub checked_in: bool,
     pub registration_id: Option<Uuid>,
     pub submission_id: Option<Uuid>,
 }
 
-/// The viewer's attendee and speaker participations for one event (they are independent, `INV-03`).
+/// The viewer's attendee, speaker, and co-speaker participations for one event (`INV-03`).
 #[derive(Debug, Clone, Default)]
 pub struct ViewerParticipations {
     pub attendee: Option<ViewerParticipationView>,
     pub speaker: Option<ViewerParticipationView>,
+    pub co_speaker: Option<ViewerParticipationView>,
 }
 
 impl ViewerParticipations {
     /// The single participation legacy clients read from `viewer.participation`: an approved
-    /// speaker first (its QR is the only valid ticket), then the attendee side, then the speaker side.
+    /// speaker first, then approved co-speaker, then attendee, then non-approved speaker.
     #[must_use]
     pub fn primary(&self) -> Option<&ViewerParticipationView> {
-        match (&self.attendee, &self.speaker) {
-            (_, Some(s)) if s.status == "approved" => Some(s),
-            (Some(a), _) => Some(a),
-            (None, s) => s.as_ref(),
+        match (&self.attendee, &self.speaker, &self.co_speaker) {
+            (_, Some(s), _) if s.status == "approved" => Some(s),
+            (_, _, Some(cs)) if cs.status == "approved" => Some(cs),
+            (Some(a), _, _) => Some(a),
+            (None, s, _) => s.as_ref(),
         }
     }
 
     /// `(type, applicant-visible status)` pairs for the admission-granting policies.
     #[must_use]
     pub fn pairs(&self) -> Vec<(&str, &str)> {
-        [&self.attendee, &self.speaker]
+        [&self.attendee, &self.speaker, &self.co_speaker]
             .into_iter()
             .flatten()
             .map(|p| (p.kind.as_str(), p.status.as_str()))
@@ -143,20 +155,24 @@ impl ViewerParticipations {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct ViewerView {
     pub participation: Option<ViewerParticipationView>,
     pub attendee_participation: Option<ViewerParticipationView>,
     pub speaker_participation: Option<ViewerParticipationView>,
+    pub co_speaker_participation: Option<ViewerParticipationView>,
     pub can_manage: bool,
+    /// Wave 4 (`Finding 23`, `API-15`): scoped per-event role held by a non-Admin caller (`null` otherwise).
+    pub staff_role: Option<EventStaffRole>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct EventView {
     pub id: Uuid,
     pub title: String,
     pub description: String,
     pub selection_criteria_note: Option<String>,
+    #[ts(type = "'draft' | 'published' | 'cancelled' | 'completed'")]
     pub status: String,
     pub starts_at: String,
     pub ends_at: String,
@@ -177,6 +193,15 @@ pub struct EventView {
     pub published_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub cancellation_reason: Option<String>,
+    pub has_recap: bool,
+    pub has_recording: bool,
+    pub recap_markdown: Option<String>,
+    pub recording_url: Option<String>,
+    pub series: Option<EventSeriesSummaryView>,
+    pub topic_tags: Vec<String>,
+    pub qa_enabled: bool,
+    pub qa_require_check_in: bool,
+    pub intake_questions: Vec<crate::views::intake_questions::IntakeQuestionView>,
     pub created_at: String,
     pub updated_at: String,
     pub viewer: Option<ViewerView>,
@@ -204,7 +229,9 @@ impl EventView {
                 participation: viewer_participations.primary().cloned(),
                 attendee_participation: viewer_participations.attendee.clone(),
                 speaker_participation: viewer_participations.speaker.clone(),
+                co_speaker_participation: viewer_participations.co_speaker.clone(),
                 can_manage: viewer_is_admin,
+                staff_role: None,
             })
         };
 
@@ -239,10 +266,36 @@ impl EventView {
             published_at: event.published_at.map(rfc3339),
             cancelled_at: event.cancelled_at.map(rfc3339),
             cancellation_reason: event.cancellation_reason.clone(),
+            has_recap: event.recap_markdown.is_some(),
+            has_recording: event.recording_url.is_some(),
+            recap_markdown: event.recap_markdown.clone(),
+            recording_url: event.recording_url.clone(),
+            series: None,
+            topic_tags: event.topic_tags.clone(),
+            qa_enabled: event.qa_enabled,
+            qa_require_check_in: event.qa_require_check_in,
+            intake_questions: Vec::new(),
             created_at: rfc3339(event.created_at),
             updated_at: rfc3339(event.updated_at),
             viewer,
         }
+    }
+
+    /// Attach series summary metadata (`Finding 34`).
+    #[must_use]
+    pub fn with_series(mut self, series: Option<EventSeriesSummaryView>) -> Self {
+        self.series = series;
+        self
+    }
+
+    /// Attach active intake question definitions (`Finding 29`, `API-15`).
+    #[must_use]
+    pub fn with_intake_questions(
+        mut self,
+        intake_questions: Vec<crate::views::intake_questions::IntakeQuestionView>,
+    ) -> Self {
+        self.intake_questions = intake_questions;
+        self
     }
 
     /// Attach an active `event_banners::Model` (if any) to this `EventView`.
@@ -258,14 +311,24 @@ impl EventView {
     pub fn with_active_banner(self, banner: Option<&event_banners::Model>) -> Self {
         self.with_banner(banner)
     }
+
+    /// Attach the viewer's scoped event staff role (`Finding 23`, `API-15`).
+    #[must_use]
+    pub fn with_staff_role(mut self, staff_role: Option<EventStaffRole>) -> Self {
+        if let Some(ref mut viewer) = self.viewer {
+            viewer.staff_role = staff_role;
+        }
+        self
+    }
 }
 
 /// A list item: `EventView` without `description` and `viewer`; `location.online_url` is always
 /// `null` (design 8.6.1), the link only travels in the detail view.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct EventSummaryView {
     pub id: Uuid,
     pub title: String,
+    #[ts(type = "'draft' | 'published' | 'cancelled' | 'completed'")]
     pub status: String,
     pub starts_at: String,
     pub ends_at: String,
@@ -286,6 +349,10 @@ pub struct EventSummaryView {
     pub published_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub cancellation_reason: Option<String>,
+    pub has_recap: bool,
+    pub has_recording: bool,
+    pub series: Option<EventSeriesSummaryView>,
+    pub topic_tags: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -325,9 +392,20 @@ impl EventSummaryView {
             published_at: event.published_at.map(rfc3339),
             cancelled_at: event.cancelled_at.map(rfc3339),
             cancellation_reason: event.cancellation_reason.clone(),
+            has_recap: event.recap_markdown.is_some(),
+            has_recording: event.recording_url.is_some(),
+            series: None,
+            topic_tags: event.topic_tags.clone(),
             created_at: rfc3339(event.created_at),
             updated_at: rfc3339(event.updated_at),
         }
+    }
+
+    /// Attach series summary metadata (`Finding 34`).
+    #[must_use]
+    pub fn with_series(mut self, series: Option<EventSeriesSummaryView>) -> Self {
+        self.series = series;
+        self
     }
 
     /// Fill the real `registered_count` and `seats_remaining` for an Admin list item; public list
@@ -356,11 +434,14 @@ impl EventSummaryView {
 
 /// Admin detail view (`API-31`, `API-32`, `API-34`, `API-35`): `EventView` (with the real
 /// `registered_count`) plus the room limit and pending-queue counts.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminEventView {
     #[serde(flatten)]
     pub event: EventView,
     pub venue_capacity_limit: i32,
+    #[ts(type = "number")]
+    pub stale_pending_count: i64,
+    #[ts(type = "number")]
     pub pending_application_count: i64,
     pub finalized_at: Option<String>,
 }
@@ -371,6 +452,7 @@ impl AdminEventView {
         Self {
             event: EventView::new(event, true, ViewerParticipations::default(), false),
             venue_capacity_limit: event.venue_capacity_limit,
+            stale_pending_count: counts.stale_pending_count,
             pending_application_count: counts.pending_application_count,
             finalized_at: event.finalized_at.map(rfc3339),
         }
@@ -382,6 +464,7 @@ impl AdminEventView {
             event,
             AdminEventCounts {
                 pending_application_count,
+                stale_pending_count: 0,
             },
         )
     }
@@ -398,14 +481,34 @@ impl AdminEventView {
     pub fn with_active_banner(self, banner: Option<&event_banners::Model>) -> Self {
         self.with_banner(banner)
     }
+
+    /// Attach active intake question definitions (`Finding 29`, `API-31..35`, `API-96`).
+    #[must_use]
+    pub fn with_intake_questions(
+        mut self,
+        intake_questions: Vec<crate::views::intake_questions::IntakeQuestionView>,
+    ) -> Self {
+        self.event = self.event.with_intake_questions(intake_questions);
+        self
+    }
+
+    /// Attach series summary metadata (`Finding 34`).
+    #[must_use]
+    pub fn with_series(mut self, series: Option<EventSeriesSummaryView>) -> Self {
+        self.event = self.event.with_series(series);
+        self
+    }
 }
 
 /// Admin list item (`API-30`): `EventSummaryView` plus the room limit and pending-queue counts.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminEventSummaryView {
     #[serde(flatten)]
     pub event: EventSummaryView,
     pub venue_capacity_limit: i32,
+    #[ts(type = "number")]
+    pub stale_pending_count: i64,
+    #[ts(type = "number")]
     pub pending_application_count: i64,
     pub finalized_at: Option<String>,
 }
@@ -416,6 +519,7 @@ impl AdminEventSummaryView {
         Self {
             event: EventSummaryView::new(&row.event).with_admin_counts(&row.event),
             venue_capacity_limit: row.event.venue_capacity_limit,
+            stale_pending_count: row.stale_pending_count,
             pending_application_count: row.pending_application_count,
             finalized_at: row.event.finalized_at.map(rfc3339),
         }
@@ -426,6 +530,7 @@ impl AdminEventSummaryView {
         Self {
             event: EventSummaryView::new(event).with_admin_counts(event),
             venue_capacity_limit: event.venue_capacity_limit,
+            stale_pending_count: 0,
             pending_application_count,
             finalized_at: event.finalized_at.map(rfc3339),
         }
@@ -442,5 +547,12 @@ impl AdminEventSummaryView {
     #[must_use]
     pub fn with_active_banner(self, banner: Option<&event_banners::Model>) -> Self {
         self.with_banner(banner)
+    }
+
+    /// Attach series summary metadata (`Finding 34`).
+    #[must_use]
+    pub fn with_series(mut self, series: Option<EventSeriesSummaryView>) -> Self {
+        self.event = self.event.with_series(series);
+        self
     }
 }

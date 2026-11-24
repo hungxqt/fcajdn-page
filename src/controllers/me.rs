@@ -8,6 +8,7 @@ use axum::{
 };
 use loco_rs::prelude::*;
 use serde::Deserialize;
+use uuid::Uuid;
 use validator::Validate;
 
 use crate::{
@@ -15,24 +16,29 @@ use crate::{
     extractors::{
         current_user::CurrentUser,
         valid_json::{
-            normalized_email, single_line_double_option, single_line_nonempty_opt, single_line_opt,
-            ValidJson,
+            https_required, multi_line_nonempty_double_option, normalized_email,
+            single_line_double_option, single_line_nonempty_double_option,
+            single_line_nonempty_opt, single_line_opt, ValidJson,
         },
     },
     models::{
-        user_avatars,
+        user_avatars, user_recovery_codes, user_sessions,
         users::{
-            ProfilePatch, NAME_MAX_LENGTH, NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH,
-            PASSWORD_MIN_LENGTH,
+            ProfilePatch, DEFAULT_SPEAKER_BIO_MAX_LENGTH, HEADLINE_MAX_LENGTH, NAME_MAX_LENGTH,
+            NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, PROFILE_URL_MAX_LENGTH,
         },
     },
-    services::{cookies, email_ownership_policies, identity},
+    services::{
+        cookies, data_export, email_ownership_policies,
+        http_rate_limit::{self, RateLimitScope},
+        identity, totp_mfa,
+    },
     settings::AppSettings,
     views::{
-        auth::{LoginResponse, MessageResponse},
+        auth::{LoginResponse, MessageResponse, TotpEnableResponse, TotpSetupResponse},
         users::{
-            EmailChangeRequestResponse, EmailOwnershipConfirmResponse, EmailOwnershipPolicyView,
-            UserView,
+            ActiveSessionView, ActiveSessionsListResponse, EmailChangeRequestResponse,
+            EmailOwnershipConfirmResponse, EmailOwnershipPolicyView, UserView,
         },
     },
 };
@@ -42,15 +48,18 @@ const EMAIL_OWNERSHIP_REQUEST_MESSAGE: &str =
 const EMAIL_CHANGE_REQUEST_MESSAGE: &str =
     "Instructions to confirm the email change have been sent to the new email address.";
 
-#[derive(Deserialize, Validate)]
+#[derive(Debug, Default, Deserialize)]
 pub struct UpdateMeParams {
     #[serde(default, deserialize_with = "single_line_opt")]
-    #[validate(length(
-        min = NAME_MIN_LENGTH,
-        max = NAME_MAX_LENGTH,
-        message = "The name must be between 2 and 100 characters."
-    ))]
     pub name: Option<String>,
+    #[serde(default, deserialize_with = "single_line_nonempty_double_option")]
+    pub headline: Option<Option<String>>,
+    #[serde(default, deserialize_with = "multi_line_nonempty_double_option")]
+    pub default_speaker_bio: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_nonempty_double_option")]
+    pub github_url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_nonempty_double_option")]
+    pub website_url: Option<Option<String>>,
     /// Profile fields (plan 2.9). Absent leaves the column alone; `null` or an empty string
     /// clears it. Shape rules live in `ProfilePatch::violations`.
     #[serde(default, deserialize_with = "single_line_double_option")]
@@ -67,6 +76,58 @@ pub struct UpdateMeParams {
     pub linkedin_url: Option<Option<String>>,
     #[serde(default, deserialize_with = "single_line_double_option")]
     pub facebook_url: Option<Option<String>>,
+}
+
+#[derive(Validate)]
+struct ValidatedUpdateMe<'a> {
+    #[validate(length(
+        min = NAME_MIN_LENGTH,
+        max = NAME_MAX_LENGTH,
+        message = "The name must be between 2 and 100 characters."
+    ))]
+    name: Option<&'a str>,
+    #[validate(length(
+        min = 1,
+        max = HEADLINE_MAX_LENGTH,
+        message = "Tiêu đề giới thiệu không được vượt quá 160 ký tự."
+    ))]
+    headline: Option<&'a str>,
+    #[validate(length(
+        min = 1,
+        max = DEFAULT_SPEAKER_BIO_MAX_LENGTH,
+        message = "Tiểu sử diễn giả mặc định không được vượt quá 2000 ký tự."
+    ))]
+    default_speaker_bio: Option<&'a str>,
+    #[validate(
+        length(
+            max = PROFILE_URL_MAX_LENGTH,
+            message = "Liên kết GitHub không được vượt quá 512 ký tự."
+        ),
+        url(message = "Liên kết GitHub phải là một URL hợp lệ."),
+        custom(function = "https_required")
+    )]
+    github_url: Option<&'a str>,
+    #[validate(
+        length(
+            max = PROFILE_URL_MAX_LENGTH,
+            message = "Liên kết trang web không được vượt quá 512 ký tự."
+        ),
+        url(message = "Liên kết trang web phải là một URL hợp lệ."),
+        custom(function = "https_required")
+    )]
+    website_url: Option<&'a str>,
+}
+
+impl Validate for UpdateMeParams {
+    fn validate(&self) -> std::result::Result<(), validator::ValidationErrors> {
+        validator::Validate::validate(&ValidatedUpdateMe {
+            name: self.name.as_deref(),
+            headline: self.headline.as_ref().and_then(|v| v.as_deref()),
+            default_speaker_bio: self.default_speaker_bio.as_ref().and_then(|v| v.as_deref()),
+            github_url: self.github_url.as_ref().and_then(|v| v.as_deref()),
+            website_url: self.website_url.as_ref().and_then(|v| v.as_deref()),
+        })
+    }
 }
 
 impl UpdateMeParams {
@@ -139,6 +200,34 @@ pub struct DeactivateAccountParams {
     pub reason: Option<String>,
 }
 
+/// No `Debug` derive: holds `current_password`.
+#[derive(Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct SetupTotpParams {
+    #[validate(length(min = 1, max = 128))]
+    pub current_password: String,
+}
+
+/// No `Debug` derive: holds a TOTP code.
+#[derive(Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct EnableTotpParams {
+    #[validate(length(min = 1, max = 16))]
+    pub code: String,
+}
+
+/// No `Debug` derive: holds `current_password` and second-factor TOTP/recovery code.
+#[derive(Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct DisableTotpParams {
+    #[validate(length(min = 1, max = 128))]
+    pub current_password: String,
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub recovery_code: Option<String>,
+}
+
 fn map_me_err(err: AppError) -> Result<Response> {
     if let AppError::RateLimited {
         retry_after_seconds,
@@ -166,13 +255,19 @@ fn map_me_err(err: AppError) -> Result<Response> {
 async fn show(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Response> {
     let settings = AppSettings::get(&ctx)?;
     let avatar = user_avatars::Model::find_active_for_user(&ctx.db, current.user.id).await?;
+    let mut view = UserView::with_avatar_and_ttl(
+        &current.user,
+        avatar.as_ref(),
+        settings.auth.email_verification_ttl_hours,
+    );
+    if current.user.mfa_enabled_at.is_some() {
+        let remaining =
+            user_recovery_codes::Model::count_available_for_user(&ctx.db, current.user.id).await?;
+        view = view.with_mfa_recovery_codes_remaining(remaining);
+    }
     format::render()
         .header("Cache-Control", "no-store")
-        .json(UserView::with_avatar_and_ttl(
-            &current.user,
-            avatar.as_ref(),
-            settings.auth.email_verification_ttl_hours,
-        ))
+        .json(view)
 }
 
 /// `PATCH /api/v1/me` (#9).
@@ -184,7 +279,19 @@ async fn update(
 ) -> Result<Response> {
     let settings = AppSettings::get(&ctx)?;
     let patch = params.profile_patch();
-    let user = identity::update_profile(&ctx, &current.actor, params.name, &patch).await?;
+    let user = identity::update_profile(
+        &ctx,
+        &current.actor,
+        params.name,
+        &patch,
+        &identity::SpeakerProfilePatch {
+            headline: params.headline,
+            default_speaker_bio: params.default_speaker_bio,
+            github_url: params.github_url,
+            website_url: params.website_url,
+        },
+    )
+    .await?;
     let avatar = user_avatars::Model::find_active_for_user(&ctx.db, user.id).await?;
     format::json(UserView::with_avatar_and_ttl(
         &user,
@@ -200,6 +307,12 @@ async fn change_password(
     current: CurrentUser,
     ValidJson(params): ValidJson<ChangePasswordParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
     let settings = AppSettings::get(&ctx)?;
     let result = identity::change_password(
         &ctx,
@@ -223,6 +336,12 @@ async fn request_email_ownership(
     current: CurrentUser,
     ValidJson(params): ValidJson<EmailOwnershipRequestParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
     identity::request_email_ownership(
         &ctx,
         &current.actor,
@@ -244,6 +363,12 @@ async fn confirm_email_ownership(
     current: CurrentUser,
     ValidJson(params): ValidJson<EmailOwnershipConfirmParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
     let user = identity::confirm_email_ownership(
         &ctx,
         &current.actor,
@@ -275,6 +400,12 @@ async fn request_email_change(
     current: CurrentUser,
     ValidJson(params): ValidJson<EmailChangeRequestParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
     let settings = AppSettings::get(&ctx)?;
     match identity::request_email_change(
         &ctx,
@@ -309,6 +440,12 @@ async fn confirm_email_change(
     current: CurrentUser,
     ValidJson(params): ValidJson<EmailChangeConfirmParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
     let settings = AppSettings::get(&ctx)?;
     let result = identity::confirm_email_change(
         &ctx,
@@ -350,6 +487,12 @@ async fn deactivate_account(
     current: CurrentUser,
     ValidJson(params): ValidJson<DeactivateAccountParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
     let settings = AppSettings::get(&ctx)?;
     identity::deactivate_account(
         &ctx,
@@ -368,12 +511,173 @@ async fn deactivate_account(
     Ok(response)
 }
 
+/// `POST /api/v1/me/mfa/totp/setup` (`API-113`).
+#[debug_handler]
+async fn setup_totp(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    ValidJson(params): ValidJson<SetupTotpParams>,
+) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
+    let details = totp_mfa::setup_totp(
+        &ctx,
+        &current.actor,
+        current.user.token_version,
+        &params.current_password,
+    )
+    .await?;
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(TotpSetupResponse::from(details))
+}
+
+/// `POST /api/v1/me/mfa/totp/enable` (`API-114`).
+#[debug_handler]
+async fn enable_totp(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    ValidJson(params): ValidJson<EnableTotpParams>,
+) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
+    let settings = AppSettings::get(&ctx)?;
+    let result = totp_mfa::enable_totp(
+        &ctx,
+        &current.actor,
+        current.user.token_version,
+        &params.code,
+    )
+    .await?;
+    let body = TotpEnableResponse::from_result(&result);
+    Ok(cookies::session_json_response(
+        &settings.auth_session,
+        &result.session,
+        &body,
+    )?)
+}
+
+/// `POST /api/v1/me/mfa/totp/disable` (`API-115`).
+#[debug_handler]
+async fn disable_totp(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    ValidJson(params): ValidJson<DisableTotpParams>,
+) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
+    let settings = AppSettings::get(&ctx)?;
+    let result = totp_mfa::disable_totp(
+        &ctx,
+        &current.actor,
+        current.user.token_version,
+        &params.current_password,
+        params.code.as_deref(),
+        params.recovery_code.as_deref(),
+    )
+    .await?;
+    let body = LoginResponse::new(&result);
+    Ok(cookies::session_json_response(
+        &settings.auth_session,
+        &result,
+        &body,
+    )?)
+}
+
+/// No `Debug` derive: holds the caller's current password.
+#[derive(Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct DataExportParams {
+    #[validate(length(min = 1, max = 128))]
+    pub current_password: String,
+}
+
+/// `GET /api/v1/me/sessions` (`Finding 35`).
+#[debug_handler]
+async fn list_sessions(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
+    let rows = user_sessions::list_active_for_user(&ctx.db, current.user.id).await?;
+    let data = rows
+        .iter()
+        .map(|s| ActiveSessionView::from_model(s, current.session.id))
+        .collect();
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(ActiveSessionsListResponse {
+            data,
+            sliding_renewal_threshold_seconds: settings
+                .auth_session
+                .sliding_renewal_threshold_seconds,
+        })
+}
+
+/// `DELETE /api/v1/me/sessions/{session_id}` (`Finding 35`).
+#[debug_handler]
+async fn revoke_session(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    Path(session_id): Path<Uuid>,
+) -> Result<Response> {
+    user_sessions::revoke_by_pid_for_user(&ctx.db, current.user.id, session_id, current.session.id)
+        .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `POST /api/v1/me/data-export` (`Finding 38`): password-gated personal data download.
+#[debug_handler]
+async fn export_personal_data(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    ValidJson(params): ValidJson<DataExportParams>,
+) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
+    let snapshot = data_export::export_personal_data(
+        &ctx,
+        &current.actor,
+        current.session.id,
+        &params.current_password,
+    )
+    .await?;
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"fcaj-personal-data-export.json\"",
+            ),
+        ],
+        AxumJson(snapshot),
+    )
+        .into_response())
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1")
         .add("/me", get(show))
         .add("/me", patch(update))
         .add("/me/password", post(change_password))
+        .add("/me/sessions", get(list_sessions))
+        .add("/me/sessions/{session_id}", delete(revoke_session))
+        .add("/me/data-export", post(export_personal_data))
         .add(
             "/me/email-ownership/requests",
             post(request_email_ownership),
@@ -384,4 +688,7 @@ pub fn routes() -> Routes {
         .add("/me/email-change/confirm", post(confirm_email_change))
         .add("/me/email-change", delete(cancel_email_change))
         .add("/me/deactivate", post(deactivate_account))
+        .add("/me/mfa/totp/setup", post(setup_totp))
+        .add("/me/mfa/totp/enable", post(enable_totp))
+        .add("/me/mfa/totp/disable", post(disable_totp))
 }

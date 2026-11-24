@@ -160,23 +160,33 @@ async fn admin_creates_a_draft() {
                 "description",
                 "ends_at",
                 "finalized_at",
+                "has_recap",
+                "has_recording",
                 "id",
+                "intake_questions",
                 "location",
                 "max_speakers",
                 "pending_application_count",
                 "published_at",
+                "qa_enabled",
+                "qa_require_check_in",
+                "recap_markdown",
+                "recording_url",
                 "registered_count",
                 "registration_closes_at",
                 "registration_opens_at",
                 "registration_window",
                 "seats_remaining",
                 "selection_criteria_note",
+                "series",
                 "speaker_application_window",
                 "speaker_materials_closes_at",
+                "stale_pending_count",
                 "starts_at",
                 "status",
                 "timezone",
                 "title",
+                "topic_tags",
                 "updated_at",
                 "venue_capacity_limit",
                 "viewer"
@@ -191,9 +201,9 @@ async fn admin_creates_a_draft() {
         assert_eq!(body["capacity"], 50);
         assert_eq!(body["registered_count"], 0);
         assert_eq!(body["seats_remaining"], 50);
-        // v1.10 new fields on a fresh draft.
         // NOT NULL since the curated registration migration: no explicit limit stores the global maximum.
         assert_eq!(body["venue_capacity_limit"], 100_000);
+        assert_eq!(body["stale_pending_count"], 0);
         assert_eq!(body["published_at"], Value::Null);
         assert_eq!(body["registration_closes_at"], Value::Null);
         assert_eq!(body["speaker_materials_closes_at"], Value::Null);
@@ -208,7 +218,14 @@ async fn admin_creates_a_draft() {
         assert_eq!(body["location"]["online_url"], Value::Null);
         assert_eq!(
             body["viewer"],
-            json!({"participation": null, "attendee_participation": null, "speaker_participation": null, "can_manage": true})
+            json!({
+                "participation": null,
+                "attendee_participation": null,
+                "speaker_participation": null,
+                "co_speaker_participation": null,
+                "can_manage": true,
+                "staff_role": null
+            })
         );
         assert!(body["starts_at"].as_str().unwrap().ends_with('Z'));
         assert!(body["created_at"].as_str().unwrap().ends_with('Z'));
@@ -1365,10 +1382,21 @@ async fn delete_populated_event_cascades_all_relations_retires_banner_and_keeps_
         )
         .await;
 
+        let ann_id = scalar_i64(
+            &ctx,
+            &format!(
+                "INSERT INTO event_announcements (pid, event_id, author_user_id, audience, subject, body_markdown) \
+                 VALUES (gen_random_uuid(), {ev_id}, {}, 'all_confirmed', 'Cascade announcement', 'Doors open 30 minutes early for check-in.') RETURNING id",
+                admin_user.id
+            ),
+        )
+        .await;
+
         ctx.db
             .execute_unprepared(&format!(
                 "INSERT INTO outbox_events (event_type, aggregate_type, aggregate_id, dedupe_key, status, processed_at, fanout_upper_bound) \
                  VALUES ('event.published', 'event', {ev_id}, 'event.published:{ev_id}', 'processed', now(), 10), \
+                        ('event.announcement', 'event_announcement', {ann_id}, 'event.announcement:{ann_id}', 'pending', NULL, 1), \
                         ('attendee_application.received', 'attendee_application', {app_head}, 'attendee_application_received:{app_head}', 'pending', NULL, 0), \
                         ('speaker_submission.received', 'speaker_submission', {sub_id}, 'speaker_submission_received:{sub_id}', 'pending', NULL, 0), \
                         ('attendee_application.received', 'attendee_application', {app_reg}, 'attendee_application_received:{app_reg}', 'pending', NULL, 0); \
@@ -1399,8 +1427,9 @@ async fn delete_populated_event_cascades_all_relations_retires_banner_and_keeps_
             format!("SELECT count(*)::bigint FROM event_check_ins WHERE event_id = {ev_id}"),
             format!("SELECT count(*)::bigint FROM event_feedbacks WHERE event_id = {ev_id}"),
             format!("SELECT count(*)::bigint FROM speaker_session_feedbacks WHERE event_id = {ev_id}"),
+            format!("SELECT count(*)::bigint FROM event_announcements WHERE event_id = {ev_id}"),
             format!("SELECT count(*)::bigint FROM email_notifications WHERE event_id = {ev_id}"),
-            format!("SELECT count(*)::bigint FROM outbox_events WHERE (aggregate_type = 'event' AND aggregate_id = {ev_id}) OR (aggregate_type = 'attendee_application' AND aggregate_id = {app_head}) OR (aggregate_type = 'speaker_submission' AND aggregate_id = {sub_id}) OR (aggregate_type = 'attendee_application' AND aggregate_id = {app_reg})"),
+            format!("SELECT count(*)::bigint FROM outbox_events WHERE (aggregate_type = 'event' AND aggregate_id = {ev_id}) OR (aggregate_type = 'event_announcement' AND aggregate_id = {ann_id}) OR (aggregate_type = 'attendee_application' AND aggregate_id = {app_head}) OR (aggregate_type = 'speaker_submission' AND aggregate_id = {sub_id}) OR (aggregate_type = 'attendee_application' AND aggregate_id = {app_reg})"),
         ] {
             assert_eq!(count_sql(&ctx, &check_sql).await, 0, "expected 0 for: {check_sql}");
         }

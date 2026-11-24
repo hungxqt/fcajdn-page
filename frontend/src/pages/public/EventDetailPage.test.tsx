@@ -16,6 +16,29 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
     status: 'active',
     email_verified: true,
     created_at: '2026-11-01T00:00:00Z',
+    email_ownership: { status: 'proven', verified_at: '2026-11-01T00:00:00Z' },
+    verification: { status: 'verified', method: 'email_link', verified_at: '2026-11-01T00:00:00Z' },
+    pending_email_change: null,
+    avatar_version: '0',
+    avatar: null,
+    mfa_enabled: false,
+    mfa_enabled_at: null,
+    headline: null,
+    default_speaker_bio: null,
+    github_url: null,
+    linkedin_url: null,
+    website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
     ...overrides,
   };
 }
@@ -25,6 +48,7 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     id: 'ev-1',
     title: 'Rust Summit Hanoi',
     description: '# Tổng quan\nNội dung **Markdown** và <script>alert(1)</script>',
+    selection_criteria_note: null,
     status: 'published',
     starts_at: '2026-12-20T02:00:00Z',
     ends_at: '2026-12-20T09:00:00Z',
@@ -38,8 +62,10 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     capacity: 50,
     registered_count: 10,
     seats_remaining: 40,
+    registration_opens_at: null,
     registration_closes_at: '2026-12-19T16:59:00Z',
     registration_window: {
+      opens_at: null,
       closes_at: '2026-12-19T16:59:00Z',
       is_open: true,
     },
@@ -64,12 +90,24 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     published_at: '2026-11-05T00:00:00Z',
     cancelled_at: null,
     cancellation_reason: null,
+    has_recap: false,
+    has_recording: false,
+    recap_markdown: null,
+    recording_url: null,
+    series: null,
+    topic_tags: [],
+    qa_enabled: true,
+    qa_require_check_in: false,
+    intake_questions: [],
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-17T08:00:00Z',
     viewer: {
       participation: null,
+      attendee_participation: null,
+      speaker_participation: null,
+      co_speaker_participation: null,
       can_manage: false,
-      can_register_as_attendee: true,
+      staff_role: null,
     },
     ...overrides,
   };
@@ -200,11 +238,19 @@ describe('EventDetailPage characterization suite', () => {
           seats_remaining: 0,
           viewer: {
             can_manage: false,
+            staff_role: null,
             participation: null,
             attendee_participation: {
-              type: 'attendee', status: 'pending', registration_id: 'reg-1', submission_id: null,
+              type: 'attendee',
+              status: 'pending',
+              effective_status: 'pending',
+              registration_id: 'reg-1',
+              submission_id: null,
+              participation_id: 'part-1',
+              checked_in: false,
             },
             speaker_participation: null,
+            co_speaker_participation: null,
           },
         });
         return new Response(
@@ -218,7 +264,7 @@ describe('EventDetailPage characterization suite', () => {
       }
       if (url === '/api/v1/me/registrations/reg-1/cancel' && method === 'POST') {
         currentEvent = makeEvent({
-          viewer: { participation: null, attendee_participation: null, speaker_participation: null, can_manage: false },
+          viewer: { participation: null, attendee_participation: null, speaker_participation: null, co_speaker_participation: null, can_manage: false, staff_role: null },
         });
         return new Response(
           JSON.stringify({ id: 'reg-1', status: 'cancelled', registered_at: null }),

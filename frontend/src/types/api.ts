@@ -1,86 +1,102 @@
-export type UserRole = 'user' | 'admin';
-export type UserStatus = 'active' | 'suspended' | 'deactivated';
+// Canonical backend response DTOs generated from Rust (`src/views/*.rs`) via `ts-rs`.
+// Regenerate with `cargo test --test ts_bindings -- --test-threads=1` (`tests/ts_bindings.rs`).
+export * from './generated';
 
-export interface PendingEmailChangeView {
-  pending_email: string;
-  requested_at: string;
-  expires_at: string;
-}
+import type {
+  AdminApplicantBrief,
+  AdminApplicationDetailView,
+  AdminEmailView,
+  AdminEventView,
+  AdminFeedbackAttendeeBriefView,
+  AdminFeedbackItemView,
+  AdminFeedbackSubmissionBriefView,
+  AdminOpsEmailHealthView,
+  AdminOpsInvariantsHealthView,
+  AdminOpsOutboxHealthView,
+  AdminOpsQueueHealthView,
+  AdminOpsStorageCleanupHealthView,
+  AdminRegistrationEventBrief,
+  AdminRegistrationView,
+  AdminReviewHintsView,
+  AdminUserView,
+  AdminVerifyAccountView,
+  AnnouncementAudience,
+  ApplicantView,
+  AttendeeBrief,
+  AttendeeSummaryView,
+  AttendeeView,
+  CheckInActorView,
+  CheckInParticipantView,
+  CheckInResponseView,
+  DownloadUrlView,
+  EmailEventView,
+  FeedbackDistributionView,
+  InitUploadView,
+  ListResponse,
+  LoginResponse,
+  MyRegistrationApplicationView,
+  PreferenceView,
+  PreferencesResponse,
+  PublicProgramSpeakerView,
+  RegistrationEventBrief,
+  ReviewerView,
+  SharedSlideProgramView,
+  SubmissionEventView,
+  SubmissionFileView,
+  TicketEventView,
+  TicketParticipantView,
+  UnsubscribeView,
+  UploadTargetView,
+  UserAttendanceEventBriefView,
+  UserAttendanceHistoryItemView,
+  UserView,
+  ViewerParticipationView,
+  ViewerView,
+  AdminEventStaffListResponse,
+  AdminEventStaffView,
+  AdminEventStaffSummaryView,
+  AdminEventStaffUserView,
+  StaffActorBriefView,
+  StaffEventSummaryView,
+  StaffLocationView,
+  EventStaffRole,
+  EmailSuppressionListResponse,
+  EmailSuppressionView,
+  EmailSuppressionSummaryView,
+  SuppressionActorView,
+  UserNotificationListResponse,
+  UserNotificationView,
+  MarkNotificationReadResponse,
+  MarkAllNotificationsReadResponse,
+  CertificateOwnerView,
+  CertificatePublicView,
+  AdminIntakeQuestionView,
+  AdminIntakeQuestionsResponse,
+  IntakeQuestionView,
+  ApplicationAnswerView,
+  CheckInPackResponse,
+  CheckInPackEntryView,
+  CheckInPackEventView,
+  SyncCheckInsResponse,
+  SyncCheckInItemView,
+} from './generated';
 
-export interface EmailChangeRequestResponse {
-  message: string;
-  user: UserView;
-}
+// ============================================================================
+// Domain Union & Compatibility Aliases (backed by generated contracts)
+// ============================================================================
 
-export interface AvatarView {
-  id: string;
-  url: string;
-  content_type: string;
-  width: number;
-  height: number;
-  size_bytes: number;
-  updated_at: string;
-}
+export type UserRole = UserView['role'];
+export type UserStatus = UserView['status'];
 
 export type EmailOwnershipStatus = 'proven' | 'unproven';
 
-export interface EmailOwnershipView {
-  status: EmailOwnershipStatus;
-  verified_at: string | null;
-}
-
-export interface EmailOwnershipConfirmResponse {
-  email_ownership: EmailOwnershipView;
-}
-
 export type EmailOwnershipPolicyKey =
   | 'require_email_ownership_for_password_reset'
-  | 'require_email_ownership_for_event_emails';
-
-export interface EmailOwnershipPolicyView {
-  require_email_ownership_for_password_reset: boolean;
-  require_email_ownership_for_event_emails: boolean;
-}
-
-export interface EmailOwnershipPolicyAuditView {
-  id: string;
-  setting_key: EmailOwnershipPolicyKey;
-  old_value: boolean;
-  new_value: boolean;
-  actor_user_id: string;
-  actor_name: string | null;
-  actor_email: string | null;
-  created_at: string;
-}
-
-export interface AdminEmailOwnershipSettingsView extends EmailOwnershipPolicyView {
-  updated_at: string | null;
-  updated_by_user_id: string | null;
-  recent_audits: EmailOwnershipPolicyAuditView[];
-}
-
-export interface AdminEmailOwnershipSettingsPatchPayload {
-  require_email_ownership_for_password_reset?: boolean;
-  require_email_ownership_for_event_emails?: boolean;
-}
+  | 'require_email_ownership_for_event_emails'
+  | 'require_mfa_for_admins';
 
 export type AccountVerificationStatus = 'verified' | 'unverified';
 export type AccountVerificationMethod = 'email_link' | 'admin_manual' | null;
-
-export interface AccountVerificationView {
-  status: AccountVerificationStatus;
-  method: AccountVerificationMethod;
-  verified_at: string | null;
-}
-
-export interface VerificationAuditView {
-  id: string;
-  actor_user_id: string | null;
-  method: 'email_link' | 'admin_manual' | string;
-  source: 'verify_email' | 'establish_email_ownership' | 'admin_manual' | 'email_change' | string;
-  verified_at: string;
-  reason: string | null;
-}
 
 export type AvatarUploadStatus = 'pending' | 'active' | 'retired';
 export type AvatarRetiredReason =
@@ -91,14 +107,6 @@ export type AvatarRetiredReason =
   | 'removed'
   | null;
 
-export interface AvatarUploadStatusView {
-  attempt_id: string;
-  status: AvatarUploadStatus;
-  retired_reason: AvatarRetiredReason;
-  avatar_version: string;
-  avatar: AvatarView | null;
-}
-
 export interface AvatarUploadErrorPayload {
   attempt_id: string;
   upload_expires_at?: string;
@@ -106,20 +114,12 @@ export interface AvatarUploadErrorPayload {
   retry?: string;
 }
 
+export interface LoginAuthenticatedResponse extends LoginResponse {
+  status?: 'authenticated';
+}
+
 export type OccupationStatus = 'student' | 'working';
 export type CloudExperienceBand = 'lt_1' | '1_3' | '3_5' | 'gt_5';
-
-export interface ProfileView {
-  occupation_status: OccupationStatus | null;
-  school_name: string | null;
-  cloud_experience_band: CloudExperienceBand | null;
-  job_title: string | null;
-  company_name: string | null;
-  linkedin_url: string | null;
-  facebook_url: string | null;
-  complete: boolean;
-  missing_fields: string[];
-}
 
 export interface ProfileUpdatePayload {
   occupation_status?: OccupationStatus | null;
@@ -131,47 +131,15 @@ export interface ProfileUpdatePayload {
   facebook_url?: string | null;
 }
 
-export interface UserView {
-  id: string;
-  email: string;
-  name: string;
-  role: UserRole;
-  status: UserStatus;
-  email_verified: boolean;
-  created_at: string;
-  email_ownership?: EmailOwnershipView;
-  verification?: AccountVerificationView;
-  avatar_version?: string;
-  avatar?: AvatarView | null;
-  pending_email_change?: PendingEmailChangeView | null;
-  profile?: ProfileView;
-}
-
-export interface LoginResponse {
-  user: UserView;
+export interface LoginMfaRequiredResponse {
+  status: 'mfa_required';
+  mfa_challenge_token: string;
   expires_in: number;
-  csrf_token: string;
 }
 
-export interface CsrfTokenResponse {
-  csrf_token: string;
-}
-
-export interface MessageResponse {
-  message: string;
-}
-
-export interface PageMeta {
-  page: number;
-  page_size: number;
-  total_pages: number;
-  total_items: number;
-}
-
-export interface ListResponse<T> {
-  data: T[];
-  meta: PageMeta;
-}
+export type LoginFlowOutcome =
+  | { status: 'authenticated'; user: UserView }
+  | { status: 'mfa_required'; mfaChallengeToken: string; expiresIn: number };
 
 export interface FieldValidationError {
   code: string;
@@ -188,129 +156,17 @@ export interface ErrorDetailBody {
 export type EventStatus = 'draft' | 'published' | 'cancelled' | 'completed';
 export type LocationType = 'in_person' | 'online' | 'hybrid';
 
-export interface LocationView {
-  type: LocationType;
-  venue_name: string | null;
-  venue_address: string | null;
-  online_url: string | null;
-}
-
-export interface SpeakerApplicationWindowView {
-  enabled: boolean;
-  closes_at: string | null;
-  is_open: boolean;
-}
-
-export interface RegistrationWindowView {
-  opens_at?: string | null;
-  closes_at: string | null;
-  is_open: boolean;
-}
-
-export type ViewerParticipationType = 'attendee' | 'speaker';
-
-export interface ViewerParticipationView {
-  type: ViewerParticipationType;
-  status: string;
-  registration_id: string | null;
-  submission_id: string | null;
-  effective_status?: string;
-}
-
-export interface EventViewerView {
-  participation: ViewerParticipationView | null;
-  attendee_participation?: ViewerParticipationView | null;
-  speaker_participation?: ViewerParticipationView | null;
-  can_manage: boolean;
-  can_register_as_attendee?: boolean;
-}
-
-export interface EventBannerView {
-  id: string;
-  url: string;
-  content_type: string;
-  width: number;
-  height: number;
-  size_bytes: number;
-  updated_at: string;
-}
-
-export interface CloneEventPayload {
-  title?: string | null;
-  starts_at: string;
-  ends_at?: string | null;
-}
-
-export interface EventSummaryView {
-  id: string;
-  title: string;
-  status: EventStatus;
-  selection_criteria_note?: string | null;
-  starts_at: string;
-  ends_at: string;
-  timezone: string;
-  location: LocationView;
-  capacity: number;
-  registered_count: number | null;
-  seats_remaining: number | null;
-  registration_opens_at?: string | null;
-  registration_closes_at: string | null;
-  registration_window?: RegistrationWindowView;
-  speaker_application_window: SpeakerApplicationWindowView;
-  speaker_materials_closes_at: string | null;
-  max_speakers: number | null;
-  approved_speaker_count: number;
-  banner_version?: string;
-  banner?: EventBannerView | null;
-  published_at: string | null;
-  cancelled_at: string | null;
-  cancellation_reason: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface EventView extends EventSummaryView {
-  description: string;
-  viewer: EventViewerView | null;
-}
+export type ViewerParticipationType = 'attendee' | 'speaker' | 'co_speaker';
+export type EventViewerView = ViewerView;
 
 /** Admin-only event figures: the real room limit and the pending application count. */
-export interface AdminEventFigures {
-  venue_capacity_limit: number;
-  pending_application_count: number;
-  finalized_at: string | null;
-}
+export type AdminEventFigures = Pick<
+  AdminEventView,
+  'venue_capacity_limit' | 'pending_application_count' | 'finalized_at'
+>;
 
-export interface AdminEventSummaryView extends EventSummaryView, AdminEventFigures {}
-
-export interface AdminEventView extends EventView, AdminEventFigures {}
-
-export interface PublicSpeakerView {
-  id: string;
-  name: string;
-  bio: string | null;
-}
-
-export interface PublicSharedSlideView {
-  original_filename: string;
-  file_kind: 'pdf' | 'pptx' | string;
-  size_bytes: number;
-  can_download: boolean;
-}
-
-export interface PublicProgramItemView {
-  submission_id: string;
-  topic_title: string;
-  topic_description: string | null;
-  tags: string[];
-  estimated_duration_minutes: number | null;
-  session_starts_at?: string | null;
-  session_ends_at?: string | null;
-  session_room?: string | null;
-  display_order?: number;
-  speaker: PublicSpeakerView;
-  shared_slide?: PublicSharedSlideView | null;
-}
+export type PublicSpeakerView = PublicProgramSpeakerView;
+export type PublicSharedSlideView = SharedSlideProgramView;
 
 /** Admin-entered agenda slot (`/events/{id}/agenda`, `/admin/events/{id}/agenda`). */
 export interface AgendaItemView {
@@ -325,170 +181,39 @@ export interface AgendaItemView {
 }
 
 export type RegistrationStatus = 'pending' | 'registered' | 'rejected' | 'cancelled' | 'revoked';
-
-export interface RegistrationEventSummary {
-  id: string;
-  title: string;
-  status: EventStatus;
-  starts_at: string;
-  ends_at: string;
-}
-
-export interface RegistrationApplicationView {
-  reason: string;
-  reviewed_at: string | null;
-}
-
 export type RegistrationClosedReason =
   | 'converted_to_speaker'
   | 'withdrawn'
   | 'rejected_by_admin'
   | 'revoked_by_admin';
 
-export interface RegistrationView {
-  id: string;
-  status: RegistrationStatus;
-  effective_status: string;
-  /** Why a closed attendee row was closed; `converted_to_speaker` means a speaker approval replaced it. */
-  closed_reason?: RegistrationClosedReason | null;
-  applied_at?: string;
-  registered_at: string | null;
-  cancelled_at: string | null;
-  can_cancel_until: string | null;
-  application?: RegistrationApplicationView | null;
-  event: RegistrationEventSummary;
-}
-
-export interface RegistrationApplyPayload {
-  reason: string;
-}
-
-export interface AttendeeProfile {
-  id: string;
-  name: string;
-  email: string;
-}
-
-export interface AdminRegistrationApplicationDetail {
-  reason: string;
-  reviewed_by: AdminReviewerSummary | null;
-  reviewed_at: string | null;
-  review_note: string | null;
-}
-
-export interface AttendeeView {
-  id: string;
-  status: RegistrationStatus;
-  effective_status?: string;
-  applied_at?: string;
-  registered_at: string | null;
-  checked_in_at?: string | null;
-  check_in_method?: CheckInMethod | string | null;
-  attendee: AttendeeProfile;
-  application?: AdminRegistrationApplicationDetail | null;
-}
-
-export interface AttendeeSummaryView {
-  pending: number;
-  registered: number;
-  checked_in?: number;
-  rejected: number;
-  cancelled: number;
-  revoked?: number;
-  capacity: number;
-  seats_remaining: number;
-}
-
+export type RegistrationEventSummary = RegistrationEventBrief;
+export type RegistrationApplicationView = MyRegistrationApplicationView;
+export type AttendeeProfile = AttendeeBrief;
 export type AttendeeSummary = AttendeeSummaryView;
 
 export interface AttendeeListResponse extends ListResponse<AttendeeView> {
   summary?: AttendeeSummaryView;
 }
 
-export type ApproveBlockedReason =
-  | 'own_application'
-  | 'event_not_open'
-  | 'started'
-  | 'applicant_not_active'
-  | 'not_pending'
-  | null;
-
-export interface AdminRegistrationApplicantView {
-  id: string;
-  name: string;
-  email: string;
-  status: UserStatus;
-  /** Selection profile: visible to Admins only. */
-  occupation_status: OccupationStatus | null;
-  school_name: string | null;
-  job_title: string | null;
-  company_name: string | null;
-  cloud_experience_band: CloudExperienceBand | null;
-  linkedin_url: string | null;
-  facebook_url: string | null;
+export interface AdminRegistrationListResponse extends ListResponse<AdminRegistrationView> {
+  stale_pending_count?: number;
 }
 
-export interface AdminRegistrationEventSummary {
-  id: string;
-  title: string;
-  status: EventStatus;
-  starts_at: string;
-  capacity: number;
-  registered_count: number;
-  seats_remaining: number;
-}
+export type AdminRegistrationApplicationDetail = AdminApplicationDetailView;
 
-export interface AdminRegistrationReviewHints {
-  can_approve: boolean;
-  can_reject: boolean;
-  approve_blocked_reason: ApproveBlockedReason;
-}
+export type BatchReviewDecision = 'approve' | 'reject';
+export type BatchReviewItemOutcomeKind =
+  | 'approved'
+  | 'rejected'
+  | 'already_registered'
+  | 'already_rejected';
 
-export type AdminReviewHintsView = AdminRegistrationReviewHints;
+export type ApproveBlockedReason = AdminReviewHintsView['approve_blocked_reason'] | 'event_started';
 
-export interface ApplicantAttendanceBriefView {
-  checked_in_count: number;
-  tracked_completed_registered_count: number;
-  no_show_count: number;
-}
-
-export interface AdminRegistrationView {
-  id: string;
-  status: RegistrationStatus;
-  effective_status: string;
-  pending_age_seconds?: number | null;
-  applied_at: string;
-  registered_at: string | null;
-  cancelled_at: string | null;
-  applicant: AdminRegistrationApplicantView;
-  applicant_attendance?: ApplicantAttendanceBriefView;
-  event: AdminRegistrationEventSummary;
-  application: AdminRegistrationApplicationDetail | null;
-  review: AdminRegistrationReviewHints;
-}
-
-export interface ApproveRegistrationParams {
-  review_note?: string;
-  /** Repeat after `409 confirmation_required` to approve over the target or room limit. */
-  confirm_over_limit?: boolean;
-}
-
-export type AdminRegistrationSort =
-  | 'applied_at'
-  | '-applied_at'
-  | 'links_first';
-
-export interface AdminRegistrationsQueryParams {
-  event_id?: string;
-  status?: RegistrationStatus;
-  q?: string;
-  sort?: AdminRegistrationSort;
-  occupation_status?: OccupationStatus;
-  cloud_experience_band?: CloudExperienceBand;
-  has_links?: boolean;
-  page?: number;
-  page_size?: number;
-}
+export type AdminRegistrationApplicantView = AdminApplicantBrief;
+export type AdminRegistrationEventSummary = AdminRegistrationEventBrief;
+export type AdminRegistrationReviewHints = AdminReviewHintsView;
 
 export type SubmissionStatus =
   | 'pending'
@@ -498,14 +223,7 @@ export type SubmissionStatus =
   | 'withdrawn'
   | 'revoked';
 
-export interface SubmissionEventSummary {
-  id: string;
-  title: string;
-  status: EventStatus;
-  starts_at: string;
-  ends_at?: string;
-  timezone?: string;
-}
+export type SubmissionEventSummary = SubmissionEventView;
 
 export type SubmissionFileStatus =
   | 'pending'
@@ -515,118 +233,151 @@ export type SubmissionFileStatus =
   | 'expired'
   | 'deleted';
 
-export interface SubmissionFileView {
-  id: string;
-  status: SubmissionFileStatus | string;
-  original_filename: string;
-  file_kind: 'pdf' | 'pptx' | string;
-  content_type: string;
-  size_bytes: number | null;
-  completed_at: string | null;
+export type UploadPresignInstruction = UploadTargetView;
+export type SubmissionUploadInitResponse = InitUploadView;
+export type SubmissionDownloadUrlResponse = DownloadUrlView;
+
+export type AdminApplicantView = ApplicantView;
+export type AdminReviewerSummary = ReviewerView;
+
+export type NotificationPreferenceView = PreferenceView;
+export type NotificationPreferenceListResponse = PreferencesResponse;
+export type UnsubscribeResponse = UnsubscribeView;
+
+export type AdminVerificationFilter = 'all' | 'verified' | 'unverified';
+export type AdminVerifyAccountResult = AdminVerifyAccountView;
+
+export type EmailNotificationType = AdminEmailView['notification_type'];
+export type AdminEmailEventBrief = EmailEventView;
+
+export type TicketAdmissionStatus = 'eligible' | 'ineligible';
+export type TicketBlockedReason =
+  | 'participation_ineligible'
+  | 'participant_suspended'
+  | 'event_cancelled'
+  | 'event_completed'
+  | 'event_not_published'
+  | 'event_ended';
+export type TicketEventSummary = TicketEventView;
+export type TicketParticipantSummary = TicketParticipantView;
+
+export type CheckInMethod = 'qr' | 'manual';
+export type CheckInCredential =
+  | { method: 'qr'; qr_payload: string }
+  | { method: 'manual'; ticket_id: string };
+export type CheckInResultKind = 'checked_in' | 'already_checked_in';
+export type CheckInActorSummary = CheckInActorView;
+export type CheckInParticipantSummary = CheckInParticipantView;
+export type CheckInResponse = CheckInResponseView;
+
+export type UserAttendanceOutcome = 'checked_in' | 'no_show';
+export type UserAttendanceOutcomeFilter = 'all' | UserAttendanceOutcome;
+export type UserAttendanceEventSummary = UserAttendanceEventBriefView;
+export type UserAttendanceListResponse = ListResponse<UserAttendanceHistoryItemView>;
+
+export type FeedbackStarRating = 1 | 2 | 3 | 4 | 5;
+export type FeedbackDistribution = FeedbackDistributionView;
+export type FeedbackUnavailableReason =
+  | 'event_cancelled'
+  | 'event_not_ended'
+  | 'window_closed'
+  | 'feedback_window_closed'
+  | 'feedback_ineligible'
+  | 'attendance_required_for_feedback'
+  | string;
+
+export type AdminFeedbackScope = 'event' | 'sessions';
+export type AdminFeedbackSubmissionBrief = AdminFeedbackSubmissionBriefView;
+export type AdminFeedbackAttendeeBrief = AdminFeedbackAttendeeBriefView;
+export type AdminFeedbackListResponse = ListResponse<AdminFeedbackItemView>;
+
+export type AdminOpsOutboxHealth = AdminOpsOutboxHealthView;
+export type AdminOpsEmailHealth = AdminOpsEmailHealthView;
+export type AdminOpsQueueHealth = AdminOpsQueueHealthView;
+export type AdminOpsInvariantsHealth = AdminOpsInvariantsHealthView;
+export type AdminOpsStorageCleanupHealth = AdminOpsStorageCleanupHealthView;
+
+export type AdminAuditAction =
+  | 'user.role_changed'
+  | 'user.suspended'
+  | 'user.reactivated'
+  | 'user.verified_by_admin'
+  | 'event.published'
+  | 'event.cancelled'
+  | 'event.draft_deleted'
+  | 'event.deleted'
+  | 'policy.email_ownership_updated'
+  | string;
+
+export type AdminAuditTargetType = 'user' | 'event' | 'registration' | 'policy' | string;
+
+export type AdminAnnouncementAuthorView = ReviewerView;
+
+// Re-export unused-locally type symbols explicitly so `ViewerParticipationView` and
+// `AdminUserView`/`SubmissionFileView` stay visibly cross-referenced cleanly.
+export type { AdminUserView, SubmissionFileView, ViewerParticipationView };
+
+// ============================================================================
+// Request Payloads, Query Params, & Unmodeled Value Endpoints
+// ============================================================================
+
+export interface AdminEmailOwnershipSettingsPatchPayload {
+  require_email_ownership_for_password_reset?: boolean;
+  require_email_ownership_for_event_emails?: boolean;
+  require_mfa_for_admins?: boolean;
 }
 
-export interface SpeakerSubmissionView {
-  id: string;
-  participation_id: string;
-  event: SubmissionEventSummary;
-  topic_title: string;
-  topic_description: string | null;
-  speaker_bio: string | null;
-  tags: string[];
-  estimated_duration_minutes: number | null;
-  notes_to_admin: string | null;
-  status: SubmissionStatus;
-  effective_status?: string;
-  review_note: string | null;
-  can_edit: boolean;
-  can_manage_files: boolean;
-  file: SubmissionFileView | null;
-  session_starts_at?: string | null;
-  session_ends_at?: string | null;
-  session_room?: string | null;
-  display_order?: number;
-  speaker_share_slides?: boolean;
-  admin_share_slides_approved?: boolean;
-  slides_shared_publicly?: boolean;
-  submitted_at: string;
-  reviewed_at: string | null;
-  updated_at: string;
-  attendee_application_result?: 'created' | 'already_exists' | 'not_requested';
-}
-
-export interface UploadPresignInstruction {
-  url: string;
-  method?: string;
-  headers?: Record<string, string>;
-  expires_at?: string;
-}
-
-export interface SubmissionUploadInitResponse {
-  file: SubmissionFileView;
-  upload: UploadPresignInstruction;
-}
-
-export interface SubmissionDownloadUrlResponse {
-  download_url?: string;
-  url?: string;
-  expires_at?: string;
-}
-
-export interface AdminApplicantView {
-  id: string;
-  name: string;
-  email: string;
+export interface UpdateMeProfilePayload {
+  name?: string;
   headline?: string | null;
-  bio?: string | null;
+  default_speaker_bio?: string | null;
+  github_url?: string | null;
+  linkedin_url?: string | null;
+  website_url?: string | null;
 }
 
-export interface AdminSpeakerSubmissionSummaryView {
-  id: string;
-  event: SubmissionEventSummary;
-  applicant: AdminApplicantView;
-  topic_title: string;
-  tags: string[];
-  status: SubmissionStatus;
-  effective_status?: string;
-  has_file?: boolean;
-  session_starts_at?: string | null;
-  session_ends_at?: string | null;
-  session_room?: string | null;
-  slides_shared_publicly?: boolean;
-  submitted_at: string;
-  reviewed_at: string | null;
+export interface CloneEventPayload {
+  title?: string | null;
+  starts_at: string;
+  ends_at?: string | null;
 }
 
-export interface AdminReviewerSummary {
-  id: string;
-  name: string;
+export interface IntakeAnswerInput {
+  question_id: string;
+  value: string | string[] | boolean;
 }
 
-export interface AdminSpeakerSubmissionView {
-  id: string;
-  event: SubmissionEventSummary;
-  applicant: AdminApplicantView;
-  topic_title: string;
-  topic_description: string | null;
-  speaker_bio: string | null;
-  tags: string[];
-  estimated_duration_minutes: number | null;
-  notes_to_admin: string | null;
-  status: SubmissionStatus;
-  effective_status?: string;
-  reviewed_by: AdminReviewerSummary | null;
-  reviewed_at: string | null;
-  review_note: string | null;
-  file: SubmissionFileView | null;
-  session_starts_at?: string | null;
-  session_ends_at?: string | null;
-  session_room?: string | null;
-  display_order?: number;
-  speaker_share_slides?: boolean;
-  admin_share_slides_approved?: boolean;
-  slides_shared_publicly?: boolean;
-  submitted_at: string;
-  updated_at: string;
+export interface RegistrationApplyPayload {
+  reason: string;
+  answers?: IntakeAnswerInput[];
+}
+
+export interface BatchReviewRegistrationsPayload {
+  decision: BatchReviewDecision;
+  registration_ids: string[];
+  review_note?: string | null;
+  confirm_over_limit?: boolean;
+}
+
+export interface ApproveRegistrationParams {
+  review_note?: string;
+  /** Repeat after `409 confirmation_required` to approve over the target or room limit. */
+  confirm_over_limit?: boolean;
+}
+
+export type AdminRegistrationSort = 'applied_at' | '-applied_at' | 'links_first';
+
+export interface AdminRegistrationsQueryParams {
+  event_id?: string;
+  status?: RegistrationStatus;
+  stale_hours?: number;
+  q?: string;
+  sort?: AdminRegistrationSort;
+  occupation_status?: OccupationStatus;
+  cloud_experience_band?: CloudExperienceBand;
+  has_links?: boolean;
+  page?: number;
+  page_size?: number;
 }
 
 export interface AdminSubmissionSchedulePatchPayload {
@@ -635,107 +386,14 @@ export interface AdminSubmissionSchedulePatchPayload {
   session_room?: string | null;
   display_order?: number;
   admin_share_slides_approved?: boolean;
+  recording_url?: string | null;
+  repo_url?: string | null;
+  resources_locked_by_admin?: boolean;
 }
-
-export interface NotificationPreferenceView {
-  type: string;
-  email_enabled: boolean;
-  consented_at: string | null;
-}
-
-export interface NotificationPreferenceListResponse {
-  data: NotificationPreferenceView[];
-}
-
-export interface UnsubscribeResponse {
-  type: string;
-  email_enabled: boolean;
-}
-
-export type AdminVerificationFilter = 'all' | 'verified' | 'unverified';
 
 export interface AdminVerifyAccountPayload {
   confirm: boolean;
   reason?: string | null;
-}
-
-export interface AdminUserView extends UserView {
-  status_reason: string | null;
-  status_changed_at: string | null;
-  deactivated_at?: string | null;
-  last_login_at: string | null;
-  email_verified_at: string | null;
-}
-
-export interface UserAttendanceSummaryView {
-  checked_in_attendee_count: number;
-  checked_in_speaker_count: number;
-  tracked_completed_registered_count: number;
-  no_show_count: number;
-  last_checked_in_at: string | null;
-}
-
-export interface AdminUserDetailView extends AdminUserView {
-  registration_count: number;
-  speaker_submission_count?: number;
-  pending_application_count?: number;
-  verification_audit?: VerificationAuditView | null;
-  ownership_audit?: VerificationAuditView | null;
-  attendance_summary?: UserAttendanceSummaryView;
-}
-
-export type AdminVerifyAccountResult = AdminUserView & {
-  verification_audit: VerificationAuditView | null;
-};
-
-export interface NotificationSummaryView {
-  event_id: string;
-  outbox_status: string | null;
-  outbox_attempts: number | null;
-  fanout_cursor: string | null;
-  fanout_upper_bound: string | null;
-  recipients_created: number | null;
-  total: number;
-  pending: number;
-  sending: number;
-  sent: number;
-  failed: number;
-  skipped: number;
-}
-
-export type EmailNotificationType =
-  | 'event_published'
-  | 'attendee_application_received'
-  | 'attendee_application_reviewed'
-  | 'speaker_submission_received'
-  | 'speaker_submission_reviewed'
-  | 'speaker_submission_revoked'
-  | 'speaker_submission_revision_requested'
-  | 'event_cancelled'
-  | 'event_schedule_changed'
-  | 'event_reminder_24h';
-
-export interface AdminEmailEventBrief {
-  id: string;
-  title: string;
-}
-
-export interface AdminEmailView {
-  id: string;
-  event_id?: string | null;
-  user_id?: string | null;
-  event?: AdminEmailEventBrief | null;
-  recipient_email: string;
-  notification_type: EmailNotificationType | string;
-  status: string;
-  attempts: number;
-  last_error_code?: string | null;
-  last_error: string | null;
-  skipped_reason?: string | null;
-  next_retry_at?: string | null;
-  created_at: string;
-  sent_at: string | null;
-  failed_at?: string | null;
 }
 
 export interface EventMutationPayload {
@@ -759,6 +417,10 @@ export interface EventMutationPayload {
   speaker_application_closes_at?: string | null;
   speaker_materials_closes_at?: string | null;
   max_speakers?: number | null;
+  series_id?: string | null;
+  topic_tags?: string[];
+  qa_enabled?: boolean;
+  qa_require_check_in?: boolean;
 }
 
 export interface SubmissionPayload {
@@ -771,343 +433,18 @@ export interface SubmissionPayload {
   speaker_share_slides?: boolean;
   apply_as_attendee?: boolean;
   attendee_reason?: string | null;
+  save_as_default_bio?: boolean;
+  topic_request_id?: string | null;
 }
 
-export type TicketAdmissionStatus = 'eligible' | 'ineligible';
-
-export type TicketBlockedReason =
-  | 'participation_ineligible'
-  | 'participant_suspended'
-  | 'event_cancelled'
-  | 'event_completed'
-  | 'event_not_published'
-  | 'event_ended';
-
-export interface TicketEventSummary {
-  id: string;
-  title: string;
-  starts_at: string;
-  ends_at: string;
-  timezone: string;
-}
-
-export interface TicketParticipantSummary {
-  name: string;
-  type: ViewerParticipationType;
-}
-
-/** API-70 response. */
-export interface TicketView {
-  ticket_id: string;
-  qr_payload: string;
-  participation_id: string;
-  participant: TicketParticipantSummary;
-  event: TicketEventSummary;
-  issued_at: string;
-  admission_status: TicketAdmissionStatus;
-  blocked_reason: TicketBlockedReason | null;
-  check_in_opens_at: string;
-  check_in_closes_at: string;
-  checked_in_at: string | null;
-}
-
-export type CheckInMethod = 'qr' | 'manual';
-
-export type CheckInCredential =
-  | { method: 'qr'; qr_payload: string }
-  | { method: 'manual'; ticket_id: string };
-
-export type CheckInResultKind = 'checked_in' | 'already_checked_in';
-
-export interface CheckInActorSummary {
-  id: string;
-  name: string;
-}
-
-export interface CheckInReceiptView {
-  id: string;
-  checked_in_at: string;
-  method: CheckInMethod;
-  checked_in_by: CheckInActorSummary;
-}
-
-export interface CheckInParticipantSummary {
-  name: string;
-  type: ViewerParticipationType;
-}
-
-/** API-71 response. */
-export interface CheckInResponse {
-  result: CheckInResultKind;
-  ticket_id: string;
-  participant: CheckInParticipantSummary;
-  check_in: CheckInReceiptView;
-}
-
-export interface CheckInSummaryView {
-  checked_in_total: number;
-  checked_in_attendees: number;
-  checked_in_speakers: number;
-}
-
-export interface CheckInHistoryItemView {
-  id: string;
-  ticket_id: string;
-  participant: CheckInParticipantSummary;
-  checked_in_at: string;
-  method: CheckInMethod;
-  checked_in_by: CheckInActorSummary;
-}
-
-/** API-72 response. */
-export interface CheckInHistoryResponse extends ListResponse<CheckInHistoryItemView> {
-  summary: CheckInSummaryView;
-}
-
-/** Feature 4: API-77 Admin per-user attendance history. */
-export type UserAttendanceOutcome = 'checked_in' | 'no_show';
-export type UserAttendanceOutcomeFilter = 'all' | UserAttendanceOutcome;
-
-export interface UserAttendanceEventSummary {
-  id: string;
-  title: string;
-  status: EventStatus;
-  starts_at: string;
-  ends_at: string;
-}
-
-export interface UserAttendanceHistoryItemView {
-  participation_id: string;
-  participation_type: ViewerParticipationType;
-  participation_status: RegistrationStatus | SubmissionStatus | string;
-  outcome: UserAttendanceOutcome;
-  checked_in_at: string | null;
-  check_in_method: CheckInMethod | string | null;
-  event: UserAttendanceEventSummary;
-}
-
-export type UserAttendanceListResponse = ListResponse<UserAttendanceHistoryItemView>;
-
-/** Feature 5: API-78..83 Post-Event Feedback & Speaker Session Ratings. */
-export type FeedbackStarRating = 1 | 2 | 3 | 4 | 5;
-
-export interface FeedbackDistribution {
-  '1': number;
-  '2': number;
-  '3': number;
-  '4': number;
-  '5': number;
-}
-
-export type FeedbackUnavailableReason =
-  | 'event_cancelled'
-  | 'event_not_ended'
-  | 'window_closed'
-  | 'feedback_window_closed'
-  | 'feedback_ineligible'
-  | 'attendance_required_for_feedback'
-  | string;
-
-export interface OwnEventFeedbackView {
-  id: string;
-  overall_rating: number;
-  comment: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface OwnSessionFeedbackView {
-  id: string;
-  submission_id: string;
-  rating: number;
-  comment: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-/** API-78 response. */
-export interface MyEventFeedbackStateView {
-  event_id: string;
-  can_submit: boolean;
-  unavailable_reason: FeedbackUnavailableReason | null;
-  opens_at: string;
-  closes_at: string;
-  event_feedback: OwnEventFeedbackView | null;
-  session_feedbacks: Record<string, OwnSessionFeedbackView>;
-}
-
-/** API-79 request body. */
 export interface UpsertEventFeedbackPayload {
   overall_rating: number;
   comment?: string | null;
 }
 
-/** API-80 request body. */
 export interface UpsertSessionFeedbackPayload {
   rating: number;
   comment?: string | null;
-}
-
-export interface AnonymizedSpeakerCommentView {
-  rating: number;
-  comment: string;
-}
-
-/** API-81 response (strictly anonymized speaker summary). */
-export interface SpeakerOwnFeedbackSummaryView {
-  submission_id: string;
-  available: boolean;
-  rating_count: number;
-  average_rating: number | null;
-  distribution: FeedbackDistribution;
-  comments_visible: boolean;
-  comments: AnonymizedSpeakerCommentView[];
-}
-
-export interface AdminOverallFeedbackStatsView {
-  rating_count: number;
-  average_rating: number | null;
-  distribution: FeedbackDistribution;
-}
-
-export interface AdminSessionFeedbackStatsView {
-  submission_id: string;
-  topic_title: string;
-  speaker_name: string;
-  rating_count: number;
-  average_rating: number | null;
-}
-
-/** API-82 response. */
-export interface AdminEventFeedbackSummaryView {
-  event_id: string;
-  registered_attendee_count: number;
-  overall: AdminOverallFeedbackStatsView;
-  sessions: AdminSessionFeedbackStatsView[];
-}
-
-export type AdminFeedbackScope = 'event' | 'sessions';
-
-export interface AdminFeedbackSubmissionBrief {
-  id: string;
-  topic_title: string;
-  speaker_name: string;
-}
-
-export interface AdminFeedbackAttendeeBrief {
-  id: string;
-  name: string;
-}
-
-export interface AdminFeedbackItemView {
-  id: string;
-  scope: AdminFeedbackScope;
-  rating: number;
-  comment: string | null;
-  submission: AdminFeedbackSubmissionBrief | null;
-  attendee: AdminFeedbackAttendeeBrief;
-  created_at: string;
-  updated_at: string;
-}
-
-/** API-83 response. */
-export type AdminFeedbackListResponse = ListResponse<AdminFeedbackItemView>;
-
-/** Finding 11: API-101 System Health Dashboard (`GET /api/v1/admin/ops/health`). */
-export interface AdminOpsOutboxHealth {
-  pending: number;
-  processing: number;
-  failed: number;
-  oldest_unfinished_age_secs: number;
-  expired_leases_5m: number;
-}
-
-export interface AdminOpsEmailHealth {
-  pending: number;
-  sending: number;
-  sent_1h: number;
-  failed_1h: number;
-  pending_stale_1h: number;
-  expired_leases_5m: number;
-}
-
-export interface AdminOpsQueueHealth {
-  queued: number;
-  backlog_5m: number;
-  failed_1h: number;
-  failed_total: number;
-  table_missing: boolean;
-}
-
-export interface AdminOpsInvariantsHealth {
-  registration_counter_drift: number;
-  approved_speaker_count_drift: number;
-  published_without_outbox: number;
-  attendee_without_application: number;
-  attendee_decision_mismatch: number;
-  attendee_self_review: number;
-  active_participation_duplicates: number;
-  pending_application_count: number;
-  pending_oldest_age_secs: number;
-}
-
-export interface AdminOpsStorageCleanupHealth {
-  submission_files_stale_pending: number;
-  submission_files_unpurged_1h: number;
-  submission_files_unpurged_24h: number;
-  avatars_stale_pending: number;
-  avatars_retired_unpurged_1h: number;
-  avatars_retired_unpurged_24h: number;
-  event_banners_stale_pending?: number;
-  event_banners_retired_unpurged_1h?: number;
-  event_banners_retired_unpurged_24h?: number;
-}
-
-export interface AdminOpsHealthView {
-  healthy: boolean;
-  generated_at: string;
-  breaches: string[];
-  outbox: AdminOpsOutboxHealth;
-  email_notifications: AdminOpsEmailHealth;
-  queue: AdminOpsQueueHealth;
-  invariants: AdminOpsInvariantsHealth;
-  storage_cleanup: AdminOpsStorageCleanupHealth;
-}
-
-/** Finding 11: API-102 Unified Admin Audit Log (`GET /api/v1/admin/audit-logs`). */
-export type AdminAuditAction =
-  | 'user.role_changed'
-  | 'user.suspended'
-  | 'user.reactivated'
-  | 'user.verified_by_admin'
-  | 'event.published'
-  | 'event.cancelled'
-  | 'event.draft_deleted'
-  | 'event.deleted'
-  | 'policy.email_ownership_updated'
-  | string;
-
-export type AdminAuditTargetType = 'user' | 'event' | 'registration' | 'policy' | string;
-
-export interface AdminAuditActorView {
-  id: string;
-  name: string;
-}
-
-export interface AdminAuditTargetView {
-  type: AdminAuditTargetType;
-  id: string;
-  display_name: string;
-  exists: boolean;
-}
-
-export interface AdminAuditLogView {
-  id: string;
-  action: AdminAuditAction;
-  actor: AdminAuditActorView;
-  target: AdminAuditTargetView;
-  metadata: Record<string, unknown>;
-  created_at: string;
 }
 
 export interface AdminAuditLogQueryParams {
@@ -1190,3 +527,267 @@ export type ManualDispatchResponse =
       event_id: string;
       outbox_status: string;
     };
+
+export interface CreateAnnouncementPayload {
+  audience: AnnouncementAudience;
+  subject: string;
+  body_markdown: string;
+  send_email: boolean;
+}
+
+// ============================================================================
+// Wave 4: Scoped Staff, Notifications, Deliverability, Knowledge Hub & Offline Check-In
+// ============================================================================
+
+export type {
+  AdminEventStaffListResponse,
+  AdminEventStaffView,
+  AdminEventStaffSummaryView,
+  AdminEventStaffUserView,
+  StaffActorBriefView,
+  StaffEventSummaryView,
+  StaffLocationView,
+  EventStaffRole,
+  EmailSuppressionListResponse,
+  EmailSuppressionView,
+  EmailSuppressionSummaryView,
+  SuppressionActorView,
+  UserNotificationListResponse,
+  UserNotificationView,
+  MarkNotificationReadResponse,
+  MarkAllNotificationsReadResponse,
+  CertificateOwnerView,
+  CertificatePublicView,
+  AdminIntakeQuestionView,
+  AdminIntakeQuestionsResponse,
+  IntakeQuestionView,
+  ApplicationAnswerView,
+  CheckInPackResponse,
+  CheckInPackEntryView,
+  CheckInPackEventView,
+  SyncCheckInsResponse,
+  SyncCheckInItemView,
+};
+
+export interface AssignEventStaffPayload {
+  email?: string | null;
+  user_id?: string | null;
+  staff_role: EventStaffRole;
+}
+
+export interface ListMyStaffEventsParams {
+  status?: 'upcoming' | 'past' | 'all' | 'published' | 'completed' | 'cancelled';
+  staff_role?: EventStaffRole;
+  q?: string;
+  sort?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface ListEmailSuppressionsParams {
+  status?: 'active' | 'lifted' | 'all';
+  reason?: 'hard_bounce' | 'complaint' | 'manual_admin';
+  q?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface LiftEmailSuppressionPayload {
+  lift_reason: string;
+}
+
+export interface ListMyNotificationsParams {
+  unread_only?: boolean;
+  page?: number;
+  page_size?: number;
+}
+
+export interface UpdateEventRecapPayload {
+  recap_markdown?: string | null;
+  recording_url?: string | null;
+}
+
+export interface UpdateSpeakerResourcesPayload {
+  recording_url?: string | null;
+  repo_url?: string | null;
+}
+
+export type IntakeFieldType = AdminIntakeQuestionView['field_type'];
+
+export interface UpsertIntakeQuestionInput {
+  id?: string | null;
+  label: string;
+  help_text?: string | null;
+  field_type: IntakeFieldType;
+  options: string[];
+  is_required: boolean;
+}
+
+export interface PutIntakeQuestionsPayload {
+  questions: UpsertIntakeQuestionInput[];
+}
+
+export interface SyncCheckInEntryInput {
+  ticket_id: string;
+  method: CheckInMethod;
+  scanned_at: string;
+}
+
+export interface SyncCheckInsPayload {
+  entries: SyncCheckInEntryInput[];
+}
+
+// ============================================================================
+// Wave 5: Sessions, Passkeys, Data Export, Co-Speakers, Q&A, Analytics, Series,
+// Calendar Feeds, Topic Bank, Badges, Reactions, Presence, Venue Maps, Recaps, UI Hints
+// ============================================================================
+
+import type {
+  ActiveSessionView,
+  ActiveSessionsListResponse,
+  AdminAnalyticsOverviewView,
+  AdminLiveEventAnalyticsView,
+  CoSpeakerInviteView,
+  EventPresenceSummaryView,
+  EventQuestionListResponse,
+  EventQuestionView,
+  EventReactionsSummaryView,
+  EventSeriesDetailView,
+  EventSeriesListResponse,
+  EventSeriesSummaryView,
+  EventSeriesView,
+  EventVenueMapView,
+  MyBadgesResponse,
+  MyCalendarFeedView,
+  MyCoSpeakerInvitationView,
+  PasskeyAuthenticationOptionsResponse,
+  PasskeyRegistrationOptionsResponse,
+  PasskeyView,
+  PasskeysListResponse,
+  PersonalDataExportView,
+  QuestionUpvoteResponseView,
+  SessionRenewResponse,
+  SubscriptionPreferenceView,
+  SubscriptionsResponse,
+  TopicRequestView,
+  TopicVoteResponseView,
+  UiHintsResponse,
+  UserBadgeView,
+  UserEventRecapView,
+  VenueMapZone,
+} from './generated';
+
+export type {
+  ActiveSessionView,
+  ActiveSessionsListResponse,
+  AdminAnalyticsOverviewView,
+  AdminLiveEventAnalyticsView,
+  CoSpeakerInviteView,
+  EventPresenceSummaryView,
+  EventQuestionListResponse,
+  EventQuestionView,
+  EventReactionsSummaryView,
+  EventSeriesDetailView,
+  EventSeriesListResponse,
+  EventSeriesSummaryView,
+  EventSeriesView,
+  EventVenueMapView,
+  MyBadgesResponse,
+  MyCalendarFeedView,
+  MyCoSpeakerInvitationView,
+  PasskeyAuthenticationOptionsResponse,
+  PasskeyRegistrationOptionsResponse,
+  PasskeyView,
+  PasskeysListResponse,
+  PersonalDataExportView,
+  QuestionUpvoteResponseView,
+  SessionRenewResponse,
+  SubscriptionPreferenceView,
+  SubscriptionsResponse,
+  TopicRequestView,
+  TopicVoteResponseView,
+  UiHintsResponse,
+  UserBadgeView,
+  UserEventRecapView,
+  VenueMapZone,
+};
+
+export type ReactionKind = 'applause' | 'insightful' | 'question' | 'fire' | 'heart';
+export type PresenceSurface = 'event' | 'qa' | 'program';
+export type TopicRequestStatus = TopicRequestView['status'];
+export type QuestionModerationStatus = 'open' | 'answered' | 'hidden';
+
+export interface FinishPasskeyRegistrationPayload {
+  challenge_id: string;
+  nickname?: string | null;
+  credential: Record<string, unknown>;
+}
+
+export interface FinishPasskeyAuthenticationPayload {
+  challenge_id: string;
+  credential: Record<string, unknown>;
+}
+
+export interface InviteCoSpeakerPayload {
+  email: string;
+}
+
+export interface AcceptCoSpeakerPayload {
+  speaker_bio?: string | null;
+}
+
+export interface UpsertNotificationSubscriptionPayload {
+  series_id?: string | null;
+  topic_tag?: string | null;
+  email_enabled?: boolean;
+}
+
+export interface CreateSeriesPayload {
+  slug: string;
+  title: string;
+  description?: string | null;
+  region?: string | null;
+}
+
+export interface UpdateSeriesPayload {
+  slug?: string;
+  title?: string;
+  description?: string | null;
+  region?: string | null;
+  is_archived?: boolean;
+}
+
+export interface CreateTopicRequestPayload {
+  title: string;
+  description?: string | null;
+  tags?: string[];
+}
+
+export interface UpdateTopicRequestPayload {
+  title?: string;
+  description?: string | null;
+  tags?: string[];
+}
+
+export interface ModerateTopicRequestPayload {
+  status: TopicRequestStatus;
+  target_event_id?: string | null;
+}
+
+export interface CreateQuestionPayload {
+  body: string;
+  is_anonymous?: boolean;
+  submission_id?: string | null;
+}
+
+export interface ModerateQuestionPayload {
+  is_pinned?: boolean;
+  status?: QuestionModerationStatus;
+}
+
+export interface UpsertVenueMapPayload {
+  title: string;
+  width: number;
+  height: number;
+  zones: VenueMapZone[];
+}

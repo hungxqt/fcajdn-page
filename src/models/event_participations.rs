@@ -31,12 +31,16 @@ pub const ACTIVE_ATTENDEE_STATUSES: [&str; 2] = ["registered", "pending"];
 /// Active speaker statuses (`uq_ep_active_speaker_per_event_user`).
 pub const ACTIVE_SPEAKER_STATUSES: [&str; 3] = ["pending", "revision_requested", "approved"];
 
+/// Active co-speaker statuses (`uq_ep_active_co_speaker_per_event_user`).
+pub const ACTIVE_CO_SPEAKER_STATUSES: [&str; 1] = ["approved"];
+
 /// The active statuses of one participation type (at most one active row per type, `INV-03`).
 #[must_use]
 pub fn active_statuses_for(participation_type: ParticipationType) -> &'static [&'static str] {
     match participation_type {
         ParticipationType::Attendee => &ACTIVE_ATTENDEE_STATUSES,
         ParticipationType::Speaker => &ACTIVE_SPEAKER_STATUSES,
+        ParticipationType::CoSpeaker => &ACTIVE_CO_SPEAKER_STATUSES,
     }
 }
 
@@ -93,6 +97,7 @@ pub fn attendee_application_relation() -> sea_orm::RelationDef {
 pub enum ParticipationType {
     Attendee,
     Speaker,
+    CoSpeaker,
 }
 
 impl ParticipationType {
@@ -101,6 +106,7 @@ impl ParticipationType {
         match self {
             Self::Attendee => "attendee",
             Self::Speaker => "speaker",
+            Self::CoSpeaker => "co_speaker",
         }
     }
 }
@@ -112,6 +118,7 @@ impl FromStr for ParticipationType {
         match s {
             "attendee" => Ok(Self::Attendee),
             "speaker" => Ok(Self::Speaker),
+            "co_speaker" => Ok(Self::CoSpeaker),
             other => Err(AppError::Internal(format!(
                 "unknown participation type in database: {other}"
             ))),
@@ -329,6 +336,7 @@ pub const fn effective_status(
 
 #[derive(Debug, Clone, FromQueryResult)]
 pub struct RosterRow {
+    pub application_id: Option<i64>,
     pub name: String,
     pub email: String,
     pub participation_type: String,
@@ -437,10 +445,11 @@ impl Model {
         };
 
         let sql = format!(
-            r"SELECT u.name, u.email, ep.participation_type, ep.status, ss.topic_title,
+            r"SELECT aa.id AS application_id, u.name, u.email, ep.participation_type, ep.status, ss.topic_title,
        {ticket_col}, {check_in_col}, ep.registered_at
   FROM event_participations ep
   JOIN users u ON u.id = ep.user_id
+  LEFT JOIN attendee_applications aa ON aa.participation_id = ep.id
   LEFT JOIN speaker_submissions ss ON ss.participation_id = ep.id
   {ticket_join}
   {check_in_join}
@@ -632,6 +641,70 @@ impl Model {
             .await?)
     }
 
+    /// The active approved co-speaker row of `(event_id, user_id)`, if any.
+    pub async fn find_active_co_speaker<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        user_id: i64,
+    ) -> ModelResult<Option<Self>> {
+        Ok(Entity::find()
+            .filter(Column::EventId.eq(event_id))
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::ParticipationType.eq(ParticipationType::CoSpeaker.as_str()))
+            .filter(Column::Status.is_in(ACTIVE_CO_SPEAKER_STATUSES))
+            .one(db)
+            .await?)
+    }
+
+    /// Ensure an active `co_speaker/approved` participation exists for `(event_id, user_id)` inside `tx`.
+    pub async fn ensure_approved_co_speaker_in_tx(
+        tx: &DatabaseTransaction,
+        event_id: i64,
+        user_id: i64,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Self> {
+        if let Some(existing) = Entity::find()
+            .filter(Column::EventId.eq(event_id))
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::ParticipationType.eq(ParticipationType::CoSpeaker.as_str()))
+            .filter(Column::Status.eq("approved"))
+            .lock_exclusive()
+            .one(tx)
+            .await?
+        {
+            return Ok(existing);
+        }
+        Self::insert_participation(
+            tx,
+            event_id,
+            user_id,
+            ParticipationType::CoSpeaker,
+            "approved",
+            now,
+        )
+        .await
+    }
+
+    /// Transition an active `co_speaker/approved` participation row to `target_status` (`revoked` or `withdrawn`).
+    pub async fn close_co_speaker_in_tx(
+        tx: &DatabaseTransaction,
+        event_id: i64,
+        user_id: i64,
+        target_status: &str,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<u64> {
+        let res = Entity::update_many()
+            .col_expr(Column::Status, Expr::value(target_status))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::EventId.eq(event_id))
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::ParticipationType.eq(ParticipationType::CoSpeaker.as_str()))
+            .filter(Column::Status.eq("approved"))
+            .exec(tx)
+            .await?;
+        Ok(res.rows_affected)
+    }
+
     /// The attendee row a viewer sees for `(event_id, user_id)`, with its applicant-visible status:
     /// `registered`, else `pending`, else `revoked`, else the latest `rejected` row. A `cancelled`
     /// history is invisible.
@@ -683,6 +756,7 @@ impl Model {
         user_id: i64,
     ) -> ModelResult<Option<(String, String)>> {
         let speaker = Self::find_active_speaker(db, event_id, user_id).await?;
+        let co_speaker = Self::find_active_co_speaker(db, event_id, user_id).await?;
         let attendee = Self::find_viewer_attendee(db, event_id, user_id)
             .await?
             .filter(|(_, visible)| {
@@ -693,6 +767,9 @@ impl Model {
             });
         if let Some(s) = speaker.as_ref().filter(|s| s.status == "approved") {
             return Ok(Some((s.participation_type.clone(), s.status.clone())));
+        }
+        if let Some(cs) = co_speaker {
+            return Ok(Some((cs.participation_type, cs.status)));
         }
         if let Some((a, visible)) = attendee {
             return Ok(Some((
@@ -751,6 +828,96 @@ impl Model {
             .await?)
     }
 
+    /// Lock all `attendee` rows matching `pids` on `event_id` in ascending `id` order (`API-116`).
+    pub async fn find_event_attendees_by_pids_for_update(
+        tx: &DatabaseTransaction,
+        event_id: i64,
+        pids: &[Uuid],
+    ) -> ModelResult<Vec<Self>> {
+        Self::find_attendees_by_pids_for_event_for_update(tx, event_id, pids).await
+    }
+
+    /// Count stale `attendee/pending` rows on a single upcoming `published` event (`Q57`/`Q60`).
+    ///
+    /// Staleness is measured from `ep.registered_at`.
+    pub async fn stale_pending_count_for_event<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        stale_hours: u32,
+    ) -> ModelResult<i64> {
+        let map = Self::stale_pending_counts_by_event_ids(db, &[event_id], stale_hours).await?;
+        Ok(map.get(&event_id).copied().unwrap_or(0))
+    }
+
+    /// Batch-count stale `attendee/pending` rows keyed by `event_id` across upcoming `published`
+    /// events in a single query (`Q57`/`Q60`).
+    pub async fn stale_pending_counts_by_event_ids<C: ConnectionTrait>(
+        db: &C,
+        event_ids: &[i64],
+        stale_hours: u32,
+    ) -> ModelResult<HashMap<i64, i64>> {
+        #[derive(Debug, FromQueryResult)]
+        struct CountRow {
+            event_id: i64,
+            cnt: i64,
+        }
+
+        if event_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let hours = i32::try_from(stale_hours.max(1)).unwrap_or(i32::MAX);
+        let rows = CountRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT ep.event_id, COUNT(*) AS cnt
+               FROM event_participations ep
+               JOIN events e ON e.id = ep.event_id
+              WHERE ep.event_id = ANY($1::bigint[])
+                AND ep.participation_type = 'attendee'
+                AND ep.status = 'pending'
+                AND e.status = 'published'
+                AND e.starts_at > now()
+                AND ep.registered_at <= now() - make_interval(hours => $2)
+              GROUP BY ep.event_id",
+            vec![Value::from(event_ids.to_vec()), hours.into()],
+        ))
+        .all(db)
+        .await?;
+
+        Ok(rows.into_iter().map(|r| (r.event_id, r.cnt)).collect())
+    }
+
+    /// Count stale `attendee/pending` rows for the global admin review queue (`API-52`),
+    /// optionally scoped to a single event PID (`Q57`/`Q60`).
+    pub async fn stale_pending_count_for_queue<C: ConnectionTrait>(
+        db: &C,
+        event_pid: Option<Uuid>,
+        stale_hours: u32,
+    ) -> ModelResult<i64> {
+        #[derive(Debug, FromQueryResult)]
+        struct CountRow {
+            cnt: i64,
+        }
+
+        let hours = i32::try_from(stale_hours.max(1)).unwrap_or(i32::MAX);
+        let event_pid_val = Value::Uuid(event_pid);
+        let row = CountRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT COUNT(*) AS cnt
+               FROM event_participations ep
+               JOIN events e ON e.id = ep.event_id
+              WHERE ep.participation_type = 'attendee'
+                AND ep.status = 'pending'
+                AND e.status = 'published'
+                AND e.starts_at > now()
+                AND ep.registered_at <= now() - make_interval(hours => $1)
+                AND ($2::uuid IS NULL OR e.pid = $2)",
+            vec![hours.into(), event_pid_val],
+        ))
+        .one(db)
+        .await?;
+
+        Ok(row.map_or(0, |r| r.cnt))
+    }
     async fn insert_participation<C: ConnectionTrait>(
         db: &C,
         event_id: i64,
@@ -1278,7 +1445,11 @@ mod tests {
         }
         assert!("nope".parse::<RegistrationStatus>().is_err());
 
-        for t in [ParticipationType::Attendee, ParticipationType::Speaker] {
+        for t in [
+            ParticipationType::Attendee,
+            ParticipationType::Speaker,
+            ParticipationType::CoSpeaker,
+        ] {
             assert_eq!(t.as_str().parse::<ParticipationType>().unwrap(), t);
         }
         assert!("nope".parse::<ParticipationType>().is_err());
@@ -1326,6 +1497,10 @@ mod tests {
         assert_eq!(
             active_statuses_for(ParticipationType::Speaker),
             &ACTIVE_SPEAKER_STATUSES[..]
+        );
+        assert_eq!(
+            active_statuses_for(ParticipationType::CoSpeaker),
+            &ACTIVE_CO_SPEAKER_STATUSES[..]
         );
     }
 

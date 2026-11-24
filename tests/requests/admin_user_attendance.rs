@@ -420,29 +420,44 @@ async fn api_36_50_to_53_and_66_expose_attendance_only_to_admins() {
             expected_att
         );
 
-        // Public & owner endpoints (`API-14`, `API-15`, `API-18`, `API-19`) never expose attendance summary fields.
-        for pub_resp in [
-            request.get("/api/v1/events").await,
-            request.get(&format!("/api/v1/events/{next_pid}")).await,
-            request
-                .get("/api/v1/me/registrations")
-                .with_session(&app_token)
-                .await,
-            request
-                .get(&format!("/api/v1/me/registrations/{reg_id}"))
-                .with_session(&app_token)
-                .await,
+        // Public & owner endpoints (`API-14`, `API-15`, `API-18`, `API-19`) never expose attendance summary fields,
+        // and public event endpoints never expose `checked_in_at`.
+        for (is_public_event, pub_resp) in [
+            (true, request.get("/api/v1/events").await),
+            (
+                true,
+                request.get(&format!("/api/v1/events/{next_pid}")).await,
+            ),
+            (
+                false,
+                request
+                    .get("/api/v1/me/registrations")
+                    .with_session(&app_token)
+                    .await,
+            ),
+            (
+                false,
+                request
+                    .get(&format!("/api/v1/me/registrations/{reg_id}"))
+                    .with_session(&app_token)
+                    .await,
+            ),
         ] {
             let txt = pub_resp.text();
             for forbidden_key in [
                 "\"attendance_summary\"",
                 "\"applicant_attendance\"",
                 "\"no_show_count\"",
-                "\"checked_in_at\"",
             ] {
                 assert!(
                     !txt.contains(forbidden_key),
                     "leaked {forbidden_key} in {txt}"
+                );
+            }
+            if is_public_event {
+                assert!(
+                    !txt.contains("\"checked_in_at\""),
+                    "leaked checked_in_at in public event response: {txt}"
                 );
             }
         }

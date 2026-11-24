@@ -28,22 +28,24 @@ use crate::{
         auth::AuthMailer,
         event_notifications::{
             AdminFinalizeReminderMail, AttendeeApplicationReceivedMail,
-            AttendeeApplicationReviewedMail, AttendeeRegistrationRevokedMail, EventCancelledMail,
-            EventNotificationMailer, EventPublishedMail, EventReminderMail,
-            EventScheduleChangedMail, SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
-            SpeakerSubmissionRevisionRequestedMail, SpeakerSubmissionRevokedMail,
+            AttendeeApplicationReviewedMail, AttendeeRegistrationRevokedMail, CoSpeakerInvitedMail,
+            EventAnnouncementMail, EventCancelledMail, EventNotificationMailer, EventPublishedMail,
+            EventReminderMail, EventScheduleChangedMail, SpeakerSubmissionReceivedMail,
+            SpeakerSubmissionReviewedMail, SpeakerSubmissionRevisionRequestedMail,
+            SpeakerSubmissionRevokedMail,
         },
     },
     models::{
         _entities::{
-            attendee_applications, email_notifications as email_entity, event_participations,
-            events, notification_preferences, outbox_events as outbox_entity, speaker_submissions,
-            users,
+            attendee_applications, email_notifications as email_entity, event_announcements,
+            event_participations, events, notification_preferences, outbox_events as outbox_entity,
+            speaker_submission_co_speakers, speaker_submissions, users,
         },
         email_notifications::{
             attendee_application_received_dedupe_key, attendee_application_reviewed_dedupe_key,
             event_cancelled_recipient_dedupe_key, event_reminder_24h_recipient_dedupe_key,
             event_schedule_changed_recipient_dedupe_key, parse_attendee_application_dedupe_key,
+            parse_co_speaker_invited_dedupe_key, parse_event_announcement_dedupe_key,
             parse_event_schedule_changed_dedupe_key, parse_speaker_submission_dedupe_key,
             recipient_dedupe_key, speaker_submission_received_dedupe_key,
             speaker_submission_reviewed_dedupe_key,
@@ -51,6 +53,7 @@ use crate::{
             speaker_submission_revoked_dedupe_key, ApplicationDecision, EmailNotificationType,
             EmailStatus, SpeakerReviewDecision, TYPE_EVENT_PUBLISHED,
         },
+        event_announcements::AnnouncementAudience,
         outbox_events::{
             event_cancelled_dedupe_key, event_published_dedupe_key, event_reminder_24h_dedupe_key,
             event_schedule_changed_dedupe_key, AGGREGATE_EVENT, EVENT_CANCELLED, EVENT_PUBLISHED,
@@ -465,6 +468,40 @@ fn build_preview_email(
                     },
                 )
             }
+            EmailNotificationType::EventAnnouncement => {
+                EventNotificationMailer::build_event_announcement(
+                    settings,
+                    &EventAnnouncementMail {
+                        to: to_address,
+                        recipient_name: &recipient_name,
+                        email_pid: sample_email_pid,
+                        event_pid,
+                        event_title,
+                        starts_at,
+                        ends_at,
+                        timezone,
+                        location_type,
+                        venue_name,
+                        venue_address,
+                        audience: AnnouncementAudience::AllConfirmed,
+                        announcement_subject: "Cập nhật hướng dẫn check-in và lịch trình",
+                        body_markdown: "Cửa check-in mở từ 08:30.\n\nVui lòng mang theo mã QR vé tham dự trong ứng dụng.",
+                    },
+                )
+            }
+            EmailNotificationType::CoSpeakerInvited => {
+                EventNotificationMailer::build_co_speaker_invited(
+                    settings,
+                    &CoSpeakerInvitedMail {
+                        to: to_address,
+                        recipient_name: &recipient_name,
+                        email_pid: sample_email_pid,
+                        event_title,
+                        topic_title: "Zero-Downtime Postgres Migrations",
+                        inviter_name: "Minh",
+                    },
+                )
+            }
         },
     }
 }
@@ -615,7 +652,7 @@ pub async fn send_test_email_with_options(
 
     if let Ok(limiter) = RateLimiter::get(ctx) {
         let wait = Duration::from_secs(settings.notifications.rate_limit_max_wait_seconds);
-        if !limiter.acquire_within(wait).await {
+        if !limiter.acquire_within(&ctx.db, wait).await? {
             return Err(AppError::TooManyRequests {
                 retry_after_seconds: 1,
             });
@@ -798,6 +835,13 @@ async fn dispatch_auth_operational(
 
     let recipient_email = user.email.clone();
     let user_id_num = user.id;
+    let suppression_target = match auth_kind {
+        AuthEmailKind::EmailChangeConfirm => user.pending_email.as_deref().unwrap_or(&user.email),
+        _ => &user.email,
+    };
+    if crate::models::email_suppressions::Model::is_suppressed(&tx, suppression_target).await? {
+        return Err(AppError::RecipientEmailSuppressed);
+    }
 
     let generation = match auth_kind {
         AuthEmailKind::Verification => {
@@ -1070,6 +1114,9 @@ async fn check_recipient_base_eligibility<C: ConnectionTrait>(
     {
         return Err(AppError::EmailOwnershipUnproven);
     }
+    if crate::models::email_suppressions::Model::is_suppressed(db, &user.email).await? {
+        return Err(AppError::RecipientEmailSuppressed);
+    }
     Ok(())
 }
 
@@ -1101,9 +1148,40 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
             let pref = notification_preferences::Entity::find()
                 .filter(notification_preferences::Column::UserId.eq(user.id))
                 .filter(notification_preferences::Column::NotificationType.eq(TYPE_EVENT_PUBLISHED))
+                .filter(notification_preferences::Column::SeriesId.is_null())
+                .filter(notification_preferences::Column::TopicTag.is_null())
                 .one(db)
                 .await?;
-            if !pref.is_some_and(|p| p.email_enabled) {
+            let scoped_match = if let Some(sid) = event.series_id {
+                notification_preferences::Entity::find()
+                    .filter(notification_preferences::Column::UserId.eq(user.id))
+                    .filter(
+                        notification_preferences::Column::NotificationType.eq(TYPE_EVENT_PUBLISHED),
+                    )
+                    .filter(notification_preferences::Column::SeriesId.eq(sid))
+                    .filter(notification_preferences::Column::EmailEnabled.eq(true))
+                    .one(db)
+                    .await?
+                    .is_some()
+            } else {
+                false
+            } || if !event.topic_tags.is_empty() {
+                notification_preferences::Entity::find()
+                    .filter(notification_preferences::Column::UserId.eq(user.id))
+                    .filter(
+                        notification_preferences::Column::NotificationType.eq(TYPE_EVENT_PUBLISHED),
+                    )
+                    .filter(
+                        notification_preferences::Column::TopicTag.is_in(event.topic_tags.clone()),
+                    )
+                    .filter(notification_preferences::Column::EmailEnabled.eq(true))
+                    .one(db)
+                    .await?
+                    .is_some()
+            } else {
+                false
+            };
+            if !(pref.is_some_and(|p| p.email_enabled) || scoped_match) {
                 return Err(AppError::RecipientOptedOut);
             }
             Ok(recipient_dedupe_key(
@@ -1213,7 +1291,9 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
                 sub.revision_count.max(1),
             ))
         }
-        EmailNotificationType::AdminFinalizeReminder => Err(AppError::validation(
+        EmailNotificationType::AdminFinalizeReminder
+        | EmailNotificationType::EventAnnouncement
+        | EmailNotificationType::CoSpeakerInvited => Err(AppError::validation(
             "email_type",
             "invalid_email_type",
             "This email type is managed automatically by the system.",
@@ -1237,7 +1317,7 @@ async fn ensure_confirmed_participant<C: ConnectionTrait>(
     let confirmed = parts.iter().any(|p| {
         matches!(
             (p.participation_type.as_str(), p.status.as_str()),
-            ("attendee", "registered") | ("speaker", "approved")
+            ("attendee", "registered") | ("speaker", "approved") | ("co_speaker", "approved")
         )
     });
     if !confirmed {
@@ -1486,6 +1566,14 @@ async fn validate_existing_row_eligibility(
                 return Err(AppError::EventStatusMismatch);
             }
         }
+        EmailNotificationType::EventAnnouncement => {
+            let Some(ev) = event_opt else {
+                return Err(AppError::EventStatusMismatch);
+            };
+            if !matches!(ev.status.as_str(), "published" | "completed") {
+                return Err(AppError::EventStatusMismatch);
+            }
+        }
         _ => {
             let Some(ev) = event_opt else {
                 return Err(AppError::EventStatusMismatch);
@@ -1498,12 +1586,42 @@ async fn validate_existing_row_eligibility(
 
     match notif_type {
         EmailNotificationType::EventPublished => {
+            let ev = event_opt.ok_or(AppError::EventStatusMismatch)?;
             let pref = notification_preferences::Entity::find()
                 .filter(notification_preferences::Column::UserId.eq(user.id))
                 .filter(notification_preferences::Column::NotificationType.eq(TYPE_EVENT_PUBLISHED))
+                .filter(notification_preferences::Column::SeriesId.is_null())
+                .filter(notification_preferences::Column::TopicTag.is_null())
                 .one(tx)
                 .await?;
-            if !pref.is_some_and(|p| p.email_enabled) {
+            let scoped_match = if let Some(sid) = ev.series_id {
+                notification_preferences::Entity::find()
+                    .filter(notification_preferences::Column::UserId.eq(user.id))
+                    .filter(
+                        notification_preferences::Column::NotificationType.eq(TYPE_EVENT_PUBLISHED),
+                    )
+                    .filter(notification_preferences::Column::SeriesId.eq(sid))
+                    .filter(notification_preferences::Column::EmailEnabled.eq(true))
+                    .one(tx)
+                    .await?
+                    .is_some()
+            } else {
+                false
+            } || if !ev.topic_tags.is_empty() {
+                notification_preferences::Entity::find()
+                    .filter(notification_preferences::Column::UserId.eq(user.id))
+                    .filter(
+                        notification_preferences::Column::NotificationType.eq(TYPE_EVENT_PUBLISHED),
+                    )
+                    .filter(notification_preferences::Column::TopicTag.is_in(ev.topic_tags.clone()))
+                    .filter(notification_preferences::Column::EmailEnabled.eq(true))
+                    .one(tx)
+                    .await?
+                    .is_some()
+            } else {
+                false
+            };
+            if !(pref.is_some_and(|p| p.email_enabled) || scoped_match) {
                 return Err(AppError::RecipientOptedOut);
             }
         }
@@ -1520,7 +1638,9 @@ async fn validate_existing_row_eligibility(
             let eligible = parts.iter().any(|p| {
                 matches!(
                     (p.participation_type.as_str(), p.status.as_str()),
-                    ("attendee", "registered" | "pending") | ("speaker", "approved" | "pending")
+                    ("attendee", "registered" | "pending")
+                        | ("speaker", "approved" | "pending")
+                        | ("co_speaker", "approved")
                 )
             });
             if !eligible {
@@ -1650,6 +1770,64 @@ async fn validate_existing_row_eligibility(
                 return Err(AppError::ParticipationStatusMismatch);
             }
         }
+        EmailNotificationType::EventAnnouncement => {
+            let ev = event_opt.ok_or(AppError::EventStatusMismatch)?;
+            let Some((ann_id, dedupe_uid)) = parse_event_announcement_dedupe_key(&row.dedupe_key)
+            else {
+                return Err(AppError::ParticipationNotFound);
+            };
+            if dedupe_uid != user.id {
+                return Err(AppError::ParticipationNotFound);
+            }
+            let ann = event_announcements::Entity::find_by_id(ann_id)
+                .one(tx)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if ann.event_id != ev.id {
+                return Err(AppError::ParticipationNotFound);
+            }
+            let audience = ann
+                .audience
+                .parse::<AnnouncementAudience>()
+                .map_err(|()| AppError::Internal("invalid announcement audience".into()))?;
+            let eligible = crate::services::email_notifications::recheck::has_announcement_audience_eligibility(
+                tx, ev.id, user.id, audience,
+            )
+            .await?;
+            if !eligible {
+                return Err(AppError::ParticipationStatusMismatch);
+            }
+        }
+        EmailNotificationType::CoSpeakerInvited => {
+            let ev = event_opt.ok_or(AppError::EventStatusMismatch)?;
+            let Some(co_speaker_id) = parse_co_speaker_invited_dedupe_key(&row.dedupe_key) else {
+                return Err(AppError::ParticipationNotFound);
+            };
+            let invite = speaker_submission_co_speakers::Entity::find_by_id(co_speaker_id)
+                .one(tx)
+                .await?
+                .ok_or(AppError::ParticipationNotFound)?;
+            if invite.event_id != ev.id || invite.user_id != user.id {
+                return Err(AppError::ParticipationNotFound);
+            }
+            if invite.status != "pending" {
+                return Err(AppError::ParticipationStatusMismatch);
+            }
+            let sub = speaker_submissions::Entity::find_by_id(invite.submission_id)
+                .one(tx)
+                .await?
+                .ok_or(AppError::ParticipationNotFound)?;
+            let primary_part = event_participations::Entity::find_by_id(sub.participation_id)
+                .one(tx)
+                .await?
+                .ok_or(AppError::ParticipationNotFound)?;
+            if !matches!(
+                primary_part.status.as_str(),
+                "pending" | "revision_requested" | "approved"
+            ) {
+                return Err(AppError::ParticipationStatusMismatch);
+            }
+        }
     }
     Ok(())
 }
@@ -1737,7 +1915,7 @@ mod tests {
     #[test]
     fn preview_renders_every_notification_type_including_revoked_and_revision_requested() {
         let settings = test_settings();
-        assert_eq!(EmailNotificationType::ALL.len(), 12);
+        assert_eq!(EmailNotificationType::ALL.len(), 14);
         for retired in [
             "waitlist_joined",
             "waitlist_promoted",

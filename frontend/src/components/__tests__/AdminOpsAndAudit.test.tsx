@@ -27,6 +27,8 @@ function makeHealth(overrides: Partial<AdminOpsHealthView> = {}): AdminOpsHealth
       failed_1h: 0,
       pending_stale_1h: 0,
       expired_leases_5m: 0,
+      bounces_24h: 0,
+      complaints_24h: 0,
     },
     queue: {
       queued: 0,
@@ -53,6 +55,14 @@ function makeHealth(overrides: Partial<AdminOpsHealthView> = {}): AdminOpsHealth
       avatars_stale_pending: 0,
       avatars_retired_unpurged_1h: 0,
       avatars_retired_unpurged_24h: 0,
+      event_banners_stale_pending: 0,
+      event_banners_retired_unpurged_1h: 0,
+      event_banners_retired_unpurged_24h: 0,
+    },
+    backup: {
+      last_backup_age_secs: 600,
+      last_backup_size_bytes: 102400,
+      healthy: true,
     },
     ...overrides,
   };

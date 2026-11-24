@@ -22,6 +22,8 @@ pub struct UpdateEmailOwnershipSettingsParams {
     pub require_email_ownership_for_password_reset: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     pub require_email_ownership_for_event_emails: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    pub require_mfa_for_admins: Option<bool>,
 }
 
 /// `GET /api/v1/admin/settings/email-ownership` (API-62).
@@ -53,6 +55,7 @@ async fn patch_email_ownership(
                 .require_email_ownership_for_password_reset,
             require_email_ownership_for_event_emails: params
                 .require_email_ownership_for_event_emails,
+            require_mfa_for_admins: params.require_mfa_for_admins,
         },
     )
     .await?;

@@ -22,11 +22,12 @@ use crate::{
     settings::{normalize_origin, AppSettings},
 };
 
-const PRE_AUTH_CSRF_PATHS: [&str; 7] = [
+const PRE_AUTH_CSRF_PATHS: [&str; 8] = [
     "/api/v1/auth/register",
     "/api/v1/auth/verify-email",
     "/api/v1/auth/resend-verification",
     "/api/v1/auth/login",
+    "/api/v1/auth/login/mfa",
     "/api/v1/auth/forgot-password",
     "/api/v1/auth/reset-password",
     "/api/v1/notification-preferences/unsubscribe",
@@ -227,6 +228,18 @@ async fn verify_csrf(State(ctx): State<AppContext>, mut req: Request, next: Next
         return next.run(req).await;
     }
 
+    let path = req.uri().path().to_string();
+    // Server-to-server email webhooks verify via X-Webhook-Signature HMAC, never browser cookies.
+    // RFC 8058 one-click unsubscribe is invoked directly by mail clients via a signed `?token=`
+    // query parameter without browser session cookies, Origin, Referer, or CSRF tokens.
+    if matches!(
+        path.as_str(),
+        "/api/v1/webhooks/email/delivery-events"
+            | "/api/v1/notification-preferences/unsubscribe-one-click"
+    ) {
+        return next.run(req).await;
+    }
+
     let Ok(settings) = AppSettings::get(&ctx) else {
         return app_error_response(AppError::Internal("settings unavailable".to_string()));
     };
@@ -237,8 +250,6 @@ async fn verify_csrf(State(ctx): State<AppContext>, mut req: Request, next: Next
     if let Err(err) = csrf::validate_origin_or_referer(req.headers(), &trusted_origins) {
         return app_error_response(err);
     }
-
-    let path = req.uri().path().to_string();
     let csrf_header = req
         .headers()
         .get(csrf::CSRF_HEADER_NAME)

@@ -6,6 +6,9 @@ use crate::models::{
 };
 
 pub const MAX_APPLICATIONS_PER_EVENT_LIMIT: u64 = 20;
+pub const REGISTRATION_MAX_BATCH_REVIEW_LIMIT: usize = 50;
+pub const STALE_PENDING_HOURS_MIN: u32 = 1;
+pub const STALE_PENDING_HOURS_MAX: u32 = 720;
 
 /// `settings.registration` (design 13.4.4).
 #[derive(Debug, Clone, Deserialize)]
@@ -15,6 +18,8 @@ pub struct RegistrationSettings {
     pub reason_max_length: usize,
     pub review_note_max_length: usize,
     pub max_applications_per_event: u64,
+    pub max_batch_review: usize,
+    pub default_stale_pending_hours: u32,
 }
 
 impl Default for RegistrationSettings {
@@ -24,6 +29,8 @@ impl Default for RegistrationSettings {
             reason_max_length: REASON_MAX_LENGTH,
             review_note_max_length: REVIEW_NOTE_MAX_LENGTH,
             max_applications_per_event: 5,
+            max_batch_review: REGISTRATION_MAX_BATCH_REVIEW_LIMIT,
+            default_stale_pending_hours: 48,
         }
     }
 }
@@ -33,7 +40,8 @@ impl RegistrationSettings {
     ///
     /// Configuration may only narrow the database CHECK constraints
     /// (`REASON_MIN_LENGTH..=REASON_MAX_LENGTH`, `1..=REVIEW_NOTE_MAX_LENGTH`),
-    /// and `max_applications_per_event` must stay within `1..=20`.
+    /// `max_applications_per_event` must stay within `1..=20`,
+    /// `max_batch_review` within `1..=50`, and `default_stale_pending_hours` within `1..=720`.
     ///
     /// # Errors
     /// A message containing `settings.registration.<key>` for the offending field.
@@ -62,6 +70,18 @@ impl RegistrationSettings {
         if !(1..=MAX_APPLICATIONS_PER_EVENT_LIMIT).contains(&self.max_applications_per_event) {
             return Err(format!(
                 "settings.registration.max_applications_per_event must be between 1 and {MAX_APPLICATIONS_PER_EVENT_LIMIT}"
+            ));
+        }
+        if !(1..=REGISTRATION_MAX_BATCH_REVIEW_LIMIT).contains(&self.max_batch_review) {
+            return Err(format!(
+                "settings.registration.max_batch_review must be between 1 and {REGISTRATION_MAX_BATCH_REVIEW_LIMIT}"
+            ));
+        }
+        if !(STALE_PENDING_HOURS_MIN..=STALE_PENDING_HOURS_MAX)
+            .contains(&self.default_stale_pending_hours)
+        {
+            return Err(format!(
+                "settings.registration.default_stale_pending_hours must be between {STALE_PENDING_HOURS_MIN} and {STALE_PENDING_HOURS_MAX}"
             ));
         }
         Ok(())
@@ -148,5 +168,30 @@ mod tests {
             "pending_review_threshold_hours",
         );
         reject(|s| s.max_venue_capacity = 0, "max_venue_capacity");
+    }
+
+    #[test]
+    fn registration_settings_validation_and_defaults() {
+        let def = RegistrationSettings::default();
+        assert!(def.validate().is_ok());
+        assert_eq!(def.max_batch_review, 50);
+        assert_eq!(def.default_stale_pending_hours, 48);
+
+        let reject = |edit: fn(&mut RegistrationSettings), key: &str| {
+            let mut r = RegistrationSettings::default();
+            edit(&mut r);
+            let err = r.validate().expect_err("expected validation failure");
+            assert!(err.contains(key), "missing {key} in: {err}");
+        };
+        reject(|r| r.max_batch_review = 0, "max_batch_review");
+        reject(|r| r.max_batch_review = 51, "max_batch_review");
+        reject(
+            |r| r.default_stale_pending_hours = 0,
+            "default_stale_pending_hours",
+        );
+        reject(
+            |r| r.default_stale_pending_hours = 721,
+            "default_stale_pending_hours",
+        );
     }
 }

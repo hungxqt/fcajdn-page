@@ -23,12 +23,12 @@ use crate::{
     controllers::events::{EventListQuery, TITLE_MAX, TITLE_MIN},
     errors::AppError,
     extractors::{
-        current_user::RequireAdmin,
+        current_user::{RequireAdmin, StaffOrAdmin},
         listing::PageParams,
         valid_json::{
-            double_option, https_required, multi_line, multi_line_nonempty_opt, multi_line_present,
-            present, single_line, single_line_nonempty_opt, single_line_opt, single_line_present,
-            ValidJson, ValidQuery,
+            double_option, https_required, multi_line, multi_line_nonempty_opt, multi_line_opt,
+            multi_line_present, present, single_line, single_line_nonempty_opt, single_line_opt,
+            single_line_present, ValidJson, ValidQuery,
         },
     },
     models::{
@@ -38,14 +38,14 @@ use crate::{
     },
     services::{
         events::{self, AgendaItemInput, EventPatch, ListScope, LocationInput, NewEvent},
-        registrations::{self, AttendeeFilter},
+        registrations::{self, AttendeeFilter, BatchDecision},
     },
     settings::AppSettings,
     views::{
         common::ListResponse,
         event_agenda::AgendaListView,
         events::{AdminEventSummaryView, AdminEventView},
-        registrations::{AttendeeView, AttendeesListResponse},
+        registrations::{AttendeeView, AttendeesListResponse, BatchReviewRegistrationsView},
         tickets::with_no_store,
     },
 };
@@ -170,6 +170,14 @@ pub struct CreateEventParams {
         message = "The speaker limit must be between 1 and 1,000."
     ))]
     pub max_speakers: Option<i64>,
+    #[serde(default)]
+    pub series_id: Option<String>,
+    #[serde(default)]
+    pub topic_tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub qa_enabled: Option<bool>,
+    #[serde(default)]
+    pub qa_require_check_in: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize, Validate)]
@@ -213,6 +221,14 @@ pub struct UpdateEventParams {
     pub speaker_materials_closes_at: Option<Option<DateTime<FixedOffset>>>,
     #[serde(default, deserialize_with = "double_option")]
     pub max_speakers: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub series_id: Option<Option<String>>,
+    #[serde(default)]
+    pub topic_tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub qa_enabled: Option<bool>,
+    #[serde(default)]
+    pub qa_require_check_in: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -226,6 +242,21 @@ pub struct CancelParams {
     pub reason: String,
 }
 
+#[derive(Debug, Default, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct EventRecapParams {
+    #[serde(
+        default,
+        deserialize_with = "crate::extractors::valid_json::multi_line_nonempty_double_option"
+    )]
+    pub recap_markdown: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::extractors::valid_json::single_line_nonempty_double_option"
+    )]
+    pub recording_url: Option<Option<String>>,
+}
+
 #[derive(Debug, Deserialize, Validate)]
 pub struct AttendeesQuery {
     pub status: Option<String>,
@@ -236,6 +267,8 @@ pub struct AttendeesQuery {
         message = "The search query must be between 2 and 100 characters."
     ))]
     pub q: Option<String>,
+    #[validate(range(min = 1, max = 720, message = "stale_hours phải từ 1 đến 720."))]
+    pub stale_hours: Option<u32>,
     pub sort: Option<String>,
     #[serde(flatten)]
     #[validate(nested)]
@@ -261,6 +294,18 @@ pub struct CloneEventParams {
     pub starts_at: DateTime<FixedOffset>,
     #[serde(default)]
     pub ends_at: Option<DateTime<FixedOffset>>,
+}
+
+/// Body of `POST /api/v1/admin/events/{event_id}/registrations/batch-review` (`API-116`).
+#[derive(Debug, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct BatchReviewRegistrationsParams {
+    pub decision: String,
+    pub registration_ids: Vec<String>,
+    #[serde(default, deserialize_with = "multi_line_opt")]
+    pub review_note: Option<String>,
+    #[serde(default)]
+    pub confirm_over_limit: bool,
 }
 
 fn utc(t: DateTime<FixedOffset>) -> DateTime<Utc> {
@@ -321,7 +366,23 @@ async fn admin_event_view(
 ) -> Result<AdminEventView> {
     let counts = events::load_admin_event_counts(ctx, actor, event).await?;
     let banner = event_banners::Model::find_active_for_event(&ctx.db, event.id).await?;
-    Ok(AdminEventView::from_counts(event, counts).with_banner(banner.as_ref()))
+    let intake_questions =
+        crate::models::event_intake_questions::Model::find_active_for_event(&ctx.db, event.id)
+            .await?
+            .iter()
+            .map(crate::views::intake_questions::IntakeQuestionView::from)
+            .collect();
+    let series = match event.series_id {
+        Some(sid) => crate::models::event_series::Model::find_map_by_ids(&ctx.db, &[sid])
+            .await?
+            .get(&sid)
+            .map(crate::views::event_series::EventSeriesSummaryView::from_model),
+        None => None,
+    };
+    Ok(AdminEventView::from_counts(event, counts)
+        .with_banner(banner.as_ref())
+        .with_series(series)
+        .with_intake_questions(intake_questions))
 }
 
 /// `GET /api/v1/admin/events` (API-30): every event, drafts included.
@@ -334,9 +395,19 @@ async fn index(
     let (filter, page) = query.into_filter(ListScope::Own)?;
     let rows = events::list_admin_with_pending_counts(&ctx, &admin.actor, filter, &page).await?;
     let event_ids: Vec<i64> = rows.page.iter().map(|r| r.event.id).collect();
+    let series_ids: Vec<i64> = rows.page.iter().filter_map(|r| r.event.series_id).collect();
     let banners = event_banners::Model::find_active_for_events(&ctx.db, &event_ids).await?;
+    let series_map =
+        crate::models::event_series::Model::find_map_by_ids(&ctx.db, &series_ids).await?;
     format::json(ListResponse::from_page(rows, |row| {
-        AdminEventSummaryView::from_row(&row).with_banner(banners.get(&row.event.id))
+        let series = row
+            .event
+            .series_id
+            .and_then(|sid| series_map.get(&sid))
+            .map(crate::views::event_series::EventSeriesSummaryView::from_model);
+        AdminEventSummaryView::from_row(&row)
+            .with_banner(banners.get(&row.event.id))
+            .with_series(series)
     }))
 }
 
@@ -411,6 +482,17 @@ async fn create(
         .venue_capacity_limit
         .map(|v| parse_venue_limit_i32(&ctx, v, Some(cap_i32)))
         .transpose()?;
+    if let Some(ref tags) = params.topic_tags {
+        let _ = crate::models::events::sanitize_event_topic_tags(tags.clone())?;
+    }
+    if let Some(ref raw_series) = params.series_id {
+        let s_pid =
+            uuid::Uuid::parse_str(raw_series.trim()).map_err(|_| AppError::EventSeriesNotFound)?;
+        let found = crate::models::event_series::Model::find_by_pid(&ctx.db, s_pid).await?;
+        if found.is_none() {
+            return Err(AppError::EventSeriesNotFound.into());
+        }
+    }
 
     let event = events::create(
         &ctx,
@@ -437,6 +519,10 @@ async fn create(
         || params.speaker_application_closes_at.is_some()
         || params.speaker_materials_closes_at.is_some()
         || params.max_speakers.is_some()
+        || params.series_id.is_some()
+        || params.topic_tags.is_some()
+        || params.qa_enabled.is_some()
+        || params.qa_require_check_in.is_some()
     {
         events::update(
             &ctx,
@@ -452,6 +538,10 @@ async fn create(
                     .speaker_materials_closes_at
                     .map(|d| Some(utc(d))),
                 max_speakers: params.max_speakers.map(capacity_i32).transpose()?.map(Some),
+                series_id: params.series_id.map(Some),
+                topic_tags: params.topic_tags,
+                qa_enabled: params.qa_enabled,
+                qa_require_check_in: params.qa_require_check_in,
                 ..Default::default()
             },
         )
@@ -460,7 +550,15 @@ async fn create(
         event
     };
 
-    let view = AdminEventView::from_counts(&event, events::AdminEventCounts::default());
+    let series = match event.series_id {
+        Some(sid) => crate::models::event_series::Model::find_map_by_ids(&ctx.db, &[sid])
+            .await?
+            .get(&sid)
+            .map(crate::views::event_series::EventSeriesSummaryView::from_model),
+        None => None,
+    };
+    let view = AdminEventView::from_counts(&event, events::AdminEventCounts::default())
+        .with_series(series);
     format::render()
         .status(201)
         .header("Location", format!("/api/v1/admin/events/{}", event.pid))
@@ -518,6 +616,10 @@ async fn update(
         speaker_materials_closes_at: params.speaker_materials_closes_at.map(|o| o.map(utc)),
         max_speakers,
         speaker_id: None,
+        series_id: params.series_id,
+        topic_tags: params.topic_tags,
+        qa_enabled: params.qa_enabled,
+        qa_require_check_in: params.qa_require_check_in,
     };
     let event = events::update(&ctx, &admin.actor, &event_id, patch).await?;
     format::json(admin_event_view(&ctx, &admin.actor, &event).await?)
@@ -609,25 +711,99 @@ async fn cancel(
     format::json(admin_event_view(&ctx, &admin.actor, &event).await?)
 }
 
+/// `PATCH /api/v1/admin/events/{event_id}/recap` (`API-128`, `StaffOrAdmin`: global Admin or
+/// event `co_organizer`).
+#[debug_handler]
+async fn update_recap(
+    State(ctx): State<AppContext>,
+    StaffOrAdmin(staff): StaffOrAdmin,
+    Path(event_id): Path<String>,
+    ValidJson(params): ValidJson<EventRecapParams>,
+) -> Result<Response> {
+    let event = events::update_recap(
+        &ctx,
+        &staff.actor,
+        &event_id,
+        events::EventRecapPatch {
+            recap_markdown: params.recap_markdown,
+            recording_url: params.recording_url,
+        },
+    )
+    .await?;
+    let counts = events::compute_admin_event_counts(&ctx, &event).await?;
+    let banner = event_banners::Model::find_active_for_event(&ctx.db, event.id).await?;
+    let intake_questions =
+        crate::models::event_intake_questions::Model::find_active_for_event(&ctx.db, event.id)
+            .await?
+            .iter()
+            .map(crate::views::intake_questions::IntakeQuestionView::from)
+            .collect();
+    format::json(
+        AdminEventView::from_counts(&event, counts)
+            .with_banner(banner.as_ref())
+            .with_intake_questions(intake_questions),
+    )
+}
+
+/// `POST /api/v1/admin/events/{event_id}/registrations/batch-review` (`API-116`).
+#[debug_handler]
+async fn batch_review_registrations(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(event_id): Path<String>,
+    ValidJson(params): ValidJson<BatchReviewRegistrationsParams>,
+) -> Result<Response> {
+    let event_pid = uuid::Uuid::parse_str(event_id.trim()).map_err(|_| AppError::NotFound)?;
+    let decision = BatchDecision::parse(&params.decision)?;
+    let mut parsed_ids = Vec::with_capacity(params.registration_ids.len());
+    for raw_id in &params.registration_ids {
+        let parsed = uuid::Uuid::parse_str(raw_id.trim()).map_err(|_| {
+            AppError::validation(
+                "registration_ids",
+                "invalid_uuid",
+                "Mỗi registration_id phải là UUID hợp lệ.",
+            )
+        })?;
+        parsed_ids.push(parsed);
+    }
+    let outcome = registrations::batch_review(
+        &ctx,
+        &admin.actor,
+        event_pid,
+        decision,
+        &parsed_ids,
+        params.review_note,
+        params.confirm_over_limit,
+    )
+    .await?;
+    Ok((
+        StatusCode::OK,
+        axum::Json(BatchReviewRegistrationsView::from_outcome(outcome)),
+    )
+        .into_response())
+}
 /// `GET /api/v1/admin/events/{event_id}/registrations` (API-36).
 #[debug_handler]
 async fn attendees(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(event_id): Path<String>,
     ValidQuery(query): ValidQuery<AttendeesQuery>,
 ) -> Result<Response> {
-    let filter = AttendeeFilter::parse_with_q(
+    let filter = AttendeeFilter::parse_full(
         query.status.as_deref(),
         query.q.as_deref(),
+        query.stale_hours,
         query.sort.as_deref(),
     )?;
-    let (page, summary) =
-        registrations::list_attendees_v14(&ctx, &admin.actor, &event_id, filter, &query.page)
-            .await?;
-    let event = events::get_for_viewer(&ctx, Some(&admin.actor), &event_id)
-        .await?
-        .event;
+    let (page, summary, event) = registrations::list_attendees_v14_with_event(
+        &ctx,
+        &admin.actor,
+        &event_id,
+        filter,
+        &query.page,
+    )
+    .await?;
     let data = page
         .page
         .into_iter()
@@ -692,11 +868,25 @@ async fn roster_csv(
         participation_type,
     )
     .await?;
-    let csv = crate::views::roster_csv::render_roster_csv(
+    let active_questions =
+        crate::models::event_intake_questions::Model::find_active_for_event(&ctx.db, event.id)
+            .await?;
+    let answers_by_application = if active_questions.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        let app_ids: Vec<i64> = rows.iter().filter_map(|r| r.application_id).collect();
+        crate::models::attendee_application_answers::Model::find_views_by_application_ids(
+            &ctx.db, &app_ids,
+        )
+        .await?
+    };
+    let csv = crate::views::roster_csv::render_roster_csv_with_intake(
         &rows,
         event_status,
         event.starts_at,
         Utc::now(),
+        &active_questions,
+        &answers_by_application,
     );
     let disposition = format!(r#"attachment; filename="event-{}-roster.csv""#, event.pid);
 
@@ -711,6 +901,68 @@ async fn roster_csv(
         csv,
     )
         .into_response())
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct PutIntakeQuestionsParams {
+    pub questions: Vec<crate::models::event_intake_questions::UpsertIntakeQuestionInput>,
+}
+
+fn render_intake_questions_response(
+    event_id: uuid::Uuid,
+    active: &[crate::models::event_intake_questions::AdminIntakeQuestionRow],
+    archived: &[crate::models::event_intake_questions::AdminIntakeQuestionRow],
+) -> crate::views::intake_questions::AdminIntakeQuestionsResponse {
+    use crate::views::intake_questions::{
+        AdminIntakeQuestionView, AdminIntakeQuestionsResponse, MAX_ACTIVE_INTAKE_QUESTIONS,
+    };
+    AdminIntakeQuestionsResponse {
+        event_id,
+        max_active_questions: MAX_ACTIVE_INTAKE_QUESTIONS,
+        active: active
+            .iter()
+            .map(|r| {
+                AdminIntakeQuestionView::from_model(&r.question, r.answer_count, r.can_change_type)
+            })
+            .collect(),
+        archived: archived
+            .iter()
+            .map(|r| {
+                AdminIntakeQuestionView::from_model(&r.question, r.answer_count, r.can_change_type)
+            })
+            .collect(),
+    }
+}
+
+/// `GET /api/v1/admin/events/{event_id}/intake-questions` (`API-132`, `StaffOrAdmin`: global
+/// `Admin` or email-verified event `co_organizer`).
+#[debug_handler]
+async fn get_intake_questions(
+    State(ctx): State<AppContext>,
+    StaffOrAdmin(admin): StaffOrAdmin,
+    Path(event_id): Path<String>,
+) -> Result<Response> {
+    let (event_pid, active, archived) =
+        events::get_intake_questions(&ctx, &admin.actor, &event_id).await?;
+    format::json(render_intake_questions_response(
+        event_pid, &active, &archived,
+    ))
+}
+
+/// `PUT /api/v1/admin/events/{event_id}/intake-questions` (`API-133`, `RequireAdmin`).
+#[debug_handler]
+async fn put_intake_questions(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(event_id): Path<String>,
+    ValidJson(params): ValidJson<PutIntakeQuestionsParams>,
+) -> Result<Response> {
+    let (event_pid, active, archived) =
+        events::put_intake_questions(&ctx, &admin.actor, &event_id, &params.questions).await?;
+    format::json(render_intake_questions_response(
+        event_pid, &active, &archived,
+    ))
 }
 
 /// `GET /api/v1/admin/events/{event_id}/agenda`: admin-entered agenda items, drafts included.
@@ -768,6 +1020,16 @@ pub fn routes() -> Routes {
             patch(update).layer(axum::middleware::map_response(with_no_store)),
         )
         .add(
+            "/{event_id}/recap",
+            patch(update_recap).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}/intake-questions",
+            get(get_intake_questions)
+                .put(put_intake_questions)
+                .layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
             "/{event_id}",
             delete(remove).layer(axum::middleware::map_response(with_no_store)),
         )
@@ -802,6 +1064,10 @@ pub fn routes() -> Routes {
         .add(
             "/{event_id}/registrations",
             get(attendees).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}/registrations/batch-review",
+            post(batch_review_registrations).layer(axum::middleware::map_response(with_no_store)),
         )
         .add(
             "/{event_id}/roster.csv",

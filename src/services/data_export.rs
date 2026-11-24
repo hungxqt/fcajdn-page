@@ -1,0 +1,396 @@
+//! Self-service personal data export (Finding 38).
+//!
+//! Password-gated snapshot of the caller's own profile, participations, speaker activity,
+//! check-ins, certificates, feedback, Q&A questions, topic bank requests, badges, recaps,
+//! notification preferences, passkey metadata, and active sessions. Never exports secret hashes.
+
+use chrono::Utc;
+use loco_rs::app::AppContext;
+use sea_orm::{ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Statement};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use ts_rs::TS;
+
+use crate::{
+    authz::Actor,
+    errors::AppError,
+    models::{
+        _entities::{notification_preferences, user_avatars, user_passkeys, user_sessions},
+        user_passkeys::Model as PasskeyModel,
+        users::Model as UserModel,
+    },
+    services::identity::verify_current_password,
+    settings::AppSettings,
+    views::{
+        common::rfc3339,
+        users::{ActiveSessionView, PasskeyView, UserView},
+    },
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ExportNotificationPreferenceView {
+    pub notification_type: String,
+    pub email_enabled: bool,
+    pub scope: String,
+    pub series_slug: Option<String>,
+    pub topic_tag: Option<String>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct PersonalDataExportView {
+    pub exported_at: String,
+    pub schema_version: String,
+    pub profile: UserView,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub registrations: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub speaker_submissions: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub co_speaker_invitations: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub check_ins: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub certificates: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub feedbacks: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub qa_questions: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub topic_requests: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub topic_votes: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub badges: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub event_recaps: Vec<Value>,
+    pub notification_preferences: Vec<ExportNotificationPreferenceView>,
+    pub active_sessions: Vec<ActiveSessionView>,
+    pub passkeys: Vec<PasskeyView>,
+}
+
+async fn query_json_rows(
+    ctx: &AppContext,
+    sql: &str,
+    user_id: i64,
+) -> Result<Vec<Value>, AppError> {
+    let rows = ctx
+        .db
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            sql,
+            [user_id.into()],
+        ))
+        .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let item: Value = row.try_get("", "item")?;
+        out.push(item);
+    }
+    Ok(out)
+}
+
+/// Export all non-secret personal data belonging to `actor` after verifying `current_password`.
+///
+/// # Errors
+/// `Unauthorized`, `AccountSuspended`/`AccountDeactivated`, `InvalidCredentials`, or DB errors.
+pub async fn export_personal_data(
+    ctx: &AppContext,
+    actor: &Actor,
+    current_session_id: i64,
+    current_password: &str,
+) -> Result<PersonalDataExportView, AppError> {
+    let user: UserModel = verify_current_password(ctx, actor, current_password).await?;
+    let settings = AppSettings::get(ctx)?;
+    let avatar = user_avatars::Entity::find()
+        .filter(user_avatars::Column::UserId.eq(user.id))
+        .filter(user_avatars::Column::Status.eq("active"))
+        .one(&ctx.db)
+        .await?;
+
+    let registrations = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'id', ep.pid,
+           'event_id', e.pid,
+           'event_title', e.title,
+           'status', ep.status,
+           'reason', aa.reason,
+           'review_note', aa.review_note,
+           'submitted_at', aa.submitted_at,
+           'registered_at', ep.registered_at,
+           'cancelled_at', ep.cancelled_at
+         ) AS item
+         FROM event_participations ep
+         JOIN events e ON e.id = ep.event_id
+         LEFT JOIN attendee_applications aa ON aa.participation_id = ep.id
+         WHERE ep.user_id = $1 AND ep.participation_type = 'attendee'
+         ORDER BY ep.created_at DESC, ep.id DESC",
+        user.id,
+    )
+    .await?;
+
+    let speaker_submissions = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'id', ss.pid,
+           'event_id', e.pid,
+           'event_title', e.title,
+           'status', ep.status,
+           'topic_title', ss.topic_title,
+           'topic_description', ss.topic_description,
+           'speaker_bio', ss.speaker_bio,
+           'tags', ss.tags,
+           'estimated_duration_minutes', ss.estimated_duration_minutes,
+           'session_starts_at', ss.session_starts_at,
+           'session_ends_at', ss.session_ends_at,
+           'session_room', ss.session_room,
+           'recording_url', ss.recording_url,
+           'repo_url', ss.repo_url,
+           'submitted_at', ss.submitted_at
+         ) AS item
+         FROM event_participations ep
+         JOIN events e ON e.id = ep.event_id
+         JOIN speaker_submissions ss ON ss.participation_id = ep.id
+         WHERE ep.user_id = $1 AND ep.participation_type = 'speaker'
+         ORDER BY ss.submitted_at DESC, ss.id DESC",
+        user.id,
+    )
+    .await?;
+
+    let co_speaker_invitations = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'id', cs.pid,
+           'event_id', e.pid,
+           'event_title', e.title,
+           'topic_title', ss.topic_title,
+           'status', cs.status,
+           'speaker_bio', cs.speaker_bio,
+           'responded_at', cs.responded_at,
+           'created_at', cs.created_at
+         ) AS item
+         FROM speaker_submission_co_speakers cs
+         JOIN events e ON e.id = cs.event_id
+         JOIN speaker_submissions ss ON ss.id = cs.submission_id
+         WHERE cs.user_id = $1
+         ORDER BY cs.created_at DESC, cs.id DESC",
+        user.id,
+    )
+    .await?;
+
+    let check_ins = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'id', c.pid,
+           'event_id', e.pid,
+           'event_title', e.title,
+           'checked_in_at', c.checked_in_at,
+           'method', c.method
+         ) AS item
+         FROM event_check_ins c
+         JOIN events e ON e.id = c.event_id
+         WHERE c.user_id = $1
+         ORDER BY c.checked_in_at DESC, c.id DESC",
+        user.id,
+    )
+    .await?;
+
+    let certificates = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'id', ec.pid,
+           'certificate_code', ec.certificate_code,
+           'event_id', e.pid,
+           'event_title', ec.event_title_snapshot,
+           'role_kind', ec.role_kind,
+           'topic_title', ec.topic_title_snapshot,
+           'issued_at', ec.issued_at
+         ) AS item
+         FROM event_certificates ec
+         JOIN events e ON e.id = ec.event_id
+         WHERE ec.user_id = $1
+         ORDER BY ec.issued_at DESC, ec.id DESC",
+        user.id,
+    )
+    .await?;
+
+    let feedbacks = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'id', ef.pid,
+           'event_id', e.pid,
+           'event_title', e.title,
+           'overall_rating', ef.overall_rating,
+           'comment', ef.comment,
+           'created_at', ef.created_at
+         ) AS item
+         FROM event_feedbacks ef
+         JOIN events e ON e.id = ef.event_id
+         WHERE ef.user_id = $1
+         ORDER BY ef.created_at DESC, ef.id DESC",
+        user.id,
+    )
+    .await?;
+
+    let qa_questions = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'id', eq.pid,
+           'event_id', e.pid,
+           'event_title', e.title,
+           'body', eq.body,
+           'is_anonymous', eq.is_anonymous,
+           'status', eq.status,
+           'upvote_count', eq.upvote_count,
+           'created_at', eq.created_at
+         ) AS item
+         FROM event_questions eq
+         JOIN events e ON e.id = eq.event_id
+         WHERE eq.author_user_id = $1
+         ORDER BY eq.created_at DESC, eq.id DESC",
+        user.id,
+    )
+    .await?;
+
+    let topic_requests = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'id', ctr.pid,
+           'title', ctr.title,
+           'description', ctr.description,
+           'tags', ctr.tags,
+           'status', ctr.status,
+           'vote_count', ctr.vote_count,
+           'created_at', ctr.created_at
+         ) AS item
+         FROM community_topic_requests ctr
+         WHERE ctr.author_user_id = $1
+         ORDER BY ctr.created_at DESC, ctr.id DESC",
+        user.id,
+    )
+    .await?;
+
+    let topic_votes = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'topic_request_id', ctr.pid,
+           'title', ctr.title,
+           'voted_at', v.created_at
+         ) AS item
+         FROM community_topic_votes v
+         JOIN community_topic_requests ctr ON ctr.id = v.topic_request_id
+         WHERE v.user_id = $1
+         ORDER BY v.created_at DESC",
+        user.id,
+    )
+    .await?;
+
+    let badges = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'id', ub.pid,
+           'slug', b.slug,
+           'name', b.name,
+           'description', b.description,
+           'awarded_at', ub.awarded_at
+         ) AS item
+         FROM user_badges ub
+         JOIN badges b ON b.id = ub.badge_id
+         WHERE ub.user_id = $1
+         ORDER BY ub.awarded_at DESC, ub.id DESC",
+        user.id,
+    )
+    .await?;
+
+    let event_recaps = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'id', r.pid,
+           'event_id', e.pid,
+           'event_title', e.title,
+           'summary', r.summary_json,
+           'generated_at', r.generated_at
+         ) AS item
+         FROM user_event_recaps r
+         JOIN events e ON e.id = r.event_id
+         WHERE r.user_id = $1
+         ORDER BY r.generated_at DESC",
+        user.id,
+    )
+    .await?;
+
+    let pref_rows = ctx
+        .db
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT np.notification_type, np.email_enabled, s.slug AS series_slug, np.topic_tag, np.updated_at
+             FROM notification_preferences np
+             LEFT JOIN event_series s ON s.id = np.series_id
+             WHERE np.user_id = $1
+             ORDER BY np.id ASC",
+            [user.id.into()],
+        ))
+        .await?;
+    let mut pref_views = Vec::with_capacity(pref_rows.len());
+    for row in pref_rows {
+        let series_slug: Option<String> = row.try_get("", "series_slug")?;
+        let topic_tag: Option<String> = row.try_get("", "topic_tag")?;
+        let scope = if series_slug.is_some() {
+            "series".to_string()
+        } else if topic_tag.is_some() {
+            "topic_tag".to_string()
+        } else {
+            "global".to_string()
+        };
+        let updated_at: chrono::DateTime<chrono::FixedOffset> = row.try_get("", "updated_at")?;
+        pref_views.push(ExportNotificationPreferenceView {
+            notification_type: row.try_get("", "notification_type")?,
+            email_enabled: row.try_get("", "email_enabled")?,
+            scope,
+            series_slug,
+            topic_tag,
+            updated_at: rfc3339(updated_at),
+        });
+    }
+    let _ = notification_preferences::Entity;
+
+    let active_sessions: Vec<ActiveSessionView> =
+        crate::models::user_sessions::list_active_for_user(&ctx.db, user.id)
+            .await?
+            .into_iter()
+            .map(|s| ActiveSessionView::from_model(&s, current_session_id))
+            .collect();
+    let _ = user_sessions::Entity;
+
+    let passkeys: Vec<PasskeyView> = PasskeyModel::list_active_for_user(&ctx.db, user.id)
+        .await?
+        .into_iter()
+        .map(|k| PasskeyView::from_model(&k))
+        .collect();
+    let _ = user_passkeys::Entity;
+
+    Ok(PersonalDataExportView {
+        exported_at: rfc3339(Utc::now().fixed_offset()),
+        schema_version: "wave5.v1".to_string(),
+        profile: UserView::with_avatar_and_ttl(
+            &user,
+            avatar.as_ref(),
+            settings.auth.email_verification_ttl_hours,
+        ),
+        registrations,
+        speaker_submissions,
+        co_speaker_invitations,
+        check_ins,
+        certificates,
+        feedbacks,
+        qa_questions,
+        topic_requests,
+        topic_votes,
+        badges,
+        event_recaps,
+        notification_preferences: pref_views,
+        active_sessions,
+        passkeys,
+    })
+}

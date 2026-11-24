@@ -6,6 +6,7 @@ use axum::{
 };
 use chrono::Utc;
 use serde::Serialize;
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
@@ -28,14 +29,15 @@ pub async fn with_no_store(mut resp: Response) -> Response {
     resp
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 pub struct TicketParticipantView {
     pub name: String,
     #[serde(rename = "type")]
+    #[ts(type = "'attendee' | 'speaker' | 'co_speaker'")]
     pub participation_type: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 pub struct TicketEventView {
     pub id: Uuid,
     pub title: String,
@@ -48,7 +50,7 @@ pub struct TicketEventView {
 ///
 /// Intentionally omits `Debug` so `ticket_id`, `qr_payload`, and `participant.name` cannot be
 /// accidentally formatted into diagnostic logs.
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 pub struct TicketView {
     pub ticket_id: String,
     pub qr_payload: String,
@@ -56,7 +58,11 @@ pub struct TicketView {
     pub participant: TicketParticipantView,
     pub event: TicketEventView,
     pub issued_at: String,
+    #[ts(type = "'eligible' | 'ineligible'")]
     pub admission_status: &'static str,
+    #[ts(
+        type = "'participation_ineligible' | 'participant_suspended' | 'event_cancelled' | 'event_completed' | 'event_not_published' | 'event_ended' | null"
+    )]
     pub blocked_reason: Option<&'static str>,
     pub check_in_opens_at: String,
     pub check_in_closes_at: String,

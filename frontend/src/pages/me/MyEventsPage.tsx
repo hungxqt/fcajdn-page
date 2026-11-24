@@ -9,6 +9,7 @@ import { EmptyState } from '../../components/ui/Feedback';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/shadcn/tabs';
 import { MAX_PAGES, useMyEvents } from '../../hooks/useMyEvents';
 import { splitMyEvents, type MyEvent } from '../../lib/myEvents';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
 type MyEventsTab = 'upcoming' | 'past';
 
@@ -24,6 +25,7 @@ function EventList({ entries, past, label }: { entries: MyEvent[]; past: boolean
 
 /** "My events": one card per event the member applied to, registered for or speaks at. */
 export function MyEventsPage() {
+  useDocumentTitle('My events');
   const [searchParams, setSearchParams] = useSearchParams();
   const tab: MyEventsTab = searchParams.get('tab') === 'past' ? 'past' : 'upcoming';
   const { entries, loading, error, truncated, loadedAt, reload } = useMyEvents();
@@ -41,9 +43,14 @@ export function MyEventsPage() {
       <div className="ui-flex ui-flex-col ui-gap-6">
         <header className="grid ui-gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
           <h1 className="m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">My events</h1>
-          <Button asChild className="min-h-ext-48">
-            <Link to="/events">Browse events</Link>
-          </Button>
+          <div className="ui-flex ui-flex-wrap ui-gap-2">
+            <Button asChild variant="outline" className="min-h-ext-48">
+              <Link to="/me/engagement">Badges &amp; calendar feed</Link>
+            </Button>
+            <Button asChild className="min-h-ext-48">
+              <Link to="/events">Browse events</Link>
+            </Button>
+          </div>
         </header>
 
         {loading && entries.length === 0 ? (

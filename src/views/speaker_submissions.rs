@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use chrono::Utc;
 use serde::Serialize;
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
@@ -22,13 +23,15 @@ use crate::{
 };
 
 /// Presentation file metadata returned inside submission views and upload completion (design 8.8.1).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct SubmissionFileView {
     pub id: Uuid,
+    #[ts(type = "'pending' | 'active' | 'superseded' | 'rejected' | 'expired' | 'deleted'")]
     pub status: String,
     pub original_filename: String,
     pub file_kind: String,
     pub content_type: String,
+    #[ts(type = "number | null")]
     pub size_bytes: Option<i64>,
     pub completed_at: Option<String>,
 }
@@ -49,33 +52,35 @@ impl SubmissionFileView {
 }
 
 /// Presigned PUT upload target metadata (API-26).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct UploadTargetView {
     pub method: String,
     pub url: String,
+    #[ts(type = "Record<string, string>")]
     pub headers: BTreeMap<String, String>,
     pub expires_at: String,
 }
 
 /// Presigned upload initiation response (API-26, 201 Created).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct InitUploadView {
     pub file: SubmissionFileView,
     pub upload: UploadTargetView,
 }
 
 /// Presigned download URL response (API-29, API-42).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct DownloadUrlView {
     pub url: String,
     pub download_url: String,
     pub expires_at: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct SubmissionEventView {
     pub id: Uuid,
     pub title: String,
+    #[ts(type = "'draft' | 'published' | 'cancelled' | 'completed'")]
     pub status: String,
     pub starts_at: String,
     pub ends_at: String,
@@ -139,7 +144,7 @@ fn speaker_effective_status_or_warn(
 }
 
 /// View of a speaker proposal for its author (API-21 to API-25, API-74).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct SpeakerSubmissionView {
     pub id: Uuid,
     pub participation_id: Uuid,
@@ -150,6 +155,9 @@ pub struct SpeakerSubmissionView {
     pub tags: Vec<String>,
     pub estimated_duration_minutes: Option<i32>,
     pub notes_to_admin: Option<String>,
+    #[ts(
+        type = "'pending' | 'revision_requested' | 'approved' | 'rejected' | 'withdrawn' | 'revoked'"
+    )]
     pub status: String,
     pub effective_status: String,
     pub review_note: Option<String>,
@@ -166,6 +174,9 @@ pub struct SpeakerSubmissionView {
     pub speaker_share_slides: bool,
     pub admin_share_slides_approved: bool,
     pub slides_shared_publicly: bool,
+    pub recording_url: Option<String>,
+    pub repo_url: Option<String>,
+    pub resources_locked_by_admin: bool,
     pub submitted_at: String,
     pub reviewed_at: Option<String>,
     pub updated_at: String,
@@ -227,6 +238,9 @@ impl SpeakerSubmissionView {
             speaker_share_slides: sub.speaker_share_slides,
             admin_share_slides_approved: sub.admin_share_slides_approved,
             slides_shared_publicly: false,
+            recording_url: sub.recording_url.clone(),
+            repo_url: sub.repo_url.clone(),
+            resources_locked_by_admin: sub.resources_locked_by_admin,
             submitted_at: rfc3339(sub.submitted_at),
             reviewed_at: sub.reviewed_at.map(rfc3339),
             updated_at: rfc3339(sub.updated_at),
@@ -250,13 +264,22 @@ impl SpeakerSubmissionView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+fn non_empty_trimmed(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct ApplicantView {
     pub id: Uuid,
     pub name: String,
     pub email: String,
     pub headline: Option<String>,
     pub bio: Option<String>,
+    pub github_url: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub website_url: Option<String>,
 }
 
 impl ApplicantView {
@@ -266,20 +289,25 @@ impl ApplicantView {
             id: user.pid,
             name: user.name.clone(),
             email: user.email.clone(),
-            headline: profile.map(|p| p.headline.clone()),
-            bio: profile.map(|p| p.bio.clone()),
+            headline: non_empty_trimmed(user.headline.as_deref())
+                .or_else(|| profile.and_then(|p| non_empty_trimmed(Some(&p.headline)))),
+            bio: non_empty_trimmed(user.default_speaker_bio.as_deref())
+                .or_else(|| profile.and_then(|p| non_empty_trimmed(Some(&p.bio)))),
+            github_url: user.github_url.clone(),
+            linkedin_url: user.linkedin_url.clone(),
+            website_url: user.website_url.clone(),
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct ReviewerView {
     pub id: Uuid,
     pub name: String,
 }
 
 /// Detailed admin view of a speaker submission (API-39, API-40, API-41, API-73).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminSpeakerSubmissionView {
     pub id: Uuid,
     pub event: SubmissionEventView,
@@ -290,6 +318,9 @@ pub struct AdminSpeakerSubmissionView {
     pub tags: Vec<String>,
     pub estimated_duration_minutes: Option<i32>,
     pub notes_to_admin: Option<String>,
+    #[ts(
+        type = "'pending' | 'revision_requested' | 'approved' | 'rejected' | 'withdrawn' | 'revoked'"
+    )]
     pub status: String,
     pub effective_status: String,
     pub reviewed_by: Option<ReviewerView>,
@@ -304,6 +335,9 @@ pub struct AdminSpeakerSubmissionView {
     pub speaker_share_slides: bool,
     pub admin_share_slides_approved: bool,
     pub slides_shared_publicly: bool,
+    pub recording_url: Option<String>,
+    pub repo_url: Option<String>,
+    pub resources_locked_by_admin: bool,
     pub submitted_at: String,
     pub updated_at: String,
 }
@@ -347,6 +381,9 @@ impl AdminSpeakerSubmissionView {
             speaker_share_slides: sub.speaker_share_slides,
             admin_share_slides_approved: sub.admin_share_slides_approved,
             slides_shared_publicly: false,
+            recording_url: sub.recording_url.clone(),
+            repo_url: sub.repo_url.clone(),
+            resources_locked_by_admin: sub.resources_locked_by_admin,
             submitted_at: rfc3339(sub.submitted_at),
             updated_at: rfc3339(sub.updated_at),
         }
@@ -364,13 +401,16 @@ impl AdminSpeakerSubmissionView {
 }
 
 /// Summary admin view of a speaker submission in queue (API-38).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminSpeakerSubmissionSummaryView {
     pub id: Uuid,
     pub event: SubmissionEventView,
     pub applicant: ApplicantView,
     pub topic_title: String,
     pub tags: Vec<String>,
+    #[ts(
+        type = "'pending' | 'revision_requested' | 'approved' | 'rejected' | 'withdrawn' | 'revoked'"
+    )]
     pub status: String,
     pub effective_status: String,
     pub has_file: bool,
@@ -378,6 +418,7 @@ pub struct AdminSpeakerSubmissionSummaryView {
     pub session_ends_at: Option<String>,
     pub session_room: Option<String>,
     pub slides_shared_publicly: bool,
+    pub has_resources: bool,
     pub submitted_at: String,
     pub reviewed_at: Option<String>,
     #[serde(skip)]
@@ -408,6 +449,7 @@ impl AdminSpeakerSubmissionSummaryView {
             session_ends_at: sub.session_ends_at.map(rfc3339),
             session_room: sub.session_room.clone(),
             slides_shared_publicly: false,
+            has_resources: sub.recording_url.is_some() || sub.repo_url.is_some(),
             submitted_at: rfc3339(sub.submitted_at),
             reviewed_at: sub.reviewed_at.map(rfc3339),
             both_share_flags: sub.speaker_share_slides && sub.admin_share_slides_approved,
@@ -425,25 +467,32 @@ impl AdminSpeakerSubmissionSummaryView {
 
 /// Public speaker view in event program (API-16).
 /// Strips email, notes_to_admin, review_note, file downloads.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct PublicProgramSpeakerView {
     pub id: Uuid,
     pub name: String,
+    pub headline: Option<String>,
     pub bio: Option<String>,
+    pub avatar_url: Option<String>,
+    pub github_url: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub website_url: Option<String>,
+    pub has_portfolio: bool,
 }
 
 /// Shared slide metadata exposed on `API-16` once unlocked (`now >= event.starts_at` and two-party
 /// opt-in on an active file). Never exposes `object_key` or presigned URLs.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct SharedSlideProgramView {
     pub original_filename: String,
     pub file_kind: String,
+    #[ts(type = "number")]
     pub size_bytes: i64,
     pub can_download: bool,
 }
 
 /// Public program item view (API-16).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct PublicProgramItemView {
     pub submission_id: Uuid,
     pub topic_title: String,
@@ -455,7 +504,98 @@ pub struct PublicProgramItemView {
     pub session_room: Option<String>,
     pub display_order: i32,
     pub speaker: PublicProgramSpeakerView,
+    pub co_speakers: Vec<PublicProgramSpeakerView>,
     pub shared_slide: Option<SharedSlideProgramView>,
+    pub recording_url: Option<String>,
+    pub repo_url: Option<String>,
+}
+
+/// Co-speaker entry attached to an author/admin submission view (`Finding 31`).
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct CoSpeakerInviteView {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub name: String,
+    pub email: String,
+    #[ts(type = "'pending' | 'accepted' | 'declined' | 'revoked'")]
+    pub status: String,
+    pub speaker_bio: Option<String>,
+    pub invited_by_name: String,
+    pub responded_at: Option<String>,
+    pub created_at: String,
+}
+
+impl CoSpeakerInviteView {
+    #[must_use]
+    pub fn from_row(
+        row: &crate::services::speaker_submissions::co_speakers::SubmissionCoSpeakerRow,
+    ) -> Self {
+        Self {
+            id: row.invite.pid,
+            user_id: row.user.pid,
+            name: row.user.name.clone(),
+            email: row.user.email.clone(),
+            status: row.invite.status.clone(),
+            speaker_bio: row.invite.speaker_bio.clone(),
+            invited_by_name: row.invited_by.name.clone(),
+            responded_at: row.invite.responded_at.map(rfc3339),
+            created_at: rfc3339(row.invite.created_at),
+        }
+    }
+}
+
+/// Co-speaker invitation addressed to the signed-in user (`Finding 31`).
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct MyCoSpeakerInvitationView {
+    pub id: Uuid,
+    #[ts(type = "'pending' | 'accepted' | 'declined' | 'revoked'")]
+    pub status: String,
+    pub speaker_bio: Option<String>,
+    pub submission_id: Uuid,
+    pub topic_title: String,
+    pub submission_status: String,
+    pub session_starts_at: Option<String>,
+    pub session_ends_at: Option<String>,
+    pub session_room: Option<String>,
+    pub event_id: Uuid,
+    pub event_title: String,
+    pub event_status: String,
+    pub event_starts_at: String,
+    pub event_ends_at: String,
+    pub invited_by_id: Uuid,
+    pub invited_by_name: String,
+    pub participation_id: Option<Uuid>,
+    pub responded_at: Option<String>,
+    pub created_at: String,
+}
+
+impl MyCoSpeakerInvitationView {
+    #[must_use]
+    pub fn from_row(
+        row: &crate::models::speaker_submission_co_speakers::MyCoSpeakerInvitationRow,
+    ) -> Self {
+        Self {
+            id: row.invite_pid,
+            status: row.invite_status.clone(),
+            speaker_bio: row.speaker_bio.clone(),
+            submission_id: row.submission_pid,
+            topic_title: row.submission_topic_title.clone(),
+            submission_status: row.submission_status.clone(),
+            session_starts_at: row.session_starts_at.map(rfc3339),
+            session_ends_at: row.session_ends_at.map(rfc3339),
+            session_room: row.session_room.clone(),
+            event_id: row.event_pid,
+            event_title: row.event_title.clone(),
+            event_status: row.event_status.clone(),
+            event_starts_at: rfc3339(row.event_starts_at),
+            event_ends_at: rfc3339(row.event_ends_at),
+            invited_by_id: row.invited_by_pid,
+            invited_by_name: row.invited_by_name.clone(),
+            participation_id: row.co_speaker_participation_pid,
+            responded_at: row.responded_at.map(rfc3339),
+            created_at: rfc3339(row.created_at),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -500,6 +640,12 @@ mod tests {
             completed_at: None,
             schedule_revision: 0,
             banner_version: 0,
+            recap_markdown: None,
+            recording_url: None,
+            series_id: None,
+            topic_tags: Vec::new(),
+            qa_enabled: true,
+            qa_require_check_in: false,
             created_at: now,
             updated_at: now,
         }
@@ -577,7 +723,11 @@ mod tests {
             speaker_share_slides: false,
             admin_share_slides_approved: false,
             revision_count: 0,
+            recording_url: None,
+            repo_url: None,
+            resources_locked_by_admin: false,
             private_notes: None,
+            topic_request_id: None,
             submitted_at: now,
             created_at: now,
             updated_at: now,
@@ -610,6 +760,9 @@ mod tests {
                 "id",
                 "notes_to_admin",
                 "participation_id",
+                "recording_url",
+                "repo_url",
+                "resources_locked_by_admin",
                 "review_note",
                 "reviewed_at",
                 "session_ends_at",
@@ -660,7 +813,11 @@ mod tests {
             speaker_share_slides: false,
             admin_share_slides_approved: false,
             revision_count: 1,
+            recording_url: None,
+            repo_url: None,
+            resources_locked_by_admin: false,
             private_notes: None,
+            topic_request_id: None,
             submitted_at: now,
             created_at: now,
             updated_at: now,

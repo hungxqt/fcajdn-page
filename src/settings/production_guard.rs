@@ -1,3 +1,4 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
 use loco_rs::{
     config::{Config, StorageConfig},
     environment::Environment,
@@ -6,9 +7,12 @@ use loco_rs::{
 
 use super::{
     auth_session::{CookieSameSite, MIN_PRODUCTION_CSRF_SECRET_LEN},
+    http_rate_limit::MIN_PRODUCTION_RATE_LIMIT_KEY_SECRET_LEN,
+    metrics::MIN_PRODUCTION_METRICS_SCRAPE_TOKEN_LEN,
     notifications::MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN,
     storage_assets::{parse_endpoint_host_port, parse_origin},
-    AppSettings, AuthSessionSettings,
+    wipe_bytes, AppSettings, AuthSessionSettings, DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER,
+    MFA_KEY_BYTES, MIN_PRODUCTION_WEBHOOK_SECRET_LEN, TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER,
 };
 
 /// What is wrong with production secrets, cookie security, and URLs (empty means all fine).
@@ -17,6 +21,7 @@ use super::{
 pub fn production_findings(
     auth_session: &AuthSessionSettings,
     unsubscribe_secret: &str,
+    mfa_encryption_key: &str,
     frontend_url: &str,
     cors_origins: &[String],
 ) -> Vec<&'static str> {
@@ -38,8 +43,70 @@ pub fn production_findings(
     if auth_session.cookie_same_site == CookieSameSite::None {
         findings.push("auth_session.cookie_same_site must not be 'none' in production");
     }
+    if !auth_session.webauthn_allowed_origins.is_empty()
+        && auth_session
+            .webauthn_allowed_origins
+            .iter()
+            .any(|o| !o.trim().starts_with("https://"))
+    {
+        findings.push("auth_session.webauthn_allowed_origins must use https:// in production");
+    }
     if unsubscribe_secret.len() < MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN {
         findings.push("UNSUBSCRIBE_TOKEN_SECRET is shorter than 32 bytes");
+    }
+    let mfa_trimmed = mfa_encryption_key.trim();
+    if mfa_trimmed.is_empty() {
+        findings.push("MFA_ENCRYPTION_KEY is not configured");
+    } else {
+        match STANDARD.decode(mfa_trimmed) {
+            Ok(mut mfa_bytes) if mfa_bytes.len() == MFA_KEY_BYTES => {
+                let dev_bytes = STANDARD.decode(DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER).ok();
+                let test_bytes = STANDARD.decode(TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER).ok();
+                if mfa_trimmed == DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER
+                    || mfa_trimmed == TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER
+                    || dev_bytes.as_deref() == Some(mfa_bytes.as_slice())
+                    || test_bytes.as_deref() == Some(mfa_bytes.as_slice())
+                {
+                    findings.push("MFA_ENCRYPTION_KEY uses a known dev or test placeholder key");
+                }
+                let csrf_trimmed = auth_session.csrf_secret.expose().trim();
+                let csrf_decoded = STANDARD.decode(csrf_trimmed).ok();
+                let shares_csrf = csrf_trimmed == mfa_trimmed
+                    || csrf_trimmed.as_bytes() == mfa_bytes.as_slice()
+                    || (csrf_trimmed.len() >= MFA_KEY_BYTES
+                        && csrf_trimmed.as_bytes()[..MFA_KEY_BYTES] == mfa_bytes[..])
+                    || csrf_decoded.as_ref().is_some_and(|cb| {
+                        cb.as_slice() == mfa_bytes.as_slice()
+                            || (cb.len() >= MFA_KEY_BYTES && cb[..MFA_KEY_BYTES] == mfa_bytes[..])
+                    });
+                if shares_csrf {
+                    findings.push("MFA_ENCRYPTION_KEY shares key material with CSRF_SECRET");
+                }
+                let unsub_trimmed = unsubscribe_secret.trim();
+                let unsub_decoded = STANDARD.decode(unsub_trimmed).ok();
+                let shares_unsub = unsub_trimmed == mfa_trimmed
+                    || unsubscribe_secret.as_bytes() == mfa_bytes.as_slice()
+                    || (unsubscribe_secret.len() >= MFA_KEY_BYTES
+                        && unsubscribe_secret.as_bytes()[..MFA_KEY_BYTES] == mfa_bytes[..])
+                    || unsub_decoded.as_ref().is_some_and(|ub| {
+                        ub.as_slice() == mfa_bytes.as_slice()
+                            || (ub.len() >= MFA_KEY_BYTES && ub[..MFA_KEY_BYTES] == mfa_bytes[..])
+                    });
+                if shares_unsub {
+                    findings.push(
+                        "MFA_ENCRYPTION_KEY shares key material with UNSUBSCRIBE_TOKEN_SECRET",
+                    );
+                }
+                wipe_bytes(&mut mfa_bytes);
+            }
+            Ok(mut mfa_bytes) => {
+                wipe_bytes(&mut mfa_bytes);
+                findings.push("MFA_ENCRYPTION_KEY does not decode to 32 bytes");
+            }
+            Err(_) => {
+                findings.push("MFA_ENCRYPTION_KEY is not valid base64");
+            }
+        }
     }
     if !frontend_url.starts_with("https://") {
         findings.push("FRONTEND_URL does not start with https://");
@@ -139,6 +206,7 @@ pub fn enforce_production(
     let mut findings = production_findings(
         &settings.auth_session,
         settings.notifications.unsubscribe_token_secret.expose(),
+        settings.auth.mfa_encryption_key.expose(),
         &settings.frontend_url,
         &cors_origins,
     );
@@ -170,6 +238,22 @@ pub fn enforce_production(
         &config.storage,
         &settings.submission_files.storage_public_origin,
     ));
+    let scrape_token = settings.metrics.scrape_token.expose().trim();
+    if !scrape_token.is_empty() && scrape_token.len() < MIN_PRODUCTION_METRICS_SCRAPE_TOKEN_LEN {
+        findings.push("METRICS_SCRAPE_TOKEN is shorter than 32 bytes");
+    }
+    if settings.mail.webhook_enabled
+        && settings.mail.webhook_secret.expose().trim().len() < MIN_PRODUCTION_WEBHOOK_SECRET_LEN
+    {
+        findings.push("MAIL_WEBHOOK_SECRET is shorter than 32 bytes");
+    }
+    if !settings.http_rate_limit.enabled {
+        findings.push("http_rate_limit.enabled must be true in production");
+    }
+    let rl_key_secret = settings.http_rate_limit.key_secret.expose().trim();
+    if !rl_key_secret.is_empty() && rl_key_secret.len() < MIN_PRODUCTION_RATE_LIMIT_KEY_SECRET_LEN {
+        findings.push("RATE_LIMIT_KEY_SECRET is shorter than 32 bytes");
+    }
     if findings.is_empty() {
         return Ok(());
     }
@@ -186,6 +270,7 @@ mod tests {
 
     const GOOD_CSRF: &str = "test-only-fake-csrf-secret-0123456789abcdef";
     const GOOD_UNSUB: &str = "test-only-fake-unsubscribe-secret-0123456789";
+    const GOOD_MFA_KEY: &str = "cHJvZC10ZXN0LW9ubHktbWZhLWFlczI1NmdjbS1rZXk=";
     const GOOD_URL: &str = "https://events.example.com";
 
     fn good_auth_session() -> AuthSessionSettings {
@@ -201,6 +286,7 @@ mod tests {
             allowed_origins: vec!["https://events.example.com".to_string()],
             allow_cross_origin_cors: false,
             cors_allow_origins_env: String::new(),
+            ..Default::default()
         }
     }
 
@@ -208,12 +294,18 @@ mod tests {
         vec!["https://events.example.com".to_string()]
     }
 
+    fn findings(
+        auth_session: &AuthSessionSettings,
+        unsub: &str,
+        url: &str,
+        origins: &[String],
+    ) -> Vec<&'static str> {
+        production_findings(auth_session, unsub, GOOD_MFA_KEY, url, origins)
+    }
+
     #[test]
     fn production_findings_accept_strong_settings() {
-        assert!(
-            production_findings(&good_auth_session(), GOOD_UNSUB, GOOD_URL, &good_origins())
-                .is_empty()
-        );
+        assert!(findings(&good_auth_session(), GOOD_UNSUB, GOOD_URL, &good_origins()).is_empty());
     }
 
     #[test]
@@ -221,28 +313,24 @@ mod tests {
         let mut bad = good_auth_session();
         bad.csrf_secret = Secret::new("too-short-csrf-secret");
         assert_eq!(
-            production_findings(&bad, GOOD_UNSUB, GOOD_URL, &good_origins()),
+            findings(&bad, GOOD_UNSUB, GOOD_URL, &good_origins()),
             vec!["CSRF_SECRET is shorter than 32 bytes"]
         );
 
         let mut insecure = good_auth_session();
         insecure.cookie_secure = false;
-        assert!(
-            production_findings(&insecure, GOOD_UNSUB, GOOD_URL, &good_origins())
-                .contains(&"auth_session.cookie_secure must be true in production")
-        );
+        assert!(findings(&insecure, GOOD_UNSUB, GOOD_URL, &good_origins())
+            .contains(&"auth_session.cookie_secure must be true in production"));
 
         let mut no_prefix = good_auth_session();
         no_prefix.cookie_name = "eh_session".to_string();
-        assert!(
-            production_findings(&no_prefix, GOOD_UNSUB, GOOD_URL, &good_origins())
-                .contains(&"auth_session cookies must use the '__Host-' prefix in production")
-        );
+        assert!(findings(&no_prefix, GOOD_UNSUB, GOOD_URL, &good_origins())
+            .contains(&"auth_session cookies must use the '__Host-' prefix in production"));
 
         let mut samesite_none = good_auth_session();
         samesite_none.cookie_same_site = CookieSameSite::None;
         assert!(
-            production_findings(&samesite_none, GOOD_UNSUB, GOOD_URL, &good_origins())
+            findings(&samesite_none, GOOD_UNSUB, GOOD_URL, &good_origins())
                 .contains(&"auth_session.cookie_same_site must not be 'none' in production")
         );
     }
@@ -250,14 +338,14 @@ mod tests {
     #[test]
     fn production_refuses_a_short_unsubscribe_secret() {
         let s = good_auth_session();
-        let f = production_findings(&s, &"x".repeat(31), GOOD_URL, &good_origins());
+        let f = findings(&s, &"x".repeat(31), GOOD_URL, &good_origins());
         assert_eq!(f, vec!["UNSUBSCRIBE_TOKEN_SECRET is shorter than 32 bytes"]);
-        assert!(production_findings(&s, &"x".repeat(32), GOOD_URL, &good_origins()).is_empty());
+        assert!(findings(&s, &"x".repeat(32), GOOD_URL, &good_origins()).is_empty());
     }
 
     #[test]
     fn production_refuses_a_non_https_frontend_url() {
-        let f = production_findings(
+        let f = findings(
             &good_auth_session(),
             GOOD_UNSUB,
             "http://events.example.com",
@@ -269,9 +357,9 @@ mod tests {
     #[test]
     fn production_refuses_wildcard_and_non_https_cors_origins() {
         let s = good_auth_session();
-        let f = production_findings(&s, GOOD_UNSUB, GOOD_URL, &["*".to_string()]);
+        let f = findings(&s, GOOD_UNSUB, GOOD_URL, &["*".to_string()]);
         assert_eq!(f, vec!["a CORS allow-origin is the wildcard *"]);
-        let f = production_findings(
+        let f = findings(
             &s,
             GOOD_UNSUB,
             GOOD_URL,
@@ -284,10 +372,48 @@ mod tests {
 
         let mut s_http = good_auth_session();
         s_http.allowed_origins = vec!["http://app.example.com".to_string()];
-        let f = production_findings(&s_http, GOOD_UNSUB, GOOD_URL, &[]);
+        let f = findings(&s_http, GOOD_UNSUB, GOOD_URL, &[]);
         assert_eq!(
             f,
             vec!["a CORS allow-origin (CORS_ALLOW_ORIGINS) does not start with https://"]
+        );
+    }
+
+    #[test]
+    fn production_refuses_weak_or_shared_mfa_encryption_key() {
+        let s = good_auth_session();
+        let f = production_findings(&s, GOOD_UNSUB, "", GOOD_URL, &good_origins());
+        assert_eq!(f, vec!["MFA_ENCRYPTION_KEY is not configured"]);
+
+        let f = production_findings(&s, GOOD_UNSUB, "not base64 !!", GOOD_URL, &good_origins());
+        assert_eq!(f, vec!["MFA_ENCRYPTION_KEY is not valid base64"]);
+
+        let f = production_findings(&s, GOOD_UNSUB, "c2hvcnQ=", GOOD_URL, &good_origins());
+        assert_eq!(f, vec!["MFA_ENCRYPTION_KEY does not decode to 32 bytes"]);
+
+        for placeholder in [
+            DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER,
+            TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER,
+        ] {
+            let f = production_findings(&s, GOOD_UNSUB, placeholder, GOOD_URL, &good_origins());
+            assert_eq!(
+                f,
+                vec!["MFA_ENCRYPTION_KEY uses a known dev or test placeholder key"]
+            );
+        }
+
+        let csrf_prefix_32 = STANDARD.encode(&GOOD_CSRF.as_bytes()[..32]);
+        let f = production_findings(&s, GOOD_UNSUB, &csrf_prefix_32, GOOD_URL, &good_origins());
+        assert_eq!(
+            f,
+            vec!["MFA_ENCRYPTION_KEY shares key material with CSRF_SECRET"]
+        );
+
+        let unsub_prefix_32 = STANDARD.encode(&GOOD_UNSUB.as_bytes()[..32]);
+        let f = production_findings(&s, GOOD_UNSUB, &unsub_prefix_32, GOOD_URL, &good_origins());
+        assert_eq!(
+            f,
+            vec!["MFA_ENCRYPTION_KEY shares key material with UNSUBSCRIBE_TOKEN_SECRET"]
         );
     }
 
@@ -298,12 +424,18 @@ mod tests {
         let f = production_findings(
             &s,
             "hunter2-secret",
+            "bWZhLWxlYWstdmFsdWU=",
             "http://leak.example.com",
             &["http://leak.example.com".to_string()],
         );
-        assert_eq!(f.len(), 4);
+        assert_eq!(f.len(), 5);
         let all = f.join(" ");
-        for needle in ["tiny-csrf-hunter", "hunter2", "leak.example.com"] {
+        for needle in [
+            "tiny-csrf-hunter",
+            "hunter2",
+            "bWZhLWxlYWstdmFsdWU",
+            "leak.example.com",
+        ] {
             assert!(!all.contains(needle), "{all}");
         }
     }
@@ -333,6 +465,7 @@ mod tests {
         let mut strong = settings;
         strong.frontend_url = GOOD_URL.to_string();
         strong.notifications.unsubscribe_token_secret = Secret::new(GOOD_UNSUB);
+        strong.auth.mfa_encryption_key = Secret::new(GOOD_MFA_KEY);
         strong.auth_session = good_auth_session();
         strong.submission_files.storage_public_origin = "https://storage.example.com".to_string();
         cfg.server.middlewares.cors = None;
@@ -360,5 +493,28 @@ mod tests {
             .expect_err("fallback must be disabled when static is enabled")
             .to_string();
         assert!(err.contains("fallback must be disabled"), "{err}");
+        cfg.server.middlewares.static_assets = None;
+
+        strong.metrics.scrape_token = Secret::new("too-short-metrics-token");
+        let err = enforce_production(&Environment::Production, &cfg, &strong)
+            .expect_err("short metrics scrape token must be refused")
+            .to_string();
+        assert!(err.contains("METRICS_SCRAPE_TOKEN"), "{err}");
+        assert!(!err.contains("too-short-metrics-token"), "{err}");
+        strong.metrics.scrape_token = Secret::default();
+
+        strong.http_rate_limit.key_secret = Secret::new("short-rl-key");
+        let err = enforce_production(&Environment::Production, &cfg, &strong)
+            .expect_err("short RATE_LIMIT_KEY_SECRET must be refused")
+            .to_string();
+        assert!(err.contains("RATE_LIMIT_KEY_SECRET"), "{err}");
+        assert!(!err.contains("short-rl-key"), "{err}");
+        strong.http_rate_limit.key_secret = Secret::default();
+
+        strong.http_rate_limit.enabled = false;
+        let err = enforce_production(&Environment::Production, &cfg, &strong)
+            .expect_err("disabled http_rate_limit must be refused in production")
+            .to_string();
+        assert!(err.contains("http_rate_limit.enabled"), "{err}");
     }
 }

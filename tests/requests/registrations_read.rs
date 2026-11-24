@@ -201,6 +201,7 @@ async fn list_has_the_pinned_shape_and_all_four_effective_statuses() {
                 "applied_at",
                 "can_cancel_until",
                 "cancelled_at",
+                "checked_in_at",
                 "closed_reason",
                 "effective_status",
                 "event",
@@ -637,7 +638,8 @@ async fn attendees_admin_sees_registered_list_with_emails() {
                 "registered",
                 "rejected",
                 "revoked",
-                "seats_remaining"
+                "seats_remaining",
+                "stale_pending_count"
             ]
         );
         assert_eq!(body["summary"]["checked_in"], 0);
@@ -654,12 +656,16 @@ async fn attendees_admin_sees_registered_list_with_emails() {
                 "effective_status",
                 "id",
                 "registered_at",
+                "review",
                 "status"
             ]
         );
         assert!(item["checked_in_at"].is_null());
         assert!(item["check_in_method"].is_null());
-        assert_eq!(sorted_keys(&item["attendee"]), ["email", "id", "name"]);
+        assert_eq!(
+            sorted_keys(&item["attendee"]),
+            ["email", "id", "name", "status"]
+        );
         assert_eq!(item["status"], "registered");
         assert_eq!(item["effective_status"], "registered");
         assert!(item["applied_at"].is_string());
@@ -842,6 +848,8 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                     "type": "attendee",
                     "status": "registered",
                     "effective_status": "registered",
+                    "participation_id": reg,
+                    "checked_in": false,
                     "registration_id": reg,
                     "submission_id": null
                 },
@@ -850,10 +858,14 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                     "status": "registered",
                     "effective_status": "registered",
                     "registration_id": reg,
-                    "submission_id": null
+                    "participation_id": reg,
+                    "submission_id": null,
+                    "checked_in": false
                 },
                 "speaker_participation": null,
+                "co_speaker_participation": null,
                 "can_manage": false,
+                "staff_role": null
             })
         );
         let (_, body) = get(&request, Some(&t_cancelled), &path, &[]).await;
@@ -863,7 +875,9 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                 "participation": null,
                 "attendee_participation": null,
                 "speaker_participation": null,
-                "can_manage": false
+                "co_speaker_participation": null,
+                "can_manage": false,
+                "staff_role": null
             })
         );
         let (_, body) = get(&request, Some(&t_none), &path, &[]).await;
@@ -873,7 +887,9 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                 "participation": null,
                 "attendee_participation": null,
                 "speaker_participation": null,
-                "can_manage": false
+                "co_speaker_participation": null,
+                "can_manage": false,
+                "staff_role": null
             })
         );
         let (_, body) = get(&request, None, &path, &[]).await;
@@ -1194,7 +1210,8 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
                 "cancelled": 1,
                 "revoked": 0,
                 "capacity": 10,
-                "seats_remaining": 9
+                "seats_remaining": 9,
+                "stale_pending_count": 0
             })
         );
         assert_eq!(

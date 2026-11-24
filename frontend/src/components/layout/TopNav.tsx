@@ -1,4 +1,4 @@
-import { LogOut, Menu, QrCode, Shield, Ticket, UserRound } from 'lucide-react';
+import { Award, LogOut, Menu, QrCode, Shield, Ticket, UserRound } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { cn } from '@/lib/utils';
@@ -22,6 +22,7 @@ import {
   SheetTrigger,
 } from '@/components/ui/shadcn/sheet';
 import { BrandLogo } from './BrandLogo';
+import { NotificationBell } from './NotificationBell';
 
 const mobileLinkClass =
   'inline-flex min-h-ext-48 w-full items-center gap-3 rounded-md px-4 py-3 text-sm font-medium text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none aria-[current=page]:font-semibold';
@@ -54,6 +55,8 @@ export function TopNav() {
 
   const mainLinks = [
     { to: '/events', label: 'Events' },
+    { to: '/series', label: 'Series' },
+    { to: '/topic-bank', label: 'Topic bank' },
   ];
 
   return (
@@ -61,11 +64,34 @@ export function TopNav() {
       <div className="mx-auto flex h-full min-w-0 max-w-(--layout-container-max) items-center justify-between gap-4 px-ext-16 md:gap-6 md:px-7 lg:px-ext-32">
         <div className="flex min-w-0 items-center gap-6">
           <BrandLogo className="shell-brand-link md:max-w-none" />
+          <div className="hidden items-center gap-1 md:flex">
+            <Link
+              to="/series"
+              aria-current={currentFor('/series', location.pathname, location.search) ? 'page' : undefined}
+              className={cn(
+                'inline-flex min-h-control-lg items-center rounded-lg px-3 text-sm font-medium text-text-muted transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus',
+                currentFor('/series', location.pathname, location.search) && 'text-text-strong bg-surface-muted',
+              )}
+            >
+              Series
+            </Link>
+            <Link
+              to="/topic-bank"
+              aria-current={currentFor('/topic-bank', location.pathname, location.search) ? 'page' : undefined}
+              className={cn(
+                'inline-flex min-h-control-lg items-center rounded-lg px-3 text-sm font-medium text-text-muted transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus',
+                currentFor('/topic-bank', location.pathname, location.search) && 'text-text-strong bg-surface-muted',
+              )}
+            >
+              Topic bank
+            </Link>
+          </div>
         </div>
 
         <div className="hidden shrink-0 items-center gap-2 md:flex">
           {user ? (
             <>
+              <NotificationBell />
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
@@ -98,6 +124,18 @@ export function TopNav() {
                     <Link to="/me">
                       <Ticket aria-hidden="true" className="size-ext-16" />
                       My events
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <Link to="/me/engagement">
+                      <Award aria-hidden="true" className="size-ext-16" />
+                      Badges &amp; feeds
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <Link to="/me/staff-events">
+                      <QrCode aria-hidden="true" className="size-ext-16" />
+                      Staff events
                     </Link>
                   </DropdownMenuItem>
                   {isAdmin ? (
@@ -177,6 +215,33 @@ export function TopNav() {
                         aria-current={location.pathname === '/me' || location.pathname.startsWith('/me/events/') ? 'page' : undefined}
                       >
                         My events
+                      </Link>
+                    </SheetClose>
+                    <SheetClose asChild>
+                      <Link
+                        to="/me/engagement"
+                        className={mobileLinkClass}
+                        aria-current={location.pathname === '/me/engagement' ? 'page' : undefined}
+                      >
+                        Badges &amp; feeds
+                      </Link>
+                    </SheetClose>
+                    <SheetClose asChild>
+                      <Link
+                        to="/me/staff-events"
+                        className={mobileLinkClass}
+                        aria-current={location.pathname === '/me/staff-events' ? 'page' : undefined}
+                      >
+                        Staff events
+                      </Link>
+                    </SheetClose>
+                    <SheetClose asChild>
+                      <Link
+                        to="/me/notifications"
+                        className={mobileLinkClass}
+                        aria-current={location.pathname === '/me/notifications' ? 'page' : undefined}
+                      >
+                        Notifications
                       </Link>
                     </SheetClose>
                     <SheetClose asChild>

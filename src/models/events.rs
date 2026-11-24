@@ -450,7 +450,7 @@ impl TicketGatingReport {
     }
 }
 
-const PUBLIC_STATUSES: [&str; 3] = [
+pub(crate) const PUBLIC_STATUSES: [&str; 3] = [
     EventStatus::Published.as_str(),
     EventStatus::Completed.as_str(),
     EventStatus::Cancelled.as_str(),
@@ -539,6 +539,43 @@ impl EventSort {
     }
 }
 
+/// Validate and normalize up to 10 lowercase event topic tags (`ck_events_topic_tags`).
+pub fn sanitize_event_topic_tags(raw: Vec<String>) -> Result<Vec<String>, AppError> {
+    let mut cleaned: Vec<String> = Vec::with_capacity(raw.len());
+    for entry in raw {
+        let trimmed = entry.trim().to_ascii_lowercase();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.contains(['\r', '\n']) {
+            return Err(AppError::validation(
+                "topic_tags",
+                "invalid_tag",
+                "Topic tag must be 2 to 50 lowercase characters without line breaks.",
+            ));
+        }
+        let len = trimmed.chars().count();
+        if !(2..=50).contains(&len) {
+            return Err(AppError::validation(
+                "topic_tags",
+                "invalid_tag",
+                "Topic tag must be 2 to 50 lowercase characters without line breaks.",
+            ));
+        }
+        if !cleaned.iter().any(|existing| existing == &trimmed) {
+            cleaned.push(trimmed);
+        }
+    }
+    if cleaned.len() > 10 {
+        return Err(AppError::validation(
+            "topic_tags",
+            "too_many_tags",
+            "An event can have at most 10 topic tags.",
+        ));
+    }
+    Ok(cleaned)
+}
+
 /// Query parameters as received (strings), before parsing.
 #[derive(Debug, Default)]
 pub struct RawEventFilter {
@@ -549,6 +586,8 @@ pub struct RawEventFilter {
     pub location_type: Option<String>,
     pub q: Option<String>,
     pub sort: Option<String>,
+    pub series: Option<String>,
+    pub tag: Option<String>,
 }
 
 /// Parsed filters of an event list.
@@ -563,6 +602,8 @@ pub struct EventFilter {
     pub q: Option<String>,
     pub folded_pattern: Option<String>,
     pub sort: EventSort,
+    pub series: Option<String>,
+    pub tag: Option<String>,
 }
 
 fn invalid_status() -> AppError {
@@ -687,6 +728,19 @@ impl EventFilter {
             (None, None)
         };
 
+        let series = raw
+            .series
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_ascii_lowercase());
+        let tag = raw
+            .tag
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_ascii_lowercase());
+
         Ok(Self {
             status,
             date_mode,
@@ -696,6 +750,8 @@ impl EventFilter {
             q,
             folded_pattern,
             sort: EventSort::parse(raw.sort.as_deref())?,
+            series,
+            tag,
         })
     }
 }
@@ -869,6 +925,12 @@ impl Model {
             approved_speaker_count: Set(0),
             schedule_revision: Set(0),
             banner_version: Set(0),
+            recap_markdown: Set(None),
+            recording_url: Set(None),
+            series_id: Set(self.series_id),
+            topic_tags: Set(self.topic_tags.clone()),
+            qa_enabled: Set(self.qa_enabled),
+            qa_require_check_in: Set(self.qa_require_check_in),
             created_by: Set(actor_id),
             status: Set("draft".to_string()),
             ..Default::default()
@@ -902,6 +964,27 @@ impl Model {
         }
 
         Ok(am)
+    }
+
+    /// Persist post-event knowledge hub `recap_markdown` and/or `recording_url` updates without
+    /// altering `schedule_revision` (`Finding 27`, `API-128`).
+    pub async fn update_recap_fields<C: ConnectionTrait>(
+        self,
+        db: &C,
+        recap_markdown: Option<Option<String>>,
+        recording_url: Option<Option<String>>,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Self> {
+        use sea_orm::IntoActiveModel;
+        let mut am = self.into_active_model();
+        if let Some(val) = recap_markdown {
+            am.recap_markdown = Set(val);
+        }
+        if let Some(val) = recording_url {
+            am.recording_url = Set(val);
+        }
+        am.updated_at = Set(now);
+        Ok(am.update(db).await?)
     }
 
     /// The event's status as an enum.
@@ -1084,10 +1167,22 @@ impl Model {
         db: &C,
         event_id: i64,
     ) -> Result<(), AppError> {
+        Self::bump_registered_count_by(db, event_id, 1).await
+    }
+
+    /// Increment `registered_count` by `delta` newly registered attendees.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn bump_registered_count_by<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        delta: i32,
+    ) -> Result<(), AppError> {
         Entity::update_many()
             .col_expr(
                 Column::RegisteredCount,
-                sea_orm::ExprTrait::add(Expr::col(Column::RegisteredCount), 1),
+                sea_orm::ExprTrait::add(Expr::col(Column::RegisteredCount), delta),
             )
             .col_expr(Column::UpdatedAt, Expr::cust("now()"))
             .filter(Column::Id.eq(event_id))
@@ -1187,9 +1282,14 @@ impl Model {
                         updated_at = now()
                   WHERE id = ANY($1::bigint[])
                     AND status = 'published'",
-                vec![Value::from(event_ids)],
+                vec![Value::from(event_ids.clone())],
             ))
             .await?;
+
+        crate::models::community_topic_requests::Model::archive_for_completed_events(
+            &tx, &event_ids,
+        )
+        .await?;
 
         tx.commit().await?;
         Ok(result.rows_affected())
@@ -1285,6 +1385,25 @@ impl Model {
         if let Some(kind) = filter.location_type {
             select = select.filter(Column::LocationType.eq(kind.as_str()));
         }
+        if let Some(series_filter) = filter.series.as_deref() {
+            if let Ok(pid) = Uuid::parse_str(series_filter) {
+                select = select.filter(Expr::cust_with_values(
+                    "EXISTS (SELECT 1 FROM event_series es WHERE es.id = events.series_id AND es.pid = $1::uuid)",
+                    [Value::from(pid)],
+                ));
+            } else {
+                select = select.filter(Expr::cust_with_values(
+                    "EXISTS (SELECT 1 FROM event_series es WHERE es.id = events.series_id AND es.slug = $1::text)",
+                    [Value::from(series_filter.to_string())],
+                ));
+            }
+        }
+        if let Some(tag_filter) = filter.tag.as_deref() {
+            select = select.filter(Expr::cust_with_values(
+                "events.topic_tags @> array_append('{}'::text[], $1::text)",
+                [Value::from(tag_filter.to_string())],
+            ));
+        }
         if let Some(folded_pattern) = filter.folded_pattern.as_deref() {
             select = select.filter(Expr::cust_with_values(
                 r#"(
@@ -1329,6 +1448,101 @@ impl Model {
         fetch_page(db, select, page).await
     }
 
+    /// Read-only public SEO projection for `GET /events/{event_id}` (Finding 17 §2.4).
+    /// Strictly selects only public columns (`status IN ('published', 'completed', 'cancelled')`),
+    /// never `online_url`, `cancellation_reason`, `speaker_id`, or `created_by`.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn find_public_for_seo<C: ConnectionTrait>(
+        db: &C,
+        pid: Uuid,
+    ) -> ModelResult<Option<PublicEventSeoRow>> {
+        Ok(
+            PublicEventSeoRow::find_by_statement(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT id, pid, title, description, starts_at, ends_at, timezone,
+                    location_type, venue_name, venue_address, capacity, status, updated_at
+               FROM events
+              WHERE pid = $1
+                AND status IN ('published', 'completed', 'cancelled')",
+                [Value::from(pid)],
+            ))
+            .one(db)
+            .await?,
+        )
+    }
+
+    /// Read-only active cover banner lookup for `GET /events/{event_id}` (Finding 17 §2.4).
+    /// Guards with `to_regclass('public.event_banners') IS NOT NULL` so environments or tests
+    /// without `event_banners` return `Ok(None)` cleanly with zero SQL errors.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn find_active_banner_for_seo<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+    ) -> ModelResult<Option<ActiveBannerSeoRow>> {
+        #[derive(Debug, FromQueryResult)]
+        struct PresentRow {
+            present: bool,
+        }
+
+        let present = PresentRow::find_by_statement(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT to_regclass('public.event_banners') IS NOT NULL AS present",
+        ))
+        .one(db)
+        .await?
+        .is_some_and(|r| r.present);
+
+        if !present {
+            return Ok(None);
+        }
+
+        Ok(
+            ActiveBannerSeoRow::find_by_statement(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT pid, width, height, content_type
+               FROM event_banners
+              WHERE event_id = $1
+                AND status = 'active'
+              LIMIT 1",
+                [Value::from(event_id)],
+            ))
+            .one(db)
+            .await?,
+        )
+    }
+
+    /// Bounded, lock-free query for `GET /sitemap.xml` prioritizing `published` events first,
+    /// then recent `completed`/`cancelled` events ordered by `starts_at DESC, id DESC`
+    /// (Finding 17 §2.4). Strictly excludes `draft` events.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn list_public_for_sitemap<C: ConnectionTrait>(
+        db: &C,
+        limit: usize,
+    ) -> ModelResult<Vec<SitemapEventRow>> {
+        let bounded_limit = i64::try_from(limit.clamp(1, 10_000)).unwrap_or(1_000);
+        Ok(
+            SitemapEventRow::find_by_statement(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT pid, updated_at
+               FROM events
+              WHERE status IN ('published', 'completed', 'cancelled')
+              ORDER BY CASE WHEN status = 'published' THEN 0 ELSE 1 END ASC,
+                       starts_at DESC,
+                       id DESC
+              LIMIT $1",
+                [Value::from(bounded_limit)],
+            ))
+            .all(db)
+            .await?,
+        )
+    }
+
     /// Hard-delete an event and all dependent records in a single transaction via
     /// `public.f_hard_delete_event(bigint)`. Callers must hold `events FOR UPDATE` and retire any
     /// event banners first, then best-effort purge returned submission file keys after commit.
@@ -1356,6 +1570,41 @@ impl Model {
         }
         Ok(files)
     }
+}
+
+/// Read-only public event SEO row (`GET /events/{event_id}`, Finding 17 §2.4).
+/// Excludes `online_url`, `cancellation_reason`, `speaker_id`, and `created_by`.
+#[derive(Debug, Clone, PartialEq, Eq, FromQueryResult)]
+pub struct PublicEventSeoRow {
+    pub id: i64,
+    pub pid: Uuid,
+    pub title: String,
+    pub description: String,
+    pub starts_at: DateTimeWithTimeZone,
+    pub ends_at: DateTimeWithTimeZone,
+    pub timezone: String,
+    pub location_type: String,
+    pub venue_name: Option<String>,
+    pub venue_address: Option<String>,
+    pub capacity: i32,
+    pub status: String,
+    pub updated_at: DateTimeWithTimeZone,
+}
+
+/// Read-only active event cover banner metadata for `OpenGraph` / `JSON-LD` (`Finding 17 §2.4`).
+#[derive(Debug, Clone, PartialEq, Eq, FromQueryResult)]
+pub struct ActiveBannerSeoRow {
+    pub pid: Uuid,
+    pub width: i32,
+    pub height: i32,
+    pub content_type: String,
+}
+
+/// Read-only public event row for `GET /sitemap.xml` (`Finding 17 §2.4`).
+#[derive(Debug, Clone, PartialEq, Eq, FromQueryResult)]
+pub struct SitemapEventRow {
+    pub pid: Uuid,
+    pub updated_at: DateTimeWithTimeZone,
 }
 
 impl ActiveModel {

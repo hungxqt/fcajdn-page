@@ -19,6 +19,7 @@ const registered: AdminRegistrationView = {
     linkedin_url: 'https://www.linkedin.com/in/minh', facebook_url: 'https://www.facebook.com/minh',
   },
   event: { id: 'ev-1', title: 'Cloud day', status: 'published', starts_at: '2027-01-01T00:00:00Z', capacity: 1, registered_count: 1, seats_remaining: 0 },
+  applicant_attendance: { checked_in_count: 0, tracked_completed_registered_count: 0, no_show_count: 0, cancelled_after_approval: 0, admin_revoked: 0 },
   application: null,
   review: { can_approve: false, can_reject: false, approve_blocked_reason: null },
 };

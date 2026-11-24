@@ -5,10 +5,12 @@ RUN apk add --no-cache openssl
 # Only variables starting with PROXY_ are substituted into the template ($host etc. stay intact).
 ENV NGINX_ENVSUBST_FILTER=^PROXY_ \
     PROXY_HTTPS_PORT=443 \
-    PROXY_AUTH_RATE=10r/m \
-    PROXY_AUTH_BURST=5 \
+    PROXY_AUTH_RATE=60r/m \
+    PROXY_AUTH_BURST=20 \
     PROXY_API_RATE=300r/m \
     PROXY_API_BURST=50 \
+    PROXY_WEBHOOK_RATE=120r/m \
+    PROXY_WEBHOOK_BURST=30 \
     PROXY_STATIC_RATE=100r/s \
     PROXY_STATIC_BURST=200 \
     PROXY_UPSTREAM=api:5150 \

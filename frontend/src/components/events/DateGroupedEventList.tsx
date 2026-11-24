@@ -82,8 +82,13 @@ export function DateGroupedEventList({
                 `${heading.weekday} ${heading.date}`,
               )}
               <ul className="ui-m-0 ui-flex ui-flex-col ui-gap-4 min-w-0 list-none p-0">
-                {group.events.map((event) => (
-                  <EventRowCard key={event.id} event={event} headingLevel={eventHeadingLevel} />
+                {group.events.map((event, index) => (
+                  <EventRowCard
+                    key={event.id}
+                    event={event}
+                    headingLevel={eventHeadingLevel}
+                    deferred={group !== groups[0] || index >= 3}
+                  />
                 ))}
               </ul>
             </div>

@@ -9,7 +9,7 @@ use serde::Deserialize;
 use validator::Validate;
 
 use crate::{
-    extractors::{current_user::RequireAdmin, listing::lenient_u64, valid_json::ValidQuery},
+    extractors::{current_user::StaffOrAdmin, listing::lenient_u64, valid_json::ValidQuery},
     services::feedback::{self, AdminFeedbackListParams, ADMIN_FEEDBACK_DEFAULT_PAGE_SIZE},
     views::{
         common::ListResponse,
@@ -50,7 +50,7 @@ pub struct AdminEventFeedbackQuery {
 #[debug_handler]
 async fn summary(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(event_id): Path<String>,
 ) -> Result<Response> {
     let summary = feedback::admin_event_feedback_summary(&ctx, &admin.actor, &event_id).await?;
@@ -61,7 +61,7 @@ async fn summary(
 #[debug_handler]
 async fn index(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
     Path(event_id): Path<String>,
     ValidQuery(query): ValidQuery<AdminEventFeedbackQuery>,
 ) -> Result<Response> {

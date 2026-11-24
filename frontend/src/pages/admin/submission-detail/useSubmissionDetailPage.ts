@@ -1,7 +1,11 @@
 import type { FormEvent } from 'react';
 import { apiFetch, requestSpeakerSubmissionChanges, revokeAdminSpeakerSubmission } from '../../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../../lib/errors';
-import { countChars } from '../../../lib/validation';
+import {
+  countChars,
+  RESOURCE_URL_MAX_LENGTH,
+  validateOptionalHttpsUrl,
+} from '../../../lib/validation';
 import { toIsoUtcOrNull } from '../../../lib/format';
 import {
   extractPresignedDownloadUrl,
@@ -18,7 +22,8 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
     setSubmission, setDownloadingSlide, setActionError, setDownloadUrl, setReviewing,
     setActionSuccess, setNowMs, setChangesNoteError, setChangesNote, setRejectNoteError,
     setRevoking, setRevokeNoteError, setRevokeOpen, setRevokeNote, setScheduleFieldErrors,
-    setSavingSchedule, setSavingSlideApproval,
+    setSavingSchedule, setSavingSlideApproval, recordingUrl, repoUrl, resourcesLocked,
+    setResourceFieldErrors, setSavingResources, syncResourceFields,
   } = data;
   const handleDownloadSlide = async () => {
     if (!submission?.file) return;
@@ -282,10 +287,43 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
     }
   };
 
+  const handleSaveResources = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!submission) return;
+    setActionError(null);
+    setActionSuccess(null);
+
+    const errs: Record<string, string> = {};
+    const recErr = validateOptionalHttpsUrl(recordingUrl, 'Recording URL', RESOURCE_URL_MAX_LENGTH);
+    if (recErr) errs.recording_url = recErr;
+    const repoErr = validateOptionalHttpsUrl(repoUrl, 'Repository URL', RESOURCE_URL_MAX_LENGTH);
+    if (repoErr) errs.repo_url = repoErr;
+
+    setResourceFieldErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    setSavingResources(true);
+    try {
+      const updated = await updateAdminSubmissionSchedule(submission.id, {
+        recording_url: recordingUrl.trim() || null,
+        repo_url: repoUrl.trim() || null,
+        resources_locked_by_admin: resourcesLocked,
+      });
+      setSubmission(updated);
+      syncResourceFields(updated);
+      setActionSuccess('Talk recording and repository links updated.');
+    } catch (err) {
+      setResourceFieldErrors(extractFieldErrors(err));
+      setActionError(getFriendlyErrorMessage(err));
+    } finally {
+      setSavingResources(false);
+    }
+  };
+
   return {
     handleDownloadSlide, handleApprove, handleRequestChanges, handleReject,
     handleRevokeSubmission, handleSaveSchedule, handleClearScheduleSlot,
-    handleToggleAdminSlideApproval
+    handleToggleAdminSlideApproval, handleSaveResources,
   };
 }
 

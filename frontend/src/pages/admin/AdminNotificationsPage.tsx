@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAdminMobileLayout } from "../../components/admin/useAdminMobileLayout";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { MailPlus, RotateCw } from "lucide-react";
 import { ManualEmailModal } from "../../components/admin/ManualEmailModal";
 import {
@@ -12,11 +12,13 @@ import {
   AdminTableRegion,
 } from "../../components/admin/AdminPage";
 import { Alert } from "../../components/ui/Alert";
+import { AdminEmailSuppressionsPanel } from "../../components/ui/AdminEmailSuppressionsPanel";
 import { Button } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Card";
 import { EmptyState, LoadingState } from "../../components/ui/Feedback";
 import { NativeSelect } from "../../components/ui/NativeSelect";
 import { Pagination } from "../../components/ui/Pagination";
+import { Toggle } from "../../components/ui/Toggle";
 import {
   Table,
   TableBody,
@@ -33,6 +35,7 @@ import {
   emailSkippedReasonLabel,
   formatEventDateTime,
 } from "../../lib/format";
+import { useDocumentTitle } from "../../lib/useDocumentTitle";
 import type { AdminEmailView, ListResponse } from "../../types/api";
 
 function EmailStatus({ row }: { row: AdminEmailView }) {
@@ -52,10 +55,13 @@ function EmailStatus({ row }: { row: AdminEmailView }) {
 }
 
 export function AdminNotificationsPage() {
+  useDocumentTitle("Email notifications");
   const [searchParams, setSearchParams] = useSearchParams();
   const status = searchParams.get("status") || "all";
   const notificationType = searchParams.get("notification_type") || "";
   const eventIdFilter = searchParams.get("event_id") || "";
+  const activeView = searchParams.get("view") === "suppressions" ? "suppressions" : "emails";
+  const [activeSuppressionCount, setActiveSuppressionCount] = useState<number | null>(null);
   const page = Math.max(1, Number(searchParams.get("page") || "1") || 1);
   const [result, setResult] = useState<ListResponse<AdminEmailView> | null>(
     null,
@@ -138,15 +144,22 @@ export function AdminNotificationsPage() {
     <AdminPage>
       <AdminPageHeader
         title="Email delivery monitoring"
-        description="Track delivery status, send emails manually, and requeue finished emails for resend."
+        description="Track delivery status, send emails manually, requeue finished emails, and review bounce/complaint suppressions."
         meta={
-          result ? (
+          activeView === "emails" && result ? (
             <>
               Total:{" "}
               <strong className="text-text-strong">
                 {result.meta.total_items}
               </strong>{" "}
               email
+            </>
+          ) : activeView === "suppressions" && activeSuppressionCount !== null ? (
+            <>
+              Active suppressions:{" "}
+              <strong className="text-text-strong tabular-nums">
+                {activeSuppressionCount}
+              </strong>
             </>
           ) : undefined
         }
@@ -157,6 +170,33 @@ export function AdminNotificationsPage() {
           </Button>
         }
       />
+
+      <div className="ui-flex ui-gap-1 w-max rounded-lg bg-surface-muted p-1" role="tablist" aria-label="Notification monitoring views">
+        <Toggle
+          role="tab"
+          variant="tab"
+          selected={activeView === "emails"}
+          aria-selected={activeView === "emails"}
+          onClick={() => updateParam("view", "")}
+        >
+          Email delivery log
+        </Toggle>
+        <Toggle
+          role="tab"
+          variant="tab"
+          selected={activeView === "suppressions"}
+          aria-selected={activeView === "suppressions"}
+          onClick={() => updateParam("view", "suppressions")}
+        >
+          Suppressed addresses
+          {activeSuppressionCount !== null ? ` (${activeSuppressionCount})` : ""}
+        </Toggle>
+      </div>
+
+      {activeView === "suppressions" ? (
+        <AdminEmailSuppressionsPanel onSummaryChange={setActiveSuppressionCount} />
+      ) : (
+        <>
       <AdminFilterBar>
         <AdminFilterField label="Status" htmlFor="notification-status">
           <NativeSelect
@@ -242,14 +282,27 @@ export function AdminNotificationsPage() {
                   }
                   details={
                     <div className="ui-flex-col ui-gap-2">
+                      {row.event ? (
+                        <div>
+                          Event:{" "}
+                          <Link
+                            to={`/admin/events/${encodeURIComponent(row.event.id)}`}
+                            className="underline underline-offset-4"
+                          >
+                            {row.event.title}
+                          </Link>
+                        </div>
+                      ) : null}
                       <div>
                         {row.skipped_reason
                           ? (emailSkippedReasonLabel(row.skipped_reason) ??
                             row.skipped_reason)
-                          : (row.last_error ?? "No error.")}
+                          : row.last_error_code
+                            ? `${row.last_error_code}: ${row.last_error ?? "Error"}`
+                            : (row.last_error ?? "No error.")}
                       </div>
                       <div className="font-mono">
-                        {formatEventDateTime(row.sent_at || row.created_at)}
+                        {formatEventDateTime(row.sent_at ?? row.failed_at ?? row.created_at)}
                       </div>
                     </div>
                   }
@@ -277,6 +330,7 @@ export function AdminNotificationsPage() {
                   <TableRow>
                     <TableHead>Recipient</TableHead>
                     <TableHead>Type</TableHead>
+                    <TableHead>Event</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead>Attempts</TableHead>
                     <TableHead>Error / skip reason</TableHead>
@@ -296,6 +350,18 @@ export function AdminNotificationsPage() {
                       >
                         {emailNotificationTypeLabel(row.notification_type)}
                       </TableCell>
+                      <TableCell className="whitespace-normal text-xs">
+                        {row.event ? (
+                          <Link
+                            to={`/admin/events/${encodeURIComponent(row.event.id)}`}
+                            className="font-medium underline underline-offset-4"
+                          >
+                            {row.event.title}
+                          </Link>
+                        ) : (
+                          <span className="text-text-muted">—</span>
+                        )}
+                      </TableCell>
                       <TableCell>
                         <EmailStatus row={row} />
                       </TableCell>
@@ -303,13 +369,29 @@ export function AdminNotificationsPage() {
                         {row.attempts}
                       </TableCell>
                       <TableCell className="whitespace-normal text-xs">
-                        {row.skipped_reason
-                          ? (emailSkippedReasonLabel(row.skipped_reason) ??
-                            row.skipped_reason)
-                          : (row.last_error ?? "—")}
+                        {row.skipped_reason || row.last_error_code || row.last_error ? (
+                          <div className="ui-flex ui-flex-col ui-gap-1">
+                            {row.skipped_reason ? (
+                              <Badge tone="neutral">
+                                {emailSkippedReasonLabel(row.skipped_reason) ??
+                                  row.skipped_reason}
+                              </Badge>
+                            ) : null}
+                            {row.last_error_code ? (
+                              <Badge tone="outline" className="font-mono">
+                                {row.last_error_code}
+                              </Badge>
+                            ) : null}
+                            {row.last_error ? (
+                              <span className="text-status-error-text">{row.last_error}</span>
+                            ) : null}
+                          </div>
+                        ) : (
+                          "—"
+                        )}
                       </TableCell>
                       <TableCell className="whitespace-normal font-mono text-xs text-text-muted">
-                        {formatEventDateTime(row.sent_at || row.created_at)}
+                        {formatEventDateTime(row.sent_at ?? row.failed_at ?? row.created_at)}
                       </TableCell>
                       <TableCell>
                         {canRetry(row) ? (
@@ -336,6 +418,8 @@ export function AdminNotificationsPage() {
             meta={result.meta}
             onPageChange={(p) => updateParam("page", String(p))}
           />
+        </>
+      )}
         </>
       )}
       <ManualEmailModal

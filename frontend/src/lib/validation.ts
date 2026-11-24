@@ -93,3 +93,144 @@ export function validateReviewNote(note: string, required: boolean): string | nu
   }
   return null;
 }
+
+export const HEADLINE_MAX_LENGTH = 160;
+export const SPEAKER_BIO_MAX_LENGTH = 2000;
+export const PROFILE_URL_MAX_LENGTH = 512;
+
+export function validateHeadline(value: string): string | null {
+  if (value.includes('\0')) {
+    return 'Headline contains an invalid character.';
+  }
+  const trimmed = value.trim();
+  if (trimmed && countChars(trimmed) > HEADLINE_MAX_LENGTH) {
+    return `Headline must be no more than ${HEADLINE_MAX_LENGTH} characters.`;
+  }
+  return null;
+}
+
+export function validateSpeakerBio(value: string): string | null {
+  if (value.includes('\0')) {
+    return 'Speaker bio contains an invalid character.';
+  }
+  const trimmed = value.trim();
+  if (trimmed && countChars(trimmed) > SPEAKER_BIO_MAX_LENGTH) {
+    return `Speaker bio must be no more than ${SPEAKER_BIO_MAX_LENGTH} characters.`;
+  }
+  return null;
+}
+
+/**
+ * Validates an optional external profile URL requiring strict `https://` scheme and max length 512.
+ * Empty / whitespace-only input is considered cleared (valid).
+ */
+export function validateHttpsProfileUrl(value: string, label = 'Link'): string | null {
+  if (value.includes('\0')) {
+    return `${label} contains an invalid character.`;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (countChars(trimmed) > PROFILE_URL_MAX_LENGTH) {
+    return `${label} must be no more than ${PROFILE_URL_MAX_LENGTH} characters.`;
+  }
+  if (/\s/.test(trimmed) || !/^https:\/\//i.test(trimmed)) {
+    return `${label} must be a valid URL starting with https://.`;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || !parsed.hostname) {
+      return `${label} must be a valid URL starting with https://.`;
+    }
+    return null;
+  } catch {
+    return `${label} must be a valid https:// URL.`;
+  }
+}
+
+/**
+ * Sanitizes external speaker profile or resource URLs before rendering into `<a href>`.
+ * Returns `null` for non-https schemes (`http:`, `javascript:`, `data:`, malformed, or exceeding `maxLength` chars).
+ */
+export function toSafeHttpsHref(
+  value: string | null | undefined,
+  maxLength = PROFILE_URL_MAX_LENGTH,
+): string | null {
+  if (typeof value !== 'string' || value.includes('\0')) return null;
+  const trimmed = value.trim();
+  if (!trimmed || countChars(trimmed) > maxLength || /\s/.test(trimmed)) {
+    return null;
+  }
+  if (!/^https:\/\//i.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || !parsed.hostname) {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+export const EVENT_DESCRIPTION_MAX = 20_000;
+export const EVENT_RECAP_MAX_CHARS = 10_000;
+export const RESOURCE_URL_MAX_LENGTH = 2048;
+export const LIFT_SUPPRESSION_REASON_MIN = 3;
+export const LIFT_SUPPRESSION_REASON_MAX = 500;
+export const INTAKE_MAX_ACTIVE_QUESTIONS = 10;
+export const INTAKE_LABEL_MAX_CHARS = 200;
+export const INTAKE_HELP_TEXT_MAX_CHARS = 300;
+export const INTAKE_OPTIONS_MIN = 2;
+export const INTAKE_OPTIONS_MAX = 20;
+export const INTAKE_OPTION_MAX_CHARS = 120;
+export const INTAKE_SHORT_TEXT_MAX_CHARS = 500;
+
+export function validateOptionalHttpsUrl(
+  value: string,
+  label = 'URL',
+  maxLength = RESOURCE_URL_MAX_LENGTH,
+): string | null {
+  if (value.includes('\0')) return `${label} contains an invalid character.`;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (countChars(trimmed) > maxLength) {
+    return `${label} must be no more than ${maxLength} characters.`;
+  }
+  if (/\s/.test(trimmed) || !/^https:\/\//i.test(trimmed)) {
+    return `${label} must be a valid URL starting with https://.`;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || !parsed.hostname) {
+      return `${label} must be a valid URL starting with https://.`;
+    }
+    return null;
+  } catch {
+    return `${label} must be a valid https:// URL.`;
+  }
+}
+
+export function validateEventRecapMarkdown(value: string): string | null {
+  if (value.includes('\0')) return 'Recap contains an invalid character.';
+  const trimmed = value.trim();
+  if (countChars(trimmed) > EVENT_RECAP_MAX_CHARS) {
+    return `Event recap must be no more than ${EVENT_RECAP_MAX_CHARS.toLocaleString()} characters.`;
+  }
+  return null;
+}
+
+export function validateLiftSuppressionReason(value: string): string | null {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return 'Reason must be a single line without control characters.';
+    }
+  }
+  const len = countChars(value.trim());
+  if (len < LIFT_SUPPRESSION_REASON_MIN || len > LIFT_SUPPRESSION_REASON_MAX) {
+    return `Reason must be between ${LIFT_SUPPRESSION_REASON_MIN} and ${LIFT_SUPPRESSION_REASON_MAX} characters.`;
+  }
+  return null;
+}

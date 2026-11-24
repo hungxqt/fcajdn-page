@@ -21,6 +21,10 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_role: 'Select a valid role.',
   last_admin_protected: 'The last active admin cannot be demoted.',
   cannot_review_own_submission: 'You cannot review your own proposal.',
+  cannot_check_in_own_ticket: 'You cannot check in using your own ticket.',
+  attendance_not_verified: 'Check-in attendance must be verified before issuing a certificate.',
+  speaker_resources_locked: 'Speaker resource links are locked by an organizer and cannot be edited.',
+  invalid_intake_questions: 'The registration form questions changed while you were applying. Review the updated questions and try again.',
   already_speaker: 'You already have a speaker proposal for this event.',
   application_already_pending: 'A registration application is already pending review.',
   application_not_pending: 'This application is no longer pending review.',
@@ -116,9 +120,19 @@ const ERROR_MESSAGES: Record<string, string> = {
   participation_ineligible: 'This ticket is no longer eligible for check-in.',
   participant_suspended: 'The participant account is suspended and cannot check in.',
   check_in_unavailable: 'Check-in is not available for this event.',
+  check_in_window_closed: 'The check-in and offline sync window for this event has closed.',
   invalid_ticket_id: 'Enter a valid 20-character hexadecimal ticket code using 0–9 and A–F.',
   invalid_qr_payload: 'The QR code is invalid.',
   invalid_outcome: 'Select a valid check-in result filter.',
+  user_not_found: 'No account was found matching that identifier.',
+  suppression_already_lifted: 'This email suppression has already been lifted.',
+  recipient_email_suppressed: 'Email delivery to this address is suppressed due to a previous bounce or complaint.',
+  staff_user_ineligible: 'This user is not eligible to be assigned as event staff.',
+  staff_limit_reached: 'This event has reached the maximum number of active event staff assignments.',
+  event_not_completed: 'Certificates are available only after the event has completed.',
+  certificate_ineligible: 'Your participation is not eligible for a certificate.',
+  invalid_field_type: 'Select a valid question type.',
+  question_type_immutable: 'Question type cannot be changed after answers have been submitted.',
 
   feedback_unavailable: 'Feedback is not available for this event.',
   feedback_window_closed: 'The deadline to submit or edit feedback has passed.',
@@ -162,6 +176,42 @@ const ERROR_MESSAGES: Record<string, string> = {
   participation_status_mismatch: 'The recipient’s registration or proposal status does not match the selected email type.',
   email_already_in_flight: 'This email is queued or already being sent.',
   outbox_already_in_flight: 'This event notification batch is already queued.',
+  announcement_ineligible: 'Only confirmed attendees and approved speakers can view event announcements.',
+  announcement_unavailable: 'Announcements cannot be sent for this event in its current state.',
+  announcement_rate_limited: 'You have reached the announcement rate limit for this event. Try again later.',
+  invalid_mfa_code: 'The verification or recovery code is incorrect.',
+  admin_mfa_enrollment_required: 'Admins must enable two-factor authentication (2FA) before accessing the admin area.',
+  mfa_already_enabled: 'Two-factor authentication (2FA) is already enabled on this account.',
+  mfa_not_enabled: 'Two-factor authentication (2FA) is not enabled on this account.',
+  mfa_setup_required: 'No pending 2FA setup session exists. Generate a new QR code.',
+  mfa_setup_expired: 'Your 2FA setup session has expired. Generate a new QR code.',
+  caller_mfa_required_first: 'Enable two-factor authentication (2FA) on your own account before requiring it for all admins.',
+  last_mfa_admin_protected: 'The last active MFA-enabled admin cannot disable 2FA or be demoted while 2FA is required for admins.',
+  invalid_totp_code: 'The verification code must be 6 digits.',
+  invalid_recovery_code: 'Enter a valid recovery code.',
+  mfa_factor_required: 'Enter a 6-digit verification code or a recovery code.',
+  invalid_mfa_challenge_token: 'Your two-factor verification session is invalid or has expired.',
+
+  qa_disabled: 'Live Q&A is currently disabled for this event.',
+  qa_check_in_required: 'Check in at the event or have an approved speaker session to post a question.',
+  question_limit_reached: 'You have reached the maximum number of questions for this event.',
+  question_not_found: 'This question could not be found.',
+  venue_map_not_found: 'No venue map has been configured for this event yet.',
+  recap_not_found: 'No personal recap is available for this event.',
+  series_slug_already_exists: 'Another event series already uses that URL slug.',
+  event_series_not_found: 'The requested event series could not be found.',
+  topic_request_not_found: 'The topic request could not be found.',
+  topic_request_not_editable: 'This topic request can no longer be edited.',
+  co_speaker_already_invited: 'This person has already been invited as a co-speaker.',
+  co_speaker_limit_reached: 'This submission has reached the maximum number of co-speakers.',
+  co_speaker_conflict: 'That user already participates in this event under a conflicting role.',
+  passkey_limit_reached: 'You have reached the maximum number of registered passkeys.',
+  passkey_not_found: 'That passkey could not be found.',
+  invalid_webauthn_response: 'Passkey verification failed. Try again with your security key or device biometric.',
+  webauthn_challenge_invalid: 'Your passkey challenge expired or was already used. Try again.',
+  session_not_found: 'That active session was not found.',
+  session_cannot_renew: 'This session has reached its maximum lifetime. Sign in again to continue.',
+  cannot_revoke_current_session: 'Use Sign out to end your current session.',
 
   http_408: 'The request timed out. Check the current status before trying again.',
   http_413: 'The image exceeds the 2 MiB size limit.',
@@ -177,6 +227,8 @@ const FALLBACK_VALIDATION_MESSAGES: Record<string, string> = {
   required: 'This field is required.',
   length: 'This value has an invalid length.',
   contains_nul: 'This value contains an invalid character.',
+  url: 'Enter a valid URL.',
+  https_required: 'Links must use https://.',
 };
 
 export function readErrorNumber(
@@ -198,6 +250,11 @@ export function readErrorNumber(
     }
   }
   return null;
+}
+
+export function formatRetryAfterSeconds(secs: number): string {
+  const whole = Math.max(1, Math.ceil(secs));
+  return whole === 1 ? '1 second' : `${whole} seconds`;
 }
 
 function getContextualErrorMessage(err: ApiError): string | null {
@@ -228,7 +285,7 @@ function getContextualErrorMessage(err: ApiError): string | null {
     const secs = readErrorNumber(err.errors, 'retry_after_seconds') ??
       (typeof err.retryAfterSeconds === 'number' && Number.isFinite(err.retryAfterSeconds)
         ? err.retryAfterSeconds : null);
-    if (secs !== null && secs > 0) return `Too many requests. Try again in ${secs} seconds.`;
+    if (secs !== null && secs > 0) return `Too many requests. Try again in ${formatRetryAfterSeconds(secs)}.`;
   }
 
   if (err.code === 'application_limit_reached') {
@@ -287,6 +344,26 @@ function getContextualErrorMessage(err: ApiError): string | null {
     }
   }
 
+  if (err.code === 'announcement_unavailable' && reason) {
+    switch (reason) {
+      case 'feature_disabled': return 'Event announcements are currently disabled.';
+      case 'event_cancelled': return 'Announcements cannot be sent for a canceled event.';
+      case 'event_not_published': return 'Announcements can be sent only after the event is published.';
+      default: break;
+    }
+  }
+
+  if (err.code === 'announcement_rate_limited' && err.errors) {
+    const retryAfter = readErrorNumber(err.errors, 'retry_after_seconds');
+    const limit = readErrorNumber(err.errors, 'limit');
+    if (reason === 'window_cap' && limit !== null && retryAfter !== null) {
+      return `This event reached its limit of ${limit} announcements in 24 hours. Try again in ${retryAfter} seconds.`;
+    }
+    if (retryAfter !== null) {
+      return `An announcement was recently sent for this event. Wait ${retryAfter} seconds before sending another.`;
+    }
+  }
+
   if (err.code === 'capacity_exceeds_venue_limit' && err.errors) {
     const limit = readErrorNumber(err.errors, 'venue_capacity_limit') ??
       readErrorNumber(err.errors, 'effective_venue_limit');
@@ -296,6 +373,28 @@ function getContextualErrorMessage(err: ApiError): string | null {
   if (err.code === 'capacity_below_registrations' && err.errors) {
     const count = readErrorNumber(err.errors, 'registered_count');
     if (count !== null) return `Capacity cannot be lower than the ${count} confirmed attendees.`;
+  }
+
+  if (err.code === 'staff_user_ineligible' && reason) {
+    switch (reason) {
+      case 'not_active': return 'This account is suspended or deactivated and cannot be assigned as staff.';
+      case 'email_not_verified': return 'This user must verify their email address before taking a staff role.';
+      case 'already_global_admin': return 'Global admins already have full access to all events.';
+      default: break;
+    }
+  }
+
+  if (err.code === 'staff_limit_reached' && err.errors) {
+    const limit = readErrorNumber(err.errors, 'limit');
+    if (limit !== null) return `This event has reached the limit of ${limit} active staff members.`;
+  }
+
+  if (err.code === 'certificate_ineligible' && reason) {
+    switch (reason) {
+      case 'registration_not_confirmed': return 'Only confirmed registrations are eligible for an attendance certificate.';
+      case 'submission_not_approved': return 'Only approved speaker proposals are eligible for a speaker certificate.';
+      default: break;
+    }
   }
 
   return null;
@@ -317,9 +416,14 @@ export function isUncertainCheckInError(err: unknown): boolean {
 export function getCheckInErrorMessage(err: unknown): string {
   if (isUncertainCheckInError(err)) return CHECK_IN_UNCERTAIN_RETRY_MESSAGE;
   const base = getFriendlyErrorMessage(err);
-  if (err instanceof ApiError && typeof err.retryAfterSeconds === 'number' &&
-      Number.isFinite(err.retryAfterSeconds) && err.retryAfterSeconds > 0) {
-    return `${base} Try again in ${err.retryAfterSeconds} seconds.`;
+  if (err instanceof ApiError &&
+      err.code !== 'rate_limited' &&
+      err.code !== 'too_many_requests' &&
+      err.code !== 'announcement_rate_limited' &&
+      typeof err.retryAfterSeconds === 'number' &&
+      Number.isFinite(err.retryAfterSeconds) &&
+      err.retryAfterSeconds > 0) {
+    return `${base} Try again in ${formatRetryAfterSeconds(err.retryAfterSeconds)}.`;
   }
   return base;
 }
@@ -344,6 +448,33 @@ export function getFriendlyErrorMessage(err: unknown): string {
           }
           return mappedFieldMessage(first);
         }
+      }
+    }
+    if (err.code === 'event_full' && err.errors) {
+      const seatsRemaining = Number(err.errors.seats_remaining);
+      const requestedCount = Number(err.errors.requested_count);
+      if (Number.isFinite(seatsRemaining) && Number.isFinite(requestedCount)) {
+        return `Only ${seatsRemaining} seats remain, but you selected ${requestedCount} applications to approve.`;
+      }
+    }
+    if (
+      err.code === 'invalid_state_transition' &&
+      err.errors &&
+      Array.isArray(err.errors.conflicting_registrations)
+    ) {
+      const count = err.errors.conflicting_registrations.length;
+      if (count > 0) {
+        return `${count} selected applications are no longer eligible for this batch action. Refreshing the queue.`;
+      }
+    }
+    if (
+      err.code === 'applicant_not_active' &&
+      err.errors &&
+      Array.isArray(err.errors.registration_ids)
+    ) {
+      const count = err.errors.registration_ids.length;
+      if (count > 0) {
+        return `${count} selected accounts are suspended or deactivated.`;
       }
     }
     const contextual = getContextualErrorMessage(err);

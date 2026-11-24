@@ -37,6 +37,16 @@ pub const SPEAKER_SUBMISSION_REVIEWED: &str = "speaker_submission.reviewed";
 pub const SPEAKER_SUBMISSION_REVOKED: &str = "speaker_submission.revoked";
 /// Event type for speaker submission revision-requested notifications (`ck_outbox_events_type`, Wave 2 F10).
 pub const SPEAKER_SUBMISSION_REVISION_REQUESTED: &str = "speaker_submission.revision_requested";
+/// Event type for co-speaker invitation notifications (`ck_outbox_events_type`, Wave 5 Finding 31).
+pub const CO_SPEAKER_INVITED: &str = "co_speaker.invited";
+pub const EVENT_ANNOUNCEMENT: &str = "event.announcement";
+pub const AGGREGATE_EVENT_ANNOUNCEMENT: &str = "event_announcement";
+
+/// Deduplication key for `event.announcement` outbox rows (`event_announcement:<announcement_id>`).
+#[must_use]
+pub fn event_announcement_dedupe_key(announcement_id: i64) -> String {
+    format!("event_announcement:{announcement_id}")
+}
 pub const ADMIN_FINALIZE_REMINDER: &str = "admin.finalize_reminder";
 /// `aggregate_type` of an event row.
 pub const AGGREGATE_EVENT: &str = "event";
@@ -44,6 +54,8 @@ pub const AGGREGATE_EVENT: &str = "event";
 pub const AGGREGATE_ATTENDEE_APPLICATION: &str = "attendee_application";
 /// `aggregate_type` of a speaker submission row (Wave 1 Feature 1).
 pub const AGGREGATE_SPEAKER_SUBMISSION: &str = "speaker_submission";
+/// `aggregate_type` of a co-speaker invitation row (Wave 5 Finding 31).
+pub const AGGREGATE_CO_SPEAKER: &str = "co_speaker";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutboxStatus {
     Pending,
@@ -576,6 +588,37 @@ VALUES ('admin.finalize_reminder', 'event', $1::bigint,
         jsonb_build_object('event_pid', $2::text))
 ON CONFLICT (dedupe_key) DO NOTHING RETURNING id",
         vec![event_id.into(), event_pid.to_string().into()],
+    ))
+    .await?
+    .map(|row| row.try_get::<i64>("", "id"))
+    .transpose()
+}
+
+/// Deduplication key for `co_speaker.invited` outbox rows (`co_speaker.invited:<co_speaker_id>`).
+#[must_use]
+pub fn co_speaker_invited_dedupe_key(co_speaker_id: i64) -> String {
+    format!("co_speaker.invited:{co_speaker_id}")
+}
+
+/// Insert a `co_speaker.invited` outbox row inside the caller's transaction (`Finding 31`).
+pub async fn insert_co_speaker_invited<C: ConnectionTrait>(
+    db: &C,
+    co_speaker_id: i64,
+) -> Result<Option<i64>, DbErr> {
+    let dedupe_key = co_speaker_invited_dedupe_key(co_speaker_id);
+    db.query_one_raw(stmt(
+        r"INSERT INTO outbox_events
+       (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
+VALUES ($1::text, $2::text, $3::bigint, $4::text,
+        jsonb_build_object('co_speaker_id', $3::bigint))
+ON CONFLICT (dedupe_key) DO NOTHING
+RETURNING id",
+        vec![
+            CO_SPEAKER_INVITED.into(),
+            AGGREGATE_CO_SPEAKER.into(),
+            co_speaker_id.into(),
+            dedupe_key.into(),
+        ],
     ))
     .await?
     .map(|row| row.try_get::<i64>("", "id"))

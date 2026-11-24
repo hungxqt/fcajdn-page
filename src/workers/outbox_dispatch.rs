@@ -13,9 +13,10 @@ use uuid::Uuid;
 use crate::{
     models::outbox_events::{
         ADMIN_FINALIZE_REMINDER, ATTENDEE_APPLICATION_RECEIVED, ATTENDEE_APPLICATION_REVIEWED,
-        ATTENDEE_REGISTRATION_REVOKED, EVENT_CANCELLED, EVENT_PUBLISHED, EVENT_REMINDER_24H,
-        EVENT_SCHEDULE_CHANGED, SPEAKER_SUBMISSION_RECEIVED, SPEAKER_SUBMISSION_REVIEWED,
-        SPEAKER_SUBMISSION_REVISION_REQUESTED, SPEAKER_SUBMISSION_REVOKED,
+        ATTENDEE_REGISTRATION_REVOKED, CO_SPEAKER_INVITED, EVENT_ANNOUNCEMENT, EVENT_CANCELLED,
+        EVENT_PUBLISHED, EVENT_REMINDER_24H, EVENT_SCHEDULE_CHANGED, SPEAKER_SUBMISSION_RECEIVED,
+        SPEAKER_SUBMISSION_REVIEWED, SPEAKER_SUBMISSION_REVISION_REQUESTED,
+        SPEAKER_SUBMISSION_REVOKED,
     },
     services::outbox::{self, Claimed, FanOutResult},
     settings::AppSettings,
@@ -176,6 +177,9 @@ impl BackgroundWorker<OutboxDispatchArgs> for OutboxDispatchWorker {
             EVENT_CANCELLED | EVENT_SCHEDULE_CHANGED | EVENT_REMINDER_24H => {
                 Some(outbox::fan_out_event_participants(&self.ctx, s, id, token).await)
             }
+            EVENT_ANNOUNCEMENT => {
+                Some(outbox::fan_out_event_announcement(&self.ctx, s, id, token).await)
+            }
             ADMIN_FINALIZE_REMINDER => {
                 Some(outbox::fan_out_admin_finalize_reminder(&self.ctx, s, id, token).await)
             }
@@ -185,7 +189,8 @@ impl BackgroundWorker<OutboxDispatchArgs> for OutboxDispatchWorker {
             | SPEAKER_SUBMISSION_RECEIVED
             | SPEAKER_SUBMISSION_REVIEWED
             | SPEAKER_SUBMISSION_REVOKED
-            | SPEAKER_SUBMISSION_REVISION_REQUESTED => {
+            | SPEAKER_SUBMISSION_REVISION_REQUESTED
+            | CO_SPEAKER_INVITED => {
                 Some(outbox::dispatch_attendee_application(&self.ctx, s, id, token).await)
             }
             _ => None,

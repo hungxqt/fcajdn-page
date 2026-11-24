@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { MarkdownEditorField } from '../ui/MarkdownEditorField';
 import { TextInput, TextareaField } from '../ui/FormFields';
 import { Input } from '../ui/Input';
@@ -26,6 +26,9 @@ export function SubmissionForm({
   fieldErrors,
   onSubmit,
   onCancel,
+  showSaveAsDefaultBio = false,
+  defaultBioPrefilled = false,
+  onDirtyChange,
 }: {
   initialValues?: Partial<SubmissionFormInitialValues>;
   submitLabel: string;
@@ -34,11 +37,15 @@ export function SubmissionForm({
   fieldErrors: Record<string, string>;
   onSubmit: (payload: SubmissionPayload) => Promise<void> | void;
   onCancel?: () => void;
+  showSaveAsDefaultBio?: boolean;
+  defaultBioPrefilled?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [topicTitle, setTopicTitle] = useState(initialValues?.topic_title ?? '');
   const [topicDescription, setTopicDescription] = useState(initialValues?.topic_description ?? '');
   const [speakerBio, setSpeakerBio] = useState(initialValues?.speaker_bio ?? '');
   const [tagsRaw, setTagsRaw] = useState(initialValues?.tagsRaw ?? '');
+  const [saveAsDefaultBio, setSaveAsDefaultBio] = useState(false);
   const [durationStr, setDurationStr] = useState(initialValues?.estimated_duration_minutes ?? '');
   const [notesToAdmin, setNotesToAdmin] = useState(initialValues?.notes_to_admin ?? '');
   const [speakerShareSlides, setSpeakerShareSlides] = useState(
@@ -46,6 +53,20 @@ export function SubmissionForm({
   );
   const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
   const mergedErrors = { ...fieldErrors, ...localErrors };
+  const dirty =
+    topicTitle !== (initialValues?.topic_title ?? '') ||
+    topicDescription !== (initialValues?.topic_description ?? '') ||
+    speakerBio !== (initialValues?.speaker_bio ?? '') ||
+    tagsRaw !== (initialValues?.tagsRaw ?? '') ||
+    durationStr !== (initialValues?.estimated_duration_minutes ?? '') ||
+    notesToAdmin !== (initialValues?.notes_to_admin ?? '') ||
+    speakerShareSlides !== Boolean(initialValues?.speaker_share_slides) ||
+    saveAsDefaultBio;
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -93,6 +114,9 @@ export function SubmissionForm({
       estimated_duration_minutes: durationNum,
       notes_to_admin: notesToAdmin.trim() || null,
       speaker_share_slides: speakerShareSlides,
+      ...(showSaveAsDefaultBio && saveAsDefaultBio && speakerBio.trim()
+        ? { save_as_default_bio: true }
+        : {}),
     });
   };
 
@@ -129,8 +153,28 @@ export function SubmissionForm({
         value={speakerBio}
         onChange={(e) => setSpeakerBio(e.target.value)}
         error={mergedErrors.speaker_bio}
-        hint="Published with your talk after approval."
+        hint={
+          defaultBioPrefilled
+            ? 'Pre-filled from your default speaker profile. You can customize it for this event.'
+            : 'Published with your talk after approval.'
+        }
       />
+
+      {showSaveAsDefaultBio ? (
+        <div className="ui-flex ui-items-start ui-gap-3">
+          <Input
+            type="checkbox"
+            id="save_as_default_bio"
+            className="size-7 min-w-7 shrink-0 p-0 w-auto accent-action-primary"
+            checked={saveAsDefaultBio}
+            disabled={!speakerBio.trim() || submitting}
+            onChange={(e) => setSaveAsDefaultBio(e.target.checked)}
+          />
+          <Label htmlFor="save_as_default_bio">
+            Save this bio as my default speaker bio for future events
+          </Label>
+        </div>
+      ) : null}
 
       <div className="grid-2">
         <TextInput

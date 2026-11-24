@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "preview": "vite preview",
     "visual": "playwright test -c visual/playwright.config.ts",
     "visual:diff": "node visual/diff.mjs"

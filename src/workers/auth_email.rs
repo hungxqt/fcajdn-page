@@ -13,7 +13,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     mailers::auth::AuthMailer,
-    services::auth_email::{self, IssueOutcome},
+    services::{
+        auth_email::{self, IssueOutcome},
+        email_notifications,
+        rate_limiter::RateLimiter,
+    },
     settings::AppSettings,
 };
 
@@ -83,6 +87,72 @@ impl BackgroundWorker<AuthEmailArgs> for AuthEmailWorker {
         let settings = AppSettings::get(&self.ctx)?;
         let kind = args.kind.as_str();
 
+        // 1. Read-only staleness check BEFORE acquiring a shared SMTP permit.
+        match auth_email::check_eligible_readonly(&self.ctx, &args).await {
+            Ok(Some((user_pid, reason))) => {
+                tracing::info!(
+                    worker = "AuthEmailWorker",
+                    user_pid = user_pid.map(|p| p.to_string()).as_deref().unwrap_or("none"),
+                    user_id = args.user_id,
+                    kind,
+                    generation = args.generation,
+                    outcome = "stale_or_ineligible",
+                    reason = reason.as_str(),
+                    "auth email job finished"
+                );
+                return Ok(());
+            }
+            Ok(None) => {}
+            Err(err) => {
+                tracing::warn!(
+                    worker = "AuthEmailWorker",
+                    user_id = args.user_id,
+                    kind,
+                    generation = args.generation,
+                    outcome = "retry",
+                    reason = err.code(),
+                    "auth email job failed before sending"
+                );
+                return Err(Error::Message(format!("auth_email_retry:{}", err.code())));
+            }
+        }
+
+        // 2. Acquire PostgreSQL-coordinated SMTP permit BEFORE `issue_token` so deferred retries
+        // leave `*_sent_at` NULL and do not stamp an unsent token hash.
+        let limiter = RateLimiter::get(&self.ctx)?;
+        let rate_wait = Duration::from_secs(settings.notifications.rate_limit_max_wait_seconds);
+        match limiter.acquire_within(&self.ctx.db, rate_wait).await {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::warn!(
+                    worker = "AuthEmailWorker",
+                    user_id = args.user_id,
+                    kind,
+                    generation = args.generation,
+                    outcome = "retry",
+                    reason = "rate_limited",
+                    "auth email job rate limited"
+                );
+                return Err(Error::Message("auth_email_retry:rate_limited".into()));
+            }
+            Err(err) => {
+                tracing::warn!(
+                    worker = "AuthEmailWorker",
+                    user_id = args.user_id,
+                    kind,
+                    generation = args.generation,
+                    outcome = "retry",
+                    reason = "rate_limit_db_error",
+                    error_code = email_notifications::error_code(&err),
+                    "auth email rate limit check failed"
+                );
+                return Err(Error::Message(
+                    "auth_email_retry:rate_limit_db_error".into(),
+                ));
+            }
+        }
+
+        // 3. Re-check eligibility under row lock and mint the fresh token right before SMTP.
         let issued = match auth_email::issue_token(&self.ctx, &args).await {
             Ok(IssueOutcome::Issued(issued)) => issued,
             Ok(IssueOutcome::Stale { user_pid, reason }) => {
@@ -112,6 +182,7 @@ impl BackgroundWorker<AuthEmailArgs> for AuthEmailWorker {
             }
         };
         let user_pid = issued.user_pid.to_string();
+        let recipient_email = issued.email.clone();
         // Latency from request acceptance to the start of this attempt (queue wait + retries).
         let queue_wait_ms = issued.requested_at.map_or(-1, |t| {
             (chrono::Utc::now().fixed_offset() - t).num_milliseconds()
@@ -151,8 +222,8 @@ impl BackgroundWorker<AuthEmailArgs> for AuthEmailWorker {
         drop(email);
         let smtp_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
 
-        match classify_send(result) {
-            SendOutcome::Sent => {
+        match classify_send_with_diagnostic(result) {
+            (SendOutcome::Sent, _) => {
                 tracing::info!(
                     worker = "AuthEmailWorker",
                     user_pid,
@@ -165,7 +236,7 @@ impl BackgroundWorker<AuthEmailArgs> for AuthEmailWorker {
                 );
                 Ok(())
             }
-            SendOutcome::Transient(reason) => {
+            (SendOutcome::Transient(reason), _) => {
                 tracing::warn!(
                     worker = "AuthEmailWorker",
                     user_pid,
@@ -179,7 +250,29 @@ impl BackgroundWorker<AuthEmailArgs> for AuthEmailWorker {
                 );
                 Err(Error::Message(format!("auth_email_retry:{reason}")))
             }
-            SendOutcome::Permanent(reason) => {
+            (SendOutcome::Permanent(reason), diag) => {
+                if matches!(reason, "smtp_permanent" | "invalid_address") {
+                    let event_key = format!("auth:{user_pid}:{kind}:{}", args.generation);
+                    if let Err(rec_err) =
+                        crate::services::email_deliverability::record_smtp_permanent_bounce(
+                            &self.ctx.db,
+                            &recipient_email,
+                            None,
+                            None,
+                            diag.as_deref().or(Some(reason)),
+                            &event_key,
+                        )
+                        .await
+                    {
+                        tracing::warn!(
+                            worker = "AuthEmailWorker",
+                            user_pid,
+                            kind,
+                            error = %rec_err,
+                            "failed to record synchronous SMTP permanent bounce"
+                        );
+                    }
+                }
                 tracing::warn!(
                     worker = "AuthEmailWorker",
                     user_pid,
@@ -209,26 +302,41 @@ pub enum SendOutcome {
 
 /// Loco 1.3.1 wraps lettre's SMTP failure as `Error::Smtp(lettre::transport::smtp::Error)`,
 /// which exposes `is_permanent`, `is_transient`, `is_timeout` and `is_tls`.
+#[must_use]
+pub fn classify_send_with_diagnostic(
+    result: std::result::Result<Result<()>, tokio::time::error::Elapsed>,
+) -> (SendOutcome, Option<String>) {
+    match result {
+        Err(_elapsed) => (SendOutcome::Transient("timeout"), None),
+        Ok(Ok(())) => (SendOutcome::Sent, None),
+        Ok(Err(err)) => match err {
+            Error::Smtp(e) if e.is_permanent() => (
+                SendOutcome::Permanent("smtp_permanent"),
+                Some(e.to_string()),
+            ),
+            Error::Smtp(e) if e.is_transient() => (SendOutcome::Transient("smtp_transient"), None),
+            Error::Smtp(e) if e.is_timeout() => (SendOutcome::Transient("smtp_timeout"), None),
+            Error::Smtp(e) if e.is_tls() => (SendOutcome::Transient("smtp_tls"), None),
+            Error::Smtp(_) => (SendOutcome::Transient("smtp_connection"), None),
+            Error::ParseAddress(e) => (
+                SendOutcome::Permanent("invalid_address"),
+                Some(e.to_string()),
+            ),
+            Error::EmailSender(_) => (SendOutcome::Permanent("message_build_error"), None),
+            Error::Message(m) if m.contains("no email sender configured") => {
+                (SendOutcome::Permanent("mailer_not_configured"), None)
+            }
+            _ => (SendOutcome::Transient("mailer_error"), None),
+        },
+    }
+}
+
+/// Loco 1.3.1 wraps lettre's SMTP failure classification without diagnostic text.
+#[must_use]
 pub fn classify_send(
     result: std::result::Result<Result<()>, tokio::time::error::Elapsed>,
 ) -> SendOutcome {
-    match result {
-        Err(_elapsed) => SendOutcome::Transient("timeout"),
-        Ok(Ok(())) => SendOutcome::Sent,
-        Ok(Err(err)) => match err {
-            Error::Smtp(e) if e.is_permanent() => SendOutcome::Permanent("smtp_permanent"),
-            Error::Smtp(e) if e.is_transient() => SendOutcome::Transient("smtp_transient"),
-            Error::Smtp(e) if e.is_timeout() => SendOutcome::Transient("smtp_timeout"),
-            Error::Smtp(e) if e.is_tls() => SendOutcome::Transient("smtp_tls"),
-            Error::Smtp(_) => SendOutcome::Transient("smtp_connection"),
-            Error::ParseAddress(_) => SendOutcome::Permanent("invalid_address"),
-            Error::EmailSender(_) => SendOutcome::Permanent("message_build_error"),
-            Error::Message(m) if m.contains("no email sender configured") => {
-                SendOutcome::Permanent("mailer_not_configured")
-            }
-            _ => SendOutcome::Transient("mailer_error"),
-        },
-    }
+    classify_send_with_diagnostic(result).0
 }
 
 /// Enqueue an auth email job.
