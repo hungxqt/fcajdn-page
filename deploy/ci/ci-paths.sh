@@ -36,10 +36,12 @@ while IFS= read -r f; do
   count=$((count + 1))
   known=0
 
-  # The CI definition and this classifier are known paths that switch no job group on: the `changes`
-  # job itself always runs the classifier self-test (deploy/ci/test-ci-paths.sh) on every PR.
+  # A change to the CI definition turns every group on, so the PR runs the jobs it edits.
+  # This classifier and its self-test switch no job group on: the `changes` job itself always runs
+  # the classifier self-test (deploy/ci/test-ci-paths.sh) on every PR.
   case "$f" in
-    .github/workflows/ci.yaml|deploy/ci/ci-paths.sh|deploy/ci/test-ci-paths.sh) known=1 ;;
+    .github/workflows/ci.yaml) rust=true; frontend=true; image=true; known=1 ;;
+    deploy/ci/ci-paths.sh|deploy/ci/test-ci-paths.sh) known=1 ;;
   esac
 
   # Rust build/test inputs, including the deploy files the Rust tests read from disk
