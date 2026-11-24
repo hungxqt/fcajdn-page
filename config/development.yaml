@@ -291,7 +291,8 @@ settings:
   event_staff:
     max_active_per_event: 50
   http_rate_limit:
-    enabled: true
+    # Opt out via HTTP_RATE_LIMIT_ENABLED=false for multi-spec browser E2E runs.
+    enabled: <% if get_env(name="HTTP_RATE_LIMIT_ENABLED", default="true") == "true" %>true<% else %>false<% endif %>
     enforce_unresolved_ip: false
     key_secret: "<%= get_env(name="RATE_LIMIT_KEY_SECRET", default="") %>"
     purge_batch_size: 10000

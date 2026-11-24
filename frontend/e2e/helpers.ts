@@ -175,6 +175,12 @@ export function formatVietnamDatetimeLocal(date: Date): string {
   return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
 }
 
+export async function fillDateTime24(page: Page, fieldId: string, date: Date): Promise<void> {
+  const [datePart, timePart] = formatVietnamDatetimeLocal(date).split('T');
+  await page.locator(`#${fieldId}`).fill(datePart);
+  await page.locator(`#${fieldId}-time`).fill(timePart);
+}
+
 export async function loginViaUi(page: Page, email: string, password: string): Promise<void> {
   await page.goto('/login');
   await page.locator('#login-email').fill(email);
@@ -265,6 +271,24 @@ export async function apiLogin(
   };
 }
 
+export async function apiCompleteApplicantProfile(session: ApiSession): Promise<void> {
+  const res = await fetch(`${BASE_URL}/api/v1/me`, {
+    method: 'PATCH',
+    headers: {
+      ...session.headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      occupation_status: 'student',
+      school_name: 'Da Nang University of Science and Technology',
+      cloud_experience_band: '1_3',
+      linkedin_url: 'https://www.linkedin.com/in/e2e-applicant',
+      facebook_url: 'https://www.facebook.com/e2e.applicant',
+    }),
+  });
+  expect(res.ok, `PATCH /api/v1/me failed: ${res.status}`).toBeTruthy();
+}
+
 export async function apiRegisterAndVerify(
   request: APIRequestContext,
   opts: { email: string; name: string; password?: string; subscribe?: boolean },
@@ -297,6 +321,9 @@ export async function apiRegisterAndVerify(
     body: JSON.stringify({ token }),
   });
   expect(verifyRes.ok, `Verify failed for ${opts.email}: ${verifyRes.status}`).toBeTruthy();
+
+  const session = await apiLogin(request, opts.email, password);
+  await apiCompleteApplicantProfile(session);
   return { email: opts.email, password, name: opts.name };
 }
 
