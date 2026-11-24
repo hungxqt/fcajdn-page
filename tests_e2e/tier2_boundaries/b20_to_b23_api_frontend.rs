@@ -440,3 +440,78 @@ async fn test_b23_05_directory_traversal_on_static_blocked() {
     })
     .await;
 }
+
+#[test]
+fn test_b23_06_nginx_assets_and_compose_logging_invariants() {
+    let compose = std::fs::read_to_string("deploy/docker-compose.prod.yml")
+        .expect("read docker-compose.prod.yml")
+        .replace("\r\n", "\n");
+    assert!(compose.contains("x-logging: &logging\n  driver: local"));
+    assert!(compose.contains("max-size: \"20m\""));
+    assert!(compose.contains("max-file: \"5\""));
+    assert!(compose.contains("PROXY_STATIC_RATE:"));
+    assert!(compose.contains("PROXY_STATIC_BURST:"));
+
+    let services_section = compose
+        .split("\nservices:\n")
+        .nth(1)
+        .and_then(|s| s.split("\nnetworks:\n").next())
+        .expect("services section in docker-compose.prod.yml");
+    let mut current_svc: Option<&str> = None;
+    let mut svc_has_logging = std::collections::BTreeMap::new();
+    for line in services_section.lines() {
+        let trimmed = line.trim_end();
+        if let Some(rest) = trimmed.strip_prefix("  ") {
+            if !rest.starts_with(' ') && !rest.starts_with('#') {
+                if let Some(name) = rest.strip_suffix(':') {
+                    current_svc = Some(name);
+                    svc_has_logging.insert(name, false);
+                }
+            } else if let Some(svc) = current_svc {
+                if trimmed == "    logging: *logging" || trimmed == "    <<: *app" {
+                    svc_has_logging.insert(svc, true);
+                }
+            }
+        }
+    }
+    assert!(svc_has_logging.len() >= 12);
+    for (svc, ok) in &svc_has_logging {
+        assert!(*ok, "service {svc} must configure log rotation");
+    }
+
+    let nginx = std::fs::read_to_string("deploy/nginx/nginx.conf.template")
+        .expect("read nginx.conf.template")
+        .replace("\r\n", "\n");
+    assert!(nginx.contains("zone=static:10m rate=${PROXY_STATIC_RATE};"));
+    assert!(nginx.contains("map $upstream_http_content_type $assets_cache_control"));
+    assert!(nginx.contains("~*^text/html \"no-store\";"));
+
+    let https_pos = nginx.find("listen 443 ssl").expect("https server");
+    let https = &nginx[https_pos..];
+    let assets_pos = https.find("location /assets/ {").expect("/assets/");
+    let root_pos = https.find("\n    location / {\n").expect("location /");
+    assert!(assets_pos < root_pos, "/assets/ must precede location /");
+
+    let assets_tail = &https[assets_pos..];
+    let assets_end = assets_tail.find("\n    }\n").expect("end /assets/");
+    let assets_block = &assets_tail[..assets_end];
+    for required in [
+        "limit_req zone=static burst=${PROXY_STATIC_BURST} nodelay;",
+        "error_page 429 = @rate_limited;",
+        "gzip on;",
+        "gzip_vary on;",
+        "gzip_proxied any;",
+        "text/javascript",
+        "application/javascript",
+        "proxy_hide_header Strict-Transport-Security;",
+        "proxy_hide_header Cache-Control;",
+        "add_header Strict-Transport-Security \"max-age=15552000; includeSubDomains\" always;",
+        "add_header Cache-Control $assets_cache_control;",
+    ] {
+        assert!(
+            assets_block.contains(required),
+            "location /assets/ missing `{required}`"
+        );
+    }
+    assert!(!assets_block.contains("$assets_cache_control always"));
+}

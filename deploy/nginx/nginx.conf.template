@@ -9,11 +9,20 @@ log_format safe '$remote_addr [$time_local] "$request_method $uri $server_protoc
 access_log /dev/stdout safe;
 error_log /dev/stderr warn;
 
-# Per-IP limits. Auth endpoints: 60 r/min with burst 20 (paired with app-layer per-email/user buckets); the rest of the API: 300 r/min.
-limit_req_zone $binary_remote_addr zone=auth:10m rate=${PROXY_AUTH_RATE};
-limit_req_zone $binary_remote_addr zone=api:10m  rate=${PROXY_API_RATE};
+# Per-IP limits. Auth: 60 r/min (burst 20, paired with app-layer per-email/user buckets); API/HTML: 300 r/min; webhook: 120 r/min; hashed /assets/*: 100 r/s (burst 200).
+limit_req_zone $binary_remote_addr zone=auth:10m    rate=${PROXY_AUTH_RATE};
+limit_req_zone $binary_remote_addr zone=api:10m     rate=${PROXY_API_RATE};
 limit_req_zone $binary_remote_addr zone=webhook:10m rate=${PROXY_WEBHOOK_RATE};
+limit_req_zone $binary_remote_addr zone=static:10m rate=${PROXY_STATIC_RATE};
 limit_req_status 429;
+
+# Guard SPA fallback on missing chunks: Loco's static middleware serves 200 text/html (index.html)
+# when a hashed file under /assets/* is absent; empty string makes nginx omit Cache-Control.
+map $upstream_http_content_type $assets_cache_control {
+    default      "public, max-age=31536000, immutable";
+    ~*^text/html "no-store";
+    ""           "";
+}
 # `info` is below the error_log threshold: a rate-limited request is not logged with its request line
 # (which would carry the query string, 11.13). The access log still records every 429.
 limit_req_log_level info;
@@ -196,6 +205,9 @@ server {
         proxy_pass http://api_upstream;
     }
 
+    # Keep gzip off on /api/*: while /auth/csrf and /auth/login randomize csrf_token per response
+    # (16-byte OsRng salt + HMAC), authenticated GET /api/* routes accept SameSite=Lax cookies and
+    # may reflect query parameters alongside private user/event data (BREACH-class side channel).
     location /api/ {
         limit_req zone=api burst=${PROXY_API_BURST} nodelay;
         error_page 429 = @rate_limited;
@@ -214,6 +226,25 @@ server {
     # Optional opt-in MinIO bucket path proxy (rendered by 45-minio-routes.sh when
     # PROXY_MINIO_PATH_BUCKET is set; empty otherwise).
     include /etc/nginx/conf.d/minio-path.inc;
+
+    # Vite hashed bundles: dedicated rate-limit bucket, gzip (including text/javascript emitted by
+    # tower-http/mime_guess), single HSTS header (matching api-headers.conf), and 2xx-only
+    # Cache-Control (no `always`, so 4xx/5xx errors are never cached; $assets_cache_control blocks
+    # immutable on 200 text/html SPA fallbacks).
+    location /assets/ {
+        limit_req zone=static burst=${PROXY_STATIC_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        gzip on;
+        gzip_vary on;
+        gzip_proxied any;
+        gzip_min_length 256;
+        gzip_types text/css text/javascript application/javascript image/svg+xml application/json application/wasm;
+        proxy_hide_header Strict-Transport-Security;
+        proxy_hide_header Cache-Control;
+        add_header Strict-Transport-Security "max-age=15552000; includeSubDomains" always;
+        add_header Cache-Control $assets_cache_control;
+        proxy_pass http://api_upstream;
+    }
 
     location / {
         limit_req zone=api burst=${PROXY_API_BURST} nodelay;

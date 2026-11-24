@@ -56,8 +56,16 @@ impl Hooks for App {
     async fn boot(
         mode: StartMode,
         environment: &Environment,
-        config: Config,
+        mut config: Config,
     ) -> Result<BootResult> {
+        let is_test_env = matches!(environment, Environment::Test)
+            || matches!(environment, Environment::Any(name) if name == "test_queue");
+        if is_test_env && config.database.dangerously_recreate {
+            test_db_template::recreate_test_db(&config.database.uri).await?;
+            config.database.dangerously_recreate = false;
+            config.database.auto_migrate = false;
+            config.database.dangerously_truncate = false;
+        }
         create_app::<Self, Migrator>(mode, environment, config).await
     }
 
@@ -381,4 +389,135 @@ fn api_fallback_routes() -> loco_rs::controller::Routes {
     loco_rs::controller::Routes::new()
         .add("/api", axum::routing::any(api_not_found))
         .add("/api/{*rest}", axum::routing::any(api_not_found))
+}
+
+mod test_db_template {
+    use std::collections::HashSet;
+    use std::fs::OpenOptions;
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+
+    use loco_rs::{db, Error, Result};
+    use migration::{Migrator, MigratorTrait};
+    use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, Statement};
+    use tokio::sync::Mutex;
+
+    static READY_TEMPLATES: Mutex<Option<HashSet<String>>> = Mutex::const_new(None);
+
+    fn is_ident_byte(b: u8) -> bool {
+        b.is_ascii_alphanumeric() || b == b'_'
+    }
+
+    fn is_safe_test_db_name(name: &str) -> bool {
+        !name.is_empty() && name.contains("test") && name.bytes().all(is_ident_byte)
+    }
+
+    fn replace_db_in_uri(uri: &str, new_db: &str) -> Result<String> {
+        let (base, query) = match uri.split_once('?') {
+            Some((b, q)) => (b, Some(q)),
+            None => (uri, None),
+        };
+        let Some((prefix, _)) = base.rsplit_once('/') else {
+            return Err(Error::string("invalid Postgres URI: missing path"));
+        };
+        let rebuilt = match query {
+            Some(q) => format!("{prefix}/{new_db}?{q}"),
+            None => format!("{prefix}/{new_db}"),
+        };
+        Ok(rebuilt)
+    }
+
+    async fn connect_single(uri: &str) -> Result<sea_orm::DatabaseConnection> {
+        let mut opt = ConnectOptions::new(uri);
+        opt.max_connections(1)
+            .min_connections(1)
+            .connect_timeout(Duration::from_secs(30))
+            .acquire_timeout(Duration::from_secs(60))
+            .sqlx_logging(false);
+        Ok(Database::connect(opt).await?)
+    }
+
+    fn record_metric(kind: &str, db_name: &str, elapsed: Duration) {
+        let Ok(path) = std::env::var("TEST_DB_METRICS_FILE") else {
+            return;
+        };
+        if path.trim().is_empty() {
+            return;
+        }
+        let mut opts = OpenOptions::new();
+        opts.create(true).append(true);
+        if let Ok(mut file) = opts.open(path) {
+            let _ = writeln!(file, "{kind}\t{db_name}\t{}", elapsed.as_micros());
+        }
+    }
+
+    async fn wait_zero_backends(
+        admin_db: &sea_orm::DatabaseConnection,
+        db_name: &str,
+    ) -> Result<()> {
+        let terminate_sql = format!(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+             WHERE datname = '{db_name}' AND pid <> pg_backend_pid()"
+        );
+        admin_db.execute_unprepared(&terminate_sql).await?;
+        let count_sql = format!(
+            "SELECT count(*)::bigint AS cnt FROM pg_stat_activity \
+             WHERE datname = '{db_name}' AND pid <> pg_backend_pid()"
+        );
+        for _ in 0..50 {
+            let stmt = Statement::from_string(DbBackend::Postgres, count_sql.clone());
+            let row = admin_db.query_one_raw(stmt).await?;
+            let active = match row {
+                Some(r) => r.try_get::<i64>("", "cnt").unwrap_or(0),
+                None => 0,
+            };
+            if active == 0 {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn recreate_test_db(db_uri: &str) -> Result<()> {
+        let db_name = db::extract_db_name(db_uri)?.to_string();
+        if !is_safe_test_db_name(&db_name) {
+            return Err(Error::string(&format!(
+                "refusing template recreate for unsafe database name '{db_name}'"
+            )));
+        }
+        let tpl_name = format!("{db_name}_tpl");
+        let admin_uri = replace_db_in_uri(db_uri, "postgres")?;
+        let tpl_uri = replace_db_in_uri(db_uri, &tpl_name)?;
+
+        let mut guard = READY_TEMPLATES.lock().await;
+        let ready = guard.get_or_insert_with(HashSet::new);
+        let admin_db = connect_single(&admin_uri).await?;
+
+        if !ready.contains(&tpl_uri) {
+            let init_start = Instant::now();
+            let drop_tpl = format!("DROP DATABASE IF EXISTS \"{tpl_name}\" WITH (FORCE);");
+            let create_tpl = format!("CREATE DATABASE \"{tpl_name}\";");
+            admin_db.execute_unprepared(&drop_tpl).await?;
+            admin_db.execute_unprepared(&create_tpl).await?;
+
+            let tpl_db = connect_single(&tpl_uri).await?;
+            Migrator::up(&tpl_db, None).await?;
+            tpl_db.execute_unprepared("ANALYZE;").await?;
+            tpl_db.close().await?;
+
+            wait_zero_backends(&admin_db, &tpl_name).await?;
+            record_metric("template_init", &tpl_name, init_start.elapsed());
+            ready.insert(tpl_uri);
+        }
+
+        let clone_start = Instant::now();
+        let drop_sql = format!("DROP DATABASE IF EXISTS \"{db_name}\" WITH (FORCE);");
+        let clone_sql = format!("CREATE DATABASE \"{db_name}\" TEMPLATE \"{tpl_name}\";");
+        admin_db.execute_unprepared(&drop_sql).await?;
+        admin_db.execute_unprepared(&clone_sql).await?;
+        admin_db.close().await?;
+        record_metric("template_clone", &db_name, clone_start.elapsed());
+        Ok(())
+    }
 }

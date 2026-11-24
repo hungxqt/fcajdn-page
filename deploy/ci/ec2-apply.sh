@@ -38,6 +38,9 @@ docker pull --quiet "$image"
 docker tag "$image" "event-platform:${tag}"
 docker rmi "$image" >/dev/null 2>&1 || true # keep only the local name release.sh expects
 
+log "rebuilding proxy image from synced deploy/nginx (cached no-op when unchanged)"
+docker compose -f deploy/docker-compose.prod.yml --env-file "$env_file" build proxy
+
 log "release.sh --no-build --image-tag ${tag} ${release_args[*]:-}"
 bash deploy/release.sh --no-build --image-tag "$tag" --env-file "$env_file" "${release_args[@]}"
 
@@ -50,5 +53,8 @@ if [ "$keep_images" -gt 0 ] 2>/dev/null; then
     for t in $old; do docker rmi "event-platform:$t" >/dev/null 2>&1 || true; done
   fi
 fi
+
+# Free dangling <none> proxy images left by the proxy rebuild above; tagged rollback images and build cache stay.
+docker image prune -f >/dev/null 2>&1 || true
 
 log "event-platform:${tag} is live"
