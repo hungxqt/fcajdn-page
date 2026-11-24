@@ -20,7 +20,7 @@ test.describe('Mobile 375x812 viewport zero horizontal overflow', () => {
   }) => {
     const adminAuth = await apiLogin(request, E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD);
     const eventTitle = `E2E Mobile Event ${Date.now()}`;
-    const eventId = await apiCreateAndPublishEvent(request, adminAuth.accessToken, {
+    const eventId = await apiCreateAndPublishEvent(request, adminAuth, {
       title: eventTitle,
       capacity: 5,
     });
@@ -33,8 +33,8 @@ test.describe('Mobile 375x812 viewport zero horizontal overflow', () => {
     const memberAuth = await apiLogin(request, member.email, member.password);
     const participationId = await apiApplyAndApproveMember(
       request,
-      adminAuth.accessToken,
-      memberAuth.accessToken,
+      adminAuth,
+      memberAuth,
       eventId,
     );
 
