@@ -43,3 +43,6 @@ vulnerabilities:
   - id: CVE-2026-85091
     expired_at: 2027-02-15
     statement: "Debian bookworm zlib1g 1:1.2.13.dfsg-1 has no fixed package for gz_vacate; event_platform-cli does not call zlib gz* streaming APIs."
+  - id: CVE-2026-107494
+    expired_at: 2027-02-16
+    statement: "Debian bookworm openssl/libssl3 3.0.22-1~deb12u2 is vulnerable with no fixed package in any suite (upstream fixes only on 3.5/4.0/master); libssl3 is pulled in solely by ca-certificates, event_platform-cli links no OpenSSL (rustls + aws-lc-rs, no openssl-sys) and never uses the OpenSSL QUIC stack."
