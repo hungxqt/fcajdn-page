@@ -462,7 +462,10 @@ async fn api63_validation_noop_audits_all_combinations_and_secret_hygiene() {
 #[serial]
 async fn persists_across_separate_app_contexts_and_handles_concurrent_admin_updates() {
     let boot_a = boot_test::<App>().await.unwrap();
-    let cfg_b = App::load_config(&Environment::Test).await.unwrap();
+    let mut cfg_b = App::load_config(&Environment::Test).await.unwrap();
+    cfg_b.database.dangerously_recreate = false;
+    cfg_b.database.auto_migrate = false;
+    cfg_b.database.dangerously_truncate = false;
     let boot_b: BootResult = App::boot(StartMode::ServerOnly, &Environment::Test, cfg_b)
         .await
         .unwrap();

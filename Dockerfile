@@ -14,21 +14,37 @@ RUN npm ci --ignore-scripts
 COPY frontend/ ./
 RUN npm run build
 
-FROM rust:1.95.0-slim-bookworm@sha256:d7482085ff5b415f84dba5647ae71606650bdef00db7aeb69f4b3d170c3e4082 AS builder
+# Prebuilt cargo-chef 0.1.77 binary (Docker Hub multi-arch manifest for rust-1.95.0-slim-bookworm:
+# https://hub.docker.com/r/lukemathwalker/cargo-chef/tags?name=0.1.77-rust-1.95.0-slim-bookworm).
+FROM lukemathwalker/cargo-chef:0.1.77-rust-1.95.0-slim-bookworm@sha256:e570dfdde51ef616090dd76469dc709679a39d460d76a960717459ad324297f8 AS chef-bin
+
+FROM rust:1.95.0-slim-bookworm@sha256:d7482085ff5b415f84dba5647ae71606650bdef00db7aeb69f4b3d170c3e4082 AS chef
 # rust-toolchain.toml pins 1.95.0 with clippy/rustfmt; this image has no need to fetch them.
 ENV RUSTUP_TOOLCHAIN=1.95.0 \
     CARGO_TERM_COLOR=never
+COPY --from=chef-bin /usr/local/cargo/bin/cargo-chef /usr/local/cargo/bin/cargo-chef
 WORKDIR /usr/src
-COPY . .
+
+FROM chef AS planner
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY .cargo .cargo
+COPY migration migration
+COPY src src
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS builder
+COPY --from=planner /usr/src/recipe.json recipe.json
+# Dependency layer exported to GitHub Actions cache (`type=gha,scope=event-platform`).
+RUN cargo chef cook --release --locked --bin event_platform-cli --recipe-path recipe.json
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY .cargo .cargo
+COPY migration migration
+COPY src src
+# src/controllers/brand.rs embeds frontend/public/brand/aws-bimi.svg via include_str! at compile time.
+COPY frontend/public/brand/aws-bimi.svg frontend/public/brand/aws-bimi.svg
 ARG BUILD_SHA=dev
 ENV BUILD_SHA=${BUILD_SHA}
-# Cache mounts keep the registry and the incremental target dir between builds. The binary is
-# copied out of the cache mount because the mount is not part of the layer.
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/usr/local/cargo/git \
-    --mount=type=cache,target=/usr/src/target \
-    cargo build --release --locked --bin event_platform-cli \
-    && cp target/release/event_platform-cli /usr/src/event_platform-cli
+RUN cargo build --release --locked --bin event_platform-cli
 
 FROM debian:12-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
 RUN apt-get update \
@@ -39,9 +55,9 @@ RUN apt-get update \
     && useradd --system --uid 10001 --user-group --home-dir /usr/app --shell /usr/sbin/nologin app
 WORKDIR /usr/app
 # Only production.yaml and built SPA assets: development.yaml and test.yaml hold committed, publicly known secrets.
-COPY --from=builder /usr/src/config/production.yaml config/production.yaml
+COPY config/production.yaml config/production.yaml
 COPY --from=frontend /usr/src/frontend/dist frontend/dist
-COPY --from=builder /usr/src/event_platform-cli event_platform-cli
+COPY --from=builder /usr/src/target/release/event_platform-cli event_platform-cli
 USER 10001:10001
 ENV LOCO_ENV=production
 ENTRYPOINT ["/usr/app/event_platform-cli"]
