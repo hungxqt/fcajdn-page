@@ -37,8 +37,9 @@ MAIL_WAIT="${SMOKE_MAIL_WAIT:-40}"
 CURL_OPTS=(-sS --max-time 20 ${SMOKE_CURL_OPTS:--k})
 
 body="$(mktemp)"
+hdrs="$(mktemp)"
 cookie_jar="$(mktemp)"
-trap 'rm -f "$body" "$cookie_jar"' EXIT
+trap 'rm -f "$body" "$hdrs" "$cookie_jar"' EXIT
 status=0
 failures=0
 csrf_token=""
@@ -213,6 +214,35 @@ if [ "$status" = "200" ] && grep -qiE '<div id="root">|<!doctype html>' "$body";
   ok "200"
 else
   bad "expected 200 with SPA root/doctype, got $status"
+fi
+
+# 7a. Hashed SPA bundle under /assets/*: gzip + immutable + single HSTS; missing asset never immutable
+asset_path="$(grep -oE '/assets/[^"'"'"' >]+\.js' "$body" | head -n1 || true)"
+if [ -n "$asset_path" ]; then
+  step "GET /assets/*.js (gzip+cache)"
+  asset_code="$(curl "${CURL_OPTS[@]}" -H 'Accept-Encoding: gzip' -D "$hdrs" -o /dev/null -w '%{http_code}' "$BASE$asset_path")" || asset_code=000
+  tr -d '\r' < "$hdrs" > "${hdrs}.clean" && mv "${hdrs}.clean" "$hdrs"
+  hsts_count="$(grep -ci '^strict-transport-security:' "$hdrs" || true)"
+  if [ "$asset_code" = "200" ] \
+    && grep -qi '^content-encoding:[[:space:]]*gzip' "$hdrs" \
+    && grep -qi '^cache-control:.*immutable' "$hdrs" \
+    && [ "$hsts_count" = "1" ]; then
+    ok "200 (gzip, immutable, 1x HSTS)"
+  else
+    bad "expected 200 + gzip + immutable + 1x HSTS on $asset_path (code=$asset_code, hsts=$hsts_count)"
+  fi
+fi
+
+step "GET /assets/missing (no immutable)"
+miss_code="$(curl "${CURL_OPTS[@]}" -D "$hdrs" -o /dev/null -w '%{http_code}' "$BASE/assets/nonexistent-smoke-${suffix}.js")" || miss_code=000
+tr -d '\r' < "$hdrs" > "${hdrs}.clean" && mv "${hdrs}.clean" "$hdrs"
+miss_hsts="$(grep -ci '^strict-transport-security:' "$hdrs" || true)"
+if { [ "$miss_code" = "200" ] || [ "$miss_code" = "404" ]; } \
+  && ! grep -qi '^cache-control:.*immutable' "$hdrs" \
+  && [ "$miss_hsts" = "1" ]; then
+  ok "$miss_code (not immutable, 1x HSTS)"
+else
+  bad "missing asset must have 1x HSTS and never immutable (code=$miss_code, hsts=$miss_hsts)"
 fi
 
 # 8. SPA client route fallback

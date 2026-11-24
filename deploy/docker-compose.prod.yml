@@ -20,9 +20,16 @@
 # UI (18025, loopback only), so this stack does not clash with the dev stack (55432, 1025, 8025, 5150).
 name: event-platform-prod
 
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 x-app: &app
   image: event-platform:${IMAGE_TAG:-local}
   restart: unless-stopped
+  logging: *logging
   security_opt: ["no-new-privileges:true"]
   cap_drop: [ALL]
   read_only: true
@@ -74,6 +81,7 @@ services:
     # Infrastructure images carry their own tag: a new app commit must not recreate the database.
     image: event-platform-postgres:${INFRA_TAG:-1}
     restart: unless-stopped
+    logging: *logging
     networks: [backend]
     security_opt: ["no-new-privileges:true"]
     # The stock entrypoint (as root) chowns the data dir and drops to the postgres user: it needs these
@@ -100,6 +108,7 @@ services:
     # Local stand-in for SES. Not started unless `--profile local`.
     profiles: ["local"]
     restart: unless-stopped
+    logging: *logging
     networks: [backend]
     environment:
       # Accept the SMTP credentials the app sends (stand-in for SES). Local only.
@@ -119,6 +128,7 @@ services:
     build: ./nginx
     image: event-platform-proxy:${INFRA_TAG:-1}
     restart: "no"
+    logging: *logging
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     read_only: true
@@ -136,6 +146,7 @@ services:
     image: cgr.dev/chainguard/minio@sha256:634c989a2f1029162fc2676c263caa181213b9410449968532f750a6fb77532d
     profiles: ["minio"]
     restart: unless-stopped
+    logging: *logging
     networks: [backend]
     mem_limit: ${MINIO_MEM_LIMIT:-512m}
     pids_limit: ${MINIO_PIDS_LIMIT:-256}
@@ -163,6 +174,7 @@ services:
     image: cgr.dev/chainguard/minio-client@sha256:0eb48929846b3d61effcde76d44b651cd9b5e500f7e26445ec7378b528c69e8e
     profiles: ["minio"]
     restart: "no"
+    logging: *logging
     networks: [backend]
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
@@ -241,6 +253,7 @@ services:
   db-grants:
     image: event-platform-postgres:${INFRA_TAG:-1}
     restart: "no"
+    logging: *logging
     networks: [backend]
     entrypoint: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/opt/harden.sql"]
     environment:
@@ -320,6 +333,7 @@ services:
     build: ./nginx
     image: event-platform-proxy:${INFRA_TAG:-1}
     restart: unless-stopped
+    logging: *logging
     networks: [edge, backend]
     mem_limit: ${PROXY_MEM_LIMIT:-128m}
     pids_limit: ${PROXY_PIDS_LIMIT:-256}
@@ -344,6 +358,8 @@ services:
       PROXY_AUTH_BURST: ${PROXY_AUTH_BURST:-5}
       PROXY_API_RATE: ${PROXY_API_RATE:-300r/m}
       PROXY_API_BURST: ${PROXY_API_BURST:-50}
+      PROXY_STATIC_RATE: ${PROXY_STATIC_RATE:-100r/s}
+      PROXY_STATIC_BURST: ${PROXY_STATIC_BURST:-200}
       PROXY_HEALTH_ALLOW_CIDR: ${PROXY_HEALTH_ALLOW_CIDR:-127.0.0.1/32}
       PROXY_RESOLVER: ${PROXY_RESOLVER:-127.0.0.11}
       PROXY_MINIO_SERVER_NAME: ${PROXY_MINIO_SERVER_NAME:-}
@@ -366,6 +382,7 @@ services:
     image: event-platform-proxy:${INFRA_TAG:-1}
     profiles: ["minio"]
     restart: unless-stopped
+    logging: *logging
     networks: [edge, backend]
     mem_limit: ${PROXY_MEM_LIMIT:-128m}
     pids_limit: ${PROXY_PIDS_LIMIT:-256}
