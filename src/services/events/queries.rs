@@ -38,6 +38,8 @@ pub struct EventWithContext {
     pub viewer_participations: ViewerParticipations,
     pub is_guest: bool,
     pub pending_application_count: Option<i64>,
+    /// Wave 4 (`Finding 23`): caller's active scoped staff role when eligible non-Admin.
+    pub viewer_staff_role: Option<crate::authz::EventStaffRole>,
 }
 
 /// Admin event list item including the derived pending attendee application count (API-30).
@@ -187,6 +189,11 @@ async fn viewer_participations_of<C: ConnectionTrait>(
     let now = Utc::now();
     let attendee_row = ParticipationModel::find_viewer_attendee(db, event.id, user_id).await?;
     let speaker_row = ParticipationModel::find_active_speaker(db, event.id, user_id).await?;
+    let checked_in = if attendee_row.is_some() || speaker_row.is_some() {
+        crate::models::event_check_ins::Model::exists_for_event_user(db, event.id, user_id).await?
+    } else {
+        false
+    };
     let attendee = attendee_row.map(|(p, visible)| ViewerParticipationView {
         kind: "attendee".to_string(),
         status: visible.as_str().to_string(),
@@ -199,6 +206,8 @@ async fn viewer_participations_of<C: ConnectionTrait>(
                 now,
             )
             .to_string(),
+        participation_id: p.pid,
+        checked_in,
         registration_id: Some(p.pid),
         submission_id: None,
     });
@@ -220,6 +229,8 @@ async fn viewer_participations_of<C: ConnectionTrait>(
                     )
                     .to_string(),
                 status: p.status,
+                participation_id: p.pid,
+                checked_in,
                 registration_id: None,
                 submission_id: sub.map(|s| s.pid),
             })
@@ -262,12 +273,33 @@ pub async fn get_for_viewer(
         None
     };
 
+    let viewer_staff_role = if !viewer_is_admin && event.status_enum()? != EventStatus::Draft {
+        if let Some(actor) = viewer {
+            if actor.status == AccountStatus::Active {
+                crate::models::event_staff_assignments::Model::verify_active_eligible_role(
+                    &ctx.db,
+                    event.id,
+                    actor.id,
+                    crate::authz::EventStaffRole::CheckInStaff,
+                )
+                .await?
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     Ok(EventWithContext {
         event,
         viewer_is_admin,
         viewer_participations,
         is_guest,
         pending_application_count,
+        viewer_staff_role,
     })
 }
 
@@ -300,6 +332,8 @@ pub struct PublicProgramRow {
     pub speaker_website_url: Option<String>,
     pub speaker_has_portfolio: bool,
     pub shared_slide: Option<PublicProgramSharedSlide>,
+    pub recording_url: Option<String>,
+    pub repo_url: Option<String>,
 }
 
 /// Public event program query (API-16).
@@ -458,6 +492,21 @@ pub async fn public_program(
             let speaker_has_portfolio =
                 event_status != EventStatus::Cancelled || portfolio_user_ids.contains(&user.id);
 
+            let include_resources = matches!(
+                event_status,
+                EventStatus::Published | EventStatus::Completed
+            );
+            let recording_url = if include_resources {
+                sub.recording_url
+            } else {
+                None
+            };
+            let repo_url = if include_resources {
+                sub.repo_url
+            } else {
+                None
+            };
+
             Some(PublicProgramRow {
                 submission_pid: sub.pid,
                 topic_title: sub.topic_title,
@@ -478,6 +527,8 @@ pub async fn public_program(
                 speaker_website_url: user.website_url.clone(),
                 speaker_has_portfolio,
                 shared_slide,
+                recording_url,
+                repo_url,
             })
         })
         .collect();

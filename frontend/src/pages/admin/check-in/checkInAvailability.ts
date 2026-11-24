@@ -2,7 +2,9 @@ import { formatEventDateTime } from '../../../lib/format';
 import { computeCheckInWindowBounds } from '../../../lib/tickets';
 import type { EventSummaryView } from '../../../types/api';
 
-export function describeEventAdmissionAvailability(event: EventSummaryView): {
+export function describeEventAdmissionAvailability(
+  event: Pick<EventSummaryView, 'status' | 'starts_at' | 'ends_at'>,
+): {
   hardBlocked: boolean;
   notice: string | null;
 } {

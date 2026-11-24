@@ -225,6 +225,9 @@ if [ "$maintenance" = 1 ]; then
     grep -q 'TABLE public events' "$backup_file.toc" || { echo "maintenance FAILED CLOSED: pg_dump TOC missing 'TABLE public events' in $backup_file" >&2; exit 1; }
     backup_sha="$(calc_sha256_file "$backup_file")"
     printf '%s  %s\n' "$backup_sha" "$(basename "$backup_file")" > "$backup_file.sha256"
+    pre_release_backup_size="$(wc -c < "$backup_file" | tr -d ' ')"
+    pre_release_backup_sha="$backup_sha"
+    pre_release_backup_completed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     log "verified backup: $backup_file (sha256=$backup_sha)"
   else
     log "2c/6 clean database detected (public.events absent); skipping pre-migration pg_dump"
@@ -258,6 +261,20 @@ compose run --rm --no-deps db-grants
 if [ "$no_build" = 1 ] && [ -f "$root/deploy/postgres/harden.sql" ]; then
   # Pre-built deploys do not rebuild postgres/db-grants by default; replay on-disk harden.sql idempotently.
   psql_owner < "$root/deploy/postgres/harden.sql"
+fi
+
+if [ -n "${pre_release_backup_sha:-}" ]; then
+  has_backup_runs="$(psql_owner -tAc "SELECT to_regclass('public.backup_runs') IS NOT NULL" | tr -d '[:space:]')"
+  if [ "$has_backup_runs" = "t" ]; then
+    psql_owner -v ON_ERROR_STOP=1 \
+      -v ts="$pre_release_backup_completed_at" \
+      -v sz="$pre_release_backup_size" \
+      -v sha="$pre_release_backup_sha" <<'SQL'
+INSERT INTO public.backup_runs (backup_kind, completed_at, size_bytes, sha256, toc_verified)
+VALUES ('pre_release', (:'ts')::timestamptz, (:'sz')::bigint, :'sha', true);
+DELETE FROM public.backup_runs WHERE completed_at < now() - interval '365 days';
+SQL
+  fi
 fi
 
 log "3/6 doctor --environment production"

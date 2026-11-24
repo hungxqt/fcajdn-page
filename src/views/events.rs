@@ -7,7 +7,7 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
-    authz::policies,
+    authz::{policies, EventStaffRole},
     models::_entities::{event_banners, events},
     services::events::{AdminEventCounts, AdminEventRow},
     views::common::rfc3339,
@@ -116,6 +116,8 @@ pub struct ViewerParticipationView {
     )]
     pub status: String,
     pub effective_status: String,
+    pub participation_id: Uuid,
+    pub checked_in: bool,
     pub registration_id: Option<Uuid>,
     pub submission_id: Option<Uuid>,
 }
@@ -156,6 +158,8 @@ pub struct ViewerView {
     pub attendee_participation: Option<ViewerParticipationView>,
     pub speaker_participation: Option<ViewerParticipationView>,
     pub can_manage: bool,
+    /// Wave 4 (`Finding 23`, `API-15`): scoped per-event role held by a non-Admin caller (`null` otherwise).
+    pub staff_role: Option<EventStaffRole>,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -185,6 +189,11 @@ pub struct EventView {
     pub published_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub cancellation_reason: Option<String>,
+    pub has_recap: bool,
+    pub has_recording: bool,
+    pub recap_markdown: Option<String>,
+    pub recording_url: Option<String>,
+    pub intake_questions: Vec<crate::views::intake_questions::IntakeQuestionView>,
     pub created_at: String,
     pub updated_at: String,
     pub viewer: Option<ViewerView>,
@@ -213,6 +222,7 @@ impl EventView {
                 attendee_participation: viewer_participations.attendee.clone(),
                 speaker_participation: viewer_participations.speaker.clone(),
                 can_manage: viewer_is_admin,
+                staff_role: None,
             })
         };
 
@@ -247,10 +257,25 @@ impl EventView {
             published_at: event.published_at.map(rfc3339),
             cancelled_at: event.cancelled_at.map(rfc3339),
             cancellation_reason: event.cancellation_reason.clone(),
+            has_recap: event.recap_markdown.is_some(),
+            has_recording: event.recording_url.is_some(),
+            recap_markdown: event.recap_markdown.clone(),
+            recording_url: event.recording_url.clone(),
+            intake_questions: Vec::new(),
             created_at: rfc3339(event.created_at),
             updated_at: rfc3339(event.updated_at),
             viewer,
         }
+    }
+
+    /// Attach active intake question definitions (`Finding 29`, `API-15`).
+    #[must_use]
+    pub fn with_intake_questions(
+        mut self,
+        intake_questions: Vec<crate::views::intake_questions::IntakeQuestionView>,
+    ) -> Self {
+        self.intake_questions = intake_questions;
+        self
     }
 
     /// Attach an active `event_banners::Model` (if any) to this `EventView`.
@@ -265,6 +290,15 @@ impl EventView {
     #[must_use]
     pub fn with_active_banner(self, banner: Option<&event_banners::Model>) -> Self {
         self.with_banner(banner)
+    }
+
+    /// Attach the viewer's scoped event staff role (`Finding 23`, `API-15`).
+    #[must_use]
+    pub fn with_staff_role(mut self, staff_role: Option<EventStaffRole>) -> Self {
+        if let Some(ref mut viewer) = self.viewer {
+            viewer.staff_role = staff_role;
+        }
+        self
     }
 }
 
@@ -295,6 +329,8 @@ pub struct EventSummaryView {
     pub published_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub cancellation_reason: Option<String>,
+    pub has_recap: bool,
+    pub has_recording: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -334,6 +370,8 @@ impl EventSummaryView {
             published_at: event.published_at.map(rfc3339),
             cancelled_at: event.cancelled_at.map(rfc3339),
             cancellation_reason: event.cancellation_reason.clone(),
+            has_recap: event.recap_markdown.is_some(),
+            has_recording: event.recording_url.is_some(),
             created_at: rfc3339(event.created_at),
             updated_at: rfc3339(event.updated_at),
         }
@@ -411,6 +449,16 @@ impl AdminEventView {
     #[must_use]
     pub fn with_active_banner(self, banner: Option<&event_banners::Model>) -> Self {
         self.with_banner(banner)
+    }
+
+    /// Attach active intake question definitions (`Finding 29`, `API-31..35`, `API-96`).
+    #[must_use]
+    pub fn with_intake_questions(
+        mut self,
+        intake_questions: Vec<crate::views::intake_questions::IntakeQuestionView>,
+    ) -> Self {
+        self.event = self.event.with_intake_questions(intake_questions);
+        self
     }
 }
 

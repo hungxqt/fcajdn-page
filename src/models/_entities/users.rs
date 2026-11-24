@@ -80,10 +80,14 @@ pub enum Relation {
     EmailOwnershipPolicies,
     #[sea_orm(has_many = "super::email_ownership_policy_audits::Entity")]
     EmailOwnershipPolicyAudits,
+    #[sea_orm(has_many = "super::email_suppressions::Entity")]
+    EmailSuppressions,
     #[sea_orm(has_many = "super::event_announcements::Entity")]
     EventAnnouncements,
     #[sea_orm(has_many = "super::event_banners::Entity")]
     EventBanners,
+    #[sea_orm(has_many = "super::event_certificates::Entity")]
+    EventCertificates,
     #[sea_orm(has_many = "super::event_feedbacks::Entity")]
     EventFeedbacks,
     #[sea_orm(has_many = "super::event_participations::Entity")]
@@ -100,6 +104,8 @@ pub enum Relation {
     SpeakerSubmissions,
     #[sea_orm(has_many = "super::user_avatars::Entity")]
     UserAvatars,
+    #[sea_orm(has_many = "super::user_notifications::Entity")]
+    UserNotifications,
     #[sea_orm(has_many = "super::user_recovery_codes::Entity")]
     UserRecoveryCodes,
     #[sea_orm(has_one = "super::user_totp_credentials::Entity")]
@@ -144,6 +150,12 @@ impl Related<super::email_ownership_policy_audits::Entity> for Entity {
     }
 }
 
+impl Related<super::email_suppressions::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EmailSuppressions.def()
+    }
+}
+
 impl Related<super::event_announcements::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EventAnnouncements.def()
@@ -153,6 +165,12 @@ impl Related<super::event_announcements::Entity> for Entity {
 impl Related<super::event_banners::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EventBanners.def()
+    }
+}
+
+impl Related<super::event_certificates::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventCertificates.def()
     }
 }
 
@@ -201,6 +219,12 @@ impl Related<super::speaker_submissions::Entity> for Entity {
 impl Related<super::user_avatars::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::UserAvatars.def()
+    }
+}
+
+impl Related<super::user_notifications::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::UserNotifications.def()
     }
 }
 

@@ -59,6 +59,9 @@ settings:
   mail:
     from: <%= get_env(name="MAIL_FROM", default="Event Platform <no-reply@localhost>") %>
     domain: <%= get_env(name="MAIL_DOMAIN", default="localhost") %>
+    webhook_enabled: true
+    webhook_secret: "test-only-mail-webhook-secret-0123456789abcdef"
+    webhook_replay_window_seconds: 300
     # Where mails send people with questions (FCAJ Facebook group by default).
     contact_url: <%= get_env(name="CONTACT_URL", default="https://www.facebook.com/groups/1829595901579920") %>
   auth:
@@ -116,6 +119,8 @@ settings:
     smtp_burst: 1
     outbox_retention_days: 30
     email_retention_days: 180
+    in_app_retention_days: 90
+    in_app_unread_retention_days: 180
     reminder_lead_hours: 24
     reminder_min_lead_minutes: 60
   submission_files:
@@ -178,3 +183,44 @@ settings:
     enabled: true
     max_per_event_24h: 3
     min_interval_seconds: 300
+  metrics:
+    enabled: true
+    scrape_token: ""
+    cache_ttl_seconds: 5
+    backup_max_age_hours: 36
+    backup_freshness_required: false
+  event_staff:
+    max_active_per_event: 50
+  http_rate_limit:
+    enabled: true
+    enforce_unresolved_ip: false
+    key_secret: "test-only-http-rate-limit-secret-0123456789"
+    purge_batch_size: 10000
+    bucket_ttl_seconds: 1800
+    auth_ip:
+      per_minute: 10000
+      burst: 10000
+    auth_email:
+      per_minute: 10000
+      burst: 10000
+    auth_token_ip:
+      per_minute: 10000
+      burst: 10000
+    sensitive_account:
+      per_minute: 10000
+      burst: 10000
+    unsubscribe:
+      per_minute: 10000
+      burst: 10000
+    certificate_verify:
+      per_minute: 10000
+      burst: 10000
+    registrations_and_submissions:
+      per_minute: 10000
+      burst: 10000
+    feedback:
+      per_minute: 10000
+      burst: 10000
+    check_in_invalid:
+      per_minute: 10000
+      burst: 10000

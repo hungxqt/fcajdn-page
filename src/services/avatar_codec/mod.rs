@@ -20,7 +20,10 @@ mod webp;
 
 use std::{
     io::Cursor,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
     time::Instant,
 };
 
@@ -43,6 +46,29 @@ use crate::{
 /// Process-wide decode semaphore cache keyed by configured concurrency so tests that override
 /// `decode_concurrency` get an exact-sized semaphore without restarting the process.
 static DECODE_SEMAPHORE_STATE: Mutex<Option<(usize, Arc<Semaphore>)>> = Mutex::new(None);
+static AVATAR_DECODE_SATURATED_TOTAL: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AvatarDecodeMetricsSnapshot {
+    pub capacity: usize,
+    pub available_permits: usize,
+    pub in_flight: usize,
+    pub saturated_total: u64,
+}
+
+/// Non-blocking snapshot of image-decode semaphore permits and saturation count (`/_metrics`).
+#[must_use]
+pub fn avatar_decode_metrics_snapshot(concurrency: usize) -> AvatarDecodeMetricsSnapshot {
+    let cap = concurrency.max(1);
+    let sem = decode_semaphore(cap);
+    let available = sem.available_permits().min(cap);
+    AvatarDecodeMetricsSnapshot {
+        capacity: cap,
+        available_permits: available,
+        in_flight: cap.saturating_sub(available),
+        saturated_total: AVATAR_DECODE_SATURATED_TOTAL.load(Ordering::Relaxed),
+    }
+}
 
 #[must_use]
 pub fn decode_semaphore(concurrency: usize) -> Arc<Semaphore> {
@@ -235,6 +261,7 @@ pub async fn normalize_image(
 ) -> Result<NormalizedAvatar, AppError> {
     let now = Instant::now();
     if now >= deadline {
+        AVATAR_DECODE_SATURATED_TOTAL.fetch_add(1, Ordering::Relaxed);
         return Err(AppError::ServiceUnavailable(
             "image handler budget exhausted before decode".to_string(),
         ));
@@ -243,7 +270,10 @@ pub async fn normalize_image(
     let sem = decode_semaphore(decode_concurrency);
     let permit = tokio::time::timeout(wait_budget, sem.acquire_owned())
         .await
-        .map_err(|_| AppError::ServiceUnavailable("image decode concurrency limit".to_string()))?
+        .map_err(|_| {
+            AVATAR_DECODE_SATURATED_TOTAL.fetch_add(1, Ordering::Relaxed);
+            AppError::ServiceUnavailable("image decode concurrency limit".to_string())
+        })?
         .map_err(|_| AppError::Internal("image decode semaphore closed".to_string()))?;
 
     let spec_copy = *spec;

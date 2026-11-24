@@ -285,6 +285,8 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
         session_room: null,
         display_order: 1,
         shared_slide: null,
+        recording_url: null,
+        repo_url: null,
         speaker: {
           id: 'u-other-spk',
           name: 'Trần Diễn Giả',
@@ -308,6 +310,8 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
         session_room: null,
         display_order: 2,
         shared_slide: null,
+        recording_url: null,
+        repo_url: null,
         speaker: {
           id: 'u-att',
           name: 'Attendee One',

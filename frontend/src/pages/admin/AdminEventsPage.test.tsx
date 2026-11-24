@@ -52,6 +52,8 @@ function makeSummary(
     published_at: status === 'draft' ? null : '2027-01-01T00:00:00Z',
     cancelled_at: status === 'cancelled' ? '2027-01-02T00:00:00Z' : null,
     cancellation_reason: null,
+    has_recap: false,
+    has_recording: false,
     created_at: '2027-01-01T00:00:00Z',
     updated_at: '2027-01-01T00:00:00Z',
     ...overrides,

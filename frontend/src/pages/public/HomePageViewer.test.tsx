@@ -17,6 +17,7 @@ function event(over: Partial<EventSummaryView> = {}): EventSummaryView {
     speaker_materials_closes_at: null, max_speakers: null, approved_speaker_count: 0,
     banner_version: '0', banner: null,
     published_at: '2026-11-01T00:00:00Z', cancelled_at: null, cancellation_reason: null,
+    has_recap: false, has_recording: false,
     created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z',
     ...over,
   };
@@ -35,8 +36,17 @@ function mockApi(featured: EventSummaryView, viewer: EventView['viewer']) {
 const attendee = (status: ViewerParticipationView['status']): EventView['viewer'] => ({
   participation: null,
   can_manage: false,
+  staff_role: null,
   speaker_participation: null,
-  attendee_participation: { type: 'attendee', status, effective_status: status, registration_id: 'r1', submission_id: null },
+  attendee_participation: {
+    type: 'attendee',
+    status,
+    effective_status: status,
+    participation_id: 'part-1',
+    checked_in: false,
+    registration_id: 'r1',
+    submission_id: null,
+  },
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -57,14 +67,24 @@ describe('HomePage featured card for a signed-in member', () => {
   });
 
   it('keeps Register now for a member with no application while applications are open', async () => {
-    mockApi(event(), { participation: null, attendee_participation: null, speaker_participation: null, can_manage: false });
+    mockApi(event(), {
+      participation: null,
+      attendee_participation: null,
+      speaker_participation: null,
+      can_manage: false,
+      staff_role: null,
+    });
     render(<MemoryRouter><HomePage /></MemoryRouter>);
     expect(await screen.findByRole('link', { name: 'Register now' })).toBeInTheDocument();
   });
 
   it('shows View event, not Register now, when applications are closed', async () => {
     mockApi(event({ registration_window: { opens_at: null, closes_at: null, is_open: false } }), {
-      participation: null, attendee_participation: null, speaker_participation: null, can_manage: false,
+      participation: null,
+      attendee_participation: null,
+      speaker_participation: null,
+      can_manage: false,
+      staff_role: null,
     });
     render(<MemoryRouter><HomePage /></MemoryRouter>);
     expect(await screen.findByRole('link', { name: 'View event' })).toBeInTheDocument();

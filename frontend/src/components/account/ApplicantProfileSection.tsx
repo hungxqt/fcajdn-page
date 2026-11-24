@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
@@ -58,16 +58,44 @@ function validate(values: ProfileForm): Record<string, string> {
   return errors;
 }
 
-export function ApplicantProfileSection({ incomplete, next }: { incomplete: boolean; next: string | null }) {
+export function ApplicantProfileSection({
+  incomplete,
+  next,
+  onDirtyChange,
+}: {
+  incomplete: boolean;
+  next: string | null;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const { user, setUserDirectly } = useAuth();
   const navigate = useNavigate();
-  const [values, setValues] = useState<ProfileForm>(() => user ? initialProfile(user) : {
-    occupation_status: '', school_name: '', cloud_experience_band: '', job_title: '', company_name: '', linkedin_url: '', facebook_url: '',
-  });
+  const baseline = useMemo(
+    () =>
+      user
+        ? initialProfile(user)
+        : {
+            occupation_status: '' as const,
+            school_name: '',
+            cloud_experience_band: '' as const,
+            job_title: '',
+            company_name: '',
+            linkedin_url: '',
+            facebook_url: '',
+          },
+    [user],
+  );
+  const [values, setValues] = useState<ProfileForm>(baseline);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const dirty = Boolean(user && JSON.stringify(values) !== JSON.stringify(baseline));
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
+
   if (!user) return null;
 
   const update = <K extends keyof ProfileForm>(key: K, value: ProfileForm[K]) => {

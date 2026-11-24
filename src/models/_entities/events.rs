@@ -41,6 +41,9 @@ pub struct Model {
     pub schedule_revision: i32,
     pub venue_capacity_limit: i32,
     pub banner_version: i64,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub recap_markdown: Option<String>,
+    pub recording_url: Option<String>,
     pub registration_opens_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
     pub selection_criteria_note: Option<String>,
@@ -57,14 +60,22 @@ pub enum Relation {
     EventAnnouncements,
     #[sea_orm(has_many = "super::event_banners::Entity")]
     EventBanners,
+    #[sea_orm(has_many = "super::event_certificates::Entity")]
+    EventCertificates,
     #[sea_orm(has_many = "super::event_check_ins::Entity")]
     EventCheckIns,
     #[sea_orm(has_many = "super::event_feedbacks::Entity")]
     EventFeedbacks,
+    #[sea_orm(has_many = "super::event_intake_questions::Entity")]
+    EventIntakeQuestions,
     #[sea_orm(has_many = "super::event_participations::Entity")]
     EventParticipations,
+    #[sea_orm(has_many = "super::event_staff_assignments::Entity")]
+    EventStaffAssignments,
     #[sea_orm(has_many = "super::speaker_session_feedbacks::Entity")]
     SpeakerSessionFeedbacks,
+    #[sea_orm(has_many = "super::user_notifications::Entity")]
+    UserNotifications,
     #[sea_orm(
         belongs_to = "super::users::Entity",
         from = "Column::CreatedBy",
@@ -109,6 +120,12 @@ impl Related<super::event_banners::Entity> for Entity {
     }
 }
 
+impl Related<super::event_certificates::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventCertificates.def()
+    }
+}
+
 impl Related<super::event_check_ins::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EventCheckIns.def()
@@ -121,14 +138,31 @@ impl Related<super::event_feedbacks::Entity> for Entity {
     }
 }
 
+impl Related<super::event_intake_questions::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventIntakeQuestions.def()
+    }
+}
+
 impl Related<super::event_participations::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EventParticipations.def()
     }
 }
 
+impl Related<super::event_staff_assignments::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventStaffAssignments.def()
+    }
+}
+
 impl Related<super::speaker_session_feedbacks::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpeakerSessionFeedbacks.def()
+    }
+}
+impl Related<super::user_notifications::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::UserNotifications.def()
     }
 }

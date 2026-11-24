@@ -1,19 +1,40 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
-import { TextareaField } from '../ui/FormFields';
-import { countChars, REGISTRATION_REASON_MAX, REGISTRATION_REASON_MIN, validateRegistrationReason } from '../../lib/validation';
+import { Checkbox } from '../ui/Checkbox';
+import { SelectField, TextareaField, TextInput } from '../ui/FormFields';
+import {
+  countChars,
+  INTAKE_SHORT_TEXT_MAX_CHARS,
+  REGISTRATION_REASON_MAX,
+  REGISTRATION_REASON_MIN,
+  validateRegistrationReason,
+} from '../../lib/validation';
 import { ProfileIncompleteNotice } from './ProfileIncompleteNotice';
-import type { UserView } from '../../types/api';
+import type { IntakeAnswerInput, IntakeQuestionView, UserView } from '../../types/api';
+
+type AnswerDraftValue = string | string[] | boolean;
 
 export function RegistrationApplicationModal({
-  open, eventTitle, user, isReapply = false, notice = null, missingProfileItems = null, onUpdateProfile,
-  submitting, formError, fieldErrors, onClose, onSubmit,
+  open,
+  eventTitle,
+  user,
+  questions = [],
+  isReapply = false,
+  notice = null,
+  missingProfileItems = null,
+  onUpdateProfile,
+  submitting,
+  formError,
+  fieldErrors,
+  onClose,
+  onSubmit,
 }: {
   open: boolean;
   eventTitle: string;
   user: UserView;
+  questions?: IntakeQuestionView[];
   isReapply?: boolean;
   notice?: string | null;
   /** Set when the API reported `profile_incomplete`: shows the profile notice instead of navigating away. */
@@ -23,24 +44,106 @@ export function RegistrationApplicationModal({
   formError: string | null;
   fieldErrors: Record<string, string>;
   onClose: () => void;
-  onSubmit: (reason: string) => Promise<void> | void;
+  onSubmit: (payload: { reason: string; answers: IntakeAnswerInput[] }) => Promise<void> | void;
 }) {
   const [reason, setReason] = useState('');
+  const [answersById, setAnswersById] = useState<Record<string, AnswerDraftValue>>({});
   const [localError, setLocalError] = useState<string | null>(null);
+  const [localAnswerErrors, setLocalAnswerErrors] = useState<Record<string, string>>({});
+
+  const orderedQuestions = useMemo(
+    () => [...questions].sort((a, b) => a.display_order - b.display_order),
+    [questions],
+  );
+
   if (!open) return null;
 
   const trimmedLength = countChars(reason.trim());
   const reasonError = localError ?? fieldErrors.reason;
+
+  const setAnswer = (questionId: string, value: AnswerDraftValue) => {
+    setAnswersById((prev) => ({ ...prev, [questionId]: value }));
+    setLocalAnswerErrors((prev) => {
+      if (!prev[questionId]) return prev;
+      const next = { ...prev };
+      delete next[questionId];
+      return next;
+    });
+  };
+
+  const toggleMultiOption = (questionId: string, option: string, checked: boolean) => {
+    setAnswersById((prev) => {
+      const existing = Array.isArray(prev[questionId]) ? prev[questionId] : [];
+      const next = checked
+        ? existing.includes(option)
+          ? existing
+          : [...existing, option]
+        : existing.filter((o) => o !== option);
+      return { ...prev, [questionId]: next };
+    });
+    setLocalAnswerErrors((prev) => {
+      if (!prev[questionId]) return prev;
+      const next = { ...prev };
+      delete next[questionId];
+      return next;
+    });
+  };
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     const error = validateRegistrationReason(reason);
+    const nextAnswerErrors: Record<string, string> = {};
+    const answers: IntakeAnswerInput[] = [];
+
+    for (const q of orderedQuestions) {
+      const raw = answersById[q.id];
+      if (q.field_type === 'short_text') {
+        const text = typeof raw === 'string' ? raw.trim() : '';
+        if (q.is_required && !text) {
+          nextAnswerErrors[q.id] = 'Please answer this required question.';
+        } else if (countChars(text) > INTAKE_SHORT_TEXT_MAX_CHARS) {
+          nextAnswerErrors[q.id] = `Answer must be no more than ${INTAKE_SHORT_TEXT_MAX_CHARS} characters.`;
+        } else if (text.length > 0) {
+          answers.push({ question_id: q.id, value: text });
+        }
+      } else if (q.field_type === 'single_select') {
+        const selected = typeof raw === 'string' ? raw : '';
+        if (q.is_required && !selected) {
+          nextAnswerErrors[q.id] = 'Please choose one option.';
+        } else if (selected) {
+          answers.push({ question_id: q.id, value: selected });
+        }
+      } else if (q.field_type === 'multi_select') {
+        const selected = Array.isArray(raw) ? raw : [];
+        if (q.is_required && selected.length === 0) {
+          nextAnswerErrors[q.id] = 'Please select at least one option.';
+        } else if (selected.length > 0) {
+          answers.push({ question_id: q.id, value: selected });
+        }
+      } else if (q.field_type === 'boolean') {
+        const checked = raw === true;
+        if (q.is_required && !checked) {
+          nextAnswerErrors[q.id] = 'Please confirm this required requirement to proceed.';
+        } else {
+          answers.push({ question_id: q.id, value: checked });
+        }
+      }
+    }
+
+    setLocalError(error);
+    setLocalAnswerErrors(nextAnswerErrors);
+
     if (error) {
-      setLocalError(error);
       document.getElementById('registration-reason')?.focus();
       return;
     }
-    setLocalError(null);
-    await onSubmit(reason.trim());
+    const firstFailedQuestionId = Object.keys(nextAnswerErrors)[0];
+    if (firstFailedQuestionId) {
+      document.getElementById(`intake-answer-${firstFailedQuestionId}`)?.focus();
+      return;
+    }
+
+    await onSubmit({ reason: reason.trim(), answers });
   };
 
   return (
@@ -50,18 +153,32 @@ export function RegistrationApplicationModal({
       onClose={() => !submitting && onClose()}
       footer={
         <>
-          <Button size="lg" variant="secondary" onClick={onClose} disabled={submitting}>Cancel</Button>
+          <Button size="lg" variant="secondary" onClick={onClose} disabled={submitting}>
+            Cancel
+          </Button>
           <Button size="lg" type="submit" form="registration-apply-form" loading={submitting}>
             Submit registration
           </Button>
         </>
       }
     >
-      <form id="registration-apply-form" className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleSubmit} noValidate>
-        <p className="ui-m-0 text-text-muted">Event: <strong className="text-text-strong">{eventTitle}</strong></p>
-        <p className="ui-m-0 text-sm text-text-muted">Registering as {user.name} ({user.email})</p>
+      <form
+        id="registration-apply-form"
+        className="ui-flex ui-flex-col ui-gap-4"
+        onSubmit={handleSubmit}
+        noValidate
+      >
+        <p className="ui-m-0 text-text-muted">
+          Event: <strong className="text-text-strong">{eventTitle}</strong>
+        </p>
+        <p className="ui-m-0 text-sm text-text-muted">
+          Registering as {user.name} ({user.email})
+        </p>
         {missingProfileItems && onUpdateProfile ? (
-          <ProfileIncompleteNotice missingItems={missingProfileItems} onUpdateProfile={onUpdateProfile} />
+          <ProfileIncompleteNotice
+            missingItems={missingProfileItems}
+            onUpdateProfile={onUpdateProfile}
+          />
         ) : null}
         {notice ? <Alert tone="warning">{notice}</Alert> : null}
         {formError ? <Alert tone="destructive">{formError}</Alert> : null}
@@ -74,10 +191,129 @@ export function RegistrationApplicationModal({
           placeholder="Briefly share what you hope to get from the event…"
           value={reason}
           onBlur={() => setLocalError(validateRegistrationReason(reason))}
-          onChange={(event) => { setReason(event.target.value); if (localError) setLocalError(null); }}
+          onChange={(event) => {
+            setReason(event.target.value);
+            if (localError) setLocalError(null);
+          }}
           error={reasonError}
           hint={`${trimmedLength}/${REGISTRATION_REASON_MAX} characters (${REGISTRATION_REASON_MIN} minimum).`}
         />
+
+        {orderedQuestions.map((q) => {
+          const inputId = `intake-answer-${q.id}`;
+          const err = localAnswerErrors[q.id] ?? fieldErrors[`answers.${q.id}`];
+
+          if (q.field_type === 'short_text') {
+            const val = typeof answersById[q.id] === 'string' ? (answersById[q.id] as string) : '';
+            return (
+              <TextInput
+                key={q.id}
+                id={inputId}
+                label={q.label}
+                required={q.is_required}
+                maxLength={INTAKE_SHORT_TEXT_MAX_CHARS}
+                value={val}
+                onChange={(e) => setAnswer(q.id, e.target.value)}
+                error={err}
+                hint={q.help_text ?? undefined}
+              />
+            );
+          }
+
+          if (q.field_type === 'single_select') {
+            const val = typeof answersById[q.id] === 'string' ? (answersById[q.id] as string) : '';
+            return (
+              <SelectField
+                key={q.id}
+                id={inputId}
+                label={q.label}
+                required={q.is_required}
+                value={val}
+                onChange={(e) => setAnswer(q.id, e.target.value)}
+                error={err}
+                hint={q.help_text ?? undefined}
+              >
+                <option value="">Select an option…</option>
+                {q.options.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </SelectField>
+            );
+          }
+
+          if (q.field_type === 'multi_select') {
+            const selected = Array.isArray(answersById[q.id])
+              ? (answersById[q.id] as string[])
+              : [];
+            return (
+              <fieldset
+                key={q.id}
+                id={inputId}
+                tabIndex={-1}
+                className="m-0 flex flex-col gap-2 border-0 p-0"
+              >
+                <legend className="text-sm font-medium text-text-strong">
+                  {q.label}
+                  {q.is_required ? <span aria-hidden="true"> *</span> : null}
+                </legend>
+                {q.help_text ? (
+                  <span className="text-xs text-text-subtle">{q.help_text}</span>
+                ) : null}
+                <div className="flex flex-col gap-2 rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
+                  {q.options.map((opt) => (
+                    <label
+                      key={opt}
+                      className="flex items-center gap-2 text-sm text-text-default cursor-pointer"
+                    >
+                      <Checkbox
+                        checked={selected.includes(opt)}
+                        onCheckedChange={(checked) =>
+                          toggleMultiOption(q.id, opt, checked === true)
+                        }
+                      />
+                      <span>{opt}</span>
+                    </label>
+                  ))}
+                </div>
+                {err ? (
+                  <span className="text-xs font-medium text-status-error-text" role="alert">
+                    {err}
+                  </span>
+                ) : null}
+              </fieldset>
+            );
+          }
+
+          const checked = answersById[q.id] === true;
+          return (
+            <div key={q.id} className="flex flex-col gap-1">
+              <label className="flex items-start gap-2.5 text-sm text-text-default cursor-pointer">
+                <Checkbox
+                  id={inputId}
+                  checked={checked}
+                  aria-invalid={Boolean(err) || undefined}
+                  onCheckedChange={(next) => setAnswer(q.id, next === true)}
+                />
+                <span>
+                  <span className="font-medium text-text-strong">
+                    {q.label}
+                    {q.is_required ? <span aria-hidden="true"> *</span> : null}
+                  </span>
+                  {q.help_text ? (
+                    <span className="block text-xs text-text-subtle">{q.help_text}</span>
+                  ) : null}
+                </span>
+              </label>
+              {err ? (
+                <span className="text-xs font-medium text-status-error-text" role="alert">
+                  {err}
+                </span>
+              ) : null}
+            </div>
+          );
+        })}
       </form>
     </Modal>
   );

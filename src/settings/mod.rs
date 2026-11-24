@@ -2,6 +2,8 @@
 
 mod announcements;
 mod auth_session;
+mod http_rate_limit;
+mod metrics;
 mod notifications;
 mod participation;
 mod production_guard;
@@ -17,6 +19,15 @@ pub use auth_session::{
     canonical_origin_from_url, normalize_origin, AuthSessionSettings, CookieSameSite,
     DEFAULT_CSRF_COOKIE_NAME, DEFAULT_SESSION_COOKIE_NAME, MAX_SESSION_TTL_SECONDS,
     MIN_CSRF_SECRET_LEN, MIN_PRODUCTION_CSRF_SECRET_LEN,
+};
+pub use http_rate_limit::{
+    BucketRule, HttpRateLimitSettings, MAX_BUCKET_BURST, MAX_BUCKET_PER_MINUTE,
+    MAX_BUCKET_TTL_SECONDS, MAX_PURGE_BATCH_SIZE, MIN_BUCKET_TTL_SECONDS,
+    MIN_PRODUCTION_RATE_LIMIT_KEY_SECRET_LEN, MIN_PURGE_BATCH_SIZE,
+};
+pub use metrics::{
+    MetricsSettings, MAX_BACKUP_MAX_AGE_HOURS, MAX_METRICS_CACHE_TTL_SECONDS,
+    MIN_BACKUP_MAX_AGE_HOURS, MIN_PRODUCTION_METRICS_SCRAPE_TOKEN_LEN,
 };
 pub use notifications::{
     AdminManualEmailSettings, FeedbackSettings, NotificationSettings,
@@ -65,6 +76,50 @@ pub struct AppSettings {
     pub seo: SeoSettings,
     #[serde(default)]
     pub announcements: AnnouncementSettings,
+    #[serde(default)]
+    pub metrics: MetricsSettings,
+    #[serde(default)]
+    pub event_staff: EventStaffSettings,
+    #[serde(default)]
+    pub http_rate_limit: HttpRateLimitSettings,
+}
+
+pub const DEFAULT_MAX_ACTIVE_EVENT_STAFF: usize = 50;
+pub const MAX_ACTIVE_EVENT_STAFF_LIMIT: usize = 200;
+
+const fn default_max_active_per_event() -> usize {
+    DEFAULT_MAX_ACTIVE_EVENT_STAFF
+}
+
+/// `settings.event_staff` (Wave 4 Finding 23).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct EventStaffSettings {
+    #[serde(default = "default_max_active_per_event")]
+    pub max_active_per_event: usize,
+}
+
+impl Default for EventStaffSettings {
+    fn default() -> Self {
+        Self {
+            max_active_per_event: DEFAULT_MAX_ACTIVE_EVENT_STAFF,
+        }
+    }
+}
+
+impl EventStaffSettings {
+    /// Validate `settings.event_staff` constraints (`1..=200`).
+    ///
+    /// # Errors
+    /// Returns an error naming `settings.event_staff.max_active_per_event` when out of range.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if !(1..=MAX_ACTIVE_EVENT_STAFF_LIMIT).contains(&self.max_active_per_event) {
+            return Err(format!(
+                "settings.event_staff.max_active_per_event must be between 1 and {MAX_ACTIVE_EVENT_STAFF_LIMIT}"
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// `settings.seo` (Wave 3 Finding 17 §2.2).
@@ -140,10 +195,24 @@ impl SeoSettings {
     }
 }
 
+pub const MIN_WEBHOOK_REPLAY_WINDOW_SECONDS: i64 = 30;
+pub const MAX_WEBHOOK_REPLAY_WINDOW_SECONDS: i64 = 3600;
+pub const MIN_PRODUCTION_WEBHOOK_SECRET_LEN: usize = 32;
+
+const fn default_webhook_replay_window_seconds() -> i64 {
+    300
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct MailSettings {
     pub from: String,
     pub domain: String,
+    #[serde(default)]
+    pub webhook_enabled: bool,
+    #[serde(default)]
+    pub webhook_secret: Secret,
+    #[serde(default = "default_webhook_replay_window_seconds")]
+    pub webhook_replay_window_seconds: i64,
     /// Where mails send people with questions (`CONTACT_URL`), the FCAJ Facebook group by default.
     #[serde(default = "default_contact_url")]
     pub contact_url: String,
@@ -151,6 +220,24 @@ pub struct MailSettings {
 
 fn default_contact_url() -> String {
     "https://www.facebook.com/groups/1829595901579920".to_string()
+}
+
+impl MailSettings {
+    /// Validate mail and webhook settings at boot.
+    ///
+    /// # Errors
+    /// Returns a diagnostic naming `settings.mail.*` when out of bounds.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if !(MIN_WEBHOOK_REPLAY_WINDOW_SECONDS..=MAX_WEBHOOK_REPLAY_WINDOW_SECONDS)
+            .contains(&self.webhook_replay_window_seconds)
+        {
+            return Err(format!(
+                "settings.mail.webhook_replay_window_seconds must be between \
+                 {MIN_WEBHOOK_REPLAY_WINDOW_SECONDS} and {MAX_WEBHOOK_REPLAY_WINDOW_SECONDS}"
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub const MFA_KEY_BYTES: usize = 32;
@@ -319,6 +406,10 @@ impl AppSettings {
             .settings::<Self>()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
+            .mail
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
             .auth
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
@@ -364,6 +455,18 @@ impl AppSettings {
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
             .announcements
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .metrics
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .event_staff
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .http_rate_limit
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         Ok(settings)
@@ -541,5 +644,22 @@ mod tests {
             .validate()
             .unwrap_err()
             .contains("settings.auth.mfa_setup_ttl_minutes"));
+    }
+
+    #[test]
+    fn event_staff_settings_default_and_validate() {
+        let s: AppSettings = serde_json::from_value(full()).unwrap();
+        assert_eq!(s.event_staff.max_active_per_event, 50);
+        assert!(s.event_staff.validate().is_ok());
+        assert!(EventStaffSettings {
+            max_active_per_event: 0
+        }
+        .validate()
+        .is_err());
+        assert!(EventStaffSettings {
+            max_active_per_event: 201
+        }
+        .validate()
+        .is_err());
     }
 }

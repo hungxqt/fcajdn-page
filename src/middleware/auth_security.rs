@@ -229,9 +229,14 @@ async fn verify_csrf(State(ctx): State<AppContext>, mut req: Request, next: Next
     }
 
     let path = req.uri().path().to_string();
+    // Server-to-server email webhooks verify via X-Webhook-Signature HMAC, never browser cookies.
     // RFC 8058 one-click unsubscribe is invoked directly by mail clients via a signed `?token=`
     // query parameter without browser session cookies, Origin, Referer, or CSRF tokens.
-    if path == "/api/v1/notification-preferences/unsubscribe-one-click" {
+    if matches!(
+        path.as_str(),
+        "/api/v1/webhooks/email/delivery-events"
+            | "/api/v1/notification-preferences/unsubscribe-one-click"
+    ) {
         return next.run(req).await;
     }
 
@@ -245,7 +250,6 @@ async fn verify_csrf(State(ctx): State<AppContext>, mut req: Request, next: Next
     if let Err(err) = csrf::validate_origin_or_referer(req.headers(), &trusted_origins) {
         return app_error_response(err);
     }
-
     let csrf_header = req
         .headers()
         .get(csrf::CSRF_HEADER_NAME)

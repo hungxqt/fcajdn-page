@@ -54,6 +54,7 @@ impl RegistrationEventBrief {
 #[derive(Debug, Serialize, TS)]
 pub struct MyRegistrationApplicationView {
     pub reason: String,
+    pub answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
     pub reviewed_at: Option<String>,
 }
 
@@ -114,6 +115,7 @@ pub struct RegistrationView {
     pub registered_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub can_cancel_until: Option<String>,
+    pub checked_in_at: Option<String>,
     /// `converted_to_speaker`, `withdrawn`, `rejected_by_admin`, `revoked_by_admin` or `null`.
     pub closed_reason: Option<&'static str>,
     pub application: Option<MyRegistrationApplicationView>,
@@ -127,6 +129,7 @@ impl RegistrationView {
         registration: &event_participations::Model,
         application: Option<&attendee_applications::Model>,
         event: &events::Model,
+        checked_in_at: Option<sea_orm::prelude::DateTimeWithTimeZone>,
     ) -> Result<Self, AppError> {
         let stored_status: RegistrationStatus = registration.status.parse()?;
         let reg_status = applicant_visible_status(
@@ -146,6 +149,7 @@ impl RegistrationView {
         };
         let app_view = application.map(|app| MyRegistrationApplicationView {
             reason: app.reason.clone(),
+            answers: Vec::new(),
             reviewed_at: if masked {
                 None
             } else {
@@ -166,10 +170,23 @@ impl RegistrationView {
             registered_at: confirmation_timestamp(reg_status, registration, application),
             cancelled_at: registration.cancelled_at.map(rfc3339),
             can_cancel_until,
+            checked_in_at: checked_in_at.map(rfc3339),
             closed_reason: closed_reason(reg_status, registration),
             application: app_view,
             event: RegistrationEventBrief::from_event(event),
         })
+    }
+
+    /// Attach submitted intake question answers (`Finding 29`).
+    #[must_use]
+    pub fn with_answers(
+        mut self,
+        answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
+    ) -> Self {
+        if let Some(ref mut app) = self.application {
+            app.answers = answers;
+        }
+        self
     }
 
     /// Build from a `MyApplicationRow`.
@@ -177,7 +194,13 @@ impl RegistrationView {
     /// # Errors
     /// `Internal` when a stored status is unknown.
     pub fn from_row(row: &MyApplicationRow) -> Result<Self, AppError> {
-        Self::new(&row.participation, row.application.as_ref(), &row.event)
+        Ok(Self::new(
+            &row.participation,
+            row.application.as_ref(),
+            &row.event,
+            row.checked_in_at,
+        )?
+        .with_answers(row.answers.clone()))
     }
 }
 
@@ -185,6 +208,7 @@ impl RegistrationView {
 #[derive(Debug, Serialize, TS)]
 pub struct AdminApplicationDetailView {
     pub reason: String,
+    pub answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
     pub reviewed_by: Option<ReviewerView>,
     pub reviewed_at: Option<String>,
     pub review_note: Option<String>,
@@ -194,9 +218,11 @@ impl AdminApplicationDetailView {
     fn from_opt(
         application: Option<&attendee_applications::Model>,
         reviewer: Option<&users::Model>,
+        answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
     ) -> Option<Self> {
         application.map(|app| Self {
             reason: app.reason.clone(),
+            answers,
             reviewed_by: reviewer.map(|u| ReviewerView {
                 id: u.pid,
                 name: u.name.clone(),
@@ -242,8 +268,11 @@ impl AttendeeView {
         let event_status: EventStatus = event.status_enum()?;
         let registered_at =
             confirmation_timestamp(reg_status, &row.participation, row.application.as_ref());
-        let application =
-            AdminApplicationDetailView::from_opt(row.application.as_ref(), row.reviewer.as_ref());
+        let application = AdminApplicationDetailView::from_opt(
+            row.application.as_ref(),
+            row.reviewer.as_ref(),
+            row.answers,
+        );
         let (checked_in_at, check_in_method) = match row.check_in {
             Some(ci) => (Some(rfc3339(ci.checked_in_at)), Some(ci.method)),
             None => (None, None),
@@ -496,7 +525,11 @@ impl AdminRegistrationView {
                 registered_count: event.registered_count,
                 seats_remaining: (event.capacity - event.registered_count).max(0),
             },
-            application: AdminApplicationDetailView::from_opt(application, row.reviewer.as_ref()),
+            application: AdminApplicationDetailView::from_opt(
+                application,
+                row.reviewer.as_ref(),
+                row.answers.clone(),
+            ),
             review: AdminReviewHintsView {
                 can_approve: row.can_approve,
                 can_reject: row.can_reject,

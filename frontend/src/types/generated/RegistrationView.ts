@@ -2,7 +2,7 @@
 import type { MyRegistrationApplicationView } from "./MyRegistrationApplicationView";
 import type { RegistrationEventBrief } from "./RegistrationEventBrief";
 
-export type RegistrationView = { id: string, status: 'pending' | 'registered' | 'rejected' | 'cancelled' | 'revoked', effective_status: string, applied_at: string, registered_at: string | null, cancelled_at: string | null, can_cancel_until: string | null, 
+export type RegistrationView = { id: string, status: 'pending' | 'registered' | 'rejected' | 'cancelled' | 'revoked', effective_status: string, applied_at: string, registered_at: string | null, cancelled_at: string | null, can_cancel_until: string | null, checked_in_at: string | null, 
 /**
  * `converted_to_speaker`, `withdrawn`, `rejected_by_admin`, `revoked_by_admin` or `null`.
  */

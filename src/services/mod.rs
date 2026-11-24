@@ -10,13 +10,17 @@ pub mod avatar_codec;
 pub mod avatars;
 pub mod cookies;
 pub mod csrf;
+pub mod email_deliverability;
 pub mod email_notifications;
 pub mod email_ownership_policies;
 pub mod event_banners;
+pub mod event_staff;
 pub mod events;
 pub mod feedback;
+pub mod http_rate_limit;
 pub mod icalendar;
 pub mod identity;
+pub mod metrics;
 pub mod notification_preferences;
 pub mod ops;
 pub mod outbox;
@@ -31,8 +35,11 @@ pub mod submission_files;
 pub mod tokens;
 pub mod totp_mfa;
 pub mod unsubscribe_tokens;
+pub mod user_notifications;
 
-use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, QuerySelect, TransactionTrait,
+};
 
 use crate::errors::AppError;
 
@@ -78,4 +85,49 @@ where
             total_items: counts.number_of_items,
         },
     })
+}
+
+/// Keyset cursor pagination helper skipping `SELECT COUNT(*)` (`LIMIT page_size + 1`).
+///
+/// # Errors
+/// Propagates database query errors.
+pub async fn fetch_cursor_page<E, C, F>(
+    db: &C,
+    select: sea_orm::Select<E>,
+    page_size: u64,
+    encode: F,
+) -> Result<
+    (
+        Vec<E::Model>,
+        crate::views::common::CursorPageMeta,
+        Option<String>,
+    ),
+    AppError,
+>
+where
+    E: sea_orm::EntityTrait,
+    E::Model: Sync,
+    C: ConnectionTrait,
+    F: FnOnce(&E::Model) -> Option<String>,
+{
+    let limit = page_size.saturating_add(1);
+    let mut rows = select.limit(limit).all(db).await?;
+    let page_size_usize = usize::try_from(page_size).unwrap_or(usize::MAX);
+    let has_more = rows.len() > page_size_usize;
+    if has_more {
+        rows.truncate(page_size_usize);
+    }
+    let next_cursor = if has_more {
+        rows.last().and_then(encode)
+    } else {
+        None
+    };
+    Ok((
+        rows,
+        crate::views::common::CursorPageMeta {
+            page_size,
+            has_more,
+        },
+        next_cursor,
+    ))
 }

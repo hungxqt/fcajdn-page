@@ -816,6 +816,64 @@ impl Model {
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn am_with_profile() -> ActiveModel {
+        ActiveModel {
+            headline: Set(Some("Rust Engineer".to_string())),
+            default_speaker_bio: Set(Some("Builds async systems.".to_string())),
+            github_url: Set(Some("https://github.com/rust-lang".to_string())),
+            linkedin_url: Set(Some("https://www.linkedin.com/in/rustacean".to_string())),
+            website_url: Set(Some("https://example.com".to_string())),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn speaker_profile_validator_accepts_valid_and_none_values() {
+        assert!(am_with_profile().validate().is_ok());
+
+        let cleared = ActiveModel {
+            headline: Set(None),
+            default_speaker_bio: Set(None),
+            github_url: Set(None),
+            linkedin_url: Set(None),
+            website_url: Set(None),
+            ..Default::default()
+        };
+        assert!(cleared.validate().is_ok());
+    }
+
+    #[test]
+    fn speaker_profile_validator_enforces_lengths_and_https_urls() {
+        let mut am = am_with_profile();
+        am.headline = Set(Some("x".repeat(161)));
+        assert!(am.validate().is_err());
+
+        let mut am = am_with_profile();
+        am.headline = Set(Some("   ".to_string()));
+        assert!(am.validate().is_err());
+
+        let mut am = am_with_profile();
+        am.default_speaker_bio = Set(Some("x".repeat(2001)));
+        assert!(am.validate().is_err());
+
+        let mut am = am_with_profile();
+        am.github_url = Set(Some("http://github.com/rust-lang".to_string()));
+        assert!(am.validate().is_err());
+
+        let mut am = am_with_profile();
+        am.linkedin_url = Set(Some("javascript:alert(1)".to_string()));
+        assert!(am.validate().is_err());
+
+        let mut am = am_with_profile();
+        am.website_url = Set(Some(format!("https://example.com/{}", "a".repeat(500))));
+        assert!(am.validate().is_err());
+    }
+}
+
+#[cfg(test)]
 mod profile_tests {
     use super::*;
 
@@ -1029,63 +1087,5 @@ mod profile_tests {
         p.linkedin_url = Some("http://x.test");
         let v = validate_profile(&p);
         assert_eq!(missing_profile_fields(&v), vec!["job_title"]);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn am_with_profile() -> ActiveModel {
-        ActiveModel {
-            headline: Set(Some("Rust Engineer".to_string())),
-            default_speaker_bio: Set(Some("Builds async systems.".to_string())),
-            github_url: Set(Some("https://github.com/rust-lang".to_string())),
-            linkedin_url: Set(Some("https://www.linkedin.com/in/rustacean".to_string())),
-            website_url: Set(Some("https://example.com".to_string())),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn speaker_profile_validator_accepts_valid_and_none_values() {
-        assert!(am_with_profile().validate().is_ok());
-
-        let cleared = ActiveModel {
-            headline: Set(None),
-            default_speaker_bio: Set(None),
-            github_url: Set(None),
-            linkedin_url: Set(None),
-            website_url: Set(None),
-            ..Default::default()
-        };
-        assert!(cleared.validate().is_ok());
-    }
-
-    #[test]
-    fn speaker_profile_validator_enforces_lengths_and_https_urls() {
-        let mut am = am_with_profile();
-        am.headline = Set(Some("x".repeat(161)));
-        assert!(am.validate().is_err());
-
-        let mut am = am_with_profile();
-        am.headline = Set(Some("   ".to_string()));
-        assert!(am.validate().is_err());
-
-        let mut am = am_with_profile();
-        am.default_speaker_bio = Set(Some("x".repeat(2001)));
-        assert!(am.validate().is_err());
-
-        let mut am = am_with_profile();
-        am.github_url = Set(Some("http://github.com/rust-lang".to_string()));
-        assert!(am.validate().is_err());
-
-        let mut am = am_with_profile();
-        am.linkedin_url = Set(Some("javascript:alert(1)".to_string()));
-        assert!(am.validate().is_err());
-
-        let mut am = am_with_profile();
-        am.website_url = Set(Some(format!("https://example.com/{}", "a".repeat(500))));
-        assert!(am.validate().is_err());
     }
 }

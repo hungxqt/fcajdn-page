@@ -9,7 +9,7 @@ use sea_orm::{
 };
 
 use crate::{
-    authz::{policies, AccountStatus, Actor},
+    authz::{policies, AccountStatus, Actor, EventStaffRole, Role},
     errors::AppError,
     models::{
         attendee_applications,
@@ -23,12 +23,12 @@ use crate::{
         },
         users,
     },
-    services::{begin_locking_tx, outbox},
+    services::{begin_locking_tx, event_staff, outbox},
 };
 
 use super::parse_pid;
 
-/// Admin schedule & two-party slide-sharing patch payload (`API-73`).
+/// Admin schedule slot, two-party slide-sharing, and post-event resource moderation (`API-73`).
 #[derive(Debug, Default)]
 pub struct AdminScheduleAndSharingPatch {
     pub session_starts_at: Option<Option<chrono::DateTime<Utc>>>,
@@ -36,6 +36,9 @@ pub struct AdminScheduleAndSharingPatch {
     pub session_room: Option<Option<String>>,
     pub display_order: Option<i32>,
     pub admin_share_slides_approved: Option<bool>,
+    pub recording_url: Option<Option<String>>,
+    pub repo_url: Option<Option<String>>,
+    pub resources_locked_by_admin: Option<bool>,
 }
 
 impl AdminScheduleAndSharingPatch {
@@ -46,6 +49,9 @@ impl AdminScheduleAndSharingPatch {
             && self.session_room.is_none()
             && self.display_order.is_none()
             && self.admin_share_slides_approved.is_none()
+            && self.recording_url.is_none()
+            && self.repo_url.is_none()
+            && self.resources_locked_by_admin.is_none()
     }
 
     #[must_use]
@@ -78,6 +84,7 @@ async fn load_admin_and_applicant(
     tx: &DatabaseTransaction,
     admin_id: i64,
     applicant_id: i64,
+    staff_role: Option<EventStaffRole>,
 ) -> Result<(users::Model, users::Model), AppError> {
     let user_ids = if admin_id == applicant_id {
         vec![admin_id]
@@ -98,9 +105,18 @@ async fn load_admin_and_applicant(
         .cloned()
         .ok_or(AppError::Unauthorized)?;
 
-    if admin_row.role()? != crate::authz::Role::Admin
-        || admin_row.account_status()? != AccountStatus::Active
-    {
+    let fresh_actor = Actor {
+        id: admin_row.id,
+        pid: admin_row.pid,
+        role: admin_row.role()?,
+        status: admin_row.account_status()?,
+    };
+    if !policies::can_access_event_as_staff(
+        &fresh_actor,
+        admin_row.email_verified_at.is_some(),
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    ) {
         return Err(AppError::Forbidden);
     }
 
@@ -112,6 +128,7 @@ async fn lock_submission_for_admin_action(
     admin: &Actor,
     submission_pid: &str,
 ) -> Result<LockedAdminSubmission, AppError> {
+    event_staff::ensure_organizer_or_admin_candidate(tx, admin).await?;
     let pid = parse_pid(submission_pid)?;
     let sub_pre = speaker_submissions::Model::find_by_pid(tx, pid)
         .await?
@@ -121,13 +138,18 @@ async fn lock_submission_for_admin_action(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    // Strict lock order: events FOR UPDATE -> event_participations FOR UPDATE ->
-    // speaker_submissions FOR UPDATE -> users FOR SHARE (id ASC).
+    // Strict lock order:
+    // 1. events FOR UPDATE -> 2. event_participations FOR UPDATE (all rows for user) ->
+    // 3. speaker_submissions FOR UPDATE -> 4. attendee_applications FOR UPDATE ->
+    // 4b. event_staff_assignments FOR SHARE -> 5. users FOR SHARE (id ASC).
     let event = events::Entity::find_by_id(part_pre.event_id)
         .lock_exclusive()
         .one(tx)
         .await?
         .ok_or(AppError::NotFound)?;
+    if admin.role != Role::Admin && event.status_enum()? == EventStatus::Draft {
+        return Err(AppError::NotFound);
+    }
     let locked_rows =
         event_participations::Model::find_all_for_update(tx, event.id, part_pre.user_id).await?;
     let part = locked_rows
@@ -139,13 +161,27 @@ async fn lock_submission_for_admin_action(
         .await?
         .ok_or(AppError::NotFound)?;
     lock_attendee_applications_for_rows(tx, &locked_rows).await?;
-    let (admin_row, applicant) = load_admin_and_applicant(tx, admin.id, part.user_id).await?;
+    let staff_role =
+        event_staff::lock_event_staff_role_in_tx(tx, event.id, event.status_enum()?, admin).await?;
+    let (admin_row, applicant) =
+        load_admin_and_applicant(tx, admin.id, part.user_id, staff_role).await?;
 
     // Self-review prevention MUST run before idempotency and state checks.
     if admin.id == part.user_id {
         return Err(AppError::CannotReviewOwnSubmission);
     }
-    if !policies::can_review_submission(admin, part.user_id) {
+    let fresh_admin = Actor {
+        id: admin_row.id,
+        pid: admin_row.pid,
+        role: admin_row.role()?,
+        status: admin_row.account_status()?,
+    };
+    if !policies::can_review_submission_for_event(
+        &fresh_admin,
+        admin_row.email_verified_at.is_some(),
+        staff_role,
+        part.user_id,
+    ) {
         return Err(AppError::Forbidden);
     }
 
@@ -246,9 +282,7 @@ pub async fn admin_revoke(
     if admin.status == AccountStatus::Deactivated {
         return Err(AppError::AccountDeactivated);
     }
-    if !policies::can_review_submissions(admin.role) || admin.status != AccountStatus::Active {
-        return Err(AppError::Forbidden);
-    }
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
     let review_note = validate_review_note(
         review_note,
         "The revocation reason must be between 1 and 1,000 characters.",
@@ -361,9 +395,7 @@ pub async fn admin_request_changes(
     if admin.status == AccountStatus::Deactivated {
         return Err(AppError::AccountDeactivated);
     }
-    if !policies::can_review_submissions(admin.role) || admin.status != AccountStatus::Active {
-        return Err(AppError::Forbidden);
-    }
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
     let review_note = validate_review_note(
         review_note,
         "The change request must be between 1 and 1,000 characters.",
@@ -486,6 +518,7 @@ pub async fn admin_approve_with_confirmation(
     ),
     AppError,
 > {
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
     let pid = parse_pid(submission_pid)?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
@@ -506,6 +539,9 @@ pub async fn admin_approve_with_confirmation(
         .one(&tx)
         .await?
         .ok_or(AppError::NotFound)?;
+    if admin.role != Role::Admin && event.status_enum()? == EventStatus::Draft {
+        return Err(AppError::NotFound);
+    }
 
     // 2. Lock all participation rows for this event/user in ascending id order.
     let locked_rows =
@@ -523,8 +559,14 @@ pub async fn admin_approve_with_confirmation(
 
     lock_attendee_applications_for_rows(&tx, &locked_rows).await?;
 
+    // 3c. event_staff_assignments FOR SHARE
+    let staff_role =
+        event_staff::lock_event_staff_role_in_tx(&tx, event.id, event.status_enum()?, admin)
+            .await?;
+
     // 4. users FOR SHARE (admin and applicant, ordered by ID)
-    let (admin_row, applicant) = load_admin_and_applicant(&tx, admin.id, part.user_id).await?;
+    let (admin_row, applicant) =
+        load_admin_and_applicant(&tx, admin.id, part.user_id, staff_role).await?;
 
     // CRITICAL: Self-review prevention check BEFORE status/idempotency checks!
     if admin.id == part.user_id {
@@ -696,6 +738,7 @@ pub async fn admin_reject(
     ),
     AppError,
 > {
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
     let note_len = review_note.trim().chars().count();
     if !(REVIEW_NOTE_MIN_LENGTH..=REVIEW_NOTE_MAX_LENGTH).contains(&note_len) {
         return Err(AppError::validation(
@@ -725,6 +768,9 @@ pub async fn admin_reject(
         .one(&tx)
         .await?
         .ok_or(AppError::NotFound)?;
+    if admin.role != Role::Admin && event.status_enum()? == EventStatus::Draft {
+        return Err(AppError::NotFound);
+    }
 
     // 2. every (event, user) participation FOR UPDATE, ascending id (includes the speaker row)
     let locked_rows =
@@ -742,8 +788,14 @@ pub async fn admin_reject(
 
     lock_attendee_applications_for_rows(&tx, &locked_rows).await?;
 
+    // 3c. event_staff_assignments FOR SHARE
+    let staff_role =
+        event_staff::lock_event_staff_role_in_tx(&tx, event.id, event.status_enum()?, admin)
+            .await?;
+
     // 4. users FOR SHARE
-    let (admin_row, applicant) = load_admin_and_applicant(&tx, admin.id, part.user_id).await?;
+    let (admin_row, applicant) =
+        load_admin_and_applicant(&tx, admin.id, part.user_id, staff_role).await?;
 
     // CRITICAL: Self-review prevention check BEFORE status/idempotency checks!
     if admin.id == part.user_id {
@@ -832,6 +884,7 @@ pub async fn admin_update_schedule_and_sharing(
     ),
     AppError,
 > {
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
     if patch.is_empty() {
         return Err(AppError::validation(
             "body",
@@ -857,6 +910,9 @@ pub async fn admin_update_schedule_and_sharing(
         .one(&tx)
         .await?
         .ok_or(AppError::NotFound)?;
+    if admin.role != Role::Admin && event.status_enum()? == EventStatus::Draft {
+        return Err(AppError::NotFound);
+    }
 
     // 2. event_participations FOR UPDATE
     let part = event_participations::Entity::find_by_id(part_pre.id)
@@ -874,12 +930,29 @@ pub async fn admin_update_schedule_and_sharing(
     let active_file =
         speaker_submission_files::Model::find_active_for_submission_for_update(&tx, sub.id).await?;
 
+    // 4b. event_staff_assignments FOR SHARE
+    let staff_role =
+        event_staff::lock_event_staff_role_in_tx(&tx, event.id, event.status_enum()?, admin)
+            .await?;
+
     // 5. users FOR SHARE (admin and applicant, ordered by id ASC)
-    let (_admin_row, applicant) = load_admin_and_applicant(&tx, admin.id, part.user_id).await?;
+    let (admin_row, applicant) =
+        load_admin_and_applicant(&tx, admin.id, part.user_id, staff_role).await?;
+    let fresh_admin = Actor {
+        id: admin_row.id,
+        pid: admin_row.pid,
+        role: admin_row.role()?,
+        status: admin_row.account_status()?,
+    };
 
     // Two-party slide-sharing self-approval block BEFORE status/idempotency checks!
     if patch.admin_share_slides_approved == Some(true)
-        && !policies::can_approve_slide_sharing(admin, part.user_id)
+        && !policies::can_approve_slide_sharing_for_event(
+            &fresh_admin,
+            admin_row.email_verified_at.is_some(),
+            staff_role,
+            part.user_id,
+        )
     {
         return Err(AppError::Forbidden);
     }
@@ -971,6 +1044,15 @@ pub async fn admin_update_schedule_and_sharing(
         }
     }
 
+    let recording_url = crate::extractors::valid_json::normalize_https_resource_url_patch(
+        "recording_url",
+        patch.recording_url,
+    )?;
+    let repo_url = crate::extractors::valid_json::normalize_https_resource_url_patch(
+        "repo_url",
+        patch.repo_url,
+    )?;
+
     let updated_sub = sub
         .into_active_model()
         .apply_schedule_and_sharing(
@@ -981,6 +1063,9 @@ pub async fn admin_update_schedule_and_sharing(
                 session_room: patch.session_room,
                 display_order: patch.display_order,
                 admin_share_slides_approved: patch.admin_share_slides_approved,
+                recording_url,
+                repo_url,
+                resources_locked_by_admin: patch.resources_locked_by_admin,
             },
             Utc::now().fixed_offset(),
         )

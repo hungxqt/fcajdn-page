@@ -2,4 +2,4 @@
 import type { SharedSlideProgramView } from "./SharedSlideProgramView";
 import type { SpeakerPortfolioEventView } from "./SpeakerPortfolioEventView";
 
-export type SpeakerPortfolioTalkView = { submission_id: string, event: SpeakerPortfolioEventView, topic_title: string, topic_description: string | null, tags: Array<string>, estimated_duration_minutes: number | null, session_starts_at: string | null, session_ends_at: string | null, session_room: string | null, shared_slide: SharedSlideProgramView | null, };
+export type SpeakerPortfolioTalkView = { submission_id: string, event: SpeakerPortfolioEventView, topic_title: string, topic_description: string | null, tags: Array<string>, estimated_duration_minutes: number | null, session_starts_at: string | null, session_ends_at: string | null, session_room: string | null, shared_slide: SharedSlideProgramView | null, recording_url: string | null, repo_url: string | null, };

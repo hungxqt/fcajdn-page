@@ -6,7 +6,7 @@
 //! fails because of the queue (design 5.6, 7.2 step 4).
 
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicU64, AtomicUsize, Ordering},
     Arc, OnceLock,
 };
 
@@ -154,6 +154,8 @@ fn argon2_semaphore() -> &'static Arc<Semaphore> {
     })
 }
 
+static ARGON2_SATURATED_TOTAL: AtomicU64 = AtomicU64::new(0);
+
 /// Take one permit, or fail with `503` when none frees up within `wait`.
 async fn acquire_permit(
     sem: &Arc<Semaphore>,
@@ -162,14 +164,44 @@ async fn acquire_permit(
     match tokio::time::timeout(wait, Arc::clone(sem).acquire_owned()).await {
         Ok(Ok(permit)) => Ok(permit),
         Ok(Err(_)) => Err(AppError::Internal("argon2 semaphore closed".to_string())),
-        Err(_) => Err(AppError::ServiceUnavailable(
-            "argon2 concurrency limit reached".to_string(),
-        )),
+        Err(_) => {
+            ARGON2_SATURATED_TOTAL.fetch_add(1, Ordering::Relaxed);
+            Err(AppError::ServiceUnavailable(
+                "argon2 concurrency limit reached".to_string(),
+            ))
+        }
     }
 }
 
 static HASH_CALLS: AtomicUsize = AtomicUsize::new(0);
 static VERIFY_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Argon2MetricsSnapshot {
+    pub capacity: usize,
+    pub available_permits: usize,
+    pub in_flight: usize,
+    pub hash_total: usize,
+    pub verify_total: usize,
+    pub saturated_total: u64,
+}
+
+/// Non-blocking snapshot of Argon2 concurrency permits and cumulative calls/saturations (`/_metrics`).
+#[must_use]
+pub fn argon2_metrics_snapshot() -> Argon2MetricsSnapshot {
+    let sem = argon2_semaphore();
+    let cores = std::thread::available_parallelism().map_or(2, std::num::NonZeroUsize::get);
+    let capacity = (cores * 2).max(2);
+    let available = sem.available_permits().min(capacity);
+    Argon2MetricsSnapshot {
+        capacity,
+        available_permits: available,
+        in_flight: capacity.saturating_sub(available),
+        hash_total: HASH_CALLS.load(Ordering::Relaxed),
+        verify_total: VERIFY_CALLS.load(Ordering::Relaxed),
+        saturated_total: ARGON2_SATURATED_TOTAL.load(Ordering::Relaxed),
+    }
+}
 
 /// Reset test-inspection counters for Argon2 hash and verify calls.
 #[doc(hidden)]

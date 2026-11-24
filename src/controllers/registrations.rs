@@ -16,7 +16,10 @@ use crate::{
         listing::PageParams,
         valid_json::{multi_line, multi_line_nonempty_opt, ValidJson, ValidQuery},
     },
-    services::registrations::{self, MyRegistrationFilter},
+    services::{
+        http_rate_limit::{self, RateLimitScope},
+        registrations::{self, MyRegistrationFilter},
+    },
     views::{common::ListResponse, registrations::RegistrationView},
 };
 
@@ -36,6 +39,8 @@ pub struct MyRegistrationsQuery {
 pub struct ApplyRegistrationParams {
     #[serde(deserialize_with = "multi_line")]
     pub reason: String,
+    #[serde(default)]
+    pub answers: Vec<crate::models::attendee_application_answers::IntakeAnswerInput>,
 }
 
 /// Optional body of `POST /me/registrations/{registration_id}/cancel` (API-20).
@@ -90,9 +95,33 @@ async fn register(
     Path(event_id): Path<String>,
     ValidJson(params): ValidJson<ApplyRegistrationParams>,
 ) -> Result<Response> {
-    let (registration, application, event) =
-        registrations::apply(&ctx, &current.actor, &event_id, &params.reason).await?;
-    let view = RegistrationView::new(&registration, Some(&application), &event)?;
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        current.actor.id,
+        RateLimitScope::RegistrationsAndSubmissions,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
+    let (registration, application, event) = registrations::apply_with_answers(
+        &ctx,
+        &current.actor,
+        &event_id,
+        &params.reason,
+        &params.answers,
+    )
+    .await?;
+    let answers =
+        crate::models::attendee_application_answers::Model::find_views_by_application_ids(
+            &ctx.db,
+            &[application.id],
+        )
+        .await?
+        .remove(&application.id)
+        .unwrap_or_default();
+    let view = RegistrationView::new(&registration, Some(&application), &event, None)?
+        .with_answers(answers);
     format::render()
         .status(201)
         .header(
@@ -110,6 +139,15 @@ async fn cancel(
     Path(registration_id): Path<String>,
     body: axum::body::Bytes,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        current.actor.id,
+        RateLimitScope::RegistrationsAndSubmissions,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     // The body is optional and lenient: anything that is not a JSON object with a `reason` is ignored.
     let params: CancelRegistrationParams = serde_json::from_slice(&body).unwrap_or_default();
     let (registration, application, event) = registrations::cancel_with_reason(
@@ -119,11 +157,30 @@ async fn cancel(
         params.reason.as_deref(),
     )
     .await?;
-    format::json(RegistrationView::new(
-        &registration,
-        application.as_ref(),
-        &event,
-    )?)
+    let checked_in_at = crate::models::event_check_ins::Model::find_checked_in_map_for_user(
+        &ctx.db,
+        current.actor.id,
+        &[event.id],
+    )
+    .await?
+    .get(&event.id)
+    .copied();
+    let answers = match application.as_ref() {
+        Some(app) => {
+            crate::models::attendee_application_answers::Model::find_views_by_application_ids(
+                &ctx.db,
+                &[app.id],
+            )
+            .await?
+            .remove(&app.id)
+            .unwrap_or_default()
+        }
+        None => Vec::new(),
+    };
+    format::json(
+        RegistrationView::new(&registration, application.as_ref(), &event, checked_in_at)?
+            .with_answers(answers),
+    )
 }
 
 pub fn event_routes() -> Routes {

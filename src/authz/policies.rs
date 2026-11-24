@@ -2,7 +2,7 @@
 //! (design 7.10). Services call these themselves even when the controller already used
 //! `RequireAdmin` / `CurrentUser`.
 
-use super::{AccountStatus, Actor, Role};
+use super::{AccountStatus, Actor, EventStaffRole, Role};
 use crate::models::{event_announcements::AnnouncementAudience, events::EventStatus};
 
 /// Suspend/reactivate: an admin acting on someone else, never on an admin or on themselves.
@@ -110,6 +110,12 @@ pub fn can_view_online_url_any(is_admin: bool, viewer_participations: &[(&str, &
 #[must_use]
 pub const fn can_view_own_participation(actor_id: i64, owner_id: i64) -> bool {
     actor_id == owner_id
+}
+
+/// Own in-app notification inbox (`/me/notifications/*`): strictly owner-only.
+#[must_use]
+pub const fn can_access_own_notification(actor_id: i64, owner_user_id: i64) -> bool {
+    actor_id == owner_user_id
 }
 
 /// Cancelling own participation is allowed for the record owner.
@@ -426,6 +432,227 @@ pub fn viewer_announcement_audiences(
         Some(("attendee", "registered")) => Some(ATTENDEE_ANNOUNCEMENT_AUDIENCES),
         Some(("speaker", "approved")) => Some(SPEAKER_ANNOUNCEMENT_AUDIENCES),
         _ => None,
+    }
+}
+
+/// Managing scoped per-event staff assignments (`API-118..120`): active global Admin only.
+#[must_use]
+pub fn can_manage_event_staff(role: Role, status: AccountStatus) -> bool {
+    role == Role::Admin && status == AccountStatus::Active
+}
+
+/// Whether caller has at least `required` privilege on an event (`Admin` bypasses per-event table;
+/// non-Admin staff require `Active` + verified email + active `staff_role >= required`).
+#[must_use]
+pub fn can_access_event_as_staff(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+    required: EventStaffRole,
+) -> bool {
+    if actor.status != AccountStatus::Active {
+        return false;
+    }
+    if actor.role == Role::Admin {
+        return true;
+    }
+    actor_email_verified && staff_role.is_some_and(|r| r >= required)
+}
+
+/// Check-in admission (`API-71`, `API-135`): active global Admin may admit any valid ticket;
+/// active email-verified `check_in_staff`/`co_organizer` may admit others' tickets, never self.
+#[must_use]
+pub fn can_admit_check_in(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+    ticket_owner_id: i64,
+) -> bool {
+    if actor.status != AccountStatus::Active {
+        return false;
+    }
+    if actor.role == Role::Admin {
+        return true;
+    }
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CheckInStaff,
+    ) && actor.id != ticket_owner_id
+}
+
+/// Viewing attendee roster & application details (`API-36`, `API-52`, `API-53`):
+/// active Admin or active email-verified `co_organizer`.
+#[must_use]
+pub fn can_view_event_attendees(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
+/// Approving/rejecting attendee applications (`API-50`, `API-51`): active Admin or active
+/// email-verified `co_organizer`, never on self (`actor.id != applicant_id`).
+#[must_use]
+pub fn can_review_attendee_application_for_event(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+    applicant_id: i64,
+) -> bool {
+    actor.id != applicant_id
+        && can_access_event_as_staff(
+            actor,
+            actor_email_verified,
+            staff_role,
+            EventStaffRole::CoOrganizer,
+        )
+}
+
+/// Viewing per-event intake question builder metadata (`API-132`): active global `Admin` or
+/// active email-verified event-scoped `co_organizer` (denies `check_in_staff`).
+#[must_use]
+pub fn can_view_event_intake_questions(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
+/// Reviewing speaker submissions (`API-38..41`, `API-73`, `API-98`, `API-99`): active Admin or
+/// active email-verified `co_organizer`, never self.
+#[must_use]
+pub fn can_review_submission_for_event(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+    applicant_id: i64,
+) -> bool {
+    actor.id != applicant_id
+        && can_access_event_as_staff(
+            actor,
+            actor_email_verified,
+            staff_role,
+            EventStaffRole::CoOrganizer,
+        )
+}
+
+/// Two-party slide sharing approval (`API-73`): active Admin or `co_organizer`, never self.
+#[must_use]
+pub fn can_approve_slide_sharing_for_event(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+    speaker_user_id: i64,
+) -> bool {
+    actor.id != speaker_user_id
+        && can_access_event_as_staff(
+            actor,
+            actor_email_verified,
+            staff_role,
+            EventStaffRole::CoOrganizer,
+        )
+}
+
+/// Downloading a submission presentation file (`API-29`, `API-42`): active owner, global Admin,
+/// or active email-verified `co_organizer` on the parent event.
+#[must_use]
+pub fn can_download_submission_file_for_event(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+    owner_id: i64,
+    submission_id: i64,
+    file_submission_id: i64,
+    file_status: &str,
+) -> bool {
+    actor.status == AccountStatus::Active
+        && file_submission_id == submission_id
+        && file_status == "active"
+        && (actor.role == Role::Admin
+            || actor.id == owner_id
+            || can_access_event_as_staff(
+                actor,
+                actor_email_verified,
+                staff_role,
+                EventStaffRole::CoOrganizer,
+            ))
+}
+
+/// Managing post-event recap and recording links (`API-128`): active global Admin or active
+/// email-verified `co_organizer` assigned to the event (`check_in_staff` is denied).
+#[must_use]
+pub fn can_manage_event_recap(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
+/// Editing own speaker session `recording_url` / `repo_url` (`API-129`): strictly active owner
+/// (`BL-06`), `speaker/approved`, non-draft non-cancelled event (`published | completed`), and
+/// not locked by Admin moderation (`!resources_locked_by_admin`).
+#[must_use]
+pub fn can_edit_speaker_session_resources(
+    actor: &Actor,
+    owner_id: i64,
+    participation_type: &str,
+    participation_status: &str,
+    event_status: EventStatus,
+    resources_locked_by_admin: bool,
+) -> bool {
+    actor.status == AccountStatus::Active
+        && actor.id == owner_id
+        && participation_type == "speaker"
+        && participation_status == "approved"
+        && matches!(
+            event_status,
+            EventStatus::Published | EventStatus::Completed
+        )
+        && !resources_locked_by_admin
+}
+
+/// Minting or retrieving an attendance or speaker certificate (`API-130`): active owner (`BL-06`),
+/// `completed` event, AND either `attendee/registered` with verified `event_check_ins` OR
+/// `speaker/approved` (no door scan required for remote speakers).
+#[must_use]
+pub fn can_issue_certificate(
+    actor: &Actor,
+    owner_id: i64,
+    participation_type: &str,
+    participation_status: &str,
+    event_status: EventStatus,
+    has_check_in: bool,
+) -> bool {
+    if actor.status != AccountStatus::Active
+        || actor.id != owner_id
+        || event_status != EventStatus::Completed
+    {
+        return false;
+    }
+    match (participation_type, participation_status) {
+        ("attendee", "registered") => has_check_in,
+        ("speaker", "approved") => true,
+        _ => false,
     }
 }
 
@@ -1132,5 +1359,372 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn own_notification_access_is_strictly_owner_only() {
+        assert!(can_access_own_notification(42, 42));
+        assert!(!can_access_own_notification(42, 43));
+    }
+
+    #[test]
+    fn scoped_event_staff_policies_truth_table() {
+        let admin = Actor {
+            id: 1,
+            pid: Uuid::new_v4(),
+            role: Role::Admin,
+            status: AccountStatus::Active,
+        };
+        let suspended_admin = Actor {
+            id: 2,
+            pid: Uuid::new_v4(),
+            role: Role::Admin,
+            status: AccountStatus::Suspended,
+        };
+        let member = Actor {
+            id: 10,
+            pid: Uuid::new_v4(),
+            role: Role::User,
+            status: AccountStatus::Active,
+        };
+        let suspended_member = Actor {
+            id: 11,
+            pid: Uuid::new_v4(),
+            role: Role::User,
+            status: AccountStatus::Suspended,
+        };
+
+        assert!(can_manage_event_staff(Role::Admin, AccountStatus::Active));
+        assert!(!can_manage_event_staff(
+            Role::Admin,
+            AccountStatus::Suspended
+        ));
+        assert!(!can_manage_event_staff(Role::User, AccountStatus::Active));
+
+        // Unverified email blocks ALL non-Admin staff privileges, even with an assigned role.
+        assert!(!can_access_event_as_staff(
+            &member,
+            false,
+            Some(EventStaffRole::CoOrganizer),
+            EventStaffRole::CheckInStaff
+        ));
+        assert!(can_access_event_as_staff(
+            &member,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            EventStaffRole::CheckInStaff
+        ));
+        assert!(!can_access_event_as_staff(
+            &member,
+            true,
+            Some(EventStaffRole::CheckInStaff),
+            EventStaffRole::CoOrganizer
+        ));
+        assert!(can_access_event_as_staff(
+            &admin,
+            false,
+            None,
+            EventStaffRole::CoOrganizer
+        ));
+        assert!(!can_access_event_as_staff(
+            &suspended_admin,
+            true,
+            None,
+            EventStaffRole::CheckInStaff
+        ));
+        assert!(!can_access_event_as_staff(
+            &suspended_member,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            EventStaffRole::CheckInStaff
+        ));
+
+        // Check-in door privilege: Admin OR verified active staff; never self for non-Admin staff.
+        assert!(can_admit_check_in(&admin, true, None, admin.id));
+        assert!(!can_admit_check_in(&suspended_admin, true, None, 999));
+        assert!(!can_admit_check_in(&member, true, None, 999));
+        assert!(!can_admit_check_in(
+            &member,
+            false,
+            Some(EventStaffRole::CheckInStaff),
+            999
+        ));
+        assert!(can_admit_check_in(
+            &member,
+            true,
+            Some(EventStaffRole::CheckInStaff),
+            999
+        ));
+        assert!(can_admit_check_in(
+            &member,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            999
+        ));
+        assert!(!can_admit_check_in(
+            &member,
+            true,
+            Some(EventStaffRole::CheckInStaff),
+            member.id
+        ));
+        assert!(!can_admit_check_in(
+            &member,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            member.id
+        ));
+
+        // Co-organizer moderation privileges: CheckInStaff and unverified email are excluded; self blocked.
+        assert!(can_view_event_attendees(&admin, false, None));
+        assert!(!can_view_event_attendees(
+            &member,
+            true,
+            Some(EventStaffRole::CheckInStaff)
+        ));
+        assert!(can_view_event_attendees(
+            &member,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+
+        assert!(can_review_attendee_application_for_event(
+            &member,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            999
+        ));
+        assert!(!can_review_attendee_application_for_event(
+            &member,
+            false,
+            Some(EventStaffRole::CoOrganizer),
+            999
+        ));
+        assert!(!can_review_attendee_application_for_event(
+            &member,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            member.id
+        ));
+        assert!(!can_review_attendee_application_for_event(
+            &member,
+            true,
+            Some(EventStaffRole::CheckInStaff),
+            999
+        ));
+
+        assert!(can_review_submission_for_event(
+            &member,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            999
+        ));
+        assert!(!can_review_submission_for_event(
+            &member,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            member.id
+        ));
+        assert!(can_approve_slide_sharing_for_event(
+            &member,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            999
+        ));
+        assert!(!can_approve_slide_sharing_for_event(
+            &member,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            member.id
+        ));
+        assert!(!can_approve_slide_sharing_for_event(
+            &member,
+            true,
+            Some(EventStaffRole::CheckInStaff),
+            999
+        ));
+
+        assert!(can_download_submission_file_for_event(
+            &member,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            999,
+            10,
+            10,
+            "active"
+        ));
+        assert!(!can_download_submission_file_for_event(
+            &member,
+            true,
+            Some(EventStaffRole::CheckInStaff),
+            999,
+            10,
+            10,
+            "active"
+        ));
+        assert!(!can_download_submission_file_for_event(
+            &member,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            999,
+            10,
+            10,
+            "retired"
+        ));
+    }
+
+    #[test]
+    fn recap_resources_and_certificate_policies_truth_table() {
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+        let member = actor(7, Role::User, AccountStatus::Active);
+        let suspended = actor(7, Role::User, AccountStatus::Suspended);
+
+        // Recap policy (API-128)
+        assert!(can_manage_event_recap(&admin, false, None));
+        assert!(can_manage_event_recap(
+            &member,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_event_recap(
+            &member,
+            false,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_event_recap(
+            &member,
+            true,
+            Some(EventStaffRole::CheckInStaff)
+        ));
+        assert!(!can_manage_event_recap(&member, true, None));
+        assert!(!can_manage_event_recap(
+            &suspended,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+
+        // Speaker session resources (API-129): BL-06 owner-only, published|completed, unlocked
+        for ev_st in [EventStatus::Published, EventStatus::Completed] {
+            assert!(can_edit_speaker_session_resources(
+                &member, 7, "speaker", "approved", ev_st, false
+            ));
+            assert!(!can_edit_speaker_session_resources(
+                &member, 7, "speaker", "approved", ev_st, true
+            ));
+        }
+        assert!(!can_edit_speaker_session_resources(
+            &admin,
+            7,
+            "speaker",
+            "approved",
+            EventStatus::Completed,
+            false
+        ));
+        for st in [EventStatus::Draft, EventStatus::Cancelled] {
+            assert!(!can_edit_speaker_session_resources(
+                &member, 7, "speaker", "approved", st, false
+            ));
+        }
+        for p_st in ["pending", "revision_requested", "rejected", "withdrawn"] {
+            assert!(!can_edit_speaker_session_resources(
+                &member,
+                7,
+                "speaker",
+                p_st,
+                EventStatus::Completed,
+                false
+            ));
+        }
+
+        // Certificates (API-130): completed + BL-06 owner-only + no-show gate for attendees
+        assert!(can_issue_certificate(
+            &member,
+            7,
+            "attendee",
+            "registered",
+            EventStatus::Completed,
+            true
+        ));
+        assert!(!can_issue_certificate(
+            &member,
+            7,
+            "attendee",
+            "registered",
+            EventStatus::Completed,
+            false
+        ));
+        assert!(!can_issue_certificate(
+            &member,
+            7,
+            "attendee",
+            "pending",
+            EventStatus::Completed,
+            true
+        ));
+        assert!(can_issue_certificate(
+            &member,
+            7,
+            "speaker",
+            "approved",
+            EventStatus::Completed,
+            false
+        ));
+        assert!(!can_issue_certificate(
+            &admin,
+            7,
+            "speaker",
+            "approved",
+            EventStatus::Completed,
+            false
+        ));
+        assert!(!can_issue_certificate(
+            &member,
+            7,
+            "speaker",
+            "approved",
+            EventStatus::Published,
+            true
+        ));
+    }
+
+    #[test]
+    fn intake_questions_view_policy_truth_table() {
+        let admin = Actor {
+            id: 1,
+            pid: Uuid::new_v4(),
+            role: Role::Admin,
+            status: AccountStatus::Active,
+        };
+        let staff = Actor {
+            id: 2,
+            pid: Uuid::new_v4(),
+            role: Role::User,
+            status: AccountStatus::Active,
+        };
+        let suspended_staff = Actor {
+            status: AccountStatus::Suspended,
+            ..staff.clone()
+        };
+        assert!(can_view_event_intake_questions(&admin, false, None));
+        assert!(can_view_event_intake_questions(
+            &staff,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_view_event_intake_questions(
+            &staff,
+            false,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_view_event_intake_questions(
+            &staff,
+            true,
+            Some(EventStaffRole::CheckInStaff)
+        ));
+        assert!(!can_view_event_intake_questions(&staff, true, None));
+        assert!(!can_view_event_intake_questions(
+            &suspended_staff,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
     }
 }

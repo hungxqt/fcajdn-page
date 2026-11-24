@@ -164,6 +164,8 @@ pub async fn get_public_portfolio(
             session_ends_at: row.submission.session_ends_at.map(rfc3339),
             session_room: row.submission.session_room,
             shared_slide,
+            recording_url: row.submission.recording_url,
+            repo_url: row.submission.repo_url,
         });
     }
 

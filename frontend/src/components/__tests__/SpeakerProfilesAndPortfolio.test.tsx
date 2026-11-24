@@ -370,6 +370,8 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
           has_portfolio: true,
         },
         shared_slide: null,
+        recording_url: null,
+        repo_url: null,
       },
       {
         submission_id: 'sub-2',
@@ -393,6 +395,8 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
           has_portfolio: false,
         },
         shared_slide: null,
+        recording_url: null,
+        repo_url: null,
       },
     ];
 
@@ -476,6 +480,8 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
             size_bytes: 204800,
             can_download: true,
           },
+          recording_url: null,
+          repo_url: null,
         },
       ],
     };

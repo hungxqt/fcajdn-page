@@ -1124,6 +1124,7 @@ pub fn render_robots_txt(frontend_url: &str) -> String {
          Disallow: /forgot-password\n\
          Disallow: /unsubscribe\n\
          Disallow: /account-suspended\n\
+         Disallow: /certificates/\n\
          \n\
          Sitemap: {base}/sitemap.xml\n"
     )

@@ -160,11 +160,16 @@ async fn admin_creates_a_draft() {
                 "description",
                 "ends_at",
                 "finalized_at",
+                "has_recap",
+                "has_recording",
                 "id",
+                "intake_questions",
                 "location",
                 "max_speakers",
                 "pending_application_count",
                 "published_at",
+                "recap_markdown",
+                "recording_url",
                 "registered_count",
                 "registration_closes_at",
                 "registration_opens_at",
@@ -213,7 +218,8 @@ async fn admin_creates_a_draft() {
                 "participation": null,
                 "attendee_participation": null,
                 "speaker_participation": null,
-                "can_manage": true
+                "can_manage": true,
+                "staff_role": null
             })
         );
         assert!(body["starts_at"].as_str().unwrap().ends_with('Z'));

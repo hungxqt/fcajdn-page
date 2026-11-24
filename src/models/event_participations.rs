@@ -329,6 +329,7 @@ pub const fn effective_status(
 
 #[derive(Debug, Clone, FromQueryResult)]
 pub struct RosterRow {
+    pub application_id: Option<i64>,
     pub name: String,
     pub email: String,
     pub participation_type: String,
@@ -437,10 +438,11 @@ impl Model {
         };
 
         let sql = format!(
-            r"SELECT u.name, u.email, ep.participation_type, ep.status, ss.topic_title,
+            r"SELECT aa.id AS application_id, u.name, u.email, ep.participation_type, ep.status, ss.topic_title,
        {ticket_col}, {check_in_col}, ep.registered_at
   FROM event_participations ep
   JOIN users u ON u.id = ep.user_id
+  LEFT JOIN attendee_applications aa ON aa.participation_id = ep.id
   LEFT JOIN speaker_submissions ss ON ss.participation_id = ep.id
   {ticket_join}
   {check_in_join}

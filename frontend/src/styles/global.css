@@ -1101,11 +1101,14 @@ textarea:not([data-slot]) {
   }
 
   .mfa-print-sheet,
-  .mfa-print-sheet * {
+  .mfa-print-sheet *,
+  .certificate-print-sheet,
+  .certificate-print-sheet * {
     visibility: visible;
   }
 
-  .mfa-print-sheet {
+  .mfa-print-sheet,
+  .certificate-print-sheet {
     position: fixed;
     inset: 0;
     padding: 24px;

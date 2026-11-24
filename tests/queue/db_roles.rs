@@ -249,10 +249,21 @@ fn compose_and_roles_sql_enforce_least_privilege_wiring() {
         "seaql_migrations",
         "smtp_rate_limits",
         "event_announcements",
+        "event_tickets",
+        "event_check_ins",
+        "backup_runs",
+        "event_staff_assignments",
+        "email_suppressions",
+        "email_delivery_events",
+        "user_notifications",
+        "event_certificates",
+        "http_rate_limits",
+        "event_intake_questions",
+        "attendee_application_answers",
     ] {
         assert!(
             harden_sql.contains(table),
-            "harden.sql must restrict app_runtime mutations on `{table}`"
+            "harden.sql must restrict or declare app_runtime grants on `{table}`"
         );
     }
     // Tables dropped by the curated Phase 2 migration must not be referenced: a REVOKE/GRANT on a
@@ -463,6 +474,18 @@ async fn postgres17_role_boundaries_and_loco_queue_isolation_hold() {
         .await;
         assert_permission_denied(
             &queue_db,
+            "SELECT count(*) FROM public.user_notifications",
+            "app_queue reading public.user_notifications",
+        )
+        .await;
+        assert_permission_denied(
+            &queue_db,
+            "SELECT count(*) FROM public.http_rate_limits",
+            "app_queue reading public.http_rate_limits",
+        )
+        .await;
+        assert_permission_denied(
+            &queue_db,
             "CREATE TABLE public.unauthorized_queue_table (id int)",
             "app_queue creating table in public",
         )
@@ -495,9 +518,15 @@ async fn postgres17_role_boundaries_and_loco_queue_isolation_hold() {
         assert_eq!(fold_result, "da nang");
 
         // `app_owner` can read `loco_queue.pg_loco_queue` (search_path = public, loco_queue + default SELECT grant),
-        // but cannot mutate it.
+        // can write backup_runs heartbeats, and cannot mutate pg_loco_queue.
         exec_sql(&owner_db, "SELECT count(*) FROM pg_loco_queue;").await?;
         exec_sql(&owner_db, "SELECT count(*) FROM loco_queue.pg_loco_queue;").await?;
+        exec_sql(
+            &owner_db,
+            "INSERT INTO public.backup_runs (backup_kind, size_bytes, sha256, toc_verified) \
+             VALUES ('scheduled', 4096, repeat('a', 64), true)",
+        )
+        .await?;
         assert_permission_denied(
             &owner_db,
             "DELETE FROM loco_queue.pg_loco_queue",
@@ -506,9 +535,73 @@ async fn postgres17_role_boundaries_and_loco_queue_isolation_hold() {
         .await;
         drop(owner_db);
 
-        // `app_runtime` can query operational public tables (`users`, `events`) ...
+        // `app_runtime` can query operational public tables (`users`, `events`) and update feedback ...
         exec_sql(&runtime_db, "SELECT count(*) FROM public.users;").await?;
         exec_sql(&runtime_db, "SELECT count(*) FROM public.events;").await?;
+        exec_sql(&runtime_db, "SELECT count(*) FROM public.backup_runs;").await?;
+        exec_sql(&runtime_db, "SELECT count(*) FROM public.user_notifications;").await?;
+        exec_sql(&runtime_db, "SELECT count(*) FROM public.event_staff_assignments;").await?;
+        exec_sql(&runtime_db, "SELECT count(*) FROM public.email_suppressions;").await?;
+        exec_sql(&runtime_db, "SELECT count(*) FROM public.email_delivery_events;").await?;
+        exec_sql(&runtime_db, "SELECT count(*) FROM public.event_certificates;").await?;
+        exec_sql(&runtime_db, "SELECT count(*) FROM public.http_rate_limits;").await?;
+        exec_sql(&runtime_db, "SELECT count(*) FROM public.event_intake_questions;").await?;
+        exec_sql(&runtime_db, "SELECT count(*) FROM public.attendee_application_answers;").await?;
+        exec_sql(
+            &runtime_db,
+            "UPDATE public.event_feedbacks SET comment = NULL WHERE id = -1",
+        )
+        .await?;
+        exec_sql(
+            &runtime_db,
+            "UPDATE public.speaker_session_feedbacks SET comment = NULL WHERE id = -1",
+        )
+        .await?;
+        exec_sql(
+            &runtime_db,
+            "DELETE FROM public.user_notifications WHERE id = -1",
+        )
+        .await?;
+        exec_sql(
+            &runtime_db,
+            "DELETE FROM public.http_rate_limits WHERE bucket_key = 'nonexistent'",
+        )
+        .await?;
+
+        // Verify F28 `http_rate_limits` is UNLOGGED ('u') and all F26 9 indexes exist.
+        let unlogged_row = runtime_db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT relpersistence::text AS rp FROM pg_class WHERE relname = 'http_rate_limits' AND relnamespace = 'public'::regnamespace".to_string(),
+            ))
+            .await?
+            .expect("http_rate_limits in pg_class");
+        assert_eq!(unlogged_row.try_get::<String>("", "rp")?, "u");
+
+        for expected_idx in [
+            "ix_backup_runs_completed_at",
+            "ix_email_notifications_outbox_event",
+            "ix_outbox_events_processed_purge",
+            "ix_email_notifications_created_id",
+            "ix_event_check_ins_checked_in_by",
+            "ix_events_finalized_by",
+            "ix_event_feedbacks_user_id",
+            "ix_speaker_session_feedbacks_user_id",
+            "ix_speaker_session_feedbacks_participation_id",
+        ] {
+            let idx_row = runtime_db
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = $1) AS present",
+                    [expected_idx.into()],
+                ))
+                .await?
+                .expect("pg_indexes lookup");
+            assert!(
+                idx_row.try_get::<bool>("", "present")?,
+                "missing expected Wave 4 F26 index `{expected_idx}`"
+            );
+        }
 
         // ... but CANNOT DELETE protected tables, CANNOT mutate legacy/migration tables, and CANNOT bypass into `loco_queue` or DDL.
         assert_permission_denied(
@@ -599,6 +692,134 @@ async fn postgres17_role_boundaries_and_loco_queue_isolation_hold() {
             &runtime_db,
             "DELETE FROM public.smtp_rate_limits WHERE id = 1",
             "app_runtime deleting from smtp_rate_limits",
+        )
+        .await;
+        // Finding 28: `http_rate_limits` is UNLOGGED ('u') and app_runtime can upsert + purge.
+        let relpers: String = runtime_db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT relpersistence::text AS p FROM pg_class WHERE relname = 'http_rate_limits'"
+                    .to_string(),
+            ))
+            .await?
+            .expect("http_rate_limits pg_class row")
+            .try_get("", "p")?;
+        assert_eq!(relpers, "u", "http_rate_limits must be UNLOGGED");
+        assert!(matches!(
+            event_platform::models::http_rate_limits::Model::check_and_consume(
+                &runtime_db,
+                "db_roles_probe",
+                1.0,
+                2.0,
+                60,
+            )
+            .await?,
+            event_platform::models::http_rate_limits::RateLimitDecision::Allowed { .. }
+        ));
+        exec_sql(
+            &runtime_db,
+            "UPDATE public.http_rate_limits SET expires_at = now() - interval '1 minute' WHERE bucket_key = 'db_roles_probe'",
+        )
+        .await?;
+        assert_eq!(
+            event_platform::models::http_rate_limits::Model::purge_expired(&runtime_db, 100)
+                .await?,
+            1
+        );
+        assert_permission_denied(
+            &runtime_db,
+            "INSERT INTO public.backup_runs (backup_kind, size_bytes, sha256, toc_verified) VALUES ('manual', 1024, repeat('b', 64), true)",
+            "app_runtime inserting backup_runs",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "UPDATE public.backup_runs SET toc_verified = false WHERE id = 1",
+            "app_runtime updating backup_runs",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "DELETE FROM public.backup_runs WHERE id = 1",
+            "app_runtime deleting backup_runs",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "UPDATE public.event_tickets SET ticket_code = '00000000000000000000' WHERE id = -1",
+            "app_runtime updating event_tickets",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "DELETE FROM public.event_tickets WHERE id = -1",
+            "app_runtime deleting event_tickets",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "UPDATE public.event_check_ins SET method = 'manual' WHERE id = -1",
+            "app_runtime updating event_check_ins",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "DELETE FROM public.event_check_ins WHERE id = -1",
+            "app_runtime deleting event_check_ins",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "DELETE FROM public.event_staff_assignments WHERE id = -1",
+            "app_runtime deleting event_staff_assignments",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "DELETE FROM public.email_suppressions WHERE id = -1",
+            "app_runtime deleting email_suppressions",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "UPDATE public.email_delivery_events SET diagnostic_code = 'x' WHERE id = -1",
+            "app_runtime updating email_delivery_events",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "DELETE FROM public.email_delivery_events WHERE id = -1",
+            "app_runtime deleting email_delivery_events",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "UPDATE public.event_certificates SET recipient_name_snapshot = 'x' WHERE id = -1",
+            "app_runtime updating event_certificates",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "DELETE FROM public.event_certificates WHERE id = -1",
+            "app_runtime deleting event_certificates",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "DELETE FROM public.event_intake_questions WHERE id = -1",
+            "app_runtime deleting event_intake_questions",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "UPDATE public.attendee_application_answers SET answer_text = 'x' WHERE id = -1",
+            "app_runtime updating attendee_application_answers",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "DELETE FROM public.attendee_application_answers WHERE id = -1",
+            "app_runtime deleting attendee_application_answers",
         )
         .await;
         assert_permission_denied(

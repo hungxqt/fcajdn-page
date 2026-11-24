@@ -719,3 +719,137 @@ pub async fn update_owner_slide_sharing(
 
     Ok((updated_sub, part, event))
 }
+
+/// Speaker owner session resources patch (`Finding 27`, `API-129`).
+#[derive(Debug, Default)]
+pub struct SpeakerResourcesPatch {
+    pub recording_url: Option<Option<String>>,
+    pub repo_url: Option<Option<String>>,
+}
+
+/// Speaker owner update of `recording_url` and/or `repo_url` (`API-129`).
+/// Enforces `BL-06` owner-only isolation (`404` for non-owners, including Admins!).
+pub async fn update_owner_resources(
+    ctx: &AppContext,
+    actor: &Actor,
+    submission_pid: &str,
+    patch: SpeakerResourcesPatch,
+) -> Result<
+    (
+        speaker_submissions::Model,
+        event_participations::Model,
+        events::Model,
+    ),
+    AppError,
+> {
+    match actor.status {
+        AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+        AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+        AccountStatus::Active => {}
+    }
+
+    let pid = parse_pid(submission_pid)?;
+    let sub_pre = speaker_submissions::Model::find_by_pid(&ctx.db, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part_pre = event_participations::Entity::find_by_id(sub_pre.participation_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    if !policies::can_view_own_participation(actor.id, part_pre.user_id) {
+        return Err(AppError::NotFound);
+    }
+
+    if patch.recording_url.is_none() && patch.repo_url.is_none() {
+        return Err(AppError::validation(
+            "body",
+            "at_least_one_field_required",
+            "Cần cung cấp ít nhất một trường để cập nhật.",
+        ));
+    }
+
+    let recording_url = crate::extractors::valid_json::normalize_https_resource_url_patch(
+        "recording_url",
+        patch.recording_url,
+    )?;
+    let repo_url = crate::extractors::valid_json::normalize_https_resource_url_patch(
+        "repo_url",
+        patch.repo_url,
+    )?;
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    // Lock order: events FOR SHARE -> event_participations FOR SHARE -> speaker_submissions FOR UPDATE
+    // -> users FOR SHARE.
+    let event = events::Entity::find_by_id(part_pre.event_id)
+        .lock_shared()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part = event_participations::Entity::find_by_id(part_pre.id)
+        .lock_shared()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if !policies::can_view_own_participation(actor.id, part.user_id) {
+        return Err(AppError::NotFound);
+    }
+    let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let owner = users::Model::find_by_ids_for_share(&tx, &[part.user_id])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or(AppError::NotFound)?;
+    match owner.account_status()? {
+        AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+        AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+        AccountStatus::Active => {}
+    }
+
+    let event_status = event.status_enum()?;
+    match event_status {
+        EventStatus::Draft => return Err(AppError::NotFound),
+        EventStatus::Cancelled => {
+            return Err(AppError::EventNotOpenForSpeakerApplications {
+                reason: "cancelled",
+            })
+        }
+        EventStatus::Published | EventStatus::Completed => {}
+    }
+
+    if part.participation_type != ParticipationType::Speaker.as_str() || part.status != "approved" {
+        return Err(AppError::SubmissionNotApproved);
+    }
+
+    if sub.resources_locked_by_admin {
+        return Err(AppError::SpeakerResourcesLocked);
+    }
+
+    if !policies::can_edit_speaker_session_resources(
+        actor,
+        part.user_id,
+        &part.participation_type,
+        &part.status,
+        event_status,
+        sub.resources_locked_by_admin,
+    ) {
+        return Err(AppError::Forbidden);
+    }
+
+    let updated_sub = sub
+        .into_active_model()
+        .set_owner_resources(&tx, recording_url, repo_url, Utc::now().fixed_offset())
+        .await?;
+
+    tx.commit().await?;
+
+    tracing::info!(
+        submission_pid = %updated_sub.pid,
+        actor_pid = %actor.pid,
+        "speaker session resources updated by owner"
+    );
+
+    Ok((updated_sub, part, event))
+}

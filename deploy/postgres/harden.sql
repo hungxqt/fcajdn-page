@@ -1,8 +1,8 @@
 -- Run after every migration as app_owner (compose service `db-grants`; deploy/release.sh).
 -- Idempotent. Default privileges (roles.sql) already cover new tables; this removes what the app
 -- must never do (design 11.15, optional hardening). The app deletes only events (via
--- f_hard_delete_event), outbox_events, and email_notifications (purge); see
--- src/services/events/lifecycle.rs and src/tasks/purge_history.rs.
+-- f_hard_delete_event), outbox_events, email_notifications, user_notifications, and
+-- http_rate_limits (purge); see src/services/events/lifecycle.rs and src/tasks/purge_history.rs.
 \set ON_ERROR_STOP on
 REVOKE DELETE ON users, speaker_applications, event_participations, attendee_applications, speaker_submissions, speaker_submission_files FROM app_runtime;
 -- v1.5: account_verification_audits is append-only; user_avatars are soft-retired for async purge (design 6.15, 11.19).
@@ -34,6 +34,48 @@ REVOKE INSERT, UPDATE, DELETE ON speaker_applications, speaker_profiles FROM app
 REVOKE INSERT, UPDATE, DELETE ON seaql_migrations FROM app_runtime;
 -- Wave 3 (ADR-009): shared multi-replica SMTP token bucket singleton is updated in place, never deleted.
 REVOKE DELETE ON smtp_rate_limits FROM app_runtime;
+
+-- Wave 4 (Finding 26): issued admission tickets and door check-in receipts are strictly append-only.
+GRANT SELECT, INSERT ON event_tickets, event_check_ins TO app_runtime;
+REVOKE UPDATE, DELETE ON event_tickets, event_check_ins FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_tickets_id_seq, event_check_ins_id_seq TO app_runtime;
+
+-- Wave 4 (Finding 26): logical backup heartbeats are written exclusively by deploy/backup.sh and
+-- deploy/release.sh as app_owner; app_runtime holds SELECT only and cannot forge or delete runs.
+GRANT SELECT ON backup_runs TO app_runtime;
+REVOKE INSERT, UPDATE, DELETE ON backup_runs FROM app_runtime;
+REVOKE USAGE, SELECT, UPDATE ON SEQUENCE backup_runs_id_seq FROM app_runtime;
+
+-- Wave 4 (Finding 23): scoped event staff assignments are revoked in place, never physically deleted.
+GRANT SELECT, INSERT, UPDATE ON event_staff_assignments TO app_runtime;
+REVOKE DELETE ON event_staff_assignments FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_staff_assignments_id_seq TO app_runtime;
+
+-- Wave 4 (Finding 24): email_suppressions are lifted in place (never deleted); email_delivery_events is append-only.
+GRANT SELECT, INSERT, UPDATE ON email_suppressions TO app_runtime;
+REVOKE DELETE ON email_suppressions FROM app_runtime;
+GRANT SELECT, INSERT ON email_delivery_events TO app_runtime;
+REVOKE UPDATE, DELETE ON email_delivery_events FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE email_suppressions_id_seq, email_delivery_events_id_seq TO app_runtime;
+
+-- Wave 4 (Finding 25): user_notifications is an ephemeral inbox purged in batches by purge_history.
+GRANT SELECT, INSERT, UPDATE, DELETE ON user_notifications TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE user_notifications_id_seq TO app_runtime;
+
+-- Wave 4 (Finding 27): issued certificates are append-only verifiable credentials.
+GRANT SELECT, INSERT ON event_certificates TO app_runtime;
+REVOKE UPDATE, DELETE ON event_certificates FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_certificates_id_seq TO app_runtime;
+
+-- Wave 4 (Finding 28): http_rate_limits is an UNLOGGED token-bucket table purged in batches by purge_history.
+GRANT SELECT, INSERT, UPDATE, DELETE ON http_rate_limits TO app_runtime;
+
+-- Wave 4 (Finding 29): intake questions are archived in place, never deleted; submitted answers are append-only.
+GRANT SELECT, INSERT, UPDATE ON event_intake_questions TO app_runtime;
+REVOKE DELETE ON event_intake_questions FROM app_runtime;
+GRANT SELECT, INSERT ON attendee_application_answers TO app_runtime;
+REVOKE UPDATE, DELETE ON attendee_application_answers FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_intake_questions_id_seq, attendee_application_answers_id_seq TO app_runtime;
 
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;

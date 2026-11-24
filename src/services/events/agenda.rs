@@ -221,6 +221,8 @@ mod tests {
             finalized_at: None,
             finalized_by: None,
             finalize_reminder_sent_at: None,
+            recap_markdown: None,
+            recording_url: None,
         }
     }
 

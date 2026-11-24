@@ -9,4 +9,4 @@ export type SpeakerSubmissionView = { id: string, participation_id: string, even
 /**
  * Outcome of the optional attendee application on submit (API-21 only).
  */
-attendee_application_result: string | null, can_edit: boolean, can_manage_files: boolean, file: SubmissionFileView | null, session_starts_at: string | null, session_ends_at: string | null, session_room: string | null, display_order: number, speaker_share_slides: boolean, admin_share_slides_approved: boolean, slides_shared_publicly: boolean, submitted_at: string, reviewed_at: string | null, updated_at: string, };
+attendee_application_result: string | null, can_edit: boolean, can_manage_files: boolean, file: SubmissionFileView | null, session_starts_at: string | null, session_ends_at: string | null, session_room: string | null, display_order: number, speaker_share_slides: boolean, admin_share_slides_approved: boolean, slides_shared_publicly: boolean, recording_url: string | null, repo_url: string | null, resources_locked_by_admin: boolean, submitted_at: string, reviewed_at: string | null, updated_at: string, };

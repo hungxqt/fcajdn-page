@@ -212,6 +212,7 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
                 "applied_at",
                 "can_cancel_until",
                 "cancelled_at",
+                "checked_in_at",
                 "closed_reason",
                 "effective_status",
                 "event",
@@ -232,6 +233,7 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
             body["application"],
             json!({
                 "reason": VALID_REASON,
+                "answers": [],
                 "reviewed_at": null
             })
         );

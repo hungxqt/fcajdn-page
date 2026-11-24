@@ -10,7 +10,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::{
-    authz::{policies, Actor},
+    authz::{policies, Actor, Role},
     errors::AppError,
     models::{
         _entities::users,
@@ -111,6 +111,13 @@ pub async fn clone_event(
         .event
         .build_cloned_draft(actor.id, input, Utc::now())?;
     let cloned = active_model.insert(&tx).await?;
+    crate::models::event_intake_questions::Model::clone_active_for_event(
+        &tx,
+        guarded.event.id,
+        cloned.id,
+        cloned.pid,
+    )
+    .await?;
     tx.commit().await?;
     tracing::info!(
         source_event_pid = %guarded.event.pid,
@@ -490,6 +497,11 @@ pub async fn delete(ctx: &AppContext, actor: &Actor, pid: &str) -> Result<(), Ap
     let previous_status = g.status;
 
     event_banners::Model::retire_for_deleted_event_in_tx(&tx, event_id).await?;
+    crate::models::event_intake_questions::Model::archive_for_draft_delete(&tx, event_id).await?;
+    crate::models::event_staff_assignments::Model::retire_all_for_deleted_event_in_tx(
+        &tx, event_id, actor.id,
+    )
+    .await?;
     let orphaned_files = Model::hard_delete_with_relations_in_tx(&tx, event_id).await?;
 
     let audit_payload = if previous_status == EventStatus::Draft {
@@ -661,4 +673,177 @@ pub async fn cancel(
     }
     tracing::info!(event_pid = %event.pid, actor_pid = %actor.pid, "event cancelled");
     Ok(event)
+}
+/// Knowledge Hub recap & event-level recording patch (`Finding 27`, `API-128`).
+#[derive(Debug, Default)]
+pub struct EventRecapPatch {
+    pub recap_markdown: Option<Option<String>>,
+    pub recording_url: Option<Option<String>>,
+}
+
+impl EventRecapPatch {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.recap_markdown.is_none() && self.recording_url.is_none()
+    }
+}
+
+/// Update `recap_markdown` and/or `recording_url` on a `published` or `completed` event
+/// (`API-128`, `StaffOrAdmin`: global Admin or active email-verified `co_organizer`). Does not
+/// mutate `schedule_revision` or enqueue notifications.
+pub async fn update_recap(
+    ctx: &AppContext,
+    actor: &Actor,
+    event_pid: &str,
+    patch: EventRecapPatch,
+) -> Result<Model, AppError> {
+    crate::services::event_staff::ensure_organizer_or_admin_candidate(&ctx.db, actor).await?;
+    if patch.is_empty() {
+        return Err(AppError::validation(
+            "body",
+            "at_least_one_field_required",
+            "Cần cung cấp ít nhất một trường để cập nhật.",
+        ));
+    }
+
+    let pid = parse_pid(event_pid)?;
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let event = Model::find_by_pid_for_update(&tx, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let status = event.status_enum()?;
+    if actor.role != Role::Admin && status == EventStatus::Draft {
+        return Err(AppError::NotFound);
+    }
+    let staff_role =
+        crate::services::event_staff::lock_event_staff_role_in_tx(&tx, event.id, status, actor)
+            .await?;
+    let actor_rows = users::Model::find_by_ids_for_share(&tx, &[actor.id]).await?;
+    let actor_row = actor_rows
+        .into_iter()
+        .next()
+        .ok_or(AppError::Unauthorized)?;
+    let fresh_actor = Actor {
+        id: actor_row.id,
+        pid: actor_row.pid,
+        role: actor_row.role()?,
+        status: actor_row.account_status()?,
+    };
+    if !policies::can_manage_event_recap(
+        &fresh_actor,
+        actor_row.email_verified_at.is_some(),
+        staff_role,
+    ) {
+        return Err(AppError::Forbidden);
+    }
+
+    if !matches!(status, EventStatus::Published | EventStatus::Completed) {
+        return Err(transition(status, status.as_str()));
+    }
+
+    let recap_markdown =
+        crate::extractors::valid_json::validate_recap_markdown_patch(patch.recap_markdown)?;
+    let recording_url = crate::extractors::valid_json::normalize_https_resource_url_patch(
+        "recording_url",
+        patch.recording_url,
+    )?;
+
+    let updated = event
+        .update_recap_fields(
+            &tx,
+            recap_markdown,
+            recording_url,
+            Utc::now().fixed_offset(),
+        )
+        .await?;
+    tx.commit().await?;
+
+    tracing::info!(
+        event_pid = %updated.pid,
+        actor_pid = %actor.pid,
+        "event recap/recording updated"
+    );
+    Ok(updated)
+}
+
+/// Read active and archived custom intake questions for an event's builder (`API-132`,
+/// `StaffOrAdmin`: global active `Admin` or active email-verified `co_organizer`).
+///
+/// # Errors
+/// `forbidden`, `not_found`, database errors.
+pub async fn get_intake_questions(
+    ctx: &AppContext,
+    actor: &Actor,
+    event_pid: &str,
+) -> Result<
+    (
+        Uuid,
+        Vec<crate::models::event_intake_questions::AdminIntakeQuestionRow>,
+        Vec<crate::models::event_intake_questions::AdminIntakeQuestionRow>,
+    ),
+    AppError,
+> {
+    crate::services::event_staff::ensure_organizer_or_admin_candidate(&ctx.db, actor).await?;
+    let pid = parse_pid(event_pid)?;
+    let event = Model::find_by_pid(&ctx.db, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let status = event.status_enum()?;
+    if actor.role != Role::Admin && status == EventStatus::Draft {
+        return Err(AppError::NotFound);
+    }
+
+    let staff_role = crate::services::event_staff::require_event_access(
+        &ctx.db,
+        event.id,
+        status,
+        actor,
+        crate::authz::EventStaffRole::CoOrganizer,
+    )
+    .await?;
+    let actor_email_verified = actor.role == Role::Admin || staff_role.is_some();
+    if !policies::can_view_event_intake_questions(actor, actor_email_verified, staff_role) {
+        return Err(AppError::Forbidden);
+    }
+
+    let (active, archived) =
+        crate::models::event_intake_questions::Model::list_for_admin_builder(&ctx.db, event.id)
+            .await?;
+    Ok((event.pid, active, archived))
+}
+
+/// Declaratively replace active custom intake questions for a `draft` or `published` event
+/// (`API-133`, `RequireAdmin`).
+///
+/// # Errors
+/// `forbidden`, `not_found`, `invalid_state_transition`, `validation_failed`,
+/// `invalid_intake_questions`, database errors.
+pub async fn put_intake_questions(
+    ctx: &AppContext,
+    actor: &Actor,
+    event_pid: &str,
+    items: &[crate::models::event_intake_questions::UpsertIntakeQuestionInput],
+) -> Result<
+    (
+        Uuid,
+        Vec<crate::models::event_intake_questions::AdminIntakeQuestionRow>,
+        Vec<crate::models::event_intake_questions::AdminIntakeQuestionRow>,
+    ),
+    AppError,
+> {
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let g = lock_and_guard(&tx, actor, event_pid).await?;
+    let (active, archived) =
+        crate::models::event_intake_questions::Model::replace_for_event_in_tx(&tx, &g.event, items)
+            .await?;
+    tx.commit().await?;
+
+    tracing::info!(
+        event_pid = %g.event.pid,
+        actor_pid = %actor.pid,
+        active_count = active.len(),
+        archived_count = archived.len(),
+        "event intake questions updated"
+    );
+    Ok((g.event.pid, active, archived))
 }

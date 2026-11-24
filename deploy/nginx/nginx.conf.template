@@ -9,9 +9,10 @@ log_format safe '$remote_addr [$time_local] "$request_method $uri $server_protoc
 access_log /dev/stdout safe;
 error_log /dev/stderr warn;
 
-# Per-IP limits. Auth: 10 r/min (burst 5); API/HTML: 300 r/min; hashed /assets/*: 100 r/s (burst 200).
-limit_req_zone $binary_remote_addr zone=auth:10m   rate=${PROXY_AUTH_RATE};
-limit_req_zone $binary_remote_addr zone=api:10m    rate=${PROXY_API_RATE};
+# Per-IP limits. Auth: 60 r/min (burst 20, paired with app-layer per-email/user buckets); API/HTML: 300 r/min; webhook: 120 r/min; hashed /assets/*: 100 r/s (burst 200).
+limit_req_zone $binary_remote_addr zone=auth:10m    rate=${PROXY_AUTH_RATE};
+limit_req_zone $binary_remote_addr zone=api:10m     rate=${PROXY_API_RATE};
+limit_req_zone $binary_remote_addr zone=webhook:10m rate=${PROXY_WEBHOOK_RATE};
 limit_req_zone $binary_remote_addr zone=static:10m rate=${PROXY_STATIC_RATE};
 limit_req_status 429;
 
@@ -88,8 +89,9 @@ server {
     # so unset or empty means loopback only. Set it to an external LB range only once nginx sees real
     # client addresses (see .env.prod.example). Rate limited like the rest of the API.
     # No add_header here, so the server-level HSTS applies.
-    location ~ ^/_(ping|health|readiness)$ {
+    location ~ ^/_(ping|health|readiness|metrics)$ {
         allow 127.0.0.0/8;
+        allow ::1;
         allow ${PROXY_HEALTH_ALLOW_CIDR};
         deny all;
         limit_req zone=api burst=${PROXY_API_BURST} nodelay;
@@ -167,12 +169,28 @@ server {
         proxy_pass http://api_upstream;
     }
 
+    # Public certificate verification (`API-131`): throttle code enumeration on zone=auth.
+    location /api/v1/certificates/ {
+        limit_req zone=auth burst=${PROXY_AUTH_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        include /etc/nginx/snippets/api-headers.conf;
+        proxy_pass http://api_upstream;
+    }
+
     # Keep gzip off on /api/*: while /auth/csrf and /auth/login randomize csrf_token per response
     # (16-byte OsRng salt + HMAC), authenticated GET /api/* routes accept SameSite=Lax cookies and
     # may reflect query parameters alongside private user/event data (BREACH-class side channel).
     location /api/ {
         limit_req zone=api burst=${PROXY_API_BURST} nodelay;
         error_page 429 = @rate_limited;
+        include /etc/nginx/snippets/api-headers.conf;
+        proxy_pass http://api_upstream;
+    }
+
+    location = /api/v1/webhooks/email/delivery-events {
+        limit_req zone=webhook burst=${PROXY_WEBHOOK_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        client_max_body_size 256k;
         include /etc/nginx/snippets/api-headers.conf;
         proxy_pass http://api_upstream;
     }

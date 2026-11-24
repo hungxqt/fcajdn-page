@@ -300,20 +300,47 @@ async fn control_characters_are_stripped_and_newlines_kept_in_multiline_fields()
 #[tokio::test]
 #[serial]
 async fn huge_page_is_validation_failed_not_a_panic() {
-    request::<App, _, _>(|request, _ctx| async move {
-        for page in ["9223372036854775807", "18446744073709551615", "1000001"] {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "sec05-admin@example.test").await;
+        let token = login(&request, &admin.email, TEST_PASSWORD).await;
+        let ev_pid = crate::support::insert_event(&ctx, admin.id, "published", &[]).await;
+
+        // Public endpoints cap OFFSET pagination at MAX_PUBLIC_PAGE = 1_000 (Finding 26).
+        for page in [
+            "9223372036854775807",
+            "18446744073709551615",
+            "1000001",
+            "1001",
+        ] {
             let response = request
                 .get(&format!("/api/v1/events?page={page}&page_size=100"))
                 .await;
-            assert_eq!(response.status_code(), 400, "page={page}");
+            assert_eq!(response.status_code(), 400, "events page={page}");
             let body = json_body(&response.text());
             assert_eq!(body["error"], "validation_failed");
             assert_eq!(body["errors"]["page"][0]["code"], "range");
         }
-        let edge = request
-            .get("/api/v1/events?page=1000000&page_size=100")
+        assert_eq!(
+            request
+                .get("/api/v1/events?page=1000&page_size=100")
+                .await
+                .status_code(),
+            200
+        );
+        assert_eq!(
+            request
+                .get(&format!("/api/v1/events/{ev_pid}/program?page=1001"))
+                .await
+                .status_code(),
+            400
+        );
+
+        // Authenticated endpoints preserve MAX_PAGE = 1_000_000.
+        let auth_edge = request
+            .get("/api/v1/me/registrations?page=1000000&page_size=100")
+            .with_session(&token)
             .await;
-        assert_eq!(edge.status_code(), 200);
+        assert_eq!(auth_edge.status_code(), 200);
     })
     .await;
 }

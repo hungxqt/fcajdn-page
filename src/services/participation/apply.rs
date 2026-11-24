@@ -114,6 +114,26 @@ pub async fn apply_in_tx_with_outbox(
     ),
     AppError,
 > {
+    apply_with_answers_in_tx_with_outbox(tx, actor, settings, event_pid, reason, &[]).await
+}
+
+/// [`apply_in_tx_with_outbox`] with structured per-event intake question answers (`Finding 29`).
+pub async fn apply_with_answers_in_tx_with_outbox(
+    tx: &DatabaseTransaction,
+    actor: &Actor,
+    settings: &RegistrationSettings,
+    event_pid: &str,
+    reason: &str,
+    intake_answers: &[crate::models::attendee_application_answers::IntakeAnswerInput],
+) -> Result<
+    (
+        event_participations::Model,
+        AttendeeAppModel,
+        events::Model,
+        Option<i64>,
+    ),
+    AppError,
+> {
     match actor.status {
         AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
         status if !policies::can_register_as_attendee(status) => {
@@ -169,6 +189,17 @@ pub async fn apply_in_tx_with_outbox(
         .ok_or(AppError::Unauthorized)?;
     applicant.ensure_profile_complete()?;
 
+    // 1c. Validate custom intake questions under the event lock so stale forms return
+    // 422 `invalid_intake_questions` and missing prerequisites return 400.
+    let active_questions =
+        crate::models::event_intake_questions::Model::find_active_for_event(tx, event.id).await?;
+    let validated_answers =
+        crate::models::event_intake_questions::Model::validate_submission_answers(
+            &active_questions,
+            intake_answers,
+            "answers.",
+        )?;
+
     // 2. Lock all (event_id, user_id) rows across history & types in ascending id order
     let participations =
         event_participations::Model::find_all_for_update(tx, event.id, actor.id).await?;
@@ -198,6 +229,13 @@ pub async fn apply_in_tx_with_outbox(
     )
     .await?;
 
+    crate::models::attendee_application_answers::Model::insert_batch_in_tx(
+        tx,
+        application.id,
+        &validated_answers,
+    )
+    .await?;
+
     let outbox_id = outbox::insert_attendee_application_received(tx, application.id).await?;
 
     Ok((participation, application, event, outbox_id))
@@ -209,6 +247,17 @@ pub async fn apply(
     actor: &Actor,
     event_pid: &str,
     reason: &str,
+) -> Result<(event_participations::Model, AttendeeAppModel, events::Model), AppError> {
+    apply_with_answers(ctx, actor, event_pid, reason, &[]).await
+}
+
+/// Submit a new attendee registration application with intake answers (`API-17`, `Finding 29`).
+pub async fn apply_with_answers(
+    ctx: &AppContext,
+    actor: &Actor,
+    event_pid: &str,
+    reason: &str,
+    intake_answers: &[crate::models::attendee_application_answers::IntakeAnswerInput],
 ) -> Result<(event_participations::Model, AttendeeAppModel, events::Model), AppError> {
     match actor.status {
         AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
@@ -222,12 +271,13 @@ pub async fn apply(
     let _ = parse_pid(event_pid)?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
-    let (participation, application, event, outbox_id) = apply_in_tx_with_outbox(
+    let (participation, application, event, outbox_id) = apply_with_answers_in_tx_with_outbox(
         &tx,
         actor,
         &settings.registration,
         event_pid,
         &cleaned_reason,
+        intake_answers,
     )
     .await?;
     tx.commit().await?;

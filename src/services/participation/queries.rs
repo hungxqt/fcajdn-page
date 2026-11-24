@@ -12,7 +12,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::{
-    authz::{policies, AccountStatus, Actor},
+    authz::{policies, AccountStatus, Actor, EventStaffRole, Role},
     errors::AppError,
     extractors::listing::{invalid_sort, parse_vn_search_patterns, PageParams},
     models::{
@@ -32,7 +32,8 @@ use crate::{
     settings::AppSettings,
 };
 
-use super::validation::{ensure_active_review_admin, parse_optional_event_id, parse_pid};
+use super::validation::{parse_optional_event_id, parse_pid};
+use crate::services::event_staff;
 
 fn invalid_status() -> AppError {
     AppError::validation("status", "invalid_status", "The status value is invalid.")
@@ -186,7 +187,10 @@ impl MyRegistrationFilter {
 pub struct MyApplicationRow {
     pub participation: event_participations::Model,
     pub application: Option<AttendeeAppModel>,
+    pub answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
     pub event: events::Model,
+    /// Staff check-in timestamp for this user on `event` (`Finding 27`), `None` if absent.
+    pub checked_in_at: Option<sea_orm::prelude::DateTimeWithTimeZone>,
 }
 
 /// `GET /me/registrations`: caller's historical & active attendee applications with application metadata.
@@ -247,6 +251,19 @@ pub async fn list_mine_with_applications(
     let part_ids: Vec<i64> = fetched.page.iter().map(|r| r.id).collect();
     let apps_by_part_id =
         AttendeeAppModel::find_map_by_participation_ids(&ctx.db, &part_ids).await?;
+    let all_event_ids: Vec<i64> = by_event_id.keys().copied().collect();
+    let checked_in_map = crate::models::event_check_ins::Model::find_checked_in_map_for_user(
+        &ctx.db,
+        actor.id,
+        &all_event_ids,
+    )
+    .await?;
+    let app_ids: Vec<i64> = apps_by_part_id.values().map(|a| a.id).collect();
+    let mut answers_by_app_id =
+        crate::models::attendee_application_answers::Model::find_views_by_application_ids(
+            &ctx.db, &app_ids,
+        )
+        .await?;
 
     let mut rows = Vec::with_capacity(fetched.page.len());
     for part in fetched.page {
@@ -255,10 +272,17 @@ pub async fn list_mine_with_applications(
             .cloned()
             .ok_or_else(|| AppError::Internal("registration without event".into()))?;
         let application = apps_by_part_id.get(&part.id).cloned();
+        let answers = application
+            .as_ref()
+            .and_then(|a| answers_by_app_id.remove(&a.id))
+            .unwrap_or_default();
+        let checked_in_at = checked_in_map.get(&event.id).copied();
         rows.push(MyApplicationRow {
             participation: part,
             application,
+            answers,
             event,
+            checked_in_at,
         });
     }
 
@@ -284,10 +308,32 @@ pub async fn get_mine_with_application(
         .await?
         .ok_or_else(|| AppError::Internal("registration without event".into()))?;
     let application = AttendeeAppModel::find_by_participation_id(&ctx.db, part.id).await?;
+    let answers = match application.as_ref() {
+        Some(app) => {
+            crate::models::attendee_application_answers::Model::find_views_by_application_ids(
+                &ctx.db,
+                &[app.id],
+            )
+            .await?
+            .remove(&app.id)
+            .unwrap_or_default()
+        }
+        None => Vec::new(),
+    };
+    let checked_in_at = crate::models::event_check_ins::Model::find_checked_in_map_for_user(
+        &ctx.db,
+        actor.id,
+        &[event.id],
+    )
+    .await?
+    .get(&event.id)
+    .copied();
     Ok(MyApplicationRow {
         participation: part,
         application,
+        answers,
         event,
+        checked_in_at,
     })
 }
 
@@ -395,6 +441,7 @@ pub struct AttendeeSummary {
 pub struct AttendeeApplicationRow {
     pub participation: event_participations::Model,
     pub application: Option<AttendeeAppModel>,
+    pub answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
     pub attendee: users::Model,
     pub email: Option<String>,
     pub reviewer: Option<users::Model>,
@@ -442,23 +489,35 @@ async fn batch_load_users_and_apps(
 }
 
 /// List attendee participations and applications of one event with summary counts (`API-36`,
-/// design 8.6.6).
-pub async fn list_attendees_v14(
+/// design 8.6.6), also returning the loaded `events::Model` so callers avoid redundant queries.
+pub async fn list_attendees_v14_with_event(
     ctx: &AppContext,
     actor: &Actor,
     event_pid: &str,
     filter: AttendeeFilter,
     page: &PageParams,
-) -> Result<(PageResponse<AttendeeApplicationRow>, AttendeeSummary), AppError> {
-    if !policies::can_manage_events(actor.role, actor.status)
-        || !policies::can_view_attendees(actor.role)
-    {
-        return Err(AppError::Forbidden);
-    }
+) -> Result<
+    (
+        PageResponse<AttendeeApplicationRow>,
+        AttendeeSummary,
+        events::Model,
+    ),
+    AppError,
+> {
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, actor).await?;
     let pid = parse_pid(event_pid)?;
     let event = events::Model::find_by_pid(&ctx.db, pid)
         .await?
         .ok_or(AppError::NotFound)?;
+    let staff_role = event_staff::require_event_access(
+        &ctx.db,
+        event.id,
+        event.status_enum()?,
+        actor,
+        EventStaffRole::CoOrganizer,
+    )
+    .await?;
+    let actor_email_verified = true;
 
     let mut select = event_participations::Entity::find()
         .filter(event_participations::Column::EventId.eq(event.id))
@@ -504,6 +563,12 @@ pub async fn list_attendees_v14(
 
     let fetched = fetch_page(&ctx.db, select, page).await?;
     let (apps, users_by_id) = batch_load_users_and_apps(ctx, &fetched.page).await?;
+    let app_ids: Vec<i64> = apps.values().map(|a| a.id).collect();
+    let mut answers_by_app_id =
+        crate::models::attendee_application_answers::Model::find_views_by_application_ids(
+            &ctx.db, &app_ids,
+        )
+        .await?;
     let registered_user_ids: Vec<i64> = fetched
         .page
         .iter()
@@ -516,7 +581,7 @@ pub async fn list_attendees_v14(
         &registered_user_ids,
     )
     .await?;
-    let show_email = policies::can_view_attendees(actor.role);
+    let show_email = policies::can_view_event_attendees(actor, actor_email_verified, staff_role);
     let now = Utc::now();
 
     let mut rows = Vec::with_capacity(fetched.page.len());
@@ -526,6 +591,10 @@ pub async fn list_attendees_v14(
             .cloned()
             .ok_or_else(|| AppError::Internal("registration without user".into()))?;
         let application = apps.get(&part.id).cloned();
+        let answers = application
+            .as_ref()
+            .and_then(|a| answers_by_app_id.remove(&a.id))
+            .unwrap_or_default();
         let reviewer = application
             .as_ref()
             .and_then(|a| a.reviewed_by)
@@ -534,12 +603,27 @@ pub async fn list_attendees_v14(
         let check_in = (part.status == RegistrationStatus::Registered.as_str())
             .then(|| check_ins_by_user.get(&part.user_id).cloned())
             .flatten();
-        let (can_approve, approve_blocked_reason) =
-            compute_review_hints(actor, &attendee, &part, &event, now);
-        let can_reject = can_reject_application(actor, attendee.id, &part, &event);
+        let (can_approve, approve_blocked_reason) = compute_review_hints_for_event(
+            actor,
+            actor_email_verified,
+            staff_role,
+            &attendee,
+            &part,
+            &event,
+            now,
+        );
+        let can_reject = can_reject_application_for_event(
+            actor,
+            actor_email_verified,
+            staff_role,
+            attendee.id,
+            &part,
+            &event,
+        );
         rows.push(AttendeeApplicationRow {
             participation: part,
             application,
+            answers,
             attendee,
             email,
             reviewer,
@@ -580,7 +664,21 @@ pub async fn list_attendees_v14(
             meta: fetched.meta,
         },
         summary,
+        event,
     ))
+}
+
+/// Compatibility wrapper for `list_attendees_v14_with_event` returning `(page, summary)`.
+pub async fn list_attendees_v14(
+    ctx: &AppContext,
+    actor: &Actor,
+    event_pid: &str,
+    filter: AttendeeFilter,
+    page: &PageParams,
+) -> Result<(PageResponse<AttendeeApplicationRow>, AttendeeSummary), AppError> {
+    let (res, summary, _) =
+        list_attendees_v14_with_event(ctx, actor, event_pid, filter, page).await?;
+    Ok((res, summary))
 }
 
 /// Compatibility wrapper for `GET /api/v1/admin/events/{event_id}/registrations` until R3 updates `controllers/admin_events.rs`.
@@ -778,7 +876,34 @@ pub fn compute_review_hints(
     event: &events::Model,
     now: DateTime<Utc>,
 ) -> (bool, Option<ApproveBlockReason>) {
-    if !policies::can_review_attendee_application(admin, applicant.id) {
+    compute_review_hints_for_event(
+        admin,
+        admin.role == Role::Admin,
+        None,
+        applicant,
+        part,
+        event,
+        now,
+    )
+}
+
+/// Scoped F23 version of [`compute_review_hints`] supporting `co_organizer` staff.
+#[must_use]
+pub fn compute_review_hints_for_event(
+    admin: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+    applicant: &users::Model,
+    part: &event_participations::Model,
+    event: &events::Model,
+    now: DateTime<Utc>,
+) -> (bool, Option<ApproveBlockReason>) {
+    if !policies::can_review_attendee_application_for_event(
+        admin,
+        actor_email_verified,
+        staff_role,
+        applicant.id,
+    ) {
         return (false, Some(ApproveBlockReason::OwnApplication));
     }
     if part.status != RegistrationStatus::Pending.as_str() {
@@ -816,8 +941,32 @@ pub fn can_reject_application(
     part: &event_participations::Model,
     event: &events::Model,
 ) -> bool {
-    policies::can_review_attendee_application(admin, applicant_id)
-        && part.status == RegistrationStatus::Pending.as_str()
+    can_reject_application_for_event(
+        admin,
+        admin.role == Role::Admin,
+        None,
+        applicant_id,
+        part,
+        event,
+    )
+}
+
+/// Scoped F23 version of [`can_reject_application`] supporting `co_organizer` staff.
+#[must_use]
+pub fn can_reject_application_for_event(
+    admin: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+    applicant_id: i64,
+    part: &event_participations::Model,
+    event: &events::Model,
+) -> bool {
+    policies::can_review_attendee_application_for_event(
+        admin,
+        actor_email_verified,
+        staff_role,
+        applicant_id,
+    ) && part.status == RegistrationStatus::Pending.as_str()
         && event.status == EventStatus::Published.as_str()
 }
 
@@ -826,6 +975,7 @@ pub fn can_reject_application(
 pub struct AdminApplicationRow {
     pub participation: event_participations::Model,
     pub application: Option<AttendeeAppModel>,
+    pub answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
     pub event: events::Model,
     pub applicant: users::Model,
     pub applicant_attendance: UserAttendanceSummary,
@@ -843,7 +993,10 @@ pub async fn admin_list_applications(
     filter: AdminQueueFilter,
     page: &PageParams,
 ) -> Result<PageResponse<AdminApplicationRow>, AppError> {
-    ensure_active_review_admin(actor)?;
+    let scope =
+        event_staff::resolve_cross_event_list_scope(&ctx.db, actor, filter.event_id).await?;
+    let staff_role = scope.as_ref().and_then(|(_, role)| *role);
+    let effective_event_pid = scope.as_ref().map(|(ev, _)| ev.pid).or(filter.event_id);
     let settings = AppSettings::get(ctx)?;
 
     let mut select = event_participations::Entity::find()
@@ -856,7 +1009,7 @@ pub async fn admin_list_applications(
         )
         .filter(event_participations::Column::Status.eq(filter.status.as_str()));
 
-    if let Some(event_pid) = filter.event_id {
+    if let Some(event_pid) = effective_event_pid {
         select = select.filter(events::Column::Pid.eq(event_pid));
     }
 
@@ -916,7 +1069,7 @@ pub async fn admin_list_applications(
     };
 
     let fetched = fetch_page(&ctx.db, select, page).await?;
-    hydrate_admin_application_rows(ctx, actor, &settings, fetched.page)
+    hydrate_admin_application_rows(ctx, actor, staff_role, &settings, fetched.page)
         .await
         .map(|rows| PageResponse {
             page: rows,
@@ -927,6 +1080,7 @@ pub async fn admin_list_applications(
 async fn hydrate_admin_application_rows(
     ctx: &AppContext,
     actor: &Actor,
+    staff_role: Option<EventStaffRole>,
     settings: &AppSettings,
     parts: Vec<event_participations::Model>,
 ) -> Result<Vec<AdminApplicationRow>, AppError> {
@@ -946,6 +1100,12 @@ async fn hydrate_admin_application_rows(
         .collect();
 
     let (apps, users_by_id) = batch_load_users_and_apps(ctx, &parts).await?;
+    let app_ids: Vec<i64> = apps.values().map(|a| a.id).collect();
+    let mut answers_by_app_id =
+        crate::models::attendee_application_answers::Model::find_views_by_application_ids(
+            &ctx.db, &app_ids,
+        )
+        .await?;
     let applicant_ids: Vec<i64> = parts.iter().map(|p| p.user_id).collect();
     let attendance_by_user =
         event_check_ins::Model::batch_user_attendance_summaries(&ctx.db, &applicant_ids).await?;
@@ -969,6 +1129,10 @@ async fn hydrate_admin_application_rows(
             .copied()
             .unwrap_or_default();
         let application = apps.get(&part.id).cloned();
+        let answers = application
+            .as_ref()
+            .and_then(|a| answers_by_app_id.remove(&a.id))
+            .unwrap_or_default();
         let reviewer = application
             .as_ref()
             .and_then(|a| a.reviewed_by)
@@ -985,13 +1149,29 @@ async fn hydrate_admin_application_rows(
             settings.participation.pending_review_threshold_hours,
         );
 
-        let (can_approve, approve_blocked_reason) =
-            compute_review_hints(actor, &applicant, &part, &event, now);
-        let can_reject = can_reject_application(actor, applicant.id, &part, &event);
+        let actor_email_verified = actor.role == Role::Admin || staff_role.is_some();
+        let (can_approve, approve_blocked_reason) = compute_review_hints_for_event(
+            actor,
+            actor_email_verified,
+            staff_role,
+            &applicant,
+            &part,
+            &event,
+            now,
+        );
+        let can_reject = can_reject_application_for_event(
+            actor,
+            actor_email_verified,
+            staff_role,
+            applicant.id,
+            &part,
+            &event,
+        );
 
         rows.push(AdminApplicationRow {
             participation: part,
             application,
+            answers,
             event,
             applicant,
             applicant_attendance,
@@ -1011,7 +1191,7 @@ pub async fn admin_get_application(
     actor: &Actor,
     registration_pid: &str,
 ) -> Result<AdminApplicationRow, AppError> {
-    ensure_active_review_admin(actor)?;
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, actor).await?;
     let settings = AppSettings::get(ctx)?;
     let pid = parse_pid(registration_pid)?;
 
@@ -1025,7 +1205,21 @@ pub async fn admin_get_application(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    let mut rows = hydrate_admin_application_rows(ctx, actor, &settings, vec![part]).await?;
+    let event = events::Entity::find_by_id(part.event_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let staff_role = event_staff::require_event_access(
+        &ctx.db,
+        event.id,
+        event.status_enum()?,
+        actor,
+        EventStaffRole::CoOrganizer,
+    )
+    .await?;
+
+    let mut rows =
+        hydrate_admin_application_rows(ctx, actor, staff_role, &settings, vec![part]).await?;
     rows.pop()
         .ok_or_else(|| AppError::Internal("admin_get_application hydration empty".into()))
 }

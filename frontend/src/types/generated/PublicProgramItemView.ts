@@ -5,4 +5,4 @@ import type { SharedSlideProgramView } from "./SharedSlideProgramView";
 /**
  * Public program item view (API-16).
  */
-export type PublicProgramItemView = { submission_id: string, topic_title: string, topic_description: string | null, tags: Array<string>, estimated_duration_minutes: number | null, session_starts_at: string | null, session_ends_at: string | null, session_room: string | null, display_order: number, speaker: PublicProgramSpeakerView, shared_slide: SharedSlideProgramView | null, };
+export type PublicProgramItemView = { submission_id: string, topic_title: string, topic_description: string | null, tags: Array<string>, estimated_duration_minutes: number | null, session_starts_at: string | null, session_ends_at: string | null, session_room: string | null, display_order: number, speaker: PublicProgramSpeakerView, shared_slide: SharedSlideProgramView | null, recording_url: string | null, repo_url: string | null, };

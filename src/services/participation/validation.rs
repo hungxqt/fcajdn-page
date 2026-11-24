@@ -4,10 +4,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
-    authz::{policies, AccountStatus, Actor},
-    errors::AppError,
-    extractors::valid_json::clean_multi_line,
-    models::events::EventStatus,
+    errors::AppError, extractors::valid_json::clean_multi_line, models::events::EventStatus,
     settings::RegistrationSettings,
 };
 
@@ -170,15 +167,6 @@ pub(crate) fn normalize_required_review_note(
         ));
     }
     Ok(cleaned)
-}
-
-pub(super) fn ensure_active_review_admin(actor: &Actor) -> Result<(), AppError> {
-    if !policies::can_review_attendee_applications(actor.role)
-        || actor.status != AccountStatus::Active
-    {
-        return Err(AppError::Forbidden);
-    }
-    Ok(())
 }
 
 pub(super) fn validate_batch_registration_ids(

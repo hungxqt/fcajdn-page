@@ -466,4 +466,30 @@ impl Model {
     }
 }
 
+pub const CHECK_IN_SYNC_GRACE_HOURS: i64 = 24;
+pub const MAX_CHECK_IN_SYNC_BATCH: usize = 500;
+
+/// Lowercase hex SHA-256 of a canonical uppercase 20-char `ticket_code` for PII-free offline packs.
+#[must_use]
+pub fn hash_ticket_code(ticket_code: &str) -> String {
+    use sha2::{Digest, Sha256};
+
+    hex::encode(Sha256::digest(ticket_code.as_bytes()))
+}
+
+/// Offline check-in window & post-end sync grace bounds:
+/// `(check_in_opens_at = starts_at - 2h, check_in_closes_at = ends_at, sync_closes_at = ends_at + 24h)`.
+#[must_use]
+pub fn check_in_pack_window_bounds(
+    event: &events::Model,
+) -> (
+    chrono::DateTime<chrono::Utc>,
+    chrono::DateTime<chrono::Utc>,
+    chrono::DateTime<chrono::Utc>,
+) {
+    let (opens_at, closes_at) = check_in_window_bounds(event);
+    let sync_closes_at = closes_at + chrono::Duration::hours(CHECK_IN_SYNC_GRACE_HOURS);
+    (opens_at, closes_at, sync_closes_at)
+}
+
 impl Entity {}

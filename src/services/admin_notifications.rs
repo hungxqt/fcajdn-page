@@ -7,14 +7,17 @@ use loco_rs::{
     app::AppContext, controller::views::pagination::PagerMeta, model::query::PageResponse,
 };
 use sea_orm::{
-    sea_query::NullOrdering, ColumnTrait, EntityTrait, Order, QueryFilter, QueryOrder, QuerySelect,
+    sea_query::{Expr, NullOrdering},
+    ColumnTrait, EntityTrait, Order, QueryFilter, QueryOrder, QuerySelect,
 };
 use uuid::Uuid;
 
 use crate::{
     authz::Actor,
     errors::AppError,
-    extractors::listing::{invalid_sort, PageParams},
+    extractors::listing::{
+        invalid_sort, reject_cursor_with_explicit_page, CursorScope, PageParams, TimeIdCursor,
+    },
     models::{
         _entities::{email_notifications, events, outbox_events},
         email_notifications::{
@@ -22,7 +25,8 @@ use crate::{
         },
         outbox_events::event_published_dedupe_key,
     },
-    services::{email_notifications as emails, fetch_page},
+    services::{email_notifications as emails, fetch_cursor_page, fetch_page},
+    views::common::{CursorPageMeta, ListMeta},
 };
 
 fn require_admin(actor: &Actor) -> Result<(), AppError> {
@@ -206,6 +210,29 @@ pub struct EmailPage {
     pub events: HashMap<i64, EventRef>,
 }
 
+/// Keyset or offset page of emails with batch-loaded event references (`API-47`).
+pub struct EmailCursorPage {
+    pub rows: Vec<Email>,
+    pub meta: ListMeta,
+    pub next_cursor: Option<String>,
+    pub events: HashMap<i64, EventRef>,
+}
+
+fn encode_email_cursor(email: &Email, sort: EmailSort) -> Option<String> {
+    let (scope, ts) = match sort {
+        EmailSort::CreatedAtDesc => (CursorScope::EmailCreatedAt, email.created_at.to_utc()),
+        EmailSort::FailedAtDesc => (CursorScope::EmailFailedAt, email.failed_at?.to_utc()),
+    };
+    Some(
+        TimeIdCursor {
+            scope,
+            timestamp: ts,
+            id: email.id,
+        }
+        .encode(),
+    )
+}
+
 /// `GET /admin/email-notifications`.
 ///
 /// # Errors
@@ -216,7 +243,64 @@ pub async fn list_emails(
     filter: &EmailFilter,
     page: &PageParams,
 ) -> Result<EmailPage, AppError> {
+    let res = list_emails_with_cursor(ctx, actor, filter, page, None).await?;
+    let meta = match res.meta {
+        ListMeta::Page(m) => PagerMeta {
+            page: m.page,
+            page_size: m.page_size,
+            total_pages: m.total_pages,
+            total_items: m.total_items,
+        },
+        ListMeta::Cursor(c) => PagerMeta {
+            page: page.page,
+            page_size: c.page_size,
+            total_pages: 0,
+            total_items: 0,
+        },
+    };
+    Ok(EmailPage {
+        page: PageResponse {
+            page: res.rows,
+            meta,
+        },
+        events: res.events,
+    })
+}
+
+/// `GET /admin/email-notifications` (`API-47`) supporting optional keyset `cursor` (skipping `COUNT(*)`).
+///
+/// # Errors
+/// `forbidden`, `validation_failed`, database errors.
+pub async fn list_emails_with_cursor(
+    ctx: &AppContext,
+    actor: &Actor,
+    filter: &EmailFilter,
+    page: &PageParams,
+    cursor: Option<&str>,
+) -> Result<EmailCursorPage, AppError> {
     require_admin(actor)?;
+    let trimmed_cursor = cursor.map(str::trim).filter(|s| !s.is_empty());
+    reject_cursor_with_explicit_page(trimmed_cursor, page.page)?;
+
+    let decoded_cursor = if let Some(raw) = trimmed_cursor {
+        let scope = match filter.sort {
+            EmailSort::CreatedAtDesc => CursorScope::EmailCreatedAt,
+            EmailSort::FailedAtDesc => {
+                if filter.status != EmailStatusFilter::Specific(EmailStatus::Failed) {
+                    return Err(AppError::validation(
+                        "cursor",
+                        "cursor_unsupported_for_sort",
+                        "Cursor cho sort=-failed_at chỉ hỗ trợ khi status=failed.",
+                    ));
+                }
+                CursorScope::EmailFailedAt
+            }
+        };
+        Some(TimeIdCursor::decode(raw, scope)?)
+    } else {
+        None
+    };
+
     let mut select = email_notifications::Entity::find();
     if let EmailStatusFilter::Specific(st) = filter.status {
         select = select.filter(email_notifications::Column::Status.eq(st.as_str()));
@@ -230,22 +314,49 @@ pub async fn list_emails(
             .one(&ctx.db)
             .await?;
         let Some(event) = event else {
-            // An unknown event has no emails.
-            return Ok(EmailPage {
-                page: PageResponse {
-                    page: Vec::new(),
-                    meta: PagerMeta {
-                        page: page.page,
-                        page_size: page.page_size,
-                        total_pages: 0,
-                        total_items: 0,
-                    },
-                },
+            let meta = if decoded_cursor.is_some() {
+                ListMeta::Cursor(CursorPageMeta {
+                    page_size: page.page_size,
+                    has_more: false,
+                })
+            } else {
+                ListMeta::from(PagerMeta {
+                    page: page.page,
+                    page_size: page.page_size,
+                    total_pages: 0,
+                    total_items: 0,
+                })
+            };
+            return Ok(EmailCursorPage {
+                rows: Vec::new(),
+                meta,
+                next_cursor: None,
                 events: HashMap::new(),
             });
         };
         select = select.filter(email_notifications::Column::EventId.eq(event.id));
     }
+
+    if let Some(cur) = decoded_cursor {
+        let pred = match filter.sort {
+            EmailSort::CreatedAtDesc => Expr::cust_with_values(
+                r#"("email_notifications"."created_at", "email_notifications"."id") < ($1, $2)"#,
+                [
+                    sea_orm::Value::from(cur.timestamp.fixed_offset()),
+                    sea_orm::Value::from(cur.id),
+                ],
+            ),
+            EmailSort::FailedAtDesc => Expr::cust_with_values(
+                r#"("email_notifications"."failed_at", "email_notifications"."id") < ($1, $2)"#,
+                [
+                    sea_orm::Value::from(cur.timestamp.fixed_offset()),
+                    sea_orm::Value::from(cur.id),
+                ],
+            ),
+        };
+        select = select.filter(pred);
+    }
+
     let select = match filter.sort {
         EmailSort::CreatedAtDesc => select
             .order_by_desc(email_notifications::Column::CreatedAt)
@@ -258,8 +369,30 @@ pub async fn list_emails(
             )
             .order_by_desc(email_notifications::Column::Id),
     };
-    let page = fetch_page(&ctx.db, select, page).await?;
-    let mut ids: Vec<i64> = page.page.iter().filter_map(|e| e.event_id).collect();
+
+    let (rows, meta, next_cursor) = if decoded_cursor.is_some() {
+        let (rows, cmeta, next_cursor) =
+            fetch_cursor_page(&ctx.db, select, page.page_size, |last| {
+                encode_email_cursor(last, filter.sort)
+            })
+            .await?;
+        (rows, ListMeta::Cursor(cmeta), next_cursor)
+    } else {
+        let fetched = fetch_page(&ctx.db, select, page).await?;
+        let offset_rows = page.page.saturating_sub(1).saturating_mul(page.page_size);
+        let seen = offset_rows.saturating_add(u64::try_from(fetched.page.len()).unwrap_or(0));
+        let next_cursor = if seen < fetched.meta.total_items {
+            fetched
+                .page
+                .last()
+                .and_then(|last| encode_email_cursor(last, filter.sort))
+        } else {
+            None
+        };
+        (fetched.page, ListMeta::from(fetched.meta), next_cursor)
+    };
+
+    let mut ids: Vec<i64> = rows.iter().filter_map(|e| e.event_id).collect();
     ids.sort_unstable();
     ids.dedup();
     let events = if ids.is_empty() {
@@ -273,7 +406,12 @@ pub async fn list_emails(
             .map(|e| (e.id, (e.pid, e.title)))
             .collect()
     };
-    Ok(EmailPage { page, events })
+    Ok(EmailCursorPage {
+        rows,
+        meta,
+        next_cursor,
+        events,
+    })
 }
 
 /// `POST /admin/email-notifications/{id}/retry`: the reset row (`pending`, see

@@ -1,10 +1,10 @@
-//! Client IP visibility behind the reverse proxy (design 11.10).
+//! Client IP visibility and rate-limit key derivation behind the reverse proxy (design 11.10,
+//! Wave 4 Finding 28).
 //!
 //! With `server.middlewares.remote_ip` enabled, Loco resolves the client address from the one
-//! header the trusted proxy sets. Nothing in the app reads it (rate limiting is at the edge), so
-//! this middleware makes the resolved address observable: one `debug`-level event per request
-//! (silent at the production `info` level). Set `LOG_LEVEL=debug` on a single container to
-//! verify that the proxy forwards the real client address and not its own.
+//! header the trusted proxy sets (`RightmostXForwardedFor` in production/test, `ConnectInfo` in
+//! development). [`crate::services::http_rate_limit`] reads `RemoteIP` after IPv4 / `/64` IPv6
+//! normalization and HMAC blinding; this middleware logs the resolved address at `debug` level.
 
 use axum::{extract::Request, middleware::Next, response::Response, Router as AXRouter};
 use loco_rs::{
@@ -70,5 +70,8 @@ pub fn middleware_stack(ctx: &AppContext) -> Vec<Box<dyn MiddlewareLayer>> {
         "logger",
         Box::new(crate::request_log::SafeRequestLog::new(ctx)),
     );
+    // Finding 26: Loco applies middleware_stack LIFO, so pushing last makes HttpMetricsLayer
+    // outermost on the wire (capturing `catch_panic` 500s and `limit_payload` 413s).
+    stack.push(Box::new(crate::http_metrics::HttpMetricsLayer));
     stack
 }

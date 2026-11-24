@@ -1,4 +1,4 @@
-import { Share2, Trash2 } from 'lucide-react';
+import { Lock, Share2, Trash2 } from 'lucide-react';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
 import { Badge, Card } from '../../../components/ui/Card';
@@ -17,7 +17,9 @@ export function SubmissionSchedulePanel({
   const { submission, eventTimezone, eventStartsAt, eventEndsAt, handleSaveSchedule, sessionStartsAt,
     setSessionStartsAt, sessionEndsAt, setSessionEndsAt, sessionRoom, setSessionRoom, displayOrderStr,
     setDisplayOrderStr, scheduleFieldErrors, savingSchedule, handleClearScheduleSlot,
-    savingSlideApproval, handleToggleAdminSlideApproval, markScheduleEdited } = c;
+    savingSlideApproval, handleToggleAdminSlideApproval, markScheduleEdited,
+    recordingUrl, setRecordingUrl, repoUrl, setRepoUrl, resourcesLocked, setResourcesLocked,
+    resourceFieldErrors, savingResources, handleSaveResources } = c;
   const {
     canClearSlot,
     speakerOptIn,
@@ -25,6 +27,7 @@ export function SubmissionSchedulePanel({
     hasActiveFile,
     canApproveSlides,
     isEventPublished,
+    isEventPublishedOrCompleted,
     isSelfSubmission,
   } = d;
   if (!submission) return null;
@@ -204,6 +207,67 @@ export function SubmissionSchedulePanel({
               </Button>
             )}
           </div>
+        </div>
+
+        <hr className="divider" />
+
+        <div>
+          <h3 className="section-title mb-1">Talk recording &amp; repository links</h3>
+          <p className="text-sm text-subtle m-0">
+            Organizers can add, curate, or lock verified https:// recording and companion code
+            links even after the event is marked completed.
+          </p>
+
+          <form className="form-stack mt-4" onSubmit={handleSaveResources} noValidate>
+            <div className="grid-2">
+              <TextInput
+                id="admin-talk-recording-url"
+                type="url"
+                label="Recording URL (optional)"
+                maxLength={2048}
+                placeholder="https://video.example.org/..."
+                disabled={!isEventPublishedOrCompleted || savingResources}
+                value={recordingUrl}
+                onChange={(e) => setRecordingUrl(e.target.value)}
+                error={resourceFieldErrors.recording_url}
+              />
+
+              <TextInput
+                id="admin-talk-repo-url"
+                type="url"
+                label="Repository / companion URL (optional)"
+                maxLength={2048}
+                placeholder="https://github.com/..."
+                disabled={!isEventPublishedOrCompleted || savingResources}
+                value={repoUrl}
+                onChange={(e) => setRepoUrl(e.target.value)}
+                error={resourceFieldErrors.repo_url}
+              />
+            </div>
+
+            <label className="ui-flex items-center gap-2 text-sm text-text-default cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={resourcesLocked}
+                disabled={!isEventPublishedOrCompleted || savingResources}
+                onChange={(e) => setResourcesLocked(e.target.checked)}
+              />
+              <Lock size={14} aria-hidden="true" />
+              <span>Lock speaker from editing recording &amp; repository links</span>
+            </label>
+
+            <div>
+              <Button
+                type="submit"
+                variant="outline"
+                size="sm"
+                disabled={!isEventPublishedOrCompleted || savingResources}
+                loading={savingResources}
+              >
+                Save talk resources
+              </Button>
+            </div>
+          </form>
         </div>
       </Card>
     ) : null}

@@ -22,6 +22,7 @@ import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateName, validatePassword } from '../../lib/validation';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import type {
   EmailOwnershipPolicyView,
   LoginResponse,
@@ -69,6 +70,20 @@ export function AccountPage() {
 
   const [logoutAllOpen, setLogoutAllOpen] = useState(false);
   const [loggingOutAll, setLoggingOutAll] = useState(false);
+  const [applicantProfileDirty, setApplicantProfileDirty] = useState(false);
+  const [speakerProfileDirty, setSpeakerProfileDirty] = useState(false);
+
+  const accountDirty = Boolean(
+    user &&
+      (name !== user.name ||
+        currentPassword !== '' ||
+        newPassword !== '' ||
+        applicantProfileDirty ||
+        speakerProfileDirty),
+  );
+  const { dialog: unsavedDialog, bypassNextNavigation } = useUnsavedChangesGuard(
+    accountDirty && !loggingOutAll,
+  );
 
   const loadPolicy = useCallback(async (externalSignal?: AbortSignal) => {
     policyControllerRef.current?.abort();
@@ -207,6 +222,7 @@ export function AccountPage() {
 
   const handleLogoutAll = async () => {
     setLoggingOutAll(true);
+    bypassNextNavigation();
     await logoutAll();
     navigate('/login');
   };
@@ -271,12 +287,17 @@ export function AccountPage() {
           </div>
         </form>
       </Card>
-      <ApplicantProfileSection incomplete={searchParams.get('incomplete') === '1'} next={searchParams.get('next')} />
+      <ApplicantProfileSection
+        incomplete={searchParams.get('incomplete') === '1'}
+        next={searchParams.get('next')}
+        onDirtyChange={setApplicantProfileDirty}
+      />
       <AvatarEditor />
       <SpeakerProfileCard
         key={user?.id ?? 'anon'}
         user={user}
         onUserUpdated={setUserDirectly}
+        onDirtyChange={setSpeakerProfileDirty}
       />
       </section>
 
@@ -463,6 +484,7 @@ export function AccountPage() {
           All current sign-in tokens will be invalidated immediately, and you will need to sign in again.
         </p>
       </Modal>
+      {unsavedDialog}
       </div>
     </AccountFrame>
   );

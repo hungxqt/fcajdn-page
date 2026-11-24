@@ -20,7 +20,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
-    authz::{policies, AccountStatus, Actor},
+    authz::{policies, AccountStatus, Actor, EventStaffRole},
     errors::AppError,
     extractors::valid_json::clean_multi_line,
     models::{
@@ -29,7 +29,7 @@ use crate::{
         events::{self, EventStatus},
         speaker_session_feedbacks::{self, AdminSessionFeedbackRow, AnonymizedSpeakerCommentRow},
     },
-    services::begin_locking_tx,
+    services::{begin_locking_tx, event_staff},
     settings::{AppSettings, FeedbackSettings},
 };
 
@@ -625,15 +625,21 @@ pub async fn admin_event_feedback_summary(
     actor: &Actor,
     event_pid_str: &str,
 ) -> Result<AdminEventFeedbackSummary, AppError> {
-    if !policies::can_manage_events(actor.role, actor.status) {
-        return Err(AppError::Forbidden);
-    }
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, actor).await?;
     let event_pid = parse_pid(event_pid_str)?;
     let event = events::Entity::find()
         .filter(events::Column::Pid.eq(event_pid))
         .one(&ctx.db)
         .await?
         .ok_or(AppError::NotFound)?;
+    let _ = event_staff::require_event_access(
+        &ctx.db,
+        event.id,
+        event.status_enum()?,
+        actor,
+        EventStaffRole::CoOrganizer,
+    )
+    .await?;
 
     let overall = event_feedbacks::Model::aggregate_for_event(&ctx.db, event.id).await?;
 
@@ -812,9 +818,7 @@ pub async fn admin_list_event_feedback(
     event_pid_str: &str,
     params: AdminFeedbackListParams<'_>,
 ) -> Result<PageResponse<AdminFeedbackRow>, AppError> {
-    if !policies::can_manage_events(actor.role, actor.status) {
-        return Err(AppError::Forbidden);
-    }
+    event_staff::ensure_organizer_or_admin_candidate(&ctx.db, actor).await?;
     let scope = AdminFeedbackScope::parse(params.scope)?;
     let submission_pid = parse_optional_submission_pid(params.submission_id)?;
     let rating_filter = parse_optional_rating_filter(params.rating)?;
@@ -832,6 +836,14 @@ pub async fn admin_list_event_feedback(
         .one(&ctx.db)
         .await?
         .ok_or(AppError::NotFound)?;
+    let _ = event_staff::require_event_access(
+        &ctx.db,
+        event.id,
+        event.status_enum()?,
+        actor,
+        EventStaffRole::CoOrganizer,
+    )
+    .await?;
 
     match scope {
         AdminFeedbackScope::Event => {

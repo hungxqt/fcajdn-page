@@ -31,6 +31,7 @@ export function CheckInResult({
   if (outcome.kind === 'response') {
     const { response } = outcome;
     const isNew = response.result === 'checked_in';
+    const isOfflineQueued = response.check_in.id.startsWith('offline-');
     const time = formatEventDateTime(response.check_in.checked_in_at);
     const sentence = isNew
       ? `${response.participant.name} checked in at ${time}`
@@ -48,6 +49,7 @@ export function CheckInResult({
           <div className="ui-flex ui-items-center ui-gap-3 ui-text-sm text-text-strong">
             {isNew ? <CheckCircle2 className="size-6 shrink-0" aria-hidden="true" /> : <AlertTriangle className="size-6 shrink-0" aria-hidden="true" />}
             <strong>{sentence}</strong>
+            {isOfflineQueued ? <Badge tone="outline">Queued offline</Badge> : null}
           </div>
         </aside>
       );
@@ -71,6 +73,7 @@ export function CheckInResult({
             <div className="ui-mt-2 ui-flex ui-flex-wrap ui-items-center ui-gap-2">
               <span className="ui-font-semibold text-text-strong">{response.participant.name}</span>
               <Badge tone="ink">{participationRoleLabel(response.participant.type)}</Badge>
+              {isOfflineQueued ? <Badge tone="outline">Queued offline · pending sync</Badge> : null}
             </div>
           </div>
         </div>

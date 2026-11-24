@@ -12,11 +12,13 @@ import {
   AdminTableRegion,
 } from "../../components/admin/AdminPage";
 import { Alert } from "../../components/ui/Alert";
+import { AdminEmailSuppressionsPanel } from "../../components/ui/AdminEmailSuppressionsPanel";
 import { Button } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Card";
 import { EmptyState, LoadingState } from "../../components/ui/Feedback";
 import { NativeSelect } from "../../components/ui/NativeSelect";
 import { Pagination } from "../../components/ui/Pagination";
+import { Toggle } from "../../components/ui/Toggle";
 import {
   Table,
   TableBody,
@@ -58,6 +60,8 @@ export function AdminNotificationsPage() {
   const status = searchParams.get("status") || "all";
   const notificationType = searchParams.get("notification_type") || "";
   const eventIdFilter = searchParams.get("event_id") || "";
+  const activeView = searchParams.get("view") === "suppressions" ? "suppressions" : "emails";
+  const [activeSuppressionCount, setActiveSuppressionCount] = useState<number | null>(null);
   const page = Math.max(1, Number(searchParams.get("page") || "1") || 1);
   const [result, setResult] = useState<ListResponse<AdminEmailView> | null>(
     null,
@@ -140,15 +144,22 @@ export function AdminNotificationsPage() {
     <AdminPage>
       <AdminPageHeader
         title="Email delivery monitoring"
-        description="Track delivery status, send emails manually, and requeue finished emails for resend."
+        description="Track delivery status, send emails manually, requeue finished emails, and review bounce/complaint suppressions."
         meta={
-          result ? (
+          activeView === "emails" && result ? (
             <>
               Total:{" "}
               <strong className="text-text-strong">
                 {result.meta.total_items}
               </strong>{" "}
               email
+            </>
+          ) : activeView === "suppressions" && activeSuppressionCount !== null ? (
+            <>
+              Active suppressions:{" "}
+              <strong className="text-text-strong tabular-nums">
+                {activeSuppressionCount}
+              </strong>
             </>
           ) : undefined
         }
@@ -159,6 +170,33 @@ export function AdminNotificationsPage() {
           </Button>
         }
       />
+
+      <div className="ui-flex ui-gap-1 w-max rounded-lg bg-surface-muted p-1" role="tablist" aria-label="Notification monitoring views">
+        <Toggle
+          role="tab"
+          variant="tab"
+          selected={activeView === "emails"}
+          aria-selected={activeView === "emails"}
+          onClick={() => updateParam("view", "")}
+        >
+          Email delivery log
+        </Toggle>
+        <Toggle
+          role="tab"
+          variant="tab"
+          selected={activeView === "suppressions"}
+          aria-selected={activeView === "suppressions"}
+          onClick={() => updateParam("view", "suppressions")}
+        >
+          Suppressed addresses
+          {activeSuppressionCount !== null ? ` (${activeSuppressionCount})` : ""}
+        </Toggle>
+      </div>
+
+      {activeView === "suppressions" ? (
+        <AdminEmailSuppressionsPanel onSummaryChange={setActiveSuppressionCount} />
+      ) : (
+        <>
       <AdminFilterBar>
         <AdminFilterField label="Status" htmlFor="notification-status">
           <NativeSelect
@@ -380,6 +418,8 @@ export function AdminNotificationsPage() {
             meta={result.meta}
             onPageChange={(p) => updateParam("page", String(p))}
           />
+        </>
+      )}
         </>
       )}
       <ManualEmailModal

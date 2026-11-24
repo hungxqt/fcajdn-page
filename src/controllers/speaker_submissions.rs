@@ -21,7 +21,10 @@ use crate::{
         },
     },
     services::{
-        speaker_submissions::{self, MySubmissionsFilter, NewProposalInput, UpdateProposalInput},
+        http_rate_limit::{self, RateLimitScope},
+        speaker_submissions::{
+            self, MySubmissionsFilter, NewProposalInput, SpeakerResourcesPatch, UpdateProposalInput,
+        },
         submission_files::{self, InitUploadInput},
     },
     views::{
@@ -114,6 +117,21 @@ pub struct UpdateSlideSharingParams {
     pub speaker_share_slides: bool,
 }
 
+#[derive(Debug, Default, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateResourcesParams {
+    #[serde(
+        default,
+        deserialize_with = "crate::extractors::valid_json::single_line_nonempty_double_option"
+    )]
+    pub recording_url: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::extractors::valid_json::single_line_nonempty_double_option"
+    )]
+    pub repo_url: Option<Option<String>>,
+}
+
 #[derive(Debug, Deserialize, Validate)]
 pub struct ListMySubmissionsQuery {
     pub status: Option<String>,
@@ -157,6 +175,15 @@ async fn create(
     Path(event_id): Path<String>,
     ValidJson(params): ValidJson<CreateSubmissionParams>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        current.actor.id,
+        RateLimitScope::RegistrationsAndSubmissions,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     let (submission, participation, event, attendee_result) = speaker_submissions::submit_proposal(
         &ctx,
         &current.actor,
@@ -230,6 +257,15 @@ async fn update(
     Path(id): Path<String>,
     ValidJson(params): ValidJson<UpdateSubmissionParams>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        current.actor.id,
+        RateLimitScope::RegistrationsAndSubmissions,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     if let Some(Some(desc)) = &params.topic_description {
         if desc.chars().count() > 5000 {
             return Err(AppError::validation(
@@ -299,6 +335,15 @@ async fn update_slide_sharing(
     Path(id): Path<String>,
     ValidJson(params): ValidJson<UpdateSlideSharingParams>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        current.actor.id,
+        RateLimitScope::RegistrationsAndSubmissions,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     let (sub, part, event) = speaker_submissions::update_owner_slide_sharing(
         &ctx,
         &current.actor,
@@ -310,13 +355,52 @@ async fn update_slide_sharing(
     format::json(SpeakerSubmissionView::new(&sub, &part, &event).with_file(active_file.as_ref()))
 }
 
-/// `POST /api/v1/me/speaker-submissions/{id}/withdraw` (API-25).
+/// `PATCH /api/v1/me/speaker-submissions/{id}/resources` (`API-129`).
+#[debug_handler]
+async fn update_resources(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    Path(id): Path<String>,
+    ValidJson(params): ValidJson<UpdateResourcesParams>,
+) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        current.actor.id,
+        RateLimitScope::RegistrationsAndSubmissions,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
+    let (sub, part, event) = speaker_submissions::update_owner_resources(
+        &ctx,
+        &current.actor,
+        &id,
+        SpeakerResourcesPatch {
+            recording_url: params.recording_url,
+            repo_url: params.repo_url,
+        },
+    )
+    .await?;
+    let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
+    format::json(SpeakerSubmissionView::new(&sub, &part, &event).with_file(active_file.as_ref()))
+}
+
 #[debug_handler]
 async fn withdraw(
     State(ctx): State<AppContext>,
     current: CurrentUser,
     Path(id): Path<String>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        current.actor.id,
+        RateLimitScope::RegistrationsAndSubmissions,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     let (sub, part, event) =
         speaker_submissions::withdraw_proposal(&ctx, &current.actor, &id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
@@ -330,6 +414,15 @@ async fn resubmit(
     current: CurrentUser,
     Path(id): Path<String>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        current.actor.id,
+        RateLimitScope::RegistrationsAndSubmissions,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     let (sub, part, event) =
         speaker_submissions::resubmit_proposal(&ctx, &current.actor, &id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
@@ -425,6 +518,7 @@ pub fn me_routes() -> Routes {
         .add("/{id}", get(show))
         .add("/{id}", patch(update))
         .add("/{id}/slide-sharing", patch(update_slide_sharing))
+        .add("/{id}/resources", patch(update_resources))
         .add("/{id}/withdraw", post(withdraw))
         .add("/{id}/resubmit", post(resubmit))
         .add("/{id}/files", post(init_upload))

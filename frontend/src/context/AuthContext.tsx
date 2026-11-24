@@ -13,6 +13,7 @@ import {
   ApiError,
   setAdminMfaRequiredHandler,
   setUnauthorizedHandler,
+  triggerOfflineCheckInClear,
 } from '../lib/api';
 import {
   clearAvatarCache,
@@ -148,6 +149,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     purgeLegacyAuthStorage();
     clearAvatarCache();
     clearPendingAvatarAttempt();
+    triggerOfflineCheckInClear();
     updateSessionError(null);
     applyUserState(null);
   }, [applyUserState, cancelPendingMeFetch, updateSessionError]);
@@ -195,6 +197,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         purgeLegacyAuthStorage();
         clearAvatarCache();
         clearPendingAvatarAttempt();
+        triggerOfflineCheckInClear();
         updateSessionError(null);
         applyUserState(null);
         setDeactivatedReason(null);
@@ -206,6 +209,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         purgeLegacyAuthStorage();
         clearAvatarCache();
         clearPendingAvatarAttempt();
+        triggerOfflineCheckInClear();
         updateSessionError(null);
         applyUserState(null);
         setSuspendedReason(null);
@@ -230,6 +234,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         purgeLegacyAuthStorage();
         clearAvatarCache();
         clearPendingAvatarAttempt();
+        triggerOfflineCheckInClear();
         updateSessionError(null);
         applyUserState(null);
         setDeactivatedReason(null);
@@ -241,6 +246,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         purgeLegacyAuthStorage();
         clearAvatarCache();
         clearPendingAvatarAttempt();
+        triggerOfflineCheckInClear();
         updateSessionError(null);
         applyUserState(null);
         setSuspendedReason(null);
@@ -251,6 +257,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearCsrfToken();
         purgeLegacyAuthStorage();
         clearAvatarCache();
+        triggerOfflineCheckInClear();
         updateSessionError(null);
         applyUserState(null);
         return null;
@@ -282,6 +289,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearCsrfToken();
       purgeLegacyAuthStorage();
       clearAvatarCache();
+      triggerOfflineCheckInClear();
       updateSessionError(null);
       applyUserState(null);
       postAuthBroadcast({ type: 'logout' });

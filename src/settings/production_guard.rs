@@ -7,10 +7,12 @@ use loco_rs::{
 
 use super::{
     auth_session::{CookieSameSite, MIN_PRODUCTION_CSRF_SECRET_LEN},
+    http_rate_limit::MIN_PRODUCTION_RATE_LIMIT_KEY_SECRET_LEN,
+    metrics::MIN_PRODUCTION_METRICS_SCRAPE_TOKEN_LEN,
     notifications::MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN,
     storage_assets::{parse_endpoint_host_port, parse_origin},
     wipe_bytes, AppSettings, AuthSessionSettings, DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER,
-    MFA_KEY_BYTES, TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER,
+    MFA_KEY_BYTES, MIN_PRODUCTION_WEBHOOK_SECRET_LEN, TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER,
 };
 
 /// What is wrong with production secrets, cookie security, and URLs (empty means all fine).
@@ -228,6 +230,22 @@ pub fn enforce_production(
         &config.storage,
         &settings.submission_files.storage_public_origin,
     ));
+    let scrape_token = settings.metrics.scrape_token.expose().trim();
+    if !scrape_token.is_empty() && scrape_token.len() < MIN_PRODUCTION_METRICS_SCRAPE_TOKEN_LEN {
+        findings.push("METRICS_SCRAPE_TOKEN is shorter than 32 bytes");
+    }
+    if settings.mail.webhook_enabled
+        && settings.mail.webhook_secret.expose().trim().len() < MIN_PRODUCTION_WEBHOOK_SECRET_LEN
+    {
+        findings.push("MAIL_WEBHOOK_SECRET is shorter than 32 bytes");
+    }
+    if !settings.http_rate_limit.enabled {
+        findings.push("http_rate_limit.enabled must be true in production");
+    }
+    let rl_key_secret = settings.http_rate_limit.key_secret.expose().trim();
+    if !rl_key_secret.is_empty() && rl_key_secret.len() < MIN_PRODUCTION_RATE_LIMIT_KEY_SECRET_LEN {
+        findings.push("RATE_LIMIT_KEY_SECRET is shorter than 32 bytes");
+    }
     if findings.is_empty() {
         return Ok(());
     }
@@ -466,5 +484,28 @@ mod tests {
             .expect_err("fallback must be disabled when static is enabled")
             .to_string();
         assert!(err.contains("fallback must be disabled"), "{err}");
+        cfg.server.middlewares.static_assets = None;
+
+        strong.metrics.scrape_token = Secret::new("too-short-metrics-token");
+        let err = enforce_production(&Environment::Production, &cfg, &strong)
+            .expect_err("short metrics scrape token must be refused")
+            .to_string();
+        assert!(err.contains("METRICS_SCRAPE_TOKEN"), "{err}");
+        assert!(!err.contains("too-short-metrics-token"), "{err}");
+        strong.metrics.scrape_token = Secret::default();
+
+        strong.http_rate_limit.key_secret = Secret::new("short-rl-key");
+        let err = enforce_production(&Environment::Production, &cfg, &strong)
+            .expect_err("short RATE_LIMIT_KEY_SECRET must be refused")
+            .to_string();
+        assert!(err.contains("RATE_LIMIT_KEY_SECRET"), "{err}");
+        assert!(!err.contains("short-rl-key"), "{err}");
+        strong.http_rate_limit.key_secret = Secret::default();
+
+        strong.http_rate_limit.enabled = false;
+        let err = enforce_production(&Environment::Production, &cfg, &strong)
+            .expect_err("disabled http_rate_limit must be refused in production")
+            .to_string();
+        assert!(err.contains("http_rate_limit.enabled"), "{err}");
     }
 }

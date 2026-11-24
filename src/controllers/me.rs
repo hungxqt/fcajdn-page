@@ -27,7 +27,11 @@ use crate::{
             NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, PROFILE_URL_MAX_LENGTH,
         },
     },
-    services::{cookies, email_ownership_policies, identity, totp_mfa},
+    services::{
+        cookies, email_ownership_policies,
+        http_rate_limit::{self, RateLimitScope},
+        identity, totp_mfa,
+    },
     settings::AppSettings,
     views::{
         auth::{LoginResponse, MessageResponse, TotpEnableResponse, TotpSetupResponse},
@@ -302,6 +306,12 @@ async fn change_password(
     current: CurrentUser,
     ValidJson(params): ValidJson<ChangePasswordParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
     let settings = AppSettings::get(&ctx)?;
     let result = identity::change_password(
         &ctx,
@@ -325,6 +335,12 @@ async fn request_email_ownership(
     current: CurrentUser,
     ValidJson(params): ValidJson<EmailOwnershipRequestParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
     identity::request_email_ownership(
         &ctx,
         &current.actor,
@@ -346,6 +362,12 @@ async fn confirm_email_ownership(
     current: CurrentUser,
     ValidJson(params): ValidJson<EmailOwnershipConfirmParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
     let user = identity::confirm_email_ownership(
         &ctx,
         &current.actor,
@@ -377,6 +399,12 @@ async fn request_email_change(
     current: CurrentUser,
     ValidJson(params): ValidJson<EmailChangeRequestParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
     let settings = AppSettings::get(&ctx)?;
     match identity::request_email_change(
         &ctx,
@@ -411,6 +439,12 @@ async fn confirm_email_change(
     current: CurrentUser,
     ValidJson(params): ValidJson<EmailChangeConfirmParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
     let settings = AppSettings::get(&ctx)?;
     let result = identity::confirm_email_change(
         &ctx,
@@ -452,6 +486,12 @@ async fn deactivate_account(
     current: CurrentUser,
     ValidJson(params): ValidJson<DeactivateAccountParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
     let settings = AppSettings::get(&ctx)?;
     identity::deactivate_account(
         &ctx,
@@ -477,6 +517,12 @@ async fn setup_totp(
     current: CurrentUser,
     ValidJson(params): ValidJson<SetupTotpParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
     let details = totp_mfa::setup_totp(
         &ctx,
         &current.actor,
@@ -496,6 +542,12 @@ async fn enable_totp(
     current: CurrentUser,
     ValidJson(params): ValidJson<EnableTotpParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
     let settings = AppSettings::get(&ctx)?;
     let result = totp_mfa::enable_totp(
         &ctx,
@@ -519,6 +571,12 @@ async fn disable_totp(
     current: CurrentUser,
     ValidJson(params): ValidJson<DisableTotpParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
     let settings = AppSettings::get(&ctx)?;
     let result = totp_mfa::disable_totp(
         &ctx,

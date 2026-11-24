@@ -81,6 +81,8 @@ pub enum AuditAction {
     EventCancelled,
     EventDraftDeleted,
     EventDeleted,
+    EventStaffAssigned,
+    EventStaffRevoked,
     WaitlistPromoted,
     PolicyEmailOwnershipUpdated,
     EventFinalized,
@@ -89,7 +91,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 13] = [
+    pub const ALL: [&'static str; 15] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -98,6 +100,8 @@ impl AuditAction {
         "event.cancelled",
         "event.draft_deleted",
         "event.deleted",
+        "event.staff_assigned",
+        "event.staff_revoked",
         "waitlist.promoted",
         "policy.email_ownership_updated",
         "event.finalized",
@@ -116,6 +120,8 @@ impl AuditAction {
             Self::EventCancelled => "event.cancelled",
             Self::EventDraftDeleted => "event.draft_deleted",
             Self::EventDeleted => "event.deleted",
+            Self::EventStaffAssigned => "event.staff_assigned",
+            Self::EventStaffRevoked => "event.staff_revoked",
             Self::WaitlistPromoted => "waitlist.promoted",
             Self::PolicyEmailOwnershipUpdated => "policy.email_ownership_updated",
             Self::EventFinalized => "event.finalized",
@@ -135,6 +141,8 @@ impl AuditAction {
             | Self::EventCancelled
             | Self::EventDraftDeleted
             | Self::EventDeleted
+            | Self::EventStaffAssigned
+            | Self::EventStaffRevoked
             | Self::EventFinalized => AuditTargetType::Event,
             Self::WaitlistPromoted | Self::AttendeeManuallyAdded | Self::AttendeeRevoked => {
                 AuditTargetType::Registration
@@ -167,6 +175,8 @@ impl FromStr for AuditAction {
             "event.cancelled" => Ok(Self::EventCancelled),
             "event.draft_deleted" => Ok(Self::EventDraftDeleted),
             "event.deleted" => Ok(Self::EventDeleted),
+            "event.staff_assigned" => Ok(Self::EventStaffAssigned),
+            "event.staff_revoked" => Ok(Self::EventStaffRevoked),
             "waitlist.promoted" => Ok(Self::WaitlistPromoted),
             "policy.email_ownership_updated" => Ok(Self::PolicyEmailOwnershipUpdated),
             "event.finalized" => Ok(Self::EventFinalized),
@@ -207,6 +217,17 @@ pub enum AuditPayload {
     EventDeleted {
         title: String,
         previous_status: &'static str,
+    },
+    EventStaffAssigned {
+        staff_assignment_id: Uuid,
+        staff_user_id: Uuid,
+        staff_role: &'static str,
+        previous_staff_role: Option<&'static str>,
+    },
+    EventStaffRevoked {
+        staff_assignment_id: Uuid,
+        staff_user_id: Uuid,
+        staff_role: &'static str,
     },
     WaitlistPromoted {
         event_pid: Uuid,
@@ -249,6 +270,8 @@ impl AuditPayload {
             Self::EventCancelled { .. } => AuditAction::EventCancelled,
             Self::EventDraftDeleted { .. } => AuditAction::EventDraftDeleted,
             Self::EventDeleted { .. } => AuditAction::EventDeleted,
+            Self::EventStaffAssigned { .. } => AuditAction::EventStaffAssigned,
+            Self::EventStaffRevoked { .. } => AuditAction::EventStaffRevoked,
             Self::WaitlistPromoted { .. } => AuditAction::WaitlistPromoted,
             Self::PolicyEmailOwnershipUpdated { .. } => AuditAction::PolicyEmailOwnershipUpdated,
             Self::EventFinalized { .. } => AuditAction::EventFinalized,
@@ -297,6 +320,42 @@ impl AuditPayload {
             } => json!({
                 "title": title,
                 "previous_status": previous_status,
+            }),
+            Self::EventStaffAssigned {
+                staff_assignment_id,
+                staff_user_id,
+                staff_role,
+                previous_staff_role,
+            } => {
+                let mut map = Map::new();
+                map.insert(
+                    "staff_assignment_id".to_string(),
+                    Value::String(staff_assignment_id.to_string()),
+                );
+                map.insert(
+                    "staff_user_id".to_string(),
+                    Value::String(staff_user_id.to_string()),
+                );
+                map.insert(
+                    "staff_role".to_string(),
+                    Value::String(staff_role.to_string()),
+                );
+                if let Some(prev) = previous_staff_role {
+                    map.insert(
+                        "previous_staff_role".to_string(),
+                        Value::String(prev.to_string()),
+                    );
+                }
+                Value::Object(map)
+            }
+            Self::EventStaffRevoked {
+                staff_assignment_id,
+                staff_user_id,
+                staff_role,
+            } => json!({
+                "staff_assignment_id": staff_assignment_id.to_string(),
+                "staff_user_id": staff_user_id.to_string(),
+                "staff_role": staff_role,
             }),
             Self::EventCancelled { title, reason } => json!({
                 "title": title,
@@ -540,6 +599,17 @@ mod tests {
                 title: "Published Meetup".to_string(),
                 previous_status: "published",
             },
+            AuditPayload::EventStaffAssigned {
+                staff_assignment_id: audit_pid,
+                staff_user_id: user_pid,
+                staff_role: "co_organizer",
+                previous_staff_role: Some("check_in_staff"),
+            },
+            AuditPayload::EventStaffRevoked {
+                staff_assignment_id: audit_pid,
+                staff_user_id: user_pid,
+                staff_role: "co_organizer",
+            },
             AuditPayload::WaitlistPromoted {
                 event_pid,
                 applicant_user_id: user_pid,
@@ -626,7 +696,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 13);
+        assert_eq!(AuditAction::ALL.len(), 15);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

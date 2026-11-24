@@ -12,7 +12,10 @@ use validator::Validate;
 
 use crate::{
     extractors::{current_user::CurrentUser, valid_json::ValidJson},
-    services::feedback,
+    services::{
+        feedback,
+        http_rate_limit::{self, RateLimitScope},
+    },
     views::{
         feedback::{
             MyEventFeedbackStateView, OwnEventFeedbackView, OwnSessionFeedbackView,
@@ -57,6 +60,11 @@ async fn put_event_feedback(
     Path(event_id): Path<String>,
     ValidJson(params): ValidJson<UpsertEventFeedbackParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::Feedback).await?
+    {
+        return Ok(resp);
+    }
     let (saved, inserted) = feedback::upsert_event_feedback(
         &ctx,
         &current.actor,
@@ -79,6 +87,11 @@ async fn put_session_feedback(
     Path((event_id, submission_id)): Path<(String, String)>,
     ValidJson(params): ValidJson<UpsertSessionFeedbackParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::Feedback).await?
+    {
+        return Ok(resp);
+    }
     let (saved, sub_pid, inserted) = feedback::upsert_session_feedback(
         &ctx,
         &current.actor,

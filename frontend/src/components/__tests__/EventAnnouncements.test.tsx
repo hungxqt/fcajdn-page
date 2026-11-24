@@ -94,6 +94,11 @@ function makeEvent(status: EventStatus = 'published', overrides: Partial<EventVi
     published_at: status === 'draft' ? null : '2027-04-01T00:00:00Z',
     cancelled_at: status === 'cancelled' ? '2027-04-15T00:00:00Z' : null,
     cancellation_reason: status === 'cancelled' ? 'Bảo trì hội trường' : null,
+    has_recap: false,
+    has_recording: false,
+    recap_markdown: null,
+    recording_url: null,
+    intake_questions: [],
     created_at: '2027-03-01T00:00:00Z',
     updated_at: '2027-04-01T00:00:00Z',
     viewer: null,
@@ -344,6 +349,8 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
       effective_status: 'registered',
       registration_id: 'reg-1',
       submission_id: null,
+      participation_id: 'part-1',
+      checked_in: false,
     };
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
@@ -359,6 +366,7 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
               attendee_participation: viewerParticipation,
               speaker_participation: null,
               can_manage: false,
+              staff_role: null,
             },
           }),
         );
@@ -430,6 +438,8 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
       effective_status: 'pending',
       registration_id: 'reg-1',
       submission_id: null,
+      participation_id: 'part-1',
+      checked_in: false,
     };
 
     render(

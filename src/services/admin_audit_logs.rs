@@ -11,7 +11,8 @@ use loco_rs::{
     model::query::{PageResponse, PaginationQuery},
 };
 use sea_orm::{
-    AccessMode, ColumnTrait, EntityTrait, IsolationLevel, QueryFilter, QueryOrder, TransactionTrait,
+    sea_query::Expr, AccessMode, ColumnTrait, EntityTrait, IsolationLevel, QueryFilter, QueryOrder,
+    TransactionTrait,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -19,12 +20,15 @@ use uuid::Uuid;
 use crate::{
     authz::Actor,
     errors::AppError,
-    extractors::listing::PageParams,
+    extractors::listing::{
+        reject_cursor_with_explicit_page, CursorScope, PageParams, TimeIdCursor,
+    },
     models::{
         _entities::{admin_audit_logs, event_participations, events, users},
         admin_audit_logs::{AuditAction, AuditTargetType, EMAIL_OWNERSHIP_POLICY_TARGET_PID},
     },
-    services::fetch_page,
+    services::{fetch_cursor_page, fetch_page},
+    views::common::{CursorPageMeta, ListMeta},
 };
 
 #[derive(Debug, Clone, Default)]
@@ -145,17 +149,70 @@ fn empty_page(page: &PageParams) -> PageResponse<AuditLogRow> {
     }
 }
 
+fn encode_audit_cursor(row: &admin_audit_logs::Model) -> Option<String> {
+    Some(
+        TimeIdCursor {
+            scope: CursorScope::AuditCreatedAt,
+            timestamp: row.created_at.to_utc(),
+            id: row.id,
+        }
+        .encode(),
+    )
+}
+
+/// Offset or keyset page of [`AuditLogRow`] (`API-102`).
+pub struct AuditLogCursorPage {
+    pub rows: Vec<AuditLogRow>,
+    pub meta: ListMeta,
+    pub next_cursor: Option<String>,
+}
+
 /// Paginated `REPEATABLE READ READ ONLY` audit log listing with batch actor & live target
-/// display resolution.
+/// display resolution (offset mode).
 pub async fn list(
     ctx: &AppContext,
     actor: &Actor,
     filter: AuditLogFilter,
     page: &PageParams,
 ) -> Result<PageResponse<AuditLogRow>, AppError> {
+    let res = list_with_cursor(ctx, actor, filter, page, None).await?;
+    let meta = match res.meta {
+        ListMeta::Page(m) => loco_rs::controller::views::pagination::PagerMeta {
+            page: m.page,
+            page_size: m.page_size,
+            total_pages: m.total_pages,
+            total_items: m.total_items,
+        },
+        ListMeta::Cursor(c) => loco_rs::controller::views::pagination::PagerMeta {
+            page: page.page,
+            page_size: c.page_size,
+            total_pages: 0,
+            total_items: 0,
+        },
+    };
+    Ok(PageResponse {
+        page: res.rows,
+        meta,
+    })
+}
+
+/// `GET /api/v1/admin/audit-logs` (`API-102`) supporting optional keyset `cursor` (skipping `COUNT(*)`).
+pub async fn list_with_cursor(
+    ctx: &AppContext,
+    actor: &Actor,
+    filter: AuditLogFilter,
+    page: &PageParams,
+    cursor: Option<&str>,
+) -> Result<AuditLogCursorPage, AppError> {
     if !actor.is_admin() {
         return Err(AppError::Forbidden);
     }
+    let trimmed_cursor = cursor.map(str::trim).filter(|s| !s.is_empty());
+    reject_cursor_with_explicit_page(trimmed_cursor, page.page)?;
+    let decoded_cursor = match trimmed_cursor {
+        Some(raw) => Some(TimeIdCursor::decode(raw, CursorScope::AuditCreatedAt)?),
+        None => None,
+    };
 
     let tx = ctx
         .db
@@ -185,7 +242,19 @@ pub async fn list(
             .await?
         else {
             tx.commit().await?;
-            return Ok(empty_page(page));
+            let meta = if decoded_cursor.is_some() {
+                ListMeta::Cursor(CursorPageMeta {
+                    page_size: page.page_size,
+                    has_more: false,
+                })
+            } else {
+                ListMeta::from(empty_page(page).meta)
+            };
+            return Ok(AuditLogCursorPage {
+                rows: Vec::new(),
+                meta,
+                next_cursor: None,
+            });
         };
         select = select.filter(admin_audit_logs::Column::ActorUserId.eq(actor_row.id));
     }
@@ -198,21 +267,49 @@ pub async fn list(
     if let Some(to) = filter.to {
         select = select.filter(admin_audit_logs::Column::CreatedAt.lte(to));
     }
+    if let Some(cur) = decoded_cursor {
+        select = select.filter(Expr::cust_with_values(
+            r#"("admin_audit_logs"."created_at", "admin_audit_logs"."id") < ($1, $2)"#,
+            [
+                sea_orm::Value::from(cur.timestamp.fixed_offset()),
+                sea_orm::Value::from(cur.id),
+            ],
+        ));
+    }
 
     let select = select
         .order_by_desc(admin_audit_logs::Column::CreatedAt)
         .order_by_desc(admin_audit_logs::Column::Id);
 
-    let fetched = fetch_page(&tx, select, page).await?;
-    if fetched.page.is_empty() {
+    let (fetched_rows, meta, next_cursor) = if decoded_cursor.is_some() {
+        let (rows, cmeta, next_cursor) =
+            fetch_cursor_page(&tx, select, page.page_size, encode_audit_cursor).await?;
+        (rows, ListMeta::Cursor(cmeta), next_cursor)
+    } else {
+        let fetched = fetch_page(&tx, select, page).await?;
+        let seen = page
+            .page
+            .saturating_sub(1)
+            .saturating_mul(page.page_size)
+            .saturating_add(u64::try_from(fetched.page.len()).unwrap_or(0));
+        let next_cursor = if seen < fetched.meta.total_items {
+            fetched.page.last().and_then(encode_audit_cursor)
+        } else {
+            None
+        };
+        (fetched.page, ListMeta::from(fetched.meta), next_cursor)
+    };
+
+    if fetched_rows.is_empty() {
         tx.commit().await?;
-        return Ok(PageResponse {
-            page: Vec::new(),
-            meta: fetched.meta,
+        return Ok(AuditLogCursorPage {
+            rows: Vec::new(),
+            meta,
+            next_cursor,
         });
     }
 
-    let mut actor_ids: Vec<i64> = fetched.page.iter().map(|r| r.actor_user_id).collect();
+    let mut actor_ids: Vec<i64> = fetched_rows.iter().map(|r| r.actor_user_id).collect();
     actor_ids.sort_unstable();
     actor_ids.dedup();
     let actors_by_id: HashMap<i64, users::Model> = users::Entity::find()
@@ -226,7 +323,7 @@ pub async fn list(
     let mut user_target_pids = Vec::new();
     let mut event_target_pids = Vec::new();
     let mut reg_target_pids = Vec::new();
-    for row in &fetched.page {
+    for row in &fetched_rows {
         match AuditTargetType::from_str(&row.target_type) {
             Ok(AuditTargetType::User) => user_target_pids.push(row.target_pid),
             Ok(AuditTargetType::Event) => event_target_pids.push(row.target_pid),
@@ -311,8 +408,8 @@ pub async fn list(
 
     tx.commit().await?;
 
-    let mut rows = Vec::with_capacity(fetched.page.len());
-    for audit in fetched.page {
+    let mut rows = Vec::with_capacity(fetched_rows.len());
+    for audit in fetched_rows {
         let actor_model = actors_by_id
             .get(&audit.actor_user_id)
             .ok_or_else(|| AppError::Internal("admin_audit_logs missing actor user".into()))?;
@@ -361,8 +458,9 @@ pub async fn list(
         });
     }
 
-    Ok(PageResponse {
-        page: rows,
-        meta: fetched.meta,
+    Ok(AuditLogCursorPage {
+        rows,
+        meta,
+        next_cursor,
     })
 }

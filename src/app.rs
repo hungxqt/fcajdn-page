@@ -17,12 +17,15 @@ use std::{path::Path, time::Duration};
 use crate::{
     controllers,
     models::_entities::{
-        account_verification_audits, admin_audit_logs, attendee_applications, email_notifications,
-        email_ownership_policies, email_ownership_policy_audits, event_agenda_items,
-        event_announcements, event_banners, event_check_ins, event_feedbacks, event_participations,
-        event_tickets, events, notification_preferences, outbox_events, speaker_applications,
-        speaker_profiles, speaker_session_feedbacks, speaker_submission_files, speaker_submissions,
-        user_avatars, user_recovery_codes, user_sessions, user_totp_credentials, users,
+        account_verification_audits, admin_audit_logs, attendee_application_answers,
+        attendee_applications, backup_runs, email_delivery_events, email_notifications,
+        email_ownership_policies, email_ownership_policy_audits, email_suppressions,
+        event_agenda_items, event_announcements, event_banners, event_certificates,
+        event_check_ins, event_feedbacks, event_intake_questions, event_participations,
+        event_staff_assignments, event_tickets, events, http_rate_limits, notification_preferences,
+        outbox_events, speaker_applications, speaker_profiles, speaker_session_feedbacks,
+        speaker_submission_files, speaker_submissions, user_avatars, user_notifications,
+        user_recovery_codes, user_sessions, user_totp_credentials, users,
     },
     services::{ops::QueueMonitorPool, rate_limiter::RateLimiter},
     settings::AppSettings,
@@ -82,6 +85,9 @@ impl Hooks for App {
                 settings.notifications.smtp_burst,
             )));
         ctx.shared_store.insert(std::sync::Arc::new(settings));
+        ctx.shared_store.insert(std::sync::Arc::new(
+            crate::services::metrics::MetricsSnapshotCache::default(),
+        ));
         let spa_shell = crate::services::seo::SpaShellTemplate::load_for_boot(&ctx)?;
         ctx.shared_store.insert(std::sync::Arc::new(spa_shell));
         Ok(ctx)
@@ -93,10 +99,14 @@ impl Hooks for App {
 
     fn routes(ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes() // controller routes below
+            .add_route(controllers::metrics::routes())
             .add_route(controllers::seo::routes())
             .add_route(controllers::announcements::admin_routes())
             .add_route(controllers::announcements::event_routes())
             .add_route(controllers::speakers::routes())
+            .add_route(controllers::user_notifications::routes())
+            .add_route(controllers::event_staff::routes())
+            .add_route(controllers::webhooks::routes())
             .add_route(controllers::admin_audit_logs::routes())
             .add_route(controllers::admin_ops::routes())
             .add_route(controllers::admin_participation_tracking::routes())
@@ -105,6 +115,8 @@ impl Hooks for App {
             .add_route(controllers::admin_feedback::routes())
             .add_route(controllers::feedback::event_routes())
             .add_route(controllers::feedback::me_routes())
+            .add_route(controllers::certificates::me_routes())
+            .add_route(controllers::certificates::public_routes())
             .add_route(controllers::tickets::routes())
             .add_route(controllers::admin_notifications::routes())
             .add_route(controllers::notification_preferences::routes())
@@ -134,9 +146,9 @@ impl Hooks for App {
     }
 
     async fn after_routes(router: axum::Router, _ctx: &AppContext) -> Result<axum::Router> {
-        // Every 503 gets `Retry-After: 1` (design 5.6): Loco's `CustomError` cannot carry headers.
+        // Every 503 and fallback 429 gets `Retry-After: 1`: Loco's `CustomError` cannot carry headers.
         Ok(router.layer(axum::middleware::map_response(
-            crate::errors::retry_after_on_503,
+            crate::errors::retry_after_headers,
         )))
     }
 
@@ -196,23 +208,32 @@ impl Hooks for App {
         // 11. user_avatars, account_verification_audits, admin_audit_logs,
         //     email_ownership_policy_audits, and email_ownership_policies reference users (ON DELETE RESTRICT)
         // 12. users is the root parent
+        truncate_table(&ctx.db, http_rate_limits::Entity).await?;
+        truncate_table(&ctx.db, backup_runs::Entity).await?;
+        truncate_table(&ctx.db, event_certificates::Entity).await?;
         truncate_table(&ctx.db, speaker_session_feedbacks::Entity).await?;
         truncate_table(&ctx.db, event_feedbacks::Entity).await?;
         truncate_table(&ctx.db, event_check_ins::Entity).await?;
         truncate_table(&ctx.db, event_tickets::Entity).await?;
+        truncate_table(&ctx.db, attendee_application_answers::Entity).await?;
         truncate_table(&ctx.db, event_agenda_items::Entity).await?;
         truncate_table(&ctx.db, speaker_submission_files::Entity).await?;
         truncate_table(&ctx.db, attendee_applications::Entity).await?;
         truncate_table(&ctx.db, speaker_submissions::Entity).await?;
         truncate_table(&ctx.db, event_announcements::Entity).await?;
+        truncate_table(&ctx.db, email_delivery_events::Entity).await?;
+        truncate_table(&ctx.db, user_notifications::Entity).await?;
         truncate_table(&ctx.db, email_notifications::Entity).await?;
         truncate_table(&ctx.db, outbox_events::Entity).await?;
         truncate_table(&ctx.db, notification_preferences::Entity).await?;
+        truncate_table(&ctx.db, event_staff_assignments::Entity).await?;
+        truncate_table(&ctx.db, event_intake_questions::Entity).await?;
         truncate_table(&ctx.db, event_participations::Entity).await?;
         truncate_table(&ctx.db, event_banners::Entity).await?;
         truncate_table(&ctx.db, events::Entity).await?;
         truncate_table(&ctx.db, speaker_profiles::Entity).await?;
         truncate_table(&ctx.db, speaker_applications::Entity).await?;
+        truncate_table(&ctx.db, email_suppressions::Entity).await?;
         truncate_table(&ctx.db, user_avatars::Entity).await?;
         // Migration parity tests run `App::truncate` against pre-`user_sessions` schemas too.
         let has_user_sessions = ctx

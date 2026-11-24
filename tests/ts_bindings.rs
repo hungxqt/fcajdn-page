@@ -5,17 +5,18 @@ use std::{
 };
 
 use event_platform::{
+    authz::EventStaffRole,
     errors::BatchStateConflict,
     models::event_announcements::AnnouncementAudience,
     views::{
         admin::{
             AdminAuditActorView, AdminAuditLogView, AdminAuditTargetView,
-            AdminEmailOwnershipSettingsView, AdminOpsEmailHealthView, AdminOpsHealthView,
-            AdminOpsInvariantsHealthView, AdminOpsOutboxHealthView, AdminOpsQueueHealthView,
-            AdminOpsStorageCleanupHealthView, AdminUserDetailView, AdminUserView,
-            AdminVerifyAccountView, ApplicantAttendanceBriefView, EmailOwnershipPolicyAuditView,
-            UserAttendanceEventBriefView, UserAttendanceHistoryItemView, UserAttendanceSummaryView,
-            VerificationAuditView,
+            AdminEmailOwnershipSettingsView, AdminOpsBackupHealthView, AdminOpsEmailHealthView,
+            AdminOpsHealthView, AdminOpsInvariantsHealthView, AdminOpsOutboxHealthView,
+            AdminOpsQueueHealthView, AdminOpsStorageCleanupHealthView, AdminUserDetailView,
+            AdminUserView, AdminVerifyAccountView, ApplicantAttendanceBriefView,
+            EmailOwnershipPolicyAuditView, UserAttendanceEventBriefView,
+            UserAttendanceHistoryItemView, UserAttendanceSummaryView, VerificationAuditView,
         },
         announcements::{
             AdminAnnouncementView, AnnouncementDeliveryView, ParticipantAnnouncementView,
@@ -24,11 +25,21 @@ use event_platform::{
             CsrfTokenResponse, LoginOutcomeResponse, LoginResponse, MessageResponse,
             TotpEnableResponse, TotpSetupResponse,
         },
+        certificates::{CertificateOwnerView, CertificatePublicView},
         check_ins::{
-            CheckInActorView, CheckInHistoryItemView, CheckInHistoryResponse,
-            CheckInParticipantView, CheckInReceiptView, CheckInResponseView, CheckInSummaryView,
+            CheckInActorView, CheckInHistoryItemView, CheckInHistoryResponse, CheckInPackEntryView,
+            CheckInPackEventView, CheckInPackResponse, CheckInParticipantView, CheckInReceiptView,
+            CheckInResponseView, CheckInSummaryView, SyncCheckInItemView, SyncCheckInsResponse,
         },
-        common::{ListResponse, PageMeta},
+        common::{CursorListResponse, CursorPageMeta, ListMeta, ListResponse, PageMeta},
+        email_suppressions::{
+            EmailSuppressionListResponse, EmailSuppressionSummaryView, EmailSuppressionView,
+            SuppressionActorView, WebhookIngestResultView,
+        },
+        event_staff::{
+            AdminEventStaffListResponse, AdminEventStaffSummaryView, AdminEventStaffUserView,
+            AdminEventStaffView, StaffActorBriefView, StaffEventSummaryView, StaffLocationView,
+        },
         events::{
             AdminEventSummaryView, AdminEventView, EventBannerView, EventSummaryView, EventView,
             LocationView, RegistrationWindowView, SpeakerApplicationWindowView,
@@ -40,6 +51,10 @@ use event_platform::{
             AdminSessionFeedbackStatsView, AnonymizedSpeakerCommentView, FeedbackDistributionView,
             MyEventFeedbackStateView, OwnEventFeedbackView, OwnSessionFeedbackView,
             SpeakerOwnFeedbackSummaryView,
+        },
+        intake_questions::{
+            AdminIntakeQuestionView, AdminIntakeQuestionsResponse, ApplicationAnswerView,
+            IntakeQuestionView,
         },
         notifications::{
             AdminEmailView, EmailEventView, NotificationSummaryView, PreferenceView,
@@ -63,6 +78,10 @@ use event_platform::{
             SpeakerPortfolioView,
         },
         tickets::{TicketEventView, TicketParticipantView, TicketView},
+        user_notifications::{
+            MarkAllNotificationsReadResponse, MarkNotificationReadResponse,
+            UserNotificationListResponse, UserNotificationView,
+        },
         users::{
             AccountVerificationView, AvatarUploadStatusView, AvatarView,
             EmailChangeRequestResponse, EmailOwnershipConfirmResponse, EmailOwnershipPolicyView,
@@ -109,7 +128,10 @@ fn export_bindings() {
 
     // views::common
     export_type::<PageMeta>(&cfg, &mut expected_files);
+    export_type::<CursorPageMeta>(&cfg, &mut expected_files);
+    export_type::<ListMeta>(&cfg, &mut expected_files);
     export_type::<ListResponse<()>>(&cfg, &mut expected_files);
+    export_type::<CursorListResponse<()>>(&cfg, &mut expected_files);
 
     // views::auth
     export_type::<CsrfTokenResponse>(&cfg, &mut expected_files);
@@ -131,6 +153,9 @@ fn export_bindings() {
     export_type::<UserView>(&cfg, &mut expected_files);
     export_type::<EmailChangeRequestResponse>(&cfg, &mut expected_files);
 
+    // authz
+    export_type::<EventStaffRole>(&cfg, &mut expected_files);
+
     // views::admin
     export_type::<UserAttendanceSummaryView>(&cfg, &mut expected_files);
     export_type::<ApplicantAttendanceBriefView>(&cfg, &mut expected_files);
@@ -147,6 +172,7 @@ fn export_bindings() {
     export_type::<AdminOpsQueueHealthView>(&cfg, &mut expected_files);
     export_type::<AdminOpsInvariantsHealthView>(&cfg, &mut expected_files);
     export_type::<AdminOpsStorageCleanupHealthView>(&cfg, &mut expected_files);
+    export_type::<AdminOpsBackupHealthView>(&cfg, &mut expected_files);
     export_type::<AdminOpsHealthView>(&cfg, &mut expected_files);
     export_type::<AdminAuditActorView>(&cfg, &mut expected_files);
     export_type::<AdminAuditTargetView>(&cfg, &mut expected_files);
@@ -163,6 +189,12 @@ fn export_bindings() {
     export_type::<EventSummaryView>(&cfg, &mut expected_files);
     export_type::<AdminEventView>(&cfg, &mut expected_files);
     export_type::<AdminEventSummaryView>(&cfg, &mut expected_files);
+
+    // views::intake_questions
+    export_type::<IntakeQuestionView>(&cfg, &mut expected_files);
+    export_type::<AdminIntakeQuestionView>(&cfg, &mut expected_files);
+    export_type::<AdminIntakeQuestionsResponse>(&cfg, &mut expected_files);
+    export_type::<ApplicationAnswerView>(&cfg, &mut expected_files);
 
     // views::announcements (+ AnnouncementAudience enum)
     export_type::<AnnouncementAudience>(&cfg, &mut expected_files);
@@ -229,6 +261,37 @@ fn export_bindings() {
     export_type::<CheckInHistoryItemView>(&cfg, &mut expected_files);
     export_type::<CheckInSummaryView>(&cfg, &mut expected_files);
     export_type::<CheckInHistoryResponse>(&cfg, &mut expected_files);
+    export_type::<CheckInPackEventView>(&cfg, &mut expected_files);
+    export_type::<CheckInPackEntryView>(&cfg, &mut expected_files);
+    export_type::<CheckInPackResponse>(&cfg, &mut expected_files);
+    export_type::<SyncCheckInItemView>(&cfg, &mut expected_files);
+    export_type::<SyncCheckInsResponse>(&cfg, &mut expected_files);
+
+    // views::event_staff
+    export_type::<AdminEventStaffUserView>(&cfg, &mut expected_files);
+    export_type::<StaffActorBriefView>(&cfg, &mut expected_files);
+    export_type::<AdminEventStaffView>(&cfg, &mut expected_files);
+    export_type::<AdminEventStaffSummaryView>(&cfg, &mut expected_files);
+    export_type::<AdminEventStaffListResponse>(&cfg, &mut expected_files);
+    export_type::<StaffLocationView>(&cfg, &mut expected_files);
+    export_type::<StaffEventSummaryView>(&cfg, &mut expected_files);
+
+    // views::email_suppressions
+    export_type::<SuppressionActorView>(&cfg, &mut expected_files);
+    export_type::<EmailSuppressionView>(&cfg, &mut expected_files);
+    export_type::<EmailSuppressionSummaryView>(&cfg, &mut expected_files);
+    export_type::<EmailSuppressionListResponse>(&cfg, &mut expected_files);
+    export_type::<WebhookIngestResultView>(&cfg, &mut expected_files);
+
+    // views::user_notifications
+    export_type::<UserNotificationView>(&cfg, &mut expected_files);
+    export_type::<UserNotificationListResponse>(&cfg, &mut expected_files);
+    export_type::<MarkNotificationReadResponse>(&cfg, &mut expected_files);
+    export_type::<MarkAllNotificationsReadResponse>(&cfg, &mut expected_files);
+
+    // views::certificates
+    export_type::<CertificateOwnerView>(&cfg, &mut expected_files);
+    export_type::<CertificatePublicView>(&cfg, &mut expected_files);
 
     // views::feedback
     export_type::<FeedbackDistributionView>(&cfg, &mut expected_files);

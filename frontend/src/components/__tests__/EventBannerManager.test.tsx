@@ -57,6 +57,11 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     published_at: '2026-11-10T00:00:00Z',
     cancelled_at: null,
     cancellation_reason: null,
+    has_recap: false,
+    has_recording: false,
+    recap_markdown: null,
+    recording_url: null,
+    intake_questions: [],
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-17T08:00:00Z',
     viewer: {
@@ -64,6 +69,7 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
       attendee_participation: null,
       speaker_participation: null,
       can_manage: true,
+      staff_role: null,
     },
     ...overrides,
   };

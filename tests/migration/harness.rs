@@ -213,8 +213,7 @@ pub async fn migrate_to_pre_curated(db: &DatabaseConnection) -> Result<(), sea_o
     Ok(())
 }
 
-/// Applies every pending migration except the newest one, which must be the curated Phase 2
-/// contraction (`m20261122_141653_curated_registration_phase2_contract`).
+/// Applies every pending migration preceding `m20261122_141653_curated_registration_phase2_contract`.
 ///
 /// Suites that cover the curated Phase 1 schema (waitlist / extra-slot / fallback objects still
 /// present) run against this state; Phase 2 has its own suite (`tc_mig_curated_phase2`).
@@ -223,7 +222,7 @@ pub async fn migrate_to_pre_phase2(db: &DatabaseConnection) -> Result<(), sea_or
     let steps = pending
         .iter()
         .position(|m| m.name().contains("curated_registration_phase2_contract"))
-        .expect("the curated Phase 2 migration must be present");
+        .expect("the curated Phase 2 migration must be registered");
     if steps > 0 {
         Migrator::up(
             db,

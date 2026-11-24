@@ -21,6 +21,7 @@ import {
 } from "../../lib/format";
 import { countChars } from "../../lib/validation";
 import { useDocumentTitle } from "../../lib/useDocumentTitle";
+import { useUnsavedChangesGuard } from "../../hooks/useUnsavedChangesGuard";
 import type {
   AdminEventView,
   EventMutationPayload,
@@ -73,6 +74,58 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const currentSnapshot = JSON.stringify({
+    title,
+    description,
+    startsAt,
+    endsAt,
+    timezone,
+    locationType,
+    venueName,
+    venueAddress,
+    onlineUrl,
+    capacity,
+    venueCapacityLimit,
+    registrationOpensAt,
+    registrationClosesAt,
+    selectionCriteriaNote,
+    speakerApplicationsEnabled,
+    speakerAppClosesAt,
+    speakerMaterialsClosesAt,
+    maxSpeakers,
+  });
+
+  const [baselineSnapshot, setBaselineSnapshot] = useState<string | null>(() =>
+    mode === "create"
+      ? JSON.stringify({
+          title: "",
+          description: "",
+          startsAt: "",
+          endsAt: "",
+          timezone: DEFAULT_DISPLAY_TIME_ZONE,
+          locationType: "in_person",
+          venueName: "",
+          venueAddress: "",
+          onlineUrl: "",
+          capacity: "100",
+          venueCapacityLimit: "",
+          registrationOpensAt: "",
+          registrationClosesAt: "",
+          selectionCriteriaNote: "",
+          speakerApplicationsEnabled: false,
+          speakerAppClosesAt: "",
+          speakerMaterialsClosesAt: "",
+          maxSpeakers: "",
+        })
+      : null,
+  );
+
+  const isDirty =
+    baselineSnapshot !== null && currentSnapshot !== baselineSnapshot;
+  const { dialog: unsavedDialog, bypassNextNavigation } = useUnsavedChangesGuard(
+    isDirty && !submitting,
+  );
 
   useEffect(() => {
     if (mode !== "edit" || !eventId) return;
@@ -129,6 +182,29 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
         const resolvedVenueLimit = ev.venue_capacity_limit ?? ev.capacity;
         setOriginalVenueLimit(resolvedVenueLimit);
         setVenueCapacityLimit(String(resolvedVenueLimit));
+        const tz = ev.timezone || DEFAULT_DISPLAY_TIME_ZONE;
+        setBaselineSnapshot(
+          JSON.stringify({
+            title: ev.title,
+            description: ev.description,
+            startsAt: toDatetimeLocalValue(ev.starts_at, tz),
+            endsAt: toDatetimeLocalValue(ev.ends_at, tz),
+            timezone: tz,
+            locationType: ev.location.type,
+            venueName: ev.location.venue_name ?? "",
+            venueAddress: ev.location.venue_address ?? "",
+            onlineUrl: ev.location.online_url ?? "",
+            capacity: String(ev.capacity),
+            venueCapacityLimit: String(resolvedVenueLimit),
+            registrationOpensAt: toDatetimeLocalValue(ev.registration_opens_at, tz),
+            registrationClosesAt: toDatetimeLocalValue(ev.registration_closes_at, tz),
+            selectionCriteriaNote: ev.selection_criteria_note ?? "",
+            speakerApplicationsEnabled: ev.speaker_application_window.enabled,
+            speakerAppClosesAt: toDatetimeLocalValue(ev.speaker_application_window.closes_at, tz),
+            speakerMaterialsClosesAt: toDatetimeLocalValue(ev.speaker_materials_closes_at, tz),
+            maxSpeakers: ev.max_speakers !== null ? String(ev.max_speakers) : "",
+          }),
+        );
       })
       .catch((err) => {
         if (active) setLoadError(getFriendlyErrorMessage(err));
@@ -395,6 +471,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
                 body: payload,
               },
             );
+      bypassNextNavigation();
       navigate(`/admin/events/${saved.id}`);
     } catch (err) {
       const apiFieldErrors = extractFieldErrors(err);
@@ -704,6 +781,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
           </div>
         </form>
       </Card>
+      {unsavedDialog}
     </AdminPage>
   );
 }

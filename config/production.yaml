@@ -170,6 +170,9 @@ settings:
   mail:
     from: <%= get_env(name="MAIL_FROM") %>
     domain: <%= get_env(name="MAIL_DOMAIN") %>
+    webhook_enabled: <%= get_env(name="MAIL_WEBHOOK_ENABLED", default="false") %>
+    webhook_secret: "<%= get_env(name="MAIL_WEBHOOK_SECRET", default="") %>"
+    webhook_replay_window_seconds: <%= get_env(name="MAIL_WEBHOOK_REPLAY_WINDOW_SECONDS", default="300") %>
     # Where mails send people with questions (FCAJ Facebook group by default).
     contact_url: <%= get_env(name="CONTACT_URL", default="https://www.facebook.com/groups/1829595901579920") %>
   auth:
@@ -222,6 +225,8 @@ settings:
     smtp_burst: 1
     outbox_retention_days: 30
     email_retention_days: 180
+    in_app_retention_days: 90
+    in_app_unread_retention_days: 180
     reminder_lead_hours: 24
     reminder_min_lead_minutes: 60
   submission_files:
@@ -284,3 +289,44 @@ settings:
     enabled: true
     max_per_event_24h: 3
     min_interval_seconds: 300
+  metrics:
+    enabled: true
+    scrape_token: "<%= get_env(name="METRICS_SCRAPE_TOKEN", default="") %>"
+    cache_ttl_seconds: 5
+    backup_max_age_hours: 36
+    backup_freshness_required: <%= get_env(name="BACKUP_FRESHNESS_REQUIRED", default="false") %>
+  event_staff:
+    max_active_per_event: 50
+  http_rate_limit:
+    enabled: true
+    enforce_unresolved_ip: true
+    key_secret: "<%= get_env(name="RATE_LIMIT_KEY_SECRET", default="") %>"
+    purge_batch_size: 10000
+    bucket_ttl_seconds: 1800
+    auth_ip:
+      per_minute: 60
+      burst: 20
+    auth_email:
+      per_minute: 5
+      burst: 3
+    auth_token_ip:
+      per_minute: 30
+      burst: 10
+    sensitive_account:
+      per_minute: 5
+      burst: 3
+    unsubscribe:
+      per_minute: 30
+      burst: 10
+    certificate_verify:
+      per_minute: 30
+      burst: 10
+    registrations_and_submissions:
+      per_minute: 10
+      burst: 5
+    feedback:
+      per_minute: 20
+      burst: 10
+    check_in_invalid:
+      per_minute: 30
+      burst: 10

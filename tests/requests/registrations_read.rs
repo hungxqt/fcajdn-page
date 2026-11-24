@@ -201,6 +201,7 @@ async fn list_has_the_pinned_shape_and_all_four_effective_statuses() {
                 "applied_at",
                 "can_cancel_until",
                 "cancelled_at",
+                "checked_in_at",
                 "closed_reason",
                 "effective_status",
                 "event",
@@ -847,6 +848,8 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                     "type": "attendee",
                     "status": "registered",
                     "effective_status": "registered",
+                    "participation_id": reg,
+                    "checked_in": false,
                     "registration_id": reg,
                     "submission_id": null
                 },
@@ -855,10 +858,13 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                     "status": "registered",
                     "effective_status": "registered",
                     "registration_id": reg,
-                    "submission_id": null
+                    "participation_id": reg,
+                    "submission_id": null,
+                    "checked_in": false
                 },
                 "speaker_participation": null,
-                "can_manage": false
+                "can_manage": false,
+                "staff_role": null
             })
         );
         let (_, body) = get(&request, Some(&t_cancelled), &path, &[]).await;
@@ -868,7 +874,8 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                 "participation": null,
                 "attendee_participation": null,
                 "speaker_participation": null,
-                "can_manage": false
+                "can_manage": false,
+                "staff_role": null
             })
         );
         let (_, body) = get(&request, Some(&t_none), &path, &[]).await;
@@ -878,7 +885,8 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                 "participation": null,
                 "attendee_participation": null,
                 "speaker_participation": null,
-                "can_manage": false
+                "can_manage": false,
+                "staff_role": null
             })
         );
         let (_, body) = get(&request, None, &path, &[]).await;

@@ -39,6 +39,8 @@ pub struct NotificationSettings {
     pub smtp_burst: u32,
     pub outbox_retention_days: i64,
     pub email_retention_days: i64,
+    pub in_app_retention_days: i64,
+    pub in_app_unread_retention_days: i64,
     pub reminder_lead_hours: i32,
     pub reminder_min_lead_minutes: i32,
 }
@@ -68,6 +70,8 @@ impl Default for NotificationSettings {
             smtp_burst: 1,
             outbox_retention_days: 30,
             email_retention_days: 180,
+            in_app_retention_days: 90,
+            in_app_unread_retention_days: 180,
             reminder_lead_hours: 24,
             reminder_min_lead_minutes: 60,
         }
@@ -120,6 +124,17 @@ impl NotificationSettings {
         }
         positive("outbox_retention_days", self.outbox_retention_days > 0)?;
         positive("email_retention_days", self.email_retention_days > 0)?;
+        positive("in_app_retention_days", self.in_app_retention_days > 0)?;
+        positive(
+            "in_app_unread_retention_days",
+            self.in_app_unread_retention_days > 0,
+        )?;
+        if self.in_app_unread_retention_days < self.in_app_retention_days {
+            return Err(
+                "settings.notifications.in_app_unread_retention_days must be >= in_app_retention_days"
+                    .to_string(),
+            );
+        }
         if self.outbox_retry_max_seconds < self.outbox_retry_base_seconds {
             return Err(
                 "settings.notifications.outbox_retry_max_seconds must be >= \

@@ -43,6 +43,7 @@ pub const SKIP_PARTICIPATION_STATUS_CHANGED: &str = "participation_status_change
 pub const SKIP_FINALIZE_BACKLOG_CLEARED: &str = "finalize_backlog_cleared";
 pub const SKIP_USER_INACTIVE: &str = "user_inactive";
 pub const SKIP_EMAIL_OWNERSHIP_UNPROVEN: &str = "email_ownership_unproven";
+pub const SKIP_EMAIL_SUPPRESSED: &str = "email_suppressed";
 pub const SKIP_OPTED_OUT: &str = "opted_out";
 pub const SKIP_APPLICATION_STATUS_CHANGED: &str = "application_status_changed";
 pub const SKIP_SUBMISSION_STATUS_CHANGED: &str = "submission_status_changed";
@@ -321,6 +322,9 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
 
     let user_name: String = r.try_get("", "user_name")?;
     let user_email: String = r.try_get("", "user_email")?;
+    if crate::models::email_suppressions::Model::is_suppressed(db, &user_email).await? {
+        return Ok(Prepared::Skip(SKIP_EMAIL_SUPPRESSED));
+    }
     let user_pid: Uuid = r.try_get("", "user_pid")?;
     let user_role: String = r.try_get("", "user_role")?;
     let row_user_id: i64 = r.try_get("", "user_id")?;

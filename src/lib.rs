@@ -6,6 +6,7 @@ pub mod data;
 pub mod dtos;
 pub mod errors;
 pub mod extractors;
+pub mod http_metrics;
 pub mod initializers;
 pub mod mailers;
 pub mod middleware;

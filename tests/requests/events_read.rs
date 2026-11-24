@@ -98,7 +98,7 @@ fn keys(value: &Value) -> Vec<&str> {
     keys
 }
 
-const VIEW_KEYS: [&str; 27] = [
+const VIEW_KEYS: [&str; 32] = [
     "approved_speaker_count",
     "banner",
     "banner_version",
@@ -108,10 +108,15 @@ const VIEW_KEYS: [&str; 27] = [
     "created_at",
     "description",
     "ends_at",
+    "has_recap",
+    "has_recording",
     "id",
+    "intake_questions",
     "location",
     "max_speakers",
     "published_at",
+    "recap_markdown",
+    "recording_url",
     "registered_count",
     "registration_closes_at",
     "registration_opens_at",
@@ -244,6 +249,7 @@ async fn tc_az_08_online_url_for_managers_and_not_for_unregistered() {
                     "attendee_participation": null,
                     "speaker_participation": null,
                     "can_manage": false,
+                    "staff_role": null
                 })
             );
             assert!(!body.to_string().contains("meet.example.com"));
@@ -264,6 +270,7 @@ async fn tc_az_08_online_url_for_managers_and_not_for_unregistered() {
                     "attendee_participation": null,
                     "speaker_participation": null,
                     "can_manage": true,
+                    "staff_role": null
                 })
             );
         }
@@ -481,7 +488,17 @@ async fn public_list_items_are_summaries() {
             let expected: Vec<&str> = VIEW_KEYS
                 .iter()
                 .copied()
-                .filter(|k| !["description", "viewer", "selection_criteria_note"].contains(k))
+                .filter(|k| {
+                    !matches!(
+                        *k,
+                        "description"
+                            | "viewer"
+                            | "selection_criteria_note"
+                            | "recap_markdown"
+                            | "recording_url"
+                            | "intake_questions"
+                    )
+                })
                 .collect();
             assert_eq!(keys(item), expected);
             assert!(item["location"]["online_url"].is_null());

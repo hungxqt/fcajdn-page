@@ -368,6 +368,14 @@ export function AdminEventAttendeesTab({
                         ) : null}
                         <div>
                           {reason || "Direct registration (earlier version)"}
+                          {row.application?.answers?.length ? (
+                            <div className="mt-1">
+                              <Badge tone="outline">
+                                {row.application.answers.length}{' '}
+                                {row.application.answers.length === 1 ? 'intake answer' : 'intake answers'}
+                              </Badge>
+                            </div>
+                          ) : null}
                         </div>
                         <div className="font-mono">
                           {row.applied_at
@@ -460,7 +468,15 @@ export function AdminEventAttendeesTab({
                             : "Not checked in"}
                         </TableCell>
                         <TableCell className="whitespace-normal text-xs text-text-muted">
-                          {reason || "Direct registration (earlier version)"}
+                          <div>{reason || "Direct registration (earlier version)"}</div>
+                          {row.application?.answers?.length ? (
+                            <div className="mt-1">
+                              <Badge tone="outline">
+                                {row.application.answers.length}{' '}
+                                {row.application.answers.length === 1 ? 'intake answer' : 'answers'}
+                              </Badge>
+                            </div>
+                          ) : null}
                         </TableCell>
                         <TableCell className="whitespace-normal font-mono text-xs text-text-muted">
                           {row.applied_at

@@ -11,7 +11,7 @@ use crate::{
         valid_json::{single_line_opt, ValidQuery},
     },
     services::admin_audit_logs::{self, AuditLogFilter},
-    views::{admin::AdminAuditLogView, common::ListResponse, tickets::with_no_store},
+    views::{admin::AdminAuditLogView, common::CursorListResponse, tickets::with_no_store},
 };
 
 #[derive(Debug, Deserialize, Validate)]
@@ -28,6 +28,8 @@ pub struct AdminAuditLogQuery {
     pub from: Option<String>,
     #[serde(default, deserialize_with = "single_line_opt")]
     pub to: Option<String>,
+    #[serde(default, deserialize_with = "single_line_opt")]
+    pub cursor: Option<String>,
     #[serde(flatten)]
     #[validate(nested)]
     pub page: PageParams,
@@ -48,8 +50,23 @@ async fn index(
         query.from.as_deref(),
         query.to.as_deref(),
     )?;
-    let page = admin_audit_logs::list(&ctx, &admin.actor, filter, &query.page).await?;
-    format::json(ListResponse::from_page(page, AdminAuditLogView::from_row))
+    let page = admin_audit_logs::list_with_cursor(
+        &ctx,
+        &admin.actor,
+        filter,
+        &query.page,
+        query.cursor.as_deref(),
+    )
+    .await?;
+    format::json(CursorListResponse {
+        data: page
+            .rows
+            .into_iter()
+            .map(AdminAuditLogView::from_row)
+            .collect(),
+        meta: page.meta,
+        next_cursor: page.next_cursor,
+    })
 }
 
 pub fn routes() -> Routes {

@@ -18,6 +18,7 @@ function event(): EventSummaryView {
     speaker_materials_closes_at: null, max_speakers: null, approved_speaker_count: 0,
     banner_version: '0', banner: null,
     published_at: '2026-11-01T00:00:00Z', cancelled_at: null, cancellation_reason: null,
+    has_recap: false, has_recording: false,
     created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z',
   };
 }

@@ -133,6 +133,10 @@ request GET /_readiness
 want="${SMOKE_HEALTH_EXPECT:-403}"
 if [ "$status" = "$want" ]; then ok "$status"; else bad "expected $want, got $status"; fi
 
+step "GET /_metrics (not public)"
+request GET /_metrics
+if [ "$status" = "$want" ]; then ok "$status"; else bad "expected $want, got $status"; fi
+
 # 2-4. Register, verification mail, verify
 suffix="$(date +%s)-$RANDOM"
 email="${SMOKE_EMAIL:-smoke-$suffix@example.com}"

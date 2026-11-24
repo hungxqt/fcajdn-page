@@ -350,6 +350,7 @@ jobs:
     env:
       LOCO_ENV: development
       SERVE_STATIC_SPA: "true"
+      HTTP_RATE_LIMIT_ENABLED: "false"
       PORT: "5150"
       BINDING: "127.0.0.1"
       FRONTEND_URL: http://127.0.0.1:5150

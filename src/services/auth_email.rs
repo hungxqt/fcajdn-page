@@ -60,6 +60,7 @@ pub enum StaleReason {
     NoPendingEmailChange,
     TokenVersionMismatch,
     RequestTooOld,
+    EmailSuppressed,
 }
 
 impl StaleReason {
@@ -77,6 +78,7 @@ impl StaleReason {
             Self::NoPendingEmailChange => "no_pending_email_change",
             Self::TokenVersionMismatch => "token_version_mismatch",
             Self::RequestTooOld => "request_too_old",
+            Self::EmailSuppressed => "email_suppressed",
         }
     }
 }
@@ -165,6 +167,10 @@ async fn evaluate_staleness<C: ConnectionTrait>(
             }
         }
     };
+    let target_email = match args.kind {
+        AuthEmailKind::EmailChangeConfirm => user.pending_email.as_deref().unwrap_or(&user.email),
+        _ => &user.email,
+    };
     let stale = if args.generation != current_generation {
         Some(StaleReason::GenerationMismatch)
     } else if user.account_status()? != AccountStatus::Active {
@@ -173,6 +179,8 @@ async fn evaluate_staleness<C: ConnectionTrait>(
         Some(reason)
     } else if requested_at.is_none_or(|t| Utc::now().fixed_offset() - t > max_age) {
         Some(StaleReason::RequestTooOld)
+    } else if crate::models::email_suppressions::Model::is_suppressed(db, target_email).await? {
+        Some(StaleReason::EmailSuppressed)
     } else {
         None
     };
@@ -333,6 +341,13 @@ pub async fn sweep_unsent(ctx: &AppContext) -> Result<SweepReport, AppError> {
         (now - Duration::minutes(settings.auth.auth_request_max_age_minutes)).fixed_offset();
     let newest = (now - Duration::seconds(SWEEP_GRACE_SECONDS)).fixed_offset();
 
+    let not_suppressed_email = Expr::cust(
+        "NOT EXISTS (SELECT 1 FROM email_suppressions es WHERE es.email_normalized = lower(btrim(email)) AND es.active = true)",
+    );
+    let not_suppressed_pending = Expr::cust(
+        "NOT EXISTS (SELECT 1 FROM email_suppressions es WHERE es.email_normalized = lower(btrim(pending_email)) AND es.active = true)",
+    );
+
     let verification = users::Entity::find()
         .filter(users::Column::Status.eq("active"))
         .filter(users::Column::EmailVerifiedAt.is_null())
@@ -341,6 +356,7 @@ pub async fn sweep_unsent(ctx: &AppContext) -> Result<SweepReport, AppError> {
             users::Column::EmailVerificationPurpose
                 .eq(VerificationPurpose::AccountVerification.as_str()),
         )
+        .filter(not_suppressed_email.clone())
         .filter(users::Column::EmailVerificationRequestedAt.between(oldest, newest))
         .order_by_asc(users::Column::EmailVerificationRequestedAt)
         .limit(SWEEP_BATCH)
@@ -357,6 +373,7 @@ pub async fn sweep_unsent(ctx: &AppContext) -> Result<SweepReport, AppError> {
         )
         .filter(users::Column::EmailOwnershipRequestTv.is_not_null())
         .filter(Expr::cust("email_ownership_request_tv = token_version"))
+        .filter(not_suppressed_email.clone())
         .filter(users::Column::EmailVerificationRequestedAt.between(oldest, newest))
         .order_by_asc(users::Column::EmailVerificationRequestedAt)
         .limit(SWEEP_BATCH)
@@ -366,6 +383,7 @@ pub async fn sweep_unsent(ctx: &AppContext) -> Result<SweepReport, AppError> {
         .filter(users::Column::Status.eq("active"))
         .filter(users::Column::EmailVerifiedAt.is_not_null())
         .filter(users::Column::ResetSentAt.is_null())
+        .filter(not_suppressed_email.clone())
         .filter(users::Column::ResetRequestedAt.between(oldest, newest));
     if policy.require_email_ownership_for_password_reset {
         reset_query = reset_query.filter(users::Column::EmailOwnershipVerifiedAt.is_not_null());
@@ -382,6 +400,7 @@ pub async fn sweep_unsent(ctx: &AppContext) -> Result<SweepReport, AppError> {
         .filter(users::Column::EmailChangeSentAt.is_null())
         .filter(users::Column::EmailChangeRequestTv.is_not_null())
         .filter(Expr::cust("email_change_request_tv = token_version"))
+        .filter(not_suppressed_pending)
         .filter(users::Column::EmailChangeRequestedAt.between(oldest, newest))
         .order_by_asc(users::Column::EmailChangeRequestedAt)
         .limit(SWEEP_BATCH)
@@ -394,6 +413,7 @@ pub async fn sweep_unsent(ctx: &AppContext) -> Result<SweepReport, AppError> {
         .filter(users::Column::EmailChangeNoticeSentAt.is_null())
         .filter(users::Column::EmailChangeRequestTv.is_not_null())
         .filter(Expr::cust("email_change_request_tv = token_version"))
+        .filter(not_suppressed_email)
         .filter(users::Column::EmailChangeRequestedAt.between(oldest, newest))
         .order_by_asc(users::Column::EmailChangeRequestedAt)
         .limit(SWEEP_BATCH)

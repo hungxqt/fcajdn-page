@@ -23,6 +23,7 @@ const event: EventView = {
   speaker_materials_closes_at: '2026-12-19T00:00:00Z', max_speakers: 5, approved_speaker_count: 0,
   banner_version: '0', banner: null,
   published_at: null, cancelled_at: null, cancellation_reason: null,
+  has_recap: false, has_recording: false, recap_markdown: null, recording_url: null, intake_questions: [],
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', viewer: null,
 };
 

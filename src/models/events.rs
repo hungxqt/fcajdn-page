@@ -869,6 +869,8 @@ impl Model {
             approved_speaker_count: Set(0),
             schedule_revision: Set(0),
             banner_version: Set(0),
+            recap_markdown: Set(None),
+            recording_url: Set(None),
             created_by: Set(actor_id),
             status: Set("draft".to_string()),
             ..Default::default()
@@ -902,6 +904,27 @@ impl Model {
         }
 
         Ok(am)
+    }
+
+    /// Persist post-event knowledge hub `recap_markdown` and/or `recording_url` updates without
+    /// altering `schedule_revision` (`Finding 27`, `API-128`).
+    pub async fn update_recap_fields<C: ConnectionTrait>(
+        self,
+        db: &C,
+        recap_markdown: Option<Option<String>>,
+        recording_url: Option<Option<String>>,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Self> {
+        use sea_orm::IntoActiveModel;
+        let mut am = self.into_active_model();
+        if let Some(val) = recap_markdown {
+            am.recap_markdown = Set(val);
+        }
+        if let Some(val) = recording_url {
+            am.recording_url = Set(val);
+        }
+        am.updated_at = Set(now);
+        Ok(am.update(db).await?)
     }
 
     /// The event's status as an enum.

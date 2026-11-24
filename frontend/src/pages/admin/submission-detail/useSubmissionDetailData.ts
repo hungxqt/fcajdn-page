@@ -45,6 +45,13 @@ export function useSubmissionDetailData() {
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [savingSlideApproval, setSavingSlideApproval] = useState(false);
 
+  // Talk recording & repository resources (Finding 27)
+  const [recordingUrl, setRecordingUrl] = useState('');
+  const [repoUrl, setRepoUrl] = useState('');
+  const [resourcesLocked, setResourcesLocked] = useState(false);
+  const [resourceFieldErrors, setResourceFieldErrors] = useState<Record<string, string>>({});
+  const [savingResources, setSavingResources] = useState(false);
+
   const syncScheduleFields = useCallback(
     (sub: AdminSpeakerSubmissionView, tz: string) => {
       setSessionStartsAt(toDatetimeLocalValue(sub.session_starts_at, tz));
@@ -56,6 +63,13 @@ export function useSubmissionDetailData() {
     },
     [],
   );
+
+  const syncResourceFields = useCallback((sub: AdminSpeakerSubmissionView) => {
+    setRecordingUrl(sub.recording_url ?? '');
+    setRepoUrl(sub.repo_url ?? '');
+    setResourcesLocked(Boolean(sub.resources_locked_by_admin));
+    setResourceFieldErrors({});
+  }, []);
 
   const loadDetail = useCallback(async () => {
     if (!submissionId) return;
@@ -70,6 +84,7 @@ export function useSubmissionDetailData() {
       setNowMs(Date.now());
       const initialTz = sub.event.timezone || DEFAULT_DISPLAY_TIME_ZONE;
       syncScheduleFields(sub, initialTz);
+      syncResourceFields(sub);
 
       apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(sub.event.id)}`)
         .then((ev) => {
@@ -86,7 +101,7 @@ export function useSubmissionDetailData() {
     } finally {
       setLoading(false);
     }
-  }, [submissionId, syncScheduleFields]);
+  }, [submissionId, syncResourceFields, syncScheduleFields]);
 
   useEffect(() => {
     let active = true;
@@ -113,7 +128,9 @@ export function useSubmissionDetailData() {
     setSessionStartsAt, sessionEndsAt, setSessionEndsAt, sessionRoom, setSessionRoom,
     displayOrderStr, setDisplayOrderStr, scheduleFieldErrors, setScheduleFieldErrors,
     savingSchedule, setSavingSchedule, savingSlideApproval, setSavingSlideApproval,
-    syncScheduleFields, loadDetail, eventTimezone, eventStartsAt, eventEndsAt,
+    recordingUrl, setRecordingUrl, repoUrl, setRepoUrl, resourcesLocked, setResourcesLocked,
+    resourceFieldErrors, setResourceFieldErrors, savingResources, setSavingResources,
+    syncScheduleFields, syncResourceFields, loadDetail, eventTimezone, eventStartsAt, eventEndsAt,
     markScheduleEdited: () => { scheduleEditedRef.current = true; },
   };
 }

@@ -29,6 +29,8 @@ pub enum AppError {
     InvalidCredentials,
     /// 401 `invalid_mfa_code` (`API-112`, `API-114`, `API-115`).
     InvalidMfaCode,
+    /// 401 `invalid_webhook_signature` (`API-122`).
+    InvalidWebhookSignature,
     /// 403 `email_not_verified`.
     EmailNotVerified,
     /// 403 `account_suspended`.
@@ -47,6 +49,12 @@ pub enum AppError {
     CsrfOriginRejected,
     /// 403 `cannot_review_own_submission`.
     CannotReviewOwnSubmission,
+    /// 403 `cannot_check_in_own_ticket` (`Finding 23`, `API-71`, `API-135`).
+    CannotCheckInOwnTicket,
+    /// 403 `attendance_not_verified` (`Finding 27`, `API-130`).
+    AttendanceNotVerified,
+    /// 403 `speaker_resources_locked` (`Finding 27`, `API-129`).
+    SpeakerResourcesLocked,
     /// 403 `feedback_ineligible`. Caller does not hold `attendee/registered` on the event.
     FeedbackIneligible,
     /// 403 `cannot_rate_own_session`. Caller is the speaker owner of the session being rated.
@@ -61,6 +69,8 @@ pub enum AppError {
     AvatarUnavailable,
     /// 404 `ticket_not_found`. Ticket absent or belongs to another selected event.
     TicketNotFound,
+    /// 404 `user_not_found` (`Finding 23`, `API-119`).
+    UserNotFound,
     /// 412 `avatar_version_conflict`.
     AvatarVersionConflict,
     /// 413 `payload_too_large`.
@@ -69,6 +79,8 @@ pub enum AppError {
     UnsupportedMediaType,
     /// 428 `precondition_required`.
     PreconditionRequired,
+    /// 422 `invalid_intake_questions` (`Finding 29`, `API-17`, `API-21`, `API-24`, `API-65`, `API-133`).
+    InvalidIntakeQuestions { question_ids: Vec<Uuid> },
     /// 409 `already_speaker`.
     AlreadySpeaker,
     /// 409 `application_already_pending`.
@@ -169,6 +181,8 @@ pub enum AppError {
     /// 409 `check_in_unavailable`. `reason` becomes `errors.reason`
     /// (`not_published`, `cancelled`, `completed`, `not_open`, or `ended`).
     CheckInUnavailable { reason: &'static str },
+    /// 409 `check_in_window_closed` (`Finding 30`, `API-134`, `API-135`).
+    CheckInWindowClosed,
     /// 409 `submission_not_approved`.
     SubmissionNotApproved,
     /// 409 `submission_not_eligible_for_sharing`.
@@ -229,6 +243,18 @@ pub enum AppError {
     CallerMfaRequiredFirst,
     /// 409 `last_mfa_admin_protected` (`API-115`, `API-49`).
     LastMfaAdminProtected,
+    /// 409 `suppression_already_lifted` (`API-124`).
+    SuppressionAlreadyLifted,
+    /// 409 `recipient_email_suppressed` (`API-48`, `API-105`, `API-106`).
+    RecipientEmailSuppressed,
+    /// 409 `staff_user_ineligible` (`Finding 23`, `API-119`). Carries `errors.reason`.
+    StaffUserIneligible { reason: &'static str },
+    /// 409 `staff_limit_reached` (`Finding 23`, `API-119`). Carries `errors.limit`.
+    StaffLimitReached { limit: usize },
+    /// 409 `event_not_completed` (`Finding 27`, `API-130`). Carries `errors.event_status`.
+    EventNotCompleted { status: String },
+    /// 409 `certificate_ineligible` (`Finding 27`, `API-130`). Carries `errors.reason`.
+    CertificateIneligible { reason: &'static str },
     /// 429 `rate_limited` (`API-92`). Carries `errors.retry_after_seconds`.
     RateLimited { retry_after_seconds: u64 },
     /// 429 `too_many_requests` (`API-104`, `API-105`). Carries `errors.retry_after_seconds`.
@@ -258,9 +284,10 @@ impl AppError {
             Self::InvalidRequest(_) | Self::ValidationFailed(_) | Self::InvalidToken => {
                 StatusCode::BAD_REQUEST
             }
-            Self::Unauthorized | Self::InvalidCredentials | Self::InvalidMfaCode => {
-                StatusCode::UNAUTHORIZED
-            }
+            Self::Unauthorized
+            | Self::InvalidCredentials
+            | Self::InvalidMfaCode
+            | Self::InvalidWebhookSignature => StatusCode::UNAUTHORIZED,
             Self::EmailNotVerified
             | Self::AccountSuspended
             | Self::AccountDeactivated
@@ -270,17 +297,22 @@ impl AppError {
             | Self::CsrfInvalid
             | Self::CsrfOriginRejected
             | Self::CannotReviewOwnSubmission
+            | Self::CannotCheckInOwnTicket
+            | Self::AttendanceNotVerified
+            | Self::SpeakerResourcesLocked
             | Self::FeedbackIneligible
             | Self::CannotRateOwnSession
             | Self::AttendanceRequiredForFeedback
             | Self::AnnouncementIneligible => StatusCode::FORBIDDEN,
-            Self::NotFound | Self::AvatarUnavailable | Self::TicketNotFound => {
-                StatusCode::NOT_FOUND
-            }
+            Self::NotFound
+            | Self::AvatarUnavailable
+            | Self::TicketNotFound
+            | Self::UserNotFound => StatusCode::NOT_FOUND,
             Self::AvatarVersionConflict => StatusCode::PRECONDITION_FAILED,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::PreconditionRequired => StatusCode::PRECONDITION_REQUIRED,
+            Self::InvalidIntakeQuestions { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::AlreadySpeaker
             | Self::ApplicationAlreadyPending
             | Self::ApplicationNotPending
@@ -320,6 +352,7 @@ impl AppError {
             | Self::ParticipationIneligible
             | Self::ParticipantSuspended
             | Self::CheckInUnavailable { .. }
+            | Self::CheckInWindowClosed
             | Self::SubmissionNotApproved
             | Self::SubmissionNotEligibleForSharing
             | Self::SessionScheduleOutOfBounds { .. }
@@ -347,7 +380,13 @@ impl AppError {
             | Self::MfaSetupRequired
             | Self::MfaSetupExpired
             | Self::CallerMfaRequiredFirst
-            | Self::LastMfaAdminProtected => StatusCode::CONFLICT,
+            | Self::LastMfaAdminProtected
+            | Self::SuppressionAlreadyLifted
+            | Self::RecipientEmailSuppressed
+            | Self::StaffUserIneligible { .. }
+            | Self::StaffLimitReached { .. }
+            | Self::EventNotCompleted { .. }
+            | Self::CertificateIneligible { .. } => StatusCode::CONFLICT,
             Self::RateLimited { .. }
             | Self::TooManyRequests { .. }
             | Self::AnnouncementRateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
@@ -367,6 +406,7 @@ impl AppError {
             Self::Unauthorized => "unauthorized",
             Self::InvalidCredentials => "invalid_credentials",
             Self::InvalidMfaCode => "invalid_mfa_code",
+            Self::InvalidWebhookSignature => "invalid_webhook_signature",
             Self::EmailNotVerified => "email_not_verified",
             Self::AccountSuspended => "account_suspended",
             Self::AccountDeactivated => "account_deactivated",
@@ -376,6 +416,9 @@ impl AppError {
             Self::CsrfInvalid => "csrf_invalid",
             Self::CsrfOriginRejected => "csrf_origin_rejected",
             Self::CannotReviewOwnSubmission => "cannot_review_own_submission",
+            Self::CannotCheckInOwnTicket => "cannot_check_in_own_ticket",
+            Self::AttendanceNotVerified => "attendance_not_verified",
+            Self::SpeakerResourcesLocked => "speaker_resources_locked",
             Self::FeedbackIneligible => "feedback_ineligible",
             Self::CannotRateOwnSession => "cannot_rate_own_session",
             Self::AttendanceRequiredForFeedback => "attendance_required_for_feedback",
@@ -383,10 +426,12 @@ impl AppError {
             Self::NotFound => "not_found",
             Self::AvatarUnavailable => "avatar_unavailable",
             Self::TicketNotFound => "ticket_not_found",
+            Self::UserNotFound => "user_not_found",
             Self::AvatarVersionConflict => "avatar_version_conflict",
             Self::PayloadTooLarge => "payload_too_large",
             Self::UnsupportedMediaType => "unsupported_media_type",
             Self::PreconditionRequired => "precondition_required",
+            Self::InvalidIntakeQuestions { .. } => "invalid_intake_questions",
             Self::AlreadySpeaker => "already_speaker",
             Self::ApplicationAlreadyPending => "application_already_pending",
             Self::ApplicationNotPending => "application_not_pending",
@@ -430,6 +475,7 @@ impl AppError {
             Self::ParticipationIneligible => "participation_ineligible",
             Self::ParticipantSuspended => "participant_suspended",
             Self::CheckInUnavailable { .. } => "check_in_unavailable",
+            Self::CheckInWindowClosed => "check_in_window_closed",
             Self::SubmissionNotApproved => "submission_not_approved",
             Self::SubmissionNotEligibleForSharing => "submission_not_eligible_for_sharing",
             Self::SessionScheduleOutOfBounds { .. } => "session_schedule_out_of_bounds",
@@ -458,6 +504,12 @@ impl AppError {
             Self::MfaSetupExpired => "mfa_setup_expired",
             Self::CallerMfaRequiredFirst => "caller_mfa_required_first",
             Self::LastMfaAdminProtected => "last_mfa_admin_protected",
+            Self::SuppressionAlreadyLifted => "suppression_already_lifted",
+            Self::RecipientEmailSuppressed => "recipient_email_suppressed",
+            Self::StaffUserIneligible { .. } => "staff_user_ineligible",
+            Self::StaffLimitReached { .. } => "staff_limit_reached",
+            Self::EventNotCompleted { .. } => "event_not_completed",
+            Self::CertificateIneligible { .. } => "certificate_ineligible",
             Self::RateLimited { .. } => "rate_limited",
             Self::TooManyRequests { .. } => "too_many_requests",
             Self::AnnouncementRateLimited { .. } => "announcement_rate_limited",
@@ -740,6 +792,21 @@ impl From<AppError> for loco_rs::Error {
                         "limit": limit,
                         "window_seconds": window_seconds,
                         "retry_after_seconds": retry_after_seconds,
+                    })),
+                    AppError::StaffUserIneligible { reason } => Some(json!({
+                        "reason": reason,
+                    })),
+                    AppError::StaffLimitReached { limit } => Some(json!({
+                        "limit": limit,
+                    })),
+                    AppError::EventNotCompleted { status } => Some(json!({
+                        "event_status": status,
+                    })),
+                    AppError::CertificateIneligible { reason } => Some(json!({
+                        "reason": reason,
+                    })),
+                    AppError::InvalidIntakeQuestions { question_ids } => Some(json!({
+                        "question_ids": question_ids,
                     })),
                     _ => None,
                 };
@@ -1041,6 +1108,109 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "Liên kết trang web phải dùng https:// và tối đa 512 ký tự.",
         )
     }),
+    ("23514", "ck_events_recap_markdown_len", || {
+        AppError::validation(
+            "recap_markdown",
+            "length",
+            "Nội dung tổng kết sự kiện phải từ 1 đến 10000 ký tự.",
+        )
+    }),
+    ("23514", "ck_events_recording_url", || {
+        AppError::validation(
+            "recording_url",
+            "https_required",
+            "Liên kết video phải dùng https:// và tối đa 500 ký tự.",
+        )
+    }),
+    ("23514", "ck_speaker_submissions_recording_url", || {
+        AppError::validation(
+            "recording_url",
+            "https_required",
+            "Liên kết video phải dùng https:// và tối đa 500 ký tự.",
+        )
+    }),
+    ("23514", "ck_speaker_submissions_repo_url", || {
+        AppError::validation(
+            "repo_url",
+            "https_required",
+            "Liên kết mã nguồn phải dùng https:// và tối đa 500 ký tự.",
+        )
+    }),
+    ("23505", "uq_event_certificates_pid", || {
+        AppError::Internal("duplicate event_certificates pid".into())
+    }),
+    ("23505", "uq_event_certificates_code", || {
+        AppError::Internal("duplicate event_certificates code".into())
+    }),
+    ("23505", "uq_event_certificates_participation", || {
+        AppError::Internal("duplicate event_certificates participation".into())
+    }),
+    ("23505", "uq_event_certificates_event_user", || {
+        AppError::Internal("duplicate event_certificates event_user".into())
+    }),
+    ("23514", "ck_event_certificates_code_format", || {
+        AppError::Internal("event_certificates certificate_code invariant violated".into())
+    }),
+    ("23514", "ck_event_certificates_role_kind", || {
+        AppError::Internal("event_certificates role_kind invariant violated".into())
+    }),
+    ("23514", "ck_event_certificates_snapshots", || {
+        AppError::Internal("event_certificates snapshots invariant violated".into())
+    }),
+    ("23505", "uq_event_intake_questions_pid", || {
+        AppError::Internal("duplicate event_intake_questions pid".into())
+    }),
+    ("23514", "ck_event_intake_questions_label", || {
+        AppError::validation("label", "label", "Nhãn câu hỏi phải từ 1 đến 200 ký tự.")
+    }),
+    ("23514", "ck_event_intake_questions_help_text", || {
+        AppError::validation("help_text", "help_text", "Gợi ý câu hỏi tối đa 300 ký tự.")
+    }),
+    ("23514", "ck_event_intake_questions_field_type", || {
+        AppError::validation(
+            "field_type",
+            "invalid_field_type",
+            "Loại câu hỏi không hợp lệ.",
+        )
+    }),
+    ("23514", "ck_event_intake_questions_status", || {
+        AppError::Internal("event_intake_questions status invariant violated".into())
+    }),
+    (
+        "23514",
+        "ck_event_intake_questions_event_status_pair",
+        || AppError::Internal("event_intake_questions event_status pair invariant violated".into()),
+    ),
+    ("23514", "ck_event_intake_questions_options", || {
+        AppError::validation(
+            "options",
+            "options",
+            "Danh sách phương án lựa chọn không hợp lệ.",
+        )
+    }),
+    ("23514", "ck_event_intake_questions_display_order", || {
+        AppError::validation(
+            "questions",
+            "too_many_questions",
+            "Thứ tự hiển thị câu hỏi vượt quá giới hạn.",
+        )
+    }),
+    (
+        "23505",
+        "uq_attendee_application_answers_app_question",
+        || AppError::Internal("duplicate attendee_application_answers row".into()),
+    ),
+    (
+        "23514",
+        "ck_attendee_application_answers_value_shape",
+        || {
+            AppError::validation(
+                "answers",
+                "invalid_type",
+                "Giá trị câu trả lời không hợp lệ.",
+            )
+        },
+    ),
 ];
 
 /// Pool exhaustion, closed or unreachable database: temporary from the client's point of view.
@@ -1167,6 +1337,28 @@ pub async fn retry_after_on_503(
         response.headers_mut().insert(
             axum::http::header::RETRY_AFTER,
             axum::http::HeaderValue::from_static("1"),
+        );
+    }
+    response
+}
+
+/// Response layer for `Hooks::after_routes`: guarantees `Retry-After` on 503 and any `429`
+/// response without an explicit `Retry-After`, plus `Cache-Control: no-store` on `429`.
+pub async fn retry_after_headers(response: axum::response::Response) -> axum::response::Response {
+    let mut response = retry_after_on_503(response).await;
+    if response.status() == StatusCode::TOO_MANY_REQUESTS {
+        if !response
+            .headers()
+            .contains_key(axum::http::header::RETRY_AFTER)
+        {
+            response.headers_mut().insert(
+                axum::http::header::RETRY_AFTER,
+                axum::http::HeaderValue::from_static("1"),
+            );
+        }
+        response.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
         );
     }
     response
@@ -1705,7 +1897,20 @@ mod tests {
                 | "ck_outbox_events_fanout_bound"
                 | "ck_email_notifications_type"
                 | "ck_admin_audit_logs_action"
-                | "ck_admin_audit_logs_action_target_pair" => StatusCode::INTERNAL_SERVER_ERROR,
+                | "ck_admin_audit_logs_action_target_pair"
+                | "uq_event_certificates_pid"
+                | "uq_event_certificates_code"
+                | "uq_event_certificates_participation"
+                | "uq_event_certificates_event_user"
+                | "ck_event_certificates_code_format"
+                | "ck_event_certificates_role_kind"
+                | "ck_event_certificates_snapshots"
+                | "uq_event_intake_questions_pid"
+                | "ck_event_intake_questions_status"
+                | "ck_event_intake_questions_event_status_pair"
+                | "uq_attendee_application_answers_app_question" => {
+                    StatusCode::INTERNAL_SERVER_ERROR
+                }
                 "ck_attendee_applications_reason"
                 | "ck_attendee_applications_note"
                 | "ck_account_verification_audits_reason"
@@ -1730,7 +1935,17 @@ mod tests {
                 | "ck_users_github_url"
                 | "ck_users_linkedin_url"
                 | "ck_users_website_url"
-                | "ck_users_facebook_url" => StatusCode::BAD_REQUEST,
+                | "ck_users_facebook_url"
+                | "ck_events_recap_markdown_len"
+                | "ck_events_recording_url"
+                | "ck_speaker_submissions_recording_url"
+                | "ck_speaker_submissions_repo_url"
+                | "ck_event_intake_questions_label"
+                | "ck_event_intake_questions_help_text"
+                | "ck_event_intake_questions_field_type"
+                | "ck_event_intake_questions_options"
+                | "ck_event_intake_questions_display_order"
+                | "ck_attendee_application_answers_value_shape" => StatusCode::BAD_REQUEST,
                 _ => StatusCode::CONFLICT,
             };
             assert_eq!(build().status(), expected_status, "{name}");
@@ -2336,6 +2551,11 @@ mod tests {
                 StatusCode::CONFLICT,
                 "last_mfa_admin_protected",
             ),
+            (
+                AppError::CheckInWindowClosed,
+                StatusCode::CONFLICT,
+                "check_in_window_closed",
+            ),
         ];
 
         for (err, expected_status, expected_code) in simple_cases {
@@ -2405,5 +2625,76 @@ mod tests {
                 }],
             }))
         );
+
+        assert_eq!(
+            AppError::CannotCheckInOwnTicket.status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            AppError::CannotCheckInOwnTicket.code(),
+            "cannot_check_in_own_ticket"
+        );
+        assert_eq!(AppError::UserNotFound.status(), StatusCode::NOT_FOUND);
+        assert_eq!(AppError::UserNotFound.code(), "user_not_found");
+        let ineligible = detail(AppError::StaffUserIneligible {
+            reason: "email_not_verified",
+        });
+        assert_eq!(ineligible.error.as_deref(), Some("staff_user_ineligible"));
+        assert_eq!(
+            ineligible.errors,
+            Some(json!({ "reason": "email_not_verified" }))
+        );
+        let staff_limit = detail(AppError::StaffLimitReached { limit: 50 });
+        assert_eq!(staff_limit.error.as_deref(), Some("staff_limit_reached"));
+        assert_eq!(staff_limit.errors, Some(json!({ "limit": 50 })));
+
+        assert_eq!(
+            AppError::AttendanceNotVerified.status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            AppError::AttendanceNotVerified.code(),
+            "attendance_not_verified"
+        );
+        assert_eq!(
+            AppError::SpeakerResourcesLocked.status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            AppError::SpeakerResourcesLocked.code(),
+            "speaker_resources_locked"
+        );
+        let not_completed = detail(AppError::EventNotCompleted {
+            status: "published".to_string(),
+        });
+        assert_eq!(not_completed.error.as_deref(), Some("event_not_completed"));
+        assert_eq!(
+            not_completed.errors,
+            Some(json!({ "event_status": "published" }))
+        );
+        let cert_ineligible = detail(AppError::CertificateIneligible {
+            reason: "registration_not_confirmed",
+        });
+        assert_eq!(
+            cert_ineligible.error.as_deref(),
+            Some("certificate_ineligible")
+        );
+        assert_eq!(
+            cert_ineligible.errors,
+            Some(json!({ "reason": "registration_not_confirmed" }))
+        );
+        let qid = Uuid::new_v4();
+        assert_eq!(
+            AppError::InvalidIntakeQuestions {
+                question_ids: vec![qid]
+            }
+            .status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        let invalid_q = detail(AppError::InvalidIntakeQuestions {
+            question_ids: vec![qid],
+        });
+        assert_eq!(invalid_q.error.as_deref(), Some("invalid_intake_questions"));
+        assert_eq!(invalid_q.errors, Some(json!({ "question_ids": [qid] })));
     }
 }

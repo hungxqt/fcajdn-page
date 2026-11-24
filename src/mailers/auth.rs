@@ -146,6 +146,9 @@ mod tests {
             mail: MailSettings {
                 from: "Event Platform <no-reply@example.test>".to_string(),
                 domain: "example.test".to_string(),
+                webhook_enabled: false,
+                webhook_secret: crate::settings::Secret::default(),
+                webhook_replay_window_seconds: 300,
                 contact_url: CONTACT.to_string(),
             },
             auth: AuthSettings {
@@ -179,6 +182,9 @@ mod tests {
             auth_session: Default::default(),
             seo: Default::default(),
             announcements: Default::default(),
+            metrics: Default::default(),
+            event_staff: Default::default(),
+            http_rate_limit: Default::default(),
         }
     }
 

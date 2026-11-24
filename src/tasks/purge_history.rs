@@ -11,6 +11,8 @@ pub const PURGE_BATCH_SIZE: i64 = 1000;
 pub struct PurgeReport {
     pub outbox_events: u64,
     pub email_notifications: u64,
+    pub user_notifications: u64,
+    pub http_rate_limits: u64,
 }
 
 /// Hard-delete technical history past its retention (design 6.12): `processed` outbox rows older
@@ -34,7 +36,7 @@ pub async fn purge<C: ConnectionTrait>(
  WHERE id IN (SELECT id FROM email_notifications
                WHERE created_at < now() - make_interval(days => $1::integer)
                  AND status IN ('sent', 'failed', 'skipped')
-               ORDER BY id LIMIT $2::bigint FOR UPDATE SKIP LOCKED)",
+               ORDER BY created_at ASC, id ASC LIMIT $2::bigint FOR UPDATE SKIP LOCKED)",
         s.email_retention_days,
         batch_size,
     )
@@ -45,14 +47,45 @@ pub async fn purge<C: ConnectionTrait>(
  WHERE id IN (SELECT id FROM outbox_events
                WHERE status = 'processed'
                  AND processed_at < now() - make_interval(days => $1::integer)
-               ORDER BY id LIMIT $2::bigint FOR UPDATE SKIP LOCKED)",
+               ORDER BY processed_at ASC, id ASC LIMIT $2::bigint FOR UPDATE SKIP LOCKED)",
         s.outbox_retention_days,
         batch_size,
     )
     .await?;
+    let in_app_read = delete_in_batches(
+        db,
+        r"DELETE FROM user_notifications
+ WHERE id IN (SELECT id FROM user_notifications
+               WHERE read_at IS NOT NULL
+                 AND created_at < now() - make_interval(days => $1::integer)
+               ORDER BY created_at ASC, id ASC LIMIT $2::bigint FOR UPDATE SKIP LOCKED)",
+        s.in_app_retention_days,
+        batch_size,
+    )
+    .await?;
+    let in_app_unread = delete_in_batches(
+        db,
+        r"DELETE FROM user_notifications
+ WHERE id IN (SELECT id FROM user_notifications
+               WHERE read_at IS NULL
+                 AND created_at < now() - make_interval(days => $1::integer)
+               ORDER BY created_at ASC, id ASC LIMIT $2::bigint FOR UPDATE SKIP LOCKED)",
+        s.in_app_unread_retention_days,
+        batch_size,
+    )
+    .await?;
+    let http_rl_batch = batch_size.clamp(1, 100_000);
+    let http_rate_limits = crate::models::http_rate_limits::Model::purge_expired(db, http_rl_batch)
+        .await
+        .map_err(|err| match err {
+            crate::errors::AppError::Internal(msg) => DbErr::Custom(msg),
+            other => DbErr::Custom(other.to_string()),
+        })?;
     Ok(PurgeReport {
         outbox_events: outbox,
         email_notifications: emails,
+        user_notifications: in_app_read.saturating_add(in_app_unread),
+        http_rate_limits,
     })
 }
 
@@ -111,6 +144,8 @@ cargo loco task purge_history"
             task = "purge_history",
             outbox_events = report.outbox_events,
             email_notifications = report.email_notifications,
+            user_notifications = report.user_notifications,
+            http_rate_limits = report.http_rate_limits,
             "purge_history finished"
         );
         Ok(())

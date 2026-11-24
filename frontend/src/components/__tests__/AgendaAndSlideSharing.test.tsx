@@ -151,6 +151,8 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
           size_bytes: 2_458_112,
           can_download: true,
         },
+        recording_url: null,
+        repo_url: null,
       },
       {
         submission_id: 'sub-2',
@@ -179,6 +181,8 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
           size_bytes: 1_048_576,
           can_download: false,
         },
+        recording_url: null,
+        repo_url: null,
       },
       {
         submission_id: 'sub-3',
@@ -202,6 +206,8 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
           has_portfolio: false,
         },
         shared_slide: null,
+        recording_url: null,
+        repo_url: null,
       },
     ];
 

@@ -431,6 +431,75 @@ pub fn https_required(url: &str) -> Result<(), validator::ValidationError> {
     }
 }
 
+/// Normalize & validate an optional clearable `https://` resource URL PATCH field (`<= 500` chars).
+/// Empty/whitespace strings and `null` clear the stored link (`Some(None)`); absent stays `None`.
+///
+/// # Errors
+/// Returns `400 validation_failed` on `field` with `"length"`, `"url"`, or `"https_required"`.
+pub fn normalize_https_resource_url_patch(
+    field: &'static str,
+    raw: Option<Option<String>>,
+) -> Result<Option<Option<String>>, AppError> {
+    use validator::ValidateUrl as _;
+
+    match raw {
+        None => Ok(None),
+        Some(None) => Ok(Some(None)),
+        Some(Some(val)) => {
+            let trimmed = val.trim();
+            if trimmed.is_empty() {
+                return Ok(Some(None));
+            }
+            if trimmed.chars().count() > 500 {
+                return Err(AppError::validation(
+                    field,
+                    "length",
+                    "Liên kết tối đa 500 ký tự.",
+                ));
+            }
+            if trimmed.chars().any(char::is_whitespace) || !trimmed.validate_url() {
+                return Err(AppError::validation(field, "url", "URL không hợp lệ."));
+            }
+            if https_required(trimmed).is_err() {
+                return Err(AppError::validation(
+                    field,
+                    "https_required",
+                    "URL phải dùng https.",
+                ));
+            }
+            Ok(Some(Some(format!("https://{}", &trimmed[8..]))))
+        }
+    }
+}
+
+/// Validate an optional clearable event `recap_markdown` PATCH field (`1..=10_000` Unicode scalar chars).
+/// Empty/whitespace strings and `null` clear the stored recap (`Some(None)`); absent stays `None`.
+///
+/// # Errors
+/// Returns `400 validation_failed` on `"recap_markdown"` with `"length"`.
+pub fn validate_recap_markdown_patch(
+    raw: Option<Option<String>>,
+) -> Result<Option<Option<String>>, AppError> {
+    match raw {
+        None => Ok(None),
+        Some(None) => Ok(Some(None)),
+        Some(Some(val)) => {
+            let trimmed = val.trim();
+            if trimmed.is_empty() {
+                return Ok(Some(None));
+            }
+            if trimmed.chars().count() > 10_000 {
+                return Err(AppError::validation(
+                    "recap_markdown",
+                    "length",
+                    "Nội dung tổng kết sự kiện tối đa 10000 ký tự.",
+                ));
+            }
+            Ok(Some(Some(trimmed.to_string())))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
