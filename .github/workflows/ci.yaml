@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run for its previous commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -141,8 +146,9 @@ jobs:
       - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
       - run: cargo test --workspace --lib
 
-  full-test-suite:
-    name: Test
+  # Shard A of the full suite: the requests:: and migration:: modules of tests/mod.rs.
+  test-requests:
+    name: Test (requests + migration)
     needs: changes
     if: >-
       needs.changes.outputs.rust == 'true' &&
@@ -152,8 +158,10 @@ jobs:
     permissions:
       contents: read
     services:
+      # Test data is throwaway: keep PGDATA in RAM and skip fsync.
       postgres:
         image: postgres:17@sha256:0d938e975177bef9f1f61f3f9dbcf2e0aa0a139568f66d3415ed8892eb97f6ac
+        command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
         env:
           POSTGRES_USER: loco
           POSTGRES_PASSWORD: loco
@@ -161,6 +169,110 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw
+          --health-cmd "pg_isready -U loco -d event_platform_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      # Same pinned image as deploy/docker-compose.prod.yml (minio/minio is no longer pullable from Docker Hub).
+      minio:
+        image: cgr.dev/chainguard/minio@sha256:634c989a2f1029162fc2676c263caa181213b9410449968532f750a6fb77532d
+        command: server /data
+        env:
+          MINIO_ROOT_USER: minioadmin
+          MINIO_ROOT_PASSWORD: minioadmin
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd "mc ready local"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://loco:loco@localhost:5432/event_platform_test
+      TEST_QUEUE_DATABASE_URL: postgres://loco:loco@localhost:5432/event_platform_test_queue
+      STORAGE_BUCKET: event-platform-test
+      STORAGE_REGION: us-east-1
+      STORAGE_ENDPOINT: http://127.0.0.1:9000
+      STORAGE_ACCESS_KEY_ID: minioadmin
+      STORAGE_SECRET_ACCESS_KEY: minioadmin
+      TEST_DB_METRICS_FILE: /tmp/test-db-metrics.tsv
+      # Line tables keep file:line in panics and backtraces; dependencies already have debug = false.
+      # Keep these identical in all shards: rust-cache puts CARGO_* variables into its cache key.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.95.0"
+      - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
+        with:
+          shared-key: rust-tests
+          save-if: false
+      - name: Create queue test database
+        run: PGPASSWORD=loco psql -h localhost -U loco -d postgres -c "CREATE DATABASE event_platform_test_queue"
+      - name: Create MinIO test bucket
+        run: >-
+          docker run --rm --network host
+          -e MC_HOST_local=http://minioadmin:minioadmin@127.0.0.1:9000
+          cgr.dev/chainguard/minio-client@sha256:0eb48929846b3d61effcde76d44b651cd9b5e500f7e26445ec7378b528c69e8e
+          mb --ignore-existing local/event-platform-test
+      - name: Run request and migration tests
+        run: |
+          cargo test --test mod -- requests:: migration::
+      - name: Summarize template DB timings
+        if: always()
+        run: |
+          if [ ! -s /tmp/test-db-metrics.tsv ]; then
+            echo "No template DB metrics recorded."
+            exit 0
+          fi
+          awk -F '\t' '
+            $1 == "template_init" {
+              init_n++; init_us += $3
+              printf "init  %-32s %8.1f ms\n", $2, $3 / 1000.0
+            }
+            $1 == "template_clone" {
+              clone_n++; clone_us += $3
+              if ($3 > clone_max) clone_max = $3
+            }
+            END {
+              printf "\n### Template DB timing summary (B1-b)\n"
+              printf "- template_init:  %d call(s), total %.2f s\n", init_n, init_us / 1e6
+              if (clone_n > 0) {
+                printf "- template_clone: %d call(s), total %.2f s (mean %.1f ms, max %.1f ms)\n",
+                  clone_n, clone_us / 1e6, (clone_us / clone_n) / 1000.0, clone_max / 1000.0
+              }
+            }
+          ' /tmp/test-db-metrics.tsv | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Shard B: the rest of tests/mod.rs. Only this shard saves the shared rust-tests cache.
+  test-mod-rest:
+    name: Test (other integration tests)
+    needs: changes
+    if: >-
+      needs.changes.outputs.rust == 'true' &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.base.ref == 'main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      # Test data is throwaway: keep PGDATA in RAM and skip fsync.
+      postgres:
+        image: postgres:17@sha256:0d938e975177bef9f1f61f3f9dbcf2e0aa0a139568f66d3415ed8892eb97f6ac
+        command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+        env:
+          POSTGRES_USER: loco
+          POSTGRES_PASSWORD: loco
+          POSTGRES_DB: event_platform_test
+        ports:
+          - 5432:5432
+        options: >-
+          --tmpfs /var/lib/postgresql/data:rw
           --health-cmd "pg_isready -U loco -d event_platform_test"
           --health-interval 5s
           --health-timeout 5s
@@ -194,22 +306,20 @@ jobs:
       STORAGE_ACCESS_KEY_ID: minioadmin
       STORAGE_SECRET_ACCESS_KEY: minioadmin
       TEST_DB_METRICS_FILE: /tmp/test-db-metrics.tsv
+      # Line tables keep file:line in panics and backtraces; dependencies already have debug = false.
+      # Keep these identical in all shards: rust-cache puts CARGO_* variables into its cache key.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Build frontend SPA assets
-        working-directory: frontend
-        run: npm ci --ignore-scripts && npm run build
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.95.0"
       - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
+        with:
+          shared-key: rust-tests
       - name: Create queue test database
         run: PGPASSWORD=loco psql -h localhost -U loco -d postgres -c "CREATE DATABASE event_platform_test_queue"
       - name: Create MinIO test bucket
@@ -218,8 +328,9 @@ jobs:
           -e MC_HOST_local=http://minioadmin:minioadmin@127.0.0.1:9000
           cgr.dev/chainguard/minio-client@sha256:0eb48929846b3d61effcde76d44b651cd9b5e500f7e26445ec7378b528c69e8e
           mb --ignore-existing local/event-platform-test
-      - name: Run cargo test --workspace
-        run: cargo test --workspace
+      - name: Run the other integration tests
+        run: |
+          cargo test --test mod -- --skip requests:: --skip migration::
       - name: Summarize template DB timings
         if: always()
         run: |
@@ -245,6 +356,151 @@ jobs:
               }
             }
           ' /tmp/test-db-metrics.tsv | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Shard C: library and binary unit tests, tests_e2e and doctests.
+  test-lib-e2e:
+    name: Test (unit, bins, e2e, doc)
+    needs: changes
+    if: >-
+      needs.changes.outputs.rust == 'true' &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.base.ref == 'main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      # Test data is throwaway: keep PGDATA in RAM and skip fsync.
+      postgres:
+        image: postgres:17@sha256:0d938e975177bef9f1f61f3f9dbcf2e0aa0a139568f66d3415ed8892eb97f6ac
+        command: postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+        env:
+          POSTGRES_USER: loco
+          POSTGRES_PASSWORD: loco
+          POSTGRES_DB: event_platform_test
+        ports:
+          - 5432:5432
+        options: >-
+          --tmpfs /var/lib/postgresql/data:rw
+          --health-cmd "pg_isready -U loco -d event_platform_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      # Same pinned image as deploy/docker-compose.prod.yml (minio/minio is no longer pullable from Docker Hub).
+      minio:
+        image: cgr.dev/chainguard/minio@sha256:634c989a2f1029162fc2676c263caa181213b9410449968532f750a6fb77532d
+        command: server /data
+        env:
+          MINIO_ROOT_USER: minioadmin
+          MINIO_ROOT_PASSWORD: minioadmin
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd "mc ready local"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://loco:loco@localhost:5432/event_platform_test
+      TEST_QUEUE_DATABASE_URL: postgres://loco:loco@localhost:5432/event_platform_test_queue
+      STORAGE_BUCKET: event-platform-test
+      STORAGE_REGION: us-east-1
+      STORAGE_ENDPOINT: http://127.0.0.1:9000
+      STORAGE_ACCESS_KEY_ID: minioadmin
+      STORAGE_SECRET_ACCESS_KEY: minioadmin
+      TEST_DB_METRICS_FILE: /tmp/test-db-metrics.tsv
+      # Line tables keep file:line in panics and backtraces; dependencies already have debug = false.
+      # Keep these identical in all shards: rust-cache puts CARGO_* variables into its cache key.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      # tests_e2e reads frontend/dist. The Frontend job already type-checks, so skip tsc -b here.
+      - name: Build frontend SPA assets
+        working-directory: frontend
+        run: npm ci --ignore-scripts && npx vite build
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.95.0"
+      - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
+        with:
+          shared-key: rust-tests
+          save-if: false
+      - name: Create queue test database
+        run: PGPASSWORD=loco psql -h localhost -U loco -d postgres -c "CREATE DATABASE event_platform_test_queue"
+      - name: Create MinIO test bucket
+        run: >-
+          docker run --rm --network host
+          -e MC_HOST_local=http://minioadmin:minioadmin@127.0.0.1:9000
+          cgr.dev/chainguard/minio-client@sha256:0eb48929846b3d61effcde76d44b651cd9b5e500f7e26445ec7378b528c69e8e
+          mb --ignore-existing local/event-platform-test
+      - name: Run unit, bin, e2e and doc tests
+        run: |
+          cargo test --workspace --lib --bins
+          cargo test -p event_platform --test e2e
+          cargo test --workspace --doc
+      - name: Summarize template DB timings
+        if: always()
+        run: |
+          if [ ! -s /tmp/test-db-metrics.tsv ]; then
+            echo "No template DB metrics recorded."
+            exit 0
+          fi
+          awk -F '\t' '
+            $1 == "template_init" {
+              init_n++; init_us += $3
+              printf "init  %-32s %8.1f ms\n", $2, $3 / 1000.0
+            }
+            $1 == "template_clone" {
+              clone_n++; clone_us += $3
+              if ($3 > clone_max) clone_max = $3
+            }
+            END {
+              printf "\n### Template DB timing summary (B1-b)\n"
+              printf "- template_init:  %d call(s), total %.2f s\n", init_n, init_us / 1e6
+              if (clone_n > 0) {
+                printf "- template_clone: %d call(s), total %.2f s (mean %.1f ms, max %.1f ms)\n",
+                  clone_n, clone_us / 1e6, (clone_us / clone_n) / 1000.0, clone_max / 1000.0
+              }
+            }
+          ' /tmp/test-db-metrics.tsv | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Keeps the required status check named "Test". Together the shards run what
+  # `cargo test --workspace` ran (tests/mod.rs is split with libtest filters).
+  full-test-suite:
+    name: Test
+    needs: [changes, test-requests, test-mod-rest, test-lib-e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Check test shards
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          R1: ${{ needs.test-requests.result }}
+          R2: ${{ needs.test-mod-rest.result }}
+          R3: ${{ needs.test-lib-e2e.result }}
+        run: |
+          echo "changes=$CHANGES requests=$R1 mod-rest=$R2 lib-e2e=$R3"
+          if [ "$CHANGES" != "success" ]; then
+            echo "::error::Detect changed areas did not succeed."
+            exit 1
+          fi
+          if [ "$R1" = "skipped" ] && [ "$R2" = "skipped" ] && [ "$R3" = "skipped" ]; then
+            echo "Test shards skipped for this pull request."
+            exit 0
+          fi
+          if [ "$R1" = "success" ] && [ "$R2" = "success" ] && [ "$R3" = "success" ]; then
+            exit 0
+          fi
+          echo "::error::A test shard failed, was cancelled, or was skipped on its own."
+          exit 1
 
   security:
     name: Dependency audit

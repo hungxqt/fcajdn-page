@@ -44,7 +44,7 @@ check "frontend index.html"          "rust=true frontend=true image=true"       
 check "frontend package.json"        "rust=true frontend=true image=true"       frontend/package.json
 check "frontend plus docs"           "rust=false frontend=true image=true"      docs/a.md frontend/src/x.ts
 check "backend plus frontend"        "$all"                                     src/app.rs frontend/src/x.ts
-check "ci.yaml"                      "$none"                                    .github/workflows/ci.yaml
+check "ci.yaml"                      "$all"                                     .github/workflows/ci.yaml
 check "classifier itself"            "$none"                                    deploy/ci/ci-paths.sh
 check "unclassified path"            "$all"                                     scripts/new.sh
 check "unclassified next to docs"    "$all"                                     docs/a.md scripts/new.sh
