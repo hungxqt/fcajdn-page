@@ -105,7 +105,7 @@ test.describe('Strict CSP headers and zero violations across all routes', () => 
     const adminRoutes = [
       '/admin/events',
       '/admin/registrations',
-      '/admin/waitlist',
+      '/admin/participation-tracking',
       '/admin/review',
       '/admin/users',
       `/admin/check-in?event_id=${encodeURIComponent(eventId)}`,

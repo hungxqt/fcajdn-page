@@ -3,11 +3,13 @@ import {
   E2E_ADMIN_EMAIL,
   E2E_ADMIN_PASSWORD,
   E2E_USER_PASSWORD,
+  apiCompleteApplicantProfile,
+  apiLogin,
   assertCleanPage,
   attachCspAndErrorGuards,
   extractListUnsubscribeUri,
   extractVerificationPath,
-  formatVietnamDatetimeLocal,
+  fillDateTime24,
   getHeaderValues,
   loginViaUi,
   uniqueEmail,
@@ -15,7 +17,7 @@ import {
 } from './helpers';
 
 test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)', () => {
-  test('admin publish, register -> Mailpit verify -> apply -> approve -> waitlist -> QR check-in -> RFC 8058 unsubscribe', async ({
+  test('admin publish, register -> Mailpit verify -> apply -> approve -> QR check-in -> RFC 8058 unsubscribe', async ({
     browser,
     request,
   }) => {
@@ -48,8 +50,8 @@ test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)',
       await adminPage
         .locator('#ev-description')
         .fill('End-to-end lifecycle verification event with capacity 1 and open check-in.');
-      await adminPage.locator('#ev-starts-at').fill(formatVietnamDatetimeLocal(startsAt));
-      await adminPage.locator('#ev-ends-at').fill(formatVietnamDatetimeLocal(endsAt));
+      await fillDateTime24(adminPage, 'ev-starts-at', startsAt);
+      await fillDateTime24(adminPage, 'ev-ends-at', endsAt);
       await adminPage.locator('#ev-capacity').fill('1');
       await adminPage.locator('#ev-venue-name').fill('FCAJ Main Hall');
       await adminPage.getByRole('button', { name: 'Create event draft' }).click();
@@ -81,9 +83,12 @@ test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)',
         userAPage.getByText('Your email has been verified. You can now sign in.'),
       ).toBeVisible();
 
+      const userASession = await apiLogin(request, userAEmail, E2E_USER_PASSWORD);
+      await apiCompleteApplicantProfile(userASession);
+
       await loginViaUi(userAPage, userAEmail, E2E_USER_PASSWORD);
       await userAPage.goto(`/events/${event1Id}`);
-      await userAPage.getByRole('button', { name: 'Register' }).first().click();
+      await userAPage.getByRole('button', { name: /Register to attend/i }).first().click();
       await userAPage
         .locator('#registration-reason')
         .fill('Joining first event to verify registration, QR ticket, and check-in.');
@@ -91,11 +96,11 @@ test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)',
         form.requestSubmit();
       });
       await expect(
-        userAPage.getByText(/Pending review|Registration submitted/i).first(),
+        userAPage.getByText(/Pending review/i).first(),
       ).toBeVisible();
       await assertCleanPage(userAPage, 'user-a-register-verify-apply');
 
-      // Step C: Admin approves User A (fills capacity 1/1), then User B registers, verifies, and joins Waitlist.
+      // Step C: Admin approves User A (fills capacity 1/1), then User B registers, verifies, and applies to curated queue.
       await adminPage.goto(`/admin/registrations?event_id=${encodeURIComponent(event1Id)}&status=pending`);
       const userARow = adminPage.locator('tr', { hasText: userAEmail });
       await expect(userARow).toBeVisible();
@@ -104,7 +109,7 @@ test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)',
 
       const userBEmail = uniqueEmail('e2e-user-b');
       await userBPage.goto('/register');
-      await userBPage.locator('#reg-name').fill('E2E Waitlist B');
+      await userBPage.locator('#reg-name').fill('E2E Applicant B');
       await userBPage.locator('#reg-email').fill(userBEmail);
       await userBPage.locator('#reg-password').fill(E2E_USER_PASSWORD);
       await userBPage.getByRole('button', { name: 'Register' }).click();
@@ -118,30 +123,33 @@ test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)',
         userBPage.getByText('Your email has been verified. You can now sign in.'),
       ).toBeVisible();
 
+      const userBSession = await apiLogin(request, userBEmail, E2E_USER_PASSWORD);
+      await apiCompleteApplicantProfile(userBSession);
+
       await loginViaUi(userBPage, userBEmail, E2E_USER_PASSWORD);
       await userBPage.goto(`/events/${event1Id}`);
-      await userBPage.getByRole('button', { name: 'Join waitlist' }).first().click();
+      await userBPage.getByRole('button', { name: /Register to attend/i }).first().click();
       await userBPage
         .locator('#registration-reason')
-        .fill('Event is full at capacity 1; verifying waitlist flow end-to-end.');
+        .fill('Applying under curated registration review to verify pending status.');
       await userBPage.locator('#registration-apply-form').evaluate((form: HTMLFormElement) => {
         form.requestSubmit();
       });
-      await expect(userBPage.getByText(/waitlist position is 1/i).first()).toBeVisible();
+      await expect(userBPage.getByText(/Pending review/i).first()).toBeVisible();
 
-      await userBPage.goto('/me/participations');
-      await expect(userBPage.getByText(event1Title)).toBeVisible();
-      await expect(userBPage.getByText(/#1 on the waitlist/i).first()).toBeVisible();
+      await userBPage.goto('/me');
+      await expect(userBPage.getByRole('link', { name: event1Title, exact: true })).toBeVisible();
+      await expect(userBPage.getByText(/Pending review/i).first()).toBeVisible();
 
-      await adminPage.goto(`/admin/waitlist?event_id=${encodeURIComponent(event1Id)}`);
+      await adminPage.goto(`/admin/registrations?event_id=${encodeURIComponent(event1Id)}&status=pending`);
       await expect(adminPage.getByText(userBEmail)).toBeVisible();
-      await assertCleanPage(userBPage, 'user-b-waitlist');
+      await assertCleanPage(userBPage, 'user-b-pending-curated');
 
       // Step D: User A opens QR ticket, Admin checks User A in via manual ticket ID, User A sees attendance recorded.
-      await userAPage.goto('/me/participations');
-      await expect(userAPage.getByText(event1Title)).toBeVisible();
-      await userAPage.getByRole('link', { name: 'View ticket' }).first().click();
-      await userAPage.waitForURL(/\/me\/participations\/[^/]+\/ticket$/);
+      await userAPage.goto('/me');
+      await expect(userAPage.getByRole('link', { name: event1Title, exact: true })).toBeVisible();
+      await userAPage.getByRole('link', { name: /Show ticket/i }).first().click();
+      await userAPage.waitForURL(new RegExp(`/me/events/${event1Id}(#ticket)?$`));
       await expect(userAPage.getByRole('img', { name: /Ticket QR code/i })).toBeVisible();
       const ticketCode = (
         await userAPage.locator('code[aria-label^="Ticket code "]').innerText()
@@ -172,8 +180,8 @@ test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)',
       await adminPage
         .locator('#ev-description')
         .fill('Second event published to trigger live RFC 8058 List-Unsubscribe email delivery.');
-      await adminPage.locator('#ev-starts-at').fill(formatVietnamDatetimeLocal(start2));
-      await adminPage.locator('#ev-ends-at').fill(formatVietnamDatetimeLocal(end2));
+      await fillDateTime24(adminPage, 'ev-starts-at', start2);
+      await fillDateTime24(adminPage, 'ev-ends-at', end2);
       await adminPage.locator('#ev-capacity').fill('10');
       await adminPage.locator('#ev-venue-name').fill('FCAJ Hall B');
       await adminPage.getByRole('button', { name: 'Create event draft' }).click();

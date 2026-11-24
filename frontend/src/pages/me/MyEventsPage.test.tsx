@@ -196,7 +196,15 @@ describe('MyEventsPage', () => {
   });
 
   it('puts the date and the time range of a card in separate elements', async () => {
-    mockMyEventsApi({ registrations: [registration('r1', pending)] });
+    // Anchor at 02:00–04:00 UTC (09:00–11:00 AM GMT+7) so the card never crosses midnight in Vietnam time.
+    const sameDayStart = new Date(Date.now() + 48 * 3600_000);
+    sameDayStart.setUTCHours(2, 0, 0, 0);
+    const sameDayWindow = {
+      ...pending,
+      starts_at: sameDayStart.toISOString(),
+      ends_at: new Date(sameDayStart.getTime() + 2 * 3600_000).toISOString(),
+    };
+    mockMyEventsApi({ registrations: [registration('r1', sameDayWindow)] });
     renderPage();
     await screen.findAllByRole('article');
     const card = cardOf('Event pending-ev');
