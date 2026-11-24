@@ -290,3 +290,15 @@ fn missing_queue_table_in_production_is_a_breach() {
     snap.queue_table_missing = true;
     assert_eq!(snap.breaches(), vec!["queue_table_missing"]);
 }
+
+#[test]
+fn http_rate_limit_rejections_stay_informational_without_breach() {
+    let mut snap = ops::OpsSnapshot {
+        http_rate_limited_1h: 500,
+        http_rate_limit_active_buckets: 1200,
+        ..Default::default()
+    };
+    snap.http_rate_limit_rejected_by_scope
+        .insert("auth_login_email".to_string(), 500);
+    assert!(snap.breaches().is_empty());
+}

@@ -52,6 +52,33 @@ import type {
   UserView,
   ViewerParticipationView,
   ViewerView,
+  AdminEventStaffListResponse,
+  AdminEventStaffView,
+  AdminEventStaffSummaryView,
+  AdminEventStaffUserView,
+  StaffActorBriefView,
+  StaffEventSummaryView,
+  StaffLocationView,
+  EventStaffRole,
+  EmailSuppressionListResponse,
+  EmailSuppressionView,
+  EmailSuppressionSummaryView,
+  SuppressionActorView,
+  UserNotificationListResponse,
+  UserNotificationView,
+  MarkNotificationReadResponse,
+  MarkAllNotificationsReadResponse,
+  CertificateOwnerView,
+  CertificatePublicView,
+  AdminIntakeQuestionView,
+  AdminIntakeQuestionsResponse,
+  IntakeQuestionView,
+  ApplicationAnswerView,
+  CheckInPackResponse,
+  CheckInPackEntryView,
+  CheckInPackEventView,
+  SyncCheckInsResponse,
+  SyncCheckInItemView,
 } from './generated';
 
 // ============================================================================
@@ -315,9 +342,14 @@ export interface CloneEventPayload {
   ends_at?: string | null;
 }
 
+export interface IntakeAnswerInput {
+  question_id: string;
+  value: string | string[] | boolean;
+}
+
 export interface RegistrationApplyPayload {
   reason: string;
-  answers?: Array<{ question_id: string; answer: string }>;
+  answers?: IntakeAnswerInput[];
 }
 
 export interface BatchReviewRegistrationsPayload {
@@ -354,6 +386,9 @@ export interface AdminSubmissionSchedulePatchPayload {
   session_room?: string | null;
   display_order?: number;
   admin_share_slides_approved?: boolean;
+  recording_url?: string | null;
+  repo_url?: string | null;
+  resources_locked_by_admin?: boolean;
 }
 
 export interface AdminVerifyAccountPayload {
@@ -493,4 +528,106 @@ export interface CreateAnnouncementPayload {
   subject: string;
   body_markdown: string;
   send_email: boolean;
+}
+
+// ============================================================================
+// Wave 4: Scoped Staff, Notifications, Deliverability, Knowledge Hub & Offline Check-In
+// ============================================================================
+
+export type {
+  AdminEventStaffListResponse,
+  AdminEventStaffView,
+  AdminEventStaffSummaryView,
+  AdminEventStaffUserView,
+  StaffActorBriefView,
+  StaffEventSummaryView,
+  StaffLocationView,
+  EventStaffRole,
+  EmailSuppressionListResponse,
+  EmailSuppressionView,
+  EmailSuppressionSummaryView,
+  SuppressionActorView,
+  UserNotificationListResponse,
+  UserNotificationView,
+  MarkNotificationReadResponse,
+  MarkAllNotificationsReadResponse,
+  CertificateOwnerView,
+  CertificatePublicView,
+  AdminIntakeQuestionView,
+  AdminIntakeQuestionsResponse,
+  IntakeQuestionView,
+  ApplicationAnswerView,
+  CheckInPackResponse,
+  CheckInPackEntryView,
+  CheckInPackEventView,
+  SyncCheckInsResponse,
+  SyncCheckInItemView,
+};
+
+export interface AssignEventStaffPayload {
+  email?: string | null;
+  user_id?: string | null;
+  staff_role: EventStaffRole;
+}
+
+export interface ListMyStaffEventsParams {
+  status?: 'upcoming' | 'past' | 'all' | 'published' | 'completed' | 'cancelled';
+  staff_role?: EventStaffRole;
+  q?: string;
+  sort?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface ListEmailSuppressionsParams {
+  status?: 'active' | 'lifted' | 'all';
+  reason?: 'hard_bounce' | 'complaint' | 'manual_admin';
+  q?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface LiftEmailSuppressionPayload {
+  lift_reason: string;
+}
+
+export interface ListMyNotificationsParams {
+  unread_only?: boolean;
+  page?: number;
+  page_size?: number;
+}
+
+export interface UpdateEventRecapPayload {
+  recap_markdown?: string | null;
+  recording_url?: string | null;
+}
+
+export interface UpdateSpeakerResourcesPayload {
+  recording_url?: string | null;
+  repo_url?: string | null;
+}
+
+export type IntakeFieldType = AdminIntakeQuestionView['field_type'];
+
+export interface UpsertIntakeQuestionInput {
+  id?: string | null;
+  label: string;
+  help_text?: string | null;
+  field_type: IntakeFieldType;
+  options: string[];
+  is_required: boolean;
+}
+
+export interface PutIntakeQuestionsPayload {
+  questions: UpsertIntakeQuestionInput[];
+}
+
+export interface SyncCheckInEntryInput {
+  ticket_id: string;
+  method: CheckInMethod;
+  scanned_at: string;
+}
+
+export interface SyncCheckInsPayload {
+  entries: SyncCheckInEntryInput[];
 }

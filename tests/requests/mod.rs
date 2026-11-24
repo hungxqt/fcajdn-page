@@ -51,6 +51,7 @@ pub mod announcements;
 pub mod certificates;
 pub mod email_suppressions;
 pub mod event_staff;
+pub mod http_rate_limits;
 pub mod intake_questions;
 pub mod metrics;
 pub mod seo;

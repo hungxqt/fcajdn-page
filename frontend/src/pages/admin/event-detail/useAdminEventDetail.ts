@@ -13,10 +13,26 @@ import type {
   RegistrationStatus,
 } from '../../../types/api';
 
-type AdminEventTab = 'attendees' | 'agenda' | 'submissions' | 'notifications' | 'feedback';
+type AdminEventTab =
+  | 'attendees'
+  | 'agenda'
+  | 'submissions'
+  | 'notifications'
+  | 'feedback'
+  | 'staff'
+  | 'recap'
+  | 'intake';
 
 function normalizeInitialTab(raw: string | null): AdminEventTab {
-  if (raw === 'agenda' || raw === 'submissions' || raw === 'notifications' || raw === 'feedback') {
+  if (
+    raw === 'agenda' ||
+    raw === 'submissions' ||
+    raw === 'notifications' ||
+    raw === 'feedback' ||
+    raw === 'staff' ||
+    raw === 'recap' ||
+    raw === 'intake'
+  ) {
     return raw;
   }
   if (raw === 'announcements') {

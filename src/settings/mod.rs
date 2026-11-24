@@ -2,6 +2,7 @@
 
 mod announcements;
 mod auth_session;
+mod http_rate_limit;
 mod metrics;
 mod notifications;
 mod participation;
@@ -18,6 +19,11 @@ pub use auth_session::{
     canonical_origin_from_url, normalize_origin, AuthSessionSettings, CookieSameSite,
     DEFAULT_CSRF_COOKIE_NAME, DEFAULT_SESSION_COOKIE_NAME, MAX_SESSION_TTL_SECONDS,
     MIN_CSRF_SECRET_LEN, MIN_PRODUCTION_CSRF_SECRET_LEN,
+};
+pub use http_rate_limit::{
+    BucketRule, HttpRateLimitSettings, MAX_BUCKET_BURST, MAX_BUCKET_PER_MINUTE,
+    MAX_BUCKET_TTL_SECONDS, MAX_PURGE_BATCH_SIZE, MIN_BUCKET_TTL_SECONDS,
+    MIN_PRODUCTION_RATE_LIMIT_KEY_SECRET_LEN, MIN_PURGE_BATCH_SIZE,
 };
 pub use metrics::{
     MetricsSettings, MAX_BACKUP_MAX_AGE_HOURS, MAX_METRICS_CACHE_TTL_SECONDS,
@@ -74,6 +80,8 @@ pub struct AppSettings {
     pub metrics: MetricsSettings,
     #[serde(default)]
     pub event_staff: EventStaffSettings,
+    #[serde(default)]
+    pub http_rate_limit: HttpRateLimitSettings,
 }
 
 pub const DEFAULT_MAX_ACTIVE_EVENT_STAFF: usize = 50;
@@ -455,6 +463,10 @@ impl AppSettings {
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
             .event_staff
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .http_rate_limit
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         Ok(settings)

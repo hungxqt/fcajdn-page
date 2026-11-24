@@ -297,3 +297,36 @@ settings:
     backup_freshness_required: <%= get_env(name="BACKUP_FRESHNESS_REQUIRED", default="false") %>
   event_staff:
     max_active_per_event: 50
+  http_rate_limit:
+    enabled: true
+    enforce_unresolved_ip: true
+    key_secret: "<%= get_env(name="RATE_LIMIT_KEY_SECRET", default="") %>"
+    purge_batch_size: 10000
+    bucket_ttl_seconds: 1800
+    auth_ip:
+      per_minute: 60
+      burst: 20
+    auth_email:
+      per_minute: 5
+      burst: 3
+    auth_token_ip:
+      per_minute: 30
+      burst: 10
+    sensitive_account:
+      per_minute: 5
+      burst: 3
+    unsubscribe:
+      per_minute: 30
+      burst: 10
+    certificate_verify:
+      per_minute: 30
+      burst: 10
+    registrations_and_submissions:
+      per_minute: 10
+      burst: 5
+    feedback:
+      per_minute: 20
+      burst: 10
+    check_in_invalid:
+      per_minute: 30
+      burst: 10

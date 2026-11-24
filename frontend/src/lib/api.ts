@@ -8,13 +8,20 @@ import type {
   AdminEmailOwnershipSettingsPatchPayload,
   AdminEmailOwnershipSettingsView,
   AdminEmailView,
+  AdminEventStaffListResponse,
+  AdminEventStaffView,
   AdminEventView,
+  AdminIntakeQuestionsResponse,
   AdminOpsHealthView,
   AdminSpeakerSubmissionView,
+  AssignEventStaffPayload,
   AvatarUploadErrorPayload,
   AvatarUploadStatusView,
   BatchReviewRegistrationsPayload,
   BatchReviewRegistrationsView,
+  CertificateOwnerView,
+  CertificatePublicView,
+  CheckInPackResponse,
   CloneEventPayload,
   CreateAnnouncementPayload,
   EmailChangeRequestResponse,
@@ -22,20 +29,35 @@ import type {
   EmailOwnershipPolicyView,
   EmailPreviewPayload,
   EmailPreviewView,
+  EmailSuppressionListResponse,
+  EmailSuppressionView,
   ErrorDetailBody,
+  LiftEmailSuppressionPayload,
+  ListEmailSuppressionsParams,
+  ListMyNotificationsParams,
+  ListMyStaffEventsParams,
   ListResponse,
   LoginResponse,
   ManualDispatchPayload,
   ManualDispatchResponse,
+  MarkAllNotificationsReadResponse,
+  MarkNotificationReadResponse,
   MessageResponse,
   ParticipantAnnouncementView,
+  PutIntakeQuestionsPayload,
   SendTestEmailPayload,
   SendTestEmailView,
   SpeakerPortfolioView,
   SpeakerSubmissionView,
+  StaffEventSummaryView,
+  SyncCheckInsPayload,
+  SyncCheckInsResponse,
   TotpEnableResponse,
   TotpSetupResponse,
+  UpdateEventRecapPayload,
   UpdateMeProfilePayload,
+  UpdateSpeakerResourcesPayload,
+  UserNotificationListResponse,
   UserView,
 } from '../types/api';
 
@@ -70,6 +92,8 @@ type UnauthorizedHandler = () => void;
 let unauthorizedHandler: UnauthorizedHandler | null = null;
 type AdminMfaRequiredHandler = () => void;
 let adminMfaRequiredHandler: AdminMfaRequiredHandler | null = null;
+type OfflineCheckInClearHandler = () => Promise<void> | void;
+let offlineCheckInClearHandler: OfflineCheckInClearHandler | null = null;
 
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
   unauthorizedHandler = handler;
@@ -79,10 +103,23 @@ export function setAdminMfaRequiredHandler(handler: AdminMfaRequiredHandler | nu
   adminMfaRequiredHandler = handler;
 }
 
+export function setOfflineCheckInClearHandler(handler: OfflineCheckInClearHandler | null): void {
+  offlineCheckInClearHandler = handler;
+}
+
+export function triggerOfflineCheckInClear(): void {
+  try {
+    void offlineCheckInClearHandler?.();
+  } catch {
+    // Best-effort local encrypted cache wipe.
+  }
+}
+
 export function notifyUnauthorized(): void {
   clearCsrfToken();
   purgeLegacyAuthStorage();
   clearAvatarCache();
+  triggerOfflineCheckInClear();
   unauthorizedHandler?.();
 }
 
@@ -1205,6 +1242,251 @@ export function batchReviewAdminRegistrations(
     {
       method: 'POST',
       body: payload,
+    },
+  );
+}
+
+// ============================================================================
+// Wave 4 Finding 23: Scoped Event Staff Management & Caller Staff Events
+// ============================================================================
+
+export function listAdminEventStaff(
+  eventId: string,
+  params?: { status?: 'active' | 'revoked' | 'all'; page?: number; page_size?: number; signal?: AbortSignal },
+): Promise<AdminEventStaffListResponse> {
+  return apiFetch<AdminEventStaffListResponse>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/staff`,
+    {
+      method: 'GET',
+      query: {
+        status: params?.status,
+        page: params?.page,
+        page_size: params?.page_size,
+      },
+      signal: params?.signal,
+    },
+  );
+}
+
+export function assignAdminEventStaff(
+  eventId: string,
+  payload: AssignEventStaffPayload,
+): Promise<AdminEventStaffView> {
+  return apiFetch<AdminEventStaffView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/staff`,
+    {
+      method: 'POST',
+      body: payload,
+    },
+  );
+}
+
+export function revokeAdminEventStaff(
+  eventId: string,
+  staffId: string,
+): Promise<AdminEventStaffView> {
+  return apiFetch<AdminEventStaffView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/staff/${encodeURIComponent(staffId)}/revoke`,
+    {
+      method: 'POST',
+      body: {},
+    },
+  );
+}
+
+export function listMyStaffEvents(
+  params?: ListMyStaffEventsParams & { signal?: AbortSignal },
+): Promise<ListResponse<StaffEventSummaryView>> {
+  return apiFetch<ListResponse<StaffEventSummaryView>>('/api/v1/me/staff-events', {
+    method: 'GET',
+    query: {
+      status: params?.status,
+      staff_role: params?.staff_role,
+      q: params?.q,
+      sort: params?.sort,
+      page: params?.page,
+      page_size: params?.page_size,
+    },
+    signal: params?.signal,
+  });
+}
+
+// ============================================================================
+// Wave 4 Finding 24: Email Deliverability & Suppressions
+// ============================================================================
+
+export function listAdminEmailSuppressions(
+  params?: ListEmailSuppressionsParams & { signal?: AbortSignal },
+): Promise<EmailSuppressionListResponse> {
+  return apiFetch<EmailSuppressionListResponse>('/api/v1/admin/email-suppressions', {
+    method: 'GET',
+    query: {
+      status: params?.status,
+      reason: params?.reason,
+      q: params?.q,
+      page: params?.page,
+      page_size: params?.page_size,
+    },
+    signal: params?.signal,
+  });
+}
+
+export function liftAdminEmailSuppression(
+  suppressionId: string,
+  payload: LiftEmailSuppressionPayload,
+): Promise<EmailSuppressionView> {
+  return apiFetch<EmailSuppressionView>(
+    `/api/v1/admin/email-suppressions/${encodeURIComponent(suppressionId)}/lift`,
+    {
+      method: 'POST',
+      body: payload,
+    },
+  );
+}
+
+// ============================================================================
+// Wave 4 Finding 25: User In-App Notification Center (API-125..127)
+// ============================================================================
+
+export function listMyNotifications(
+  params?: ListMyNotificationsParams & { signal?: AbortSignal },
+): Promise<UserNotificationListResponse> {
+  return apiFetch<UserNotificationListResponse>('/api/v1/me/notifications', {
+    method: 'GET',
+    query: {
+      unread_only: params?.unread_only,
+      page: params?.page,
+      page_size: params?.page_size,
+    },
+    signal: params?.signal,
+  });
+}
+
+export function markNotificationRead(
+  notificationId: string,
+): Promise<MarkNotificationReadResponse> {
+  return apiFetch<MarkNotificationReadResponse>(
+    `/api/v1/me/notifications/${encodeURIComponent(notificationId)}/read`,
+    { method: 'POST' },
+  );
+}
+
+export function markAllNotificationsRead(): Promise<MarkAllNotificationsReadResponse> {
+  return apiFetch<MarkAllNotificationsReadResponse>('/api/v1/me/notifications/read-all', {
+    method: 'POST',
+  });
+}
+
+// ============================================================================
+// Wave 4 Finding 27: Knowledge Hub & Verifiable Certificates (API-128..131)
+// ============================================================================
+
+export function updateAdminEventRecap(
+  eventId: string,
+  payload: UpdateEventRecapPayload,
+): Promise<AdminEventView> {
+  return apiFetch<AdminEventView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/recap`,
+    {
+      method: 'PATCH',
+      body: payload,
+    },
+  );
+}
+
+export function updateMySubmissionResources(
+  submissionId: string,
+  payload: UpdateSpeakerResourcesPayload,
+): Promise<SpeakerSubmissionView> {
+  return apiFetch<SpeakerSubmissionView>(
+    `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/resources`,
+    {
+      method: 'PATCH',
+      body: payload,
+    },
+  );
+}
+
+export function issueMyCertificate(
+  participationId: string,
+): Promise<CertificateOwnerView> {
+  return apiFetch<CertificateOwnerView>(
+    `/api/v1/me/participations/${encodeURIComponent(participationId)}/certificate`,
+    {
+      method: 'POST',
+      retryOnTransient: false,
+    },
+  );
+}
+
+export function verifyPublicCertificate(
+  certificateCode: string,
+  signal?: AbortSignal,
+): Promise<CertificatePublicView> {
+  return apiFetch<CertificatePublicView>(
+    `/api/v1/certificates/${encodeURIComponent(certificateCode)}`,
+    {
+      method: 'GET',
+      signal,
+    },
+  );
+}
+
+// ============================================================================
+// Wave 4 Finding 29: Custom Intake Questions (API-132..133)
+// ============================================================================
+
+export function getAdminEventIntakeQuestions(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<AdminIntakeQuestionsResponse> {
+  return apiFetch<AdminIntakeQuestionsResponse>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/intake-questions`,
+    { method: 'GET', signal },
+  );
+}
+
+export function putAdminEventIntakeQuestions(
+  eventId: string,
+  payload: PutIntakeQuestionsPayload,
+): Promise<AdminIntakeQuestionsResponse> {
+  return apiFetch<AdminIntakeQuestionsResponse>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/intake-questions`,
+    {
+      method: 'PUT',
+      body: payload,
+    },
+  );
+}
+
+// ============================================================================
+// Wave 4 Finding 30: Offline Check-In Pack & Reconciliation Sync (API-134..135)
+// ============================================================================
+
+export function getEventCheckInPack(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<CheckInPackResponse> {
+  return apiFetch<CheckInPackResponse>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/check-in-pack`,
+    {
+      method: 'GET',
+      retryOnTransient: false,
+      signal,
+    },
+  );
+}
+
+export function syncEventCheckIns(
+  eventId: string,
+  payload: SyncCheckInsPayload,
+): Promise<SyncCheckInsResponse> {
+  return apiFetch<SyncCheckInsResponse>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/check-ins/sync`,
+    {
+      method: 'POST',
+      body: payload,
+      retryOnTransient: false,
     },
   );
 }

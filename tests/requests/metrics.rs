@@ -90,6 +90,8 @@ async fn metrics_endpoint_exports_all_families_zero_pii_and_records_http_counts(
             "event_platform_avatar_decode_permits_capacity ",
             "event_platform_http_requests_in_flight 0",
             "event_platform_http_request_duration_seconds_bucket{le=\"+Inf\"} ",
+            "event_platform_http_rate_limit_active_buckets ",
+            "event_platform_http_rate_limited_1h ",
         ] {
             assert!(
                 body1.contains(metric_name),

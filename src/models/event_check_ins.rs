@@ -20,8 +20,9 @@ use super::{
     attendee_applications::Model as AttendeeAppModel,
     event_participations::ParticipationType,
     event_tickets::{
-        self, check_in_window_bounds, Model as TicketModel, TicketBlockedReason, TicketEligibility,
-        TICKET_CODE_LEN,
+        self, check_in_pack_window_bounds, check_in_window_bounds, hash_ticket_code,
+        normalize_ticket_id, parse_ticket_qr, Model as TicketModel, TicketBlockedReason,
+        TicketEligibility, MAX_CHECK_IN_SYNC_BATCH, TICKET_CODE_LEN,
     },
     events::{self, EventStatus},
     users,
@@ -239,6 +240,68 @@ struct RawUserAttendanceHistoryRow {
     event_ends_at: DateTime<FixedOffset>,
 }
 
+/// PII-free offline verification entry built for `GET /api/v1/admin/events/{event_id}/check-in-pack` (`API-134`).
+/// Intentionally omits `Debug` and any raw `ticket_code` / email fields.
+#[derive(Clone)]
+pub struct CheckInPackEntry {
+    pub ticket_code_hash: String,
+    pub participant_name: String,
+    pub participation_type: String,
+    pub checked_in_at: Option<DateTime<FixedOffset>>,
+}
+
+/// Offline verification pack returned by [`Model::build_check_in_pack_at`] (`API-134`).
+pub struct CheckInPackData {
+    pub event: events::Model,
+    pub opens_at: DateTime<Utc>,
+    pub closes_at: DateTime<Utc>,
+    pub sync_closes_at: DateTime<Utc>,
+    pub generated_at: DateTime<Utc>,
+    pub entries: Vec<CheckInPackEntry>,
+}
+
+/// Raw offline check-in input item submitted to [`Model::sync_batch_at`] (`API-135`).
+/// Intentionally omits `Debug`.
+#[derive(Clone)]
+pub struct SyncCheckInItemInput {
+    pub ticket_id: String,
+    pub method: CheckInMethod,
+    pub scanned_at: String,
+}
+
+/// Outcome kind per synced entry (`API-135`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncOutcomeKind {
+    CheckedIn,
+    AlreadyCheckedIn,
+    Conflict,
+}
+
+/// Per-entry reconciliation result returned by [`Model::sync_batch_at`] (`API-135`).
+pub struct SyncCheckInItemResult {
+    pub ticket_id: String,
+    pub outcome: SyncOutcomeKind,
+    pub reason: Option<&'static str>,
+    pub receipt: Option<AdmitReceipt>,
+}
+
+/// Aggregate result of [`Model::sync_batch_at`] (`API-135`).
+pub struct SyncBatchOutcome {
+    pub results: Vec<SyncCheckInItemResult>,
+    pub checked_in_count: usize,
+    pub already_checked_in_count: usize,
+    pub conflict_count: usize,
+    pub summary: CheckInSummary,
+}
+
+#[derive(FromQueryResult)]
+struct RawCheckInPackRow {
+    ticket_code: String,
+    participant_name: String,
+    participation_type: String,
+    checked_in_at: Option<DateTime<FixedOffset>>,
+}
+
 #[async_trait::async_trait]
 impl ActiveModelBehavior for ActiveModel {
     async fn before_save<C>(self, _db: &C, insert: bool) -> std::result::Result<Self, DbErr>
@@ -379,6 +442,89 @@ impl Model {
         Ok(rows.into_iter().collect())
     }
 
+    /// Unlocked credential & event-staff authorization pre-check (`Finding 28`, `API-71`).
+    ///
+    /// Runs BEFORE any `SELECT ... FOR UPDATE` on `events`:
+    /// - Returns `Err(AppError::NotFound)` if `event_pid` does not exist or is a `draft` invisible to staff.
+    /// - Returns `Err(AppError::Forbidden)` / `Unauthorized` / `AccountSuspended` / `AccountDeactivated`
+    ///   when a non-Admin caller is not authorized on `event.id` (preserving `403` vs `404` oracle
+    ///   prevention from Finding 23).
+    /// - Returns `Ok(true)` if `ticket_code` exists on `event.id`, or `Ok(false)` when absent /
+    ///   owned by another event (allowing caller rate-limit accounting without acquiring row locks).
+    ///
+    /// # Errors
+    /// Propagates authorization, validation, or database errors.
+    pub async fn precheck_credential_exists_unlocked(
+        db: &DatabaseConnection,
+        actor: &Actor,
+        actor_token_version: i32,
+        event_pid: Uuid,
+        ticket_code: &str,
+    ) -> Result<bool, AppError> {
+        match actor.status {
+            AccountStatus::Active => {}
+            AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+            AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+        }
+        ensure_canonical_ticket_code(ticket_code)?;
+
+        let event = events::Entity::find()
+            .filter(events::Column::Pid.eq(event_pid))
+            .one(db)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        if actor.role != Role::Admin && event.status_enum()? == EventStatus::Draft {
+            return Err(AppError::NotFound);
+        }
+
+        if actor.role != Role::Admin {
+            let caller_row = users::Entity::find_by_id(actor.id)
+                .one(db)
+                .await?
+                .ok_or(AppError::Unauthorized)?;
+            if caller_row.token_version != actor_token_version {
+                return Err(AppError::Unauthorized);
+            }
+            match caller_row.account_status()? {
+                AccountStatus::Active => {}
+                AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+                AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+            }
+            let staff_row = crate::models::event_staff_assignments::Entity::find()
+                .filter(crate::models::event_staff_assignments::Column::EventId.eq(event.id))
+                .filter(crate::models::event_staff_assignments::Column::UserId.eq(actor.id))
+                .filter(crate::models::event_staff_assignments::Column::RevokedAt.is_null())
+                .one(db)
+                .await?;
+            let fresh_caller = Actor {
+                id: caller_row.id,
+                pid: caller_row.pid,
+                role: caller_row.role()?,
+                status: caller_row.account_status()?,
+            };
+            let staff_role = staff_row.map(|a| a.role_enum()).transpose()?;
+            if !crate::authz::policies::can_access_event_as_staff(
+                &fresh_caller,
+                caller_row.email_verified_at.is_some(),
+                staff_role,
+                crate::authz::EventStaffRole::CheckInStaff,
+            ) {
+                return Err(AppError::Forbidden);
+            }
+        }
+
+        let target_opt = event_tickets::Entity::find()
+            .filter(event_tickets::Column::TicketCode.eq(ticket_code))
+            .find_also_related(event_participations::Entity)
+            .one(db)
+            .await?
+            .and_then(|(t, p)| {
+                p.filter(|part| part.event_id == event.id)
+                    .map(|part| (t, part))
+            });
+        Ok(target_opt.is_some())
+    }
+
     /// Transactional admission returning all locked models needed to assemble API-71's response.
     ///
     /// # Errors
@@ -411,6 +557,30 @@ impl Model {
         ticket_code: &str,
         method: CheckInMethod,
         now: DateTime<Utc>,
+    ) -> Result<AdmitReceipt, AppError> {
+        Self::admit_single_at(
+            db,
+            actor,
+            actor_token_version,
+            event_pid,
+            ticket_code,
+            method,
+            now,
+            false,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn admit_single_at(
+        db: &DatabaseConnection,
+        actor: &Actor,
+        actor_token_version: i32,
+        event_pid: Uuid,
+        ticket_code: &str,
+        method: CheckInMethod,
+        now: DateTime<Utc>,
+        allow_completed_during_sync: bool,
     ) -> Result<AdmitReceipt, AppError> {
         // 1. Pre-check caller state so direct model/task callers cannot bypass HTTP authorization.
         match actor.status {
@@ -588,9 +758,11 @@ impl Model {
                 });
             }
             TicketEligibility::Ineligible(TicketBlockedReason::EventCompleted) => {
-                return Err(AppError::CheckInUnavailable {
-                    reason: "completed",
-                });
+                if !allow_completed_during_sync {
+                    return Err(AppError::CheckInUnavailable {
+                        reason: "completed",
+                    });
+                }
             }
             TicketEligibility::Ineligible(TicketBlockedReason::EventNotPublished) => {
                 return Err(AppError::CheckInUnavailable {
@@ -1262,6 +1434,420 @@ SELECT tu.user_id,
                 total_items,
             },
         })
+    }
+
+    async fn authorize_event_pack_or_sync_caller(
+        db: &DatabaseConnection,
+        actor: &Actor,
+        actor_token_version: i32,
+        event_pid: Uuid,
+    ) -> Result<events::Model, AppError> {
+        match actor.status {
+            AccountStatus::Active => {}
+            AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+            AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+        }
+
+        let caller_row = users::Entity::find_by_id(actor.id)
+            .one(db)
+            .await?
+            .ok_or(AppError::Unauthorized)?;
+        if caller_row.token_version != actor_token_version {
+            return Err(AppError::Unauthorized);
+        }
+        match caller_row.account_status()? {
+            AccountStatus::Active => {}
+            AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+            AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+        }
+
+        if actor.role != Role::Admin
+            && !crate::models::event_staff_assignments::Model::has_any_active_eligible_role(
+                db,
+                actor.id,
+                crate::authz::EventStaffRole::CheckInStaff,
+            )
+            .await?
+        {
+            return Err(AppError::Forbidden);
+        }
+
+        let event = events::Entity::find()
+            .filter(events::Column::Pid.eq(event_pid))
+            .one(db)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        let event_status = event.status_enum()?;
+        if actor.role != Role::Admin && event_status == EventStatus::Draft {
+            return Err(AppError::NotFound);
+        }
+
+        let staff_role = if actor.role != Role::Admin {
+            crate::models::event_staff_assignments::Model::verify_active_eligible_role(
+                db,
+                event.id,
+                actor.id,
+                crate::authz::EventStaffRole::CheckInStaff,
+            )
+            .await?
+        } else {
+            None
+        };
+        let fresh_caller = Actor {
+            id: caller_row.id,
+            pid: caller_row.pid,
+            role: caller_row.role()?,
+            status: caller_row.account_status()?,
+        };
+        if !crate::authz::policies::can_access_event_as_staff(
+            &fresh_caller,
+            caller_row.email_verified_at.is_some(),
+            staff_role,
+            crate::authz::EventStaffRole::CheckInStaff,
+        ) {
+            return Err(AppError::Forbidden);
+        }
+        Ok(event)
+    }
+
+    /// Build the PII-minimized offline check-in verification pack (`API-134`).
+    ///
+    /// # Errors
+    /// `Unauthorized`, `Forbidden`, `NotFound`, `CheckInWindowClosed`, `CheckInUnavailable`, or DB errors.
+    pub async fn build_check_in_pack(
+        db: &DatabaseConnection,
+        actor: &Actor,
+        actor_token_version: i32,
+        event_pid: Uuid,
+    ) -> Result<CheckInPackData, AppError> {
+        Self::build_check_in_pack_at(db, actor, actor_token_version, event_pid, Utc::now()).await
+    }
+
+    /// Deterministic clock variant of [`Self::build_check_in_pack`].
+    ///
+    /// # Errors
+    /// Same as [`Self::build_check_in_pack`].
+    pub async fn build_check_in_pack_at(
+        db: &DatabaseConnection,
+        actor: &Actor,
+        actor_token_version: i32,
+        event_pid: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<CheckInPackData, AppError> {
+        let event =
+            Self::authorize_event_pack_or_sync_caller(db, actor, actor_token_version, event_pid)
+                .await?;
+
+        match event.status_enum()? {
+            EventStatus::Published => {}
+            EventStatus::Completed => return Err(AppError::CheckInWindowClosed),
+            EventStatus::Draft => {
+                return Err(AppError::CheckInUnavailable {
+                    reason: "not_published",
+                });
+            }
+            EventStatus::Cancelled => {
+                return Err(AppError::CheckInUnavailable {
+                    reason: "cancelled",
+                });
+            }
+        }
+
+        let (opens_at, closes_at, sync_closes_at) = check_in_pack_window_bounds(&event);
+        if now >= closes_at {
+            return Err(AppError::CheckInWindowClosed);
+        }
+
+        let raw_rows = RawCheckInPackRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r"SELECT t.ticket_code,
+                     u.name AS participant_name,
+                     ep.participation_type,
+                     ci.checked_in_at
+                FROM event_tickets t
+                JOIN event_participations ep ON ep.id = t.participation_id
+                JOIN users u ON u.id = ep.user_id
+                LEFT JOIN event_check_ins ci
+                       ON ci.event_id = ep.event_id AND ci.user_id = ep.user_id
+               WHERE ep.event_id = $1
+                 AND u.status = 'active'
+                 AND (
+                   (ep.participation_type = 'attendee' AND ep.status = 'registered')
+                   OR (ep.participation_type = 'speaker' AND ep.status = 'approved')
+                 )
+               ORDER BY t.id ASC",
+            [event.id.into()],
+        ))
+        .all(db)
+        .await?;
+
+        let mut entries = Vec::with_capacity(raw_rows.len());
+        for row in raw_rows {
+            let role: ParticipationType = row.participation_type.parse()?;
+            entries.push(CheckInPackEntry {
+                ticket_code_hash: hash_ticket_code(&row.ticket_code),
+                participant_name: row.participant_name,
+                participation_type: role.as_str().to_string(),
+                checked_in_at: row.checked_in_at,
+            });
+        }
+
+        Ok(CheckInPackData {
+            event,
+            opens_at,
+            closes_at,
+            sync_closes_at,
+            generated_at: now,
+            entries,
+        })
+    }
+
+    /// Reconcile a batch of offline-captured check-in scans (`API-135`).
+    ///
+    /// # Errors
+    /// `ValidationFailed`, `Unauthorized`, `Forbidden`, `NotFound`, `CheckInWindowClosed`, or DB errors.
+    pub async fn sync_batch(
+        db: &DatabaseConnection,
+        actor: &Actor,
+        actor_token_version: i32,
+        event_pid: Uuid,
+        entries: Vec<SyncCheckInItemInput>,
+    ) -> Result<SyncBatchOutcome, AppError> {
+        Self::sync_batch_at(
+            db,
+            actor,
+            actor_token_version,
+            event_pid,
+            entries,
+            Utc::now(),
+        )
+        .await
+    }
+
+    /// Deterministic clock variant of [`Self::sync_batch`].
+    ///
+    /// # Errors
+    /// Same as [`Self::sync_batch`].
+    pub async fn sync_batch_at(
+        db: &DatabaseConnection,
+        actor: &Actor,
+        actor_token_version: i32,
+        event_pid: Uuid,
+        entries: Vec<SyncCheckInItemInput>,
+        now: DateTime<Utc>,
+    ) -> Result<SyncBatchOutcome, AppError> {
+        if entries.is_empty() || entries.len() > MAX_CHECK_IN_SYNC_BATCH {
+            return Err(AppError::validation(
+                "entries",
+                "length",
+                "entries must contain between 1 and 500 items.",
+            ));
+        }
+
+        let event =
+            Self::authorize_event_pack_or_sync_caller(db, actor, actor_token_version, event_pid)
+                .await?;
+        match event.status_enum()? {
+            EventStatus::Published | EventStatus::Completed => {}
+            EventStatus::Draft => {
+                return Err(AppError::CheckInUnavailable {
+                    reason: "not_published",
+                });
+            }
+            EventStatus::Cancelled => {
+                return Err(AppError::CheckInUnavailable {
+                    reason: "cancelled",
+                });
+            }
+        }
+
+        let (opens_at, closes_at, sync_closes_at) = check_in_pack_window_bounds(&event);
+        if now >= sync_closes_at {
+            return Err(AppError::CheckInWindowClosed);
+        }
+
+        // Parse inputs and order valid scans chronologically so the earliest captured scan wins on dupes.
+        enum ParsedItem {
+            Invalid {
+                ticket_id: String,
+                reason: &'static str,
+            },
+            Valid {
+                ticket_code: String,
+                method: CheckInMethod,
+                scanned_at: DateTime<Utc>,
+            },
+        }
+
+        let mut indexed: Vec<(usize, Option<DateTime<Utc>>, ParsedItem)> =
+            Vec::with_capacity(entries.len());
+        for (idx, item) in entries.into_iter().enumerate() {
+            let trimmed_ticket = item.ticket_id.trim();
+            let code_res = if item.method == CheckInMethod::Qr && trimmed_ticket.starts_with("EH1:")
+            {
+                parse_ticket_qr(trimmed_ticket)
+            } else {
+                normalize_ticket_id(trimmed_ticket)
+            };
+            let Ok(ticket_code) = code_res else {
+                indexed.push((
+                    idx,
+                    None,
+                    ParsedItem::Invalid {
+                        ticket_id: trimmed_ticket.chars().take(64).collect(),
+                        reason: "invalid_ticket_id",
+                    },
+                ));
+                continue;
+            };
+            let Ok(parsed_ts) = DateTime::parse_from_rfc3339(item.scanned_at.trim()) else {
+                indexed.push((
+                    idx,
+                    None,
+                    ParsedItem::Invalid {
+                        ticket_id: ticket_code,
+                        reason: "invalid_scanned_at",
+                    },
+                ));
+                continue;
+            };
+            // Clamp client-clock timestamps strictly to `<= server now`.
+            let clamped = parsed_ts.with_timezone(&Utc).min(now);
+            indexed.push((
+                idx,
+                Some(clamped),
+                ParsedItem::Valid {
+                    ticket_code,
+                    method: item.method,
+                    scanned_at: clamped,
+                },
+            ));
+        }
+
+        indexed.sort_by_key(|(idx, ts, _)| (ts.unwrap_or(now), *idx));
+
+        let mut ordered_results: Vec<(usize, SyncCheckInItemResult)> =
+            Vec::with_capacity(indexed.len());
+        let mut checked_in_count = 0usize;
+        let mut already_checked_in_count = 0usize;
+        let mut conflict_count = 0usize;
+
+        for (orig_idx, _, item) in indexed {
+            let res = match item {
+                ParsedItem::Invalid { ticket_id, reason } => {
+                    conflict_count += 1;
+                    SyncCheckInItemResult {
+                        ticket_id,
+                        outcome: SyncOutcomeKind::Conflict,
+                        reason: Some(reason),
+                        receipt: None,
+                    }
+                }
+                ParsedItem::Valid {
+                    ticket_code,
+                    method,
+                    scanned_at,
+                } => {
+                    if scanned_at < opens_at {
+                        conflict_count += 1;
+                        SyncCheckInItemResult {
+                            ticket_id: ticket_code,
+                            outcome: SyncOutcomeKind::Conflict,
+                            reason: Some("not_open"),
+                            receipt: None,
+                        }
+                    } else if scanned_at >= closes_at {
+                        conflict_count += 1;
+                        SyncCheckInItemResult {
+                            ticket_id: ticket_code,
+                            outcome: SyncOutcomeKind::Conflict,
+                            reason: Some("ended"),
+                            receipt: None,
+                        }
+                    } else {
+                        match Self::admit_single_at(
+                            db,
+                            actor,
+                            actor_token_version,
+                            event_pid,
+                            &ticket_code,
+                            method,
+                            scanned_at,
+                            true,
+                        )
+                        .await
+                        {
+                            Ok(receipt) => match receipt.outcome {
+                                CheckInOutcome::CheckedIn(_) => {
+                                    checked_in_count += 1;
+                                    SyncCheckInItemResult {
+                                        ticket_id: ticket_code,
+                                        outcome: SyncOutcomeKind::CheckedIn,
+                                        reason: None,
+                                        receipt: Some(receipt),
+                                    }
+                                }
+                                CheckInOutcome::AlreadyCheckedIn(_) => {
+                                    already_checked_in_count += 1;
+                                    SyncCheckInItemResult {
+                                        ticket_id: ticket_code,
+                                        outcome: SyncOutcomeKind::AlreadyCheckedIn,
+                                        reason: None,
+                                        receipt: Some(receipt),
+                                    }
+                                }
+                            },
+                            Err(err) => {
+                                if let Some(conflict_reason) = sync_conflict_reason(&err) {
+                                    conflict_count += 1;
+                                    SyncCheckInItemResult {
+                                        ticket_id: ticket_code,
+                                        outcome: SyncOutcomeKind::Conflict,
+                                        reason: Some(conflict_reason),
+                                        receipt: None,
+                                    }
+                                } else {
+                                    return Err(err);
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            ordered_results.push((orig_idx, res));
+        }
+
+        ordered_results.sort_by_key(|(idx, _)| *idx);
+        let results: Vec<SyncCheckInItemResult> =
+            ordered_results.into_iter().map(|(_, r)| r).collect();
+        let (_, _, _, summary) =
+            Self::list_for_event_with_cursor_scoped(db, actor, event_pid, None, 1, 1, None).await?;
+
+        Ok(SyncBatchOutcome {
+            results,
+            checked_in_count,
+            already_checked_in_count,
+            conflict_count,
+            summary,
+        })
+    }
+}
+
+fn sync_conflict_reason(err: &AppError) -> Option<&'static str> {
+    match err {
+        AppError::TicketNotFound => Some("ticket_not_found"),
+        AppError::CannotCheckInOwnTicket => Some("cannot_check_in_own_ticket"),
+        AppError::ParticipantSuspended => Some("participant_suspended"),
+        AppError::ParticipationIneligible => Some("participation_ineligible"),
+        AppError::CheckInUnavailable { reason } => Some(match *reason {
+            "not_published" => "event_not_published",
+            "cancelled" => "event_cancelled",
+            "completed" => "event_completed",
+            "not_open" => "not_open",
+            "ended" => "ended",
+            _ => "event_cancelled",
+        }),
+        _ => None,
     }
 }
 

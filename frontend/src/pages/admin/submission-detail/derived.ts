@@ -21,6 +21,8 @@ export function getSubmissionDetailDerived(
   );
   const isSelfSubmission = user?.id === submission.applicant.id;
   const isEventPublished = submission.event.status === 'published';
+  const isEventPublishedOrCompleted =
+    submission.event.status === 'published' || submission.event.status === 'completed';
   const isPendingOrRevision =
     submission.status === 'pending' || submission.status === 'revision_requested';
   const eventStartMs = Date.parse(submission.event.starts_at);
@@ -47,7 +49,7 @@ export function getSubmissionDetailDerived(
     );
 
   return {
-    effective, isSelfSubmission, isEventPublished, isPendingOrRevision, isEventUpcoming,
+    effective, isSelfSubmission, isEventPublished, isEventPublishedOrCompleted, isPendingOrRevision, isEventUpcoming,
     canReview, canRequestChanges, canShowRevoke, hasActiveFile, speakerOptIn, adminSlideApproved,
     canApproveSlides, canClearSlot
   };

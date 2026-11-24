@@ -188,3 +188,36 @@ settings:
     backup_freshness_required: false
   event_staff:
     max_active_per_event: 50
+  http_rate_limit:
+    enabled: true
+    enforce_unresolved_ip: false
+    key_secret: "test-only-http-rate-limit-secret-0123456789"
+    purge_batch_size: 10000
+    bucket_ttl_seconds: 1800
+    auth_ip:
+      per_minute: 10000
+      burst: 10000
+    auth_email:
+      per_minute: 10000
+      burst: 10000
+    auth_token_ip:
+      per_minute: 10000
+      burst: 10000
+    sensitive_account:
+      per_minute: 10000
+      burst: 10000
+    unsubscribe:
+      per_minute: 10000
+      burst: 10000
+    certificate_verify:
+      per_minute: 10000
+      burst: 10000
+    registrations_and_submissions:
+      per_minute: 10000
+      burst: 10000
+    feedback:
+      per_minute: 10000
+      burst: 10000
+    check_in_invalid:
+      per_minute: 10000
+      burst: 10000

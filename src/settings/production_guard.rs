@@ -7,6 +7,7 @@ use loco_rs::{
 
 use super::{
     auth_session::{CookieSameSite, MIN_PRODUCTION_CSRF_SECRET_LEN},
+    http_rate_limit::MIN_PRODUCTION_RATE_LIMIT_KEY_SECRET_LEN,
     metrics::MIN_PRODUCTION_METRICS_SCRAPE_TOKEN_LEN,
     notifications::MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN,
     storage_assets::{parse_endpoint_host_port, parse_origin},
@@ -237,6 +238,13 @@ pub fn enforce_production(
         && settings.mail.webhook_secret.expose().trim().len() < MIN_PRODUCTION_WEBHOOK_SECRET_LEN
     {
         findings.push("MAIL_WEBHOOK_SECRET is shorter than 32 bytes");
+    }
+    if !settings.http_rate_limit.enabled {
+        findings.push("http_rate_limit.enabled must be true in production");
+    }
+    let rl_key_secret = settings.http_rate_limit.key_secret.expose().trim();
+    if !rl_key_secret.is_empty() && rl_key_secret.len() < MIN_PRODUCTION_RATE_LIMIT_KEY_SECRET_LEN {
+        findings.push("RATE_LIMIT_KEY_SECRET is shorter than 32 bytes");
     }
     if findings.is_empty() {
         return Ok(());
@@ -484,5 +492,20 @@ mod tests {
             .to_string();
         assert!(err.contains("METRICS_SCRAPE_TOKEN"), "{err}");
         assert!(!err.contains("too-short-metrics-token"), "{err}");
+        strong.metrics.scrape_token = Secret::default();
+
+        strong.http_rate_limit.key_secret = Secret::new("short-rl-key");
+        let err = enforce_production(&Environment::Production, &cfg, &strong)
+            .expect_err("short RATE_LIMIT_KEY_SECRET must be refused")
+            .to_string();
+        assert!(err.contains("RATE_LIMIT_KEY_SECRET"), "{err}");
+        assert!(!err.contains("short-rl-key"), "{err}");
+        strong.http_rate_limit.key_secret = Secret::default();
+
+        strong.http_rate_limit.enabled = false;
+        let err = enforce_production(&Environment::Production, &cfg, &strong)
+            .expect_err("disabled http_rate_limit must be refused in production")
+            .to_string();
+        assert!(err.contains("http_rate_limit.enabled"), "{err}");
     }
 }

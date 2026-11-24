@@ -8,7 +8,10 @@ use uuid::Uuid;
 use crate::{
     errors::AppError,
     models::{
-        event_check_ins::{AdmitReceipt, CheckInHistoryRow, CheckInMethod, CheckInSummary},
+        event_check_ins::{
+            AdmitReceipt, CheckInHistoryRow, CheckInMethod, CheckInPackData, CheckInPackEntry,
+            CheckInSummary, SyncBatchOutcome, SyncCheckInItemResult, SyncOutcomeKind,
+        },
         event_participations::ParticipationType,
     },
     views::common::{rfc3339, ListMeta},
@@ -176,6 +179,142 @@ impl CheckInHistoryResponse {
             meta,
             next_cursor,
             summary: CheckInSummaryView::from(summary),
+        })
+    }
+}
+
+/// Event metadata & admission/sync windows in `GET /api/v1/admin/events/{event_id}/check-in-pack` (`API-134`).
+#[derive(Debug, Serialize, TS)]
+pub struct CheckInPackEventView {
+    pub id: Uuid,
+    pub title: String,
+    pub starts_at: String,
+    pub ends_at: String,
+    pub check_in_opens_at: String,
+    pub check_in_closes_at: String,
+    pub sync_closes_at: String,
+}
+
+/// One PII-minimized ticket verification entry (`API-134`). Intentionally omits `Debug`, emails,
+/// and plaintext ticket codes so cached entries contain only SHA-256 hashes and display names.
+#[derive(Serialize, TS)]
+pub struct CheckInPackEntryView {
+    pub ticket_code_hash: String,
+    pub participant_name: String,
+    #[serde(rename = "type")]
+    #[ts(type = "'attendee' | 'speaker'")]
+    pub participation_type: String,
+    pub checked_in_at: Option<String>,
+}
+
+impl From<CheckInPackEntry> for CheckInPackEntryView {
+    fn from(entry: CheckInPackEntry) -> Self {
+        Self {
+            ticket_code_hash: entry.ticket_code_hash,
+            participant_name: entry.participant_name,
+            participation_type: entry.participation_type,
+            checked_in_at: entry.checked_in_at.map(rfc3339),
+        }
+    }
+}
+
+/// Response body of `GET /api/v1/admin/events/{event_id}/check-in-pack` (`API-134`).
+/// Intentionally omits `Debug` to prevent participant list logging.
+#[derive(Serialize, TS)]
+pub struct CheckInPackResponse {
+    pub event: CheckInPackEventView,
+    pub generated_at: String,
+    pub entries: Vec<CheckInPackEntryView>,
+}
+
+impl From<CheckInPackData> for CheckInPackResponse {
+    fn from(pack: CheckInPackData) -> Self {
+        Self {
+            event: CheckInPackEventView {
+                id: pack.event.pid,
+                title: pack.event.title,
+                starts_at: rfc3339(pack.event.starts_at),
+                ends_at: rfc3339(pack.event.ends_at),
+                check_in_opens_at: rfc3339(pack.opens_at.fixed_offset()),
+                check_in_closes_at: rfc3339(pack.closes_at.fixed_offset()),
+                sync_closes_at: rfc3339(pack.sync_closes_at.fixed_offset()),
+            },
+            generated_at: rfc3339(pack.generated_at.fixed_offset()),
+            entries: pack
+                .entries
+                .into_iter()
+                .map(CheckInPackEntryView::from)
+                .collect(),
+        }
+    }
+}
+
+/// Per-entry reconciliation result returned by `POST /api/v1/admin/events/{event_id}/check-ins/sync` (`API-135`).
+/// Intentionally omits `Debug` because it contains `ticket_id` and participant receipt data.
+#[derive(Serialize, TS)]
+pub struct SyncCheckInItemView {
+    pub ticket_id: String,
+    #[ts(type = "'checked_in' | 'already_checked_in' | 'conflict'")]
+    pub outcome: &'static str,
+    pub reason: Option<&'static str>,
+    pub receipt: Option<CheckInResponseView>,
+}
+
+impl SyncCheckInItemView {
+    /// Convert a batch sync item result into its serialized view.
+    ///
+    /// # Errors
+    /// Propagates internal enum conversion errors from [`CheckInResponseView::from_receipt`].
+    pub fn from_result(item: SyncCheckInItemResult) -> Result<Self, AppError> {
+        let outcome = match item.outcome {
+            SyncOutcomeKind::CheckedIn => "checked_in",
+            SyncOutcomeKind::AlreadyCheckedIn => "already_checked_in",
+            SyncOutcomeKind::Conflict => "conflict",
+        };
+        let receipt = item
+            .receipt
+            .as_ref()
+            .map(CheckInResponseView::from_receipt)
+            .transpose()?;
+        Ok(Self {
+            ticket_id: item.ticket_id,
+            outcome,
+            reason: item.reason,
+            receipt,
+        })
+    }
+}
+
+/// Batch reconciliation response returned by `POST /api/v1/admin/events/{event_id}/check-ins/sync` (`API-135`).
+/// Intentionally omits `Debug`.
+#[derive(Serialize, TS)]
+pub struct SyncCheckInsResponse {
+    #[ts(type = "number")]
+    pub checked_in_count: usize,
+    #[ts(type = "number")]
+    pub already_checked_in_count: usize,
+    #[ts(type = "number")]
+    pub conflict_count: usize,
+    pub results: Vec<SyncCheckInItemView>,
+    pub summary: CheckInSummaryView,
+}
+
+impl SyncCheckInsResponse {
+    /// Assemble batch reconciliation totals, ordered item outcomes, and refreshed summary.
+    ///
+    /// # Errors
+    /// Propagates errors from [`SyncCheckInItemView::from_result`].
+    pub fn from_outcome(outcome: SyncBatchOutcome) -> Result<Self, AppError> {
+        let mut results = Vec::with_capacity(outcome.results.len());
+        for item in outcome.results {
+            results.push(SyncCheckInItemView::from_result(item)?);
+        }
+        Ok(Self {
+            checked_in_count: outcome.checked_in_count,
+            already_checked_in_count: outcome.already_checked_in_count,
+            conflict_count: outcome.conflict_count,
+            results,
+            summary: CheckInSummaryView::from(outcome.summary),
         })
     }
 }

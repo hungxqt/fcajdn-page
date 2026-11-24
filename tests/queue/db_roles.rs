@@ -480,6 +480,12 @@ async fn postgres17_role_boundaries_and_loco_queue_isolation_hold() {
         .await;
         assert_permission_denied(
             &queue_db,
+            "SELECT count(*) FROM public.http_rate_limits",
+            "app_queue reading public.http_rate_limits",
+        )
+        .await;
+        assert_permission_denied(
+            &queue_db,
             "CREATE TABLE public.unauthorized_queue_table (id int)",
             "app_queue creating table in public",
         )
@@ -688,6 +694,38 @@ async fn postgres17_role_boundaries_and_loco_queue_isolation_hold() {
             "app_runtime deleting from smtp_rate_limits",
         )
         .await;
+        // Finding 28: `http_rate_limits` is UNLOGGED ('u') and app_runtime can upsert + purge.
+        let relpers: String = runtime_db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT relpersistence::text AS p FROM pg_class WHERE relname = 'http_rate_limits'"
+                    .to_string(),
+            ))
+            .await?
+            .expect("http_rate_limits pg_class row")
+            .try_get("", "p")?;
+        assert_eq!(relpers, "u", "http_rate_limits must be UNLOGGED");
+        assert!(matches!(
+            event_platform::models::http_rate_limits::Model::check_and_consume(
+                &runtime_db,
+                "db_roles_probe",
+                1.0,
+                2.0,
+                60,
+            )
+            .await?,
+            event_platform::models::http_rate_limits::RateLimitDecision::Allowed { .. }
+        ));
+        exec_sql(
+            &runtime_db,
+            "UPDATE public.http_rate_limits SET expires_at = now() - interval '1 minute' WHERE bucket_key = 'db_roles_probe'",
+        )
+        .await?;
+        assert_eq!(
+            event_platform::models::http_rate_limits::Model::purge_expired(&runtime_db, 100)
+                .await?,
+            1
+        );
         assert_permission_denied(
             &runtime_db,
             "INSERT INTO public.backup_runs (backup_kind, size_bytes, sha256, toc_verified) VALUES ('manual', 1024, repeat('b', 64), true)",

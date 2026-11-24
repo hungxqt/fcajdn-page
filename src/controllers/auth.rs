@@ -5,7 +5,7 @@ use axum::{
     http::{header, HeaderMap, HeaderValue, StatusCode},
     Json as AxumJson,
 };
-use loco_rs::prelude::*;
+use loco_rs::{controller::middleware::remote_ip::RemoteIP, prelude::*};
 use serde::Deserialize;
 use validator::Validate;
 
@@ -21,6 +21,7 @@ use crate::{
     services::{
         cookies::{self, CookieReadError},
         csrf,
+        http_rate_limit::{self, RateLimitScope},
         identity::{self, LoginOutcome},
         tokens, totp_mfa,
     },
@@ -95,8 +96,19 @@ fn accepted(message: &str) -> Result<Response> {
 #[debug_handler]
 async fn register(
     State(ctx): State<AppContext>,
+    ip: RemoteIP,
     ValidJson(params): ValidJson<RegisterParams>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_auth_ip_and_email(
+        &ctx,
+        ip,
+        &params.email,
+        RateLimitScope::AuthRegisterEmail,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     identity::register(&ctx, &params).await?;
     accepted(REGISTER_MESSAGE)
 }
@@ -105,8 +117,12 @@ async fn register(
 #[debug_handler]
 async fn verify_email(
     State(ctx): State<AppContext>,
+    ip: RemoteIP,
     ValidJson(params): ValidJson<VerifyEmailParams>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_auth_ip_and_token(&ctx, ip).await? {
+        return Ok(resp);
+    }
     identity::verify_email(&ctx, &params.token).await?;
     format::json(MessageResponse::new("email_verified"))
 }
@@ -115,8 +131,19 @@ async fn verify_email(
 #[debug_handler]
 async fn resend_verification(
     State(ctx): State<AppContext>,
+    ip: RemoteIP,
     ValidJson(params): ValidJson<EmailParams>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_auth_ip_and_email(
+        &ctx,
+        ip,
+        &params.email,
+        RateLimitScope::AuthResendVerificationEmail,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     identity::request_verification_resend(&ctx, &params.email).await?;
     accepted(RESEND_MESSAGE)
 }
@@ -183,9 +210,20 @@ async fn get_csrf(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<R
 #[debug_handler]
 async fn login(
     State(ctx): State<AppContext>,
+    ip: RemoteIP,
     headers: HeaderMap,
     ValidJson(params): ValidJson<LoginParams>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_auth_ip_and_email(
+        &ctx,
+        ip,
+        &params.email,
+        RateLimitScope::AuthLoginEmail,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     let settings = AppSettings::get(&ctx)?;
     let replaced_hash = cookies::read_cookie(&headers, &settings.auth_session.cookie_name)
         .ok()
@@ -219,9 +257,13 @@ async fn login(
 #[debug_handler]
 async fn login_mfa(
     State(ctx): State<AppContext>,
+    ip: RemoteIP,
     headers: HeaderMap,
     ValidJson(params): ValidJson<LoginMfaParams>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_auth_ip_and_token(&ctx, ip).await? {
+        return Ok(resp);
+    }
     let settings = AppSettings::get(&ctx)?;
     let replaced_hash = cookies::read_cookie(&headers, &settings.auth_session.cookie_name)
         .ok()
@@ -250,8 +292,19 @@ async fn login_mfa(
 #[debug_handler]
 async fn forgot_password(
     State(ctx): State<AppContext>,
+    ip: RemoteIP,
     ValidJson(params): ValidJson<EmailParams>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_auth_ip_and_email(
+        &ctx,
+        ip,
+        &params.email,
+        RateLimitScope::AuthForgotPasswordEmail,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     identity::request_password_reset(&ctx, &params.email).await?;
     accepted(FORGOT_MESSAGE)
 }
@@ -260,8 +313,12 @@ async fn forgot_password(
 #[debug_handler]
 async fn reset_password(
     State(ctx): State<AppContext>,
+    ip: RemoteIP,
     ValidJson(params): ValidJson<ResetParams>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_auth_ip_and_token(&ctx, ip).await? {
+        return Ok(resp);
+    }
     identity::reset_password(&ctx, &params.token, &params.password).await?;
     format::json(MessageResponse::new("password_reset"))
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Calendar, Clock, Download, ExternalLink, FileText, MapPin, Mic } from 'lucide-react';
+import { Calendar, Clock, Code2, Download, ExternalLink, FileText, MapPin, Mic, Video } from 'lucide-react';
 import { PublicSpeakerAvatar } from '../../components/speakers/PublicSpeakerAvatar';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
@@ -17,7 +17,7 @@ import {
 } from '../../lib/format';
 import { getProgramSharedSlideDownloadUrl } from '../../lib/submissionFilesApi';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
-import { toSafeHttpsHref } from '../../lib/validation';
+import { RESOURCE_URL_MAX_LENGTH, toSafeHttpsHref } from '../../lib/validation';
 import type { SpeakerPortfolioView } from '../../types/api';
 
 export function SpeakerPortfolioPage() {
@@ -190,6 +190,8 @@ export function SpeakerPortfolioPage() {
             true,
           );
           const slide = talk.shared_slide;
+          const safeRecordingHref = toSafeHttpsHref(talk.recording_url, RESOURCE_URL_MAX_LENGTH);
+          const safeRepoHref = toSafeHttpsHref(talk.repo_url, RESOURCE_URL_MAX_LENGTH);
           return (
             <Card key={talk.submission_id}>
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -256,6 +258,35 @@ export function SpeakerPortfolioPage() {
                       #{tag}
                     </Badge>
                   ))}
+                </div>
+              ) : null}
+
+              {safeRecordingHref || safeRepoHref ? (
+                <div className="mt-4 flex flex-wrap items-center gap-3">
+                  {safeRecordingHref ? (
+                    <a
+                      href={safeRecordingHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-sm border border-solid border-border-hairline bg-surface-base px-3 py-1.5 text-sm font-medium text-text-strong no-underline hover:border-border-strong hover:underline"
+                    >
+                      <Video size={14} aria-hidden="true" />
+                      Watch recording
+                      <ExternalLink size={12} aria-hidden="true" />
+                    </a>
+                  ) : null}
+                  {safeRepoHref ? (
+                    <a
+                      href={safeRepoHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-sm border border-solid border-border-hairline bg-surface-base px-3 py-1.5 text-sm font-medium text-text-strong no-underline hover:border-border-strong hover:underline"
+                    >
+                      <Code2 size={14} aria-hidden="true" />
+                      View repository
+                      <ExternalLink size={12} aria-hidden="true" />
+                    </a>
+                  ) : null}
                 </div>
               ) : null}
 

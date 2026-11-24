@@ -5,8 +5,11 @@ import { AdminPage } from "../../../components/admin/AdminPage";
 import { AdminEventAttendeesTab } from "../../../components/admin/AdminEventAttendeesTab";
 import { AdminEventAgendaTab } from "../../../components/admin/AdminEventAgendaTab";
 import { AdminEventHeaderStats } from "../../../components/admin/AdminEventHeaderStats";
+import { AdminEventIntakeTab } from "../../../components/admin/AdminEventIntakeTab";
 import { AdminEventLifecycleModals } from "../../../components/admin/AdminEventLifecycleModals";
 import { AdminEventNotificationsTab } from "../../../components/admin/AdminEventNotificationsTab";
+import { AdminEventRecapTab } from "../../../components/admin/AdminEventRecapTab";
+import { AdminEventStaffTab } from "../../../components/admin/AdminEventStaffTab";
 import { AdminEventSubmissionsTab } from "../../../components/admin/AdminEventSubmissionsTab";
 import { AdminEventAnnouncementsSection } from "../../../components/announcements/AdminEventAnnouncementsSection";
 import { CloneEventModal } from "../../../components/admin/CloneEventModal";
@@ -180,6 +183,35 @@ export function AdminEventDetailView({
           >
             Feedback
           </Toggle>
+          <Toggle
+            role="tab"
+            variant="tab"
+            selected={activeTab === "recap"}
+            aria-selected={activeTab === "recap"}
+            onClick={() => setActiveTab("recap")}
+          >
+            Recap &amp; recording
+          </Toggle>
+          <Toggle
+            role="tab"
+            variant="tab"
+            selected={activeTab === "intake"}
+            aria-selected={activeTab === "intake"}
+            onClick={() => setActiveTab("intake")}
+          >
+            Intake questions{event.intake_questions?.length ? ` (${event.intake_questions.length})` : ""}
+          </Toggle>
+          {model.user?.role === "admin" ? (
+            <Toggle
+              role="tab"
+              variant="tab"
+              selected={activeTab === "staff"}
+              aria-selected={activeTab === "staff"}
+              onClick={() => setActiveTab("staff")}
+            >
+              Event staff
+            </Toggle>
+          ) : null}
         </div>
       </div>
       {stalePendingCount > 0 ? (
@@ -275,6 +307,21 @@ export function AdminEventDetailView({
       ) : null}
       {activeTab === "feedback" ? (
         <AdminEventFeedbackTab eventId={event.id} eventStatus={event.status} />
+      ) : null}
+      {activeTab === "recap" ? (
+        <AdminEventRecapTab key={event.id} event={event} onUpdated={() => void loadEvent()} />
+      ) : null}
+      {activeTab === "intake" ? (
+        <AdminEventIntakeTab
+          key={event.id}
+          eventId={event.id}
+          eventStatus={event.status}
+          isGlobalAdmin={model.user?.role === "admin"}
+          onUpdated={() => void loadEvent()}
+        />
+      ) : null}
+      {activeTab === "staff" && model.user?.role === "admin" ? (
+        <AdminEventStaffTab eventId={event.id} />
       ) : null}
       <AdminEventLifecycleModals
         event={event}

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { MarkdownEditorField } from '../ui/MarkdownEditorField';
 import { TextInput, TextareaField } from '../ui/FormFields';
 import { Input } from '../ui/Input';
@@ -28,6 +28,7 @@ export function SubmissionForm({
   onCancel,
   showSaveAsDefaultBio = false,
   defaultBioPrefilled = false,
+  onDirtyChange,
 }: {
   initialValues?: Partial<SubmissionFormInitialValues>;
   submitLabel: string;
@@ -38,6 +39,7 @@ export function SubmissionForm({
   onCancel?: () => void;
   showSaveAsDefaultBio?: boolean;
   defaultBioPrefilled?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const [topicTitle, setTopicTitle] = useState(initialValues?.topic_title ?? '');
   const [topicDescription, setTopicDescription] = useState(initialValues?.topic_description ?? '');
@@ -51,6 +53,20 @@ export function SubmissionForm({
   );
   const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
   const mergedErrors = { ...fieldErrors, ...localErrors };
+  const dirty =
+    topicTitle !== (initialValues?.topic_title ?? '') ||
+    topicDescription !== (initialValues?.topic_description ?? '') ||
+    speakerBio !== (initialValues?.speaker_bio ?? '') ||
+    tagsRaw !== (initialValues?.tagsRaw ?? '') ||
+    durationStr !== (initialValues?.estimated_duration_minutes ?? '') ||
+    notesToAdmin !== (initialValues?.notes_to_admin ?? '') ||
+    speakerShareSlides !== Boolean(initialValues?.speaker_share_slides) ||
+    saveAsDefaultBio;
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();

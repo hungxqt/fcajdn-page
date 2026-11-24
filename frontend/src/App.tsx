@@ -1,8 +1,19 @@
 import { lazy, Suspense, useEffect } from 'react';
-import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import {
+  Navigate,
+  Outlet,
+  useLocation,
+  useRoutes,
+  type RouteObject,
+} from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { AppShell } from './components/layout/AppShell';
-import { GuestOnly, RequireAdmin, RequireAuth } from './components/layout/Guards';
+import {
+  GuestOnly,
+  RequireAdmin,
+  RequireAuth,
+  RequireEventStaffOrAdmin,
+} from './components/layout/Guards';
 import { RouteErrorBoundary } from './components/layout/RouteErrorBoundary';
 import { Toaster } from './components/ui/shadcn/sonner';
 import { TooltipProvider } from './components/ui/shadcn/tooltip';
@@ -59,6 +70,22 @@ const EmailOwnershipConfirmPage = lazyNamed(
 const MySubmissionDetailPage = lazyNamed(
   () => import('./pages/me/MySubmissionDetailPage'),
   'MySubmissionDetailPage',
+);
+const MyStaffEventsPage = lazyNamed(
+  () => import('./pages/me/MyStaffEventsPage'),
+  'MyStaffEventsPage',
+);
+const MyCertificatePage = lazyNamed(
+  () => import('./pages/me/MyCertificatePage'),
+  'MyCertificatePage',
+);
+const CertificateVerifyPage = lazyNamed(
+  () => import('./pages/public/CertificateVerifyPage'),
+  'CertificateVerifyPage',
+);
+const NotificationsPage = lazyNamed(
+  () => import('./pages/me/NotificationsPage'),
+  'NotificationsPage',
 );
 const AdminEventsPage = lazyNamed(
   () => import('./pages/admin/AdminEventsPage'),
@@ -176,265 +203,84 @@ function RouteGroup() {
   );
 }
 
-export function AppRoutes() {
+const pageRoutes: RouteObject[] = [
+  {
+    element: <RouteGroup />,
+    children: [
+      { path: '/', element: <HomePage /> },
+      { path: '/events', element: <EventsDiscoveryPage /> },
+      { path: '/events/:eventId', element: <EventDetailPage /> },
+      { path: '/speakers/:speakerId', element: <SpeakerPortfolioPage /> },
+      { path: '/certificates/:certificateCode', element: <CertificateVerifyPage /> },
+      { path: '/unsubscribe', element: <UnsubscribePage /> },
+
+      { path: '/login', element: <GuestOnly><LoginPage /></GuestOnly> },
+      { path: '/register', element: <GuestOnly><RegisterPage /></GuestOnly> },
+      { path: '/verify-email', element: <VerifyEmailPage /> },
+      { path: '/forgot-password', element: <ForgotPasswordPage /> },
+      { path: '/reset-password', element: <ResetPasswordPage /> },
+      { path: '/account-suspended', element: <AccountSuspendedPage /> },
+
+      { path: '/me', element: <RequireAuth><MyEventsPage /></RequireAuth> },
+      { path: '/me/profile', element: <ProfileRedirect /> },
+      { path: '/me/email-ownership', element: <RequireAuth><EmailOwnershipConfirmPage /></RequireAuth> },
+      { path: '/me/email-change', element: <RequireAuth><EmailChangeConfirmPage /></RequireAuth> },
+      { path: '/settings/notifications', element: <RequireAuth><AccountPage /></RequireAuth> },
+      { path: '/events/:eventId/apply', element: <RequireAuth><ApplyToSpeakPage /></RequireAuth> },
+      { path: '/me/events/:eventId', element: <RequireAuth><EventParticipationView /></RequireAuth> },
+      { path: '/me/participations', element: <RequireAuth><LegacyParticipationsRedirect /></RequireAuth> },
+      { path: '/me/registrations', element: <RequireAuth><LegacyParticipationsRedirect /></RequireAuth> },
+      { path: '/me/participations/:participationId/ticket', element: <RequireAuth><LegacyTicketRedirect /></RequireAuth> },
+      { path: '/me/participations/:participationId/certificate', element: <RequireAuth><MyCertificatePage /></RequireAuth> },
+      { path: '/me/submissions/:submissionId', element: <RequireAuth><MySubmissionDetailPage /></RequireAuth> },
+      { path: '/me/staff-events', element: <RequireAuth><MyStaffEventsPage /></RequireAuth> },
+      { path: '/me/notifications', element: <RequireAuth><NotificationsPage /></RequireAuth> },
+
+      { path: '/admin/check-in', element: <RequireEventStaffOrAdmin><AdminCheckInPage /></RequireEventStaffOrAdmin> },
+      { path: '/admin/events', element: <RequireAdmin><AdminEventsPage /></RequireAdmin> },
+      { path: '/admin/events/new', element: <RequireAdmin><AdminEventFormPage mode="create" /></RequireAdmin> },
+      { path: '/admin/events/:eventId', element: <RequireAdmin><AdminEventDetailPage /></RequireAdmin> },
+      { path: '/admin/events/:eventId/edit', element: <RequireAdmin><AdminEventFormPage mode="edit" /></RequireAdmin> },
+      { path: '/admin/registrations', element: <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}><AdminRegistrationsQueuePage /></RequireEventStaffOrAdmin> },
+      { path: '/admin/participation-tracking', element: <RequireAdmin><AdminParticipationTrackingPage /></RequireAdmin> },
+      { path: '/admin/registrations/:registrationId', element: <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}><AdminRegistrationDetailPage /></RequireEventStaffOrAdmin> },
+      { path: '/admin/review', element: <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}><AdminReviewQueuePage /></RequireEventStaffOrAdmin> },
+      { path: '/admin/submissions/:submissionId', element: <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}><AdminSubmissionDetailPage /></RequireEventStaffOrAdmin> },
+      { path: '/admin/users', element: <RequireAdmin><AdminUsersPage /></RequireAdmin> },
+      { path: '/admin/users/:userId', element: <RequireAdmin><AdminUserDetailPage /></RequireAdmin> },
+      { path: '/admin/notifications', element: <RequireAdmin><AdminNotificationsPage /></RequireAdmin> },
+      { path: '/admin/settings', element: <RequireAdmin><AdminSettingsPage /></RequireAdmin> },
+      { path: '/admin/health', element: <RequireAdmin><AdminHealthPage /></RequireAdmin> },
+      { path: '/admin/audit-logs', element: <RequireAdmin><AdminAuditLogsPage /></RequireAdmin> },
+
+      { path: '*', element: <NotFoundPage /> },
+    ],
+  },
+];
+
+function AppDataRoot() {
   return (
-    <AppShell>
-      <Routes>
-        <Route element={<RouteGroup />}>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/events" element={<EventsDiscoveryPage />} />
-          <Route path="/events/:eventId" element={<EventDetailPage />} />
-          <Route path="/speakers/:speakerId" element={<SpeakerPortfolioPage />} />
-          <Route path="/unsubscribe" element={<UnsubscribePage />} />
-        </Route>
-
-        <Route element={<RouteGroup />}>
-          <Route
-            path="/login"
-            element={
-              <GuestOnly>
-                <LoginPage />
-              </GuestOnly>
-            }
-          />
-          <Route
-            path="/register"
-            element={
-              <GuestOnly>
-                <RegisterPage />
-              </GuestOnly>
-            }
-          />
-          <Route path="/verify-email" element={<VerifyEmailPage />} />
-          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-          <Route path="/reset-password" element={<ResetPasswordPage />} />
-          <Route path="/account-suspended" element={<AccountSuspendedPage />} />
-        </Route>
-
-        <Route element={<RouteGroup />}>
-          <Route
-            path="/me"
-            element={
-              <RequireAuth>
-                <MyEventsPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/me/profile"
-            element={<ProfileRedirect />}
-          />
-          <Route
-            path="/me/email-ownership"
-            element={
-              <RequireAuth>
-                <EmailOwnershipConfirmPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/me/email-change"
-            element={
-              <RequireAuth>
-                <EmailChangeConfirmPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/settings/notifications"
-            element={
-              <RequireAuth>
-                <AccountPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/events/:eventId/apply"
-            element={
-              <RequireAuth>
-                <ApplyToSpeakPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/me/events/:eventId"
-            element={
-              <RequireAuth>
-                <EventParticipationView />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/me/participations"
-            element={
-              <RequireAuth>
-                <LegacyParticipationsRedirect />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/me/registrations"
-            element={
-              <RequireAuth>
-                <LegacyParticipationsRedirect />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/me/participations/:participationId/ticket"
-            element={
-              <RequireAuth>
-                <LegacyTicketRedirect />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/me/submissions/:submissionId"
-            element={
-              <RequireAuth>
-                <MySubmissionDetailPage />
-              </RequireAuth>
-            }
-          />
-        </Route>
-
-        <Route element={<RouteGroup />}>
-          <Route
-            path="/admin/check-in"
-            element={
-              <RequireAdmin>
-                <AdminCheckInPage />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/events"
-            element={
-              <RequireAdmin>
-                <AdminEventsPage />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/events/new"
-            element={
-              <RequireAdmin>
-                <AdminEventFormPage mode="create" />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/events/:eventId"
-            element={
-              <RequireAdmin>
-                <AdminEventDetailPage />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/events/:eventId/edit"
-            element={
-              <RequireAdmin>
-                <AdminEventFormPage mode="edit" />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/registrations"
-            element={
-              <RequireAdmin>
-                <AdminRegistrationsQueuePage />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/participation-tracking"
-            element={
-              <RequireAdmin>
-                <AdminParticipationTrackingPage />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/registrations/:registrationId"
-            element={
-              <RequireAdmin>
-                <AdminRegistrationDetailPage />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/review"
-            element={
-              <RequireAdmin>
-                <AdminReviewQueuePage />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/submissions/:submissionId"
-            element={
-              <RequireAdmin>
-                <AdminSubmissionDetailPage />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/users"
-            element={
-              <RequireAdmin>
-                <AdminUsersPage />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/users/:userId"
-            element={
-              <RequireAdmin>
-                <AdminUserDetailPage />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/notifications"
-            element={
-              <RequireAdmin>
-                <AdminNotificationsPage />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/settings"
-            element={
-              <RequireAdmin>
-                <AdminSettingsPage />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/health"
-            element={
-              <RequireAdmin>
-                <AdminHealthPage />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/audit-logs"
-            element={
-              <RequireAdmin>
-                <AdminAuditLogsPage />
-              </RequireAdmin>
-            }
-          />
-        </Route>
-
-        <Route element={<RouteGroup />}>
-          <Route path="*" element={<NotFoundPage />} />
-        </Route>
-      </Routes>
-    </AppShell>
+    <TooltipProvider>
+      <AuthProvider>
+        <AppShell>
+          <Outlet />
+        </AppShell>
+        <Toaster position="bottom-right" />
+      </AuthProvider>
+    </TooltipProvider>
   );
+}
+
+export const appRoutes: RouteObject[] = [
+  {
+    element: <AppDataRoot />,
+    children: pageRoutes,
+  },
+];
+
+export function AppRoutes() {
+  const routes = useRoutes(pageRoutes);
+  return <AppShell>{routes}</AppShell>;
 }
 
 export default function App() {

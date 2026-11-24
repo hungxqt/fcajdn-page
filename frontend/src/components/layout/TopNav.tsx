@@ -22,6 +22,7 @@ import {
   SheetTrigger,
 } from '@/components/ui/shadcn/sheet';
 import { BrandLogo } from './BrandLogo';
+import { NotificationBell } from './NotificationBell';
 
 const mobileLinkClass =
   'inline-flex min-h-ext-48 w-full items-center gap-3 rounded-md px-4 py-3 text-sm font-medium text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none aria-[current=page]:font-semibold';
@@ -66,6 +67,7 @@ export function TopNav() {
         <div className="hidden shrink-0 items-center gap-2 md:flex">
           {user ? (
             <>
+              <NotificationBell />
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
@@ -98,6 +100,12 @@ export function TopNav() {
                     <Link to="/me">
                       <Ticket aria-hidden="true" className="size-ext-16" />
                       My events
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <Link to="/me/staff-events">
+                      <QrCode aria-hidden="true" className="size-ext-16" />
+                      Staff events
                     </Link>
                   </DropdownMenuItem>
                   {isAdmin ? (
@@ -177,6 +185,24 @@ export function TopNav() {
                         aria-current={location.pathname === '/me' || location.pathname.startsWith('/me/events/') ? 'page' : undefined}
                       >
                         My events
+                      </Link>
+                    </SheetClose>
+                    <SheetClose asChild>
+                      <Link
+                        to="/me/staff-events"
+                        className={mobileLinkClass}
+                        aria-current={location.pathname === '/me/staff-events' ? 'page' : undefined}
+                      >
+                        Staff events
+                      </Link>
+                    </SheetClose>
+                    <SheetClose asChild>
+                      <Link
+                        to="/me/notifications"
+                        className={mobileLinkClass}
+                        aria-current={location.pathname === '/me/notifications' ? 'page' : undefined}
+                      >
+                        Notifications
                       </Link>
                     </SheetClose>
                     <SheetClose asChild>

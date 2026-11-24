@@ -21,6 +21,7 @@ use crate::{
         },
     },
     services::{
+        http_rate_limit::{self, RateLimitScope},
         speaker_submissions::{
             self, MySubmissionsFilter, NewProposalInput, SpeakerResourcesPatch, UpdateProposalInput,
         },
@@ -174,6 +175,15 @@ async fn create(
     Path(event_id): Path<String>,
     ValidJson(params): ValidJson<CreateSubmissionParams>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        current.actor.id,
+        RateLimitScope::RegistrationsAndSubmissions,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     let (submission, participation, event, attendee_result) = speaker_submissions::submit_proposal(
         &ctx,
         &current.actor,
@@ -247,6 +257,15 @@ async fn update(
     Path(id): Path<String>,
     ValidJson(params): ValidJson<UpdateSubmissionParams>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        current.actor.id,
+        RateLimitScope::RegistrationsAndSubmissions,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     if let Some(Some(desc)) = &params.topic_description {
         if desc.chars().count() > 5000 {
             return Err(AppError::validation(
@@ -316,6 +335,15 @@ async fn update_slide_sharing(
     Path(id): Path<String>,
     ValidJson(params): ValidJson<UpdateSlideSharingParams>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        current.actor.id,
+        RateLimitScope::RegistrationsAndSubmissions,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     let (sub, part, event) = speaker_submissions::update_owner_slide_sharing(
         &ctx,
         &current.actor,
@@ -335,6 +363,15 @@ async fn update_resources(
     Path(id): Path<String>,
     ValidJson(params): ValidJson<UpdateResourcesParams>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        current.actor.id,
+        RateLimitScope::RegistrationsAndSubmissions,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     let (sub, part, event) = speaker_submissions::update_owner_resources(
         &ctx,
         &current.actor,
@@ -355,6 +392,15 @@ async fn withdraw(
     current: CurrentUser,
     Path(id): Path<String>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        current.actor.id,
+        RateLimitScope::RegistrationsAndSubmissions,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     let (sub, part, event) =
         speaker_submissions::withdraw_proposal(&ctx, &current.actor, &id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
@@ -368,6 +414,15 @@ async fn resubmit(
     current: CurrentUser,
     Path(id): Path<String>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        current.actor.id,
+        RateLimitScope::RegistrationsAndSubmissions,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     let (sub, part, event) =
         speaker_submissions::resubmit_proposal(&ctx, &current.actor, &id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;

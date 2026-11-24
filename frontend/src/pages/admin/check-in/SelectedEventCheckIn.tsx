@@ -1,6 +1,16 @@
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, Info, RefreshCw, ScanLine, Volume2 } from 'lucide-react';
+import {
+  AlertCircle,
+  CloudDownload,
+  CloudOff,
+  Info,
+  RefreshCw,
+  ScanLine,
+  Trash2,
+  UploadCloud,
+  Volume2,
+} from 'lucide-react';
 import { Badge } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import { Checkbox } from '../../../components/ui/Checkbox';
@@ -23,7 +33,9 @@ export function SelectedEventCheckIn({ model }: { model: AdminCheckInModel }) {
     submitCredential, submitting, currentOutcome, historyLoading, fetchHistory, historyPage,
     historyRoleFilter, history, setHistoryRoleFilter, setHistoryPage, historyError, scanMode,
     setScanMode, feedbackEnabled, setFeedbackEnabled, setManualOpen, scannerRestartToken,
-    prepareNextScan, sessionLog } = model;
+    prepareNextScan, sessionLog, isGlobalAdmin, isOffline, offlinePackSummary, offlineOutbox,
+    downloadingPack, packError, syncingOutbox, syncError, lastSyncReport, downloadPack,
+    removePack, syncPendingNow } = model;
   const resultRef = useRef<HTMLElement | null>(null);
   const scannerRegionRef = useRef<HTMLElement | null>(null);
 
@@ -60,16 +72,129 @@ export function SelectedEventCheckIn({ model }: { model: AdminCheckInModel }) {
       <section className={surfaceClass} aria-labelledby="checkin-selected-event-heading">
         <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-4">
           <div className="min-w-0">
-            <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2"><Badge tone={eventStatusBadgeTone(selectedEvent.status)}>{eventStatusLabel(selectedEvent.status)}</Badge></div>
+            <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+              <Badge tone={eventStatusBadgeTone(selectedEvent.status)}>{eventStatusLabel(selectedEvent.status)}</Badge>
+              {isOffline ? (
+                <Badge tone="outline">
+                  <CloudOff className="size-3.5" aria-hidden="true" />
+                  Offline mode
+                </Badge>
+              ) : null}
+              {offlinePackSummary ? (
+                <Badge tone="neutral">
+                  Offline pack ready ({offlinePackSummary.totalEntries} tickets)
+                </Badge>
+              ) : null}
+              {offlineOutbox.length > 0 ? (
+                <Badge tone="ink" className="tabular-nums">
+                  {offlineOutbox.length} queued offline
+                </Badge>
+              ) : null}
+            </div>
             <h2 id="checkin-selected-event-heading" className="ui-m-0 ui-mt-2 text-lg ui-font-semibold text-text-strong">{selectedEvent.title}</h2>
           </div>
-          <Button asChild variant="outline"><Link to={`/admin/events/${encodeURIComponent(selectedEvent.id)}`}>Event details</Link></Button>
+          {isGlobalAdmin ? (
+            <Button asChild variant="outline"><Link to={`/admin/events/${encodeURIComponent(selectedEvent.id)}`}>Event details</Link></Button>
+          ) : (
+            <Button asChild variant="outline"><Link to={`/events/${encodeURIComponent(selectedEvent.id)}`}>Public page</Link></Button>
+          )}
         </div>
         <dl className="ui-m-0 ui-mt-4 grid gap-x-6 gap-y-3 border-x-0 border-b-0 border-t border-solid border-border-hairline pt-4 md:grid-cols-2">
           <div><dt className="ui-text-xs uppercase tracking-wider text-text-subtle">Event time</dt><dd className="ui-m-0 ui-mt-2 font-mono ui-text-sm tabular-nums text-text-strong">{formatDateRange(selectedEvent.starts_at, selectedEvent.ends_at)}</dd></div>
           <div><dt className="ui-text-xs uppercase tracking-wider text-text-subtle">Check-in window</dt><dd className="ui-m-0 ui-mt-2 font-mono ui-text-sm tabular-nums text-text-strong">{windowBounds.opensAtIso && windowBounds.closesAtIso ? `${formatEventDateTime(windowBounds.opensAtIso)} – ${formatEventDateTime(windowBounds.closesAtIso)}` : '—'}</dd></div>
         </dl>
         {availability.notice ? <div className={`ui-mt-4 ui-flex ui-gap-3 rounded-md border border-solid p-4 ui-text-sm ${availability.hardBlocked ? 'border-status-error-ring bg-status-error-surface text-status-error-text' : 'border-border-default bg-surface-muted text-text-muted'}`} role={availability.hardBlocked ? 'alert' : 'note'}><Info className="size-6 shrink-0" aria-hidden="true" /><span>{availability.notice}</span></div> : null}
+
+        <div className="ui-mt-4 ui-flex ui-flex-col ui-gap-3 border-x-0 border-b-0 border-t border-solid border-border-hairline pt-4">
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
+            <div className="text-sm text-text-muted">
+              <strong className="text-text-strong">Offline verification pack</strong>
+              {offlinePackSummary ? (
+                <span className="ml-2 font-mono text-xs tabular-nums">
+                  Cached {formatEventDateTime(offlinePackSummary.downloadedAt)} · Sync window closes {formatEventDateTime(offlinePackSummary.syncClosesAt)}
+                </span>
+              ) : (
+                <span className="ml-2">Preload encrypted ticket hashes before gate check-in in case of venue Wi-Fi loss.</span>
+              )}
+            </div>
+            <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+              {selectedEvent.status === 'published' ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  loading={downloadingPack}
+                  disabled={isOffline}
+                  onClick={() => void downloadPack()}
+                >
+                  <CloudDownload className="size-4" aria-hidden="true" />
+                  {offlinePackSummary ? 'Refresh offline pack' : 'Download offline pack'}
+                </Button>
+              ) : null}
+              {offlinePackSummary ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={downloadingPack}
+                  onClick={() => void removePack()}
+                >
+                  <Trash2 className="size-4" aria-hidden="true" />
+                  Clear cached pack
+                </Button>
+              ) : null}
+              {offlineOutbox.length > 0 ? (
+                <Button
+                  size="sm"
+                  loading={syncingOutbox}
+                  disabled={isOffline}
+                  onClick={() => void syncPendingNow()}
+                >
+                  <UploadCloud className="size-4" aria-hidden="true" />
+                  Sync {offlineOutbox.length} offline check-ins
+                </Button>
+              ) : null}
+            </div>
+          </div>
+
+          {packError ? (
+            <div className="ui-flex ui-gap-2 rounded-md border border-solid border-status-error-ring bg-status-error-surface p-3 ui-text-sm text-status-error-text" role="alert">
+              <AlertCircle className="size-5 shrink-0" aria-hidden="true" />
+              <span>{packError}</span>
+            </div>
+          ) : null}
+          {syncError ? (
+            <div className="ui-flex ui-gap-2 rounded-md border border-solid border-status-error-ring bg-status-error-surface p-3 ui-text-sm text-status-error-text" role="alert">
+              <AlertCircle className="size-5 shrink-0" aria-hidden="true" />
+              <span>Offline sync error: {syncError}</span>
+            </div>
+          ) : null}
+          {lastSyncReport ? (
+            <div
+              className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4 ui-text-sm"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2 font-medium text-text-strong">
+                <span>Sync summary:</span>
+                <Badge tone="ink" className="tabular-nums">{lastSyncReport.checked_in_count} checked in</Badge>
+                <Badge tone="neutral" className="tabular-nums">{lastSyncReport.already_checked_in_count} already checked in</Badge>
+                {lastSyncReport.conflict_count > 0 ? (
+                  <Badge tone="outline" className="tabular-nums">{lastSyncReport.conflict_count} conflicts</Badge>
+                ) : null}
+              </div>
+              {lastSyncReport.results.some((item) => item.outcome === 'conflict') ? (
+                <ul className="ui-m-0 ui-mt-2 list-disc pl-5 text-xs text-status-error-text">
+                  {lastSyncReport.results
+                    .filter((item) => item.outcome === 'conflict')
+                    .map((item, idx) => (
+                      <li key={`${item.ticket_id}-${idx}`}>
+                        <code>{item.ticket_id}</code>: {item.reason ?? 'conflict'}
+                      </li>
+                    ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
       </section>
 
       <div className="grid gap-x-6 gap-y-6 md:grid-cols-8 lg:grid-cols-12">

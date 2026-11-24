@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -25,14 +25,29 @@ type SpeakerProfileField =
 export interface SpeakerProfileCardProps {
   user: UserView | null;
   onUserUpdated: (user: UserView) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
-export function SpeakerProfileCard({ user, onUserUpdated }: SpeakerProfileCardProps) {
+export function SpeakerProfileCard({ user, onUserUpdated, onDirtyChange }: SpeakerProfileCardProps) {
   const [headline, setHeadline] = useState(() => user?.headline ?? '');
   const [defaultBio, setDefaultBio] = useState(() => user?.default_speaker_bio ?? '');
   const [githubUrl, setGithubUrl] = useState(() => user?.github_url ?? '');
   const [linkedinUrl, setLinkedinUrl] = useState(() => user?.linkedin_url ?? '');
   const [websiteUrl, setWebsiteUrl] = useState(() => user?.website_url ?? '');
+
+  const dirty = Boolean(
+    user &&
+      (headline !== (user.headline ?? '') ||
+        defaultBio !== (user.default_speaker_bio ?? '') ||
+        githubUrl !== (user.github_url ?? '') ||
+        linkedinUrl !== (user.linkedin_url ?? '') ||
+        websiteUrl !== (user.website_url ?? '')),
+  );
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
 
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);

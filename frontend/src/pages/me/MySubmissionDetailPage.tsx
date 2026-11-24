@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Calendar, Clock, Edit3, MapPin, Send, Share2, Ticket } from 'lucide-react';
+import { Award, Calendar, Clock, Code2, Edit3, ExternalLink, Lock, MapPin, Send, Share2, Ticket, Video } from 'lucide-react';
 import { AccountFrame } from '../../components/me/AccountFrame';
 import { Badge, Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -8,10 +8,11 @@ import { Alert } from '../../components/ui/Alert';
 import { Modal } from '../../components/ui/Modal';
 import { SafeMarkdown } from '../../components/ui/SafeMarkdown';
 import { LoadingState } from '../../components/ui/Feedback';
+import { TextInput } from '../../components/ui/FormFields';
 import { SubmissionForm } from '../../components/submissions/SubmissionForm';
 import { SlideUploader } from '../../components/submissions/SlideUploader';
 import { SpeakerFeedbackSummaryCard } from '../../components/feedback/SpeakerFeedbackSummaryCard';
-import { apiFetch, resubmitMySpeakerSubmission } from '../../lib/api';
+import { apiFetch, resubmitMySpeakerSubmission, updateMySubmissionResources } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import {
   computeEffectiveSubmissionStatus,
@@ -21,6 +22,12 @@ import {
 } from '../../lib/format';
 import { updateMySubmissionSlideSharing } from '../../lib/submissionFilesApi';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
+import {
+  RESOURCE_URL_MAX_LENGTH,
+  toSafeHttpsHref,
+  validateOptionalHttpsUrl,
+} from '../../lib/validation';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import type { EventView, SpeakerSubmissionView, SubmissionPayload } from '../../types/api';
 
 function submissionStatusLabel(effectiveStatus: string): string {
@@ -62,7 +69,21 @@ export function MySubmissionDetailPage() {
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
   const [resubmitting, setResubmitting] = useState(false);
+  const [formDirty, setFormDirty] = useState(false);
+  const [recordingUrl, setRecordingUrl] = useState('');
+  const [repoUrl, setRepoUrl] = useState('');
+  const [savingResources, setSavingResources] = useState(false);
+  const [resourceError, setResourceError] = useState<string | null>(null);
+  const [resourceFieldErrors, setResourceFieldErrors] = useState<Record<string, string>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const resourcesDirty = Boolean(
+    submission &&
+      (recordingUrl !== (submission.recording_url ?? '') ||
+        repoUrl !== (submission.repo_url ?? '')),
+  );
+  const { dialog: unsavedDialog } = useUnsavedChangesGuard(
+    Boolean((editing && formDirty && !savingEdit) || (resourcesDirty && !savingResources)),
+  );
 
   const loadSubmission = useCallback(async () => {
     if (!submissionId) return;
@@ -74,6 +95,10 @@ export function MySubmissionDetailPage() {
         `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}`,
       );
       setSubmission(sub);
+      setRecordingUrl(sub.recording_url ?? '');
+      setRepoUrl(sub.repo_url ?? '');
+      setResourceFieldErrors({});
+      setResourceError(null);
       setNowMs(Date.now());
       // Fetch event details best-effort to show speaker_materials_closes_at.
       apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(sub.event.id)}`)
@@ -144,6 +169,40 @@ export function MySubmissionDetailPage() {
     } finally {
       togglingShareRef.current = false;
       setTogglingShare(false);
+    }
+  };
+
+  const handleSaveResources = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!submission || submission.resources_locked_by_admin || savingResources) return;
+    setResourceError(null);
+    setActionMsg(null);
+
+    const errs: Record<string, string> = {};
+    const recErr = validateOptionalHttpsUrl(recordingUrl, 'Recording URL', RESOURCE_URL_MAX_LENGTH);
+    if (recErr) errs.recording_url = recErr;
+    const repoErr = validateOptionalHttpsUrl(repoUrl, 'Repository URL', RESOURCE_URL_MAX_LENGTH);
+    if (repoErr) errs.repo_url = repoErr;
+
+    setResourceFieldErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    setSavingResources(true);
+    try {
+      const updated = await updateMySubmissionResources(submission.id, {
+        recording_url: recordingUrl.trim() || null,
+        repo_url: repoUrl.trim() || null,
+      });
+      setSubmission(updated);
+      setRecordingUrl(updated.recording_url ?? '');
+      setRepoUrl(updated.repo_url ?? '');
+      setResourceFieldErrors({});
+      setActionMsg('Recording and repository links saved.');
+    } catch (err) {
+      setResourceFieldErrors(extractFieldErrors(err));
+      setResourceError(getFriendlyErrorMessage(err));
+    } finally {
+      setSavingResources(false);
     }
   };
 
@@ -344,6 +403,18 @@ export function MySubmissionDetailPage() {
           </div>
 
           <div className="ui-flex ui-items-center ui-gap-2 ui-flex-wrap">
+            {submission.status === 'approved' &&
+            submission.event.status === 'completed' &&
+            submission.participation_id ? (
+              <Button asChild variant="outline" size="sm">
+                <Link
+                  to={`/me/participations/${encodeURIComponent(submission.participation_id)}/certificate`}
+                >
+                  <Award size={14} aria-hidden="true" />
+                  View certificate
+                </Link>
+              </Button>
+            ) : null}
             {canViewTicket ? (
               <Button asChild size="sm">
                 <Link to={`/me/participations/${encodeURIComponent(submission.participation_id)}/ticket`}>
@@ -449,8 +520,10 @@ export function MySubmissionDetailPage() {
               formError={editError}
               fieldErrors={editFieldErrors}
               onSubmit={handleSaveEdit}
+              onDirtyChange={setFormDirty}
               onCancel={() => {
                 setEditing(false);
+                setFormDirty(false);
                 setEditError(null);
               }}
             />
@@ -573,6 +646,104 @@ export function MySubmissionDetailPage() {
         ) : null}
       </Card>
 
+      {submission.status === 'approved' &&
+      (submission.event.status === 'published' || submission.event.status === 'completed') ? (
+        <Card id="talk-resources">
+          <div className="ui-flex ui-items-start ui-justify-between ui-gap-3 ui-flex-wrap">
+            <div>
+              <h2 className="section-title mb-1">Recording &amp; repository links</h2>
+              <p className="text-sm text-subtle m-0">
+                Share https:// links to your talk recording and companion code or notes repository.
+                Public links appear on the event page and your speaker portfolio.
+              </p>
+            </div>
+            {submission.resources_locked_by_admin ? (
+              <Badge tone="outline">
+                <Lock size={12} aria-hidden="true" />
+                Locked by organizer
+              </Badge>
+            ) : null}
+          </div>
+
+          {submission.resources_locked_by_admin ? (
+            <Alert tone="info" className="mt-3">
+              Organizers locked these resource links for this session. Contact an organizer if you
+              need an update.
+            </Alert>
+          ) : null}
+
+          {resourceError ? (
+            <Alert tone="destructive" className="mt-3">
+              {resourceError}
+            </Alert>
+          ) : null}
+
+          <form className="form-stack mt-4" onSubmit={handleSaveResources} noValidate>
+            <div className="grid-2">
+              <TextInput
+                id="speaker-recording-url"
+                type="url"
+                label="Recording URL (optional)"
+                maxLength={RESOURCE_URL_MAX_LENGTH}
+                placeholder="https://video.example.org/..."
+                disabled={submission.resources_locked_by_admin || savingResources}
+                value={recordingUrl}
+                onChange={(e) => setRecordingUrl(e.target.value)}
+                error={resourceFieldErrors.recording_url}
+              />
+              <TextInput
+                id="speaker-repo-url"
+                type="url"
+                label="Repository / companion URL (optional)"
+                maxLength={RESOURCE_URL_MAX_LENGTH}
+                placeholder="https://github.com/..."
+                disabled={submission.resources_locked_by_admin || savingResources}
+                value={repoUrl}
+                onChange={(e) => setRepoUrl(e.target.value)}
+                error={resourceFieldErrors.repo_url}
+              />
+            </div>
+
+            <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-3">
+              {!submission.resources_locked_by_admin ? (
+                <Button
+                  type="submit"
+                  size="sm"
+                  loading={savingResources}
+                  disabled={savingResources || !resourcesDirty}
+                >
+                  Save resource links
+                </Button>
+              ) : null}
+              {toSafeHttpsHref(submission.recording_url, RESOURCE_URL_MAX_LENGTH) ? (
+                <a
+                  href={toSafeHttpsHref(submission.recording_url, RESOURCE_URL_MAX_LENGTH)!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-sm font-medium text-text-strong underline underline-offset-4"
+                >
+                  <Video size={14} aria-hidden="true" />
+                  Watch recording
+                  <ExternalLink size={12} aria-hidden="true" />
+                </a>
+              ) : null}
+              {toSafeHttpsHref(submission.repo_url, RESOURCE_URL_MAX_LENGTH) ? (
+                <a
+                  href={toSafeHttpsHref(submission.repo_url, RESOURCE_URL_MAX_LENGTH)!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-sm font-medium text-text-strong underline underline-offset-4"
+                >
+                  <Code2 size={14} aria-hidden="true" />
+                  View repository
+                  <ExternalLink size={12} aria-hidden="true" />
+                </a>
+              ) : null}
+            </div>
+          </form>
+        </Card>
+      ) : null}
+
       {canViewFeedbackSummary ? (
         <SpeakerFeedbackSummaryCard submissionId={submission.id} />
       ) : null}
@@ -611,6 +782,7 @@ export function MySubmissionDetailPage() {
           After withdrawal, the talk will leave the review queue or agenda. You can still submit a new talk or register for the event while the relevant application window is open.
         </p>
       </Modal>
+      {unsavedDialog}
       </div>
     </AccountFrame>
   );

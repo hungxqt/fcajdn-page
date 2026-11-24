@@ -9,8 +9,9 @@ use axum::{
         HeaderValue,
     },
 };
-use loco_rs::prelude::{
-    debug_handler, format, get, post, AppContext, Response, Result, Routes, State,
+use loco_rs::{
+    controller::middleware::remote_ip::RemoteIP,
+    prelude::{debug_handler, format, get, post, AppContext, Response, Result, Routes, State},
 };
 use serde::Deserialize;
 use validator::Validate;
@@ -18,7 +19,10 @@ use validator::Validate;
 use crate::{
     errors::AppError,
     extractors::{current_user::CurrentUser, valid_json::ValidJson},
-    services::notification_preferences,
+    services::{
+        http_rate_limit::{self, RateLimitScope},
+        notification_preferences,
+    },
     views::notifications::{PreferencesResponse, UnsubscribeView},
 };
 
@@ -161,6 +165,12 @@ async fn update(
     current: CurrentUser,
     ValidJson(params): ValidJson<UpdatePreferencesParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::UnsubscribeUser)
+            .await?
+    {
+        return Ok(resp);
+    }
     let changes: Vec<(String, bool)> = params
         .preferences
         .into_iter()
@@ -174,15 +184,30 @@ async fn update(
 #[debug_handler]
 async fn unsubscribe(
     State(ctx): State<AppContext>,
+    ip: RemoteIP,
     ValidJson(params): ValidJson<UnsubscribeParams>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_ip_scope(&ctx, ip, RateLimitScope::UnsubscribeIp).await?
+    {
+        return Ok(resp);
+    }
     let kind = notification_preferences::unsubscribe(&ctx, &params.token).await?;
     Ok(with_no_store(format::json(UnsubscribeView::new(kind))?))
 }
 
 /// `POST /api/v1/notification-preferences/unsubscribe-one-click` (`API-117`, RFC 8058).
 #[debug_handler]
-async fn unsubscribe_one_click(State(ctx): State<AppContext>, req: Request) -> Result<Response> {
+async fn unsubscribe_one_click(
+    State(ctx): State<AppContext>,
+    ip: RemoteIP,
+    req: Request,
+) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_ip_scope(&ctx, ip, RateLimitScope::UnsubscribeIp).await?
+    {
+        return Ok(resp);
+    }
     let token = validate_one_click_body(&ctx, req).await?;
     let kind = notification_preferences::unsubscribe(&ctx, &token).await?;
     Ok(with_no_store(format::json(UnsubscribeView::new(kind))?))

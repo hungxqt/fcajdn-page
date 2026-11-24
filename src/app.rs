@@ -138,9 +138,9 @@ impl Hooks for App {
     }
 
     async fn after_routes(router: axum::Router, _ctx: &AppContext) -> Result<axum::Router> {
-        // Every 503 gets `Retry-After: 1` (design 5.6): Loco's `CustomError` cannot carry headers.
+        // Every 503 and fallback 429 gets `Retry-After: 1`: Loco's `CustomError` cannot carry headers.
         Ok(router.layer(axum::middleware::map_response(
-            crate::errors::retry_after_on_503,
+            crate::errors::retry_after_headers,
         )))
     }
 

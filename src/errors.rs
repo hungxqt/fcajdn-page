@@ -181,6 +181,8 @@ pub enum AppError {
     /// 409 `check_in_unavailable`. `reason` becomes `errors.reason`
     /// (`not_published`, `cancelled`, `completed`, `not_open`, or `ended`).
     CheckInUnavailable { reason: &'static str },
+    /// 409 `check_in_window_closed` (`Finding 30`, `API-134`, `API-135`).
+    CheckInWindowClosed,
     /// 409 `submission_not_approved`.
     SubmissionNotApproved,
     /// 409 `submission_not_eligible_for_sharing`.
@@ -350,6 +352,7 @@ impl AppError {
             | Self::ParticipationIneligible
             | Self::ParticipantSuspended
             | Self::CheckInUnavailable { .. }
+            | Self::CheckInWindowClosed
             | Self::SubmissionNotApproved
             | Self::SubmissionNotEligibleForSharing
             | Self::SessionScheduleOutOfBounds { .. }
@@ -472,6 +475,7 @@ impl AppError {
             Self::ParticipationIneligible => "participation_ineligible",
             Self::ParticipantSuspended => "participant_suspended",
             Self::CheckInUnavailable { .. } => "check_in_unavailable",
+            Self::CheckInWindowClosed => "check_in_window_closed",
             Self::SubmissionNotApproved => "submission_not_approved",
             Self::SubmissionNotEligibleForSharing => "submission_not_eligible_for_sharing",
             Self::SessionScheduleOutOfBounds { .. } => "session_schedule_out_of_bounds",
@@ -1333,6 +1337,28 @@ pub async fn retry_after_on_503(
         response.headers_mut().insert(
             axum::http::header::RETRY_AFTER,
             axum::http::HeaderValue::from_static("1"),
+        );
+    }
+    response
+}
+
+/// Response layer for `Hooks::after_routes`: guarantees `Retry-After` on 503 and any `429`
+/// response without an explicit `Retry-After`, plus `Cache-Control: no-store` on `429`.
+pub async fn retry_after_headers(response: axum::response::Response) -> axum::response::Response {
+    let mut response = retry_after_on_503(response).await;
+    if response.status() == StatusCode::TOO_MANY_REQUESTS {
+        if !response
+            .headers()
+            .contains_key(axum::http::header::RETRY_AFTER)
+        {
+            response.headers_mut().insert(
+                axum::http::header::RETRY_AFTER,
+                axum::http::HeaderValue::from_static("1"),
+            );
+        }
+        response.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
         );
     }
     response
@@ -2524,6 +2550,11 @@ mod tests {
                 AppError::LastMfaAdminProtected,
                 StatusCode::CONFLICT,
                 "last_mfa_admin_protected",
+            ),
+            (
+                AppError::CheckInWindowClosed,
+                StatusCode::CONFLICT,
+                "check_in_window_closed",
             ),
         ];
 

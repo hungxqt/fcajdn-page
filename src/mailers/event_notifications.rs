@@ -1148,6 +1148,7 @@ mod tests {
             announcements: Default::default(),
             metrics: Default::default(),
             event_staff: Default::default(),
+            http_rate_limit: Default::default(),
         }
     }
 

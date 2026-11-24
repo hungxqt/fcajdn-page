@@ -1,7 +1,7 @@
 //! Operational health and reconciliation snapshot (design 10.10, 19.3). Read-only SQL; the
 //! `ops_report` task and the tests share it.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use loco_rs::{config::QueueConfig, environment::Environment, prelude::*};
 use sea_orm::{
@@ -94,6 +94,11 @@ pub struct OpsSnapshot {
     pub last_backup_size_bytes: Option<i64>,
     pub backup_stale: bool,
     pub backup_missing: bool,
+    /// Informational HTTP rate-limit metrics (`Wave 4 — Finding 28`): never triggers an ops breach.
+    pub http_rate_limited_1h: i64,
+    pub http_rate_limit_active_buckets: i64,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub http_rate_limit_rejected_by_scope: BTreeMap<String, u64>,
 }
 
 /// Serialised `ops_report` output: the verdict, the breached threshold names and the counts.
@@ -528,6 +533,11 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
     .await?;
     let (email_bounces_24h, email_complaints_24h) =
         crate::models::email_delivery_events::Model::count_24h_by_type(&ctx.db).await?;
+    let http_rl_metrics = if table_exists(&ctx.db, "public.http_rate_limits").await? {
+        crate::models::http_rate_limits::Model::collect_metrics(&ctx.db).await?
+    } else {
+        crate::models::http_rate_limits::HttpRateLimitMetrics::default()
+    };
 
     Ok(OpsSnapshot {
         outbox_pending: col_i64(&outbox_row, "outbox_pending")?,
@@ -574,5 +584,8 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
         last_backup_size_bytes: backup_metrics.last_backup_size_bytes,
         backup_stale: backup_metrics.backup_stale,
         backup_missing: backup_metrics.backup_missing,
+        http_rate_limited_1h: http_rl_metrics.rejected_1h,
+        http_rate_limit_active_buckets: http_rl_metrics.active_buckets,
+        http_rate_limit_rejected_by_scope: http_rl_metrics.rejected_by_scope,
     })
 }

@@ -1,13 +1,17 @@
 //! Attendance & speaker certificates (`Finding 27`, `API-130..131`).
 
 use axum::http::StatusCode;
-use loco_rs::prelude::{
-    debug_handler, format, get, post, AppContext, Path, Response, Result, Routes, State,
+use loco_rs::{
+    controller::middleware::remote_ip::RemoteIP,
+    prelude::{
+        debug_handler, format, get, post, AppContext, Path, Response, Result, Routes, State,
+    },
 };
 
 use crate::{
     extractors::current_user::CurrentUser,
     models::event_certificates::Model as CertificateModel,
+    services::http_rate_limit::{self, RateLimitScope},
     views::certificates::{CertificateOwnerView, CertificatePublicView},
 };
 
@@ -49,8 +53,14 @@ async fn mint_or_get(
 #[debug_handler]
 async fn verify_public(
     State(ctx): State<AppContext>,
+    ip: RemoteIP,
     Path(certificate_code): Path<String>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_ip_scope(&ctx, ip, RateLimitScope::CertificateVerifyIp).await?
+    {
+        return Ok(resp);
+    }
     let record = CertificateModel::verify_public_by_code(&ctx.db, &certificate_code).await?;
     format::render()
         .header("Cache-Control", "no-store")

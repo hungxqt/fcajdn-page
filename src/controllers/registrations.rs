@@ -16,7 +16,10 @@ use crate::{
         listing::PageParams,
         valid_json::{multi_line, multi_line_nonempty_opt, ValidJson, ValidQuery},
     },
-    services::registrations::{self, MyRegistrationFilter},
+    services::{
+        http_rate_limit::{self, RateLimitScope},
+        registrations::{self, MyRegistrationFilter},
+    },
     views::{common::ListResponse, registrations::RegistrationView},
 };
 
@@ -92,6 +95,15 @@ async fn register(
     Path(event_id): Path<String>,
     ValidJson(params): ValidJson<ApplyRegistrationParams>,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        current.actor.id,
+        RateLimitScope::RegistrationsAndSubmissions,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     let (registration, application, event) = registrations::apply_with_answers(
         &ctx,
         &current.actor,
@@ -127,6 +139,15 @@ async fn cancel(
     Path(registration_id): Path<String>,
     body: axum::body::Bytes,
 ) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        current.actor.id,
+        RateLimitScope::RegistrationsAndSubmissions,
+    )
+    .await?
+    {
+        return Ok(resp);
+    }
     // The body is optional and lenient: anything that is not a JSON object with a `reason` is ignored.
     let params: CancelRegistrationParams = serde_json::from_slice(&body).unwrap_or_default();
     let (registration, application, event) = registrations::cancel_with_reason(

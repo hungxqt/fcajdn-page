@@ -12,6 +12,7 @@ pub struct PurgeReport {
     pub outbox_events: u64,
     pub email_notifications: u64,
     pub user_notifications: u64,
+    pub http_rate_limits: u64,
 }
 
 /// Hard-delete technical history past its retention (design 6.12): `processed` outbox rows older
@@ -73,10 +74,18 @@ pub async fn purge<C: ConnectionTrait>(
         batch_size,
     )
     .await?;
+    let http_rl_batch = batch_size.clamp(1, 100_000);
+    let http_rate_limits = crate::models::http_rate_limits::Model::purge_expired(db, http_rl_batch)
+        .await
+        .map_err(|err| match err {
+            crate::errors::AppError::Internal(msg) => DbErr::Custom(msg),
+            other => DbErr::Custom(other.to_string()),
+        })?;
     Ok(PurgeReport {
         outbox_events: outbox,
         email_notifications: emails,
         user_notifications: in_app_read.saturating_add(in_app_unread),
+        http_rate_limits,
     })
 }
 
@@ -136,6 +145,7 @@ cargo loco task purge_history"
             outbox_events = report.outbox_events,
             email_notifications = report.email_notifications,
             user_notifications = report.user_notifications,
+            http_rate_limits = report.http_rate_limits,
             "purge_history finished"
         );
         Ok(())

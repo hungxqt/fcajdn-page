@@ -1,15 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { apiFetch } from '../../../lib/api';
+import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
+import {
+  apiFetch,
+  getEventCheckInPack,
+  listMyStaffEvents,
+  syncEventCheckIns,
+} from '../../../lib/api';
 import { getCheckInErrorMessage, getFriendlyErrorMessage, isUncertainCheckInError } from '../../../lib/errors';
+import {
+  applyOfflineSyncOutcome,
+  deleteOfflinePack,
+  loadOfflineOutbox,
+  loadOfflinePack,
+  saveOfflinePack,
+  verifyOfflineCredential,
+  type OfflinePackSummary,
+  type QueuedOfflineCheckIn,
+} from '../../../lib/offlineCheckInStore';
 import { computeCheckInWindowBounds, normalizeTicketIdInput } from '../../../lib/tickets';
-import type { AdminEventSummaryView, CheckInHistoryResponse, CheckInResponse, EventStatus, EventSummaryView,
-  EventView, ListResponse, ViewerParticipationType } from '../../../types/api';
+import type {
+  AdminEventSummaryView,
+  CheckInHistoryResponse,
+  CheckInResponse,
+  EventStatus,
+  EventSummaryView,
+  EventView,
+  ListResponse,
+  StaffEventSummaryView,
+  SyncCheckInsResponse,
+  ViewerParticipationType,
+} from '../../../types/api';
 import type { CheckInSubmissionOutcome } from '../../../components/check-in/CheckInResult';
 
 import { describeEventAdmissionAvailability } from './checkInAvailability';
 
+export type CheckInEventOption = AdminEventSummaryView | StaffEventSummaryView;
+
 export function useAdminCheckIn() {
+  const authUser = useSafeAuthUser();
+  const isGlobalAdmin = !authUser || authUser.role === 'admin';
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedEventId = searchParams.get('event_id')?.trim() || '';
 
@@ -19,14 +49,26 @@ export function useAdminCheckIn() {
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<EventStatus | 'all'>('all');
   const [eventsPage, setEventsPage] = useState(1);
-  const [eventsResult, setEventsResult] = useState<ListResponse<AdminEventSummaryView> | null>(null);
+  const [eventsResult, setEventsResult] = useState<ListResponse<CheckInEventOption> | null>(null);
   const [eventsLoading, setEventsLoading] = useState(true);
   const [eventsError, setEventsError] = useState<string | null>(null);
 
   // Selected event details
-  const [selectedEvent, setSelectedEvent] = useState<EventSummaryView | null>(null);
+  const [selectedEvent, setSelectedEvent] = useState<EventSummaryView | StaffEventSummaryView | null>(null);
   const [selectedEventLoading, setSelectedEventLoading] = useState(false);
   const [selectedEventError, setSelectedEventError] = useState<string | null>(null);
+
+  // Offline check-in pack & sync state (Finding 30)
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false,
+  );
+  const [offlinePackSummary, setOfflinePackSummary] = useState<OfflinePackSummary | null>(null);
+  const [offlineOutbox, setOfflineOutbox] = useState<QueuedOfflineCheckIn[]>([]);
+  const [downloadingPack, setDownloadingPack] = useState(false);
+  const [packError, setPackError] = useState<string | null>(null);
+  const [syncingOutbox, setSyncingOutbox] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [lastSyncReport, setLastSyncReport] = useState<SyncCheckInsResponse | null>(null);
 
   // Manual ticket input & submission state
   const [manualInput, setManualInput] = useState('');
@@ -77,22 +119,36 @@ export function useAdminCheckIn() {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
-  // Load admin event list
+  // Load event list (global admins see all events; scoped staff see assigned events via API-121)
   useEffect(() => {
     const controller = new AbortController();
     setEventsLoading(true);
     setEventsError(null);
 
-    apiFetch<ListResponse<AdminEventSummaryView>>('/api/v1/admin/events', {
-      query: {
-        status: statusFilter === 'all' ? undefined : statusFilter,
-        sort: '-starts_at',
-        q: debouncedQuery || undefined,
-        page: eventsPage,
-        page_size: 20,
-      },
-      signal: controller.signal,
-    })
+    const requestPromise: Promise<ListResponse<CheckInEventOption>> = isGlobalAdmin
+      ? apiFetch<ListResponse<AdminEventSummaryView>>('/api/v1/admin/events', {
+          query: {
+            status: statusFilter === 'all' ? undefined : statusFilter,
+            sort: '-starts_at',
+            q: debouncedQuery || undefined,
+            page: eventsPage,
+            page_size: 20,
+          },
+          signal: controller.signal,
+        })
+      : listMyStaffEvents({
+          status:
+            statusFilter === 'all' || statusFilter === 'draft'
+              ? undefined
+              : statusFilter,
+          sort: '-starts_at',
+          q: debouncedQuery || undefined,
+          page: eventsPage,
+          page_size: 20,
+          signal: controller.signal,
+        });
+
+    requestPromise
       .then((res) => {
         if (controller.signal.aborted) return;
         setEventsResult(res);
@@ -110,7 +166,7 @@ export function useAdminCheckIn() {
       });
 
     return () => controller.abort();
-  }, [debouncedQuery, eventsPage, statusFilter]);
+  }, [debouncedQuery, eventsPage, isGlobalAdmin, statusFilter]);
 
   // Load selected event details (cancels stale read on event change)
   useEffect(() => {
@@ -216,19 +272,135 @@ export function useAdminCheckIn() {
     [],
   );
 
-  // Reset per-event view filters and reload history when selected event changes
+  const refreshOfflineState = useCallback(async (targetEventId: string) => {
+    if (!targetEventId) {
+      setOfflinePackSummary(null);
+      setOfflineOutbox([]);
+      return;
+    }
+    try {
+      const [packData, outbox] = await Promise.all([
+        loadOfflinePack(targetEventId),
+        loadOfflineOutbox(targetEventId),
+      ]);
+      if (selectedEventIdRef.current !== targetEventId || !mountedRef.current) return;
+      setOfflinePackSummary(packData?.summary ?? null);
+      setOfflineOutbox(outbox);
+    } catch {
+      if (selectedEventIdRef.current === targetEventId && mountedRef.current) {
+        setOfflinePackSummary(null);
+        setOfflineOutbox([]);
+      }
+    }
+  }, []);
+
+  const syncPendingNow = useCallback(
+    async (targetEventId = selectedEventIdRef.current): Promise<SyncCheckInsResponse | null> => {
+      if (!targetEventId) return null;
+      const outbox = await loadOfflineOutbox(targetEventId);
+      if (outbox.length === 0) return null;
+
+      const batch = outbox.slice(0, 500);
+      setSyncingOutbox(true);
+      setSyncError(null);
+      try {
+        const report = await syncEventCheckIns(targetEventId, {
+          entries: batch.map((entry) => ({
+            ticket_id: entry.ticket_id,
+            method: entry.method,
+            scanned_at: entry.scanned_at,
+          })),
+        });
+        const nextSummary = await applyOfflineSyncOutcome(targetEventId, batch.length, report);
+        if (!mountedRef.current || selectedEventIdRef.current !== targetEventId) return report;
+        const remainingOutbox = await loadOfflineOutbox(targetEventId);
+        setOfflineOutbox(remainingOutbox);
+        setOfflinePackSummary(nextSummary);
+        setLastSyncReport(report);
+        void fetchHistory(targetEventId, historyPage, historyRoleFilter);
+        return report;
+      } catch (err) {
+        if (mountedRef.current && selectedEventIdRef.current === targetEventId) {
+          setSyncError(getFriendlyErrorMessage(err));
+        }
+        return null;
+      } finally {
+        if (mountedRef.current) {
+          setSyncingOutbox(false);
+        }
+      }
+    },
+    [fetchHistory, historyPage, historyRoleFilter],
+  );
+
+  const downloadPack = useCallback(async () => {
+    const targetEventId = selectedEventIdRef.current;
+    if (!targetEventId || downloadingPack) return;
+    setDownloadingPack(true);
+    setPackError(null);
+    try {
+      const pack = await getEventCheckInPack(targetEventId);
+      const summary = await saveOfflinePack(pack);
+      if (!mountedRef.current || selectedEventIdRef.current !== targetEventId) return;
+      setOfflinePackSummary(summary);
+      setLastSyncReport(null);
+    } catch (err) {
+      if (mountedRef.current && selectedEventIdRef.current === targetEventId) {
+        setPackError(getFriendlyErrorMessage(err));
+      }
+    } finally {
+      if (mountedRef.current) {
+        setDownloadingPack(false);
+      }
+    }
+  }, [downloadingPack]);
+
+  const removePack = useCallback(async () => {
+    const targetEventId = selectedEventIdRef.current;
+    if (!targetEventId) return;
+    await deleteOfflinePack(targetEventId);
+    if (mountedRef.current && selectedEventIdRef.current === targetEventId) {
+      setOfflinePackSummary(null);
+      setPackError(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleOnline = () => {
+      setIsOffline(false);
+      void syncPendingNow();
+    };
+    const handleOffline = () => {
+      setIsOffline(true);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [syncPendingNow]);
+
+  // Reset per-event view filters and reload history + offline state when selected event changes
   useEffect(() => {
     setManualFieldError(null);
     setHistory(null);
     setHistoryError(null);
+    setPackError(null);
+    setSyncError(null);
+    setLastSyncReport(null);
     if (!selectedEventId) {
+      setOfflinePackSummary(null);
+      setOfflineOutbox([]);
       return undefined;
     }
+    void refreshOfflineState(selectedEventId);
     void fetchHistory(selectedEventId, historyPage, historyRoleFilter);
     return () => {
       historyAbortRef.current?.abort();
     };
-  }, [fetchHistory, historyPage, historyRoleFilter, selectedEventId]);
+  }, [fetchHistory, historyPage, historyRoleFilter, refreshOfflineState, selectedEventId]);
 
   const handleSelectEvent = (eventId: string) => {
     setHistoryPage(1);
@@ -262,6 +434,39 @@ export function useAdminCheckIn() {
       setManualFieldError(null);
 
       try {
+        if (isOffline && offlinePackSummary?.eventId === eventId) {
+          const offlineResult = await verifyOfflineCredential(eventId, credential, {
+            id: authUser?.id ?? 'staff',
+            name: authUser?.name ?? 'Gate staff',
+          });
+          if (!mountedRef.current) return false;
+          if (offlineResult.kind === 'verified') {
+            setOutcomesByEvent((prev) => ({
+              ...prev,
+              [eventId]: { kind: 'response', response: offlineResult.response, credential },
+            }));
+            if (credential.method === 'qr') {
+              setSessionLog((prev) => [offlineResult.response, ...prev].slice(0, 10));
+            }
+            if (selectedEventIdRef.current === eventId) {
+              if (credential.method === 'manual') {
+                setManualInput('');
+                setManualOpen(false);
+              }
+              void refreshOfflineState(eventId);
+            }
+            if (scanMode === 'express' && credential.method === 'qr' && feedbackEnabled) {
+              playExpressFeedback();
+            }
+            return true;
+          }
+          setOutcomesByEvent((prev) => ({
+            ...prev,
+            [eventId]: { kind: 'error', message: offlineResult.message, credential },
+          }));
+          return false;
+        }
+
         const result = await apiFetch<CheckInResponse>(
           `/api/v1/admin/events/${encodeURIComponent(eventId)}/check-ins`,
           {
@@ -295,6 +500,41 @@ export function useAdminCheckIn() {
         if (!mountedRef.current) return false;
 
         if (isUncertainCheckInError(err)) {
+          const fallbackPack = await loadOfflinePack(eventId).catch(() => null);
+          if (fallbackPack && mountedRef.current) {
+            setIsOffline(true);
+            const offlineResult = await verifyOfflineCredential(eventId, credential, {
+              id: authUser?.id ?? 'staff',
+              name: authUser?.name ?? 'Gate staff',
+            });
+            if (!mountedRef.current) return false;
+            if (offlineResult.kind === 'verified') {
+              setOutcomesByEvent((prev) => ({
+                ...prev,
+                [eventId]: { kind: 'response', response: offlineResult.response, credential },
+              }));
+              if (credential.method === 'qr') {
+                setSessionLog((prev) => [offlineResult.response, ...prev].slice(0, 10));
+              }
+              if (selectedEventIdRef.current === eventId) {
+                if (credential.method === 'manual') {
+                  setManualInput('');
+                  setManualOpen(false);
+                }
+                void refreshOfflineState(eventId);
+              }
+              if (scanMode === 'express' && credential.method === 'qr' && feedbackEnabled) {
+                playExpressFeedback();
+              }
+              return true;
+            }
+            setOutcomesByEvent((prev) => ({
+              ...prev,
+              [eventId]: { kind: 'error', message: offlineResult.message, credential },
+            }));
+            return false;
+          }
+
           setOutcomesByEvent((prev) => ({
             ...prev,
             [eventId]: {
@@ -321,7 +561,18 @@ export function useAdminCheckIn() {
         }
       }
     },
-    [feedbackEnabled, fetchHistory, historyPage, historyRoleFilter, scanMode],
+    [
+      authUser?.id,
+      authUser?.name,
+      feedbackEnabled,
+      fetchHistory,
+      historyPage,
+      historyRoleFilter,
+      isOffline,
+      offlinePackSummary?.eventId,
+      refreshOfflineState,
+      scanMode,
+    ],
   );
 
   const handleManualSubmit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -392,6 +643,8 @@ export function useAdminCheckIn() {
     submitCredential, handleManualSubmit, availability, windowBounds, currentOutcome,
     describedByIds, fetchHistory, scanMode, setScanMode, feedbackEnabled, setFeedbackEnabled,
     manualOpen, setManualOpen, scannerRestartToken, prepareNextScan, sessionLog,
+    isGlobalAdmin, isOffline, offlinePackSummary, offlineOutbox, downloadingPack, packError,
+    syncingOutbox, syncError, lastSyncReport, downloadPack, removePack, syncPendingNow,
   };
 }
 

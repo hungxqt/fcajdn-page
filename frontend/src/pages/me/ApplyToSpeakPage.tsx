@@ -113,6 +113,7 @@ export function ApplyToSpeakPage() {
               deadline={event.speaker_application_window.closes_at}
               windowOpen={event.speaker_application_window.is_open}
               registrationOpen={event.registration_window?.is_open ?? true}
+              hasIntakeQuestions={(event.intake_questions?.length ?? 0) > 0}
               submitting={submitting}
               formError={formError}
               fieldErrors={fieldErrors}

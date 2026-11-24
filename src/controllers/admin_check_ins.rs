@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use loco_rs::prelude::{
-    debug_handler, format, post, AppContext, Path, Response, Result, Routes, State,
+    debug_handler, format, get, post, AppContext, Path, Response, Result, Routes, State,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -19,12 +19,17 @@ use crate::{
         valid_json::{ValidJson, ValidQuery},
     },
     models::{
-        event_check_ins::{CheckInMethod, Model as CheckInModel, CHECK_IN_DEFAULT_PAGE_SIZE},
+        event_check_ins::{
+            CheckInMethod, Model as CheckInModel, SyncCheckInItemInput, CHECK_IN_DEFAULT_PAGE_SIZE,
+        },
         event_participations::ParticipationType,
-        event_tickets::{normalize_ticket_id, parse_ticket_qr},
+        event_tickets::{normalize_ticket_id, parse_ticket_qr, MAX_CHECK_IN_SYNC_BATCH},
     },
+    services::http_rate_limit,
     views::{
-        check_ins::{CheckInHistoryResponse, CheckInResponseView},
+        check_ins::{
+            CheckInHistoryResponse, CheckInPackResponse, CheckInResponseView, SyncCheckInsResponse,
+        },
         tickets::with_no_store,
     },
 };
@@ -128,7 +133,44 @@ async fn create(
 ) -> Result<Response> {
     let started = Instant::now();
     let event_pid = parse_event_pid(&event_id)?;
-    let (ticket_code, method) = params.into_normalized()?;
+
+    // Reject already-throttled invalid-credential scanners before any DB lock or credential probe.
+    if let Some(resp) =
+        http_rate_limit::peek_check_in_invalid_gate(&ctx, event_pid, admin.actor.id).await?
+    {
+        return Ok(resp);
+    }
+
+    let (ticket_code, method) = match params.into_normalized() {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            if let Some(resp) =
+                http_rate_limit::record_check_in_invalid(&ctx, event_pid, admin.actor.id).await?
+            {
+                return Ok(resp);
+            }
+            return Err(err.into());
+        }
+    };
+
+    // Unlocked credential & scoped authorization check (`Finding 28`): unknown ticket codes record
+    // invalid attempts and return `404` / `429` without taking an `events FOR UPDATE` lock.
+    let exists = CheckInModel::precheck_credential_exists_unlocked(
+        &ctx.db,
+        &admin.actor,
+        admin.user.token_version,
+        event_pid,
+        &ticket_code,
+    )
+    .await?;
+    if !exists {
+        if let Some(resp) =
+            http_rate_limit::record_check_in_invalid(&ctx, event_pid, admin.actor.id).await?
+        {
+            return Ok(resp);
+        }
+        return Err(AppError::TicketNotFound.into());
+    }
 
     let receipt = CheckInModel::admit_for_view(
         &ctx.db,
@@ -182,11 +224,131 @@ async fn index(
     )?)
 }
 
-pub fn routes() -> Routes {
-    Routes::new().prefix("/api/v1/admin/events").add(
-        "/{event_id}/check-ins",
-        post(create)
-            .get(index)
-            .layer(axum::middleware::map_response(with_no_store)),
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncCheckInMethod {
+    Qr,
+    Manual,
+}
+
+impl From<SyncCheckInMethod> for CheckInMethod {
+    fn from(m: SyncCheckInMethod) -> Self {
+        match m {
+            SyncCheckInMethod::Qr => Self::Qr,
+            SyncCheckInMethod::Manual => Self::Manual,
+        }
+    }
+}
+
+/// One offline capture uploaded to `POST /api/v1/admin/events/{event_id}/check-ins/sync` (`API-135`).
+/// Intentionally omits `Debug`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyncCheckInEntryParams {
+    pub ticket_id: String,
+    pub method: SyncCheckInMethod,
+    pub scanned_at: String,
+}
+
+/// Batch payload for `POST /api/v1/admin/events/{event_id}/check-ins/sync` (`API-135`).
+/// Intentionally omits `Debug`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyncCheckInsParams {
+    pub entries: Vec<SyncCheckInEntryParams>,
+}
+
+impl Validate for SyncCheckInsParams {
+    fn validate(&self) -> std::result::Result<(), validator::ValidationErrors> {
+        if self.entries.is_empty() || self.entries.len() > MAX_CHECK_IN_SYNC_BATCH {
+            let mut errs = validator::ValidationErrors::new();
+            errs.add(
+                "entries",
+                validator::ValidationError::new("length")
+                    .with_message("entries must contain between 1 and 500 items.".into()),
+            );
+            return Err(errs);
+        }
+        Ok(())
+    }
+}
+
+/// `GET /api/v1/admin/events/{event_id}/check-in-pack` (`API-134`).
+#[debug_handler]
+async fn check_in_pack(
+    State(ctx): State<AppContext>,
+    StaffOrAdmin(admin): StaffOrAdmin,
+    Path(event_id): Path<String>,
+) -> Result<Response> {
+    let event_pid = parse_event_pid(&event_id)?;
+    let pack = CheckInModel::build_check_in_pack(
+        &ctx.db,
+        &admin.actor,
+        admin.user.token_version,
+        event_pid,
     )
+    .await?;
+    tracing::info!(
+        event_id = %event_pid,
+        entry_count = pack.entries.len(),
+        "offline check-in pack downloaded"
+    );
+    format::json(CheckInPackResponse::from(pack))
+}
+
+/// `POST /api/v1/admin/events/{event_id}/check-ins/sync` (`API-135`).
+#[debug_handler]
+async fn sync_batch(
+    State(ctx): State<AppContext>,
+    StaffOrAdmin(admin): StaffOrAdmin,
+    Path(event_id): Path<String>,
+    ValidJson(params): ValidJson<SyncCheckInsParams>,
+) -> Result<Response> {
+    let started = Instant::now();
+    let event_pid = parse_event_pid(&event_id)?;
+    let entries: Vec<SyncCheckInItemInput> = params
+        .entries
+        .into_iter()
+        .map(|item| SyncCheckInItemInput {
+            ticket_id: item.ticket_id,
+            method: item.method.into(),
+            scanned_at: item.scanned_at,
+        })
+        .collect();
+    let outcome = CheckInModel::sync_batch(
+        &ctx.db,
+        &admin.actor,
+        admin.user.token_version,
+        event_pid,
+        entries,
+    )
+    .await?;
+    tracing::info!(
+        event_id = %event_pid,
+        checked_in_count = outcome.checked_in_count,
+        already_checked_in_count = outcome.already_checked_in_count,
+        conflict_count = outcome.conflict_count,
+        duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        "offline check-ins synced"
+    );
+    format::json(SyncCheckInsResponse::from_outcome(outcome)?)
+}
+
+pub fn routes() -> Routes {
+    Routes::new()
+        .prefix("/api/v1/admin/events")
+        .add(
+            "/{event_id}/check-ins",
+            post(create)
+                .get(index)
+                .layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}/check-in-pack",
+            get(check_in_pack).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}/check-ins/sync",
+            post(sync_batch).layer(axum::middleware::map_response(with_no_store)),
+        )
 }

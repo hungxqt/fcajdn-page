@@ -457,5 +457,30 @@ pub fn format_prometheus(
         http.total_count
     );
 
+    // HTTP rate limiter (Finding 28)
+    push_gauge_i64(
+        &mut out,
+        "event_platform_http_rate_limit_active_buckets",
+        "Current non-expired token buckets tracked in http_rate_limits.",
+        snapshot.http_rate_limit_active_buckets,
+    );
+    push_gauge_i64(
+        &mut out,
+        "event_platform_http_rate_limited_1h",
+        "Total HTTP requests rejected with 429 rate_limited in the trailing hour.",
+        snapshot.http_rate_limited_1h,
+    );
+    push_counter_header(
+        &mut out,
+        "event_platform_http_rate_limit_rejected_total",
+        "Total HTTP requests rejected with 429 rate_limited by scope.",
+    );
+    for (scope, count) in &snapshot.http_rate_limit_rejected_by_scope {
+        let _ = writeln!(
+            out,
+            "event_platform_http_rate_limit_rejected_total{{scope=\"{scope}\"}} {count}"
+        );
+    }
+
     out
 }
