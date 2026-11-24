@@ -13,7 +13,7 @@ error_log /dev/stderr warn;
 limit_req_zone $binary_remote_addr zone=auth:10m    rate=${PROXY_AUTH_RATE};
 limit_req_zone $binary_remote_addr zone=api:10m     rate=${PROXY_API_RATE};
 limit_req_zone $binary_remote_addr zone=webhook:10m rate=${PROXY_WEBHOOK_RATE};
-limit_req_zone $binary_remote_addr zone=static:10m  rate=${PROXY_STATIC_RATE};
+limit_req_zone $binary_remote_addr zone=static:10m rate=${PROXY_STATIC_RATE};
 limit_req_status 429;
 
 # Guard SPA fallback on missing chunks: Loco's static middleware serves 200 text/html (index.html)
