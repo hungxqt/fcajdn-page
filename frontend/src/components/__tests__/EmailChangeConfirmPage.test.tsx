@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
-import { clearSession, loadSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, getCachedCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { EmailChangeConfirmPage } from '../../pages/me/EmailChangeConfirmPage';
 import type { UserView } from '../../types/api';
 
@@ -53,17 +53,17 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
 
 describe('Finding 8 EmailChangeConfirmPage', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
     cleanup();
-    clearSession();
+    clearCsrfToken();
   });
 
-  it('strips ?token= from URL on mount, requires explicit click, rotates JWT, and shows new email', async () => {
-    saveSession('old-jwt', 3600);
+  it('strips ?token= from URL on mount, requires explicit click, rotates CSRF/session cookie, and shows new email', async () => {
+    setCsrfToken('old-csrf');
     const confirmCalls: { url: string; token?: string }[] = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -76,9 +76,7 @@ describe('Finding 8 EmailChangeConfirmPage', () => {
         confirmCalls.push({ url, token: parsed.token });
         return new Response(
           JSON.stringify({
-            access_token: 'rotated-jwt',
-            token_type: 'Bearer',
-            expires_in: 3600,
+            csrf_token: 'rotated-csrf',
             user: makeUser({
               email: 'new@example.com',
               pending_email_change: null,
@@ -125,7 +123,8 @@ describe('Finding 8 EmailChangeConfirmPage', () => {
     expect(confirmCalls).toEqual([
       { url: '/api/v1/me/email-change/confirm', token: 'secret-change-token' },
     ]);
-    expect(loadSession()?.accessToken).toBe('rotated-jwt');
+    expect(getCachedCsrfToken()).toBe('rotated-csrf');
+    expect(window.sessionStorage.getItem('eventhub_access_token')).toBeNull();
     expect(screen.getByRole('link', { name: 'Back to account' })).toHaveAttribute(
       'href',
       '/me',
@@ -133,7 +132,7 @@ describe('Finding 8 EmailChangeConfirmPage', () => {
   });
 
   it('shows friendly errors when token is missing or expired', async () => {
-    saveSession('old-jwt', 3600);
+    setCsrfToken('old-csrf');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {

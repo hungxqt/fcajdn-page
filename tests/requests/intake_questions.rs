@@ -12,7 +12,9 @@ use serde_json::{json, Value};
 use serial_test::serial;
 use uuid::Uuid;
 
-use crate::support::{auth_header, create_admin, create_user, insert_event, login, TEST_PASSWORD};
+use crate::support::{
+    create_admin, create_user, insert_event, login, TestRequestSessionExt, TEST_PASSWORD,
+};
 
 #[tokio::test]
 #[serial]
@@ -29,12 +31,6 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
         let staff_tok = login(&request, &staff.email, TEST_PASSWORD).await;
         let att_tok = login(&request, &applicant.email, TEST_PASSWORD).await;
         let out_tok = login(&request, &outsider.email, TEST_PASSWORD).await;
-
-        let (ak, av) = auth_header(&admin_tok);
-        let (ck, cv) = auth_header(&co_tok);
-        let (sk, sv) = auth_header(&staff_tok);
-        let (atk, atv) = auth_header(&att_tok);
-        let (ok, ov) = auth_header(&out_tok);
 
         let draft_pid = insert_event(&ctx, admin.id, EventStatus::Draft.as_str(), &[]).await;
         let pub_pid = insert_event(
@@ -64,7 +60,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_tok)
                 .json(&json!({ "user_id": co_org.pid, "staff_role": "co_organizer" }))
                 .await
                 .status_code(),
@@ -73,7 +69,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_tok)
                 .json(&json!({ "user_id": staff.pid, "staff_role": "check_in_staff" }))
                 .await
                 .status_code(),
@@ -84,7 +80,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/events/{pub_pid}/intake-questions"))
-                .add_header(sk.clone(), sv.clone())
+                .with_session(&staff_tok)
                 .await
                 .status_code(),
             403
@@ -92,7 +88,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/events/{pub_pid}/intake-questions"))
-                .add_header(ok.clone(), ov.clone())
+                .with_session(&out_tok)
                 .await
                 .status_code(),
             403
@@ -100,7 +96,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/events/{draft_pid}/intake-questions"))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_tok)
                 .await
                 .status_code(),
             404
@@ -108,7 +104,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
         assert_eq!(
             request
                 .put(&format!("/api/v1/admin/events/{pub_pid}/intake-questions"))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_tok)
                 .json(&json!({ "questions": [] }))
                 .await
                 .status_code(),
@@ -117,7 +113,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
         assert_eq!(
             request
                 .put(&format!("/api/v1/admin/events/{comp_pid}/intake-questions"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_tok)
                 .json(&json!({ "questions": [] }))
                 .await
                 .status_code(),
@@ -130,7 +126,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
             .collect();
         let over_limit = request
             .put(&format!("/api/v1/admin/events/{pub_pid}/intake-questions"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_tok)
             .json(&json!({ "questions": eleven }))
             .await;
         assert_eq!(over_limit.status_code(), 400);
@@ -141,7 +137,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
 
         let dup_opt = request
             .put(&format!("/api/v1/admin/events/{pub_pid}/intake-questions"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_tok)
             .json(&json!({
                 "questions": [{
                     "label": "Experience level",
@@ -160,7 +156,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
         // 3. Put active questions on published event + read as co_organizer & guest EventView.
         let put_ok = request
             .put(&format!("/api/v1/admin/events/{pub_pid}/intake-questions"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_tok)
             .json(&json!({
                 "questions": [
                     {
@@ -188,7 +184,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
 
         let co_read = request
             .get(&format!("/api/v1/admin/events/{pub_pid}/intake-questions"))
-            .add_header(ck.clone(), cv.clone())
+            .with_session(&co_tok)
             .await;
         assert_eq!(co_read.status_code(), 200);
         assert_eq!(co_read.json::<Value>()["active"].as_array().unwrap().len(), 2);
@@ -200,7 +196,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
         // 4. Attendee submits answer -> answer_count=1, can_change_type=false.
         let app_res = request
             .post(&format!("/api/v1/events/{pub_pid}/registrations"))
-            .add_header(atk.clone(), atv.clone())
+            .with_session(&att_tok)
             .json(&json!({
                 "reason": "Joining hands-on workshop with preconfigured laptop.",
                 "answers": [
@@ -214,7 +210,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
 
         let after_answer = request
             .get(&format!("/api/v1/admin/events/{pub_pid}/intake-questions"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_tok)
             .await
             .json::<Value>();
         assert_eq!(after_answer["active"][0]["answer_count"], 1);
@@ -223,7 +219,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
         // Changing field_type on answered question archives old row & mints fresh pid!
         let type_change = request
             .put(&format!("/api/v1/admin/events/{pub_pid}/intake-questions"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_tok)
             .json(&json!({
                 "questions": [
                     {
@@ -253,7 +249,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
         // Stale form submission with archived question_id fails with 422 `invalid_intake_questions`!
         let stale_apply = request
             .post(&format!("/api/v1/events/{pub_pid}/registrations"))
-            .add_header(ok.clone(), ov.clone())
+            .with_session(&out_tok)
             .json(&json!({
                 "reason": "Submitting stale cached intake form from before update.",
                 "answers": [
@@ -269,7 +265,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
         // 5. Clone (API-96): copies only active questions with fresh PIDs; ignores archived & answers.
         let clone_res = request
             .post(&format!("/api/v1/admin/events/{pub_pid}/clone"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_tok)
             .json(&json!({ "starts_at": (Utc::now() + Duration::days(10)).to_rfc3339() }))
             .await;
         assert_eq!(clone_res.status_code(), 201, "{}", clone_res.text());
@@ -282,7 +278,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
 
         let cloned_builder = request
             .get(&format!("/api/v1/admin/events/{cloned_pid}/intake-questions"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_tok)
             .await
             .json::<Value>();
         assert_eq!(cloned_builder["archived"].as_array().unwrap().len(), 0);
@@ -292,7 +288,7 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
         assert_eq!(
             request
                 .delete(&format!("/api/v1/admin/events/{cloned_pid}"))
-                .add_header(ak, av)
+                .with_session(&admin_tok)
                 .await
                 .status_code(),
             204
@@ -306,8 +302,6 @@ async fn intake_builder_authz_live_type_archive_replace_clone_and_draft_delete()
             .await
             .unwrap();
         assert_eq!(archived_count, 2);
-
-        let _ = (ok, ov, sk, sv);
     })
     .await;
 }
@@ -326,11 +320,6 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
         let wl_tok = login(&request, &wl_user.email, TEST_PASSWORD).await;
         let spk_tok = login(&request, &spk_user.email, TEST_PASSWORD).await;
 
-        let (ak, av) = auth_header(&admin_tok);
-        let (fk, fv) = auth_header(&fill_tok);
-        let (wk, wv) = auth_header(&wl_tok);
-        let (sk, sv) = auth_header(&spk_tok);
-
         let ev_pid = insert_event(
             &ctx,
             admin.id,
@@ -346,7 +335,7 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
         // Configure formula-like label, duplicate labels, multi_select, and mandatory boolean.
         let put_res = request
             .put(&format!("/api/v1/admin/events/{ev_pid}/intake-questions"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_tok)
             .json(&json!({
                 "questions": [
                     { "label": "=SUM(A1)", "field_type": "short_text", "is_required": false },
@@ -364,7 +353,7 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
         // Mandatory boolean = false -> 400 `prerequisite_required`.
         let bad_bool = request
             .post(&format!("/api/v1/events/{ev_pid}/registrations"))
-            .add_header(fk.clone(), fv.clone())
+            .with_session(&fill_tok)
             .json(&json!({
                 "reason": "Applying without accepting mandatory laptop prerequisite.",
                 "answers": [
@@ -382,7 +371,7 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
         // Fill capacity = 1 with formula payload (`+cmd|...`) & deduplicated/canonical multi_select (`Rust`, `SQL`).
         let fill_apply = request
             .post(&format!("/api/v1/events/{ev_pid}/registrations"))
-            .add_header(fk.clone(), fv.clone())
+            .with_session(&fill_tok)
             .json(&json!({
                 "reason": "Direct attendee taking the only available seat in workshop.",
                 "answers": [
@@ -401,7 +390,7 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/registrations/{fill_pid}/approve"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_tok)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -411,7 +400,7 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
         // Second user can still apply when capacity = 1 under curated registration; answers are validated & attached.
         let wl_res = request
             .post(&format!("/api/v1/events/{ev_pid}/registrations"))
-            .add_header(wk, wv)
+            .with_session(&wl_tok)
             .json(&json!({
                 "reason": "Applying after workshop already has 1 confirmed seat.",
                 "answers": [
@@ -427,7 +416,7 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
 
         let reg_detail_before = request
             .get(&format!("/api/v1/admin/registrations/{wl_reg_pid}"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_tok)
             .await;
         assert_eq!(reg_detail_before.status_code(), 200);
         assert_eq!(
@@ -441,7 +430,7 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
         // Speaker submits proposal opting in as attendee (`API-21`).
         let spk_sub = request
             .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
-            .add_header(sk.clone(), sv.clone())
+            .with_session(&spk_tok)
             .json(&json!({
                 "topic_title": "Async Rust Pitfalls",
                 "apply_as_attendee": true,
@@ -459,7 +448,7 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
         // before admin archives `q_text_id`.
         let early_csv = request
             .get(&format!("/api/v1/admin/events/{ev_pid}/roster.csv"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_tok)
             .await;
         assert_eq!(early_csv.status_code(), 200);
         let early_csv_text = early_csv.text();
@@ -470,7 +459,7 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
         // approves grandfathered `wl_reg_pid` over capacity without re-answering the new required question!
         let put_v2 = request
             .put(&format!("/api/v1/admin/events/{ev_pid}/intake-questions"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_tok)
             .json(&json!({
                 "questions": [
                     { "id": q_multi_id, "label": "Skills", "field_type": "multi_select", "options": ["Rust", "Docker", "SQL"], "is_required": true },
@@ -484,7 +473,7 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
         // Speaker edits proposal title cleanly -> succeeds!
         let spk_edit = request
             .patch(&format!("/api/v1/me/speaker-submissions/{sub_pid}"))
-            .add_header(sk, sv)
+            .with_session(&spk_tok)
             .json(&json!({
                 "topic_title": "Async Rust Deep Dive Updated"
             }))
@@ -494,7 +483,7 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
         // Approve grandfathered pending application over capacity (`confirm_over_limit: true`)!
         let approve_wl_res = request
             .post(&format!("/api/v1/admin/registrations/{wl_reg_pid}/approve"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_tok)
             .json(&json!({ "confirm_over_limit": true }))
             .await;
         assert_eq!(approve_wl_res.status_code(), 200, "{}", approve_wl_res.text());
@@ -502,7 +491,7 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
 
         let admin_reg_detail = request
             .get(&format!("/api/v1/admin/registrations/{activated_reg_id}"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_tok)
             .await;
         assert_eq!(admin_reg_detail.status_code(), 200);
         let detail_answers = admin_reg_detail.json::<Value>()["application"]["answers"]
@@ -518,7 +507,7 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
         // Reset first on a clean event? Let's just check current roster.csv has `"Skills"`, `"Skills (#2)"`, `"Added later required"`, and confirmed attendee's `"Rust; SQL"` & `true`!
         let csv_res = request
             .get(&format!("/api/v1/admin/events/{ev_pid}/roster.csv"))
-            .add_header(ak, av)
+            .with_session(&admin_tok)
             .await;
         assert_eq!(csv_res.status_code(), 200);
         let csv_text = csv_res.text();

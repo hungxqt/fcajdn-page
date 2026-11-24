@@ -10,7 +10,10 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde_json::{json, Value};
 use serial_test::serial;
 
-use crate::support::{create_admin, create_user, execute, insert_event, login, row, TEST_PASSWORD};
+use crate::support::{
+    create_admin, create_user, execute, insert_event, login, row, TestRequestSessionExt,
+    TEST_PASSWORD,
+};
 
 const UNKNOWN: &str = "00000000-0000-4000-8000-000000000000";
 
@@ -66,7 +69,7 @@ async fn admin_check_in_post_contract_idempotency_and_validation() {
 
         let reg_resp = request
             .post(&format!("/api/v1/events/{event_pid}/registrations"))
-            .authorization_bearer(&u1_token)
+            .with_session(&u1_token)
             .json(&json!({ "reason": "Checking in at the door." }))
             .await;
         let reg_pid = json_body(&reg_resp.text())["id"]
@@ -75,12 +78,12 @@ async fn admin_check_in_post_contract_idempotency_and_validation() {
             .to_string();
         request
             .post(&format!("/api/v1/admin/registrations/{reg_pid}/approve"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
 
         let tkt_resp = request
             .get(&format!("/api/v1/me/participations/{reg_pid}/ticket"))
-            .authorization_bearer(&u1_token)
+            .with_session(&u1_token)
             .await;
         let ticket_code = json_body(&tkt_resp.text())["ticket_id"]
             .as_str()
@@ -90,7 +93,7 @@ async fn admin_check_in_post_contract_idempotency_and_validation() {
         // Exact HTTP assertion from Plan Task 3:
         let response = request
             .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&serde_json::json!({ "method": "manual", "ticket_id": ticket_code }))
             .await;
         assert_eq!(response.status_code(), 201, "{}", response.text());
@@ -115,7 +118,7 @@ async fn admin_check_in_post_contract_idempotency_and_validation() {
         // Repeat with QR method and second admin -> 200 `already_checked_in`, original receipt preserved, 1 DB row!
         let dup_resp = request
             .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&admin2_token)
+            .with_session(&admin2_token)
             .json(&json!({ "method": "qr", "qr_payload": format!("EH1:{ticket_code}") }))
             .await;
         assert_eq!(dup_resp.status_code(), 200, "{}", dup_resp.text());
@@ -145,13 +148,13 @@ async fn admin_check_in_post_contract_idempotency_and_validation() {
         // Wrong-event ticket and unknown ticket return identical `404 ticket_not_found`.
         let wrong_ev = request
             .post(&format!("/api/v1/admin/events/{other_event_pid}/check-ins"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "method": "manual", "ticket_id": ticket_code }))
             .await;
         assert_eq!(wrong_ev.status_code(), 404);
         let absent_tkt = request
             .post(&format!("/api/v1/admin/events/{other_event_pid}/check-ins"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "method": "manual", "ticket_id": "FFFFFFFFFFFFFFFFFFFF" }))
             .await;
         assert_eq!(absent_tkt.status_code(), 404);
@@ -161,7 +164,7 @@ async fn admin_check_in_post_contract_idempotency_and_validation() {
         // Unknown event UUID -> 404 `not_found`; malformed event UUID -> 400 `validation_failed` on `event_id`.
         let unk_ev = request
             .post(&format!("/api/v1/admin/events/{UNKNOWN}/check-ins"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "method": "manual", "ticket_id": ticket_code }))
             .await;
         assert_eq!(unk_ev.status_code(), 404);
@@ -169,7 +172,7 @@ async fn admin_check_in_post_contract_idempotency_and_validation() {
 
         let bad_uuid = request
             .post("/api/v1/admin/events/not-a-uuid/check-ins")
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "method": "manual", "ticket_id": ticket_code }))
             .await;
         assert_eq!(bad_uuid.status_code(), 400);
@@ -179,7 +182,7 @@ async fn admin_check_in_post_contract_idempotency_and_validation() {
         // Malformed ID / QR payloads -> 400 `validation_failed` with field error.
         let bad_manual = request
             .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "method": "manual", "ticket_id": "NOT-HEX-CODE" }))
             .await;
         assert_eq!(bad_manual.status_code(), 400);
@@ -188,7 +191,7 @@ async fn admin_check_in_post_contract_idempotency_and_validation() {
 
         let bad_qr = request
             .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "method": "qr", "qr_payload": "EH2:7A2F9C10BD63E08452AC" }))
             .await;
         assert_eq!(bad_qr.status_code(), 400);
@@ -204,7 +207,7 @@ async fn admin_check_in_post_contract_idempotency_and_validation() {
         ] {
             let rej = request
                 .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&mixed)
                 .await;
             assert_eq!(rej.status_code(), 400, "{mixed}: {}", rej.text());
@@ -252,13 +255,13 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
             .await;
             let r = request
                 .post(&format!("/api/v1/events/{event_pid}/registrations"))
-                .authorization_bearer(&tok)
+                .with_session(&tok)
                 .json(&json!({ "reason": "Attendee for history pagination test." }))
                 .await;
             let pid = json_body(&r.text())["id"].as_str().unwrap().to_string();
             request
                 .post(&format!("/api/v1/admin/registrations/{pid}/approve"))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .await;
             if i == 0 {
                 // Force leading zeroes on first ticket to test manual formatted input!
@@ -280,7 +283,7 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
                 let formatted = " 0000-1234-abcd-5678-ef90 ";
                 let ci = request
                     .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-                    .authorization_bearer(&admin_token)
+                    .with_session(&admin_token)
                     .json(&json!({ "method": "manual", "ticket_id": formatted }))
                     .await;
                 assert_eq!(ci.status_code(), 201);
@@ -289,7 +292,7 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
                 let t = json_body(
                     &request
                         .get(&format!("/api/v1/me/participations/{pid}/ticket"))
-                        .authorization_bearer(&tok)
+                        .with_session(&tok)
                         .await
                         .text(),
                 )["ticket_id"]
@@ -298,7 +301,7 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
                     .to_string();
                 let ci = request
                     .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-                    .authorization_bearer(&admin_token)
+                    .with_session(&admin_token)
                     .json(&json!({ "method": "qr", "qr_payload": format!("EH1:{t}") }))
                     .await;
                 assert_eq!(ci.status_code(), 201);
@@ -310,7 +313,7 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
         let spk_tok = login(&request, "hist-spk@example.test", TEST_PASSWORD).await;
         let sub_r = request
             .post(&format!("/api/v1/events/{event_pid}/speaker-submissions"))
-            .authorization_bearer(&spk_tok)
+            .with_session(&spk_tok)
             .json(&json!({ "topic_title": "Speaker History Item" }))
             .await;
         let sub_b = json_body(&sub_r.text());
@@ -318,12 +321,12 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
         let spk_part_id = sub_b["participation_id"].as_str().unwrap();
         request
             .post(&format!("/api/v1/admin/speaker-submissions/{sub_id}/approve"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         let spk_code = json_body(
             &request
                 .get(&format!("/api/v1/me/participations/{spk_part_id}/ticket"))
-                .authorization_bearer(&spk_tok)
+                .with_session(&spk_tok)
                 .await
                 .text(),
         )["ticket_id"]
@@ -332,7 +335,7 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
             .to_string();
         let spk_ci = request
             .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "method": "qr", "qr_payload": format!("EH1:{spk_code}") }))
             .await;
         assert_eq!(spk_ci.status_code(), 201);
@@ -340,14 +343,14 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
         // Speaker withdraws AFTER checking in: historical attendance and role MUST remain in API-72!
         let wd = request
             .post(&format!("/api/v1/me/speaker-submissions/{sub_id}/withdraw"))
-            .authorization_bearer(&spk_tok)
+            .with_session(&spk_tok)
             .await;
         assert_eq!(wd.status_code(), 200);
 
         // Default GET (default page_size = 20, ordered newest first):
         let hist_resp = request
             .get(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(hist_resp.status_code(), 200, "{}", hist_resp.text());
         assert_eq!(cache_control(&hist_resp).as_deref(), Some("no-store"));
@@ -382,7 +385,7 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
                 .get(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
                 .add_query_param("page", "2")
                 .add_query_param("page_size", "2")
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .await
                 .text(),
         );
@@ -395,7 +398,7 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
             &request
                 .get(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
                 .add_query_param("type", "speaker")
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .await
                 .text(),
         );
@@ -415,7 +418,7 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
             &request
                 .get(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
                 .add_query_param("page_size", "2")
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .await
                 .text(),
         );
@@ -425,7 +428,7 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
                 .get(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
                 .add_query_param("page_size", "2")
                 .add_query_param("cursor", cur_tok)
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .await
                 .text(),
         );
@@ -439,7 +442,7 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
             let bad_q = request
                 .get(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
                 .add_query_param(k, v)
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .await;
             assert_eq!(bad_q.status_code(), 400);
             assert_eq!(json_body(&bad_q.text())["error"], "validation_failed");
@@ -451,13 +454,13 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
         let u_win_tok = login(&request, "hist-win@example.test", TEST_PASSWORD).await;
         let r_win = request
             .post(&format!("/api/v1/events/{event_pid}/registrations"))
-            .authorization_bearer(&u_win_tok)
+            .with_session(&u_win_tok)
             .json(&json!({ "reason": "Testing window errors over HTTP." }))
             .await;
         let win_pid = json_body(&r_win.text())["id"].as_str().unwrap().to_string();
         request
             .post(&format!("/api/v1/admin/registrations/{win_pid}/approve"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         let win_part = event_platform::models::_entities::event_participations::Entity::find()
             .filter(
@@ -482,7 +485,7 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
         .await;
         let early_resp = request
             .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "method": "manual", "ticket_id": win_code }))
             .await;
         assert_eq!(early_resp.status_code(), 409);
@@ -497,7 +500,7 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
         .await;
         let ended_resp = request
             .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "method": "manual", "ticket_id": win_code }))
             .await;
         assert_eq!(ended_resp.status_code(), 409);

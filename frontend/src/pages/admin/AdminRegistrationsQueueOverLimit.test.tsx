@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { AdminRegistrationsQueuePage } from './AdminRegistrationsQueuePage';
 import type { AdminRegistrationView } from '../../types/api';
 
@@ -18,7 +19,11 @@ const item: AdminRegistrationView = {
   review: { can_approve: true, can_reject: true, approve_blocked_reason: null },
 };
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+beforeEach(() => {
+  setCsrfToken('csrf-admin');
+});
+
+afterEach(() => { cleanup(); clearCsrfToken(); vi.restoreAllMocks(); });
 
 describe('queue quick approve above the capacity target', () => {
   it('asks for confirmation on 409 confirmation_required and then approves with confirm_over_limit', async () => {

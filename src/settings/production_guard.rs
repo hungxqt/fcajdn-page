@@ -1,3 +1,4 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
 use loco_rs::{
     config::{Config, StorageConfig},
     environment::Environment,
@@ -5,35 +6,41 @@ use loco_rs::{
 };
 
 use super::{
+    auth_session::{CookieSameSite, MIN_PRODUCTION_CSRF_SECRET_LEN},
     metrics::MIN_PRODUCTION_METRICS_SCRAPE_TOKEN_LEN,
     notifications::MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN,
     storage_assets::{parse_endpoint_host_port, parse_origin},
-    wipe_bytes, AppSettings, DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER, MFA_KEY_BYTES,
-    MIN_PRODUCTION_WEBHOOK_SECRET_LEN, TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER,
+    wipe_bytes, AppSettings, AuthSessionSettings, DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER,
+    MFA_KEY_BYTES, MIN_PRODUCTION_WEBHOOK_SECRET_LEN, TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER,
 };
 
-/// Production minimum of the decoded `auth.jwt.secret` (design 11.2: 64 random bytes).
-pub const MIN_PRODUCTION_JWT_SECRET_BYTES: usize = 64;
-
-/// What is wrong with the production secrets and URLs (an empty list means all fine). The
-/// messages never include the values.
+/// What is wrong with production secrets, cookie security, and URLs (empty means all fine).
+/// Error messages never include secret or URL values.
 #[must_use]
 pub fn production_findings(
-    jwt_secret: Option<&str>,
+    auth_session: &AuthSessionSettings,
     unsubscribe_secret: &str,
     mfa_encryption_key: &str,
     frontend_url: &str,
     cors_origins: &[String],
 ) -> Vec<&'static str> {
-    use base64::{engine::general_purpose::STANDARD, Engine};
-
     let mut findings = Vec::new();
-    let decoded_jwt = jwt_secret.map(|s| STANDARD.decode(s.trim()));
-    match &decoded_jwt {
-        Some(Ok(bytes)) if bytes.len() >= MIN_PRODUCTION_JWT_SECRET_BYTES => {}
-        Some(Ok(_)) => findings.push("JWT_SECRET decodes to fewer than 64 bytes"),
-        Some(Err(_)) => findings.push("JWT_SECRET is not valid base64"),
-        None => findings.push("JWT_SECRET is not configured"),
+    if auth_session.csrf_secret.expose().len() < MIN_PRODUCTION_CSRF_SECRET_LEN {
+        findings.push("CSRF_SECRET is shorter than 32 bytes");
+    }
+    if !auth_session.cookie_secure {
+        findings.push("auth_session.cookie_secure must be true in production");
+    }
+    if auth_session.cookie_path != "/" {
+        findings.push("auth_session.cookie_path must be '/' in production");
+    }
+    if !auth_session.cookie_name.starts_with("__Host-")
+        || !auth_session.csrf_cookie_name.starts_with("__Host-")
+    {
+        findings.push("auth_session cookies must use the '__Host-' prefix in production");
+    }
+    if auth_session.cookie_same_site == CookieSameSite::None {
+        findings.push("auth_session.cookie_same_site must not be 'none' in production");
     }
     if unsubscribe_secret.len() < MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN {
         findings.push("UNSUBSCRIBE_TOKEN_SECRET is shorter than 32 bytes");
@@ -53,20 +60,18 @@ pub fn production_findings(
                 {
                     findings.push("MFA_ENCRYPTION_KEY uses a known dev or test placeholder key");
                 }
-                let shares_jwt = jwt_secret.is_some_and(|raw_jwt| {
-                    let jwt_trimmed = raw_jwt.trim();
-                    jwt_trimmed == mfa_trimmed
-                        || jwt_trimmed.as_bytes() == mfa_bytes.as_slice()
-                        || matches!(
-                            &decoded_jwt,
-                            Some(Ok(jwt_bytes))
-                                if jwt_bytes.as_slice() == mfa_bytes.as_slice()
-                                    || (jwt_bytes.len() >= MFA_KEY_BYTES
-                                        && jwt_bytes[..MFA_KEY_BYTES] == mfa_bytes[..])
-                        )
-                });
-                if shares_jwt {
-                    findings.push("MFA_ENCRYPTION_KEY shares key material with JWT_SECRET");
+                let csrf_trimmed = auth_session.csrf_secret.expose().trim();
+                let csrf_decoded = STANDARD.decode(csrf_trimmed).ok();
+                let shares_csrf = csrf_trimmed == mfa_trimmed
+                    || csrf_trimmed.as_bytes() == mfa_bytes.as_slice()
+                    || (csrf_trimmed.len() >= MFA_KEY_BYTES
+                        && csrf_trimmed.as_bytes()[..MFA_KEY_BYTES] == mfa_bytes[..])
+                    || csrf_decoded.as_ref().is_some_and(|cb| {
+                        cb.as_slice() == mfa_bytes.as_slice()
+                            || (cb.len() >= MFA_KEY_BYTES && cb[..MFA_KEY_BYTES] == mfa_bytes[..])
+                    });
+                if shares_csrf {
+                    findings.push("MFA_ENCRYPTION_KEY shares key material with CSRF_SECRET");
                 }
                 let unsub_trimmed = unsubscribe_secret.trim();
                 let unsub_decoded = STANDARD.decode(unsub_trimmed).ok();
@@ -97,10 +102,18 @@ pub fn production_findings(
     if !frontend_url.starts_with("https://") {
         findings.push("FRONTEND_URL does not start with https://");
     }
-    if cors_origins.iter().any(|o| o.trim() == "*") {
+
+    let configured_entries = auth_session.configured_origin_entries();
+    if cors_origins.iter().any(|o| o.trim() == "*")
+        || configured_entries.iter().any(|o| o.trim() == "*")
+    {
         findings.push("a CORS allow-origin is the wildcard *");
-    } else if cors_origins.iter().any(|o| !o.starts_with("https://")) {
-        findings.push("a CORS allow-origin (FRONTEND_ORIGIN) does not start with https://");
+    } else if cors_origins.iter().any(|o| !o.starts_with("https://"))
+        || configured_entries
+            .iter()
+            .any(|o| !o.starts_with("https://"))
+    {
+        findings.push("a CORS allow-origin (CORS_ALLOW_ORIGINS) does not start with https://");
     }
     findings
 }
@@ -160,7 +173,7 @@ pub fn production_storage_findings(
     findings
 }
 
-/// Refuse to boot in production on weak secrets or non-HTTPS URLs (design 11.2, 11.9, 11.12, 13.4.2).
+/// Refuse to boot in production on weak secrets, insecure cookie attributes, or non-HTTPS URLs.
 /// Other environments are not checked.
 ///
 /// # Errors
@@ -182,7 +195,7 @@ pub fn enforce_production(
         .map(|c| c.allow_origins.clone())
         .unwrap_or_default();
     let mut findings = production_findings(
-        config.get_jwt_config().ok().map(|j| j.secret.as_str()),
+        &settings.auth_session,
         settings.notifications.unsubscribe_token_secret.expose(),
         settings.auth.mfa_encryption_key.expose(),
         &settings.frontend_url,
@@ -239,58 +252,84 @@ mod tests {
     use super::*;
     use crate::settings::Secret;
 
-    const GOOD_JWT: &str = "dGVzdC1vbmx5LWZha2Utand0LXNlY3JldC1mb3ItdW5pdC10ZXN0cy0wMTIzNDU2Nzg5LWFiY2RlZmdoaWprbG1ub3Bxcg==";
+    const GOOD_CSRF: &str = "test-only-fake-csrf-secret-0123456789abcdef";
     const GOOD_UNSUB: &str = "test-only-fake-unsubscribe-secret-0123456789";
     const GOOD_MFA_KEY: &str = "cHJvZC10ZXN0LW9ubHktbWZhLWFlczI1NmdjbS1rZXk=";
     const GOOD_URL: &str = "https://events.example.com";
+
+    fn good_auth_session() -> AuthSessionSettings {
+        AuthSessionSettings {
+            cookie_name: "__Host-eh_session".to_string(),
+            csrf_cookie_name: "__Host-eh_csrf_pre".to_string(),
+            cookie_secure: true,
+            cookie_same_site: CookieSameSite::Lax,
+            cookie_path: "/".to_string(),
+            ttl_seconds: 86_400,
+            cleanup_retention_days: 7,
+            csrf_secret: Secret::new(GOOD_CSRF),
+            allowed_origins: vec!["https://events.example.com".to_string()],
+            allow_cross_origin_cors: false,
+            cors_allow_origins_env: String::new(),
+        }
+    }
 
     fn good_origins() -> Vec<String> {
         vec!["https://events.example.com".to_string()]
     }
 
     fn findings(
-        jwt: Option<&str>,
+        auth_session: &AuthSessionSettings,
         unsub: &str,
         url: &str,
         origins: &[String],
     ) -> Vec<&'static str> {
-        production_findings(jwt, unsub, GOOD_MFA_KEY, url, origins)
+        production_findings(auth_session, unsub, GOOD_MFA_KEY, url, origins)
     }
 
     #[test]
     fn production_findings_accept_strong_settings() {
-        use base64::{engine::general_purpose::STANDARD, Engine};
-        assert!(
-            STANDARD.decode(GOOD_JWT).unwrap().len() >= 64,
-            "fixture too short"
-        );
-        assert!(findings(Some(GOOD_JWT), GOOD_UNSUB, GOOD_URL, &good_origins()).is_empty());
+        assert!(findings(&good_auth_session(), GOOD_UNSUB, GOOD_URL, &good_origins()).is_empty());
     }
 
     #[test]
-    fn production_refuses_a_short_jwt_secret() {
-        let short = "c2hvcnQtc2VjcmV0LXNob3J0LXNlY3JldC1zaG9ydC1zZWNyZXQtc2hvcnQtc2U=";
-        let f = findings(Some(short), GOOD_UNSUB, GOOD_URL, &good_origins());
-        assert_eq!(f, vec!["JWT_SECRET decodes to fewer than 64 bytes"]);
-        let f = findings(Some("not base64 !!"), GOOD_UNSUB, GOOD_URL, &good_origins());
-        assert_eq!(f, vec!["JWT_SECRET is not valid base64"]);
+    fn production_refuses_short_csrf_secret_and_insecure_cookies() {
+        let mut bad = good_auth_session();
+        bad.csrf_secret = Secret::new("too-short-csrf-secret");
         assert_eq!(
-            findings(None, GOOD_UNSUB, GOOD_URL, &good_origins()).len(),
-            1
+            findings(&bad, GOOD_UNSUB, GOOD_URL, &good_origins()),
+            vec!["CSRF_SECRET is shorter than 32 bytes"]
+        );
+
+        let mut insecure = good_auth_session();
+        insecure.cookie_secure = false;
+        assert!(findings(&insecure, GOOD_UNSUB, GOOD_URL, &good_origins())
+            .contains(&"auth_session.cookie_secure must be true in production"));
+
+        let mut no_prefix = good_auth_session();
+        no_prefix.cookie_name = "eh_session".to_string();
+        assert!(findings(&no_prefix, GOOD_UNSUB, GOOD_URL, &good_origins())
+            .contains(&"auth_session cookies must use the '__Host-' prefix in production"));
+
+        let mut samesite_none = good_auth_session();
+        samesite_none.cookie_same_site = CookieSameSite::None;
+        assert!(
+            findings(&samesite_none, GOOD_UNSUB, GOOD_URL, &good_origins())
+                .contains(&"auth_session.cookie_same_site must not be 'none' in production")
         );
     }
 
     #[test]
     fn production_refuses_a_short_unsubscribe_secret() {
-        let f = findings(Some(GOOD_JWT), &"x".repeat(31), GOOD_URL, &good_origins());
+        let s = good_auth_session();
+        let f = findings(&s, &"x".repeat(31), GOOD_URL, &good_origins());
         assert_eq!(f, vec!["UNSUBSCRIBE_TOKEN_SECRET is shorter than 32 bytes"]);
-        assert!(findings(Some(GOOD_JWT), &"x".repeat(32), GOOD_URL, &good_origins()).is_empty());
+        assert!(findings(&s, &"x".repeat(32), GOOD_URL, &good_origins()).is_empty());
     }
 
     #[test]
     fn production_refuses_a_non_https_frontend_url() {
         let f = findings(
-            Some(GOOD_JWT),
+            &good_auth_session(),
             GOOD_UNSUB,
             "http://events.example.com",
             &good_origins(),
@@ -300,83 +339,61 @@ mod tests {
 
     #[test]
     fn production_refuses_wildcard_and_non_https_cors_origins() {
-        let f = findings(Some(GOOD_JWT), GOOD_UNSUB, GOOD_URL, &["*".to_string()]);
+        let s = good_auth_session();
+        let f = findings(&s, GOOD_UNSUB, GOOD_URL, &["*".to_string()]);
         assert_eq!(f, vec!["a CORS allow-origin is the wildcard *"]);
         let f = findings(
-            Some(GOOD_JWT),
+            &s,
             GOOD_UNSUB,
             GOOD_URL,
             &["http://events.example.com".to_string()],
         );
         assert_eq!(
             f,
-            vec!["a CORS allow-origin (FRONTEND_ORIGIN) does not start with https://"]
+            vec!["a CORS allow-origin (CORS_ALLOW_ORIGINS) does not start with https://"]
+        );
+
+        let mut s_http = good_auth_session();
+        s_http.allowed_origins = vec!["http://app.example.com".to_string()];
+        let f = findings(&s_http, GOOD_UNSUB, GOOD_URL, &[]);
+        assert_eq!(
+            f,
+            vec!["a CORS allow-origin (CORS_ALLOW_ORIGINS) does not start with https://"]
         );
     }
 
     #[test]
     fn production_refuses_weak_or_shared_mfa_encryption_key() {
-        use base64::{engine::general_purpose::STANDARD, Engine};
-
-        let f = production_findings(Some(GOOD_JWT), GOOD_UNSUB, "", GOOD_URL, &good_origins());
+        let s = good_auth_session();
+        let f = production_findings(&s, GOOD_UNSUB, "", GOOD_URL, &good_origins());
         assert_eq!(f, vec!["MFA_ENCRYPTION_KEY is not configured"]);
 
-        let f = production_findings(
-            Some(GOOD_JWT),
-            GOOD_UNSUB,
-            "not base64 !!",
-            GOOD_URL,
-            &good_origins(),
-        );
+        let f = production_findings(&s, GOOD_UNSUB, "not base64 !!", GOOD_URL, &good_origins());
         assert_eq!(f, vec!["MFA_ENCRYPTION_KEY is not valid base64"]);
 
-        let f = production_findings(
-            Some(GOOD_JWT),
-            GOOD_UNSUB,
-            "c2hvcnQ=",
-            GOOD_URL,
-            &good_origins(),
-        );
+        let f = production_findings(&s, GOOD_UNSUB, "c2hvcnQ=", GOOD_URL, &good_origins());
         assert_eq!(f, vec!["MFA_ENCRYPTION_KEY does not decode to 32 bytes"]);
 
         for placeholder in [
             DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER,
             TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER,
         ] {
-            let f = production_findings(
-                Some(GOOD_JWT),
-                GOOD_UNSUB,
-                placeholder,
-                GOOD_URL,
-                &good_origins(),
-            );
+            let f = production_findings(&s, GOOD_UNSUB, placeholder, GOOD_URL, &good_origins());
             assert_eq!(
                 f,
                 vec!["MFA_ENCRYPTION_KEY uses a known dev or test placeholder key"]
             );
         }
 
-        let jwt_prefix_32 = STANDARD.encode(&STANDARD.decode(GOOD_JWT).unwrap()[..32]);
-        let f = production_findings(
-            Some(GOOD_JWT),
-            GOOD_UNSUB,
-            &jwt_prefix_32,
-            GOOD_URL,
-            &good_origins(),
-        );
+        let csrf_prefix_32 = STANDARD.encode(&GOOD_CSRF.as_bytes()[..32]);
+        let f = production_findings(&s, GOOD_UNSUB, &csrf_prefix_32, GOOD_URL, &good_origins());
         assert_eq!(
             f,
-            vec!["MFA_ENCRYPTION_KEY shares key material with JWT_SECRET"]
+            vec!["MFA_ENCRYPTION_KEY shares key material with CSRF_SECRET"]
         );
 
         let unsub_prefix_32 = STANDARD.encode(&GOOD_UNSUB.as_bytes()[..32]);
-        let f = production_findings(
-            Some(GOOD_JWT),
-            GOOD_UNSUB,
-            &unsub_prefix_32,
-            GOOD_URL,
-            &good_origins(),
-        );
+        let f = production_findings(&s, GOOD_UNSUB, &unsub_prefix_32, GOOD_URL, &good_origins());
         assert_eq!(
             f,
             vec!["MFA_ENCRYPTION_KEY shares key material with UNSUBSCRIBE_TOKEN_SECRET"]
@@ -385,8 +402,10 @@ mod tests {
 
     #[test]
     fn findings_never_echo_the_values() {
+        let mut s = good_auth_session();
+        s.csrf_secret = Secret::new("tiny-csrf-hunter");
         let f = production_findings(
-            Some("c2VjcmV0LXZhbHVl"),
+            &s,
             "hunter2-secret",
             "bWZhLWxlYWstdmFsdWU=",
             "http://leak.example.com",
@@ -395,7 +414,7 @@ mod tests {
         assert_eq!(f.len(), 5);
         let all = f.join(" ");
         for needle in [
-            "c2VjcmV0LXZhbHVl",
+            "tiny-csrf-hunter",
             "hunter2",
             "bWZhLWxlYWstdmFsdWU",
             "leak.example.com",
@@ -418,11 +437,6 @@ mod tests {
         assert!(enforce_production(&Environment::Test, &cfg, &settings).is_ok());
         assert!(enforce_production(&Environment::Development, &cfg, &settings).is_ok());
 
-        cfg.auth
-            .as_mut()
-            .and_then(|a| a.jwt.as_mut())
-            .expect("test jwt config")
-            .secret = GOOD_JWT.to_string();
         cfg.storage = StorageConfig::Aws(loco_rs::config::AwsStorageConfig {
             bucket: "event-platform-files".to_string(),
             region: "us-east-1".to_string(),
@@ -435,6 +449,7 @@ mod tests {
         strong.frontend_url = GOOD_URL.to_string();
         strong.notifications.unsubscribe_token_secret = Secret::new(GOOD_UNSUB);
         strong.auth.mfa_encryption_key = Secret::new(GOOD_MFA_KEY);
+        strong.auth_session = good_auth_session();
         strong.submission_files.storage_public_origin = "https://storage.example.com".to_string();
         cfg.server.middlewares.cors = None;
         assert!(enforce_production(&Environment::Production, &cfg, &strong).is_ok());

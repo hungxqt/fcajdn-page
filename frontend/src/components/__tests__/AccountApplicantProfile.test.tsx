@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import { profileRedirectPath } from '../../lib/profile';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { AccountPage } from '../../pages/me/AccountPage';
 import type { UserView } from '../../types/api';
 
@@ -75,12 +75,12 @@ vi.setConfig({ testTimeout: 30000 });
 describe('applicant profile lives in the account settings page', () => {
   beforeEach(() => {
     patchBody = null;
-    clearSession();
-    saveSession('jwt-profile', 3600);
+    clearCsrfToken();
+    setCsrfToken('csrf-profile');
   });
   afterEach(() => {
     cleanup();
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 

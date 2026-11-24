@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::support::{
     create_admin, create_user, execute, insert_event, login, registration_insert_sql, row,
-    valid_event_body, TEST_PASSWORD,
+    valid_event_body, TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 const REASON: &str = "Attending to learn production Rust and observability.";
@@ -63,12 +63,12 @@ async fn scalar(ctx: &AppContext, sql: &str) -> i64 {
         .unwrap()
 }
 
-async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, String) {
+async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, TestSession) {
     let u = create_user(ctx, email, TEST_PASSWORD, true).await;
     (u.id, login(request, email, TEST_PASSWORD).await)
 }
 
-async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, String) {
+async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, TestSession) {
     let u = create_admin(ctx, email).await;
     (u.id, login(request, email, TEST_PASSWORD).await)
 }
@@ -79,40 +79,33 @@ async fn event_of(ctx: &AppContext, admin_id: i64, extra: &[(&str, &str)]) -> St
     insert_event(ctx, admin_id, "published", &all).await
 }
 
-async fn apply(request: &TestServer, token: &str, event: &str) -> Reply {
+async fn apply(request: &TestServer, token: &TestSession, event: &str) -> Reply {
     reply(
         request
             .post(&format!("/api/v1/events/{event}/registrations"))
-            .authorization_bearer(token)
+            .with_session(token)
             .json(&json!({ "reason": REASON }))
             .await,
     )
     .await
 }
 
-async fn submit(request: &TestServer, token: &str, event: &str, body: Value) -> Reply {
+async fn submit(request: &TestServer, token: &TestSession, event: &str, body: Value) -> Reply {
     reply(
         request
             .post(&format!("/api/v1/events/{event}/speaker-submissions"))
-            .authorization_bearer(token)
+            .with_session(token)
             .json(&body)
             .await,
     )
     .await
 }
 
-async fn post_admin(request: &TestServer, token: &str, path: &str, body: Value) -> Reply {
-    reply(
-        request
-            .post(path)
-            .authorization_bearer(token)
-            .json(&body)
-            .await,
-    )
-    .await
+async fn post_admin(request: &TestServer, token: &TestSession, path: &str, body: Value) -> Reply {
+    reply(request.post(path).with_session(token).json(&body).await).await
 }
 
-async fn approve_attendee(request: &TestServer, token: &str, id: &str) -> Reply {
+async fn approve_attendee(request: &TestServer, token: &TestSession, id: &str) -> Reply {
     post_admin(
         request,
         token,
@@ -122,7 +115,12 @@ async fn approve_attendee(request: &TestServer, token: &str, id: &str) -> Reply 
     .await
 }
 
-async fn approve_speaker(request: &TestServer, token: &str, sub: &str, body: Value) -> Reply {
+async fn approve_speaker(
+    request: &TestServer,
+    token: &TestSession,
+    sub: &str,
+    body: Value,
+) -> Reply {
     post_admin(
         request,
         token,
@@ -132,11 +130,11 @@ async fn approve_speaker(request: &TestServer, token: &str, sub: &str, body: Val
     .await
 }
 
-async fn ticket(request: &TestServer, token: &str, participation: &str) -> Reply {
+async fn ticket(request: &TestServer, token: &TestSession, participation: &str) -> Reply {
     reply(
         request
             .get(&format!("/api/v1/me/participations/{participation}/ticket"))
-            .authorization_bearer(token)
+            .with_session(token)
             .await,
     )
     .await
@@ -601,7 +599,7 @@ async fn cr_s10_private_notes_never_reach_the_applicant() {
                 .patch(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_id}/private-notes"
                 ))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({"private_notes": PRIVATE_NOTE}))
                 .await,
         )
@@ -610,7 +608,7 @@ async fn cr_s10_private_notes_never_reach_the_applicant() {
         let admin_view = reply(
             request
                 .get(&format!("/api/v1/admin/speaker-submissions/{sub_id}"))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .await,
         )
         .await;
@@ -631,7 +629,7 @@ async fn cr_s10_private_notes_never_reach_the_applicant() {
             format!("/api/v1/events/{event}"),
             "/api/v1/me/registrations".to_string(),
         ] {
-            let r = reply(request.get(&path).authorization_bearer(&token).await).await;
+            let r = reply(request.get(&path).with_session(&token).await).await;
             assert_eq!(r.status, 200, "{path}: {}", r.raw);
             assert!(
                 !r.raw.contains(PRIVATE_NOTE),
@@ -763,11 +761,11 @@ async fn cr_s12_over_the_speaker_limit_needs_confirmation() {
     .await;
 }
 
-async fn my_registrations(request: &TestServer, token: &str, event: &str) -> Reply {
+async fn my_registrations(request: &TestServer, token: &TestSession, event: &str) -> Reply {
     reply(
         request
             .get(&format!("/api/v1/me/registrations?event_id={event}"))
-            .authorization_bearer(token)
+            .with_session(token)
             .await,
     )
     .await
@@ -808,7 +806,7 @@ async fn closed_reason_tells_a_conversion_from_a_withdrawal_without_leaking() {
         let cancelled = reply(
             request
                 .post(&format!("/api/v1/me/registrations/{withdrawn_id}/cancel"))
-                .authorization_bearer(&withdrawer_token)
+                .with_session(&withdrawer_token)
                 .json(&json!({}))
                 .await,
         )
@@ -832,7 +830,7 @@ async fn closed_reason_tells_a_conversion_from_a_withdrawal_without_leaking() {
         let foreign = reply(
             request
                 .get(&format!("/api/v1/me/registrations/{attendee_id}"))
-                .authorization_bearer(&other_token)
+                .with_session(&other_token)
                 .await,
         )
         .await;
@@ -845,12 +843,104 @@ async fn closed_reason_tells_a_conversion_from_a_withdrawal_without_leaking() {
         let admin_view = reply(
             request
                 .get(&format!("/api/v1/admin/registrations/{attendee_id}"))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .await,
         )
         .await;
         assert_eq!(admin_view.status, 200, "{}", admin_view.raw);
         assert!(!admin_view.raw.contains("closed_reason"));
+    })
+    .await;
+}
+
+/// Submitting a speaker proposal with `apply_as_attendee: true` fails closed (`409
+/// registration_revoked`) if the user's attendee registration was revoked, while `apply_as_attendee:
+/// false` still succeeds independently, and `rejected` attendee history allows re-applying via
+/// `apply_as_attendee: true`.
+#[tokio::test]
+#[serial]
+async fn cr_s13_speaker_proposal_apply_as_attendee_respects_revoked_vs_rejected() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (admin_id, admin_token) = admin(&request, &ctx, "crs13-admin@example.com").await;
+        let (_, revoked_token) = user(&request, &ctx, "crs13-rev@example.com").await;
+        let (_, rejected_token) = user(&request, &ctx, "crs13-rej@example.com").await;
+        let event = event_of(&ctx, admin_id, &[]).await;
+
+        // Revoked attendee cannot submit speaker proposal with apply_as_attendee=true.
+        let reg_r = apply(&request, &revoked_token, &event).await;
+        let reg_r_id = reg_r.body["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            approve_attendee(&request, &admin_token, &reg_r_id)
+                .await
+                .status,
+            200
+        );
+        let rev = post_admin(
+            &request,
+            &admin_token,
+            &format!("/api/v1/admin/registrations/{reg_r_id}/revoke"),
+            json!({ "review_note": "Confirmed policy breach." }),
+        )
+        .await;
+        assert_eq!(rev.status, 200, "{}", rev.raw);
+
+        let blocked = submit(
+            &request,
+            &revoked_token,
+            &event,
+            json!({
+                "topic_title": "Should not open attendee",
+                "apply_as_attendee": true,
+                "attendee_reason": REASON,
+            }),
+        )
+        .await;
+        assert_eq!(blocked.status, 409, "{}", blocked.raw);
+        assert_eq!(blocked.code(), "registration_revoked");
+        assert_eq!(blocked.body["errors"]["registration_id"], reg_r_id);
+
+        // Submitting strictly as speaker (apply_as_attendee: false) still works.
+        let speaker_only = submit(
+            &request,
+            &revoked_token,
+            &event,
+            json!({
+                "topic_title": "Speaker proposal still allowed",
+                "apply_as_attendee": false,
+            }),
+        )
+        .await;
+        assert_eq!(speaker_only.status, 201, "{}", speaker_only.raw);
+        assert_eq!(
+            speaker_only.body["attendee_application_result"],
+            "not_requested"
+        );
+
+        // Rejected attendee can re-apply via apply_as_attendee=true.
+        let reg_j = apply(&request, &rejected_token, &event).await;
+        let reg_j_id = reg_j.body["id"].as_str().unwrap().to_string();
+        let rej = post_admin(
+            &request,
+            &admin_token,
+            &format!("/api/v1/admin/registrations/{reg_j_id}/reject"),
+            json!({ "review_note": "Please refine your registration note." }),
+        )
+        .await;
+        assert_eq!(rej.status, 200, "{}", rej.raw);
+
+        let ok = submit(
+            &request,
+            &rejected_token,
+            &event,
+            json!({
+                "topic_title": "Speaker plus attendee retry",
+                "apply_as_attendee": true,
+                "attendee_reason": REASON,
+            }),
+        )
+        .await;
+        assert_eq!(ok.status, 201, "{}", ok.raw);
+        assert_eq!(ok.body["attendee_application_result"], "created");
     })
     .await;
 }

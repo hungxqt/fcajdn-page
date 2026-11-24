@@ -56,6 +56,7 @@ export type { CheckInParticipantView } from './CheckInParticipantView';
 export type { CheckInReceiptView } from './CheckInReceiptView';
 export type { CheckInResponseView } from './CheckInResponseView';
 export type { CheckInSummaryView } from './CheckInSummaryView';
+export type { CsrfTokenResponse } from './CsrfTokenResponse';
 export type { CursorListResponse } from './CursorListResponse';
 export type { CursorPageMeta } from './CursorPageMeta';
 export type { DownloadUrlView } from './DownloadUrlView';

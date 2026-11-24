@@ -29,10 +29,10 @@ const statusMap: Record<string, StatusBadgeState> = {
   event_completed: 'past',
   rejected: 'declined',
   declined: 'declined',
+  revoked: 'declined',
   cancelled: 'canceled',
   canceled: 'canceled',
   withdrawn: 'canceled',
-  revoked: 'canceled',
 };
 
 // Kept here so this file remains the single source for backend-to-badge mapping (F-07).
@@ -128,7 +128,9 @@ export function StatusBadge({
       ? 'Expired'
       : status === 'revision_requested'
         ? 'Changes requested'
-        : config.label);
+        : status === 'revoked'
+          ? 'Revoked'
+          : config.label);
 
   return (
     <span

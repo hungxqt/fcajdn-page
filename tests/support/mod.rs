@@ -124,10 +124,160 @@ pub async fn create_legacy_verified_user(
     .expect("insert legacy-verified user")
 }
 
-/// Log in through the API and return the access token.
-pub async fn login(request: &TestServer, email: &str, password: &str) -> String {
+pub const TEST_ORIGIN: &str = "http://localhost:3000";
+
+#[derive(Debug, Clone)]
+pub struct GuestCsrf {
+    pub cookie_name: String,
+    pub pre_id: String,
+    pub csrf_token: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct TestSession {
+    pub cookie_name: String,
+    pub secret: String,
+    pub csrf_token: String,
+}
+
+impl TestSession {
+    #[must_use]
+    pub fn cookie_value(&self) -> String {
+        format!("{}={}", self.cookie_name, self.secret)
+    }
+}
+
+pub trait TestRequestSessionExt {
+    #[must_use]
+    fn with_session(self, session: &TestSession) -> Self;
+    #[must_use]
+    fn with_guest_csrf(self, guest: &GuestCsrf) -> Self;
+    #[must_use]
+    fn with_csrf_origin(self) -> Self;
+}
+
+impl TestRequestSessionExt for axum_test::TestRequest {
+    fn with_session(self, session: &TestSession) -> Self {
+        self.add_header("cookie", session.cookie_value())
+            .add_header("origin", TEST_ORIGIN)
+            .add_header("x-csrf-token", session.csrf_token.clone())
+    }
+
+    fn with_guest_csrf(self, guest: &GuestCsrf) -> Self {
+        self.add_header("cookie", format!("{}={}", guest.cookie_name, guest.pre_id))
+            .add_header("origin", TEST_ORIGIN)
+            .add_header("x-csrf-token", guest.csrf_token.clone())
+    }
+
+    fn with_csrf_origin(self) -> Self {
+        self.add_header("origin", TEST_ORIGIN)
+    }
+}
+
+#[must_use]
+pub fn all_set_cookies(response: &axum_test::TestResponse) -> Vec<String> {
+    response
+        .headers()
+        .get_all(axum::http::header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(str::to_string))
+        .collect()
+}
+
+#[must_use]
+pub fn find_set_cookie_header<'a>(headers: &'a [String], name: &str) -> Option<&'a str> {
+    let prefix = format!("{name}=");
+    headers
+        .iter()
+        .find(|raw| raw.starts_with(&prefix))
+        .map(String::as_str)
+}
+
+#[must_use]
+pub fn extract_cookie_value(headers: &[String], name: &str) -> Option<String> {
+    let raw = find_set_cookie_header(headers, name)?;
+    let pair = raw.split(';').next()?.trim();
+    let (_, value) = pair.split_once('=')?;
+    Some(value.to_string())
+}
+
+pub async fn fetch_guest_csrf(request: &TestServer) -> GuestCsrf {
+    let response = request.get("/api/v1/auth/csrf").await;
+    assert_eq!(
+        response.status_code(),
+        200,
+        "GET /api/v1/auth/csrf failed: {}",
+        response.text()
+    );
+    let set_cookies = all_set_cookies(&response);
+    let pre_id = extract_cookie_value(&set_cookies, "eh_csrf_pre")
+        .expect("missing eh_csrf_pre Set-Cookie from /api/v1/auth/csrf");
+    let body: serde_json::Value = serde_json::from_str(&response.text()).expect("csrf json body");
+    let csrf_token = body["csrf_token"]
+        .as_str()
+        .expect("csrf_token in response")
+        .to_string();
+    GuestCsrf {
+        cookie_name: "eh_csrf_pre".to_string(),
+        pre_id,
+        csrf_token,
+    }
+}
+
+pub async fn guest_post<B: serde::Serialize>(
+    request: &TestServer,
+    path: &str,
+    body: &B,
+) -> axum_test::TestResponse {
+    let guest = fetch_guest_csrf(request).await;
+    request.post(path).with_guest_csrf(&guest).json(body).await
+}
+
+pub fn extract_session_from_login_response(
+    response: &axum_test::TestResponse,
+    cookie_name: &str,
+) -> TestSession {
+    let set_cookies = all_set_cookies(response);
+    let secret = extract_cookie_value(&set_cookies, cookie_name)
+        .unwrap_or_else(|| panic!("missing {cookie_name} Set-Cookie: {set_cookies:?}"));
+    let body: LoginResponse = serde_json::from_str(&response.text()).expect("login/session body");
+    TestSession {
+        cookie_name: cookie_name.to_string(),
+        secret,
+        csrf_token: body.csrf_token,
+    }
+}
+
+/// Insert an active server-side session directly in Postgres and issue a matching session CSRF
+/// token for tests that seed users without calling HTTP `/login`.
+pub async fn create_session_for_user(ctx: &AppContext, user: &users::Model) -> TestSession {
+    let settings = event_platform::settings::AppSettings::from_config(&ctx.config)
+        .expect("app settings from config");
+    let created = event_platform::models::user_sessions::create(
+        &ctx.db,
+        user.id,
+        settings.auth_session.ttl_seconds,
+    )
+    .await
+    .expect("insert test user_session");
+    let csrf_token = event_platform::services::csrf::issue_session_token(
+        settings.auth_session.csrf_secret.expose(),
+        created.session.pid,
+    );
+    TestSession {
+        cookie_name: settings.auth_session.cookie_name,
+        secret: created.raw_token.expose().to_string(),
+        csrf_token,
+    }
+}
+
+/// Log in through the API (`GET /auth/csrf` + `POST /auth/login`) and return the HttpOnly session
+/// cookie + CSRF token handle.
+pub async fn login(request: &TestServer, email: &str, password: &str) -> TestSession {
+    let guest = fetch_guest_csrf(request).await;
     let response = request
         .post("/api/v1/auth/login")
+        .with_guest_csrf(&guest)
         .json(&serde_json::json!({ "email": email, "password": password }))
         .await;
     assert_eq!(
@@ -136,14 +286,19 @@ pub async fn login(request: &TestServer, email: &str, password: &str) -> String 
         "login failed: {}",
         response.text()
     );
-    let body: LoginResponse = serde_json::from_str(&response.text()).expect("login body");
-    body.access_token
+    let raw_json: serde_json::Value =
+        serde_json::from_str(&response.text()).expect("login json value");
+    assert!(
+        raw_json.get("access_token").is_none() && raw_json.get("refresh_token").is_none(),
+        "login JSON must not leak tokens: {raw_json}"
+    );
+    extract_session_from_login_response(&response, "eh_session")
 }
 
-pub fn auth_header(token: &str) -> (HeaderName, HeaderValue) {
+pub fn session_cookie_header(session: &TestSession) -> (HeaderName, HeaderValue) {
     (
-        HeaderName::from_static("authorization"),
-        HeaderValue::from_str(&format!("Bearer {token}")).expect("header value"),
+        HeaderName::from_static("cookie"),
+        HeaderValue::from_str(&session.cookie_value()).expect("cookie header value"),
     )
 }
 

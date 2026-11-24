@@ -1,1 +1,1 @@
-Sự kiện đã hủy: {{ event.title }}
+[FCAJ] Canceled: {{ event.title }}

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EventBannerManager } from '../admin/EventBannerManager';
 import { EventBannerImage } from '../events/EventBannerImage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { AdminEventView, EventBannerView, EventView } from '../../types/api';
 
 function makeBanner(overrides: Partial<EventBannerView> = {}): EventBannerView {
@@ -81,8 +81,8 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
   const originalRevokeObjectURL = URL.revokeObjectURL;
 
   beforeEach(() => {
-    clearSession();
-    saveSession('admin-jwt', 3600);
+    clearCsrfToken();
+    setCsrfToken('admin-csrf');
     URL.createObjectURL = vi.fn(() => 'blob:mock-banner-url');
     URL.revokeObjectURL = vi.fn();
   });
@@ -93,7 +93,7 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
     globalThis.createImageBitmap = originalCreateImageBitmap;
     URL.createObjectURL = originalCreateObjectURL;
     URL.revokeObjectURL = originalRevokeObjectURL;
-    clearSession();
+    clearCsrfToken();
   });
 
   it('rejects unsupported file types, > 5 MiB files, and images smaller than 320x180', async () => {
@@ -255,7 +255,7 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
     expect(requests.some((r) => r.method === 'DELETE' && r.ifMatch === '"banner-5"')).toBe(true);
   });
 
-  it('EventBannerImage fetches draft banners with Authorization header and sets fetchPriority on hero', async () => {
+  it('EventBannerImage fetches draft banners with credentials: "include" and sets fetchPriority on hero', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(new Uint8Array([105, 109, 103]), {
         status: 200,
@@ -283,9 +283,11 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
       '/api/v1/events/ev-draft/banner/b-1',
       expect.objectContaining({
         method: 'GET',
-        headers: expect.objectContaining({ Authorization: 'Bearer admin-jwt' }),
+        credentials: 'include',
       }),
     );
+    const callHeaders = new Headers(fetchSpy.mock.calls[0]?.[1]?.headers);
+    expect(callHeaders.get('Authorization')).toBeNull();
 
     unmount();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-banner-url');

@@ -27,7 +27,7 @@ use uuid::Uuid;
 use super::program_agenda_and_slides::{cleanup_submission_objects, upload_active_pdf, EnvGuard};
 use crate::support::{
     create_admin, create_user, execute, insert_event, login, registration_insert_sql, row,
-    TEST_PASSWORD,
+    TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 const VALID_REASON: &str = "Attending to learn production Rust and observability.";
@@ -61,64 +61,74 @@ async fn reply(response: axum_test::TestResponse) -> Reply {
     }
 }
 
-async fn apply(request: &TestServer, token: &str, event: &str) -> Reply {
+async fn apply(request: &TestServer, token: &TestSession, event: &str) -> Reply {
     reply(
         request
             .post(&format!("/api/v1/events/{event}/registrations"))
-            .authorization_bearer(token)
+            .with_session(token)
             .json(&json!({ "reason": VALID_REASON }))
             .await,
     )
     .await
 }
 
-async fn approve(request: &TestServer, token: &str, registration: &str, body: Value) -> Reply {
+async fn approve(
+    request: &TestServer,
+    token: &TestSession,
+    registration: &str,
+    body: Value,
+) -> Reply {
     reply(
         request
             .post(&format!(
                 "/api/v1/admin/registrations/{registration}/approve"
             ))
-            .authorization_bearer(token)
+            .with_session(token)
             .json(&body)
             .await,
     )
     .await
 }
 
-async fn reject(request: &TestServer, token: &str, registration: &str) -> Reply {
+async fn reject(request: &TestServer, token: &TestSession, registration: &str) -> Reply {
     reply(
         request
             .post(&format!(
                 "/api/v1/admin/registrations/{registration}/reject"
             ))
-            .authorization_bearer(token)
+            .with_session(token)
             .json(&json!({ "review_note": INTERNAL_NOTE }))
             .await,
     )
     .await
 }
 
-async fn cancel(request: &TestServer, token: &str, registration: &str, body: Value) -> Reply {
+async fn cancel(
+    request: &TestServer,
+    token: &TestSession,
+    registration: &str,
+    body: Value,
+) -> Reply {
     reply(
         request
             .post(&format!("/api/v1/me/registrations/{registration}/cancel"))
-            .authorization_bearer(token)
+            .with_session(token)
             .json(&body)
             .await,
     )
     .await
 }
 
-async fn get(request: &TestServer, token: &str, path: &str) -> Reply {
-    reply(request.get(path).authorization_bearer(token).await).await
+async fn get(request: &TestServer, token: &TestSession, path: &str) -> Reply {
+    reply(request.get(path).with_session(token).await).await
 }
 
-async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, String) {
+async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, TestSession) {
     let u = create_user(ctx, email, TEST_PASSWORD, true).await;
     (u.id, login(request, email, TEST_PASSWORD).await)
 }
 
-async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, String) {
+async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, TestSession) {
     let u = create_admin(ctx, email).await;
     (u.id, login(request, email, TEST_PASSWORD).await)
 }
@@ -212,20 +222,20 @@ async fn finalize_closes_intake_and_notifies_rejections_once() {
         let preview = get(&request, &admin_token, &path).await;
         assert_eq!(preview.status, 200, "{}", preview.raw);
         assert_eq!(preview.body["pending_count"], 1);
-        assert_eq!(preview.body["unnotified_rejected_count"], 1);
+        assert_eq!(preview.body["unnotified_rejected_count"], 0);
 
         let path = format!("/api/v1/admin/events/{event}/finalize");
         let done = reply(
             request
                 .post(&path)
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({"reject_all_pending": true}))
                 .await,
         )
         .await;
         assert_eq!(done.status, 200, "{}", done.raw);
         assert_eq!(done.body["rejected_count"], 1);
-        assert_eq!(done.body["notified_count"], 2);
+        assert_eq!(done.body["notified_count"], 1);
         assert_eq!(outbox_count(&ctx, "attendee_application.reviewed").await, 2);
         let finalized = row(&ctx, &event).await;
         let closed_at = finalized.finalized_at.unwrap();
@@ -242,7 +252,7 @@ async fn finalize_closes_intake_and_notifies_rejections_once() {
         let repeat = reply(
             request
                 .post(&path)
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({"reject_all_pending": true}))
                 .await,
         )
@@ -269,7 +279,7 @@ async fn finalize_keeps_pending_when_requested_and_later_sends_only_new_rejectio
         let first = reply(
             request
                 .post(&path)
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({"reject_all_pending": false}))
                 .await,
         )
@@ -282,24 +292,25 @@ async fn finalize_keeps_pending_when_requested_and_later_sends_only_new_rejectio
             reject(&request, &admin_token, registration_id).await.status,
             200
         );
+        assert_eq!(outbox_count(&ctx, "attendee_application.reviewed").await, 1);
         let second = reply(
             request
                 .post(&path)
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({"reject_all_pending": false}))
                 .await,
         )
         .await;
         assert_eq!(second.status, 200, "{}", second.raw);
         assert_eq!(second.body["already_finalized"], true);
-        assert_eq!(second.body["notified_count"], 1);
+        assert_eq!(second.body["notified_count"], 0);
         assert_eq!(outbox_count(&ctx, "attendee_application.reviewed").await, 1);
 
         let completed = insert_event(&ctx, admin_id, "completed", &[]).await;
         let refused = reply(
             request
                 .post(&format!("/api/v1/admin/events/{completed}/finalize"))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({"reject_all_pending": true}))
                 .await,
         )
@@ -327,7 +338,7 @@ async fn finalize_before_open_closes_both_application_windows() {
         let result = reply(
             request
                 .post(&format!("/api/v1/admin/events/{event}/finalize"))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({"reject_all_pending": false}))
                 .await,
         )
@@ -457,11 +468,13 @@ async fn cr_a2_apply_outside_the_window_is_409() {
 // CR-A3, CR-A4: duplicates and the withdrawal cap
 // ---------------------------------------------------------------------------------------------
 
-/// CR-A3: a second application while pending, after a masked rejection and after a notified
-/// rejection all answer `409 already_applied` with the existing row.
+/// CR-A3: a second application while pending answers `409 already_applied`; after a rejection the
+/// applicant can apply again (counted against `max_applications_per_event = 5` together with
+/// withdrawals); after an admin revoke, self-service re-apply is permanently blocked (`409
+/// registration_revoked`).
 #[tokio::test]
 #[serial]
-async fn cr_a3_second_application_is_already_applied() {
+async fn cr_a3_reject_allows_reapply_while_pending_and_revoked_block() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, admin_token) = admin(&request, &ctx, "a3-adm@example.com").await;
         let (_, token) = user(&request, &ctx, "a3@example.com").await;
@@ -476,32 +489,59 @@ async fn cr_a3_second_application_is_already_applied() {
         assert_eq!(dup.code(), "already_applied");
         assert_eq!(dup.body["errors"]["registration_id"], id);
 
-        // Masked rejection: the applicant is not told about it, but cannot apply again.
+        // Rejection notifies immediately and allows applying again.
         assert_eq!(reject(&request, &admin_token, &id).await.status, 200);
-        let masked = apply(&request, &token, &event).await;
-        assert_eq!(masked.status, 409);
-        assert_eq!(masked.code(), "already_applied");
-        assert_eq!(masked.body["errors"]["registration_id"], id);
+        let second = apply(&request, &token, &event).await;
+        assert_eq!(second.status, 201, "{}", second.raw);
+        let second_id = second.body["id"].as_str().unwrap().to_string();
+        assert_ne!(second_id, id);
 
-        // Notified rejection: still the same answer.
-        let part = participation(&ctx, &id).await;
-        execute(
-            &ctx,
-            "UPDATE attendee_applications SET rejection_notified_at = now() WHERE participation_id = $1",
-            vec![part.id.into()],
+        // Reject + cancel mix shares the 5-attempt cap per event.
+        assert_eq!(reject(&request, &admin_token, &second_id).await.status, 200);
+        for _ in 0..3 {
+            let r = apply(&request, &token, &event).await;
+            assert_eq!(r.status, 201, "{}", r.raw);
+            let rid = r.body["id"].as_str().unwrap().to_string();
+            assert_eq!(cancel(&request, &token, &rid, json!({})).await.status, 200);
+        }
+        let sixth = apply(&request, &token, &event).await;
+        assert_eq!(sixth.status, 409, "{}", sixth.raw);
+        assert_eq!(sixth.code(), "application_limit_reached");
+        assert_eq!(sixth.body["errors"]["limit"], 5);
+
+        // Revoked attendee is permanently blocked from self-service re-apply (`409 registration_revoked`).
+        let (_, rev_token) = user(&request, &ctx, "a3-rev@example.com").await;
+        let rev_app = apply(&request, &rev_token, &event).await;
+        let rev_id = rev_app.body["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            approve(&request, &admin_token, &rev_id, json!({}))
+                .await
+                .status,
+            200
+        );
+        let revoked = reply(
+            request
+                .post(&format!("/api/v1/admin/registrations/{rev_id}/revoke"))
+                .with_session(&admin_token)
+                .json(&json!({ "review_note": "Violation of policy" }))
+                .await,
         )
         .await;
-        let notified = apply(&request, &token, &event).await;
-        assert_eq!(notified.status, 409);
-        assert_eq!(notified.code(), "already_applied");
-        assert_eq!(notified.body["errors"]["registration_id"], id);
+        assert_eq!(revoked.status, 200, "{}", revoked.raw);
+        assert_eq!(revoked.body["status"], "revoked");
+        let after_revoke = apply(&request, &rev_token, &event).await;
+        assert_eq!(after_revoke.status, 409, "{}", after_revoke.raw);
+        assert_eq!(after_revoke.code(), "registration_revoked");
+        assert_eq!(after_revoke.body["errors"]["registration_id"], rev_id);
 
         // A registered person gets `already_registered`.
         let (_, other) = user(&request, &ctx, "a3-other@example.com").await;
         let o = apply(&request, &other, &event).await;
         let oid = o.body["id"].as_str().unwrap().to_string();
         assert_eq!(
-            approve(&request, &admin_token, &oid, json!({})).await.status,
+            approve(&request, &admin_token, &oid, json!({}))
+                .await
+                .status,
             200
         );
         let again = apply(&request, &other, &event).await;
@@ -639,7 +679,7 @@ async fn cr_a6_approve_beyond_limits_needs_confirmation() {
 /// reporting `pending` without the note until the rejection is notified.
 #[tokio::test]
 #[serial]
-async fn cr_a7_reject_is_masked_everywhere_for_the_applicant() {
+async fn cr_a7_reject_is_immediately_visible_and_notified_without_exposing_note() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, admin_token) = admin(&request, &ctx, "a7-adm@example.com").await;
         let (_, token) = user(&request, &ctx, "a7@example.com").await;
@@ -660,66 +700,49 @@ async fn cr_a7_reject_is_masked_everywhere_for_the_applicant() {
         assert_eq!(part.status, "rejected");
         let app = application_of(&ctx, part.id).await;
         assert_eq!(app.review_note.as_deref(), Some(INTERNAL_NOTE));
-        assert!(app.rejection_notified_at.is_none());
-        // No e-mail is enqueued by a rejection.
+        assert!(app.rejection_notified_at.is_some());
+        // Rejection immediately enqueues the review outbox notification.
         assert_eq!(
             outbox_count(&ctx, "attendee_application.reviewed").await,
-            reviewed_before
+            reviewed_before + 1
         );
 
         // Detail.
         let detail = get(&request, &token, &format!("/api/v1/me/registrations/{id}")).await;
         assert_eq!(detail.status, 200);
-        assert_eq!(detail.body["status"], "pending");
-        assert_eq!(detail.body["effective_status"], "pending");
+        assert_eq!(detail.body["status"], "rejected");
+        assert_eq!(detail.body["effective_status"], "rejected");
+        assert_eq!(detail.body["closed_reason"], "rejected_by_admin");
         assert!(detail.body["registered_at"].is_null());
-        assert!(detail.body["application"]["reviewed_at"].is_null());
+        assert!(detail.body["application"]["reviewed_at"].is_string());
         assert_no_review_note(&detail);
 
         // List, with and without the status filter.
         let list = get(&request, &token, "/api/v1/me/registrations").await;
-        assert_eq!(list.body["data"][0]["status"], "pending");
+        assert_eq!(list.body["data"][0]["status"], "rejected");
         assert_no_review_note(&list);
-        let pending = get(&request, &token, "/api/v1/me/registrations?status=pending").await;
-        assert_eq!(ids(&pending), vec![id.clone()]);
-        assert_eq!(pending.body["data"][0]["status"], "pending");
-        assert_no_review_note(&pending);
-        let rejected_filter =
-            get(&request, &token, "/api/v1/me/registrations?status=rejected").await;
-        assert!(ids(&rejected_filter).is_empty(), "{}", rejected_filter.raw);
-
-        // Event detail viewer block.
-        let ev = get(&request, &token, &format!("/api/v1/events/{event}")).await;
-        assert_eq!(ev.body["viewer"]["participation"]["status"], "pending");
-        assert_eq!(
-            ev.body["viewer"]["attendee_participation"]["status"],
-            "pending"
-        );
-        assert_eq!(
-            ev.body["viewer"]["attendee_participation"]["effective_status"],
-            "pending"
-        );
-        assert_no_review_note(&ev);
-
-        // After the rejection e-mail went out the applicant sees the real status, still no note.
-        execute(
-            &ctx,
-            "UPDATE attendee_applications SET rejection_notified_at = now() WHERE participation_id = $1",
-            vec![part.id.into()],
-        )
-        .await;
-        let detail = get(&request, &token, &format!("/api/v1/me/registrations/{id}")).await;
-        assert_eq!(detail.body["status"], "rejected");
-        assert_no_review_note(&detail);
         let rejected_filter =
             get(&request, &token, "/api/v1/me/registrations?status=rejected").await;
         assert_eq!(ids(&rejected_filter), vec![id.clone()]);
+        assert_eq!(rejected_filter.body["data"][0]["status"], "rejected");
+        assert_no_review_note(&rejected_filter);
         let pending = get(&request, &token, "/api/v1/me/registrations?status=pending").await;
-        assert!(ids(&pending).is_empty());
+        assert!(ids(&pending).is_empty(), "{}", pending.raw);
+
+        // Event detail viewer block shows rejected without exposing review note.
         let ev = get(&request, &token, &format!("/api/v1/events/{event}")).await;
         assert_eq!(ev.body["viewer"]["participation"]["status"], "rejected");
+        assert_eq!(
+            ev.body["viewer"]["attendee_participation"]["status"],
+            "rejected"
+        );
+        assert_eq!(
+            ev.body["viewer"]["attendee_participation"]["effective_status"],
+            "rejected"
+        );
         assert_no_review_note(&ev);
-        // A notified rejection cannot be cancelled.
+
+        // A rejected application cannot be cancelled/withdrawn.
         let c = cancel(&request, &token, &id, json!({})).await;
         assert_eq!(c.status, 409);
         assert_eq!(c.code(), "registration_not_active");
@@ -727,10 +750,10 @@ async fn cr_a7_reject_is_masked_everywhere_for_the_applicant() {
     .await;
 }
 
-/// CR-A10: cancelling a masked rejection succeeds, suppresses its e-mail and is not tracked.
+/// CR-A10: withdrawing a rejected application returns `409 registration_not_active`.
 #[tokio::test]
 #[serial]
-async fn cr_a10_cancel_masked_rejection_succeeds_silently() {
+async fn cr_a10_cancel_rejected_application_fails_without_masking() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, admin_token) = admin(&request, &ctx, "a10-adm@example.com").await;
         let (_, token) = user(&request, &ctx, "a10@example.com").await;
@@ -743,18 +766,12 @@ async fn cr_a10_cancel_masked_rejection_succeeds_silently() {
         let count_before = registered_count(&ctx, &event).await;
 
         let c = cancel(&request, &token, &id, json!({})).await;
-        assert_eq!(c.status, 200, "{}", c.raw);
-        assert_eq!(c.body["status"], "cancelled");
-        assert_no_review_note(&c);
+        assert_eq!(c.status, 409, "{}", c.raw);
+        assert_eq!(c.code(), "registration_not_active");
+        assert_eq!(c.body["errors"]["status"], "rejected");
 
         let part = participation(&ctx, &id).await;
-        assert_eq!(part.status, "cancelled");
-        assert_eq!(part.cancelled_by.as_deref(), Some("user"));
-        // Not an approval state: tracking can never count it.
-        assert!(part.cancelled_from_status.is_none());
-        // The deferred rejection e-mail is suppressed.
-        let app = application_of(&ctx, part.id).await;
-        assert!(app.rejection_notified_at.is_some());
+        assert_eq!(part.status, "rejected");
         assert_eq!(registered_count(&ctx, &event).await, count_before);
         assert_counters(&ctx).await;
     })
@@ -899,7 +916,7 @@ async fn cr_a11_two_active_rows_resolve_per_type() {
         // Another speaker is approved and shares a slide.
         let sub = request
             .post(&format!("/api/v1/events/{event}/speaker-submissions"))
-            .authorization_bearer(&other_spk_token)
+            .with_session(&other_spk_token)
             .json(&json!({ "topic_title": "Shared talk", "speaker_share_slides": true }))
             .await;
         assert_eq!(sub.status_code(), 201, "{}", sub.text());
@@ -908,7 +925,7 @@ async fn cr_a11_two_active_rows_resolve_per_type() {
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_pid}/approve"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({}))
             .await;
         assert_eq!(ok.status_code(), 200, "{}", ok.text());
@@ -925,7 +942,7 @@ async fn cr_a11_two_active_rows_resolve_per_type() {
             .patch(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_pid}/schedule"
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "display_order": 1, "admin_share_slides_approved": true }))
             .await
             .assert_status_ok();
@@ -933,7 +950,7 @@ async fn cr_a11_two_active_rows_resolve_per_type() {
         // The viewer proposes a talk (speaker `pending`) and also applies as an attendee.
         let own = request
             .post(&format!("/api/v1/events/{event}/speaker-submissions"))
-            .authorization_bearer(&viewer_token)
+            .with_session(&viewer_token)
             .json(&json!({ "topic_title": "My own talk" }))
             .await;
         assert_eq!(own.status_code(), 201, "{}", own.text());
@@ -975,7 +992,7 @@ async fn cr_a11_two_active_rows_resolve_per_type() {
         // Calendar export includes the online URL for the admitted attendee.
         let ics = request
             .get(&format!("/api/v1/events/{event}/calendar.ics"))
-            .authorization_bearer(&viewer_token)
+            .with_session(&viewer_token)
             .await;
         if ics.status_code() == 200 {
             assert!(ics.text().contains("meet.example.com/room"));
@@ -1133,7 +1150,7 @@ async fn cr_a13_legacy_routes_return_404() {
         let r = reply(
             request
                 .post(&format!("/api/v1/events/{event}/waitlist"))
-                .authorization_bearer(&token)
+                .with_session(&token)
                 .json(&body)
                 .await,
         )
@@ -1159,7 +1176,7 @@ async fn cr_a13_legacy_routes_return_404() {
                 "PATCH" => request.patch(&path).json(&body),
                 _ => request.post(&path).json(&body),
             };
-            let r = reply(builder.authorization_bearer(&admin_token).await).await;
+            let r = reply(builder.with_session(&admin_token).await).await;
             assert_eq!(r.status, 404, "{method} {path}: {}", r.raw);
         }
     })
@@ -1207,7 +1224,7 @@ async fn cr_a14_account_status_changes_promote_nobody() {
             let s = reply(
                 request
                     .post(&format!("/api/v1/admin/users/{}/suspend", target.pid))
-                    .authorization_bearer(&admin_token)
+                    .with_session(&admin_token)
                     .json(&json!({ "reason": "r" }))
                     .await,
             )
@@ -1216,7 +1233,7 @@ async fn cr_a14_account_status_changes_promote_nobody() {
             let r = reply(
                 request
                     .post(&format!("/api/v1/admin/users/{}/reactivate", target.pid))
-                    .authorization_bearer(&admin_token)
+                    .with_session(&admin_token)
                     .json(&json!({}))
                     .await,
             )
@@ -1231,7 +1248,7 @@ async fn cr_a14_account_status_changes_promote_nobody() {
         let d = reply(
             request
                 .post("/api/v1/me/deactivate")
-                .authorization_bearer(&a_token)
+                .with_session(&a_token)
                 .json(&json!({ "current_password": TEST_PASSWORD }))
                 .await,
         )
@@ -1255,7 +1272,7 @@ async fn cr_a14_account_status_changes_promote_nobody() {
 async fn cr_a15_admin_people_lookup_manual_add_and_revoke() {
     request::<App, _, _>(|request, ctx| async move {
         let (admin_id, admin_token) = admin(&request, &ctx, "curated-admin-actions@example.com").await;
-        let (user_id, _) = user(&request, &ctx, "curated-manual-add@example.com").await;
+        let (user_id, target_token) = user(&request, &ctx, "curated-manual-add@example.com").await;
         let event = published(&ctx, &[("capacity", "1")]).await;
         let target = event_platform::models::_entities::users::Entity::find_by_id(user_id)
             .one(&ctx.db)
@@ -1267,7 +1284,7 @@ async fn cr_a15_admin_people_lookup_manual_add_and_revoke() {
                 .get(&format!(
                     "/api/v1/admin/events/{event}/people-lookup?q=curated-manual-add"
                 ))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .await,
         )
         .await;
@@ -1283,7 +1300,7 @@ async fn cr_a15_admin_people_lookup_manual_add_and_revoke() {
         let add = reply(
             request
                 .post(&format!("/api/v1/admin/events/{event}/attendees"))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({"user_id": target.pid.to_string()}))
                 .await,
         )
@@ -1296,12 +1313,12 @@ async fn cr_a15_admin_people_lookup_manual_add_and_revoke() {
         );
         assert_counters(&ctx).await;
         let duplicate = reply(request.post(&format!("/api/v1/admin/events/{event}/attendees"))
-            .authorization_bearer(&admin_token).json(&json!({"user_id": target.pid})).await).await;
+            .with_session(&admin_token).json(&json!({"user_id": target.pid})).await).await;
         assert_eq!(duplicate.status, 409);
         assert_eq!(duplicate.code(), "already_registered");
         let admin_user = event_platform::models::_entities::users::Entity::find_by_id(admin_id).one(&ctx.db).await.unwrap().unwrap();
         let self_add = reply(request.post(&format!("/api/v1/admin/events/{event}/attendees"))
-            .authorization_bearer(&admin_token).json(&json!({"user_id": admin_user.pid})).await).await;
+            .with_session(&admin_token).json(&json!({"user_id": admin_user.pid})).await).await;
         assert_eq!(self_add.status, 403);
 
         let (_, pending_token) = user(&request, &ctx, "curated-manual-pending@example.com").await;
@@ -1312,18 +1329,18 @@ async fn cr_a15_admin_people_lookup_manual_add_and_revoke() {
             .filter(event_platform::models::_entities::users::Column::Email.eq("curated-manual-pending@example.com"))
             .one(&ctx.db).await.unwrap().unwrap();
         let admitted_pending = reply(request.post(&format!("/api/v1/admin/events/{event}/attendees"))
-            .authorization_bearer(&admin_token).json(&json!({"user_id": pending_user.pid, "confirm_over_limit": true})).await).await;
+            .with_session(&admin_token).json(&json!({"user_id": pending_user.pid, "confirm_over_limit": true})).await).await;
         assert_eq!(admitted_pending.status, 200, "{}", admitted_pending.raw);
         assert_eq!(admitted_pending.body["registration_id"], pending_id);
 
         let (second_user_id, _) = user(&request, &ctx, "curated-manual-over-limit@example.com").await;
         let second_user = event_platform::models::_entities::users::Entity::find_by_id(second_user_id).one(&ctx.db).await.unwrap().unwrap();
         let warned = reply(request.post(&format!("/api/v1/admin/events/{event}/attendees"))
-            .authorization_bearer(&admin_token).json(&json!({"user_id": second_user.pid})).await).await;
+            .with_session(&admin_token).json(&json!({"user_id": second_user.pid})).await).await;
         assert_eq!(warned.status, 409, "{}", warned.raw);
         assert_eq!(warned.code(), "confirmation_required");
         let confirmed = reply(request.post(&format!("/api/v1/admin/events/{event}/attendees"))
-            .authorization_bearer(&admin_token).json(&json!({"user_id": second_user.pid, "confirm_over_limit": true})).await).await;
+            .with_session(&admin_token).json(&json!({"user_id": second_user.pid, "confirm_over_limit": true})).await).await;
         assert_eq!(confirmed.status, 200, "{}", confirmed.raw);
 
         let revoke = reply(
@@ -1331,18 +1348,72 @@ async fn cr_a15_admin_people_lookup_manual_add_and_revoke() {
                 .post(&format!(
                     "/api/v1/admin/registrations/{registration_id}/revoke"
                 ))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({"review_note": "The event plan changed"}))
                 .await,
         )
         .await;
         assert_eq!(revoke.status, 200, "{}", revoke.raw);
+        assert_eq!(revoke.body["status"], "revoked");
         let part = participation(&ctx, registration_id).await;
-        assert_eq!(part.status, "rejected");
+        assert_eq!(part.status, "revoked");
         assert_eq!(part.cancelled_by.as_deref(), Some("admin"));
         assert_eq!(registered_count(&ctx, &event).await, 2);
+
+        // Admin attendee list summary and status=revoked filter reflect the revoked attendee.
+        let revoked_tab = get(
+            &request,
+            &admin_token,
+            &format!("/api/v1/admin/events/{event}/registrations?status=revoked"),
+        )
+        .await;
+        assert_eq!(revoked_tab.status, 200, "{}", revoked_tab.raw);
+        assert_eq!(revoked_tab.body["summary"]["revoked"], 1);
+        assert_eq!(ids(&revoked_tab), vec![registration_id.to_string()]);
+
+        // Participation tracking counts the revoked attendee under admin_revoked and cancelled_after_approval.
+        let tracking = get(&request, &admin_token, "/api/v1/admin/participation-tracking").await;
+        assert_eq!(tracking.status, 200, "{}", tracking.raw);
+        let tracked_row = tracking.body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["email"] == "curated-manual-add@example.com")
+            .expect("revoked user in tracking");
+        assert_eq!(tracked_row["admin_revoked"], 1);
+        assert_eq!(tracked_row["cancelled_after_approval"], 1);
+
+        // Revoked user cannot self-apply (`409 registration_revoked`), and viewer sees `revoked`.
+        let self_reapply = apply(&request, &target_token, &event).await;
+        assert_eq!(self_reapply.status, 409, "{}", self_reapply.raw);
+        assert_eq!(self_reapply.code(), "registration_revoked");
+        assert_eq!(
+            self_reapply.body["errors"]["registration_id"],
+            registration_id
+        );
+        let detail_revoked = get(&request, &target_token, &format!("/api/v1/me/registrations/{registration_id}")).await;
+        assert_eq!(detail_revoked.status, 200);
+        assert_eq!(detail_revoked.body["status"], "revoked");
+        assert_eq!(detail_revoked.body["closed_reason"], "revoked_by_admin");
+        let ev_revoked = get(&request, &target_token, &format!("/api/v1/events/{event}")).await;
+        assert_eq!(ev_revoked.body["viewer"]["attendee_participation"]["status"], "revoked");
+
+        // Admin manual add still overrides and re-admits a previously revoked user.
+        let readmit = reply(
+            request
+                .post(&format!("/api/v1/admin/events/{event}/attendees"))
+                .with_session(&admin_token)
+                .json(&json!({"user_id": target.pid.to_string(), "confirm_over_limit": true}))
+                .await,
+        )
+        .await;
+        assert_eq!(readmit.status, 200, "{}", readmit.raw);
+        assert_eq!(registered_count(&ctx, &event).await, 3);
+        let ev_readmitted = get(&request, &target_token, &format!("/api/v1/events/{event}")).await;
+        assert_eq!(ev_readmitted.body["viewer"]["attendee_participation"]["status"], "registered");
+
         let revoke_again = reply(request.post(&format!("/api/v1/admin/registrations/{registration_id}/revoke"))
-            .authorization_bearer(&admin_token).json(&json!({"review_note": "The event plan changed"})).await).await;
+            .with_session(&admin_token).json(&json!({"review_note": "The event plan changed"})).await).await;
         assert_eq!(revoke_again.status, 200, "{}", revoke_again.raw);
         assert_eq!(outbox_count(&ctx, "attendee_registration.revoked").await, 1);
         let revoke_outbox = outbox_events::Entity::find()
@@ -1369,7 +1440,7 @@ async fn api_218_participation_tracking_is_admin_only() {
         let denied = reply(
             request
                 .get("/api/v1/admin/participation-tracking")
-                .authorization_bearer(&member_token)
+                .with_session(&member_token)
                 .await,
         )
         .await;
@@ -1378,7 +1449,7 @@ async fn api_218_participation_tracking_is_admin_only() {
         let response = reply(
             request
                 .get("/api/v1/admin/participation-tracking")
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .await,
         )
         .await;
@@ -1472,7 +1543,7 @@ async fn second_finalize_with_nothing_to_do_is_idempotent() {
         let first = reply(
             request
                 .post(&path)
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({"reject_all_pending": true}))
                 .await,
         )
@@ -1490,7 +1561,7 @@ async fn second_finalize_with_nothing_to_do_is_idempotent() {
         let second = reply(
             request
                 .post(&path)
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({"reject_all_pending": true}))
                 .await,
         )
@@ -1550,7 +1621,7 @@ async fn revoke_frees_exactly_one_seat_and_promotes_nobody() {
         let revoke = reply(
             request
                 .post(&format!("/api/v1/admin/registrations/{holder_id}/revoke"))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({"review_note": "The event plan changed"}))
                 .await,
         )
@@ -1562,7 +1633,7 @@ async fn revoke_frees_exactly_one_seat_and_promotes_nobody() {
             0,
             "exactly one seat freed"
         );
-        assert_eq!(participation(&ctx, &holder_id).await.status, "rejected");
+        assert_eq!(participation(&ctx, &holder_id).await.status, "revoked");
         for id in &pending {
             assert_eq!(
                 participation(&ctx, id).await.status,
@@ -1595,7 +1666,7 @@ async fn cr_a16_manual_add_from_rejected_cancelled_and_approved_speaker() {
                 reply(
                     request
                         .post(&format!("/api/v1/admin/events/{event}/attendees"))
-                        .authorization_bearer(&admin_token)
+                        .with_session(&admin_token)
                         .json(&json!({"user_id": user_pid.to_string()}))
                         .await,
                 )
@@ -1683,7 +1754,7 @@ async fn cr_a16_manual_add_from_rejected_cancelled_and_approved_speaker() {
         let finalize = reply(
             request
                 .post(&format!("/api/v1/admin/events/{event}/finalize"))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({"reject_all_pending": false}))
                 .await,
         )

@@ -12,9 +12,10 @@ use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    by_email, create_legacy_verified_user, create_manual_verified_user, create_user, login,
-    plant_ownership_token, plant_reset_token, plant_verification_token, reload,
-    request_was_accepted_seconds_ago, TEST_PASSWORD,
+    by_email, create_legacy_verified_user, create_manual_verified_user, create_session_for_user,
+    create_user, guest_post, login, plant_ownership_token, plant_reset_token,
+    plant_verification_token, reload, request_was_accepted_seconds_ago, TestRequestSessionExt,
+    TEST_PASSWORD,
 };
 
 fn json_body(text: &str) -> Value {
@@ -22,7 +23,7 @@ fn json_body(text: &str) -> Value {
 }
 
 async fn post(request: &TestServer, path: &str, body: Value) -> (u16, String) {
-    let response = request.post(path).json(&body).await;
+    let response = guest_post(request, path, &body).await;
     (response.status_code().as_u16(), response.text())
 }
 
@@ -483,7 +484,7 @@ async fn tc_auth_01_login_with_unverified_email_is_403() {
 
 #[tokio::test]
 #[serial]
-async fn login_returns_token_and_public_user_view() {
+async fn login_returns_csrf_cookie_and_public_user_view() {
     request::<App, _, _>(|request, ctx| async move {
         let user = create_user(&ctx, "ok@example.com", TEST_PASSWORD, true).await;
         let result = post(
@@ -494,8 +495,11 @@ async fn login_returns_token_and_public_user_view() {
         .await;
         assert_eq!(result.0, 200, "{}", result.1);
         let body = json_body(&result.1);
-        assert!(body["access_token"].as_str().unwrap().split('.').count() == 3);
-        assert_eq!(body["token_type"], "Bearer");
+        assert!(body.get("access_token").is_none());
+        assert!(body.get("refresh_token").is_none());
+        assert!(body["csrf_token"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("a.")));
         assert_eq!(body["expires_in"], 86400);
         let view = body["user"].as_object().unwrap();
         assert_eq!(view["id"], user.pid.to_string());
@@ -704,10 +708,7 @@ async fn tc_auth_03_old_token_is_revoked_by_password_reset() {
     request::<App, _, _>(|request, ctx| async move {
         let user = create_user(&ctx, "victim@example.com", TEST_PASSWORD, true).await;
         let old_token = login(&request, "victim@example.com", TEST_PASSWORD).await;
-        let me = request
-            .get("/api/v1/me")
-            .authorization_bearer(&old_token)
-            .await;
+        let me = request.get("/api/v1/me").with_session(&old_token).await;
         assert_eq!(me.status_code(), 200);
 
         let raw = plant_reset_token(&ctx, &user, 5).await;
@@ -721,10 +722,7 @@ async fn tc_auth_03_old_token_is_revoked_by_password_reset() {
         assert_eq!(result.0, 200, "{}", result.1);
         assert_eq!(json_body(&result.1)["message"], "password_reset");
 
-        let me = request
-            .get("/api/v1/me")
-            .authorization_bearer(&old_token)
-            .await;
+        let me = request.get("/api/v1/me").with_session(&old_token).await;
         assert_eq!(me.status_code(), 401);
         assert_eq!(json_body(&me.text())["error"], "unauthorized");
 
@@ -838,7 +836,7 @@ async fn logout_all_revokes_every_token() {
 
         let response = request
             .post("/api/v1/auth/logout-all")
-            .authorization_bearer(&first)
+            .with_session(&first)
             .await;
         assert_eq!(response.status_code(), 204);
         assert!(response.text().is_empty());
@@ -847,12 +845,12 @@ async fn logout_all_revokes_every_token() {
             user.token_version + 1
         );
 
-        for token in [&first, &second] {
-            let me = request.get("/api/v1/me").authorization_bearer(token).await;
+        for session in [&first, &second] {
+            let me = request.get("/api/v1/me").with_session(session).await;
             assert_eq!(me.status_code(), 401);
         }
         let fresh = login(&request, "everywhere@example.com", TEST_PASSWORD).await;
-        let me = request.get("/api/v1/me").authorization_bearer(&fresh).await;
+        let me = request.get("/api/v1/me").with_session(&fresh).await;
         assert_eq!(me.status_code(), 200);
     })
     .await;
@@ -862,7 +860,11 @@ async fn logout_all_revokes_every_token() {
 #[serial]
 async fn logout_all_requires_authentication() {
     request::<App, _, _>(|request, _ctx| async move {
-        let response = request.post("/api/v1/auth/logout-all").await;
+        let guest = crate::support::fetch_guest_csrf(&request).await;
+        let response = request
+            .post("/api/v1/auth/logout-all")
+            .with_guest_csrf(&guest)
+            .await;
         assert_eq!(response.status_code(), 401);
         assert_eq!(json_body(&response.text())["error"], "unauthorized");
     })
@@ -875,6 +877,7 @@ async fn logout_all_requires_authentication() {
 #[serial]
 async fn starter_and_magic_link_routes_are_removed() {
     request::<App, _, _>(|request, _ctx| async move {
+        let guest = crate::support::fetch_guest_csrf(&request).await;
         for (method, path) in [
             ("POST", "/api/auth/register"),
             ("POST", "/api/auth/login"),
@@ -889,7 +892,11 @@ async fn starter_and_magic_link_routes_are_removed() {
             let response = if method == "GET" {
                 request.get(path).await
             } else {
-                request.post(path).json(&json!({})).await
+                request
+                    .post(path)
+                    .with_guest_csrf(&guest)
+                    .json(&json!({}))
+                    .await
             };
             assert_eq!(response.status_code(), 404, "{method} {path}");
         }
@@ -918,26 +925,23 @@ async fn invalid_tokens_get_the_error_detail_shape() {
         assert_eq!(garbage.status_code(), 401);
         assert_eq!(json_body(&garbage.text())["error"], "unauthorized");
 
-        // A well-signed token without the `tv` claim is not accepted.
-        let jwt_config = ctx.config.get_jwt_config().unwrap();
-        let no_tv = loco_rs::auth::jwt::JWT::new(&jwt_config.secret)
-            .generate_token(3600, user.pid.to_string(), serde_json::Map::new())
-            .unwrap();
-        let response = request.get("/api/v1/me").authorization_bearer(&no_tv).await;
-        assert_eq!(response.status_code(), 401);
-        assert_eq!(json_body(&response.text())["error"], "unauthorized");
-
-        // `tv` of the wrong type is not accepted either.
-        let mut claims = serde_json::Map::new();
-        claims.insert("tv".to_string(), json!("0"));
-        let wrong_type = loco_rs::auth::jwt::JWT::new(&jwt_config.secret)
-            .generate_token(3600, user.pid.to_string(), claims)
-            .unwrap();
-        let response = request
+        // Unknown / tampered session cookie is not accepted.
+        let bad_cookie = request
             .get("/api/v1/me")
-            .authorization_bearer(&wrong_type)
+            .add_header("cookie", "eh_session=not-a-valid-opaque-secret")
             .await;
-        assert_eq!(response.status_code(), 401);
+        assert_eq!(bad_cookie.status_code(), 401);
+        assert_eq!(json_body(&bad_cookie.text())["error"], "unauthorized");
+
+        // Valid DB session cookie works; once revoked directly it is 401.
+        let direct_sess = create_session_for_user(&ctx, &user).await;
+        let ok = request.get("/api/v1/me").with_session(&direct_sess).await;
+        assert_eq!(ok.status_code(), 200);
+        event_platform::models::user_sessions::revoke_all_for_user(&ctx.db, user.id, "test")
+            .await
+            .unwrap();
+        let after = request.get("/api/v1/me").with_session(&direct_sess).await;
+        assert_eq!(after.status_code(), 401);
     })
     .await;
 }

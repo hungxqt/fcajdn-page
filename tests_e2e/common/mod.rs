@@ -22,28 +22,68 @@ use uuid::Uuid;
 pub const TEST_PASSWORD_HASH: &str =
     "$argon2id$v=19$m=19456,t=2,p=1$ETQBx4rTgNAZhSaeYZKOZg$eYTdH26CRT6nUJtacLDEboP0li6xUwUF/q5nSlQ8uuc";
 
-/// Test user details including authentication token.
+pub const TEST_ORIGIN: &str = "http://localhost:3000";
+
+/// Cookie + CSRF session credentials for an authenticated E2E user.
+#[derive(Debug, Clone)]
+pub struct TestSession {
+    pub cookie_name: String,
+    pub secret: String,
+    pub csrf_token: String,
+}
+
+impl TestSession {
+    #[must_use]
+    pub fn cookie_value(&self) -> String {
+        format!("{}={}", self.cookie_name, self.secret)
+    }
+}
+
+/// Guest pre-auth CSRF cookie + synchronizer token for unauthenticated state-changing requests.
+#[derive(Debug, Clone)]
+pub struct GuestCsrf {
+    pub cookie_name: String,
+    pub pre_id: String,
+    pub csrf_token: String,
+}
+
+pub trait TestRequestSessionExt {
+    #[must_use]
+    fn with_session(self, session: &TestSession) -> Self;
+    #[must_use]
+    fn with_guest_csrf(self, guest: &GuestCsrf) -> Self;
+}
+
+impl TestRequestSessionExt for axum_test::TestRequest {
+    fn with_session(self, session: &TestSession) -> Self {
+        self.add_header("cookie", session.cookie_value())
+            .add_header("origin", TEST_ORIGIN)
+            .add_header("x-csrf-token", session.csrf_token.clone())
+    }
+
+    fn with_guest_csrf(self, guest: &GuestCsrf) -> Self {
+        self.add_header("cookie", format!("{}={}", guest.cookie_name, guest.pre_id))
+            .add_header("origin", TEST_ORIGIN)
+            .add_header("x-csrf-token", guest.csrf_token.clone())
+    }
+}
+
+/// Test user details including HttpOnly session cookie + CSRF token handle.
 #[derive(Debug, Clone)]
 pub struct TestUser {
     pub id: i64,
     pub pid: Uuid,
     pub email: String,
     pub role: String,
-    pub token: String,
+    pub session: TestSession,
 }
 
 impl TestUser {
-    /// Returns the Authorization header string: `Bearer <token>`
+    /// Returns the `Cookie: <name>=<secret>` header string for raw header assertions.
     #[must_use]
-    pub fn auth_header(&self) -> String {
-        auth_header(&self.token)
+    pub fn cookie_header(&self) -> String {
+        self.session.cookie_value()
     }
-}
-
-/// Formats an Authorization header value.
-#[must_use]
-pub fn auth_header(token: &str) -> String {
-    format!("Bearer {token}")
 }
 
 /// Boots the test application and runs the given test callback.
@@ -55,9 +95,60 @@ where
     request::<App, _, _>(test_fn).await;
 }
 
+pub async fn fetch_guest_csrf(server: &TestServer) -> GuestCsrf {
+    let response = server.get("/api/v1/auth/csrf").await;
+    assert_eq!(
+        response.status_code(),
+        StatusCode::OK,
+        "GET /api/v1/auth/csrf failed: {}",
+        response.text()
+    );
+    let set_cookies: Vec<String> = response
+        .headers()
+        .get_all(axum::http::header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(str::to_string))
+        .collect();
+    let pre_id = set_cookies
+        .iter()
+        .find(|raw| raw.starts_with("eh_csrf_pre="))
+        .and_then(|raw| raw.split(';').next())
+        .and_then(|pair| pair.split_once('='))
+        .map(|(_, val)| val.to_string())
+        .expect("missing eh_csrf_pre cookie");
+    let body: Value = serde_json::from_str(&response.text()).expect("csrf body");
+    GuestCsrf {
+        cookie_name: "eh_csrf_pre".to_string(),
+        pre_id,
+        csrf_token: body["csrf_token"].as_str().expect("csrf_token").to_string(),
+    }
+}
+
+/// Inserts an active server-side session for `user` in Postgres with `ttl_seconds` validity.
+pub async fn create_session_for_user(
+    ctx: &AppContext,
+    user: &UserModel,
+    ttl_seconds: u64,
+) -> TestSession {
+    let settings = event_platform::settings::AppSettings::from_config(&ctx.config)
+        .expect("app settings from config");
+    let created = event_platform::models::user_sessions::create(&ctx.db, user.id, ttl_seconds)
+        .await
+        .expect("insert E2E user_session");
+    let csrf_token = event_platform::services::csrf::issue_session_token(
+        settings.auth_session.csrf_secret.expose(),
+        created.session.pid,
+    );
+    TestSession {
+        cookie_name: settings.auth_session.cookie_name,
+        secret: created.raw_token.expose().to_string(),
+        csrf_token,
+    }
+}
+
 /// Creates a test user directly in the database with the requested platform role (`user` or `admin`)
-/// and generates a valid JWT token.
-pub async fn create_user(ctx: &AppContext, role: &str) -> (UserModel, String) {
+/// and creates a valid server-side session + CSRF handle.
+pub async fn create_user(ctx: &AppContext, role: &str) -> (UserModel, TestSession) {
     let rand_id = Uuid::new_v4();
     let email = format!("test_{}@example.com", &rand_id.to_string()[..8]);
     let name = format!("Test User {}", &rand_id.to_string()[..8]);
@@ -84,31 +175,20 @@ pub async fn create_user(ctx: &AppContext, role: &str) -> (UserModel, String) {
         .await
         .expect("failed to insert test user");
 
-    let auth_config = ctx
-        .config
-        .auth
-        .as_ref()
-        .expect("missing auth config in test context");
-    let jwt = auth_config
-        .jwt
-        .as_ref()
-        .expect("missing jwt config in auth config");
-    let token = user
-        .generate_jwt(&jwt.secret, jwt.expiration)
-        .expect("failed to generate JWT for test user");
+    let session = create_session_for_user(ctx, &user, 86_400).await;
 
-    (user, token)
+    (user, session)
 }
 
 /// Creates a test user and returns a structured [`TestUser`].
 pub async fn create_test_user(ctx: &AppContext, role: &str) -> TestUser {
-    let (user, token) = create_user(ctx, role).await;
+    let (user, session) = create_user(ctx, role).await;
     TestUser {
         id: user.id,
         pid: user.pid,
         email: user.email,
         role: user.role,
-        token,
+        session,
     }
 }
 
@@ -204,12 +284,12 @@ impl CreateTestEventParams {
 /// Attempts the v1.3 endpoint `/api/v1/admin/events` first; falls back to `/api/v1/events` if not mounted.
 pub async fn create_draft_event(
     server: &TestServer,
-    admin_token: &str,
+    admin_session: &TestSession,
     params: &CreateTestEventParams,
 ) -> TestResponse {
     let res = server
         .post("/api/v1/admin/events")
-        .authorization_bearer(admin_token)
+        .with_session(admin_session)
         .json(params)
         .await;
 
@@ -218,7 +298,7 @@ pub async fn create_draft_event(
     {
         server
             .post("/api/v1/events")
-            .authorization_bearer(admin_token)
+            .with_session(admin_session)
             .json(params)
             .await
     } else {
@@ -231,23 +311,17 @@ pub async fn create_draft_event(
 /// falls back to `/api/v1/events/{event_pid}/publish` if not mounted.
 pub async fn publish_event(
     server: &TestServer,
-    admin_token: &str,
+    admin_session: &TestSession,
     event_pid: &str,
 ) -> TestResponse {
     let admin_url = format!("/api/v1/admin/events/{event_pid}/publish");
-    let res = server
-        .post(&admin_url)
-        .authorization_bearer(admin_token)
-        .await;
+    let res = server.post(&admin_url).with_session(admin_session).await;
 
     if res.status_code() == StatusCode::NOT_FOUND
         || res.status_code() == StatusCode::METHOD_NOT_ALLOWED
     {
         let legacy_url = format!("/api/v1/events/{event_pid}/publish");
-        server
-            .post(&legacy_url)
-            .authorization_bearer(admin_token)
-            .await
+        server.post(&legacy_url).with_session(admin_session).await
     } else {
         res
     }
@@ -256,10 +330,10 @@ pub async fn publish_event(
 /// Creates a published event and returns its UUID string along with the publish response.
 pub async fn create_published_event(
     server: &TestServer,
-    admin_token: &str,
+    admin_session: &TestSession,
     params: &CreateTestEventParams,
 ) -> (String, TestResponse) {
-    let draft_res = create_draft_event(server, admin_token, params).await;
+    let draft_res = create_draft_event(server, admin_session, params).await;
     assert_status_code(&draft_res, 201);
 
     let draft_json: Value = draft_res.json();
@@ -268,7 +342,7 @@ pub async fn create_published_event(
         .expect("missing id in event create response")
         .to_string();
 
-    let publish_res = publish_event(server, admin_token, &event_pid).await;
+    let publish_res = publish_event(server, admin_session, &event_pid).await;
     (event_pid, publish_res)
 }
 
@@ -276,99 +350,115 @@ pub async fn create_published_event(
 // Request Helpers
 // ---------------------------------------------------------------------------------------------
 
-/// Sends a GET request to the test server with an optional bearer token.
-pub async fn send_get(server: &TestServer, path: &str, token: Option<&str>) -> TestResponse {
+/// Sends a GET request to the test server with an optional session cookie.
+pub async fn send_get(
+    server: &TestServer,
+    path: &str,
+    session: Option<&TestSession>,
+) -> TestResponse {
     let mut req = server.get(path);
-    if let Some(t) = token {
-        req = req.authorization_bearer(t);
+    if let Some(s) = session {
+        req = req.with_session(s);
     }
     req.await
 }
 
-/// Sends a POST request to the test server with a JSON body and an optional bearer token.
+/// Sends a POST request to the test server with a JSON body and session/guest CSRF headers.
 pub async fn send_post<T: Serialize>(
     server: &TestServer,
     path: &str,
     body: &T,
-    token: Option<&str>,
+    session: Option<&TestSession>,
 ) -> TestResponse {
-    let mut req = server.post(path).json(body);
-    if let Some(t) = token {
-        req = req.authorization_bearer(t);
-    }
-    req.await
+    let req = if let Some(s) = session {
+        server.post(path).with_session(s)
+    } else {
+        let guest = fetch_guest_csrf(server).await;
+        server.post(path).with_guest_csrf(&guest)
+    };
+    req.json(body).await
 }
 
-/// Sends a PATCH request to the test server with a JSON body and an optional bearer token.
+/// Sends a PATCH request to the test server with a JSON body and session/guest CSRF headers.
 pub async fn send_patch<T: Serialize>(
     server: &TestServer,
     path: &str,
     body: &T,
-    token: Option<&str>,
+    session: Option<&TestSession>,
 ) -> TestResponse {
-    let mut req = server.patch(path).json(body);
-    if let Some(t) = token {
-        req = req.authorization_bearer(t);
-    }
-    req.await
+    let req = if let Some(s) = session {
+        server.patch(path).with_session(s)
+    } else {
+        let guest = fetch_guest_csrf(server).await;
+        server.patch(path).with_guest_csrf(&guest)
+    };
+    req.json(body).await
 }
 
-/// Sends a PUT request to the test server with a JSON body and an optional bearer token.
+/// Sends a PUT request to the test server with a JSON body and session/guest CSRF headers.
 pub async fn send_put<T: Serialize>(
     server: &TestServer,
     path: &str,
     body: &T,
-    token: Option<&str>,
+    session: Option<&TestSession>,
 ) -> TestResponse {
-    let mut req = server.put(path).json(body);
-    if let Some(t) = token {
-        req = req.authorization_bearer(t);
-    }
+    let req = if let Some(s) = session {
+        server.put(path).with_session(s)
+    } else {
+        let guest = fetch_guest_csrf(server).await;
+        server.put(path).with_guest_csrf(&guest)
+    };
+    req.json(body).await
+}
+
+/// Sends a DELETE request to the test server with session/guest CSRF headers.
+pub async fn send_delete(
+    server: &TestServer,
+    path: &str,
+    session: Option<&TestSession>,
+) -> TestResponse {
+    let req = if let Some(s) = session {
+        server.delete(path).with_session(s)
+    } else {
+        let guest = fetch_guest_csrf(server).await;
+        server.delete(path).with_guest_csrf(&guest)
+    };
     req.await
 }
 
-/// Sends a DELETE request to the test server with an optional bearer token.
-pub async fn send_delete(server: &TestServer, path: &str, token: Option<&str>) -> TestResponse {
-    let mut req = server.delete(path);
-    if let Some(t) = token {
-        req = req.authorization_bearer(t);
-    }
-    req.await
-}
-
-/// Ergonomic test client holding an optional auth token for repeated requests.
+/// Ergonomic test client holding an optional HttpOnly session + CSRF handle for repeated requests.
 pub struct TestClient<'a> {
     server: &'a TestServer,
-    token: Option<String>,
+    session: Option<TestSession>,
 }
 
 impl<'a> TestClient<'a> {
     #[must_use]
-    pub fn new(server: &'a TestServer, token: Option<&str>) -> Self {
+    pub fn new(server: &'a TestServer, session: Option<&TestSession>) -> Self {
         Self {
             server,
-            token: token.map(ToString::to_string),
+            session: session.cloned(),
         }
     }
 
     pub async fn get(&self, path: &str) -> TestResponse {
-        send_get(self.server, path, self.token.as_deref()).await
+        send_get(self.server, path, self.session.as_ref()).await
     }
 
     pub async fn post<T: Serialize>(&self, path: &str, body: &T) -> TestResponse {
-        send_post(self.server, path, body, self.token.as_deref()).await
+        send_post(self.server, path, body, self.session.as_ref()).await
     }
 
     pub async fn patch<T: Serialize>(&self, path: &str, body: &T) -> TestResponse {
-        send_patch(self.server, path, body, self.token.as_deref()).await
+        send_patch(self.server, path, body, self.session.as_ref()).await
     }
 
     pub async fn put<T: Serialize>(&self, path: &str, body: &T) -> TestResponse {
-        send_put(self.server, path, body, self.token.as_deref()).await
+        send_put(self.server, path, body, self.session.as_ref()).await
     }
 
     pub async fn delete(&self, path: &str) -> TestResponse {
-        send_delete(self.server, path, self.token.as_deref()).await
+        send_delete(self.server, path, self.session.as_ref()).await
     }
 }
 
@@ -446,12 +536,16 @@ pub fn apply_body() -> Value {
 }
 
 /// Submits an attendee application (API-17) with a valid `reason`.
-pub async fn apply_registration(server: &TestServer, event_pid: &str, token: &str) -> TestResponse {
+pub async fn apply_registration(
+    server: &TestServer,
+    event_pid: &str,
+    session: &TestSession,
+) -> TestResponse {
     send_post(
         server,
         &format!("/api/v1/events/{event_pid}/registrations"),
         &apply_body(),
-        Some(token),
+        Some(session),
     )
     .await
 }
@@ -460,13 +554,13 @@ pub async fn apply_registration(server: &TestServer, event_pid: &str, token: &st
 pub async fn cancel_registration(
     server: &TestServer,
     registration_id: &str,
-    token: &str,
+    session: &TestSession,
 ) -> TestResponse {
     send_post(
         server,
         &format!("/api/v1/me/registrations/{registration_id}/cancel"),
         &json!({}),
-        Some(token),
+        Some(session),
     )
     .await
 }
@@ -475,13 +569,13 @@ pub async fn cancel_registration(
 pub async fn approve_registration(
     server: &TestServer,
     registration_id: &str,
-    admin_token: &str,
+    admin_session: &TestSession,
 ) -> TestResponse {
     send_post(
         server,
         &format!("/api/v1/admin/registrations/{registration_id}/approve"),
         &json!({}),
-        Some(admin_token),
+        Some(admin_session),
     )
     .await
 }
@@ -490,37 +584,36 @@ pub async fn approve_registration(
 pub async fn reject_registration(
     server: &TestServer,
     registration_id: &str,
-    admin_token: &str,
+    admin_session: &TestSession,
     review_note: &str,
 ) -> TestResponse {
     send_post(
         server,
         &format!("/api/v1/admin/registrations/{registration_id}/reject"),
         &json!({ "review_note": review_note }),
-        Some(admin_token),
+        Some(admin_session),
     )
     .await
 }
 
-/// Applies (asserting `201 pending`) and returns the registration id.
 /// Approves a pending application past the `N` target or room limit (API-50 with
 /// `confirm_over_limit`).
 pub async fn approve_registration_confirmed(
     server: &TestServer,
     registration_id: &str,
-    admin_token: &str,
+    admin_session: &TestSession,
 ) -> TestResponse {
     send_post(
         server,
         &format!("/api/v1/admin/registrations/{registration_id}/approve"),
         &json!({ "confirm_over_limit": true }),
-        Some(admin_token),
+        Some(admin_session),
     )
     .await
 }
 
-pub async fn apply_pending(server: &TestServer, event_pid: &str, token: &str) -> String {
-    let res = apply_registration(server, event_pid, token).await;
+pub async fn apply_pending(server: &TestServer, event_pid: &str, session: &TestSession) -> String {
+    let res = apply_registration(server, event_pid, session).await;
     assert_status_code(&res, 201);
     let body: Value = res.json();
     assert_eq!(
@@ -533,16 +626,16 @@ pub async fn apply_pending(server: &TestServer, event_pid: &str, token: &str) ->
         .to_string()
 }
 
-/// Applies and has `admin_token` approve it (asserting `201 pending` then `200 registered`);
-/// returns the registration id. `admin_token` must belong to an Admin other than the applicant.
+/// Applies and has `admin_session` approve it (asserting `201 pending` then `200 registered`);
+/// returns the registration id. `admin_session` must belong to an Admin other than the applicant.
 pub async fn apply_and_approve(
     server: &TestServer,
     event_pid: &str,
-    user_token: &str,
-    admin_token: &str,
+    user_session: &TestSession,
+    admin_session: &TestSession,
 ) -> String {
-    let id = apply_pending(server, event_pid, user_token).await;
-    let res = approve_registration(server, &id, admin_token).await;
+    let id = apply_pending(server, event_pid, user_session).await;
+    let res = approve_registration(server, &id, admin_session).await;
     assert_status_code(&res, 200);
     let body: Value = res.json();
     assert_eq!(body["status"], "registered", "API-50 confirms the seat");

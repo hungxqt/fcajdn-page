@@ -6,7 +6,9 @@ use loco_rs::testing::prelude::*;
 use serde_json::{json, Value};
 use serial_test::serial;
 
-use crate::support::{create_admin, create_user, insert_event, login, TEST_PASSWORD};
+use crate::support::{
+    create_admin, create_user, insert_event, login, TestRequestSessionExt, TEST_PASSWORD,
+};
 
 const RETIRED_KEYS: [&str; 8] = [
     "waitlist",
@@ -103,14 +105,14 @@ async fn retired_waitlist_capacity_and_extra_slot_routes_are_404() {
             ),
         ];
         for (method, path, body) in cases {
-            for token in [&admin_token, &user_token] {
+            for session in [&admin_token, &user_token] {
                 let builder = match method {
                     "GET" => request.get(&path),
                     "POST" => request.post(&path).json(&body),
                     "PATCH" => request.patch(&path).json(&body),
                     other => panic!("method {other}"),
                 };
-                let response = builder.authorization_bearer(token).await;
+                let response = builder.with_session(session).await;
                 assert_eq!(
                     response.status_code(),
                     404,
@@ -137,10 +139,10 @@ async fn live_payloads_carry_no_retired_key() {
         let event = insert_event(&ctx, admin.id, "published", &[("capacity", "1")]).await;
 
         let mut registration_ids = Vec::new();
-        for token in [&user_token, &second_token] {
+        for session in [&user_token, &second_token] {
             let response = request
                 .post(&format!("/api/v1/events/{event}/registrations"))
-                .authorization_bearer(token)
+                .with_session(session)
                 .json(&json!({ "reason": "I want to learn practical cloud skills." }))
                 .await;
             assert_eq!(response.status_code(), 201, "{}", response.text());
@@ -154,7 +156,7 @@ async fn live_payloads_carry_no_retired_key() {
                 "/api/v1/admin/registrations/{}/approve",
                 registration_ids[0]
             ))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_eq!(approved.status_code(), 200, "{}", approved.text());
 
@@ -189,8 +191,8 @@ async fn live_payloads_carry_no_retired_key() {
         for (path, who) in paths.drain(..) {
             let mut builder = request.get(&path);
             match who {
-                "admin" => builder = builder.authorization_bearer(&admin_token),
-                "user" => builder = builder.authorization_bearer(&user_token),
+                "admin" => builder = builder.with_session(&admin_token),
+                "user" => builder = builder.with_session(&user_token),
                 _ => {}
             }
             let response = builder.await;

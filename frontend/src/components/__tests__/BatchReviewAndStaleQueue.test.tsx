@@ -1,11 +1,17 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { AdminRegistrationsQueuePage } from '../../pages/admin/AdminRegistrationsQueuePage';
 
+beforeEach(() => {
+  setCsrfToken('csrf-admin');
+});
+
 afterEach(() => {
   cleanup();
+  clearCsrfToken();
   vi.restoreAllMocks();
 });
 

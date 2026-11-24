@@ -3,4 +3,4 @@
 /**
  * Status & capacity summary of `GET /api/v1/admin/events/{id}/registrations` (API-36, design 8.6.6, 8.24.2).
  */
-export type AttendeeSummaryView = { pending: number, registered: number, checked_in: number, rejected: number, cancelled: number, capacity: number, seats_remaining: number, stale_pending_count: number, };
+export type AttendeeSummaryView = { pending: number, registered: number, checked_in: number, rejected: number, cancelled: number, revoked: number, capacity: number, seats_remaining: number, stale_pending_count: number, };

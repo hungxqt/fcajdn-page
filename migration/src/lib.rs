@@ -55,6 +55,8 @@ mod m20261121_000001_allow_admin_revocation_tracking;
 mod m20261121_000002_allow_revoked_cancel_timestamp;
 mod m20261121_000003_preserve_speaker_withdrawal_timestamps;
 mod m20261122_141653_curated_registration_phase2_contract;
+mod m20261123_121327_add_attendee_revoked_status;
+mod m20261123_163915_user_sessions;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -113,6 +115,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20262005_000001_add_knowledge_hub_and_certificates::Migration),
             Box::new(m20262006_000001_add_http_rate_limits::Migration),
             Box::new(m20262007_000001_add_event_intake_questions::Migration),
+            Box::new(m20261123_121327_add_attendee_revoked_status::Migration),
+            Box::new(m20261123_163915_user_sessions::Migration),
             // inject-above (do not remove this comment)
         ]
     }

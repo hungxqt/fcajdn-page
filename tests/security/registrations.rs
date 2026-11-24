@@ -18,7 +18,10 @@ use serde_json::{json, Value};
 use serial_test::serial;
 use uuid::Uuid;
 
-use crate::support::{create_admin, create_user, insert_event, login, row, TEST_PASSWORD};
+use crate::support::{
+    create_admin, create_user, fetch_guest_csrf, insert_event, login, row, TestRequestSessionExt,
+    TestSession, TEST_PASSWORD,
+};
 
 const EVENTS: &str = "/api/v1/events";
 const ADMIN_EVENTS: &str = "/api/v1/admin/events";
@@ -42,7 +45,7 @@ async fn send(
     request: &TestServer,
     method: &str,
     path: &str,
-    token: Option<&str>,
+    session: Option<&TestSession>,
     body: Option<&Value>,
 ) -> Answer {
     let mut req = match method {
@@ -50,8 +53,11 @@ async fn send(
         "POST" => request.post(path),
         other => panic!("method {other}"),
     };
-    if let Some(token) = token {
-        req = req.authorization_bearer(token);
+    if let Some(session) = session {
+        req = req.with_session(session);
+    } else if method != "GET" {
+        let guest = fetch_guest_csrf(request).await;
+        req = req.with_guest_csrf(&guest);
     }
     if let Some(body) = body {
         req = req.json(body);
@@ -63,23 +69,23 @@ async fn send(
     }
 }
 
-async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
+async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, TestSession) {
     let user = create_user(ctx, email, TEST_PASSWORD, true).await;
     (user, login(request, email, TEST_PASSWORD).await)
 }
 
-async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
+async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, TestSession) {
     let user = create_admin(ctx, email).await;
     (user, login(request, email, TEST_PASSWORD).await)
 }
 
 /// Submit an attendee application through the API; returns the registration id (`pending`).
-async fn register(request: &TestServer, token: &str, event: &str) -> String {
+async fn register(request: &TestServer, session: &TestSession, event: &str) -> String {
     let answer = send(
         request,
         "POST",
         &format!("{EVENTS}/{event}/registrations"),
-        Some(token),
+        Some(session),
         Some(&json!({ "reason": "Attending for production security review." })),
     )
     .await;
@@ -88,12 +94,12 @@ async fn register(request: &TestServer, token: &str, event: &str) -> String {
 }
 
 /// Approve a pending attendee application through API-50.
-async fn approve_reg(request: &TestServer, admin_token: &str, reg_id: &str) {
+async fn approve_reg(request: &TestServer, admin_session: &TestSession, reg_id: &str) {
     let answer = send(
         request,
         "POST",
         &format!("/api/v1/admin/registrations/{reg_id}/approve"),
-        Some(admin_token),
+        Some(admin_session),
         None,
     )
     .await;
@@ -264,7 +270,7 @@ async fn attendee_email_is_visible_to_admins_only() {
             assert_eq!(item["attendee"]["email"], ATTENDEE_EMAIL);
         }
 
-        let routes: Vec<(&str, String, &str)> = vec![
+        let routes: Vec<(&str, String, &TestSession)> = vec![
             ("GET", list.clone(), &other_token),
             ("GET", list.clone(), &attendee_token),
             ("GET", format!("{EVENTS}/{event}"), &other_token),
@@ -510,7 +516,7 @@ async fn submitted_text_is_never_echoed() {
         let too_long_note = json!({"review_note": format!("{MARKER}{}", "a".repeat(1005))});
 
         let attendees = format!("{ADMIN_EVENTS}/{event}/registrations");
-        let cases: Vec<(String, &str, Option<&str>, Option<&Value>)> = vec![
+        let cases: Vec<(String, &str, Option<&TestSession>, Option<&Value>)> = vec![
             (format!("{MINE}?status={MARKER}"), "GET", Some(&token), None),
             (format!("{MINE}?time={MARKER}"), "GET", Some(&token), None),
             (
@@ -669,9 +675,9 @@ async fn tc_app_18_reason_and_review_note_never_leak_to_public_or_peers() {
 
         for (label, tok) in [
             ("guest", None),
-            ("owner_user", Some(u1_token.as_str())),
-            ("peer_user", Some(u2_token.as_str())),
-            ("admin", Some(owner_token.as_str())),
+            ("owner_user", Some(&u1_token)),
+            ("peer_user", Some(&u2_token)),
+            ("admin", Some(&owner_token)),
         ] {
             for path in [
                 EVENTS.to_string(),

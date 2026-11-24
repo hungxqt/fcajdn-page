@@ -16,7 +16,7 @@ import {
   validateHttpsProfileUrl,
   validateSpeakerBio,
 } from '../../lib/validation';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { PublicProgramItemView, SpeakerPortfolioView, UserView } from '../../types/api';
 
 const BASE_USER: UserView = {
@@ -61,10 +61,11 @@ function makeJsonResponse(body: unknown, status = 200): Response {
 
 describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfolio', () => {
   beforeEach(() => {
-    clearSession();
+    setCsrfToken('csrf-speaker');
   });
 
   afterEach(() => {
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 
@@ -189,7 +190,7 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
   });
 
   it('prefills speaker_bio on ApplyToSpeakPage, submits save_as_default_bio, and refreshes AuthContext', async () => {
-    saveSession('speaker-jwt', 3600);
+    setCsrfToken('csrf-speaker');
     let currentMe: UserView = { ...BASE_USER };
     const captured = {
       body: null as Record<string, unknown> | null,
@@ -554,7 +555,7 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
   });
 
   it('renders AdminSubmissionDetailPage applicant headline, bio, and sanitized https:// links', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {

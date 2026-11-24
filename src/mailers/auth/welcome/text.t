@@ -1,7 +1,14 @@
-Xin chào,
+Hi,
 
-Cảm ơn bạn đã đăng ký tài khoản. Hãy xác minh địa chỉ email bằng liên kết sau (có hiệu lực trong {{ ttl_hours }} giờ):
+Welcome to the FCAJ Da Nang community. Please verify your email address to finish creating your account.
 
+Verify your email:
 {{ link }}
 
-Nếu bạn không đăng ký tài khoản, hãy bỏ qua email này.
+This link is valid for {{ ttl_hours }} hours.
+
+If you didn't create an account, you can ignore this email. No account will be activated.
+
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
+
+FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang

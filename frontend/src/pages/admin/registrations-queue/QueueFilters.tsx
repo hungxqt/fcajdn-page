@@ -70,6 +70,7 @@ export function QueueFilters({ model }: { model: AdminRegistrationsQueueModel })
             <option value="pending">Pending review</option>
             <option value="registered">Approved</option>
             <option value="rejected">Rejected</option>
+            <option value="revoked">Revoked</option>
             <option value="cancelled">Canceled</option>
           </NativeSelect>
         </label>

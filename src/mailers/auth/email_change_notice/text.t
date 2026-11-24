@@ -1,7 +1,12 @@
-Xin chào,
+Hi,
 
-Hệ thống vừa ghi nhận một yêu cầu thay đổi địa chỉ email cho tài khoản của bạn. Một liên kết xác nhận đã được gửi tới địa chỉ email mới; địa chỉ email hiện tại của bạn sẽ vẫn được giữ nguyên cho tới khi thao tác xác nhận hoàn tất.
+We received a request to change the email address on your FCAJ Da Nang account. We sent a confirmation link to the new address. Your current address stays active until that link is used.
 
-Nếu bạn không thực hiện yêu cầu này, hãy truy cập ngay trang quản lý tài khoản để hủy yêu cầu đổi email, đổi mật khẩu và đăng xuất khỏi tất cả thiết bị:
+If this was you, no action is needed.
 
+If this wasn't you, open your account now. You can cancel the request, change your password and sign out of all devices:
 {{ link }}
+
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
+
+FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang

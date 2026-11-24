@@ -17,7 +17,8 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    create_admin, create_user, execute, insert_event, login, row, valid_event_body, TEST_PASSWORD,
+    create_admin, create_user, execute, fetch_guest_csrf, insert_event, login, row,
+    valid_event_body, TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 const BASE: &str = "/api/v1/admin/events";
@@ -33,7 +34,7 @@ async fn send(
     request: &TestServer,
     method: &str,
     path: &str,
-    token: &str,
+    token: &TestSession,
     body: Option<&Value>,
 ) -> (u16, Value) {
     let mut builder = match method {
@@ -42,7 +43,7 @@ async fn send(
         "DELETE" => request.delete(path),
         other => panic!("method {other}"),
     }
-    .authorization_bearer(token);
+    .with_session(token);
     if let Some(body) = body {
         builder = builder.json(body);
     }
@@ -50,15 +51,15 @@ async fn send(
     (response.status_code().as_u16(), json_body(&response.text()))
 }
 
-async fn post(request: &TestServer, token: &str, path: &str, body: &Value) -> (u16, Value) {
+async fn post(request: &TestServer, token: &TestSession, path: &str, body: &Value) -> (u16, Value) {
     send(request, "POST", path, token, Some(body)).await
 }
 
-async fn patch(request: &TestServer, token: &str, id: &str, body: &Value) -> (u16, Value) {
+async fn patch(request: &TestServer, token: &TestSession, id: &str, body: &Value) -> (u16, Value) {
     send(request, "PATCH", &format!("{BASE}/{id}"), token, Some(body)).await
 }
 
-async fn publish(request: &TestServer, token: &str, id: &str) -> (u16, Value) {
+async fn publish(request: &TestServer, token: &TestSession, id: &str) -> (u16, Value) {
     send(
         request,
         "POST",
@@ -69,7 +70,12 @@ async fn publish(request: &TestServer, token: &str, id: &str) -> (u16, Value) {
     .await
 }
 
-async fn cancel(request: &TestServer, token: &str, id: &str, reason: &Value) -> (u16, Value) {
+async fn cancel(
+    request: &TestServer,
+    token: &TestSession,
+    id: &str,
+    reason: &Value,
+) -> (u16, Value) {
     post(request, token, &format!("{BASE}/{id}/cancel"), reason).await
 }
 
@@ -98,14 +104,14 @@ async fn event_count(ctx: &AppContext) -> u64 {
     events::Entity::find().count(&ctx.db).await.unwrap()
 }
 
-async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
+async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, TestSession) {
     let user = create_admin(ctx, email).await;
     let token = login(request, email, TEST_PASSWORD).await;
     (user, token)
 }
 
 /// Create a draft through the API as `token` and return its id.
-async fn create_via_api(request: &TestServer, token: &str, body: &Value) -> String {
+async fn create_via_api(request: &TestServer, token: &TestSession, body: &Value) -> String {
     let (status, resp) = post(request, token, BASE, body).await;
     assert_eq!(status, 201, "{resp}");
     resp["id"].as_str().unwrap().to_string()
@@ -122,7 +128,7 @@ async fn admin_creates_a_draft() {
         let (user, token) = admin(&request, &ctx, "lan@example.com").await;
         let response = request
             .post(BASE)
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&valid_event_body())
             .await;
         assert_eq!(response.status_code(), 201, "{}", response.text());
@@ -610,7 +616,7 @@ async fn admin_reads_one_event_with_admin_numbers_drafts_included() {
 
         let response = request
             .get(&format!("{BASE}/{id}"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .await;
         assert_eq!(response.status_code(), 200, "{}", response.text());
         assert_eq!(
@@ -648,7 +654,7 @@ async fn reading_one_admin_event_requires_admin_and_an_existing_id() {
 
         let response = request
             .get(&format!("{BASE}/{id}"))
-            .authorization_bearer(&plain)
+            .with_session(&plain)
             .await;
         assert_eq!(response.status_code(), 403, "{}", response.text());
         assert_eq!(json_body(&response.text())["error"], "forbidden");
@@ -656,7 +662,7 @@ async fn reading_one_admin_event_requires_admin_and_an_existing_id() {
         let missing = "00000000-0000-4000-8000-000000000000";
         let response = request
             .get(&format!("{BASE}/{missing}"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .await;
         assert_eq!(response.status_code(), 404, "{}", response.text());
     })
@@ -1121,7 +1127,7 @@ async fn delete_events_in_all_statuses_and_exclude_from_lists() {
 
         let pre_admin_list = request
             .get("/api/v1/admin/events?page_size=50")
-            .authorization_bearer(&token)
+            .with_session(&token)
             .await;
         assert_eq!(pre_admin_list.status_code(), 200);
         let pre_admin_ids: Vec<String> = json_body(&pre_admin_list.text())["data"]
@@ -1140,7 +1146,7 @@ async fn delete_events_in_all_statuses_and_exclude_from_lists() {
         for (id, status_name, expected_audit_action) in &targets {
             let response = request
                 .delete(&format!("{BASE}/{id}"))
-                .authorization_bearer(&token)
+                .with_session(&token)
                 .await;
             assert_eq!(
                 response.status_code(),
@@ -1164,7 +1170,7 @@ async fn delete_events_in_all_statuses_and_exclude_from_lists() {
 
             let admin_list = request
                 .get("/api/v1/admin/events?page_size=50")
-                .authorization_bearer(&token)
+                .with_session(&token)
                 .await;
             assert_eq!(admin_list.status_code(), 200);
             let admin_ids: Vec<String> = json_body(&admin_list.text())["data"]
@@ -1187,7 +1193,7 @@ async fn delete_events_in_all_statuses_and_exclude_from_lists() {
                 .get(&format!(
                     "/api/v1/admin/audit-logs?action={expected_audit_action}&target_id={id}"
                 ))
-                .authorization_bearer(&token)
+                .with_session(&token)
                 .await;
             assert_eq!(audit_resp.status_code(), 200, "{}", audit_resp.text());
             let audits = json_body(&audit_resp.text())["data"]
@@ -1398,7 +1404,7 @@ async fn delete_populated_event_cascades_all_relations_retires_banner_and_keeps_
 
         let response = request
             .delete(&format!("{BASE}/{ev_pid}"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .await;
         assert_eq!(response.status_code(), 204, "{}", response.text());
 
@@ -1686,16 +1692,29 @@ async fn no_token_is_401_on_every_route() {
         let lan = create_admin(&ctx, "lan@example.com").await;
         let id = insert_event(&ctx, lan.id, "draft", &[]).await;
         let before = row(&ctx, &id).await;
+        let guest = fetch_guest_csrf(&request).await;
         let responses = [
-            request.post(BASE).json(&valid_event_body()).await,
+            request
+                .post(BASE)
+                .with_guest_csrf(&guest)
+                .json(&valid_event_body())
+                .await,
             request
                 .patch(&format!("{BASE}/{id}"))
+                .with_guest_csrf(&guest)
                 .json(&json!({"title": "No token"}))
                 .await,
-            request.delete(&format!("{BASE}/{id}")).await,
-            request.post(&format!("{BASE}/{id}/publish")).await,
+            request
+                .delete(&format!("{BASE}/{id}"))
+                .with_guest_csrf(&guest)
+                .await,
+            request
+                .post(&format!("{BASE}/{id}/publish"))
+                .with_guest_csrf(&guest)
+                .await,
             request
                 .post(&format!("{BASE}/{id}/cancel"))
+                .with_guest_csrf(&guest)
                 .json(&json!({"reason": "x"}))
                 .await,
         ];

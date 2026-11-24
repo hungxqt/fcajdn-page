@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
 import { ApplyToSpeakPage } from '../../pages/me/ApplyToSpeakPage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 
 const futureIso = (hoursOffset: number) => new Date(Date.now() + hoursOffset * 3600 * 1000).toISOString();
 
@@ -76,7 +76,7 @@ function mockApi(postPath: string, onPost: () => void) {
 
 describe('profile_incomplete handling', () => {
   beforeEach(() => {
-    saveSession('test-access', 3600);
+    setCsrfToken('csrf-test');
     localStorage.clear();
     mockUseAuth.mockReturnValue({ user: USER, loading: false, isAdmin: false });
   });
@@ -84,7 +84,7 @@ describe('profile_incomplete handling', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('registration modal asks only for the reason and shows who is registering', async () => {

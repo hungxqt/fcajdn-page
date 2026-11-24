@@ -31,7 +31,8 @@
 | v1.9 (Wave 1 — Lifecycle Features 1–5) | 2026-11-17 | **Implemented trên `main` (commit `0de172a`); bản ghi kiểm chứng cuối chưa được ghi lại trong tài liệu này (xem 0.17, 0.20, 16.12, 18.10)** *(bảo toàn nguyên vẹn trạng thái v1.3–v1.8 và cổng Phase 6)* | **5 tính năng vòng đời hậu v1.8**: **(F1) Email giao dịch vòng đời Speaker & Event**: `events.schedule_revision`, mở rộng 4 cặp outbox/email (`speaker_submission.received`, `speaker_submission.reviewed`, `event.cancelled`, `event.schedule_changed`) + lọc `status=all` & `notification_type` trên `API-47`; **(F2) Lịch trình phiên & Chia sẻ slide 2 bên (`ADR-022` an toàn)**: khung giờ/phòng/thứ tự trên `speaker_submissions`, `API-32` chặn `409 session_schedule_out_of_bounds`, tự động reset `admin_share_slides_approved = false` khi đổi/xóa tệp (`API-27/28`), mở rộng `API-16`/`21`/`24`/`38..41` + thêm `API-73..75`; **(F3) Xuất lịch `.ics` RFC 5545 & Nhắc lịch 24h**: `API-76` (`OptionalUser` + `can_view_online_url` + tải `Blob` có Bearer) + task lập lịch `enqueue_event_reminders` (mỗi 5 phút trên `(now + 60m, now + 24h]`, nâng tổng danh mục lên **11 loại thông báo**); **(F4) Lịch sử điểm danh & No-Show an toàn cutover cho Admin**: chỉ mục `ix_event_check_ins_user_time`, quy tắc `no_show_count` 4 điều kiện không dương tính giả + `API-77` & mở rộng `API-36`, `API-44`, `API-50..53`, `API-66`; **(F5) Đánh giá sự kiện & Phiên trình bày sau kết thúc**: bảng `event_feedbacks` & `speaker_session_feedbacks` (`ON DELETE RESTRICT`, `REVOKE DELETE`), ẩn danh tuyệt đối phía diễn giả (`BL-06`), chặn tự đánh giá bài nói của mình (`403 cannot_rate_own_session`), `API-78..83` (nâng tổng lên **83 endpoint nghiệp vụ**); `ADR-038..041`, `Q85..Q96`, `V84..V91` |
 | v1.10 (Waitlist Fairness, Normal Capacity Expansion & Targeted Extra Slots) | 2026-11-18 | **Retired (tính năng đã bị gỡ bởi v1.12, PR #38); trước đó Implemented trên `main` (commit `0de172a`; migration `m20261901`–`m20261902`); nhãn "Documentation-First" là nhãn lịch sử của đặc tả; bản ghi kiểm chứng cuối chưa được ghi lại (xem 0.18, 0.20, 16.13, 18.11)** *(thay thế có kiểm soát các điểm hổng của v1.7 ở 2.4.4/2.5/5.6/6.5.1/8.6.2/8.12/8.21, bảo toàn nguyên vẹn trạng thái v1.3–v1.9 và cổng Phase 6)* | **3 luồng công việc hợp nhất (Workstreams A, B, C)**: **(A) Khắc phục toàn bộ lỗ hổng công bằng & vận hành Waiting List**: bảo toàn vòng đời 2 bước `waitlisted → pending → registered` (0 ghế cho `waitlisted`/`pending`, vé QR & `online_url` chỉ cho `registered`/`approved`); **thứ tự ưu tiên FIFO xuyên suốt cả promote lẫn duyệt `API-50`** theo `(event_participations.registered_at ASC, id ASC)` giữa mọi đơn `pending` tranh sức chứa chung (chặn lách thứ tự ngầm bằng `409 approval_priority_violation` trừ khi `override_priority = true` + `override_reason`, lưu audit bất biến `attendee_approval_priority_audits`); **kế toán sức chứa hợp nhất** tách biệt `base_capacity` (`events.capacity`), `general_registered_count`, `extra_registered_count`, `allocated_extra_count` và cô lập tuyệt đối suất bổ sung khỏi `EventView` công khai, `API-17`/`65`/`41` và `auto_fifo`; chuẩn hóa 4 cơ chế promote (`auto_fifo`, `API-67`, `API-68` có ngưỡng trần & `confirm_over_capacity` / `409 over_capacity_confirmation_required`, `targeted_extra`); theo dõi đơn `pending` tồn đọng (`pending_since`, `pending_age_seconds`, `is_stalled`, cảnh báo vận hành `admin.stalled_pending_alert` không tự từ chối ứng viên); hết hạn phía backend nhất quán theo `now() < events.starts_at` tương thích dời lịch sự kiện (`API-32`); bổ sung trigger đối soát sau `API-45`/`API-46`/dời lịch và Loco task định kỳ idempotent `reconcile_waitlist` (nâng tổng lên **10 job scheduler**); **(B) Feature 1 — Điều chỉnh an toàn sức chứa thường (`API-84` & `API-32`)**: kiểm tra trần địa điểm (`409 capacity_exceeds_venue_limit`), chặn giảm dưới `general_registered_count`, ghi bảng audit bất biến `event_capacity_audits` và kích hoạt `auto_fifo` đồng bộ; **(C) Feature 2 — Cấp suất bổ sung đích danh (`event_extra_slot_allocations`, `API-85..88`)**: cấp đơn lẻ/hàng loạt cho `waitlisted` hoặc `pending` (kiểm tra FIFO theo lô, self-action `403`, không bao giờ xóa vật lý), tiêu thụ nguyên tử khi duyệt `API-50` (`capacity_source = 'targeted_extra'`), quy tắc thu hồi/hủy/từ chối/hủy sự kiện cô lập hoàn toàn không kích hoạt `auto_fifo` chung; nâng danh mục lên **88 endpoint nghiệp vụ (`API-01..88`)** và **13 loại thông báo**; migration `m20261901`–`m20261902`; `ADR-042..046`, `Q97..Q106`, `V92..V101` |
 | v1.11 (Wave 2 — Findings 6–14) | 2026-11-18 | **Implemented trên `main` (commit `0de172a`; Finding 13 tiếp tục ở `93a3249`); kết quả kiểm chứng cuối cùng của `@w2-backend`, `@w2-frontend`, `@w2-ci-deploy` chưa được ghi lại trong tài liệu này; số hiệu API trong chú thích mã nguồn lệch số hiệu trong tài liệu (bảng ánh xạ ở 0.20); xem 0.19, 16.14, 18.12** *(bảo toàn 100% thiết kế v1.9 `API-73..83` / `m20261801..1805` và v1.10 `API-84..88` / `m20261901..1902` / `ADR-042..046`)* | **9 hạng mục UX, Vận hành, Bảo mật & Kiến trúc Wave 2 (`API-89..106`, `m20261117…m20261119` (tên thực tế, xem 0.20))**: **(F6) Tìm kiếm tiếng Việt không dấu & khám phá theo chương trình**: `pg_trgm` + hàm bất biến `public.f_vn_fold(text)` + 5 chỉ mục GIN trigram nâng cấp `API-14`/`30`/`43`/`66` và thêm `q` cho `API-36`/`38`/`52`; **(F7) Ảnh bìa sự kiện WebP & SafeMarkdown**: bảng `event_banners` + `events.banner_version` + `If-Match: "banner-<n>"` (`API-89..91`) + task thứ 11 `event_banner_cleanup` + `SafeMarkdown` không dùng `dangerouslySetInnerHTML`; **(F8) Đổi email hai bước & Tự vô hiệu hóa tài khoản**: cột `pending_email`/`email_change_*`/`deactivated_at` trên `users`, mở rộng `AuthEmailKind` lên **5 loại**, `API-92..95` (hủy vé + hoàn trả suất chờ tương thích hai sổ cái v1.10); **(F9) Nhân bản sự kiện thành bản nháp (`API-96`)**: sao chép metadata/lịch nhưng đặt mọi bộ đếm `general`/`extra`/`allocated` về `0`; **(F10) Xuất CSV điểm danh chống Formula Injection (`API-97`) & Thu hồi / Yêu cầu sửa bài Diễn giả (`API-98..100`)**: `revision_requested`/`revoked` + `uq_event_participations_active` + nâng danh mục lên **15 loại thông báo** (`speaker_submission_revoked`, `speaker_submission_revision_requested`); **(F11) Dashboard Sức khỏe Vận hành (`API-101`, `QueueMonitorPool` giữ `V42`) & Nhật ký Kiểm toán Admin bất biến (`API-102`, đóng `V53`)**; **(F12) Đóng `V26` (`etag` trên `speaker_submission_files`), `SEC-13` (Trivy + Dependabot), `SEC-14` (pin SHA GitHub Actions + xóa `FRONTEND_ORIGIN`) & ghi nhận cổng Phase 6 (`V11`/`V51`/`V27–V35`)**; **(F13) Mô-đun hóa Fat-Model Rust & React pages** (không đổi API/schema); **(F14) Bảng điều khiển Email thủ công cho Admin (`API-103..106`)**: preview/send-test/dispatch/resend an toàn (tạo `Message-ID` mới khi resend bản ghi `sent`, nâng danh mục lên **106 endpoint nghiệp vụ `API-01..106`**); `ADR-047..053`, `Q107..Q118`, `V102..V110` |
-| v1.12 (Wave 3 — Findings 15–22 + Curated Registration) | 2026-11-23 | **Merged `main` (PR #39 & #40) into `feat/wave-4`** *(kết hợp toàn bộ nâng cấp Wave 3–4 `API-107..117` và Finding 23–29 với kiến trúc Đăng ký tuyển chọn / Curated Registration `API-213..219` của `main`, giữ nguyên chuẩn giao diện tiếng Anh + light monochrome `DESIGN.md`)* | **Đăng ký tuyển chọn (Curated Registration) & Wave 3–4**: mọi đơn tham dự vào `pending`, sức chứa chỉ mang tính cảnh báo (`409 confirmation_required`), admin duyệt tay / duyệt hàng loạt (`API-116`), từ chối im lặng đến khi chốt danh sách (`API-213..214`), thêm tay & thu hồi (`API-215..217`), trang theo dõi (`API-218`), ghi chú riêng speaker (`API-219`), câu hỏi tuyển chọn theo sự kiện, thông báo phân khúc (`API-107..109`), hồ sơ diễn giả & hồ sơ ứng viên (`API-110..111`), Admin TOTP MFA (`API-112..115`), RFC 8058 1-click unsubscribe (`API-117`), `pg_trgm`, SEO SSR, agenda do Admin nhập; đã gỡ bỏ vĩnh viễn hàng chờ/fallback/suất bổ sung (`API-65..69`, `API-84..88`, 4 bảng legacy). |
+| v1.12 (Đăng ký tuyển chọn — Curated Registration + Wave 3/4) | 2026-11-23 | **Implemented trên nhánh tích hợp `feat/wave-4` (`main` merged up to PR #44)** *(bảo toàn toàn bộ kiến trúc `main`: đăng ký tuyển chọn `API-213..219`, HttpOnly cookie + CSRF `v1.13`, event-centric `/me`, `revoked` vs `rejected` tách biệt, email tiếng Anh + tích hợp Wave 3–4 `API-107..117` & Finding 23–29)* | Thay mô hình hàng chờ/fallback/suất bổ sung bằng đăng ký tuyển chọn: mọi đơn tham dự vào `pending`, sức chứa chỉ mang tính cảnh báo (`409 confirmation_required`), admin duyệt tay / duyệt hàng loạt (`API-116`), từ chối gửi thông báo ngay (tách khỏi `revoked` thu hồi vĩnh viễn), thêm tay và thu hồi (`API-215..217`), đơn diễn giả và đơn tham dự độc lập, hồ sơ ứng viên/diễn giả (`API-110..111`), trang theo dõi (`API-218`), ghi chú riêng speaker (`API-219`), xóa cứng sự kiện (`event.deleted`), `GET /admin/events/{id}`, `ETag: "banner-{version}-{hash}"` với `Cache-Control: private, no-cache`, câu hỏi tuyển chọn theo sự kiện, thông báo phân khúc (`API-107..109`), Admin TOTP MFA (`API-112..115`), RFC 8058 1-click unsubscribe (`API-117`), `pg_trgm`, SEO SSR, agenda do Admin nhập; gỡ bỏ vĩnh viễn `API-65..69`, `API-84..88`, 4 bảng legacy. Migration: `m20261120_123145_curated_registration_phase1` (cần `EVENT_DATA_WIPE_CONFIRM=yes`), `m20261122_141653_curated_registration_phase2_contract` (forward-only), chuỗi Wave 3–4, `m20261123_121327_add_attendee_revoked_status`, `m20261123_163915_user_sessions`. |
+| v1.13 (HttpOnly Cookie Session & Defense-in-Depth CSRF) | 2026-11-24 | **Implemented trên `main`; thay thế hoàn toàn JWT Bearer / `sessionStorage`** | Chuyển xác thực trình duyệt từ JWT (`sessionStorage` + `Authorization: Bearer`) sang **opaque session cookie `HttpOnly`** lưu SHA-256 `token_hash` trong bảng PostgreSQL `user_sessions` (`m20261123_163915_user_sessions`, entropy ≥ 256 bit từ `OsRng`, TTL cấu hình qua `settings.auth_session.ttl_seconds`), kèm xoay vòng phiên khi đăng nhập/đổi mật khẩu/đổi email và đăng xuất thực sự phía server (`POST /api/v1/auth/logout`, `logout-all`, task định kỳ `session_cleanup` mỗi 15 phút); cookie production dùng prefix `__Host-eh_session` (`Secure=true`, `SameSite=Lax`, `Path=/`, host-only không `Domain`), gỡ hoàn toàn đường fallback `Authorization: Bearer` và biến `JWT_SECRET`. Bảo vệ CSRF theo chiều sâu qua `CsrfProtectionLayer` (kiểm tra `Origin`/fallback `Referer` + token HMAC `X-CSRF-Token` hai phạm vi `a.` gắn `session.pid` và `p.` gắn `__Host-eh_csrf_pre` cho form pre-auth kể cả login/register/mfa) bên trong `AuthCorsLayer` (production mặc định cùng origin `CORS_ENABLED=false`, tùy chọn `CORS_ALLOW_ORIGINS` tường minh). SPA đồng bộ qua `GET /api/v1/me` lúc khởi động, `credentials: 'include'`, `csrf.ts` trong bộ nhớ và `BroadcastChannel('eventhub-auth')` không truyền secret (`ADR-054`) |
 
 **Quy ước trong tài liệu**
 
@@ -413,7 +414,7 @@ Revision ngày 2026-11-16, **Implemented & Verified locally (2026-11-17)**, bổ
 | **F11** | **Dashboard Sức khỏe Hệ thống (`/admin/health`) & Nhật ký Kiểm toán Admin hợp nhất (`V53`/`Q51`)** | Bảng mới `admin_audit_logs` (`REVOKE UPDATE, DELETE` trong `harden.sql`, truncate trước `users` trong `App::truncate`, 0 PII/secret trong `metadata`) | Thêm **`API-101`** (`GET /api/v1/admin/ops/health` qua `QueueMonitorPool` giữ cô lập `V42`) & **`API-102`** (`GET /api/v1/admin/audit-logs`), mở rộng `API-46` (`OptionalValidJson { reason? }`) | `docs/superpowers/plans/2026-11-17-ops-health-dashboard-and-admin-audit-log.md` |
 | **F12** | **Đóng `V26` (`etag` Pinning), `SEC-13` (CI SHA & Trivy), `SEC-14` & Cổng Phase 6 (`V11`, `V51`, `V27–V35`)** | `speaker_submission_files.etag VARCHAR(128)` (`ck_speaker_submission_files_etag_nonempty`) | **0 API ID mới** (khóa chặt `API-27`/`29`/`42`/`75` với `409 file_integrity_mismatch` + `submission_file_cleanup mode:audit`); ghim SHA 40 ký tự + Trivy CI, gỡ `FRONTEND_ORIGIN`, lưu biên bản `docs/verification/*` | `docs/superpowers/plans/2026-11-17-security-and-phase6-gate-closures.md` |
 | **F13** | **Mô-đun hóa tệp Service/Settings lớn & Trang React theo học thuyết Fat-Model** | **0 migration**, **0 đổi hành vi/wire format** | **0 API ID mới**; tách 9 module Rust lớn thành thư mục con tái xuất `mod.rs` + chuyển hàm đơn bảng về `src/models/*`; tách 5 trang/component React lớn vào `frontend/src/components/{admin,events,participations,account}/` | `docs/superpowers/plans/2026-11-17-modularize-services-and-pages.md` |
-| **F14** | **Bảng điều khiển Gửi Email thủ công & Xem trước / Gửi thử `[THỬ NGHIỆM]`** | **0 migration** (tái sử dụng `users`, `outbox_events`, `email_notifications`) | Thêm **`API-103..106`** (`POST /api/v1/admin/emails/{preview,send-test,dispatch}`, `POST /api/v1/admin/email-notifications/{id}/resend`), mở rộng `AdminEmailView.skipped_reason` trên `API-47`/`48` | `docs/superpowers/plans/2026-11-18-admin-manual-email-dispatch.md` |
+| **F14** | **Bảng điều khiển Gửi Email thủ công & Xem trước / Gửi thử `[TEST]`** | **0 migration** (tái sử dụng `users`, `outbox_events`, `email_notifications`) | Thêm **`API-103..106`** (`POST /api/v1/admin/emails/{preview,send-test,dispatch}`, `POST /api/v1/admin/email-notifications/{id}/resend`), mở rộng `AdminEmailView.skipped_reason` trên `API-47`/`48` | `docs/superpowers/plans/2026-11-18-admin-manual-email-dispatch.md` |
 
 **Kiểm tra danh mục mã định danh (`v1.11` Wave 2 — Không xung đột với `v1.9` & `v1.10`):**
 - **Endpoints (`API-89..106`):** Do `v1.10` đã cấp phát `API-84..88` (nay Retired, trả 404) ngay sau `API-73..83` của `v1.9` Wave 1, toàn bộ 18 endpoint mới của Wave 2 được cấp phát tuần tự **`API-89..106`** (giữ nguyên 100% đường dẫn HTTP và phương thức trong 9 tệp kế hoạch, dịch mã định danh danh mục `+5` so với bản nháp kế hoạch trước `v1.10`), nâng tổng danh mục lên **106 endpoint nghiệp vụ** (`8.2`, `8.25`).
@@ -554,7 +555,7 @@ Danh sách đầy đủ ở [mục 18](#18-assumptions--open-questions). Các qu
 - **Đề xuất v1.8 — Ticket & Check-in (Proposed, mặc định đề xuất tách biệt yêu cầu người dùng ở 0.16).** A30. Chỉ bản ghi đã được duyệt (`attendee/registered` hoặc `speaker/approved`) mới được cấp vé `event_tickets` trong transaction duyệt (hoặc `backfill_event_tickets`); `GET` vé không bao giờ sinh hay xoay mã vé (`Q79`). A31. Điểm danh `event_check_ins` là bảng sự kiện bất biến (append-only) với tối đa 1 dòng mỗi `(event_id, user_id)`, không thêm trạng thái `checked_in` vào `event_participations` và không tác động `registered_count` / `approved_speaker_count`; lịch sử điểm danh giữ nguyên nếu sau đó người dùng hủy/rút/bị khóa (`Q83`, `ADR-036`). A32. Cửa sổ check-in cố định ở bản đầu là `[starts_at - 2 hours, ends_at)` theo đồng hồ UTC của backend trên event `published` (`Q82`). A33. Mã vé là định danh tham chiếu vào cửa (80-bit `OsRng`), không phải chứng chỉ xác thực hay bằng chứng căn cước; nhân sự đối chiếu tên và vai trò trên kết quả check-in với người có mặt tại cửa, và không có hàng đợi ghi check-in ngoại tuyến (`Q83`, `Q84`, `ADR-037`).
 - **Đề xuất v1.9 — Wave 1 Lifecycle Features 1–5 (Proposed, 0.17).** A34. Mọi thông báo vòng đời mới (`speaker_submission.*`, `event.cancelled`, `event.schedule_changed`, `event.reminder_24h`) là email **giao dịch** (bỏ qua `notification_preferences`, không gắn link hủy đăng ký, tuân thủ `v1.6` `require_email_ownership_for_event_emails`, và không bao giờ nhúng `review_note`, `cancellation_reason` hay `online_url`); riêng từ chối Speaker (`API-41`) phát `speaker_submission_reviewed` kèm `review_note` khi từ chối (`Q85..Q87`, `ADR-038`). A35. Chia sẻ slide cho người tham dự đã xác nhận bắt buộc **đồng thuận hai chiều** (`speaker_share_slides = true` từ chủ đơn **và** `admin_share_slides_approved = true` từ một Admin khác không phải chủ đơn), chỉ mở tải từ `now >= event.starts_at` trên sự kiện `published`/`completed`, và tự động đặt lại `admin_share_slides_approved = false` mỗi khi tệp được thay thế hoặc xóa (`API-27/28`, bảo toàn kiểm soát `ADR-022` / `Q88..Q90`, `ADR-039`). A36. Tệp `.ics` (`API-76`) phân nhánh quyền xem `online_url` qua `OptionalUser` + `can_view_online_url` kèm `Cache-Control: private, no-store` và `Vary: Authorization`; nhắc lịch trước 24 giờ quét cửa sổ `(now + 60m, now + 24h]` mỗi 5 phút tối đa một lần mỗi sự kiện (`Q91..Q93`, `ADR-038`). A37. Chỉ số `no_show_count` chỉ dành riêng cho Admin xem tham khảo (không tự động chặn/từ chối ứng viên) và chỉ tính trên các sự kiện đã `completed` mà người dùng giữ `attendee/registered`, có vé `event_tickets` và sự kiện có ít nhất 1 lượt check-in thực tế (`Q94`, `ADR-040`). A38. Đánh giá sau sự kiện (`API-78..83`) mở ngay từ `now >= event.ends_at` đến `ends_at + 30 ngày` cho `attendee/registered` trên sự kiện `published`/`completed`; không công khai điểm sao ra ngoài, chặn diễn giả tự chấm phiên của mình (`403`), và tóm tắt phía diễn giả (`API-81`, owner-only `BL-06`) khử hoàn toàn danh tính và timestamp người chấm (`Q95`, `Q96`, `ADR-041`).
 - **v1.10 (Waitlist Fairness, Normal Capacity Expansion & Targeted Extra Slots) đã bị gỡ.** A39..A44 (mốc ưu tiên FIFO, `approval_priority_violation`, hai sổ cái sức chứa, `promote-next` theo lô, cảnh báo `is_stalled`, hết hạn thời gian thực kích hoạt `auto_fifo`) không còn hiệu lực; events chỉ còn một bộ đếm `registered_count` (cùng `approved_speaker_count`). Hạn chót hủy là `starts_at`, hết hạn vẫn dẫn xuất qua `now() < events.starts_at`.
-- **Mở rộng v1.11 — Wave 2 Findings 6–14 (0.19).** A45. Tìm kiếm tiếng Việt không dấu dùng `pg_trgm` + hàm SQL thuần `IMMUTABLE` `public.f_vn_fold` (không cần quyền superuser của extension `unaccent`), chỉ so khớp trên chuỗi đã gập dài `2..=100` ký tự, và trên `API-14`/`API-30` chỉ tìm trong `events.title`, `events.venue_name` cùng các đơn Speaker đã `approved` (tuyệt đối không lộ đơn chưa duyệt/đã thu hồi hay `events.online_url`, `Q107..Q108`, `ADR-047`). A46. Ảnh bìa sự kiện (`API-89..91`) chuẩn hóa về sRGB lossless WebP `<= 1280x720` (`<= 5 MiB`), phục vụ cùng origin dưới CSP `img-src 'self' blob:` (ẩn bản `draft` với người không phải Admin), còn mô tả Markdown render qua AST → JSX thuần (`SafeMarkdown`, 0 `dangerouslySetInnerHTML`, chỉ mở liên kết `https:`/`mailto:`, 0 thẻ `<img>`, `Q109..Q110`, `ADR-048`). A47. Đổi email cá nhân (`API-92..94`) bắt buộc xác minh mật khẩu hiện tại ngoài khóa DB (`SEC-02`) + xác nhận liên kết CSPRNG bởi đúng `CurrentUser` đang đăng nhập (`request_tv`), đồng thời thiết lập lại chứng minh hộp thư `v1.5`/`v1.6` và xoay `token_version + 1`; tự đóng tài khoản (`API-95`) chuyển sang trạng thái kết thúc riêng biệt `status = 'deactivated'` (không trộn với `suspended` của Admin), chặn đóng Admin hoạt động cuối cùng (`V52`) và hủy/rút mọi tham gia sắp tới, trả suất tương ứng mà không promote ai (`Q111..Q112`, `ADR-049`). A48. Nhân bản sự kiện (`API-96`) cho phép sao chép từ mọi trạng thái nguồn (`draft`/`published`/`completed`/`cancelled`) sang bản `draft` mới có bộ đếm bằng `0`, giữ nguyên thời lượng gốc và dịch chuyển tương đối cả 4 mốc hạn (`Q113`, `ADR-050`). A49. Xuất CSV danh sách khách mời (`API-97`) gắn BOM UTF-8 và tiền tố nháy đơn `'` chống tiêm công thức OWASP cho mọi ô nguy hiểm; thu hồi bài nói sau duyệt (`API-98`, `approved -> revoked`, `Q42`) giảm `approved_speaker_count - 1` và vô hiệu hóa vé vào cửa ngay cả khi diễn giả đang bị khóa, còn yêu cầu chỉnh sửa (`API-99`, `pending -> revision_requested`) mở quyền sửa/nộp lại (`API-24`, `API-100`) tới `event.starts_at` (`Q114..Q115`, `ADR-051`). A50. Trang sức khỏe hệ thống `/admin/health` (`API-101`) luôn trả HTTP `200 OK` kể cả khi `healthy == false` để SPA hiển thị chẩn đoán (chỉ trả `503` khi lỗi kết nối DB/queue), đọc `loco_queue` qua `QueueMonitorPool` 1 kết nối (`app_queue`), và `admin_audit_logs` (`API-102`, `V53`) ghi bất biến ngay trong cùng transaction đột biến với 0 PII/secret (`Q116`, `ADR-052`). A51. Tệp trình bày ghim cứng `etag` tại `complete_upload` (`API-27`, kèm kiểm tra TOCTOU trước/sau đọc magic bytes) và đối chiếu lại `etag` + `size_bytes` trước mọi lần ký presigned GET (`API-29`, `API-42`, `API-75`), đóng hoàn toàn `V26`/`R2`/`RR2` trong mã nguồn (`ADR-053`). A52. Gửi email thủ công thực tế (`API-105`, `API-106`) bắt buộc thỏa mãn 100% tiền điều kiện trạng thái DB sống, chính sách sở hữu email `v1.6` và opt-in quảng bá (`409` nếu lệch, cấp `Message-ID` mới khi gửi lại dòng `sent`), trong khi gửi thử `[THỬ NGHIỆM]` (`API-104`) trên production mặc định chỉ cho phép gửi tới email của Admin đang hoạt động (`test_allow_any_recipient = false`, `Q117..Q118`, `ADR-053`).
+- **Mở rộng v1.11 — Wave 2 Findings 6–14 (0.19).** A45. Tìm kiếm tiếng Việt không dấu dùng `pg_trgm` + hàm SQL thuần `IMMUTABLE` `public.f_vn_fold` (không cần quyền superuser của extension `unaccent`), chỉ so khớp trên chuỗi đã gập dài `2..=100` ký tự, và trên `API-14`/`API-30` chỉ tìm trong `events.title`, `events.venue_name` cùng các đơn Speaker đã `approved` (tuyệt đối không lộ đơn chưa duyệt/đã thu hồi hay `events.online_url`, `Q107..Q108`, `ADR-047`). A46. Ảnh bìa sự kiện (`API-89..91`) chuẩn hóa về sRGB lossless WebP `<= 1280x720` (`<= 5 MiB`), phục vụ cùng origin dưới CSP `img-src 'self' blob:` (ẩn bản `draft` với người không phải Admin), còn mô tả Markdown render qua AST → JSX thuần (`SafeMarkdown`, 0 `dangerouslySetInnerHTML`, chỉ mở liên kết `https:`/`mailto:`, 0 thẻ `<img>`, `Q109..Q110`, `ADR-048`). A47. Đổi email cá nhân (`API-92..94`) bắt buộc xác minh mật khẩu hiện tại ngoài khóa DB (`SEC-02`) + xác nhận liên kết CSPRNG bởi đúng `CurrentUser` đang đăng nhập (`request_tv`), đồng thời thiết lập lại chứng minh hộp thư `v1.5`/`v1.6` và xoay `token_version + 1`; tự đóng tài khoản (`API-95`) chuyển sang trạng thái kết thúc riêng biệt `status = 'deactivated'` (không trộn với `suspended` của Admin), chặn đóng Admin hoạt động cuối cùng (`V52`) và hủy/rút mọi tham gia sắp tới, trả suất tương ứng mà không promote ai (`Q111..Q112`, `ADR-049`). A48. Nhân bản sự kiện (`API-96`) cho phép sao chép từ mọi trạng thái nguồn (`draft`/`published`/`completed`/`cancelled`) sang bản `draft` mới có bộ đếm bằng `0`, giữ nguyên thời lượng gốc và dịch chuyển tương đối cả 4 mốc hạn (`Q113`, `ADR-050`). A49. Xuất CSV danh sách khách mời (`API-97`) gắn BOM UTF-8 và tiền tố nháy đơn `'` chống tiêm công thức OWASP cho mọi ô nguy hiểm; thu hồi bài nói sau duyệt (`API-98`, `approved -> revoked`, `Q42`) giảm `approved_speaker_count - 1` và vô hiệu hóa vé vào cửa ngay cả khi diễn giả đang bị khóa, còn yêu cầu chỉnh sửa (`API-99`, `pending -> revision_requested`) mở quyền sửa/nộp lại (`API-24`, `API-100`) tới `event.starts_at` (`Q114..Q115`, `ADR-051`). A50. Trang sức khỏe hệ thống `/admin/health` (`API-101`) luôn trả HTTP `200 OK` kể cả khi `healthy == false` để SPA hiển thị chẩn đoán (chỉ trả `503` khi lỗi kết nối DB/queue), đọc `loco_queue` qua `QueueMonitorPool` 1 kết nối (`app_queue`), và `admin_audit_logs` (`API-102`, `V53`) ghi bất biến ngay trong cùng transaction đột biến với 0 PII/secret (`Q116`, `ADR-052`). A51. Tệp trình bày ghim cứng `etag` tại `complete_upload` (`API-27`, kèm kiểm tra TOCTOU trước/sau đọc magic bytes) và đối chiếu lại `etag` + `size_bytes` trước mọi lần ký presigned GET (`API-29`, `API-42`, `API-75`), đóng hoàn toàn `V26`/`R2`/`RR2` trong mã nguồn (`ADR-053`). A52. Gửi email thủ công thực tế (`API-105`, `API-106`) bắt buộc thỏa mãn 100% tiền điều kiện trạng thái DB sống, chính sách sở hữu email `v1.6` và opt-in quảng bá (`409` nếu lệch, cấp `Message-ID` mới khi gửi lại dòng `sent`), trong khi gửi thử `[TEST]` (`API-104`) trên production mặc định chỉ cho phép gửi tới email của Admin đang hoạt động (`test_allow_any_recipient = false`, `Q117..Q118`, `ADR-053`).
 
 ### 1.6. Quyết định kiến trúc quan trọng
 
@@ -578,8 +579,8 @@ Danh sách đầy đủ ở [mục 18](#18-assumptions--open-questions). Các qu
 | Giới hạn Speaker | Cùng mẫu với capacity: khóa dòng event + `approved_speaker_count` + CHECK | ADR-020 |
 | Tệp trình bày | Object storage riêng tư, metadata trong PostgreSQL, presigned PUT/GET qua `ctx.storage` của Loco; quét mã độc hoãn ở MVP với rủi ro tồn dư ghi nhận | ADR-021, ADR-022 |
 | Chuyển đổi | Forward-only, expand/contract, đổi tên `event_registrations` tại chỗ, đóng băng bảng v1.2 | ADR-023 |
-| Frontend | Vite + React SPA cùng origin, phục vụ bởi `static` middleware của Loco; API không CORS | ADR-024 |
-| Token | JWT Bearer, kiểm tra user trong DB mỗi request, thu hồi bằng `token_version` | ADR-012 |
+| Frontend | Vite + React SPA cùng origin ở production (`CORS_ENABLED=false`), phục vụ bởi `static` middleware của Loco; dev/cross-subdomain tùy chọn qua `AuthCorsLayer` theo allowlist `CORS_ALLOW_ORIGINS` | ADR-024 (cập nhật v1.13) |
+| Phiên đăng nhập & CSRF | Opaque session ID 256-bit trong HttpOnly cookie (`__Host-eh_session`), lưu SHA-256 trong `user_sessions`, bảo vệ CSRF theo chiều sâu (`CsrfProtectionLayer`: `Origin`/`Referer` + HMAC `X-CSRF-Token`), không dùng JWT/Bearer | ADR-054 (thay ADR-012) |
 | Avatar & Account verification (v1.5, Implemented) | Backend-mediated avatar WebP, atomic account verification audit, verification làm chiều lọc độc lập | ADR-028, ADR-029, ADR-030 |
 | Chính sách sở hữu email (v1.6, Implemented) | Singleton DB `email_ownership_policies` + bảng audit append-only | ADR-031 |
 | **Waiting List & FIFO Promotion (v1.7)** | Retired ở bản đăng ký có kiểm duyệt: không còn trạng thái `waitlisted`, không còn promote | ADR-032, ADR-034 (Retired) |
@@ -660,7 +661,7 @@ Revision **v1.11** (Wave 2) mở rộng trực tiếp trên nền `v1.9` và `v1
 6. **Dashboard Sức khỏe Hệ thống & Nhật ký Kiểm toán Quản trị hợp nhất (Finding 11, `API-101..102`, đóng `V53`/`Q51`):** Đưa toàn bộ chỉ số `ops_report` (+ chỉ số dọn dẹp storage) lên màn hình `/admin/health` qua `QueueMonitorPool` giữ nguyên cô lập quyền `app_runtime` vs `app_queue` (`V42`), và ghi nhật ký bất biến `admin_audit_logs` trong cùng transaction cho mọi thao tác quản trị trọng yếu kèm trình duyệt lọc tại `/admin/audit-logs`.
 7. **Đóng cổng bảo mật `V26`, `SEC-13`, `SEC-14` & Cổng Phase 6 (Finding 12):** Ghim `speaker_submission_files.etag` có rào chắn TOCTOU ở `API-27` và kiểm tra đối chiếu trước tải xuống ở `API-29`/`42`/`75` (`409 file_integrity_mismatch`) kèm `submission_file_cleanup mode:audit`; ghim SHA 40 ký tự cho toàn bộ GitHub Actions + quét ảnh container Trivy (`CRITICAL,HIGH`), gỡ biến thừa `FRONTEND_ORIGIN`, và lưu biên bản kiểm chứng `V11`/`V51`/`V27–V35` tại `docs/verification/`.
 8. **Mô-đun hóa Services & Trang React theo học thuyết Fat-Model (Finding 13):** Tách 9 tệp dịch vụ/cấu hình lớn (`outbox`, `email_notifications`, `submission_files`, `speaker_submissions`, `participation`, `events`, `avatars`, `avatar_codec`, `settings`) thành các thư mục con có façade `mod.rs` tái xuất 100% ký hiệu công khai và chuyển các truy vấn/chuyển đổi đơn bảng về `src/models/*`, đồng thời tách 5 trang/component React lớn thành các subcomponent chuyên biệt (xóa bỏ toàn bộ 6 pragma `react-refresh/only-export-components`).
-9. **Bảng điều khiển Gửi Email thủ công & Xem trước / Gửi thử `[THỬ NGHIỆM]` (Finding 14, `API-103..106`):** Cho phép Admin xem trước mẫu Tera (`API-103`), gửi email thử nghiệm có tiền tố `[THỬ NGHIỆM]` giới hạn người nhận Admin ở production (`API-104`), gửi thủ công có kiểm tra tiền điều kiện DB sống (`API-105`), và gửi lại dòng `sent`/`failed`/`skipped` (`API-106`, tự sinh `Message-ID` mới khi gửi lại dòng `sent`) trên toàn bộ các loại email xác thực và thông báo sự kiện.
+9. **Bảng điều khiển Gửi Email thủ công & Xem trước / Gửi thử `[TEST]` (Finding 14, `API-103..106`):** Cho phép Admin xem trước mẫu Tera (`API-103`), gửi email thử nghiệm có tiền tố `[TEST]` giới hạn người nhận Admin ở production (`API-104`), gửi thủ công có kiểm tra tiền điều kiện DB sống (`API-105`), và gửi lại dòng `sent`/`failed`/`skipped` (`API-106`, tự sinh `Message-ID` mới khi gửi lại dòng `sent`) trên toàn bộ các loại email xác thực và thông báo sự kiện.
 
 ## 2. Functional Requirements
 
@@ -1121,6 +1122,7 @@ Tệp riêng tư với chủ đơn và Admin; chưa bao giờ công khai (Q37). 
 | FR-NOTI-16 | Email nhắc chốt kết quả (`admin_finalize_reminder`) | System | Task `enqueue_finalize_reminders` chạy mỗi 5 phút, ghi outbox `admin.finalize_reminder` cho email gửi Admin. |
 | FR-NOTI-17 | Email thu hồi đăng ký (`attendee_registration_revoked`) | System | Outbox `attendee_registration.revoked` ghi trong cùng transaction `API-217`; một người nhận là người bị thu hồi. |
 | FR-NOTI-18 | Email từ chối khi chốt kết quả | System | `API-214` gửi đúng một email `attendee_application_reviewed` (từ chối) cho mỗi dòng `rejected` có `rejection_notified_at IS NULL`, rồi đặt `rejection_notified_at`; không chứa `review_note`. |
+| FR-NOTI-19 | Nội dung và định dạng email (2026-11-23) | System | Mọi email gửi người nhận (tài khoản, sự kiện, đơn đăng ký, đơn trình bày, nhắc Admin) viết bằng **tiếng Anh**, tiêu đề luôn có tiền tố `[FCAJ] `. Mỗi loại có `subject.t`, `text.t`, `html.t`; HTML đơn giản (nền trắng, không khung màu, một nút hành động, link là cụm chữ, không in URL) và bản chữ thuần chứa cùng thông tin chính. Ngày giờ theo múi giờ của event: `Sat, Nov 14, 1:00 PM (GMT+07:00)`. Biến chung: `contact_url` (`settings.mail.contact_url`, đọc từ env `CONTACT_URL`, mặc định nhóm Facebook FCAJ Da Nang), `event.starts_at_local`, `event.ends_at_local`, `event.location_label` (`In person`/`Online`/`Hybrid`), `event.venue_name`, `event.venue_address`, `registration_url` = `{FRONTEND_URL}/me/events/{event_pid}`, `ticket_url` = `.../me/events/{event_pid}#ticket`, `{FRONTEND_URL}/events/{event_pid}` cho trang sự kiện; không còn tạo `/me/participations`. Email xác thực tài khoản chào `Hi,` và không in tên do người dùng nhập (SEC-03). Mẫu Tera nạp từ file nhúng lúc biên dịch (`include_dir!`), dữ liệu người dùng chỉ đi vào biến (không có SSTI); mọi biến chuỗi trong `html.t` dùng `escape_html` (test quét mẫu; chỉ `ttl_hours`, `ttl_minutes`, `pending_count` là số), tiêu đề bị loại CR/LF, có test dữ liệu độc hại (`{{ 7*7 }}`, `<script>`). **Chưa nối** (cần xác nhận của chủ sản phẩm): `revoke_note` trong email thu hồi (attendee và speaker) và `previous_starts_at_local`/`previous_venue_name` trong email đổi lịch; khối mẫu ẩn khi thiếu biến. Người dùng tự hủy đăng ký không nhận email nào. Gửi thử của Admin dùng tiền tố `[TEST] ` và banner tiếng Anh. Thay đổi mẫu cần build lại backend và khởi động lại worker. |
 
 ### 2.8. Administration
 
@@ -3674,7 +3676,7 @@ Loại tham gia không bao giờ là vai trò: một user là Speaker của even
 
 Mã hiện thực (`src/services/identity.rs`, `register_in_tx`) đã đúng với mô tả này; test khẳng định mọi nhánh register/login đều thực hiện đúng một lần băm/xác minh Argon2 ngoài transaction và `503` khi semaphore đầy đã được bổ sung ở `tests/services/auth_timing.rs` (`tc_auth_timing_01_*`, V41; riêng benchmark `--release` `V11` còn `#[ignore]`).
 
-### 7.3. Đăng nhập và cấp JWT
+### 7.3. Đăng nhập và cấp HttpOnly Session Cookie (`user_sessions`)
 
 Trình tự `identity::login`:
 
@@ -3684,39 +3686,35 @@ Nguyên tắc: **mọi nhánh của `identity::login` thực hiện đúng một
 2. `locked_until > now`: cũng chạy `dummy_verify` rồi trả `401 invalid_credentials` (không tiết lộ tài khoản bị khóa tạm, kể cả qua thời gian phản hồi; không tăng bộ đếm).
 3. Chạy `verify_password` với hash của user. Sai: tăng `failed_login_attempts` bằng `UPDATE ... SET failed_login_attempts = failed_login_attempts + 1`; nếu đạt `login_max_failed_attempts` (5) thì đặt `locked_until = now + login_lockout_minutes` (15) và reset bộ đếm. Trả `401 invalid_credentials`.
 4. Mật khẩu đúng (đã qua bước 3) nhưng `email_verified_at IS NULL`: `403 email_not_verified`.
-5. Mật khẩu đúng (đã qua bước 3) nhưng `status = suspended`: `403 account_suspended`.
-6. Thành công: reset `failed_login_attempts`, `locked_until = NULL`, `last_login_at = now`. Cấp JWT.
+5. Mật khẩu đúng (đã qua bước 3) nhưng `status = suspended` hoặc `deactivated`: `403 account_suspended`.
+6. Thành công: reset `failed_login_attempts`, `locked_until = NULL`, `last_login_at = now`. Thu hồi session cũ nếu cookie hiện hành tồn tại (`replaced_hash`, chống session fixation), tạo bản ghi mới trong `user_sessions`, phát hành `csrf_token` phạm vi phiên (`a.<ts>.<salt>.<mac>`), và trả cookie xác thực qua `Set-Cookie`.
 
-Hiện thực tại `ce151f1` khớp mô tả (`src/services/identity.rs:397-446`).
-
-JWT [Loco `auth::jwt::JWT::generate_token`]:
+Cơ chế session cookie (`src/models/user_sessions.rs`, `src/services/cookies.rs`, `settings.auth_session`):
 
 | Thuộc tính | Giá trị |
 |---|---|
-| Thuật toán | HS512 (mặc định Loco) |
-| Secret | `auth.jwt.secret` từ `JWT_SECRET`, base64, tối thiểu 64 byte ngẫu nhiên (`openssl rand -base64 64`) |
-| `pid` | `users.pid` (claim chuẩn của Loco) |
-| `exp` | `now + auth.jwt.expiration`. [Target] 86400 giây (24 giờ) |
-| Custom claim `tv` | `users.token_version` tại thời điểm cấp |
-| Không đưa vào token | vai trò nền tảng, loại tham gia, email, status (luôn đọc từ DB) |
-| Vị trí | `Authorization: Bearer <token>` (`auth.jwt.location` mặc định `Bearer`) |
+| Sinh secret | 32 byte CSPRNG từ `OsRng` (`tokens::generate()`, entropy ≥ 256 bit), không bao giờ lưu plaintext trong DB |
+| Lưu trữ backend | Bảng `user_sessions` (`pid` UUID, `user_id`, `token_hash` SHA-256 hex 64 ký tự, `token_version`, `created_at`, `expires_at`, `last_seen_at`, `revoked_at`) |
+| Tên cookie | Production: `__Host-eh_session` (`cookie_secure: true`); Dev/Test: `eh_session` (`cookie_secure: false`) |
+| Thuộc tính cookie | `HttpOnly; Path=/; SameSite=Lax; Max-Age=<ttl_seconds>` (`86400`s mặc định, tối đa `30 * 86400`s); `Secure` bật ở production; **không** đặt `Domain` (host-only cookie) |
+| Thu hồi & dọn dẹp | `POST /api/v1/auth/logout` thu hồi session hiện tại (`revoked_at = now()`) + xóa cookie (`Max-Age=0`); `logout-all`, đổi/reset mật khẩu, đổi email, khóa/đóng tài khoản, đổi role đều gọi `revoke_all_for_user` + tăng `token_version`. Task `session_cleanup` chạy mỗi 15 phút xóa lô bản ghi hết hạn/thu hồi quá `cleanup_retention_days` (7 ngày) |
 
-Response trả `access_token`, `token_type`, `expires_in` và thông tin user (`user.role` ∈ `user`, `admin` ở đích v1.3). Không có refresh token trong MVP (Loco không có sẵn; xem Q3). Khi token hết hạn, SPA chuyển về trang đăng nhập (8.11).
+Response JSON trả `user` (`user.role` ∈ `user`, `admin`), `expires_in` và `csrf_token` cùng header `Cache-Control: no-store` và `Set-Cookie` (`__Host-eh_session=...`); **không bao giờ** trả `access_token`, `refresh_token` hay session secret trong JSON. Không cần refresh token riêng: cookie tồn tại qua các tab và qua các lần đóng/mở trình duyệt trong suốt `ttl_seconds` chừng nào session chưa hết hạn hoặc bị thu hồi; mọi legacy JWT trước khi migrate không còn hợp lệ từ thời điểm triển khai (`0` fallback Bearer).
 
-### 7.4. Kiểm tra JWT ở mỗi request
+### 7.4. Xác thực HttpOnly Cookie và CSRF ở mỗi request
 
-Extractor `CurrentUser` [App], bọc `auth::JWTWithUser<users::Model>` [Loco]:
+Extractor `CurrentUser` (`src/extractors/current_user.rs`) đọc cookie xác thực theo `settings.auth_session.cookie_name` (từ chối ngay nếu trùng tên cookie để chống cookie tossing) — **không** đọc `Authorization: Bearer`:
 
-1. Loco kiểm tra chữ ký, `exp`, và nạp user bằng `Authenticable::find_by_claims_key` (theo `pid`). Thiếu/sai/hết hạn hoặc không có user → `401 unauthorized` (Loco tự trả).
-2. App đọc claim `tv`. Thiếu hoặc khác `users.token_version` → `401 unauthorized`.
-3. `users.status = suspended` → `403 account_suspended`.
-4. Dựng `Actor { id, pid, role, status }` cho controller.
+1. Thiếu cookie, cookie rỗng/trùng, không tìm thấy `token_hash` khớp bản ghi `user_sessions` còn hạn (`expires_at > now()`, `revoked_at IS NULL`) hoặc không tìm thấy `users` → `401 unauthorized`.
+2. `session.token_version != user.token_version` → `401 unauthorized`.
+3. `user.status != 'active'` (`suspended` / `deactivated`) → `403 account_suspended`.
+4. Định kỳ cập nhật `last_seen_at` (`touch_last_seen_if_stale`) và dựng `Actor { id, pid, role, status }` + `Session { id, pid }` cho controller.
 
-`OptionalUser` dùng cho route public cần biết người xem (chi tiết event, chương trình công khai): không có header thì là guest; có header nhưng sai thì vẫn trả `401` (không âm thầm hạ xuống guest). `RequireAdmin` dùng cho mọi route `/api/v1/admin/*`: như `CurrentUser` và thêm `role = admin`, nếu không → `403 forbidden`.
+`OptionalUser` dùng cho route public cần biết người xem (chi tiết event, `.ics`, banner): không có cookie thì là guest (`OptionalUser(None)`); có cookie nhưng hết hạn, bị thu hồi hoặc sai thì trả `401 unauthorized` (không âm thầm hạ xuống guest). `RequireAdmin` dùng cho mọi route `/api/v1/admin/*`: như `CurrentUser` và thêm `role = admin`, nếu không → `403 forbidden`.
 
-Chi phí: một truy vấn `users` theo `pid` mỗi request đã xác thực. Chấp nhận được với MVP; đổi lại, đổi role và khóa tài khoản có hiệu lực ngay (ADR-012). Trục "loại tham gia" **không** được nạp ở bước xác thực: chỉ service nào cần mới đọc `event_participations` của chính actor và event đang xử lý, nên đường xác thực không tăng thêm truy vấn.
+Chi phí: một truy vấn JOIN giữa `user_sessions` (index `uq_user_sessions_token_hash`) và `users` ở mỗi request cần xác thực. Đổi lại: đăng xuất, thu hồi phiên từ xa, khóa tài khoản và đổi vai trò có hiệu lực ngay trên mọi instance backend dùng chung PostgreSQL (`ADR-054`).
 
-> **Hiện trạng v1.2.** `src/authz/mod.rs` có `enum Role { User, Speaker, Admin }`; `Role::from_str` trả `AppError::Internal` với giá trị lạ trong DB. **Chuyển đổi (M3).** `Role` còn hai giá trị. Hệ quả vận hành: sau khi bỏ biến thể `Speaker`, một dòng `users.role = 'speaker'` còn sót sẽ gây `500` ở mọi request của user đó, nên dữ liệu phải được chuyển trước hoặc cùng release với image mới (7.9, 16.3).
+Bảo vệ CSRF ở tầng middleware (`CsrfProtectionLayer`, chạy sau `AuthCorsLayer` theo `src/client_ip.rs` và `src/middleware/auth_security.rs`): mọi phương thức không an toàn (`POST`, `PUT`, `PATCH`, `DELETE`) trên `/api/*` đều bắt buộc: (1) `Origin` (hoặc fallback `Referer` khi thiếu `Origin`) khớp tập trusted origins (`FRONTEND_URL` / `CorsAllowOrigins`); và (2) header `X-CSRF-Token` chứa HMAC-SHA256 hợp lệ (có `CSRF_SECRET` tối thiểu 32 byte ở production, kiểm tra constant-time và TTL tối đa theo session TTL): các endpoint xác thực đã đăng nhập dùng token `a.<ts>.<salt>.<mac>` ràng buộc `session.pid`, các endpoint pre-auth (`/api/v1/auth/login`, `/register`, `/verify-email`, `/resend-verification`, `/forgot-password`, `/reset-password`) dùng token `p.<ts>.<salt>.<mac>` ràng buộc cookie HttpOnly `__Host-eh_csrf_pre` (hoặc `eh_csrf_pre`) cấp bởi `GET /api/v1/auth/csrf`; `/api/v1/auth/logout` hỗ trợ cả token `a.` khi còn phiên hợp lệ lẫn `p.` khi xóa cookie cũ. Ngoại lệ duy nhất không đòi cookie CSRF là `POST /api/v1/notification-preferences/unsubscribe` (một-chạm RFC 8058 kèm `List-Unsubscribe-Post` dùng HMAC `UNSUBSCRIBE_TOKEN_SECRET`, vẫn kiểm tra Origin nếu header hiện diện).
 
 ### 7.5. Email verification
 
@@ -3750,7 +3748,7 @@ Các thao tác thay đổi thế hệ và worker phát hành token đều khóa 
 
 > **Mở rộng v1.5 / v1.6 (7.14, 7.15).** Bảng đầu là baseline v1.3. Từ v1.5/v1.6, "đã/chưa xác minh" là **account verification** (`email_verified_at`, do link email hoặc Admin `API-57`) và không chứng minh hộp thư; bảng v1.5/v1.6 ngay sau bảng baseline thay nó (tính đến hai cài đặt toàn cục `require_email_ownership_for_password_reset` và `require_email_ownership_for_event_emails`, mặc định `true`).
 
-| Trạng thái | Đăng nhập | Request với JWT cũ | Nhận email thông báo | Ai đổi |
+| Trạng thái | Đăng nhập | Request với phiên/cookie cũ | Nhận email thông báo | Ai đổi |
 |---|---|---|---|---|
 | `active` + đã xác minh | Được | Được | Theo preference | — |
 | `active` + chưa xác minh | `403 email_not_verified` | Không có token | Không | User tự xác minh |
@@ -4166,13 +4164,13 @@ Toàn bộ route dưới đây là **thiết kế** của ứng dụng. Route du
 |---|---|
 | Base path | `/api/v1`. SPA và API cùng origin (8.11) nên SPA gọi đường dẫn tương đối. Thay đổi không tương thích ngược sẽ ra `/api/v2`; thêm trường mới vào response không tính là phá vỡ. |
 | Định dạng | `Content-Type: application/json; charset=utf-8`. Tên trường `snake_case`. |
-| Xác thực | `Authorization: Bearer <access_token>` |
+| Xác thực | HttpOnly session cookie (`__Host-eh_session` ở production / `eh_session` ở dev) kèm `credentials: "include"` + header `X-CSRF-Token` và `Origin` cho mọi request ghi/đổi trạng thái; không dùng `Authorization: Bearer` |
 | ID | Trường `id` trong JSON và `{..._id}` trong path là UUID (`pid`). ID số nội bộ không bao giờ xuất hiện. Với bản ghi tham gia, `registration_id` và `submission_id` là `pid` của `event_participations` và `speaker_submissions` tương ứng. |
 | Thời gian | RFC 3339, UTC, có hậu tố `Z`, ví dụ `2026-12-20T02:00:00Z`. Đầu vào có offset khác được chuyển về UTC. |
 | Request id | Response luôn có header `x-request-id` [Loco]. Client nên gửi kèm khi báo lỗi. |
 | Body tối đa | 1 MB (`limit_payload: 1mb`; Loco hiểu `mb` là 10^6 nên là 1.000.000 byte; nginx `client_max_body_size 1m` là 1.048.576 byte). **Tệp trình bày không đi qua API**: trình duyệt tải trực tiếp lên object storage bằng URL ký trước (8.8, 11.18), nên giới hạn 1 MB, `timeout_request` 10 giây và `client_max_body_size 1m` của nginx không đổi. **Đề xuất v1.5:** ngoại lệ duy nhất là `PUT /api/v1/me/avatar` (API-54), tổng body 2.162.688 byte, cấu hình theo route ở cả Loco và nginx (13.6.1); mọi route khác giữ nguyên |
 | Timeout | 10 giây (`timeout_request`), quá hạn trả `408` [Loco] |
-| Cache và ETag | `GET /api/v1/events/{id}` trả `ETag: "banner-{banner_version}-{16 hex đầu của sha256(body JSON)}"` và `Cache-Control: private, no-cache` (kèm `Vary: Authorization`); endpoint admin dùng `Cache-Control: no-store`. JSON công khai của event (API-14/15) có `registered_count` và `seats_remaining` là `null` (chỉ Admin thấy số thật) |
+| Cache và ETag | `GET /api/v1/events/{id}` trả `ETag: "banner-{banner_version}-{16 hex đầu của sha256(body JSON)}"` và `Cache-Control: private, no-cache` (kèm `Vary: Cookie`); các endpoint nhạy theo người dùng (`GET /me`, `.ics`, ảnh bìa, file download) luôn đặt `Vary: Cookie` và/hoặc `Cache-Control: private, no-store`; endpoint admin dùng `Cache-Control: no-store`. JSON công khai của event (API-14/15) có `registered_count` và `seats_remaining` là `null` (chỉ Admin thấy số thật) |
 | Sức chứa tư vấn | Duyệt đơn (`API-50`), thêm tay (`API-216`) và duyệt Speaker (`API-40`) nhận `confirm_over_limit` (boolean, mặc định `false`); nếu vượt mục tiêu `capacity`, sức chứa phòng `venue_capacity_limit` hoặc `max_speakers` thì trả `409 confirmation_required` với `errors.warnings` là tập con của `over_target`, `over_room`, `over_speaker_limit`; không bao giờ chặn cứng |
 | Route đã gỡ | `API-65..69` (waiting list) và `API-84..88` (capacity-adjust, extra slot) không còn: request tới các đường dẫn này trả JSON 404 handler (`api_fallback_routes`) |
 | Precondition (Đề xuất v1.5) | Chỉ API-54/55/60 dùng `If-Match: "avatar-<n>"`: thiếu → `428 precondition_required`; sai dạng, `*`, weak → `400 invalid_request`; lệch → `412 avatar_version_conflict`, kiểm **trước** mọi no-op (8.18.1) |
@@ -4203,7 +4201,7 @@ Toàn bộ route dưới đây là **thiết kế** của ứng dụng. Route du
 
 #### Error response chuẩn
 
-Cùng shape với `ErrorDetail` của Loco nên lỗi do app sinh và lỗi do framework sinh (ví dụ `401` từ extractor JWT) giống nhau:
+Cùng shape với `ErrorDetail` của Loco nên lỗi do app sinh và lỗi do framework/extractor sinh (ví dụ `401` từ extractor `CurrentUser` hoặc `403 csrf_invalid` từ `CsrfProtectionLayer`) có định dạng đồng nhất:
 
 ```json
 {
@@ -4462,9 +4460,6 @@ Content-Type: application/json
 
 ```json
 {
-  "access_token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9...",
-  "token_type": "Bearer",
-  "expires_in": 86400,
   "user": {
     "id": "3f9a1c2e-6a7b-4c1d-9e1f-2b3c4d5e6f70",
     "email": "lan.nguyen@example.com",
@@ -4473,9 +4468,12 @@ Content-Type: application/json
     "status": "active",
     "email_verified": true,
     "created_at": "2026-12-01T03:15:00Z"
-  }
+  },
+  "expires_in": 86400,
+  "csrf_token": "a.1763940000.d9f2a1...hmac"
 }
 ```
+Response luôn gắn header `Cache-Control: no-store` và `Set-Cookie: __Host-eh_session=<256-bit secret>; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400; Secure` (ở production). Tuyệt đối không trả `access_token`, `refresh_token` hay session secret trong JSON body.
 
 `user.role` ∈ `user`, `admin`. Loại tham gia **không** nằm trong `user`; SPA lấy từ `viewer.participation` của từng event (8.5.2) và từ danh sách "của tôi" (API-18, API-22).
 
@@ -4493,9 +4491,11 @@ Content-Type: application/json
 
 Body `{"token": "...", "password": "..."}`. `200 {"message": "password_reset"}`. Lỗi `400 invalid_token`, `400 validation_failed`.
 
-#### 8.3.6. `POST /api/v1/auth/logout-all` (API-07)
+#### 8.3.6. `GET /api/v1/auth/csrf`, `POST /api/v1/auth/logout` và `POST /api/v1/auth/logout-all` (API-07)
 
-Không body. `204`. Tăng `token_version`.
+- `GET /api/v1/auth/csrf`: trả `200 {"csrf_token": "..."}` kèm `Cache-Control: no-store`, `Vary: Cookie`. Nếu trình duyệt đã có cookie phiên hợp lệ → trả token `a.<ts>.<salt>.<mac>` gắn với `session.pid`; nếu chưa đăng nhập → phát hành/tái sử dụng cookie pre-auth `HttpOnly` (`__Host-eh_csrf_pre` ở prod, `eh_csrf_pre` ở dev) và trả token `p.<ts>.<salt>.<mac>`.
+- `POST /api/v1/auth/logout`: thu hồi phiên hiện tại trong `user_sessions` (nếu có cookie hợp lệ), trả `204` kèm `Set-Cookie` xóa cookie phiên (`Max-Age=0`) và `Cache-Control: no-store`. Yêu cầu bảo vệ CSRF (`Origin` + `X-CSRF-Token`).
+- `POST /api/v1/auth/logout-all` (API-07): không body. `204` kèm xóa cookie phiên. Thu hồi toàn bộ `user_sessions` của user và tăng `token_version`.
 
 ### 8.4. User profile và notification preferences
 
@@ -4503,7 +4503,7 @@ Không body. `204`. Tăng `token_version`.
 |---|---|---|---|
 | `GET /me` (API-08) | — | `UserView` (như `user` trong login) | `401`, `403 account_suspended` |
 | `PATCH /me` (API-09) | Tập con của `{"name", "occupation_status" (`student` \| `working`), "school_name", "cloud_experience_band" (`lt_1` \| `1_3` \| `3_5` \| `gt_5`), "job_title", "company_name" (tùy chọn), "linkedin_url", "facebook_url" (https, ≤ 512)}`; hồ sơ nằm trên `users`, chỉ chủ tài khoản và Admin thấy, không bao giờ công khai; cần đủ để nộp đơn Attendee (`API-17`) hoặc đơn trình bày (`API-21`), nếu không `409 profile_incomplete` | `UserView` | `400 validation_failed` |
-| `POST /me/password` (API-10) | `{"current_password", "new_password"}` | `200` + cùng shape với login (token mới) | `401 invalid_credentials`, `400 validation_failed` (mật khẩu mới trùng mật khẩu cũ: code `same_as_current`) |
+| `POST /me/password` (API-10) | `{"current_password", "new_password"}` | `200` + `LoginResponse` (`{user, expires_in, csrf_token}`) kèm `Set-Cookie` xoay vòng phiên mới và thu hồi mọi phiên cũ | `401 invalid_credentials`, `400 validation_failed` (mật khẩu mới trùng mật khẩu cũ: code `same_as_current`) |
 | `GET /me/notification-preferences` (API-11) | — | Danh sách mọi loại trong danh mục, kể cả loại chưa có dòng (trả `email_enabled: false`) | — |
 | `PUT /me/notification-preferences` (API-12) | `{"preferences": [{"type": "event_published", "email_enabled": true}]}` | Danh sách sau cập nhật | `400 validation_failed` (loại không tồn tại, trùng loại) |
 | `POST /notification-preferences/unsubscribe` (API-13) | `{"token": "..."}` | `200 {"type": "event_published", "email_enabled": false}` | `400 invalid_token` |
@@ -5156,28 +5156,29 @@ Mục này mô tả hợp đồng giữa SPA Vite + React và API, cùng các m�
 ```mermaid
 flowchart LR
     B[Trình duyệt<br/>SPA Vite + React] -->|1. GET /, /assets/*<br/>route client fallback index.html| L[Loco static middleware]
-    B -->|2. fetch /api/v1/*<br/>Authorization Bearer, cùng origin| A[Loco API]
-    B -->|3. PUT một lần<br/>URL ký trước, không có Authorization| S[(Object storage riêng tư<br/>origin riêng)]
+    B -->|2. fetch /api/v1/*<br/>credentials include + Cookie + X-CSRF-Token + Origin| A[Loco API]
+    B -->|3. PUT một lần<br/>URL ký trước, không Cookie/CSRF/Authorization| S[(Object storage riêng tư<br/>origin riêng)]
     B -->|4. Điều hướng GET<br/>URL tải xuống ký trước| S
     A -->|presign, stat, download_stream, delete<br/>khóa truy cập chỉ ở server| S
-    A --> D[(PostgreSQL)]
+    A --> D[(PostgreSQL<br/>+ user_sessions)]
 ```
 
-| Chủ đề | Hợp đồng đích v1.3 |
+| Chủ đề | Hợp đồng đích (v1.13 HttpOnly Cookie) |
 |---|---|
 | Phục vụ SPA | Bản build (`vite build`) nằm trong cùng Docker image; `static` middleware của Loco phục vụ `index.html` và `assets/` ở cùng origin với `/api/v1`. Route phía client (ví dụ `/events/<id>`) được trả `index.html` (fallback) |
 | Không nuốt API | Fallback không bao giờ áp dụng cho `/api/*`, `/_ping`, `/_health`, `/_readiness`: route API không tồn tại phải trả `404` của API, không phải `index.html`. [Verify V21] |
-| Không gian route | Route client không bắt đầu bằng `/api/` hoặc `/_`. SPA gọi API bằng đường dẫn tương đối `/api/v1/...` |
-| Dev | Vite dev server proxy `/api` tới `localhost:5150` nên dev cũng cùng origin; không cần CORS |
-| CORS của API | Không có: tắt hoàn toàn. `FRONTEND_URL` giữ lại cho link trong email và bằng origin công khai của ứng dụng |
-| Lưu JWT | `sessionStorage` kèm CSP chặt (11.2); không `localStorage`, không cookie xác thực (do đó không CSRF, 11.8) |
-| Gắn `Authorization` | Chỉ qua một wrapper `fetch` duy nhất, chỉ cho URL cùng origin bắt đầu `/api/`. **Không bao giờ** gắn vào URL object storage: header này làm hỏng chữ ký URL ký trước và làm lộ JWT cho origin khác |
-| Thời gian hiển thị | API trả UTC kèm `event.timezone`. SPA hiển thị mọi timestamp read-only theo **một** múi giờ `Asia/Ho_Chi_Minh`, định dạng vi-VN `dd/MM/yyyy, HH:mm`, **không** kèm định danh IANA hay hậu tố múi giờ (bao gồm cả lưới tháng và lịch biểu ở 8.11.6); Admin editor dùng `event.timezone` để nhập và chuyển đổi (8.17; đã hiện thực ở frontend 2026-11-16). Thay quy tắc baseline "định dạng theo `event.timezone` của từng event, kèm múi giờ" |
-| Khóa lưu trữ phía client | Chỉ `access_token` và `expires_at`; thông tin user (`GET /me`) giữ trong bộ nhớ và nạp lại sau khi tải trang |
+| Không gian route | Route client không bắt đầu bằng `/api/` hoặc `/_`. SPA gọi API bằng đường dẫn tương đối `/api/v1/...` (hoặc `VITE_API_BASE_URL` nếu cross-origin) với `credentials: "include"` |
+| Dev | Vite chạy ở `http://localhost:5173` gọi tới API qua proxy `/api` hoặc cross-origin tới `http://localhost:5150` với `AuthCorsLayer` cho phép `http://localhost:5173` + `allow_credentials: true` (`config/development.yaml`); mọi request ghi kèm `Origin` và `X-CSRF-Token` |
+| CORS của API | Production mặc định tắt (`CORS_ENABLED=false`, cùng origin). Chỉ khi bật `CORS_ENABLED=true` và khai báo `CORS_ALLOW_ORIGINS` (không dùng `*`) thì `AuthCorsLayer` mới phát header credentialed CORS cho allowlist đó |
+| Phiên & Lưu trữ phía client | **Không** lưu access token, refresh token hay session secret trong `localStorage`, `sessionStorage` hoặc cookie đọc được bằng JS. Trạng thái phiên được xác thực qua HttpOnly cookie `__Host-eh_session` (`eh_session` ở dev) và đồng bộ khi khởi động qua `GET /api/v1/me` (`loading` / `authenticated` / `unauthenticated`); lỗi 5xx/mạng tạm thời không xóa trạng thái đăng nhập thành `unauthenticated` |
+| Bảo vệ CSRF phía SPA | `csrf.ts` giữ CSRF token trong bộ nhớ JS (`getCachedCsrfToken` / `ensureCsrfToken`), gửi `X-CSRF-Token` trên mọi request `POST`/`PUT`/`PATCH`/`DELETE` tới `/api/*` (bao gồm `/auth/login`, `/auth/register`, `/auth/logout`), và tự làm mới token một lần nếu nhận `403 csrf_invalid` |
+| Đồng bộ nhiều tab | Các tab chia sẻ cùng HttpOnly session cookie (tự động nhận diện phiên qua `/api/v1/me` kể cả sau khi đóng mở lại trình duyệt). `BroadcastChannel('eventhub-auth')` chỉ phát tín hiệu sự kiện `login`/`logout` để các tab khác đồng bộ tức thì (`logout` dọn user state + `clearCsrfToken`), tuyệt đối **không** gửi token hay bí mật qua channel |
+| Tải tệp storage | URL presigned tới `STORAGE_PUBLIC_ORIGIN` dùng `XMLHttpRequest`/`fetch` riêng **không** `withCredentials` và **không** `Authorization` / `X-CSRF-Token` để tránh rò rỉ bí mật hay làm hỏng chữ ký |
+| Thời gian hiển thị | API trả UTC kèm `event.timezone`. SPA hiển thị mọi timestamp read-only theo **một** múi giờ `Asia/Ho_Chi_Minh`, định dạng vi-VN `dd/MM/yyyy, HH:mm`, **không** kèm định danh IANA hay hậu tố múi giờ (bao gồm cả lưới tháng và lịch biểu ở 8.11.6); Admin editor dùng `event.timezone` để nhập và chuyển đổi (8.17; đã hiện thực ở frontend 2026-11-16). |
 
 #### 8.11.2. Hợp đồng gọi API và xử lý lỗi
 
-- `401` (`unauthorized`, `invalid_token`) ở route không phải đăng nhập: xóa token, chuyển tới `/login?next=<đường dẫn hiện tại>`. `401 invalid_credentials` ở màn hình đăng nhập chỉ hiện lỗi.
+- `401` (`unauthorized`, `invalid_token`) ở route không phải đăng nhập: dọn cache CSRF/user trong bộ nhớ, chuyển tới `/login?next=<đường dẫn hiện tại>`. `401 invalid_credentials` ở màn hình đăng nhập chỉ hiện lỗi. `403 csrf_invalid` ở `apiFetch` tự làm mới token qua `GET /api/v1/auth/csrf` tối đa 1 lần trước khi thất bại.
 - `403 account_suspended`: màn hình khóa tài khoản (không có thao tác nào khác ngoài đăng xuất). `403 forbidden`: trang "Bạn không có quyền thực hiện thao tác này"; `404` cho tài nguyên người dùng không được thấy hiển thị như "không tìm thấy".
 - `408`, `503`, lỗi mạng: banner "Hệ thống bận, thử lại"; với `503` có `Retry-After`, nút "Thử lại" bị vô hiệu cho tới hết thời gian đó. Thao tác ghi chỉ được tự thử lại khi idempotent (8.1) hoặc người dùng bấm lại.
 - `429`: thông báo kèm `Retry-After`.
@@ -5305,11 +5306,15 @@ flowchart TD
 | Form chủ đề Speaker (Tạo & Sửa) | `/events/<id>/apply` & form sửa trên `/me/submissions/<id>` | API-21, API-24 | Các trường đơn trình bày (8.8.2) + hộp kiểm tùy chọn **"Đồng thời đăng ký tham dự (Attendee)"** (`apply_as_attendee`, kèm ô lý do khi bật; mặc định bỏ chọn; vô hiệu khi cửa sổ đăng ký tham dự đã đóng); `409 profile_incomplete` như trên | Đăng nhập |
 | Bộ tải tệp (sau khi đơn đã tạo) | Trong chi tiết đơn | API-26, 27, 28, 29 | Máy trạng thái bên dưới | Chủ đơn, `can_manage_files` |
 | Tham gia của tôi | `/me/participations` | API-18, API-20, API-22 | Hai phần "Đăng ký tham dự" (`pending`, `registered`, `cancelled`, `application_expired`; hàng `rejected` chưa báo hiển thị như `pending`; nút **"Rút đơn"** / **"Hủy đăng ký"** qua `API-20`, kèm lý do tùy chọn) và "Đơn trình bày"; **[Đề xuất v1.8]** nút **"Xem vé"** dẫn tới `/me/participations/:participationId/ticket` cho dòng `registered`/`approved` hoặc dòng lịch sử từng được cấp vé (đơn `pending` không hiện QR vé); bộ lọc server-side SQL (`status`, `time`, `sort`) | Đăng nhập |
+| **Sự kiện của tôi (My events)** | `/me`, `/me/events/:eventId` | API-18, API-20, API-22, API-70 | Thay thế "Vé của tôi", "Đăng ký", "Đơn trình bày" và "Lịch sử": một thẻ cho mỗi sự kiện, hai tab `Upcoming` / `Past` (chia theo `ends_at`), chip trạng thái tham dự (`Pending review`, `Registered`, `Not selected`, `Canceled`; hàng `rejected` chưa báo vẫn hiển thị `pending`, INV-08) và chip `Speaker: <trạng thái>` kèm liên kết **"Manage proposal and slides"** tới `/me/submissions/:id`; hàng tham dự `converted_to_speaker` được gộp vào chip diễn giả. Trang sự kiện `/me/events/:eventId` hiển thị QR, mã vé, trạng thái check-in (vé tải khi mở trang), mục Registration (Withdraw / Cancel registration; nút hủy ẩn khi vé có `checked_in_at`), mục Speaker, Add to calendar, Rate event. Đường dẫn cũ `/me/participations`, `/me/registrations`, `?tab=history` và `/me/participations/:id/ticket` (vé tham dự) chuyển hướng tới đây; vé diễn giả vẫn mở ở trang vé độc lập. Banner vé sắp diễn ra trên trang chủ đã bị gỡ | Đăng nhập |
 | Đơn của tôi / chi tiết đơn Speaker | `/me/submissions/<id>` | API-23, 24, 25 | Huy hiệu trạng thái, `review_note`, nút Sửa (`can_edit`), Rút (`API-25`), tệp hiện hành, **[Đề xuất v1.8]** nút **"Xem vé"** (`/me/participations/<participation_id>/ticket`) khi đơn đã `approved` / từng cấp vé | Chủ đơn |
 | **[Đề xuất v1.8]** Vé tham dự của tôi | `/me/participations/:participationId/ticket` | API-70 | Bảo vệ bởi `RequireAuth`; chỉ tải khi mở trang (không gọi theo từng dòng danh sách), xác thực lại khi `focus`/`visibilitychange`, xóa dữ liệu vé khi đăng xuất/đổi phiên, không lưu `localStorage`/`sessionStorage`/SW. Hiển thị tên người tham dự, sự kiện/thời gian (`formatEventDateTime`), cửa sổ check-in, huy hiệu vai trò, `<QRCodeSVG>` đen-trên-trắng `>= 240px` kèm quiet zone 4 module (chỉ hiện khi `admission_status = 'eligible'`, không gắn logo giữa), mã vé 5 cụm 4 ký tự (`XXXX-XXXX-XXXX-XXXX-XXXX`) + nút sao chép, trạng thái tư cách / `blocked_reason` và `checked_in_at`; `409 ticket_not_issued` hiển thị trạng thái chưa cấp vé | Chủ đơn |
 | Chương trình và Speaker đã duyệt | Tab trong chi tiết event | API-16, **API-75 (v1.9)** | Rỗng ("Chương trình sẽ được cập nhật"), **[v1.9]** dòng thời gian `HH:mm – HH:mm` (`Asia/Ho_Chi_Minh`, không nhãn IANA) + nhãn phòng `session_room` + khu vực `"Chưa xếp khung giờ"`; nút **"Tải tài liệu (...)"** (`API-75`, `noopener,noreferrer`) khi `can_download = true` hoặc huy hiệu thông tin khi `can_download = false` | Công khai (`can_download` cho người tham dự xác nhận) |
 | **[Đề xuất v1.9]** Chia sẻ slide & Phản hồi ẩn danh của Diễn giả | Trong `/me/submissions/<id>` & `/me/participations` | API-74, API-76, API-81 | Trên `/me/participations`: thêm nút **"Tải lịch (.ics)"** (`API-76`) cho dòng `registered`/`approved` trên sự kiện `published` và liên kết **"Đánh giá sự kiện"** (`/events/<id>?tab=feedback`) trong cửa sổ 30 ngày sau `ends_at`. Trên `/me/submissions/<id>`: hiện khung giờ/phòng phiên đã xếp, thẻ **"Chia sẻ slide với người tham dự"** (2 cổng Diễn giả + Admin, nút bật/tắt `API-74`, cảnh báo đổi tệp sẽ reset duyệt Admin), và thẻ **"Phản hồi ẩn danh từ người tham dự"** (`API-81`, thanh `<progress>` 1–5 sao + nhận xét ẩn danh sau `ends_at`) | Chủ đơn (`BL-06`) |
 | Tài khoản | `/login`, `/register`, `/verify-email`, `/forgot-password`, `/reset-password`, `/me`, `/me/email-ownership` | API-01..13, API-58..59, API-64 | Như hợp đồng 7.2–7.7, 7.14, 7.15, 8.19, 8.20 | Theo từng trang |
+
+> **Ghi chú giao diện My events (2026-11-23).** Không còn thẻ vé phóng to mặc định, dải/banner vé sắp diễn ra (trang chủ và `/me`) và thanh bên của khu tài khoản trên các trang My events; Profile truy cập từ menu avatar, thanh điều hướng dưới và menu điện thoại. Các URL cũ chuyển hướng: `/me/participations` và `/me/registrations` về `/me`, `?tab=history` về `/me?tab=past`, `?event_id=X` về `/me/events/X`, vé tham dự `/me/participations/:id/ticket` về `/me/events/{eventId}#ticket` (vé diễn giả vẫn mở trang vé riêng; `/me/submissions/:id` và `/events/:id/apply` không đổi). Trang `/me/events/:eventId` hiện QR và mã vé khi đã `registered`, nút `Withdraw` (đang chờ) hoặc `Cancel registration` (đã duyệt, ẩn sau khi vé có `checked_in_at` và sau giờ bắt đầu), mục diễn giả chỉ gồm nhãn trạng thái và liên kết `Manage proposal and slides`. Thẻ sự kiện nổi bật ở trang chủ chỉ hiện `Register now` khi sự kiện `published`, cửa sổ đăng ký đang mở và người xem chưa có đơn (đã `registered` -> `View ticket`, đang chờ -> `View registration`, còn lại `View event`); danh sách công khai không có `viewer`, nên trang chủ hỏi `GET /events/{id}` cho đúng một sự kiện nổi bật khi đã đăng nhập. Menu điện thoại: Events, My events, Profile, Admin (nếu có), Sign out; không còn `Submit a talk`.
+> **Giới hạn đã biết.** `POST /me/registrations/{id}/cancel` chưa chặn người đã check-in (chỉ frontend ẩn nút); hủy sau check-in giảm số chỗ, vé thành `ineligible` và bản ghi check-in duy nhất khiến lần đăng ký lại bị tính là đã check-in. Cần chốt chặn `409 already_checked_in` khi được phép sửa backend.
 
 Nút trên chi tiết event theo `viewer.participation`:
 
@@ -8337,32 +8342,33 @@ Test BOLA mới ở họ TC-FILE, TC-SUB, TC-REV, TC-PRG (15.3): user A không x
 - API trả JSON (`Content-Type: application/json`), không render HTML.
 - SPA React escape giá trị khi render theo mặc định. SPA không dùng `dangerouslySetInnerHTML` với dữ liệu người dùng; chủ đề, mô tả, tiểu sử, ghi chú duyệt, **lý do đăng ký tham dự (`reason`, `v1.4`), lý do hủy (`cancel_reason`), ghi chú thu hồi, và các trường hồ sơ người nộp (`school_name`, `job_title`, `company_name`)** và tên tệp hiển thị dưới dạng văn bản thuần. Nếu sau này render Markdown cho `description`, dùng thư viện có sanitize.
 - HTML email: escape tường minh mọi giá trị người dùng nhập (10.6), test bằng payload `<script>`.
-- `secure_headers` middleware bật [Loco], thêm `X-Content-Type-Options: nosniff` và các header phòng thủ; CSP production nghiêm (11.17) là lớp phòng thủ chính cho khả năng đọc `sessionStorage` bằng script chèn. **[Verify]** preset (`github`/`owasp`) không làm lệch CSP đã đặt.
-- Tệp trình bày do người dùng tải lên được phục vụ từ origin của storage, không phải origin ứng dụng (11.18.6), nên script trong PDF/PPTX không đọc được `sessionStorage` của ứng dụng.
+- `secure_headers` middleware bật [Loco], thêm `X-Content-Type-Options: nosniff` và các header phòng thủ; kết hợp với cookie phiên **`HttpOnly`** và **không** lưu secret/JWT trong `sessionStorage` hay `localStorage`, rủi ro XSS đánh cắp credential dài hạn được giảm thiểu tối đa (`ADR-054`).
+- Tệp trình bày do người dùng tải lên được phục vụ từ origin của storage (`STORAGE_PUBLIC_ORIGIN`), tách biệt khỏi origin ứng dụng (`FRONTEND_URL`, nơi gắn cookie host-only `__Host-eh_session`), nên nội dung tải từ storage không chạm được cookie phiên hay bộ nhớ CSRF của SPA.
 
-### 11.8. CSRF
+### 11.8. CSRF (Defense-in-Depth ở v1.13)
 
-- MVP dùng `Authorization: Bearer`, **không** dùng cookie xác thực. Trình duyệt không tự đính kèm header này vào request cross-site, nên CSRF không áp dụng. SPA cùng origin không thay đổi kết luận này.
-- Nếu sau này chuyển sang cookie (Loco hỗ trợ `auth.jwt.location: {from: Cookie, name: ...}`, việc đặt cookie khi login là của app): cookie `HttpOnly`, `Secure`, `SameSite=Lax` hoặc `Strict`, thêm CSRF token (double-submit) hoặc kiểm tra header `Origin` cho mọi method thay đổi trạng thái.
-- URL ký trước không dùng cookie và không mang thông tin xác thực của ứng dụng; chữ ký trong URL là bí mật ngắn hạn (11.18.3).
+- Hệ thống dùng cookie xác thực **`__Host-eh_session`** (`HttpOnly; Path=/; SameSite=Lax; Secure` ở prod, không `Domain`). Vì trình duyệt tự gửi cookie kèm request, **`CsrfProtectionLayer` bảo vệ mọi method không an toàn (`POST`, `PUT`, `PATCH`, `DELETE`) trên `/api/*`** bằng hai lớp độc lập (`src/middleware/auth_security.rs`, `src/services/csrf.rs`, `ADR-054`):
+  1. **Kiểm tra nguồn gốc (`Origin` / `Referer`)**: bắt buộc `Origin` (hoặc fallback `Referer` khi thiếu `Origin`) phải khớp chính xác tập trusted origins (`FRONTEND_URL` + `CorsAllowOrigins` nếu bật cross-origin). Request không an toàn thiếu cả `Origin` và `Referer` bị từ chối nhất quán bằng `403`.
+  2. **Kiểm tra token HMAC `X-CSRF-Token`**: ký bằng `CSRF_SECRET` (HMAC-SHA256, so sánh constant-time, TTL theo session TTL), phân tách hai phạm vi:
+     - Phiên đã đăng nhập: token `a.<ts>.<salt>.<mac>` ràng buộc `session.pid` (`POST /api/v1/auth/logout` hỗ trợ cả `a.` khi phiên hợp lệ và `p.` khi xóa cookie cũ).
+     - Form trước đăng nhập (`/api/v1/auth/login`, `/register`, `/verify-email`, `/resend-verification`, `/forgot-password`, `/reset-password`): token `p.<ts>.<salt>.<mac>` ràng buộc cookie pre-auth `HttpOnly` (`__Host-eh_csrf_pre` / `eh_csrf_pre`) lấy từ `GET /api/v1/auth/csrf`, chống login CSRF.
+- Không dựa đơn thuần vào `SameSite=Lax` và không mở ngoại lệ CSRF rộng; ngoại lệ không đòi cookie pre-auth duy nhất là `POST /api/v1/notification-preferences/unsubscribe` (một-chạm RFC 8058 kèm `List-Unsubscribe-Post` dùng chữ ký `UNSUBSCRIBE_TOKEN_SECRET`, vẫn kiểm tra `Origin` nếu có).
+- URL ký trước tới object storage không dùng cookie phiên của app; XHR tới S3 không gửi cookie hay `X-CSRF-Token`.
 
-### 11.9. CORS
+### 11.9. CORS (`AuthCorsLayer`)
 
-**Đích v1.3.** SPA và API cùng origin (Vite SPA do `static` middleware của Loco phục vụ cùng origin với `/api/v1`, 8.11), nên **API không cần và không bật CORS**: `server.middlewares.cors` bị gỡ, biến `FRONTEND_ORIGIN` bị bỏ. Giả định frontend ở origin khác của v1.2 (React/Next.js, CDN hay host frontend riêng) đã bỏ. `FRONTEND_URL` giữ lại cho link trong email và bằng origin công khai của ứng dụng. Môi trường dev cũng cùng origin nhờ proxy `/api` của Vite tới `localhost:5150`.
+- **Mặc định production (same-origin)**: Vite + React SPA do `static` middleware của Loco phục vụ cùng origin với `/api/v1`. `CORS_ENABLED` mặc định `"false"` (`settings.auth_session.allow_cross_origin_cors = false`): API không trả header CORS và `AuthCorsLayer` không mở cross-origin. `FRONTEND_URL` giữ cho link email và là trusted origin chính.
+- **Tùy chọn phát triển / tách subdomain**: khi chạy Vite dev server trên cổng riêng (`http://localhost:5173` → `http://localhost:5150`) hoặc triển khai frontend/API khác subdomain, chỉ được bật `CORS_ENABLED=true` cùng danh sách origin tường minh trong `CorsAllowOrigins` / `settings.auth_session.allowed_origins` (`config/development.yaml`, `config/test.yaml`). `AuthCorsLayer` **tuyệt đối không** dùng wildcard `*` cho request có cookie (`Access-Control-Allow-Credentials: true`), giữ `Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS` và `Access-Control-Allow-Headers: Content-Type, X-CSRF-Token, X-Request-Id, If-Match` cùng `Vary: Origin`.
 
-CORS duy nhất còn lại là **CORS của bucket** object storage, vì trình duyệt `PUT` trực tiếp tới origin của storage (8.11.4):
+CORS của **bucket** object storage giữ nguyên cho phép trực tiếp `PUT` từ `FRONTEND_URL` (`http://localhost:5173` ở dev):
 
 | Khóa (bucket CORS) | Giá trị |
 |---|---|
-| Origin cho phép | Đúng origin ứng dụng (production) và `http://localhost:5173` (dev). Không dùng `*` |
+| Origin cho phép | Đúng origin frontend (`FRONTEND_URL` ở production, `http://localhost:5173` ở dev). Không dùng `*` |
 | Methods | `PUT` (và `GET` chỉ nếu sau này có xem trước bằng `fetch`) |
 | Headers cho phép | `content-type` |
 | Headers lộ ra | `ETag` |
 | `MaxAgeSeconds` | 600 |
-
-Điều này không phải CORS của API: API không trả header CORS và không xử lý preflight.
-
-> **Hiện trạng v1.2** (cấu hình đang có trên `main`, kế thừa giả định frontend khác origin): `cors` middleware bật với `allow_origins` từ `FRONTEND_ORIGIN` (production) hoặc `http://localhost:3000` (development), `allow_methods` `GET, POST, PUT, PATCH, DELETE, OPTIONS`, `allow_headers` `authorization, content-type, x-request-id`, `expose_headers` `x-request-id, retry-after, location`, `allow_credentials: false`, `max_age` 600; `settings::enforce_production` bắt buộc origin https và không `*` (SEC-07). **Chuyển đổi.** Gỡ khối `cors`, `FRONTEND_ORIGIN` và kiểm tra `enforce_production` liên quan cùng thay đổi cấu hình `static` (13, 16.4); thêm cấu hình CORS bucket và kiểm tra `storage_public_origin` ở M4. Các test về CORS (nếu có) được loại hoặc đổi sang khẳng định "không có header CORS".
 
 ### 11.10. Rate limiting và brute-force
 
@@ -8398,9 +8404,9 @@ Loco không có middleware rate limit (F13). Ba lớp:
 | Secret | Biến môi trường | Ghi chú |
 |---|---|---|
 | Database URL (có mật khẩu) | `DATABASE_URL`, `QUEUE_URL` | Có thể cùng giá trị |
-| JWT secret | `JWT_SECRET` | base64 |
+| Secret HMAC CSRF & Session | `CSRF_SECRET` | Tối thiểu 32 ký tự/byte ở production (`MIN_PRODUCTION_CSRF_SECRET_LEN = 32`); thay thế `JWT_SECRET` |
 | SMTP credentials | `MAILER_USER`, `MAILER_PASSWORD` | Với SES là SMTP credentials |
-| Unsubscribe HMAC secret | `UNSUBSCRIBE_TOKEN_SECRET` | Tách khỏi JWT secret |
+| Unsubscribe HMAC secret | `UNSUBSCRIBE_TOKEN_SECRET` | Tách khỏi `CSRF_SECRET` |
 | Khóa object storage (đích v1.3) | `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY` | Chỉ ở server. Quyền tối thiểu theo 11.18.5. Không bao giờ gửi tới trình duyệt, không log, không đưa vào payload job hoặc response |
 
 - Production lấy từ secret manager của nền tảng (secret manager của nhà cung cấp hạ tầng hoặc secret của container platform, không cố định một nền tảng, Q8) và inject thành env khi khởi động container.
@@ -8411,7 +8417,7 @@ Loco không có middleware rate limit (F13). Ba lớp:
 
 ### 11.13. Sensitive data logging
 
-- Không log: mật khẩu, JWT, header `Authorization`, token xác minh/reset/unsubscribe, link chứa token, credential SMTP, nội dung email, khóa object storage.
+- Không log: mật khẩu, raw session cookie secret, header `Cookie`, header `X-CSRF-Token`, `CSRF_SECRET`, `Authorization`, token xác minh/reset/unsubscribe, link chứa token, credential SMTP, nội dung email, khóa object storage.
 - Không log URL ký trước (upload hoặc download) và không log query string của chúng; `tracing` span và access log của proxy phải loại trừ phần query của URL storage (URL storage không đi qua nginx của ứng dụng, nhưng request `.../download-url` trả về nó trong body, nên không log body response).
 - Không log nội dung tệp, các byte đầu đọc để kiểm tra chữ ký, hay `original_filename` nguyên văn (dữ liệu do người dùng cung cấp). Log tệp bằng `file_pid`, `submission_id` (pid), `user_pid`, `file_kind`, `size_bytes`, `rejection_reason`.
 - Sự kiện audit ghi ở mức `info`: khởi tạo tải lên, hoàn tất (kết quả), xóa tệp, cấp URL tải xuống (kèm `file_pid`, `user_pid` của người yêu cầu), duyệt và từ chối đơn (kèm `submission_id`, `admin_pid`, độ dài `review_note`, không kèm nội dung). **[Đã hiện thực v1.4; curated registration]:** nộp đơn, duyệt và từ chối (`API-50/51`), thêm thủ công (`API-216`), thu hồi (`API-217`), finalize (`API-214`), rút và hủy đơn đăng ký (chỉ log `registration_pid`, `submission_pid`, `user_pid`/`admin_pid`, độ dài chuỗi); **không bao giờ log nội dung `reason`, `attendee_reason`, `review_note` hay `cancel_reason`** (dữ liệu cá nhân tự do); payload outbox cũng không chứa chúng (10.15, 10.19). Nhật ký kiểm toán DB `admin_audit_logs` ghi `event.finalized`, `attendee.manually_added`, `attendee.revoked` (không kèm nội dung ghi chú).
@@ -8868,7 +8874,8 @@ Mục này mô tả cấu hình theo ba lớp: **Hiện trạng v1.2** (lịch s
 | `LOCO_ENV` | Có | `production` | Chọn config |
 | `DATABASE_URL` | Có | `postgres://app_runtime:<secret>@db:5432/events?sslmode=require` | SeaORM |
 | `QUEUE_URL` | Có | `postgres://app_queue:<secret>@db:5432/events?sslmode=require` | Postgres queue; role `app_queue`, không bao giờ `app_owner` (11.15) |
-| `JWT_SECRET` | Có | `<base64, 64 byte>` | JWT |
+| `CSRF_SECRET` | Có | `<hex/base64 >= 32 byte>` | Khóa HMAC-SHA256 ký và xác thực `X-CSRF-Token` (thay thế `JWT_SECRET`) |
+| `CORS_ENABLED`, `CORS_ALLOW_ORIGINS` | Không (`false`, rỗng) | `false`, `""` (hoặc `true`, `https://app.example.com`) | Chỉ bật khi frontend và API tách subdomain tường minh; không hỗ trợ `*` |
 | `HOST` | Có | `https://app.example.com` | `server.host`. Đích v1.3: cùng origin với SPA (Hiện trạng v1.2: `https://api.example.com`) |
 | `FRONTEND_URL` | Có | `https://app.example.com` | Link trong email. Bằng origin công khai của ứng dụng (cũng là origin của API) |
 | `MAILER_HOST`, `MAILER_PORT` | Có | `email-smtp.ap-southeast-1.amazonaws.com`, `587` | SMTP |
@@ -8915,7 +8922,7 @@ server:
     secure_headers:
       enable: true
       preset: github
-      # Chính sách chặt mà quyết định sessionStorage cho token dựa vào (11.2, 11.7, SEC-01).
+      # Chính sách CSP nghiêm ngặt kết hợp HttpOnly cookie (không chứa token trong Web Storage).
       # Chỉ thêm origin của storage vào connect-src để XHR PUT tới URL ký trước được phép.
       # Không bao giờ thêm https: trần.
       overrides:
@@ -8994,11 +9001,6 @@ storage:
   access_key_id: <%= get_env(name="STORAGE_ACCESS_KEY_ID") %>
   secret_access_key: <%= get_env(name="STORAGE_SECRET_ACCESS_KEY") %>
 
-auth:
-  jwt:
-    secret: <%= get_env(name="JWT_SECRET") %>
-    expiration: 86400
-
 scheduler:
   output: stdout
   jobs:
@@ -9035,12 +9037,26 @@ scheduler:
     purge_history:
       run: "purge_history"
       schedule: "0 0 3 * * * *"
+    session_cleanup:
+      run: "session_cleanup"
+      schedule: "run every 15 minutes"
 
 settings:
   frontend_url: <%= get_env(name="FRONTEND_URL") %>
   mail:
     from: <%= get_env(name="MAIL_FROM") %>
     domain: <%= get_env(name="MAIL_DOMAIN") %>
+  auth_session:
+    cookie_name: "__Host-eh_session"
+    csrf_cookie_name: "__Host-eh_csrf_pre"
+    cookie_secure: true
+    cookie_same_site: "lax"
+    cookie_path: "/"
+    ttl_seconds: 86400
+    cleanup_retention_days: 7
+    csrf_secret: <%= get_env(name="CSRF_SECRET") %>
+    allow_cross_origin_cors: <%= get_env(name="CORS_ENABLED", default="false") %>
+    cors_allow_origins_env: "<%= get_env(name="CORS_ALLOW_ORIGINS", default="") %>"
   auth:
     login_max_failed_attempts: 5
     login_lockout_minutes: 15
@@ -10742,15 +10758,10 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 - **Ghi chú v1.3**: Quyết định **không bị thay thế**; được mở rộng bởi ADR-020 cho giới hạn Speaker. Bảng chứa bản ghi đăng ký nay là `event_participations` (ADR-018) và chỉ các dòng `attendee` ở `registered` tính vào `capacity`; cơ chế `events FOR UPDATE` → kiểm tra → ghi → `registered_count` bằng biểu thức SQL → CHECK được giữ từng chữ.
 - **Ghi chú v1.4 (Proposed)**: quyết định vẫn **không bị thay thế**. Cơ chế khóa, bộ đếm và CHECK được giữ nguyên; thay đổi duy nhất là *thời điểm* tăng `registered_count`: từ lúc đăng ký (v1.3) sang lúc Admin duyệt (ADR-025). Ngày áp dụng: khi R2 được hiện thực.
 
-### ADR-012: JWT Bearer, kiểm tra user mỗi request, thu hồi bằng `token_version`
+### ADR-012: JWT Bearer, kiểm tra user mỗi request, thu hồi bằng `token_version` (Superseded bởi ADR-054 ở v1.13)
 
-- **Context**: Loco cấp JWT stateless, không có refresh token, không có danh sách thu hồi (F9). Cần khóa tài khoản và thu hồi quyền có hiệu lực ngay.
-- **Decision**: Access token 24 giờ trong header `Bearer`; claim `tv`; extractor nạp user và so `token_version`, `status` ở mỗi request; role luôn đọc từ DB.
-- **Alternatives**: Token ngắn + refresh token (tự xây); session phía server (`auth_session` của Loco, cookie); token dài không kiểm tra DB.
-- **Rationale**: Dùng đúng cơ chế Loco cung cấp (`JWTWithUser` đã nạp user), chỉ thêm một so sánh số nguyên; thu hồi tức thì không cần bảng blacklist. Bearer header tránh CSRF.
-- **Trade-offs**: Một truy vấn DB mỗi request đã xác thực; người dùng phải đăng nhập lại mỗi ngày; token bị đánh cắp dùng được tới khi hết hạn hoặc bị thu hồi thủ công; token trong JS có rủi ro XSS.
-- **Consequences**: Q3 quyết định có làm refresh token/cookie hay không sau MVP.
-- **Ghi chú v1.3**: Không đổi. Claim vẫn là `pid`, `exp`, `tv`; vai trò (nay chỉ `user` hoặc `admin`, ADR-017) và trạng thái luôn đọc từ DB ở mỗi request. Vì vậy chuyển đổi tài khoản `speaker` sang `user` ở M3 chỉ cần tăng `token_version`.
+- **Trạng thái**: **Superseded (v1.13, 2026-11-24)** — đã được thay thế hoàn toàn bởi **opaque HttpOnly session cookie (`user_sessions`) + CSRF theo chiều sâu (`ADR-054`)**.
+- **Lý do giữ lịch sử**: Tài liệu quyết định giai đoạn MVP (`2026-11-12` đến `v1.12`), khi SPA lưu JWT trong `sessionStorage` và gửi `Authorization: Bearer`. Toàn bộ extractor `CurrentUser`/`OptionalUser`/`RequireAdmin` nay không còn đọc `Bearer` token và biến `JWT_SECRET` đã bị gỡ khỏi cấu hình.
 
 ### ADR-013: Database là nguồn thẩm quyền về retry; Loco queue chỉ thực thi
 
@@ -10866,7 +10877,7 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 
 - **Trạng thái**: **Accepted** (quyết định của người dùng, 2026-11-14). Thay mặc định của Q26 ("khác subdomain, CORS") ở v1.2.
 - **Context**: Bản v1.2 giả định frontend React/Next.js được host riêng ở origin khác, nên có `FRONTEND_ORIGIN`, CORS của API và nhắc tới Next.js; các giả định này **đã bỏ**. HANDOFF đã chốt Vite SPA phục vụ bởi static middleware của Loco, cùng origin. Hiện chưa có mã frontend nào.
-- **Decision**: Vite + React SPA được build vào cùng Docker image và phục vụ bởi middleware `static` của Loco trên cùng origin với `/api/v1`. Route phía client rơi về `index.html`; `/api/*` và các route health không bao giờ bị fallback nuốt (V21). Ở dev, máy chủ Vite proxy `/api` tới `localhost:5150` nên dev cũng cùng origin. API không cần và không bật CORS; `FRONTEND_ORIGIN` và `server.middlewares.cors` bị bỏ; `FRONTEND_URL` giữ cho link trong email và bằng origin công khai của ứng dụng. Không có Next.js, không host frontend riêng, không SPA trên origin khác. Lưu JWT giữ như 11.2 (`sessionStorage` + CSP nghiêm ngặt). Kiểu giao diện lấy từ `docs/UI_DESIGN/`.
+- **Decision**: Vite + React SPA được build vào cùng Docker image và phục vụ bởi middleware `static` của Loco trên cùng origin với `/api/v1`. Route phía client rơi về `index.html`; `/api/*` và các route health không bao giờ bị fallback nuốt (V21). Production giữ `CORS_ENABLED=false` (same-origin); riêng môi trường dev/cross-subdomain bật `AuthCorsLayer` qua allowlist tường minh `CORS_ALLOW_ORIGINS` (`Access-Control-Allow-Credentials: true`, không bao giờ dùng `*`). Cơ chế xác thực đã chuyển sang **HttpOnly opaque cookie** (`ADR-054`), không còn lưu token trong `sessionStorage`. Kiểu giao diện lấy từ `docs/UI_DESIGN/`.
 - **Alternatives**: Next.js hoặc máy chủ frontend riêng (bị loại bởi người dùng); SPA trên subdomain hoặc CDN khác origin với CORS (bề mặt CORS, đã là mặc định cũ của Q26, nay bỏ); nginx phục vụ tệp tĩnh trực tiếp (khả thi nhưng tách khỏi middleware của Loco; quyết định của người dùng là middleware của Loco).
 - **Rationale**: Cùng origin loại bỏ CORS và bề mặt cấu hình sai, giữ nguyên mô hình xác thực Bearer và triển khai một image. Tệp trình bày nằm ở origin khác nên phần CORS còn lại là CORS của bucket, không phải của API.
 - **Trade-offs**: Tài sản tĩnh đi qua tiến trình Rust (nginx vẫn có thể cache); không có SSR hay tối ưu SEO; CSP phải cho phép origin storage (`connect-src 'self' <STORAGE_PUBLIC_ORIGIN>`); cần xác minh fallback của `static` middleware (V21).
@@ -11016,6 +11027,18 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 
 > **Retired.** This section described the waiting-list / speaker-fallback / extra-slot / priority-FIFO / two-ledger capacity model (design v1.7 and v1.10). The curated-registration release removed that model: code in PR #38 (`e757237`), schema in Phase 2 migration `m20261122_141653_curated_registration_phase2_contract`. The current behavior is specified in sections 6.22 to 6.27 and in "Curated registration: final reference" at the end of this file; the superseded text is available in git history before `e757237`.
 
+### ADR-054: HttpOnly Opaque Session Cookie (`user_sessions`) & Defense-in-Depth CSRF (v1.13)
+
+- **Trạng thái**: **Accepted & Implemented (v1.13, 2026-11-24)**. Thay thế hoàn toàn **ADR-012** (JWT Bearer / `sessionStorage`).
+- **Context**: Lưu JWT trong `sessionStorage` khiến credential không chia sẻ được qua các tab/đóng-mở trình duyệt, không thể đăng xuất thu hồi riêng lẻ từng phiên trên backend, và dễ bị đọc nếu có XSS.
+- **Decision**:
+  1. **Opaque session store ở PostgreSQL (`user_sessions`)**: Secret ngẫu nhiên ≥ 256 bit từ `OsRng`, chỉ lưu SHA-256 `token_hash` trong DB (`expires_at`, `revoked_at`, `last_seen_at`, `token_version`); dùng chung được qua nhiều instance backend. Task `session_cleanup` dọn mỗi 15 phút theo `cleanup_retention_days`.
+  2. **Cookie host-only `HttpOnly`**: Production dùng `__Host-eh_session` (`Secure=true`, `Path=/`, `SameSite=Lax`, `Max-Age=<ttl_seconds>`, không `Domain`); Dev/Test dùng `eh_session` (`cookie_secure=false` trên localhost HTTP, cấm hạ bảo mật ở production).
+  3. **Xoay vòng & thu hồi thực sự**: `POST /api/v1/auth/login` thu hồi cookie phiên cũ (chống session fixation); `POST /api/v1/auth/logout` thu hồi phiên hiện tại + xóa cookie (`Max-Age=0`); `logout-all`, đổi/reset mật khẩu, đổi email, khóa/đóng tài khoản và đổi role đều thu hồi toàn bộ phiên và tăng `token_version`. Loại bỏ hoàn toàn `Authorization: Bearer` và `JWT_SECRET`.
+  4. **CSRF theo chiều sâu (`CsrfProtectionLayer`)**: Kiểm tra `Origin` (fallback `Referer`) khớp trusted origins **và** `X-CSRF-Token` ký HMAC-SHA256 (`CSRF_SECRET`), phân tách `a.<ts>.<salt>.<mac>` (gắn `session.pid`) và `p.<ts>.<salt>.<mac>` (gắn cookie `HttpOnly` `__Host-eh_csrf_pre` bảo vệ cả login/register/reset).
+  5. **Frontend & Multi-tab**: `apiFetch` dùng `credentials: "include"` + bộ nhớ `csrf.ts`; `AuthProvider` khởi tạo từ `GET /api/v1/me` (chỉ điều hướng sau khi hết `loading`, lỗi 5xx/mạng giữ nguyên trạng thái thử lại); `BroadcastChannel('eventhub-auth')` đồng bộ sự kiện login/logout tức thời mà **không** truyền bí mật.
+- **Trade-offs & Cutover**: Tốn thêm một phép `JOIN` nhẹ trên `uq_user_sessions_token_hash` mỗi request đã xác thực (bởi vậy hỗ trợ thu hồi tức thì từng phiên và dùng chung nhiều instance). Khi deploy bản v1.13, mọi phiên JWT Bearer cũ mất hiệu lực ngay (người dùng đăng nhập lại một lần). Rollback cần khôi phục mã/ảnh trước v1.13 (migration `user_sessions` thuần bổ sung, bảng thừa không cản binary cũ miễn cấu hình `JWT_SECRET` được trả lại nếu buộc phải quay lui).
+
 ## 18. Assumptions & Open Questions
 
 ### 18.0. Quyết định đã xác nhận
@@ -11025,7 +11048,7 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 | ID | Quyết định | Tác động |
 |---|---|---|
 | (mới) | Chỉ Admin tạo, sửa, xóa draft, publish, hủy và cấu hình event. Người dùng thường đăng ký tham dự (Attendee) hoặc nộp đơn trình bày (Speaker) cho từng event; Speaker là loại tham gia theo event, không phải vai trò nền tảng | **Thay quyết định Q2 của v1.2** (bảng dưới); ADR-017, ADR-018, ADR-019; A2 bị thay thế |
-| Q26 | Frontend là Vite + React SPA, build vào cùng Docker image, phục vụ bởi `static` middleware của Loco, **cùng origin** với `/api/v1`; API không bật CORS. Phương án Next.js hoặc host frontend riêng của v1.2 đã bỏ | Thay mặc định cũ của Q26 ("khác subdomain, CORS"); ADR-024; 11.9, mục 13 |
+| Q26 | Frontend là Vite + React SPA, build vào cùng Docker image, phục vụ bởi `static` middleware của Loco, **mặc định cùng origin** ở production (`CORS_ENABLED=false`). Dev/cross-subdomain tùy chọn qua `AuthCorsLayer` theo allowlist `CORS_ALLOW_ORIGINS` | ADR-024 (cập nhật v1.13); 11.9, mục 13 |
 | (mới) | Phase 6 tạm dừng cho tới khi chuyển đổi miền nghiệp vụ được hiện thực; không hoàn tất Phase 6 trên mô hình Speaker cũ; không sửa hay merge `wip/phase6-ws-a-review-fixes` | 16.2, 16.5 |
 | (mới) | Toàn bộ tài liệu giữ bằng tiếng Việt, giữ nguyên tên Rust, Loco, API, PostgreSQL, SeaORM, trường DB và định danh mã | — |
 | (mới) | Phase 1 đến 5 là đã hiện thực, không phải kế hoạch xây mới; tài liệu phân biệt Hiện trạng v1.2, Đích v1.3 và Chuyển đổi; lộ trình theo hướng chuyển đổi từng bước | 0.10, 16 |
@@ -11043,7 +11066,7 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 | Q2 | Speaker đã được duyệt tự tạo và tự publish event của mình, không cần Admin duyệt thêm | A2 | **Superseded** (bị thay thế bởi ADR-019 và quyết định 2026-11-14 ở trên). Giữ lại làm lịch sử của Hiện trạng v1.2. Không còn Speaker nào tạo hay publish event |
 | Q27 | Đồng ý nhận email thông báo là opt-in tường minh: checkbox **không được chọn sẵn** khi đăng ký, và trang cài đặt thông báo | A4 | Giữ nguyên |
 | Q28, Q29 | Giữ fan-out theo giới hạn ID (`fanout_upper_bound`) với kiểm tra điều kiện động; không yêu cầu snapshot chính xác theo thời điểm commit | A16 | Giữ nguyên (10.5.1) |
-| Q3 | JWT Bearer 24 giờ, không có refresh token trong MVP | ADR-012 | Giữ nguyên |
+| Q3 | Opaque HttpOnly session cookie `user_sessions` (mặc định 24 giờ qua cấu hình `ttl_seconds`), không cần refresh token, bảo vệ CSRF theo chiều sâu (`ADR-054`) | ADR-054 (thay ADR-012) | Đã cập nhật ở v1.13 |
 | Q6, Q12, Q14, Q22 | Giữ phương án mặc định ở 18.2 | A9 | Q6, Q14, Q22 được sửa hoặc hết hiệu lực ở v1.3 (18.2.1); Q12 giữ |
 
 **Đã quyết sau v1.2.** Q8 (nền tảng hạ tầng) đã quyết theo `.agents/HANDOFF.md` §2.7: máy ảo trung lập về nền tảng, một Docker image và một docker-compose production (nginx, api, worker kèm scheduler, migrate, Postgres); toàn bộ cấu hình ở repo, kiểm chứng cục bộ. Phần "ngân sách Multi-AZ" của câu hỏi gốc không còn áp dụng cho mô hình này và không được quyết thêm ở đây. Q26 đã quyết như bảng trên.
@@ -11092,7 +11115,7 @@ Cột "Mặc định tạm thời" ghi trạng thái ở v1.3. **Superseded** ng
 |---|---|---|---|
 | Q1 | Tải dự kiến: số user, số event/tháng, số người tranh suất trên một event "hot", số người nhận mỗi lần publish? | Product | A15 |
 | Q2 | Event của speaker có cần Admin duyệt trước khi publish? | Product | **Superseded** bởi ADR-019 (2026-11-14): chỉ Admin quản lý và publish event; không còn event của Speaker. Quyết định v1.2 ("không cần duyệt", A2) giữ làm lịch sử (18.0) |
-| Q3 | Thời hạn phiên chấp nhận được? Có cần refresh token hoặc cookie `HttpOnly`? | Product, Security | **Đã xác nhận**: 24 giờ, Bearer, không refresh token (18.0) |
+| Q3 | Thời hạn phiên chấp nhận được? Có cần refresh token hoặc cookie `HttpOnly`? | Product, Security | **Đã cập nhật ở v1.13 (`ADR-054`)**: HttpOnly opaque session cookie (`user_sessions`, mặc định 24 giờ cấu hình được), không dùng JWT/Bearer hay refresh token, hỗ trợ đăng nhập lại xuyên tab/restart trình duyệt |
 | Q4 | Yêu cầu xóa/ẩn danh tài khoản và thời gian lưu dữ liệu cá nhân? | Legal | Chưa hỗ trợ. Dữ liệu mới của v1.3 cần đưa vào đánh giá: nội dung đơn trình bày, `notes_to_admin`, `review_note` và tệp trình bày (Q43) |
 | Q5 | Chính sách hạn hủy đăng ký tham dự mặc định toàn hệ thống? | Product | Tới `starts_at` |
 | Q6 | **Sửa ở v1.3:** Ai được xem email người tham dự? (v1.2: Speaker có được xem?) | Product, Legal | Chỉ Admin (A9, API-36). Speaker đã duyệt không xem danh sách |
@@ -12877,10 +12900,11 @@ Dropped tables: `speaker_submission_fallbacks`, `event_extra_slot_allocations`, 
 
 - Event hard delete in any status through `public.f_hard_delete_event(bigint)`; audit `event.draft_deleted` (draft) or `event.deleted`.
 - `GET /api/v1/events/{id}`: `ETag: "banner-{version}-{hash}"`, `Cache-Control: private, no-cache`.
-- Scheduler (production, 11 jobs): `complete_past_events`, `enqueue_event_reminders`, `enqueue_finalize_reminders`, `outbox_sweep`, `auth_email_sweep`, `email_notification_sweep`, `submission_file_cleanup`, `avatar_cleanup`, `event_banner_cleanup`, `avatar_inventory_sweep`, `purge_history`.
-- Operations: Phase 1 needs `EVENT_DATA_WIPE_CONFIRM=yes` when it would delete rows; both curated migrations are forward-only; `deploy/release.sh` fails closed for both ids without `--maintenance`, so merging to `main` (which auto-triggers `deploy.yml`) cannot apply them; production is a manual maintenance-window release; rollback is restore from backup.
-- Speaker approval converts the attendee row: approving a speaker proposal atomically cancels the user's live attendee row (`cancelled_by = system`, `cancel_reason = "Converted to speaker"`, constant `CONVERTED_TO_SPEAKER_REASON`) and the speaker gets a speaker ticket. `RegistrationView` (`GET /api/v1/me/registrations`, `/{id}`) carries `closed_reason`: `converted_to_speaker`, `withdrawn` (user cancelled), `rejected_by_admin` (only once the rejection is visible, INV-08) or `null`; it never carries `review_note` or private notes and exists only on the owner's payload.
+- Scheduler (production, 12 jobs): `complete_past_events`, `enqueue_event_reminders`, `enqueue_finalize_reminders`, `outbox_sweep`, `auth_email_sweep`, `email_notification_sweep`, `submission_file_cleanup`, `avatar_cleanup`, `event_banner_cleanup`, `avatar_inventory_sweep`, `purge_history`, `session_cleanup`.
+- Authentication & Session (v1.13, `ADR-054`): opaque 256-bit secret in host-only HttpOnly cookie (`__Host-eh_session` in production / `eh_session` in dev; SHA-256 `token_hash` in PostgreSQL table `user_sessions`, migration `m20261123_163915_user_sessions`); zero Bearer JWT fallback and `JWT_SECRET` removed; defense-in-depth `CsrfProtectionLayer` (`Origin`/`Referer` + HMAC-SHA256 `X-CSRF-Token` scopes `a.`/`p.` with `__Host-eh_csrf_pre`) inside `AuthCorsLayer` (`CORS_ENABLED=false` by default in production); endpoints `GET /api/v1/auth/csrf`, `POST /api/v1/auth/logout`, `POST /api/v1/auth/logout-all`, rotating `Set-Cookie` on login/change-password/confirm-email-change/MFA enable-disable; SPA initializes from `GET /api/v1/me` and synchronizes across tabs via cookie + `BroadcastChannel('eventhub-auth')` without storing secrets in Web Storage. Cutover invalidates any prior JWT Bearer tokens cleanly (users log in again); `user_sessions` migration is additive, so an application rollback only requires restoring the pre-v1.13 image and env configuration (`JWT_SECRET`).
+- Operations: Phase 1 needs `EVENT_DATA_WIPE_CONFIRM=yes` when it would delete rows; both migrations are forward-only; `deploy/release.sh` fails closed for both ids without `--maintenance`, so merging to `main` (which auto-triggers `deploy.yml`) cannot apply them; production is a manual maintenance-window release; rollback is restore from backup.
+- Speaker approval converts the attendee row: approving a speaker proposal atomically cancels the user's live attendee row (`cancelled_by = system`, `cancel_reason = "Converted to speaker"`, constant `CONVERTED_TO_SPEAKER_REASON`) and the speaker gets a speaker ticket. `RegistrationView` (`GET /api/v1/me/registrations`, `/{id}`) carries `closed_reason`: `converted_to_speaker`, `withdrawn` (user cancelled), `rejected_by_admin` (non-masked immediate rejection), `revoked_by_admin` (permanent revoke) or `null`; it never carries `review_note` or private notes and exists only on the owner's payload. Clients show a converted row as "Converted to speaker" (no "Apply again", no attendee ticket, hidden from ticket history) and hide attendee apply on the event page while the speaker proposal is `approved`; a pending proposal does not hide it, and after a revoke the attendee apply flow is available again (revoke does not restore the attendee row, CR-S8).
 
 ### Localization policy
 
-UI, API descriptions, logs, comments and other non-email text are English. Transactional and notification e-mails to applicants and admins stay Vietnamese.
+UI, API descriptions, logs, comments and other non-email text are English. Transactional and notification emails were rewritten in English on 2026-11-23 (see FR-NOTI-19); the only Vietnamese left in the repo is test data, search/diacritic folding, and Wave 3 announcement preview/template strings.

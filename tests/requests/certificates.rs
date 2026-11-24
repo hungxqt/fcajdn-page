@@ -18,8 +18,8 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    auth_header, create_admin, create_user, execute, insert_event, login, row as event_row,
-    TEST_PASSWORD,
+    create_admin, create_user, execute, insert_event, login, row as event_row,
+    TestRequestSessionExt, TEST_PASSWORD,
 };
 
 #[tokio::test]
@@ -40,13 +40,6 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         let pend_token = login(&request, &pending_spk.email, TEST_PASSWORD).await;
         let other_token = login(&request, &other.email, TEST_PASSWORD).await;
 
-        let (ak, av) = auth_header(&admin_token);
-        let (ck, cv) = auth_header(&co_token);
-        let (cik, civ) = auth_header(&ci_token);
-        let (sk, sv) = auth_header(&spk_token);
-        let (pk, pv) = auth_header(&pend_token);
-        let (ok, ov) = auth_header(&other_token);
-
         let draft_pid = insert_event(&ctx, admin.id, EventStatus::Draft.as_str(), &[]).await;
         let pub_pid = insert_event(
             &ctx,
@@ -65,7 +58,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({ "user_id": co_org.pid, "staff_role": "co_organizer" }))
                 .await
                 .status_code(),
@@ -74,7 +67,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({ "user_id": check_in_staff.pid, "staff_role": "check_in_staff" }))
                 .await
                 .status_code(),
@@ -84,7 +77,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         // Speaker submits & gets approved on pub_pid + pending speaker stays pending + another approved talk on cancelled event.
         let sub_res = request
             .post(&format!("/api/v1/events/{pub_pid}/speaker-submissions"))
-            .add_header(sk.clone(), sv.clone())
+            .with_session(&spk_token)
             .json(&json!({ "topic_title": "Building Event-Driven Rust Services" }))
             .await;
         assert_eq!(sub_res.status_code(), 201);
@@ -94,7 +87,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
                 .post(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_pid}/approve"
                 ))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -103,7 +96,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
 
         let pend_sub = request
             .post(&format!("/api/v1/events/{pub_pid}/speaker-submissions"))
-            .add_header(pk.clone(), pv.clone())
+            .with_session(&pend_token)
             .json(&json!({ "topic_title": "Unapproved Pending Talk" }))
             .await;
         assert_eq!(pend_sub.status_code(), 201);
@@ -113,7 +106,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         assert_eq!(
             request
                 .patch(&format!("/api/v1/admin/events/{pub_pid}/recap"))
-                .add_header(cik.clone(), civ.clone())
+                .with_session(&ci_token)
                 .json(&json!({ "recap_markdown": "Blocked check-in staff" }))
                 .await
                 .status_code(),
@@ -122,7 +115,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         assert_eq!(
             request
                 .patch(&format!("/api/v1/admin/events/{pub_pid}/recap"))
-                .add_header(ok.clone(), ov.clone())
+                .with_session(&other_token)
                 .json(&json!({ "recap_markdown": "Blocked user" }))
                 .await
                 .status_code(),
@@ -131,7 +124,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         assert_eq!(
             request
                 .patch(&format!("/api/v1/admin/events/{draft_pid}/recap"))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_token)
                 .json(&json!({ "recap_markdown": "Co-org cannot see draft" }))
                 .await
                 .status_code(),
@@ -140,7 +133,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         assert_eq!(
             request
                 .patch(&format!("/api/v1/admin/events/{draft_pid}/recap"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({ "recap_markdown": "Admin draft recap invalid state" }))
                 .await
                 .status_code(),
@@ -149,7 +142,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         assert_eq!(
             request
                 .patch(&format!("/api/v1/admin/events/{cancel_pid}/recap"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({ "recap_markdown": "Cancelled invalid state" }))
                 .await
                 .status_code(),
@@ -158,7 +151,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
 
         let empty_recap = request
             .patch(&format!("/api/v1/admin/events/{pub_pid}/recap"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({}))
             .await;
         assert_eq!(empty_recap.status_code(), 400);
@@ -169,7 +162,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
 
         let http_rec = request
             .patch(&format!("/api/v1/admin/events/{pub_pid}/recap"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({ "recording_url": "http://youtube.com/watch?v=123" }))
             .await;
         assert_eq!(http_rec.status_code(), 400);
@@ -181,7 +174,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         let long_recap = "a".repeat(10_001);
         let too_long = request
             .patch(&format!("/api/v1/admin/events/{pub_pid}/recap"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({ "recap_markdown": long_recap }))
             .await;
         assert_eq!(too_long.status_code(), 400);
@@ -189,7 +182,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         // Co-organizer updates recap on published event (`200 OK`, schedule_revision unchanged).
         let co_recap = request
             .patch(&format!("/api/v1/admin/events/{pub_pid}/recap"))
-            .add_header(ck.clone(), cv.clone())
+            .with_session(&co_token)
             .json(&json!({
                 "recap_markdown": "### Recap\n\nThank you **FCAJ**!",
                 "recording_url": "HTTPS://youtube.com/watch?v=fcaj1"
@@ -225,7 +218,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
                 .patch(&format!(
                     "/api/v1/me/speaker-submissions/{sub_pid}/resources"
                 ))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({ "repo_url": "https://github.com/fcaj/demo" }))
                 .await
                 .status_code(),
@@ -236,7 +229,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
                 .patch(&format!(
                     "/api/v1/me/speaker-submissions/{pend_pid}/resources"
                 ))
-                .add_header(pk, pv)
+                .with_session(&pend_token)
                 .json(&json!({ "repo_url": "https://github.com/fcaj/pending" }))
                 .await
                 .status_code(),
@@ -246,7 +239,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
             .patch(&format!(
                 "/api/v1/me/speaker-submissions/{sub_pid}/resources"
             ))
-            .add_header(sk.clone(), sv.clone())
+            .with_session(&spk_token)
             .json(&json!({
                 "recording_url": "https://youtu.be/talk-replay",
                 "repo_url": "https://github.com/fcaj/rust-talk"
@@ -295,7 +288,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         assert_eq!(
             request
                 .patch(&format!("/api/v1/admin/events/{pub_pid}"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({ "title": "Should fail on completed" }))
                 .await
                 .status_code(),
@@ -303,7 +296,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         );
         let completed_recap = request
             .patch(&format!("/api/v1/admin/events/{pub_pid}/recap"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({ "recording_url": "" }))
             .await;
         assert_eq!(completed_recap.status_code(), 200);
@@ -316,7 +309,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
                 .patch(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_pid}/schedule"
                 ))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({ "display_order": 5 }))
                 .await
                 .status_code(),
@@ -326,7 +319,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
             .patch(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_pid}/schedule"
             ))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({
                 "recording_url": null,
                 "resources_locked_by_admin": true
@@ -340,7 +333,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
             .patch(&format!(
                 "/api/v1/me/speaker-submissions/{sub_pid}/resources"
             ))
-            .add_header(sk.clone(), sv.clone())
+            .with_session(&spk_token)
             .json(&json!({ "recording_url": "https://youtu.be/override" }))
             .await;
         assert_eq!(locked_edit.status_code(), 403);
@@ -355,7 +348,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
                 .patch(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_pid}/schedule"
                 ))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({ "resources_locked_by_admin": false }))
                 .await
                 .status_code(),
@@ -366,7 +359,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
                 .patch(&format!(
                     "/api/v1/me/speaker-submissions/{sub_pid}/resources"
                 ))
-                .add_header(sk, sv)
+                .with_session(&spk_token)
                 .json(&json!({ "recording_url": "https://youtu.be/restored" }))
                 .await
                 .status_code(),
@@ -377,7 +370,7 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         let future_start = (Utc::now() + Duration::days(7)).to_rfc3339();
         let clone_res = request
             .post(&format!("/api/v1/admin/events/{pub_pid}/clone"))
-            .add_header(ak, av)
+            .with_session(&admin_token)
             .json(&json!({ "starts_at": future_start }))
             .await;
         assert_eq!(clone_res.status_code(), 201, "{}", clone_res.text());
@@ -391,8 +384,6 @@ async fn knowledge_hub_recap_resources_admin_lock_clone_and_robots() {
         let robots = request.get("/robots.txt").await;
         assert_eq!(robots.status_code(), 200);
         assert!(robots.text().contains("Disallow: /certificates/\n"));
-
-        let _ = (ok, ov, ck, cv, cik, civ);
     })
     .await;
 }
@@ -416,13 +407,6 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
         let spk_ok_token = login(&request, &spk_approved.email, TEST_PASSWORD).await;
         let spk_pend_token = login(&request, &spk_pending.email, TEST_PASSWORD).await;
 
-        let (ak, av) = auth_header(&admin_token);
-        let (ck, cv) = auth_header(&checked_token);
-        let (nk, nv) = auth_header(&noshow_token);
-        let (pk, pv) = auth_header(&pending_token);
-        let (sk, sv) = auth_header(&spk_ok_token);
-        let (spk, spv) = auth_header(&spk_pend_token);
-
         let window = [
             ("starts_at", "now() + interval '30 minutes'"),
             ("ends_at", "now() + interval '3 hours'"),
@@ -437,7 +421,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
         // Register & approve checked-in attendee, no-show attendee, pending attendee.
         let r_chk = request
             .post(&format!("/api/v1/events/{comp_pid}/registrations"))
-            .add_header(ck.clone(), cv.clone())
+            .with_session(&checked_token)
             .json(&json!({ "reason": "Confirmed attendee joining live session for certificate." }))
             .await;
         assert_eq!(r_chk.status_code(), 201);
@@ -445,7 +429,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/registrations/{r_chk_pid}/approve"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -454,7 +438,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
 
         let r_ns = request
             .post(&format!("/api/v1/events/{comp_pid}/registrations"))
-            .add_header(nk.clone(), nv.clone())
+            .with_session(&noshow_token)
             .json(&json!({ "reason": "Registered no-show user without door check-in." }))
             .await;
         assert_eq!(r_ns.status_code(), 201);
@@ -462,7 +446,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/registrations/{r_ns_pid}/approve"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -471,7 +455,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
 
         let r_pend = request
             .post(&format!("/api/v1/events/{comp_pid}/registrations"))
-            .add_header(pk.clone(), pv.clone())
+            .with_session(&pending_token)
             .json(&json!({ "reason": "Pending applicant that never gets confirmed." }))
             .await;
         assert_eq!(r_pend.status_code(), 201);
@@ -480,14 +464,14 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
         // Register checked-in attendee on published event too (for event_not_completed 409 check).
         let r_pub = request
             .post(&format!("/api/v1/events/{pub_pid}/registrations"))
-            .add_header(ck.clone(), cv.clone())
+            .with_session(&checked_token)
             .json(&json!({ "reason": "Confirmed user on still-published event." }))
             .await;
         let r_pub_pid = r_pub.json::<Value>()["id"].as_str().unwrap().to_string();
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/registrations/{r_pub_pid}/approve"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -497,7 +481,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
         // Submit approved speaker (no check-in!) & pending speaker.
         let spk_sub = request
             .post(&format!("/api/v1/events/{comp_pid}/speaker-submissions"))
-            .add_header(sk.clone(), sv.clone())
+            .with_session(&spk_ok_token)
             .json(&json!({ "topic_title": "Async Rust Certificate Talk" }))
             .await;
         assert_eq!(spk_sub.status_code(), 201);
@@ -507,7 +491,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
                 .post(&format!(
                     "/api/v1/admin/speaker-submissions/{spk_sub_pid}/approve"
                 ))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -525,7 +509,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
 
         let spk_p = request
             .post(&format!("/api/v1/events/{comp_pid}/speaker-submissions"))
-            .add_header(spk.clone(), spv.clone())
+            .with_session(&spk_pend_token)
             .json(&json!({ "topic_title": "Unapproved Speaker Proposal" }))
             .await;
         assert_eq!(spk_p.status_code(), 201);
@@ -542,7 +526,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
         // Check in `att_checked` via ticket code on API-71 before marking event completed!
         let chk_ticket = request
             .get(&format!("/api/v1/me/participations/{r_chk_pid}/ticket"))
-            .add_header(ck.clone(), cv.clone())
+            .with_session(&checked_token)
             .await;
         assert_eq!(chk_ticket.status_code(), 200);
         let chk_code = chk_ticket.json::<Value>()["ticket_id"]
@@ -552,7 +536,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{comp_pid}/check-ins"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({ "method": "manual", "ticket_id": chk_code }))
                 .await
                 .status_code(),
@@ -575,28 +559,28 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
         // 1. Check RegistrationView.checked_in_at and EventView viewer.participation.{participation_id, checked_in}.
         let my_chk_reg = request
             .get(&format!("/api/v1/me/registrations/{r_chk_pid}"))
-            .add_header(ck.clone(), cv.clone())
+            .with_session(&checked_token)
             .await;
         assert_eq!(my_chk_reg.status_code(), 200);
         assert!(my_chk_reg.json::<Value>()["checked_in_at"].is_string());
 
         let my_ns_reg = request
             .get(&format!("/api/v1/me/registrations/{r_ns_pid}"))
-            .add_header(nk.clone(), nv.clone())
+            .with_session(&noshow_token)
             .await;
         assert_eq!(my_ns_reg.status_code(), 200);
         assert!(my_ns_reg.json::<Value>()["checked_in_at"].is_null());
 
         let ev_viewer_chk = request
             .get(&format!("/api/v1/events/{comp_pid}"))
-            .add_header(ck.clone(), cv.clone())
+            .with_session(&checked_token)
             .await;
         assert_eq!(ev_viewer_chk.json::<Value>()["viewer"]["participation"]["participation_id"], r_chk_pid);
         assert_eq!(ev_viewer_chk.json::<Value>()["viewer"]["participation"]["checked_in"], true);
 
         let ev_viewer_ns = request
             .get(&format!("/api/v1/events/{comp_pid}"))
-            .add_header(nk.clone(), nv.clone())
+            .with_session(&noshow_token)
             .await;
         assert_eq!(ev_viewer_ns.json::<Value>()["viewer"]["participation"]["checked_in"], false);
 
@@ -604,7 +588,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
         assert_eq!(
             request
                 .post(&format!("/api/v1/me/participations/{r_chk_pid}/certificate"))
-                .add_header(ak, av)
+                .with_session(&admin_token)
                 .await
                 .status_code(),
             404
@@ -612,7 +596,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
         assert_eq!(
             request
                 .post(&format!("/api/v1/me/participations/{r_pub_pid}/certificate"))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&checked_token)
                 .await
                 .status_code(),
             409
@@ -621,7 +605,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
         // 3. Eligibility & NO-SHOW gate!
         let pend_cert = request
             .post(&format!("/api/v1/me/participations/{r_pend_pid}/certificate"))
-            .add_header(pk, pv)
+            .with_session(&pending_token)
             .await;
         assert_eq!(pend_cert.status_code(), 409);
         assert_eq!(
@@ -633,7 +617,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
             .post(&format!(
                 "/api/v1/me/participations/{spk_p_part_pid}/certificate"
             ))
-            .add_header(spk, spv)
+            .with_session(&spk_pend_token)
             .await;
         assert_eq!(spk_pend_cert.status_code(), 409);
         assert_eq!(
@@ -643,7 +627,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
 
         let ns_cert = request
             .post(&format!("/api/v1/me/participations/{r_ns_pid}/certificate"))
-            .add_header(nk, nv)
+            .with_session(&noshow_token)
             .await;
         assert_eq!(ns_cert.status_code(), 403, "{}", ns_cert.text());
         assert_eq!(ns_cert.json::<Value>()["error"], "attendance_not_verified");
@@ -659,7 +643,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
         // 4. First mint for verified attendee (`201 Created`) + idempotent repeat (`200 OK`) + snapshot immutability!
         let mint1 = request
             .post(&format!("/api/v1/me/participations/{r_chk_pid}/certificate"))
-            .add_header(ck.clone(), cv.clone())
+            .with_session(&checked_token)
             .await;
         assert_eq!(mint1.status_code(), 201, "{}", mint1.text());
         assert_eq!(
@@ -692,7 +676,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
         .await;
         let mint2 = request
             .post(&format!("/api/v1/me/participations/{r_chk_pid}/certificate"))
-            .add_header(ck, cv)
+            .with_session(&checked_token)
             .await;
         assert_eq!(mint2.status_code(), 200);
         let b2: Value = mint2.json();
@@ -705,7 +689,7 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
             .post(&format!(
                 "/api/v1/me/participations/{spk_part_pid}/certificate"
             ))
-            .add_header(sk, sv)
+            .with_session(&spk_ok_token)
             .await;
         assert_eq!(spk_mint.status_code(), 201, "{}", spk_mint.text());
         let sb: Value = spk_mint.json();

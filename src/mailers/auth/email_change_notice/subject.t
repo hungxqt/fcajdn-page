@@ -1,1 +1,1 @@
-Thông báo yêu cầu thay đổi địa chỉ email tài khoản
+[FCAJ] Email change requested for your FCAJ Da Nang account

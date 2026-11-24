@@ -188,7 +188,7 @@ async fn show(
     format::render()
         .header("ETag", etag)
         .header("Cache-Control", "private, no-cache")
-        .header("Vary", "Authorization")
+        .header("Vary", "Cookie")
         .json(view)
 }
 
@@ -251,7 +251,7 @@ async fn program(
             repo_url: row.repo_url,
         })
         .collect();
-    let mut builder = format::render().header("Vary", "Authorization");
+    let mut builder = format::render().header("Vary", "Cookie");
     if viewer.is_some() {
         builder = builder.header("Cache-Control", "private, no-store");
     }
@@ -315,7 +315,7 @@ async fn calendar_ics(
                 format!("attachment; filename=\"event-{pid}.ics\""),
             ),
             (header::CACHE_CONTROL, "private, no-store".to_string()),
-            (header::VARY, "Authorization".to_string()),
+            (header::VARY, "Cookie".to_string()),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
         ],
         ics,

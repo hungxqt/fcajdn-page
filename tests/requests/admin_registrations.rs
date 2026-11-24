@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::support::{
     create_admin, create_user, execute, insert_event, login, registration_insert_sql, row,
-    TEST_PASSWORD,
+    TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 const BASE: &str = "/api/v1/admin/registrations";
@@ -42,7 +42,7 @@ struct Reply {
 
 async fn get(
     request: &TestServer,
-    token: Option<&str>,
+    token: Option<&TestSession>,
     path: &str,
     query: &[(&str, &str)],
 ) -> Reply {
@@ -51,7 +51,7 @@ async fn get(
         req = req.add_query_param(k, v);
     }
     if let Some(t) = token {
-        req = req.authorization_bearer(t);
+        req = req.with_session(t);
     }
     let resp = req.await;
     Reply {
@@ -60,10 +60,10 @@ async fn get(
     }
 }
 
-async fn apply(request: &TestServer, token: &str, event: &str) -> String {
+async fn apply(request: &TestServer, token: &TestSession, event: &str) -> String {
     let resp = request
         .post(&format!("/api/v1/events/{event}/registrations"))
-        .authorization_bearer(token)
+        .with_session(token)
         .json(&json!({ "reason": REASON }))
         .await;
     assert_eq!(resp.status_code(), 201, "{}", resp.text());
@@ -72,13 +72,15 @@ async fn apply(request: &TestServer, token: &str, event: &str) -> String {
 
 async fn approve(
     request: &TestServer,
-    token: Option<&str>,
+    token: Option<&TestSession>,
     id: &str,
     body: Option<&Value>,
 ) -> Reply {
     let mut req = request.post(&format!("{BASE}/{id}/approve"));
     if let Some(t) = token {
-        req = req.authorization_bearer(t);
+        req = req.with_session(t);
+    } else {
+        req = req.with_csrf_origin();
     }
     if let Some(b) = body {
         req = req.json(b);
@@ -90,10 +92,17 @@ async fn approve(
     }
 }
 
-async fn reject(request: &TestServer, token: Option<&str>, id: &str, body: &Value) -> Reply {
+async fn reject(
+    request: &TestServer,
+    token: Option<&TestSession>,
+    id: &str,
+    body: &Value,
+) -> Reply {
     let mut req = request.post(&format!("{BASE}/{id}/reject")).json(body);
     if let Some(t) = token {
-        req = req.authorization_bearer(t);
+        req = req.with_session(t);
+    } else {
+        req = req.with_csrf_origin();
     }
     let resp = req.await;
     Reply {
@@ -102,12 +111,12 @@ async fn reject(request: &TestServer, token: Option<&str>, id: &str, body: &Valu
     }
 }
 
-async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, String) {
+async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, TestSession) {
     let u = create_user(ctx, email, TEST_PASSWORD, true).await;
     (u.id, login(request, email, TEST_PASSWORD).await)
 }
 
-async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, String) {
+async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, TestSession) {
     let u = create_admin(ctx, email).await;
     (u.id, login(request, email, TEST_PASSWORD).await)
 }
@@ -621,7 +630,7 @@ async fn tc_app_19_20_time_windows_and_event_states() {
         .await;
         let r_new_apply = request
             .post(&format!("/api/v1/events/{e_closed_reg}/registrations"))
-            .authorization_bearer(&u2_token)
+            .with_session(&u2_token)
             .json(&json!({ "reason": REASON }))
             .await;
         assert_eq!(r_new_apply.status_code(), 409);
@@ -740,14 +749,14 @@ async fn tc_app_21_22_23_capacity_suspension_and_capacity_edits() {
         // Admin PATCHes capacity below 2 -> 409 capacity_below_registrations; up to 3 -> 200 (TC-APP-23).
         let p_low = request
             .patch(&format!("/api/v1/admin/events/{event}"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "capacity": 1 }))
             .await;
         assert_eq!(p_low.status_code(), 409);
 
         let p_up = request
             .patch(&format!("/api/v1/admin/events/{event}"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({ "capacity": 3 }))
             .await;
         assert_eq!(p_up.status_code(), 200);
@@ -1127,7 +1136,7 @@ async fn admin_queue_and_detail_show_the_applicant_profile_with_filters() {
             format!("/api/v1/events/{event}/program"),
             "/api/v1/events".to_string(),
         ] {
-            let resp = request.get(&path).authorization_bearer(&full_token).await;
+            let resp = request.get(&path).with_session(&full_token).await;
             assert_eq!(resp.status_code(), 200, "{path}: {}", resp.text());
             payloads.push((path, resp.text()));
         }

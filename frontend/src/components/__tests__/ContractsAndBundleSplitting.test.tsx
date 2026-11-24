@@ -11,7 +11,7 @@ import {
   isChunkLoadError,
 } from '../../lib/lazyRoute';
 import { extractPresignedDownloadUrl } from '../../lib/submissionFilesApi';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { AdminEventsPage } from '../../pages/admin/AdminEventsPage';
 import { AdminNotificationsPage } from '../../pages/admin/AdminNotificationsPage';
@@ -135,7 +135,7 @@ function makeAdminEventSummary(overrides: Partial<AdminEventSummaryView> = {}): 
 
 describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     try {
       window.sessionStorage.clear();
     } catch {
@@ -145,12 +145,12 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
 
   afterEach(() => {
     cleanup();
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 
   it('fixes AdminEmailView 6-field drift on AdminNotificationsPage (event link, last_error_code, failed_at, 0 inline styles)', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const rows: AdminEmailView[] = [
       {
         id: 'em-failed-1',
@@ -213,7 +213,7 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
   });
 
   it('shows AdminEventSummaryView pending review badge on AdminEventsPage', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const items: AdminEventSummaryView[] = [
       makeAdminEventSummary({
         id: 'ev-curated-1',
@@ -245,7 +245,7 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
   });
 
   it('renders AdminEventDetailPage filter counts, null-safe attendee email, and speaker proposals', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const pubEv = makePublicEvent({ id: 'ev-det-1', title: 'Sự Kiện Chi Tiết', status: 'draft' });
     const adminSub: AdminSpeakerSubmissionSummaryView = {
       id: 'sub-1',
@@ -378,7 +378,7 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
   });
 
   it('renders AdminReviewQueuePage and simplifies DownloadUrlView extraction', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     expect(
       extractPresignedDownloadUrl({
         url: 'https://example.test/legacy',
@@ -444,7 +444,7 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
   });
 
   it('allows pending attendees to open the speaker submission wizard on ApplyToSpeakPage', async () => {
-    saveSession('pending-att-jwt', 3600);
+    setCsrfToken('csrf-pending-att');
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {
@@ -542,7 +542,7 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
     vi.restoreAllMocks();
 
     // 2. Non-admin member is blocked by RequireAdmin before lazy route mounts
-    saveSession('member-jwt', 3600);
+    setCsrfToken('csrf-member');
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {
@@ -577,11 +577,11 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
     );
     expect(await screen.findByText('Access denied')).toBeInTheDocument();
     memberView.unmount();
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
 
     // 3. Authenticated admin resolves lazy route inside Suspense
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {

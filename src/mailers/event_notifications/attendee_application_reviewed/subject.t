@@ -1,1 +1,1 @@
-Kết quả đơn đăng ký tham dự: {{ event.title }}
+[FCAJ] Your registration result: {{ event.title }}

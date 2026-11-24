@@ -305,7 +305,19 @@ async fn show(
     let download =
         match event_banners::fetch_banner_bytes(&ctx, viewer, &event_id, &banner_id).await {
             Ok(res) => res,
-            Err(err) => return map_banner_err(err),
+            Err(err) => {
+                let mut resp = match map_banner_err(err) {
+                    Ok(r) => r,
+                    Err(loco_err) => loco_err.into_response(),
+                };
+                resp.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    header::HeaderValue::from_static("private, no-store"),
+                );
+                resp.headers_mut()
+                    .insert(header::VARY, header::HeaderValue::from_static("Cookie"));
+                return Ok(resp);
+            }
         };
 
     let if_none_match = headers
@@ -352,10 +364,7 @@ async fn show(
             header::CACHE_CONTROL,
             header::HeaderValue::from_static("private, no-store"),
         );
-        res_headers.insert(
-            header::VARY,
-            header::HeaderValue::from_static("Authorization"),
-        );
+        res_headers.insert(header::VARY, header::HeaderValue::from_static("Cookie"));
     }
 
     Ok(response)

@@ -3,7 +3,7 @@ use event_platform::{
     authz::{AccountStatus, Role},
     models::{_entities::users, users::Model},
 };
-use loco_rs::{auth::jwt::JWT, model::ModelError, testing::prelude::*};
+use loco_rs::{model::ModelError, testing::prelude::*};
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, IntoActiveModel};
 use serial_test::serial;
 
@@ -257,26 +257,42 @@ async fn password_is_stored_hashed_and_verifies() {
 
 #[tokio::test]
 #[serial]
-async fn generated_jwt_carries_pid_and_token_version() {
+async fn user_sessions_store_sha256_hash_and_enforce_revocation() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
-    let user = create_user(ctx, "jwt@example.com", TEST_PASSWORD, true).await;
-    let mut am = user.into_active_model();
-    am.token_version = Set(3);
-    let user = am.update(&ctx.db).await.unwrap();
-
-    let jwt_config = ctx.config.get_jwt_config().unwrap();
-    let token = user
-        .generate_jwt(&jwt_config.secret, jwt_config.expiration)
+    let user = create_user(ctx, "session-model@example.com", TEST_PASSWORD, true).await;
+    let created = event_platform::models::user_sessions::create(&ctx.db, user.id, 3600)
+        .await
         .unwrap();
-    let claims = JWT::new(&jwt_config.secret)
-        .validate(&token)
-        .unwrap()
-        .claims;
-    assert_eq!(claims.pid, user.pid.to_string());
-    assert_eq!(claims.claims.get("tv").and_then(|v| v.as_i64()), Some(3));
+    let digest = event_platform::services::tokens::hash(created.raw_token.expose());
+    assert_eq!(created.session.user_id, user.id);
+    assert_eq!(created.session.token_hash, digest);
+    assert_ne!(created.session.token_hash, created.raw_token.expose());
+    assert!(created.session.revoked_at.is_none());
+
+    let found = event_platform::models::user_sessions::find_active_with_user_by_token_hash(
+        &ctx.db, &digest,
+    )
+    .await
+    .unwrap();
+    assert!(found.is_some());
+
+    let revoked = event_platform::models::user_sessions::revoke_by_token_hash(
+        &ctx.db,
+        &digest,
+        "test_revoke",
+    )
+    .await
+    .unwrap();
+    assert!(revoked > 0);
+
+    let after = event_platform::models::user_sessions::find_active_with_user_by_token_hash(
+        &ctx.db, &digest,
+    )
+    .await
+    .unwrap();
     assert!(
-        !claims.claims.contains_key("role") && !claims.claims.contains_key("email"),
-        "role and email must not be in the token"
+        after.is_none(),
+        "revoked session must not resolve as active"
     );
 }

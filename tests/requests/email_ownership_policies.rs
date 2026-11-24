@@ -28,8 +28,9 @@ use crate::{
     migration::harness::{boot_for_db, create_fresh_db, replace_db_in_url, DbCleanupGuard},
     support::{
         app_server, create_admin, create_legacy_verified_user, create_manual_verified_user,
-        create_user, execute, login, plant_ownership_token, plant_reset_token, reload,
-        request_was_accepted_seconds_ago, TEST_PASSWORD,
+        create_session_for_user, create_user, execute, fetch_guest_csrf, login,
+        plant_ownership_token, plant_reset_token, reload, request_was_accepted_seconds_ago,
+        TestRequestSessionExt, TestSession, TEST_PASSWORD,
     },
 };
 
@@ -39,12 +40,12 @@ fn json_body(text: &str) -> Value {
 
 async fn patch_settings(
     request: &TestServer,
-    token: &str,
+    session: &TestSession,
     body: Value,
 ) -> (u16, Option<String>, Value) {
     let response = request
         .patch("/api/v1/admin/settings/email-ownership")
-        .authorization_bearer(token)
+        .with_session(session)
         .json(&body)
         .await;
     let cc = response
@@ -59,10 +60,13 @@ async fn patch_settings(
     )
 }
 
-async fn get_admin_settings(request: &TestServer, token: &str) -> (u16, Option<String>, Value) {
+async fn get_admin_settings(
+    request: &TestServer,
+    session: &TestSession,
+) -> (u16, Option<String>, Value) {
     let response = request
         .get("/api/v1/admin/settings/email-ownership")
-        .authorization_bearer(token)
+        .with_session(session)
         .await;
     let cc = response
         .headers()
@@ -76,10 +80,13 @@ async fn get_admin_settings(request: &TestServer, token: &str) -> (u16, Option<S
     )
 }
 
-async fn get_me_policy(request: &TestServer, token: &str) -> (u16, Option<String>, Value) {
+async fn get_me_policy(
+    request: &TestServer,
+    session: &TestSession,
+) -> (u16, Option<String>, Value) {
     let response = request
         .get("/api/v1/me/email-ownership-policy")
-        .authorization_bearer(token)
+        .with_session(session)
         .await;
     let cc = response
         .headers()
@@ -140,13 +147,9 @@ async fn api62_api63_api64_defaults_authz_and_cache_control() {
         )
         .await;
 
-        // Forged active-looking JWT for the unverified admin so it reaches our extractor/service.
-        let jwt_config = ctx.config.get_jwt_config().unwrap();
-        let mut claims = serde_json::Map::new();
-        claims.insert("tv".to_string(), json!(unverified_admin.token_version));
-        let jwt = loco_rs::auth::jwt::JWT::new(&jwt_config.secret)
-            .generate_token(3600, unverified_admin.pid.to_string(), claims)
-            .expect("mint jwt");
+        // Active session row for the unverified admin so it reaches our extractor/service.
+        let jwt = create_session_for_user(&ctx, &unverified_admin).await;
+        let guest = fetch_guest_csrf(&request).await;
 
         // 1. Anonymous rejected with 401 across all 3 endpoints.
         assert_eq!(
@@ -159,6 +162,7 @@ async fn api62_api63_api64_defaults_authz_and_cache_control() {
         assert_eq!(
             request
                 .patch("/api/v1/admin/settings/email-ownership")
+                .with_guest_csrf(&guest)
                 .json(&json!({"require_email_ownership_for_password_reset": false}))
                 .await
                 .status_code(),
@@ -210,10 +214,7 @@ async fn api62_api63_api64_defaults_authz_and_cache_control() {
         assert_eq!(st, 200);
         assert_eq!(cc.as_deref(), Some("no-store"));
         assert_eq!(man_pol, me_pol);
-        let me_res = request
-            .get("/api/v1/me")
-            .authorization_bearer(&manual_token)
-            .await;
+        let me_res = request.get("/api/v1/me").with_session(&manual_token).await;
         assert_eq!(me_res.status_code(), 200);
         assert_eq!(
             sorted_keys(&json_body(&me_res.text())),
@@ -323,7 +324,7 @@ async fn api63_validation_noop_audits_all_combinations_and_secret_hygiene() {
         // Non-JSON / malformed body -> 400 invalid_request.
         let bad_json = request
             .patch("/api/v1/admin/settings/email-ownership")
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .text("{not valid json")
             .add_header(
                 axum::http::header::CONTENT_TYPE,
@@ -553,13 +554,20 @@ async fn persists_across_separate_app_contexts_and_handles_concurrent_admin_upda
     assert_eq!(final_b["require_email_ownership_for_event_emails"], false);
     assert_eq!(final_a["recent_audits"].as_array().unwrap().len(), 3);
 
-    // 3. Stale token_version (`tv` bumped before PATCH) is rejected and does not modify state.
+    // 3. Revoked session (and bumped token_version) is rejected and does not modify state.
     execute(
         &boot_a.app_context,
         "UPDATE users SET token_version = token_version + 1 WHERE id = $1",
         vec![admin_a.id.into()],
     )
     .await;
+    event_platform::models::user_sessions::revoke_all_for_user(
+        &boot_a.app_context.db,
+        admin_a.id,
+        "test_revocation",
+    )
+    .await
+    .unwrap();
     let (st, _, b) = patch_settings(
         &server_a,
         &tok_a,
@@ -622,11 +630,13 @@ async fn password_reset_policy_transitions_unverified_suspended_manual_legacy_an
         .await;
         assert_eq!(st, 200);
 
+        let guest = fetch_guest_csrf(&request).await;
         // 1. Account-unverified and suspended users STILL cannot request or redeem resets.
         for blocked in [&unverified, &suspended] {
             let gen_before = reload(&ctx, blocked.id).await.password_reset_generation;
             let forgot = request
                 .post("/api/v1/auth/forgot-password")
+                .with_guest_csrf(&guest)
                 .json(&json!({"email": blocked.email}))
                 .await;
             assert_eq!(forgot.status_code(), 202);
@@ -637,6 +647,7 @@ async fn password_reset_policy_transitions_unverified_suspended_manual_legacy_an
             let planted = plant_reset_token(&ctx, blocked, 0).await;
             let reset = request
                 .post("/api/v1/auth/reset-password")
+                .with_guest_csrf(&guest)
                 .json(&json!({"token": planted, "password": "brand new passphrase 88"}))
                 .await;
             assert_eq!(reset.status_code(), 400);
@@ -657,6 +668,7 @@ async fn password_reset_policy_transitions_unverified_suspended_manual_legacy_an
 
             let forgot = request
                 .post("/api/v1/auth/forgot-password")
+                .with_guest_csrf(&guest)
                 .json(&json!({"email": target.email}))
                 .await;
             assert_eq!(forgot.status_code(), 202);
@@ -670,6 +682,7 @@ async fn password_reset_policy_transitions_unverified_suspended_manual_legacy_an
             let new_pw = format!("new secret passphrase {label}");
             let reset = request
                 .post("/api/v1/auth/reset-password")
+                .with_guest_csrf(&guest)
                 .json(&json!({"token": raw, "password": new_pw}))
                 .await;
             assert_eq!(reset.status_code(), 200, "{}", reset.text());
@@ -709,14 +722,14 @@ async fn password_reset_policy_transitions_unverified_suspended_manual_legacy_an
         let manual_fresh_tok = login(&request, &manual.email, "new secret passphrase man").await;
         let own_req = request
             .post("/api/v1/me/email-ownership/requests")
-            .authorization_bearer(&manual_fresh_tok)
+            .with_session(&manual_fresh_tok)
             .json(&json!({"current_password": "new secret passphrase man"}))
             .await;
         assert_eq!(own_req.status_code(), 202);
         let raw_own = plant_ownership_token(&ctx, &reload(&ctx, manual.id).await, 0).await;
         let own_conf = request
             .post("/api/v1/me/email-ownership/confirm")
-            .authorization_bearer(&manual_fresh_tok)
+            .with_session(&manual_fresh_tok)
             .json(&json!({"token": raw_own}))
             .await;
         assert_eq!(own_conf.status_code(), 200, "{}", own_conf.text());
@@ -742,6 +755,7 @@ async fn password_reset_policy_transitions_unverified_suspended_manual_legacy_an
 
         let blocked_redeem = request
             .post("/api/v1/auth/reset-password")
+            .with_guest_csrf(&guest)
             .json(&json!({"token": legacy_tok, "password": "should fail on toggle true"}))
             .await;
         assert_eq!(blocked_redeem.status_code(), 400);
@@ -751,6 +765,7 @@ async fn password_reset_policy_transitions_unverified_suspended_manual_legacy_an
         let ver_tok = plant_reset_token(&ctx, &reload(&ctx, verified.id).await, 0).await;
         let ok_redeem = request
             .post("/api/v1/auth/reset-password")
+            .with_guest_csrf(&guest)
             .json(&json!({"token": ver_tok, "password": "verified user passes in ON mode"}))
             .await;
         assert_eq!(ok_redeem.status_code(), 200);
@@ -790,7 +805,7 @@ async fn policy_db_error_fails_closed_for_requests_and_reset_password() {
     // 1. GET /api/v1/me/email-ownership-policy fails closed with 5xx, NEVER 200.
     let res = server
         .get("/api/v1/me/email-ownership-policy")
-        .authorization_bearer(&tok)
+        .with_session(&tok)
         .await;
     assert!(
         res.status_code().as_u16() >= 500,
@@ -800,8 +815,10 @@ async fn policy_db_error_fails_closed_for_requests_and_reset_password() {
     );
 
     // 1b. POST /api/v1/auth/reset-password also fails closed with 5xx (never bypasses ownership).
+    let guest = fetch_guest_csrf(&server).await;
     let http_reset = server
         .post("/api/v1/auth/reset-password")
+        .with_guest_csrf(&guest)
         .json(&json!({"token": raw_reset, "password": "new pw should fail closed 123"}))
         .await;
     assert!(

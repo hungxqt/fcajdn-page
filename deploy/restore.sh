@@ -240,7 +240,7 @@ SELECT
     JOIN attendee_applications a ON a.participation_id = p.id
     WHERE p.participation_type = 'attendee'
       AND ((p.status = 'registered' AND (a.reviewed_at IS NULL OR a.reviewed_by IS NULL))
-        OR (p.status = 'rejected' AND (a.reviewed_at IS NULL OR a.reviewed_by IS NULL OR a.review_note IS NULL))
+        OR (p.status IN ('rejected', 'revoked') AND (a.reviewed_at IS NULL OR a.reviewed_by IS NULL OR a.review_note IS NULL))
         OR (p.status = 'pending' AND (a.reviewed_at IS NOT NULL OR a.reviewed_by IS NOT NULL OR a.review_note IS NOT NULL)))),
   (SELECT COUNT(*) FROM event_participations p
     WHERE p.participation_type = 'attendee' AND p.status = 'pending'

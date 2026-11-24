@@ -238,6 +238,7 @@ export function registrationStatusLabel(effectiveStatus: string, rawStatus?: Reg
     case 'pending': return 'Pending review';
     case 'registered': return 'Approved';
     case 'rejected': return 'Rejected';
+    case 'revoked': return 'Revoked';
     case 'cancelled': return 'Canceled';
     case 'application_expired': return 'Application expired';
     case 'event_cancelled': return 'Event canceled';
@@ -252,6 +253,7 @@ export function registrationStatusBadgeTone(effectiveStatus: string): StatusBadg
   switch (effectiveStatus) {
     case 'registered': return 'ink';
     case 'rejected':
+    case 'revoked':
     case 'event_cancelled': return 'destructive';
     case 'cancelled':
     case 'application_expired':

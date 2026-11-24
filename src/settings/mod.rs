@@ -1,6 +1,7 @@
 //! Application settings read from the `settings:` block of `config/<env>.yaml` (design 13.4).
 
 mod announcements;
+mod auth_session;
 mod metrics;
 mod notifications;
 mod participation;
@@ -13,6 +14,11 @@ use loco_rs::{app::AppContext, config::Config, Error, Result};
 use serde::Deserialize;
 
 pub use announcements::AnnouncementSettings;
+pub use auth_session::{
+    canonical_origin_from_url, normalize_origin, AuthSessionSettings, CookieSameSite,
+    DEFAULT_CSRF_COOKIE_NAME, DEFAULT_SESSION_COOKIE_NAME, MAX_SESSION_TTL_SECONDS,
+    MIN_CSRF_SECRET_LEN, MIN_PRODUCTION_CSRF_SECRET_LEN,
+};
 pub use metrics::{
     MetricsSettings, MAX_BACKUP_MAX_AGE_HOURS, MAX_METRICS_CACHE_TTL_SECONDS,
     MIN_BACKUP_MAX_AGE_HOURS, MIN_PRODUCTION_METRICS_SCRAPE_TOKEN_LEN,
@@ -25,10 +31,7 @@ pub use participation::{
     ParticipationSettings, RegistrationSettings, MAX_APPLICATIONS_PER_EVENT_LIMIT,
     REGISTRATION_MAX_BATCH_REVIEW_LIMIT, STALE_PENDING_HOURS_MAX, STALE_PENDING_HOURS_MIN,
 };
-pub use production_guard::{
-    enforce_production, production_findings, production_storage_findings,
-    MIN_PRODUCTION_JWT_SECRET_BYTES,
-};
+pub use production_guard::{enforce_production, production_findings, production_storage_findings};
 pub use storage_assets::{
     AvatarsSettings, EventBannersSettings, SubmissionFilesSettings, AVATAR_DECODE_MEMORY_CAP,
     AVATAR_MAX_BODY_BYTES_CAP, AVATAR_MAX_DIMENSION_CAP, AVATAR_MAX_PIXELS_CAP,
@@ -43,6 +46,8 @@ pub struct AppSettings {
     pub mail: MailSettings,
     pub auth: AuthSettings,
     pub auth_email: AuthEmailSettings,
+    #[serde(default)]
+    pub auth_session: AuthSessionSettings,
     #[serde(default)]
     pub notifications: NotificationSettings,
     #[serde(default)]
@@ -200,6 +205,13 @@ pub struct MailSettings {
     pub webhook_secret: Secret,
     #[serde(default = "default_webhook_replay_window_seconds")]
     pub webhook_replay_window_seconds: i64,
+    /// Where mails send people with questions (`CONTACT_URL`), the FCAJ Facebook group by default.
+    #[serde(default = "default_contact_url")]
+    pub contact_url: String,
+}
+
+fn default_contact_url() -> String {
+    "https://www.facebook.com/groups/1829595901579920".to_string()
 }
 
 impl MailSettings {
@@ -394,6 +406,10 @@ impl AppSettings {
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
+            .auth_session
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
             .notifications
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
@@ -472,7 +488,10 @@ mod tests {
                 "email_resend_cooldown_seconds": 60,
                 "auth_request_max_age_minutes": 60
             },
-            "auth_email": {"max_retries": 3, "retry_backoff_seconds": 30, "priority": 100}
+            "auth_email": {"max_retries": 3, "retry_backoff_seconds": 30, "priority": 100},
+            "auth_session": {
+                "csrf_secret": "test-only-csrf-secret-012345"
+            }
         })
     }
 

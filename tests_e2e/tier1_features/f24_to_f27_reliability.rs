@@ -27,7 +27,8 @@ async fn test_f24_01_publish_transitions_status_to_published() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let (event_pid, pub_res) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
         assert_status_code(&pub_res, 200);
 
         let body: Value = parse_json(&pub_res);
@@ -43,7 +44,8 @@ async fn test_f24_02_inserts_outbox_events_in_same_transaction() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         let stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
@@ -70,7 +72,7 @@ async fn test_f24_02_inserts_outbox_events_in_same_transaction() {
 async fn test_f24_03_dedupe_key_format() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
-        let (event_pid, _) = create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+        let (event_pid, _) = create_published_event(&server, &admin.session, &CreateTestEventParams::default()).await;
 
         let stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
@@ -97,7 +99,8 @@ async fn test_f24_04_fanout_upper_bound_recorded() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let (event_pid, _) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
 
         let stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
@@ -124,7 +127,7 @@ async fn test_f24_05_rollback_on_publish_error_leaves_outbox_clean() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let past = (chrono::Utc::now() - chrono::Duration::hours(10)).to_rfc3339();
-        let create_res = create_draft_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+        let create_res = create_draft_event(&server, &admin.session, &CreateTestEventParams::default()).await;
         let event_pid = parse_json::<Value>(&create_res)["id"].as_str().unwrap().to_string();
 
         let _ = ctx.db.execute_raw(Statement::from_sql_and_values(
@@ -133,7 +136,7 @@ async fn test_f24_05_rollback_on_publish_error_leaves_outbox_clean() {
             vec![past.into(), uuid::Uuid::parse_str(&event_pid).unwrap().into()],
         )).await;
 
-        let pub_res = crate::common::publish_event(&server, &admin.token, &event_pid).await;
+        let pub_res = crate::common::publish_event(&server, &admin.session, &event_pid).await;
         if pub_res.status_code().as_u16() == 400 {
             let stmt = Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
@@ -187,7 +190,8 @@ async fn test_f25_03_email_template_renders_for_zero_speakers() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let (_event_pid, pub_res) =
-            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+            create_published_event(&server, &admin.session, &CreateTestEventParams::default())
+                .await;
         assert_status_code(&pub_res, 200);
 
         let body: Value = parse_json(&pub_res);

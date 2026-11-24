@@ -32,8 +32,8 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    auth_header, create_admin, create_user, insert_event, login, reload, row as event_row,
-    TEST_PASSWORD,
+    create_admin, create_user, guest_post, insert_event, login, reload, row as event_row,
+    TestRequestSessionExt, TEST_PASSWORD,
 };
 
 const WEBHOOK_TEST_SECRET: &str = "test-only-mail-webhook-secret-0123456789abcdef";
@@ -62,11 +62,6 @@ async fn webhook_hmac_verification_ses_ingestion_and_duplicate_lift_safety() {
 
         let admin_token = login(&request, &admin.email, TEST_PASSWORD).await;
         let user_token = login(&request, &member.email, TEST_PASSWORD).await;
-        let (ah_k, ah_v) = auth_header(&admin_token);
-        let (uh_k, uh_v) = auth_header(&user_token);
-
-        let admin_header_name = ah_k;
-        let admin_header_val = ah_v;
 
         let now = Utc::now().timestamp();
         let bad_body = br#"not valid json at all"#;
@@ -239,14 +234,14 @@ async fn webhook_hmac_verification_ses_ingestion_and_duplicate_lift_safety() {
         assert_eq!(
             request
                 .get("/api/v1/admin/email-suppressions")
-                .add_header(uh_k, uh_v)
+                .with_session(&user_token)
                 .await
                 .status_code(),
             403
         );
         let list_res = request
             .get("/api/v1/admin/email-suppressions?status=active&q=bounced-user")
-            .add_header(admin_header_name.clone(), admin_header_val.clone())
+            .with_session(&admin_token)
             .await;
         assert_eq!(list_res.status_code(), 200, "{}", list_res.text());
         assert_eq!(
@@ -260,7 +255,7 @@ async fn webhook_hmac_verification_ses_ingestion_and_duplicate_lift_safety() {
         // Short lift_reason -> 400 validation_failed
         let bad_lift = request
             .post(&format!("/api/v1/admin/email-suppressions/{supp_id}/lift"))
-            .add_header(admin_header_name.clone(), admin_header_val.clone())
+            .with_session(&admin_token)
             .json(&json!({ "lift_reason": "ok" }))
             .await;
         assert_eq!(bad_lift.status_code(), 400);
@@ -268,7 +263,7 @@ async fn webhook_hmac_verification_ses_ingestion_and_duplicate_lift_safety() {
         // Valid lift -> 200 OK
         let lift_res = request
             .post(&format!("/api/v1/admin/email-suppressions/{supp_id}/lift"))
-            .add_header(admin_header_name.clone(), admin_header_val.clone())
+            .with_session(&admin_token)
             .json(&json!({ "lift_reason": "Mailbox restored by recipient support team" }))
             .await;
         assert_eq!(lift_res.status_code(), 200, "{}", lift_res.text());
@@ -277,7 +272,7 @@ async fn webhook_hmac_verification_ses_ingestion_and_duplicate_lift_safety() {
         // Repeat lift -> 409 suppression_already_lifted
         let repeat_lift = request
             .post(&format!("/api/v1/admin/email-suppressions/{supp_id}/lift"))
-            .add_header(admin_header_name.clone(), admin_header_val.clone())
+            .with_session(&admin_token)
             .json(&json!({ "lift_reason": "Duplicate lift click" }))
             .await;
         assert_eq!(repeat_lift.status_code(), 409);
@@ -316,7 +311,6 @@ async fn pre_smtp_gates_smtp_5xx_capture_and_ops_breaches() {
         let admin = create_admin(&ctx, "ops-supp-admin@example.test").await;
         let target = create_user(&ctx, "dead-mailbox@example.test", TEST_PASSWORD, true).await;
         let admin_token = login(&request, &admin.email, TEST_PASSWORD).await;
-        let (ah_k, ah_v) = auth_header(&admin_token);
 
         // 1. Synchronous SMTP 5xx capture records hard_bounce with redacted diagnostic.
         record_smtp_permanent_bounce(
@@ -340,10 +334,12 @@ async fn pre_smtp_gates_smtp_5xx_capture_and_ops_breaches() {
 
         // 2. Public /auth/forgot-password still returns 202 Accepted (zero enumeration), while
         // auth_email::issue_token classifies StaleReason::EmailSuppressed.
-        let forgot = request
-            .post("/api/v1/auth/forgot-password")
-            .json(&json!({ "email": target.email }))
-            .await;
+        let forgot = guest_post(
+            &request,
+            "/api/v1/auth/forgot-password",
+            &json!({ "email": target.email }),
+        )
+        .await;
         assert_eq!(forgot.status_code(), 202);
         let refreshed = reload(&ctx, target.id).await;
         let outcome = auth_email::issue_token(
@@ -417,21 +413,21 @@ async fn pre_smtp_gates_smtp_5xx_capture_and_ops_breaches() {
 
         let retry_res = request
             .post(&format!("/api/v1/admin/email-notifications/{failed_pid}/retry"))
-            .add_header(ah_k.clone(), ah_v.clone())
+            .with_session(&admin_token)
             .await;
         assert_eq!(retry_res.status_code(), 409, "retry body: {}", retry_res.text());
         assert_eq!(retry_res.json::<Value>()["error"], "recipient_email_suppressed");
 
         let resend_res = request
             .post(&format!("/api/v1/admin/email-notifications/{failed_pid}/resend"))
-            .add_header(ah_k.clone(), ah_v.clone())
+            .with_session(&admin_token)
             .await;
         assert_eq!(resend_res.status_code(), 409, "resend body: {}", resend_res.text());
         assert_eq!(resend_res.json::<Value>()["error"], "recipient_email_suppressed");
 
         let dispatch_res = request
             .post("/api/v1/admin/emails/dispatch")
-            .add_header(ah_k.clone(), ah_v.clone())
+            .with_session(&admin_token)
             .json(&json!({
                 "email_type": "password_reset",
                 "scope": "single_user",

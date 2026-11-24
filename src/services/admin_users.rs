@@ -719,6 +719,12 @@ pub async fn change_role_with_avatar(
     am.role = Set(new_role.as_str().to_string());
     am.token_version = Set(token_version);
     let updated = am.update(&tx).await?;
+    crate::models::user_sessions::revoke_all_for_user(
+        &tx,
+        updated.id,
+        crate::models::user_sessions::REASON_ROLE_CHANGED,
+    )
+    .await?;
     admin_audit_logs::Model::record_in_tx(
         &tx,
         fresh_actor.id,

@@ -5,7 +5,10 @@ use loco_rs::{app::AppContext, testing::prelude::*, TestServer};
 use serde_json::Value;
 use serial_test::serial;
 
-use crate::support::{create_admin, create_user, execute, insert_event, login, TEST_PASSWORD};
+use crate::support::{
+    create_admin, create_user, execute, insert_event, login, TestRequestSessionExt, TestSession,
+    TEST_PASSWORD,
+};
 
 const BASE: &str = "/api/v1/events";
 const ADMIN: &str = "/api/v1/admin/events";
@@ -15,16 +18,16 @@ fn json_body(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
 }
 
-/// GET with an optional token and query parameters.
+/// GET with an optional session and query parameters.
 async fn get(
     request: &TestServer,
-    token: Option<&str>,
+    token: Option<&TestSession>,
     path: &str,
     query: &[(&str, &str)],
 ) -> (u16, Value) {
     let mut req = request.get(path);
     if let Some(token) = token {
-        req = req.authorization_bearer(token);
+        req = req.with_session(token);
     }
     for (k, v) in query {
         req = req.add_query_param(k, v);
@@ -33,13 +36,13 @@ async fn get(
     (response.status_code().as_u16(), json_body(&response.text()))
 }
 
-async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
+async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, TestSession) {
     let user = create_admin(ctx, email).await;
     let token = login(request, email, TEST_PASSWORD).await;
     (user, token)
 }
 
-async fn plain(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
+async fn plain(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, TestSession) {
     let user = create_user(ctx, email, TEST_PASSWORD, true).await;
     let token = login(request, email, TEST_PASSWORD).await;
     (user, token)
@@ -145,7 +148,7 @@ async fn tc_az_05_a_draft_is_visible_to_its_manager_only() {
         let draft = event_at(&ctx, &owner, "draft", "Secret plans", 48, &[]).await;
         let path = format!("{BASE}/{draft}");
 
-        for token in [None, Some(user_token.as_str())] {
+        for token in [None, Some(&user_token)] {
             let (status, body) = get(&request, token, &path, &[]).await;
             assert_eq!(status, 404, "{token:?}: {body}");
             assert_eq!(body["error"], "not_found");
@@ -411,9 +414,15 @@ async fn malformed_and_unknown_ids_are_404_and_bad_tokens_are_401() {
             assert_eq!(status, 404, "{bad}");
             assert_eq!(body["error"], "not_found");
         }
-        // A header that is not a valid token is an error, not a silent guest.
-        let (status, body) = get(&request, Some("garbage"), &format!("{BASE}/{id}"), &[]).await;
-        assert_eq!(status, 401, "{body}");
+        // A header/cookie that is not a valid session is an error, not a silent guest.
+        let bad_resp = request
+            .get(&format!("{BASE}/{id}"))
+            .add_header(
+                axum::http::header::COOKIE,
+                axum::http::HeaderValue::from_static("eh_session=garbage"),
+            )
+            .await;
+        assert_eq!(bad_resp.status_code(), 401, "{}", bad_resp.text());
     })
     .await;
 }
@@ -472,7 +481,7 @@ async fn public_list_items_are_summaries() {
         .await;
 
         // Even an admin never gets the link in a list.
-        for token in [None, Some(plain_token.as_str()), Some(owner_token.as_str())] {
+        for token in [None, Some(&plain_token), Some(&owner_token)] {
             let (status, body) = get(&request, token, BASE, &[]).await;
             assert_eq!(status, 200, "{body}");
             let item = &body["data"][0];
@@ -1061,7 +1070,7 @@ async fn calendar_all_public_excludes_drafts() {
         .await;
 
         // CAL-03: status=all includes published, completed, cancelled and excludes draft (guest & Admin).
-        for token in [None, Some(owner_token.as_str())] {
+        for token in [None, Some(&owner_token)] {
             let (status, body) = get(&request, token, BASE, &[("status", "all")]).await;
             assert_eq!(status, 200, "{body}");
             let result = ids(&body);
@@ -1075,7 +1084,7 @@ async fn calendar_all_public_excludes_drafts() {
         }
 
         // CAL-04: explicit public status=draft remains rejected even for Admin.
-        for token in [None, Some(owner_token.as_str())] {
+        for token in [None, Some(&owner_token)] {
             let (status, body) = get(&request, token, BASE, &[("status", "draft")]).await;
             assert_eq!(status, 400, "{body}");
             assert_eq!(body["error"], "validation_failed");
@@ -1196,7 +1205,7 @@ async fn public_list_overlap_boundaries_and_spanning_events() {
             ("to", "2031-12-01T00:00:00+07:00"),
             ("sort", "starts_at"),
         ];
-        for token in [None, Some(owner_token.as_str())] {
+        for token in [None, Some(&owner_token)] {
             let (status, body) = get(&request, token, BASE, &params).await;
             assert_eq!(status, 200, "{body}");
             assert_eq!(
@@ -1268,7 +1277,7 @@ async fn overlap_validation_and_admin_compatibility() {
 
         // Unknown date_mode -> 400 validation_failed (field: date_mode, code: invalid_date_mode).
         for bad_mode in ["ends", "", "OVERLAP"] {
-            for (path, token) in [(BASE, None), (ADMIN, Some(owner_token.as_str()))] {
+            for (path, token) in [(BASE, None), (ADMIN, Some(&owner_token))] {
                 let (status, body) = get(&request, token, path, &[("date_mode", bad_mode)]).await;
                 assert_eq!(status, 400, "{path} date_mode={bad_mode}: {body}");
                 assert_eq!(body["error"], "validation_failed");
@@ -1568,13 +1577,13 @@ async fn public_list_overlap_intersects_title_search_location_and_status() {
 
 async fn get_event_raw(
     request: &TestServer,
-    token: Option<&str>,
+    token: Option<&TestSession>,
     id: &str,
     if_none_match: Option<&str>,
 ) -> axum_test::TestResponse {
     let mut req = request.get(&format!("{BASE}/{id}"));
     if let Some(token) = token {
-        req = req.authorization_bearer(token);
+        req = req.with_session(token);
     }
     if let Some(tag) = if_none_match {
         req = req.add_header(
@@ -1608,7 +1617,14 @@ async fn event_etag_follows_the_viewer_body_and_is_never_shared() {
             before.header("cache-control").to_str().unwrap(),
             "private, no-cache"
         );
-        assert_eq!(before.header("vary").to_str().unwrap(), "Authorization");
+        let before_vary = before.header("vary");
+        let before_vary = before_vary.to_str().unwrap();
+        assert!(
+            before_vary
+                .split(',')
+                .any(|v| v.trim().eq_ignore_ascii_case("cookie")),
+            "expected Vary to include Cookie, got {before_vary}"
+        );
         let etag_before = etag_of(&before);
         assert!(json_body(&before.text())["viewer"]["attendee_participation"].is_null());
 
@@ -1618,7 +1634,7 @@ async fn event_etag_follows_the_viewer_body_and_is_never_shared() {
 
         let applied = request
             .post(&format!("{BASE}/{id}/registrations"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&serde_json::json!({ "reason": "I want to learn practical cloud skills." }))
             .await;
         assert_eq!(applied.status_code(), 201, "{}", applied.text());

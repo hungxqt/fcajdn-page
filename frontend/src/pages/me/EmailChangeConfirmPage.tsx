@@ -4,7 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { confirmEmailChange } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
-import { saveSession } from '../../lib/storage';
+import { setCsrfToken } from '../../lib/csrf';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
@@ -35,7 +35,9 @@ export function EmailChangeConfirmPage() {
     setErrorMsg(null);
     try {
       const res = await confirmEmailChange(token);
-      saveSession(res.access_token, res.expires_in);
+      if (res.csrf_token) {
+        setCsrfToken(res.csrf_token);
+      }
       setUserDirectly(res.user);
       setConfirmedEmail(res.user.email);
     } catch (err) {

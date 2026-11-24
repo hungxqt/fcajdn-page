@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { AccountFrame } from '../../components/me/AccountFrame';
 import { StatusPill } from '../../components/ui/StatusPill';
-import { MeOverview } from '../../components/me/MeOverview';
 import { ApplicantProfileSection } from '../../components/account/ApplicantProfileSection';
 import { AvatarEditor } from '../../components/account/AvatarEditor';
 import { DeactivateAccountSection } from '../../components/account/DeactivateAccountSection';
@@ -19,7 +18,6 @@ import { LoadingState } from '../../components/ui/Feedback';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch, getMyEmailOwnershipPolicy } from '../../lib/api';
-import { saveSession } from '../../lib/storage';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
@@ -32,7 +30,7 @@ import type {
   UserView,
 } from '../../types/api';
 
-function AccountSettingsPage() {
+export function AccountPage() {
   const { user, setUserDirectly, logoutAll } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -174,7 +172,6 @@ function AccountSettingsPage() {
         method: 'POST',
         body: { current_password: currentPassword, new_password: newPassword },
       });
-      saveSession(res.access_token, res.expires_in);
       setUserDirectly(res.user);
       setCurrentPassword('');
       setNewPassword('');
@@ -221,7 +218,7 @@ function AccountSettingsPage() {
   const isOwnershipProven = user.email_ownership?.status === 'proven';
 
   return (
-    <AccountFrame showNavigation={false}>
+    <AccountFrame>
       <div className="ui-flex ui-flex-col ui-gap-6">
       <header>
         <h1 className="ui-m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">Profile</h1>
@@ -469,10 +466,4 @@ function AccountSettingsPage() {
       </div>
     </AccountFrame>
   );
-}
-
-export function AccountPage() {
-  const { pathname } = useLocation();
-  useDocumentTitle(pathname === '/me' ? 'My tickets' : 'Account settings');
-  return pathname === '/me' ? <MeOverview /> : <AccountSettingsPage />;
 }

@@ -427,7 +427,10 @@ async fn test_f04_01_allows_one_active_attendee() {
             def.contains("UNIQUE INDEX") && def.contains("event_id, user_id"),
             "Requirement F4: uq_ep_active_attendee_per_event_user must be UNIQUE on (event_id, user_id): {def}"
         );
-        assert!(!user.token.is_empty(), "User token available for test setup: {event_id}");
+        assert!(
+            !user.session.secret.is_empty(),
+            "User session available for test setup: {event_id}"
+        );
     })
     .await;
 }

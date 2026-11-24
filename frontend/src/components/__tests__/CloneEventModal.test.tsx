@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { CloneEventModal } from '../admin/CloneEventModal';
 import { AdminEventsPage } from '../../pages/admin/AdminEventsPage';
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { EventStatus, EventView } from '../../types/api';
 import { changeDateTime24 } from '../../test/dateTime24';
 
@@ -75,11 +75,11 @@ function jsonResponse(body: unknown, status = 200) {
 
 describe('Finding 9 — CloneEventModal & Admin entry points', () => {
   beforeEach(() => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
   });
 
   afterEach(() => {
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 

@@ -33,5 +33,6 @@ pub use super::speaker_submissions::Entity as SpeakerSubmissions;
 pub use super::user_avatars::Entity as UserAvatars;
 pub use super::user_notifications::Entity as UserNotifications;
 pub use super::user_recovery_codes::Entity as UserRecoveryCodes;
+pub use super::user_sessions::Entity as UserSessions;
 pub use super::user_totp_credentials::Entity as UserTotpCredentials;
 pub use super::users::Entity as Users;

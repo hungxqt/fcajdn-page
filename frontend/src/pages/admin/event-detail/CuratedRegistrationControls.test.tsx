@@ -1,10 +1,15 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { clearCsrfToken, setCsrfToken } from '../../../lib/csrf';
 import { CuratedRegistrationControls } from './CuratedRegistrationControls';
 
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
-afterEach(() => vi.restoreAllMocks());
+beforeEach(() => setCsrfToken('csrf-admin'));
+afterEach(() => {
+  clearCsrfToken();
+  vi.restoreAllMocks();
+});
 
 describe('CuratedRegistrationControls', () => {
   it('requires explicit confirmation when a manual add exceeds the advisory target', async () => {

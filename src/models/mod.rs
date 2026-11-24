@@ -32,5 +32,6 @@ pub mod speaker_submissions;
 pub mod user_avatars;
 pub mod user_notifications;
 pub mod user_recovery_codes;
+pub mod user_sessions;
 pub mod user_totp_credentials;
 pub mod users;

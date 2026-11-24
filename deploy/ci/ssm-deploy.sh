@@ -30,7 +30,7 @@ echo "==> packaging deploy runtime bundle -> s3://${ARTIFACT_BUCKET}/${bundle_ke
 # Same runtime set as deploy/remote-deploy.sh, plus deploy/ci. Never env files, backups or artifacts.
 tar -czf /tmp/deploy-bundle.tgz \
   deploy/docker-compose.prod.yml deploy/release.sh deploy/smoke.sh deploy/m5_gate.sh \
-  deploy/restore.sh deploy/backup.sh deploy/monitoring/queries.sql deploy/postgres deploy/nginx deploy/ci
+  deploy/restore.sh deploy/backup.sh deploy/backup-app.sh deploy/monitoring/queries.sql deploy/postgres deploy/nginx deploy/ci
 aws s3 cp --only-show-errors /tmp/deploy-bundle.tgz "s3://${ARTIFACT_BUCKET}/${bundle_key}"
 
 apply_args=(--image "$IMAGE" --tag "$TAG" --env-file "$env_file")

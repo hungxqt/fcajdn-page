@@ -1,10 +1,11 @@
 use crate::{
     mailers::event_notifications::{
         AdminFinalizeReminderMail, AttendeeApplicationReceivedMail,
-        AttendeeApplicationReviewedMail, EventAnnouncementMail, EventCancelledMail,
-        EventNotificationMailer, EventPublishedMail, EventReminderMail, EventScheduleChangedMail,
-        OutboundEmail, SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
-        SpeakerSubmissionRevisionRequestedMail, SpeakerSubmissionRevokedMail,
+        AttendeeApplicationReviewedMail, AttendeeRegistrationRevokedMail, EventAnnouncementMail,
+        EventCancelledMail, EventNotificationMailer, EventPublishedMail, EventReminderMail,
+        EventScheduleChangedMail, OutboundEmail, SpeakerSubmissionReceivedMail,
+        SpeakerSubmissionReviewedMail, SpeakerSubmissionRevisionRequestedMail,
+        SpeakerSubmissionRevokedMail,
     },
     models::{
         email_notifications::{
@@ -392,7 +393,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                     (EmailNotificationType::AttendeeApplicationReviewed, Some(dec)) => {
                         dec.expected_participation_status()
                     }
-                    (EmailNotificationType::AttendeeRegistrationRevoked, None) => "rejected",
+                    (EmailNotificationType::AttendeeRegistrationRevoked, None) => "revoked",
                     _ => return Ok(Prepared::Permanent("render_error")),
                 };
 
@@ -409,6 +410,31 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                     return Ok(skip_or_perm);
                 }
 
+                let (
+                    Some(event_pid),
+                    Some(starts_at),
+                    Some(ends_at),
+                    Some(timezone),
+                    Some(location_type),
+                ) = (
+                    r.try_get::<Option<Uuid>>("", "event_pid")?,
+                    r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>(
+                        "",
+                        "event_starts_at",
+                    )?,
+                    r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>(
+                        "",
+                        "event_ends_at",
+                    )?,
+                    r.try_get::<Option<String>>("", "event_timezone")?,
+                    r.try_get::<Option<String>>("", "event_location_type")?,
+                )
+                else {
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+                let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
+                let venue_address: Option<String> = r.try_get("", "event_venue_address")?;
+
                 match (notif_type, decision_opt) {
                     (EmailNotificationType::AttendeeApplicationReceived, None) => {
                         EventNotificationMailer::build_attendee_application_received(
@@ -417,7 +443,14 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                                 to: &user_email,
                                 recipient_name: &user_name,
                                 email_pid: claimed.pid,
+                                event_pid,
                                 event_title: &event_title,
+                                starts_at,
+                                ends_at,
+                                timezone: &timezone,
+                                location_type: &location_type,
+                                venue_name: venue_name.as_deref(),
+                                venue_address: venue_address.as_deref(),
                             },
                         )
                     }
@@ -428,7 +461,14 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                                 to: &user_email,
                                 recipient_name: &user_name,
                                 email_pid: claimed.pid,
+                                event_pid,
                                 event_title: &event_title,
+                                starts_at,
+                                ends_at,
+                                timezone: &timezone,
+                                location_type: &location_type,
+                                venue_name: venue_name.as_deref(),
+                                venue_address: venue_address.as_deref(),
                                 decision,
                             },
                         )
@@ -436,10 +476,11 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                     (EmailNotificationType::AttendeeRegistrationRevoked, None) => {
                         EventNotificationMailer::build_attendee_registration_revoked(
                             settings,
-                            &AttendeeApplicationReceivedMail {
+                            &AttendeeRegistrationRevokedMail {
                                 to: &user_email,
                                 recipient_name: &user_name,
                                 email_pid: claimed.pid,
+                                event_pid,
                                 event_title: &event_title,
                             },
                         )

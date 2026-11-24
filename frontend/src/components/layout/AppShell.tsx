@@ -15,8 +15,6 @@ export function AppShell({ children }: { children: ReactNode }) {
       '/',
       '/events',
       '/me',
-      '/me/participations',
-      '/me/registrations',
       '/settings/notifications',
     ]).has(pathname) || /^\/me\/submissions\/[^/]+$/.test(pathname);
 

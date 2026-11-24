@@ -158,7 +158,7 @@ SELECT
      JOIN attendee_applications a ON a.participation_id = p.id
     WHERE p.participation_type = 'attendee'
       AND ( (p.status = 'pending'    AND (a.reviewed_at IS NOT NULL OR a.reviewed_by IS NOT NULL OR a.review_note IS NOT NULL))
-         OR (p.status = 'rejected'   AND (a.reviewed_at IS NULL OR a.review_note IS NULL))
+         OR (p.status IN ('rejected', 'revoked') AND (a.reviewed_at IS NULL OR a.review_note IS NULL))
          OR (p.status = 'registered' AND a.reviewed_at IS NULL) )) AS attendee_decision_mismatch,
   (SELECT COUNT(*) FROM attendee_applications a
      JOIN event_participations p ON p.id = a.participation_id

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { AdminEventAnnouncementsSection } from '../announcements/AdminEventAnnouncementsSection';
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
@@ -147,17 +147,17 @@ function makeParticipantAnnouncement(
 
 describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
     cleanup();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('validates compose inputs after interaction, confirms via modal, shows SafeMarkdown & delivery stats, and handles 429 cooldown', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const items: AdminAnnouncementView[] = [makeAdminAnnouncement()];
     let postCall = 0;
 
@@ -297,7 +297,7 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
   });
 
   it('hides compose form on draft/cancelled events and integrates cleanly inside AdminEventDetailPage notifications tab', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const ev = makeEvent('cancelled');
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
@@ -342,7 +342,7 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
   });
 
   it('shows scoped announcements on EventDetailPage (including ?tab=announcements deep link) and hides for ineligible users', async () => {
-    saveSession('user-jwt', 3600);
+    setCsrfToken('csrf-user');
     let viewerParticipation: NonNullable<EventView['viewer']>['participation'] = {
       type: 'attendee',
       status: 'registered',

@@ -512,3 +512,64 @@ async fn tc_phase2_app_truncate_clears_the_final_schema() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn tc_add_attendee_revoked_status_backfills_admin_revokes() {
+    with_isolated_migration_db(|db, _db_url, _admin_url| async move {
+        let pending = Migrator::get_pending_migrations(&db)
+            .await
+            .expect("list migrations");
+        let steps = pending
+            .iter()
+            .position(|m| m.name().contains("add_attendee_revoked_status"))
+            .expect("add_attendee_revoked_status migration must be present");
+        Migrator::up(&db, Some(u32::try_from(steps).unwrap()))
+            .await
+            .expect("apply migrations prior to add_attendee_revoked_status");
+
+        db.execute_unprepared(
+            r"
+            INSERT INTO users (id, pid, email, password, name, role, status, email_verified_at, api_key)
+            VALUES
+              (1, gen_random_uuid(), 'rev-mig-adm@example.test', 'pw', 'Admin', 'admin', 'active', now(), 'k-m1'),
+              (2, gen_random_uuid(), 'rev-mig-u2@example.test',  'pw', 'U2',    'user',  'active', now(), 'k-m2'),
+              (3, gen_random_uuid(), 'rev-mig-u3@example.test',  'pw', 'U3',    'user',  'active', now(), 'k-m3');
+
+            INSERT INTO events (id, pid, title, description, starts_at, ends_at, location_type, venue_name,
+                                capacity, registered_count, venue_capacity_limit, created_by, status, published_at)
+            VALUES (10, gen_random_uuid(), 'Mig', 'Desc', now() + interval '3 days',
+                    now() + interval '3 days 2 hours', 'in_person', 'Hall', 10, 0, 50, 1, 'published', now() - interval '1 day');
+
+            -- Legacy admin-revoked row stored as status='rejected' with cancel audit fields:
+            INSERT INTO event_participations (id, pid, event_id, user_id, participation_type, status,
+                                              cancelled_at, cancelled_from_status, cancelled_by, cancel_reason)
+            VALUES (20, gen_random_uuid(), 10, 2, 'attendee', 'rejected', now(), 'registered', 'admin', 'Revoked seat');
+
+            -- Ordinary application rejection stored with NULL cancel audit fields:
+            INSERT INTO event_participations (id, pid, event_id, user_id, participation_type, status)
+            VALUES (21, gen_random_uuid(), 10, 3, 'attendee', 'rejected');
+            ",
+        )
+        .await
+        .expect("seed pre-revoked-split rows");
+
+        Migrator::up(&db, None)
+            .await
+            .expect("add_attendee_revoked_status applies and validates");
+
+        let rev_status = query_scalar_string(
+            &db,
+            "SELECT status FROM event_participations WHERE id = 20",
+        )
+        .await;
+        let rej_status = query_scalar_string(
+            &db,
+            "SELECT status FROM event_participations WHERE id = 21",
+        )
+        .await;
+        assert_eq!(rev_status, "revoked");
+        assert_eq!(rej_status, "rejected");
+    })
+    .await;
+}

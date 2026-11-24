@@ -18,8 +18,8 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    auth_header, create_admin, create_user, execute, insert_event, login, reload, row as event_row,
-    TEST_PASSWORD,
+    create_admin, create_user, execute, insert_event, login, reload, row as event_row,
+    TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 const BOGUS_TICKET: &str = "00000000000000000000";
@@ -27,18 +27,16 @@ const BOGUS_TICKET: &str = "00000000000000000000";
 #[allow(clippy::too_many_arguments)]
 async fn issue_ticket_for_attendee(
     request: &axum_test::TestServer,
-    admin_k: &axum::http::header::HeaderName,
-    admin_v: &axum::http::header::HeaderValue,
-    user_token: &str,
+    admin_session: &TestSession,
+    user_session: &TestSession,
     user_id: i64,
     event_pid: &str,
     event_id: i64,
     db: &sea_orm::DatabaseConnection,
 ) -> (String, String) {
-    let (uk, uv) = auth_header(user_token);
     let reg_res = request
         .post(&format!("/api/v1/events/{event_pid}/registrations"))
-        .add_header(uk, uv)
+        .with_session(user_session)
         .json(&json!({
             "reason": "Attending the community event and participating in workshops."
         }))
@@ -48,7 +46,7 @@ async fn issue_ticket_for_attendee(
 
     let app_res = request
         .post(&format!("/api/v1/admin/registrations/{reg_pid}/approve"))
-        .add_header(admin_k.clone(), admin_v.clone())
+        .with_session(admin_session)
         .json(&json!({}))
         .await;
     assert_eq!(app_res.status_code(), 200, "{}", app_res.text());
@@ -102,11 +100,6 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
             vec![unverified.id.into()],
         )
         .await;
-        let (ak, av) = auth_header(&admin_token);
-        let (vak, vav) = auth_header(&vol_a_token);
-        let (vbk, vbv) = auth_header(&vol_b_token);
-        let (uvk, uvv) = auth_header(&unverified_token);
-
         let draft_pid = insert_event(
             &ctx,
             admin.id,
@@ -128,7 +121,7 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-                .add_header(vak.clone(), vav.clone())
+                .with_session(&vol_a_token)
                 .await
                 .status_code(),
             403
@@ -136,7 +129,7 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-                .add_header(vak.clone(), vav.clone())
+                .with_session(&vol_a_token)
                 .json(&json!({ "user_id": vol_b.pid, "staff_role": "check_in_staff" }))
                 .await
                 .status_code(),
@@ -146,21 +139,21 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
         // 2. API-119 input & target validation.
         let both_ids = request
             .post(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({ "user_id": vol_a.pid, "email": vol_a.email, "staff_role": "check_in_staff" }))
             .await;
         assert_eq!(both_ids.status_code(), 400);
 
         let bad_role = request
             .post(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({ "user_id": vol_a.pid, "staff_role": "super_admin" }))
             .await;
         assert_eq!(bad_role.status_code(), 400);
 
         let unknown_user = request
             .post(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({ "email": "nobody@example.test", "staff_role": "check_in_staff" }))
             .await;
         assert_eq!(unknown_user.status_code(), 404);
@@ -182,7 +175,7 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
         ] {
             let res = request
                 .post(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&payload)
                 .await;
             assert_eq!(res.status_code(), 409, "{expected_reason}: {}", res.text());
@@ -193,7 +186,7 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
 
         let on_cancelled = request
             .post(&format!("/api/v1/admin/events/{cancelled_pid}/staff"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({ "user_id": vol_a.pid, "staff_role": "check_in_staff" }))
             .await;
         assert_eq!(on_cancelled.status_code(), 409);
@@ -205,7 +198,7 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
         // 3. Assign by case-insensitive email (201) -> idempotent repeat (200) -> upgrade to co_organizer (200).
         let create_a = request
             .post(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({ "email": "  vol.upper@EXAMPLE.TEST  ", "staff_role": "check_in_staff" }))
             .await;
         assert_eq!(create_a.status_code(), 201, "{}", create_a.text());
@@ -217,7 +210,7 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
 
         let idempotent_a = request
             .post(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({ "user_id": vol_a.pid, "staff_role": "check_in_staff" }))
             .await;
         assert_eq!(idempotent_a.status_code(), 200);
@@ -225,7 +218,7 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
         // Assign vol_b as check_in_staff, vol_a upgraded to co_organizer.
         let upgrade_a = request
             .post(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({ "user_id": vol_a.pid, "staff_role": "co_organizer" }))
             .await;
         assert_eq!(upgrade_a.status_code(), 200);
@@ -233,7 +226,7 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
 
         let create_b = request
             .post(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({ "user_id": vol_b.pid, "staff_role": "check_in_staff" }))
             .await;
         assert_eq!(create_b.status_code(), 201);
@@ -243,7 +236,7 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-                .add_header(vak.clone(), vav.clone())
+                .with_session(&vol_a_token)
                 .await
                 .status_code(),
             403
@@ -252,14 +245,14 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
         // 4. Draft assignment is allowed for Admin, hidden from API-121 and API-15 until published.
         let draft_assign = request
             .post(&format!("/api/v1/admin/events/{draft_pid}/staff"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({ "user_id": vol_a.pid, "staff_role": "co_organizer" }))
             .await;
         assert_eq!(draft_assign.status_code(), 201);
         let draft_assign_pid = draft_assign.json::<Value>()["id"].as_str().unwrap().to_string();
         let draft_list = request
             .get(&format!("/api/v1/admin/events/{draft_pid}/staff"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .await;
         assert_eq!(draft_list.status_code(), 200);
         assert_eq!(draft_list.json::<Value>()["data"][0]["ineligible_reason"], "event_is_draft");
@@ -267,7 +260,7 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
         // 5. API-121 returns only published non-draft assignments, zero `online_url` anywhere.
         let my_a = request
             .get("/api/v1/me/staff-events")
-            .add_header(vak.clone(), vav.clone())
+            .with_session(&vol_a_token)
             .await;
         assert_eq!(my_a.status_code(), 200, "{}", my_a.text());
         assert!(!my_a.text().contains("online_url"));
@@ -280,7 +273,7 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
 
         let my_b = request
             .get("/api/v1/me/staff-events")
-            .add_header(vbk.clone(), vbv.clone())
+            .with_session(&vol_b_token)
             .await;
         assert_eq!(my_b.status_code(), 200);
         assert_eq!(my_b.json::<Value>()["data"][0]["staff_role"], "check_in_staff");
@@ -288,7 +281,7 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
 
         let my_unverified = request
             .get("/api/v1/me/staff-events")
-            .add_header(uvk, uvv)
+            .with_session(&unverified_token)
             .await;
         assert_eq!(my_unverified.status_code(), 200);
         assert_eq!(my_unverified.json::<Value>()["data"], json!([]));
@@ -296,7 +289,7 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
         // 6. API-15 ViewerView.staff_role without online_url or can_manage.
         let ev_view_a = request
             .get(&format!("/api/v1/events/{pub_pid}"))
-            .add_header(vak.clone(), vav.clone())
+            .with_session(&vol_a_token)
             .await;
         assert_eq!(ev_view_a.status_code(), 200);
         let ev_body_a: Value = ev_view_a.json();
@@ -307,7 +300,7 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
         // 7. API-120 revoke (200 + idempotent repeat) & re-assign (201) + audit logs.
         let rev_b = request
             .post(&format!("/api/v1/admin/events/{pub_pid}/staff/{assign_b_pid}/revoke"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({}))
             .await;
         assert_eq!(rev_b.status_code(), 200);
@@ -315,7 +308,7 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{pub_pid}/staff/{assign_b_pid}/revoke"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .await
                 .status_code(),
             200
@@ -323,14 +316,14 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
         // Re-assign creates a fresh active row while preserving revoked history in API-118.
         let reassign_b = request
             .post(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({ "user_id": vol_b.pid, "staff_role": "co_organizer" }))
             .await;
         assert_eq!(reassign_b.status_code(), 201);
 
         let list_all = request
             .get(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .await;
         assert_eq!(list_all.status_code(), 200);
         let list_body: Value = list_all.json();
@@ -370,7 +363,7 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
         let extra_51 = create_user(&ctx, "cap-staff-51@example.test", TEST_PASSWORD, true).await;
         let limit_res = request
             .post(&format!("/api/v1/admin/events/{pub_pid}/staff"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({ "user_id": extra_51.pid, "staff_role": "check_in_staff" }))
             .await;
         assert_eq!(limit_res.status_code(), 409, "{}", limit_res.text());
@@ -380,7 +373,7 @@ async fn api118_120_121_staff_lifecycle_limits_audit_logs_and_api33_retirement()
         // 9. API-33 delete retires draft assignments cleanly with event_id = NULL and preserved event_pid.
         let del_res = request
             .delete(&format!("/api/v1/admin/events/{draft_pid}"))
-            .add_header(ak, av)
+            .with_session(&admin_token)
             .await;
         assert_eq!(del_res.status_code(), 204);
         let retired_row = event_staff_assignments::Entity::find()
@@ -412,9 +405,6 @@ async fn scoped_check_in_self_block_and_no_ticket_oracle_and_mfa_parity() {
         let staff_token = login(&request, &staff_ci.email, TEST_PASSWORD).await;
         let att_token = login(&request, &attendee.email, TEST_PASSWORD).await;
         let other_token = login(&request, &other.email, TEST_PASSWORD).await;
-        let (ak, av) = auth_header(&admin_token);
-        let (sk, sv) = auth_header(&staff_token);
-        let (ok, ov) = auth_header(&other_token);
 
         let window_overrides = [
             ("starts_at", "now() + interval '30 minutes'"),
@@ -432,7 +422,7 @@ async fn scoped_check_in_self_block_and_no_ticket_oracle_and_mfa_parity() {
         // Assign staff_ci as check_in_staff ONLY on Event A.
         let assign_res = request
             .post(&format!("/api/v1/admin/events/{ev_a_pid}/staff"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({ "user_id": staff_ci.pid, "staff_role": "check_in_staff" }))
             .await;
         assert_eq!(assign_res.status_code(), 201);
@@ -440,13 +430,18 @@ async fn scoped_check_in_self_block_and_no_ticket_oracle_and_mfa_parity() {
 
         // Issue tickets for attendee, staff_ci on Event A, and attendee on Event B.
         let (_, att_code_a) = issue_ticket_for_attendee(
-            &request, &ak, &av, &att_token, attendee.id, &ev_a_pid, ev_a.id, &ctx.db,
+            &request,
+            &admin_token,
+            &att_token,
+            attendee.id,
+            &ev_a_pid,
+            ev_a.id,
+            &ctx.db,
         )
         .await;
         let (_, self_code_a) = issue_ticket_for_attendee(
             &request,
-            &ak,
-            &av,
+            &admin_token,
             &staff_token,
             staff_ci.id,
             &ev_a_pid,
@@ -455,7 +450,13 @@ async fn scoped_check_in_self_block_and_no_ticket_oracle_and_mfa_parity() {
         )
         .await;
         let (_, att_code_b) = issue_ticket_for_attendee(
-            &request, &ak, &av, &att_token, attendee.id, &ev_b_pid, ev_b.id, &ctx.db,
+            &request,
+            &admin_token,
+            &att_token,
+            attendee.id,
+            &ev_b_pid,
+            ev_b.id,
+            &ctx.db,
         )
         .await;
 
@@ -463,7 +464,7 @@ async fn scoped_check_in_self_block_and_no_ticket_oracle_and_mfa_parity() {
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{ev_a_pid}/check-ins"))
-                .add_header(ok.clone(), ov.clone())
+                .with_session(&other_token)
                 .json(&json!({ "method": "manual", "ticket_id": att_code_a }))
                 .await
                 .status_code(),
@@ -471,20 +472,20 @@ async fn scoped_check_in_self_block_and_no_ticket_oracle_and_mfa_parity() {
         );
         let oracle_res = request
             .post(&format!("/api/v1/admin/events/{ev_b_pid}/check-ins"))
-            .add_header(sk.clone(), sv.clone())
+            .with_session(&staff_token)
             .json(&json!({ "method": "manual", "ticket_id": BOGUS_TICKET }))
             .await;
         assert_eq!(oracle_res.status_code(), 403, "{}", oracle_res.text());
         let cross_ev_ticket = request
             .post(&format!("/api/v1/admin/events/{ev_b_pid}/check-ins"))
-            .add_header(sk.clone(), sv.clone())
+            .with_session(&staff_token)
             .json(&json!({ "method": "manual", "ticket_id": att_code_b }))
             .await;
         assert_eq!(cross_ev_ticket.status_code(), 403);
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/events/{ev_b_pid}/check-ins"))
-                .add_header(sk.clone(), sv.clone())
+                .with_session(&staff_token)
                 .await
                 .status_code(),
             403
@@ -494,7 +495,7 @@ async fn scoped_check_in_self_block_and_no_ticket_oracle_and_mfa_parity() {
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{draft_pid}/staff"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({ "user_id": staff_ci.pid, "staff_role": "check_in_staff" }))
                 .await
                 .status_code(),
@@ -503,7 +504,7 @@ async fn scoped_check_in_self_block_and_no_ticket_oracle_and_mfa_parity() {
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/events/{draft_pid}/check-ins"))
-                .add_header(sk.clone(), sv.clone())
+                .with_session(&staff_token)
                 .await
                 .status_code(),
             404
@@ -512,7 +513,7 @@ async fn scoped_check_in_self_block_and_no_ticket_oracle_and_mfa_parity() {
         // Self-check-in by check_in_staff MUST return 403 cannot_check_in_own_ticket!
         let self_ci = request
             .post(&format!("/api/v1/admin/events/{ev_a_pid}/check-ins"))
-            .add_header(sk.clone(), sv.clone())
+            .with_session(&staff_token)
             .json(&json!({ "method": "manual", "ticket_id": self_code_a }))
             .await;
         assert_eq!(self_ci.status_code(), 403, "{}", self_ci.text());
@@ -521,13 +522,13 @@ async fn scoped_check_in_self_block_and_no_ticket_oracle_and_mfa_parity() {
         // Global Admin CAN check in another holder or check in staff_ci's ticket.
         let ok_ci = request
             .post(&format!("/api/v1/admin/events/{ev_a_pid}/check-ins"))
-            .add_header(sk.clone(), sv.clone())
+            .with_session(&staff_token)
             .json(&json!({ "method": "manual", "ticket_id": att_code_a }))
             .await;
         assert_eq!(ok_ci.status_code(), 201, "{}", ok_ci.text());
         let hist = request
             .get(&format!("/api/v1/admin/events/{ev_a_pid}/check-ins"))
-            .add_header(sk.clone(), sv.clone())
+            .with_session(&staff_token)
             .await;
         assert_eq!(hist.status_code(), 200);
         assert!(!hist.text().contains("@example.test"));
@@ -535,7 +536,7 @@ async fn scoped_check_in_self_block_and_no_ticket_oracle_and_mfa_parity() {
         // Global Admin checks in staff_ci's own ticket (201).
         let admin_ci_staff = request
             .post(&format!("/api/v1/admin/events/{ev_a_pid}/check-ins"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .json(&json!({ "method": "manual", "ticket_id": self_code_a }))
             .await;
         assert_eq!(admin_ci_staff.status_code(), 201);
@@ -544,7 +545,7 @@ async fn scoped_check_in_self_block_and_no_ticket_oracle_and_mfa_parity() {
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{ev_a_pid}/staff/{assign_pid}/revoke"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .await
                 .status_code(),
             200
@@ -552,7 +553,7 @@ async fn scoped_check_in_self_block_and_no_ticket_oracle_and_mfa_parity() {
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/events/{ev_a_pid}/check-ins"))
-                .add_header(sk.clone(), sv.clone())
+                .with_session(&staff_token)
                 .await
                 .status_code(),
             403
@@ -560,7 +561,7 @@ async fn scoped_check_in_self_block_and_no_ticket_oracle_and_mfa_parity() {
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{ev_a_pid}/check-ins"))
-                .add_header(sk, sv)
+                .with_session(&staff_token)
                 .json(&json!({ "method": "manual", "ticket_id": BOGUS_TICKET }))
                 .await
                 .status_code(),
@@ -580,7 +581,7 @@ async fn scoped_check_in_self_block_and_no_ticket_oracle_and_mfa_parity() {
 
         let mfa_block = request
             .get(&format!("/api/v1/admin/events/{ev_a_pid}/check-ins"))
-            .add_header(ak, av)
+            .with_session(&admin_token)
             .await;
         assert_eq!(mfa_block.status_code(), 403, "{}", mfa_block.text());
         assert_eq!(mfa_block.json::<Value>()["error"], "admin_mfa_enrollment_required");
@@ -611,14 +612,26 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         let spk_token = login(&request, &spk_a.email, TEST_PASSWORD).await;
         let wait_token = login(&request, &wait_user.email, TEST_PASSWORD).await;
 
-        let (ak, av) = auth_header(&admin_token);
-        let (ck, cv) = auth_header(&co_token);
-        let (csk, csv) = auth_header(&co_spk_token);
-        let (cik, civ) = auth_header(&ci_token);
-        let (pk, pv) = auth_header(&plain_token);
-        let (apk, apv) = auth_header(&app_token);
-        let (spkk, spkv) = auth_header(&spk_token);
-        let (wk, wv) = auth_header(&wait_token);
+        let draft_unused_ = (
+            admin_token,
+            co_token,
+            co_spk_token,
+            ci_token,
+            plain_token,
+            app_token,
+            spk_token,
+            wait_token,
+        );
+        let (
+            admin_token,
+            co_token,
+            co_spk_token,
+            ci_token,
+            plain_token,
+            app_token,
+            spk_token,
+            wait_token,
+        ) = draft_unused_;
 
         let ev_a_pid = insert_event(
             &ctx,
@@ -648,7 +661,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{ev_a_pid}/staff"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({ "user_id": co_org.pid, "staff_role": "co_organizer" }))
                 .await
                 .status_code(),
@@ -657,7 +670,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{ev_a_pid}/staff"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({ "user_id": co_org_spk.pid, "staff_role": "co_organizer" }))
                 .await
                 .status_code(),
@@ -666,7 +679,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{ev_a_pid}/staff"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .json(&json!({ "user_id": check_in.pid, "staff_role": "check_in_staff" }))
                 .await
                 .status_code(),
@@ -676,7 +689,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         // Seed Event A applications: pending by applicant & co_org (for self-review check), speaker by applicant & co_org.
         let reg_a_app = request
             .post(&format!("/api/v1/events/{ev_a_pid}/registrations"))
-            .add_header(apk.clone(), apv.clone())
+            .with_session(&app_token)
             .json(&json!({ "reason": "Excited to join Event A as attendee!" }))
             .await;
         assert_eq!(reg_a_app.status_code(), 201);
@@ -687,7 +700,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
 
         let reg_a_self = request
             .post(&format!("/api/v1/events/{ev_a_pid}/registrations"))
-            .add_header(ck.clone(), cv.clone())
+            .with_session(&co_token)
             .json(&json!({ "reason": "Co-organizer also registered to test self-review." }))
             .await;
         assert_eq!(reg_a_self.status_code(), 201);
@@ -699,7 +712,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         // Seed second pending application on Event A for CoOrganizer approval testing.
         let wait_res = request
             .post(&format!("/api/v1/events/{ev_a_pid}/registrations"))
-            .add_header(wk.clone(), wv.clone())
+            .with_session(&wait_token)
             .json(&json!({ "reason": "Second pending application for Event A approval testing." }))
             .await;
         assert_eq!(wait_res.status_code(), 201, "{}", wait_res.text());
@@ -709,7 +722,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         // Seed speaker submission on Event A (for API-38..41/73) and Event B (cross-event isolation).
         let sub_a_res = request
             .post(&format!("/api/v1/events/{ev_a_pid}/speaker-submissions"))
-            .add_header(spkk.clone(), spkv.clone())
+            .with_session(&spk_token)
             .json(&json!({ "topic_title": "Rust Zero-Copy Networking Talk" }))
             .await;
         assert_eq!(sub_a_res.status_code(), 201, "{}", sub_a_res.text());
@@ -720,7 +733,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
 
         let sub_a_self_res = request
             .post(&format!("/api/v1/events/{ev_a_pid}/speaker-submissions"))
-            .add_header(csk.clone(), csv.clone())
+            .with_session(&co_spk_token)
             .json(&json!({ "topic_title": "Co-org Own Talk Submission" }))
             .await;
         assert_eq!(
@@ -736,7 +749,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
 
         let reg_b_res = request
             .post(&format!("/api/v1/events/{ev_b_pid}/registrations"))
-            .add_header(apk, apv)
+            .with_session(&app_token)
             .json(&json!({ "reason": "Event B registration isolated from Event A." }))
             .await;
         assert_eq!(reg_b_res.status_code(), 201);
@@ -747,7 +760,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
 
         let sub_b_res = request
             .post(&format!("/api/v1/events/{ev_b_pid}/speaker-submissions"))
-            .add_header(spkk, spkv)
+            .with_session(&spk_token)
             .json(&json!({ "topic_title": "Event B Talk Isolated" }))
             .await;
         assert_eq!(sub_b_res.status_code(), 201);
@@ -757,7 +770,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
             .to_string();
 
         // 1. CheckInStaff & plain user get 403 on every organizer endpoint.
-        for (k, v) in [(&pk, &pv), (&cik, &civ)] {
+        for sess in [&plain_token, &ci_token] {
             for path in [
                 "/api/v1/admin/registrations",
                 "/api/v1/admin/speaker-submissions",
@@ -768,11 +781,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
                 &format!("/api/v1/admin/events/{ev_a_pid}/feedback"),
             ] {
                 assert_eq!(
-                    request
-                        .get(path)
-                        .add_header(k.clone(), v.clone())
-                        .await
-                        .status_code(),
+                    request.get(path).with_session(sess).await.status_code(),
                     403,
                     "GET {path}"
                 );
@@ -785,7 +794,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
                 assert_eq!(
                     request
                         .post(&path)
-                        .add_header(k.clone(), v.clone())
+                        .with_session(sess)
                         .json(&json!({}))
                         .await
                         .status_code(),
@@ -800,10 +809,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
             "/api/v1/admin/registrations",
             "/api/v1/admin/speaker-submissions",
         ] {
-            let missing = request
-                .get(list_path)
-                .add_header(ck.clone(), cv.clone())
-                .await;
+            let missing = request.get(list_path).with_session(&co_token).await;
             assert_eq!(
                 missing.status_code(),
                 400,
@@ -817,7 +823,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
             assert_eq!(
                 request
                     .get(&format!("{list_path}?event_id={ev_b_pid}"))
-                    .add_header(ck.clone(), cv.clone())
+                    .with_session(&co_token)
                     .await
                     .status_code(),
                 403
@@ -825,7 +831,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
             assert_eq!(
                 request
                     .get(&format!("{list_path}?event_id={ev_a_pid}"))
-                    .add_header(ck.clone(), cv.clone())
+                    .with_session(&co_token)
                     .await
                     .status_code(),
                 200
@@ -836,7 +842,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/registrations/{reg_b_pid}"))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_token)
                 .await
                 .status_code(),
             403
@@ -844,7 +850,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/registrations/{reg_b_pid}/approve"))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_token)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -853,7 +859,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/speaker-submissions/{sub_b_pid}"))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_token)
                 .await
                 .status_code(),
             403
@@ -863,7 +869,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
                 .post(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_b_pid}/approve"
                 ))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_token)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -872,7 +878,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/events/{ev_b_pid}/feedback-summary"))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_token)
                 .await
                 .status_code(),
             403
@@ -884,7 +890,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
                 .post(&format!(
                     "/api/v1/admin/registrations/{reg_a_self_pid}/approve"
                 ))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_token)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -894,7 +900,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_a_self_pid}/approve"
             ))
-            .add_header(csk.clone(), csv.clone())
+            .with_session(&co_spk_token)
             .json(&json!({}))
             .await;
         assert_eq!(self_sub.status_code(), 403);
@@ -903,7 +909,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_a_self_pid}/request-changes"
             ))
-            .add_header(csk, csv)
+            .with_session(&co_spk_token)
             .json(&json!({ "review_note": "Self change request" }))
             .await;
         assert_eq!(self_sub_rc.status_code(), 403);
@@ -918,7 +924,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
                 .post(&format!(
                     "/api/v1/admin/registrations/{reg_a_app_pid}/approve"
                 ))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_token)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -926,14 +932,14 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         );
         let co_att_list = request
             .get(&format!("/api/v1/admin/events/{ev_a_pid}/registrations"))
-            .add_header(ck.clone(), cv.clone())
+            .with_session(&co_token)
             .await;
         assert_eq!(co_att_list.status_code(), 200);
         assert!(co_att_list.text().contains(&applicant.email));
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/registrations/{wait_a_pid}/approve"))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_token)
                 .json(&json!({ "confirm_over_limit": true }))
                 .await
                 .status_code(),
@@ -944,7 +950,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
                 .post(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_a_pid}/approve"
                 ))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_token)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -955,7 +961,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
                 .patch(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_a_pid}/schedule"
                 ))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_token)
                 .json(&json!({ "display_order": 1 }))
                 .await
                 .status_code(),
@@ -964,7 +970,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/events/{ev_a_pid}/feedback-summary"))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_token)
                 .await
                 .status_code(),
             200
@@ -972,7 +978,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/events/{ev_a_pid}/feedback"))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_token)
                 .await
                 .status_code(),
             200
@@ -982,7 +988,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/events/{ev_a_pid}/roster.csv"))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_token)
                 .await
                 .status_code(),
             403
@@ -990,7 +996,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         assert_eq!(
             request
                 .patch(&format!("/api/v1/admin/events/{ev_a_pid}"))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_token)
                 .json(&json!({ "capacity": 10 }))
                 .await
                 .status_code(),
@@ -999,7 +1005,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         assert_eq!(
             request
                 .delete(&format!("/api/v1/admin/events/{ev_a_pid}"))
-                .add_header(ck.clone(), cv.clone())
+                .with_session(&co_token)
                 .await
                 .status_code(),
             403
@@ -1007,7 +1013,7 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
         assert_eq!(
             request
                 .get("/api/v1/admin/users")
-                .add_header(ck, cv)
+                .with_session(&co_token)
                 .await
                 .status_code(),
             403

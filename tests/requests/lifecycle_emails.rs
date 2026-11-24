@@ -17,7 +17,8 @@ use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    create_admin, create_user, insert_event, login, registration_insert_sql, row, TEST_PASSWORD,
+    create_admin, create_user, insert_event, login, registration_insert_sql, row,
+    TestRequestSessionExt, TEST_PASSWORD,
 };
 
 fn json_body(text: &str) -> Value {
@@ -65,7 +66,7 @@ async fn speaker_lifecycle_notifications_are_delivered_once() {
         ] {
             let submitted = request
                 .post(&format!("/api/v1/events/{event}/speaker-submissions"))
-                .authorization_bearer(token)
+                .with_session(token)
                 .json(&json!({ "topic_title": title }))
                 .await;
             assert_eq!(submitted.status_code(), 201, "{}", submitted.text());
@@ -88,7 +89,7 @@ async fn speaker_lifecycle_notifications_are_delivered_once() {
                 .post(&format!(
                     "/api/v1/admin/speaker-submissions/{submission}/{decision}"
                 ))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({ "review_note": "Review complete" }))
                 .await;
             assert_eq!(review.status_code(), 200, "{}", review.text());
@@ -126,7 +127,7 @@ async fn api32_material_diff_bumps_schedule_revision_and_api34_cancel_notifies_p
             .to_rfc3339_opts(SecondsFormat::Secs, true);
         let r_draft = request
             .patch(&format!("/api/v1/admin/events/{draft_pid}"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "starts_at": s_new,
                 "ends_at": e_new,
@@ -191,7 +192,7 @@ async fn api32_material_diff_bumps_schedule_revision_and_api34_cancel_notifies_p
         // Non-material PATCH: title, description, capacity, max_speakers, online_url, and identical starts_at/venue.
         let r_nonmat = request
             .patch(&format!("/api/v1/admin/events/{pub_pid}"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "title": "Renamed Meetup Title",
                 "description": "Updated description only",
@@ -218,7 +219,7 @@ async fn api32_material_diff_bumps_schedule_revision_and_api34_cancel_notifies_p
         // 3. Material PATCH #1 (venue change) -> `schedule_revision = 1` + `event.schedule_changed:<id>:1`
         let r_mat1 = request
             .patch(&format!("/api/v1/admin/events/{pub_pid}"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "location": {
                     "type": "hybrid",
@@ -238,7 +239,7 @@ async fn api32_material_diff_bumps_schedule_revision_and_api34_cancel_notifies_p
             .to_rfc3339_opts(SecondsFormat::Secs, true);
         let r_mat2 = request
             .patch(&format!("/api/v1/admin/events/{pub_pid}"))
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .json(&json!({
                 "starts_at": shifted_start,
                 "ends_at": shifted_end
@@ -277,7 +278,7 @@ async fn api32_material_diff_bumps_schedule_revision_and_api34_cancel_notifies_p
         for _ in 0..2 {
             let r_cancel = request
                 .post(&format!("/api/v1/admin/events/{pub_pid}/cancel"))
-                .authorization_bearer(&admin_token)
+                .with_session(&admin_token)
                 .json(&json!({ "reason": "Typhoon warning" }))
                 .await;
             assert_eq!(r_cancel.status_code(), 200, "{}", r_cancel.text());

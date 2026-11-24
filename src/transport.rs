@@ -314,10 +314,7 @@ mod tests {
         let _guard = EnvGuard::set(&[
             ("DATABASE_URL", SECURE),
             ("QUEUE_URL", SECURE),
-            (
-                "JWT_SECRET",
-                "dGVzdC1vbmx5LWZha2Utand0LXNlY3JldC1mb3ItdW5pdC10ZXN0cy0wMTIzNDU2Nzg5LWFiY2RlZmdoaWprbG1ub3Bxcg==",
-            ),
+            ("CSRF_SECRET", "test-only-fake-csrf-secret-0123456789abcdef"),
             (
                 "UNSUBSCRIBE_TOKEN_SECRET",
                 "test-only-fake-unsubscribe-secret-0123456789",
@@ -391,10 +388,7 @@ mod tests {
         let _guard = EnvGuard::set(&[
             ("DATABASE_URL", SECURE),
             ("QUEUE_URL", SECURE),
-            (
-                "JWT_SECRET",
-                "dGVzdC1vbmx5LWZha2Utand0LXNlY3JldC1mb3ItdW5pdC10ZXN0cy0wMTIzNDU2Nzg5LWFiY2RlZmdoaWprbG1ub3Bxcg==",
-            ),
+            ("CSRF_SECRET", "test-only-fake-csrf-secret-0123456789abcdef"),
             (
                 "UNSUBSCRIBE_TOKEN_SECRET",
                 "test-only-fake-unsubscribe-secret-0123456789",

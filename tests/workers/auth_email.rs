@@ -26,7 +26,7 @@ use serial_test::serial;
 use crate::support::{
     by_email, create_manual_verified_user, create_user,
     fake_smtp::{FakeSmtp, ReceivedMessage, Reply},
-    reload, TEST_PASSWORD,
+    fetch_guest_csrf, reload, TestRequestSessionExt, TEST_PASSWORD,
 };
 
 /// Replace the context's mailer with an SMTP sender pointing at `host:port`.
@@ -360,8 +360,10 @@ async fn a_retry_issues_a_new_token_and_invalidates_the_previous_one() {
 #[serial]
 async fn register_through_the_api_sends_a_mail_and_its_token_verifies_the_email() {
     request::<App, _, _>(|request, ctx| async move {
+        let guest = fetch_guest_csrf(&request).await;
         let response = request
             .post("/api/v1/auth/register")
+            .with_guest_csrf(&guest)
             .json(&json!({
                 "email": "flow@example.test",
                 "password": TEST_PASSWORD,
@@ -387,6 +389,7 @@ async fn register_through_the_api_sends_a_mail_and_its_token_verifies_the_email(
 
         let verify = request
             .post("/api/v1/auth/verify-email")
+            .with_guest_csrf(&guest)
             .json(&json!({ "token": token }))
             .await;
         assert_eq!(verify.status_code(), 200, "{}", verify.text());

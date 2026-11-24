@@ -222,7 +222,7 @@ pub async fn migrate_to_pre_phase2(db: &DatabaseConnection) -> Result<(), sea_or
     let steps = pending
         .iter()
         .position(|m| m.name().contains("curated_registration_phase2_contract"))
-        .expect("the Phase 2 migration must be registered");
+        .expect("the curated Phase 2 migration must be registered");
     if steps > 0 {
         Migrator::up(
             db,

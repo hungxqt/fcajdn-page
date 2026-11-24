@@ -27,8 +27,9 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    create_admin, create_manual_verified_user, create_user, execute, fake_smtp::ReceivedMessage,
-    insert_event, login, preference_insert_sql, reload, row, TEST_PASSWORD,
+    create_admin, create_manual_verified_user, create_user, execute,
+    extract_session_from_login_response, fake_smtp::ReceivedMessage, fetch_guest_csrf, guest_post,
+    insert_event, login, preference_insert_sql, reload, row, TestRequestSessionExt, TEST_PASSWORD,
 };
 
 fn json_body(text: &str) -> Value {
@@ -51,10 +52,12 @@ async fn api87_88_89_verified_email_change_lifecycle_cancel_rate_limit_and_audit
         let alice_tok = login(&request, &alice.email, TEST_PASSWORD).await;
         let bob_tok = login(&request, &bob.email, TEST_PASSWORD).await;
 
+        let guest = fetch_guest_csrf(&request).await;
         // 1. Unauthenticated requests fail with 401.
         assert_eq!(
             request
                 .post("/api/v1/me/email-change")
+                .with_guest_csrf(&guest)
                 .json(&json!({"current_password": TEST_PASSWORD, "new_email": "x@example.test"}))
                 .await
                 .status_code(),
@@ -63,6 +66,7 @@ async fn api87_88_89_verified_email_change_lifecycle_cancel_rate_limit_and_audit
         assert_eq!(
             request
                 .post("/api/v1/me/email-change/confirm")
+                .with_guest_csrf(&guest)
                 .json(&json!({"token": "tok"}))
                 .await
                 .status_code(),
@@ -71,6 +75,7 @@ async fn api87_88_89_verified_email_change_lifecycle_cancel_rate_limit_and_audit
         assert_eq!(
             request
                 .delete("/api/v1/me/email-change")
+                .with_guest_csrf(&guest)
                 .await
                 .status_code(),
             401
@@ -79,7 +84,7 @@ async fn api87_88_89_verified_email_change_lifecycle_cancel_rate_limit_and_audit
         // 2. Wrong password -> 401 invalid_credentials.
         let wrong_pw = request
             .post("/api/v1/me/email-change")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({
                 "current_password": "wrong password 123",
                 "new_email": "alice.new@example.test"
@@ -91,7 +96,7 @@ async fn api87_88_89_verified_email_change_lifecycle_cancel_rate_limit_and_audit
         // 3. Same email as current (case-insensitive) -> 400 validation_failed on new_email.
         let same_email = request
             .post("/api/v1/me/email-change")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({
                 "current_password": TEST_PASSWORD,
                 "new_email": "ALICE.CHANGE@example.test"
@@ -105,7 +110,7 @@ async fn api87_88_89_verified_email_change_lifecycle_cancel_rate_limit_and_audit
         // 4. Existing user email -> 409 email_already_exists.
         let dup_email = request
             .post("/api/v1/me/email-change")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({
                 "current_password": TEST_PASSWORD,
                 "new_email": "BOB.EXISTING@example.test"
@@ -127,7 +132,7 @@ async fn api87_88_89_verified_email_change_lifecycle_cancel_rate_limit_and_audit
             .len();
         let req1 = request
             .post("/api/v1/me/email-change")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({
                 "current_password": TEST_PASSWORD,
                 "new_email": "  Alice.Step1@Example.Test "
@@ -177,7 +182,7 @@ async fn api87_88_89_verified_email_change_lifecycle_cancel_rate_limit_and_audit
         // 6. Immediate second request before cooldown -> 429 rate_limited + Retry-After header.
         let throttled = request
             .post("/api/v1/me/email-change")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({
                 "current_password": TEST_PASSWORD,
                 "new_email": "alice.step2@example.test"
@@ -190,7 +195,7 @@ async fn api87_88_89_verified_email_change_lifecycle_cancel_rate_limit_and_audit
         // 7. Bob cannot confirm Alice's token.
         let cross_confirm = request
             .post("/api/v1/me/email-change/confirm")
-            .authorization_bearer(&bob_tok)
+            .with_session(&bob_tok)
             .json(&json!({ "token": token1 }))
             .await;
         assert_eq!(cross_confirm.status_code(), 400, "{}", cross_confirm.text());
@@ -199,7 +204,7 @@ async fn api87_88_89_verified_email_change_lifecycle_cancel_rate_limit_and_audit
         // 8. API-94 cancel clears pending email change; old token becomes invalid.
         let cancel_res = request
             .delete("/api/v1/me/email-change")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .await;
         assert_eq!(cancel_res.status_code(), 200, "{}", cancel_res.text());
         assert_eq!(
@@ -211,7 +216,7 @@ async fn api87_88_89_verified_email_change_lifecycle_cancel_rate_limit_and_audit
 
         let confirm_cancelled = request
             .post("/api/v1/me/email-change/confirm")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({ "token": token1 }))
             .await;
         assert_eq!(confirm_cancelled.status_code(), 400);
@@ -220,11 +225,11 @@ async fn api87_88_89_verified_email_change_lifecycle_cancel_rate_limit_and_audit
             "invalid_token"
         );
 
-        // 9. Request new email, then API-88 confirm -> rotates JWT, updates email, records audit.
+        // 9. Request new email, then API-88 confirm -> rotates session, updates email, records audit.
         let before_msgs2 = ctx.mailer.as_ref().unwrap().deliveries().messages.len();
         let req2 = request
             .post("/api/v1/me/email-change")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({
                 "current_password": TEST_PASSWORD,
                 "new_email": "alice.confirmed@example.test"
@@ -245,7 +250,7 @@ async fn api87_88_89_verified_email_change_lifecycle_cancel_rate_limit_and_audit
 
         let confirm_ok = request
             .post("/api/v1/me/email-change/confirm")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({ "token": token2 }))
             .await;
         assert_eq!(confirm_ok.status_code(), 200, "{}", confirm_ok.text());
@@ -257,22 +262,19 @@ async fn api87_88_89_verified_email_change_lifecycle_cancel_rate_limit_and_audit
         assert_eq!(cbody["user"]["email"], "alice.confirmed@example.test");
         assert!(cbody["user"]["pending_email_change"].is_null());
         assert_eq!(cbody["user"]["email_ownership"]["status"], "proven");
-        let new_jwt = cbody["access_token"].as_str().unwrap().to_string();
-        assert!(!new_jwt.is_empty());
+        assert!(cbody.get("access_token").is_none());
+        let new_sess = extract_session_from_login_response(&confirm_ok, "eh_session");
 
-        // Old token_version JWT is now rejected with 401; new JWT succeeds.
+        // Old session is now rejected with 401; rotated session succeeds.
         assert_eq!(
             request
                 .get("/api/v1/me")
-                .authorization_bearer(&alice_tok)
+                .with_session(&alice_tok)
                 .await
                 .status_code(),
             401
         );
-        let me_new = request
-            .get("/api/v1/me")
-            .authorization_bearer(&new_jwt)
-            .await;
+        let me_new = request.get("/api/v1/me").with_session(&new_sess).await;
         assert_eq!(me_new.status_code(), 200);
         assert_eq!(
             json_body(&me_new.text())["email"],
@@ -312,7 +314,7 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
         // 1. Only active admin cannot deactivate self -> 409 cannot_deactivate_last_admin.
         let last_admin = request
             .post("/api/v1/me/deactivate")
-            .authorization_bearer(&admin1_tok)
+            .with_session(&admin1_tok)
             .json(&json!({ "current_password": TEST_PASSWORD, "reason": "stepping down" }))
             .await;
         assert_eq!(last_admin.status_code(), 409, "{}", last_admin.text());
@@ -340,7 +342,7 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
         // Wrong password on deactivate -> 401 invalid_credentials.
         let bad_pw = request
             .post("/api/v1/me/deactivate")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({ "current_password": "wrong password" }))
             .await;
         assert_eq!(bad_pw.status_code(), 401);
@@ -362,7 +364,7 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
         .await;
         let pending_ec = request
             .post("/api/v1/me/email-change")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({
                 "current_password": TEST_PASSWORD,
                 "new_email": "deact.pending@example.test"
@@ -385,7 +387,7 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
         let ev1 = row(&ctx, &ev1_pid).await;
         let apply_res = request
             .post(&format!("/api/v1/events/{ev1_pid}/registrations"))
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({ "reason": "Excited to attend this Rust meetup" }))
             .await;
         assert_eq!(apply_res.status_code(), 201, "{}", apply_res.text());
@@ -396,7 +398,7 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/registrations/{reg_id}/approve"))
-                .authorization_bearer(&admin2_tok)
+                .with_session(&admin2_tok)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -404,7 +406,7 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
         );
         let wait_res = request
             .post(&format!("/api/v1/events/{ev1_pid}/registrations"))
-            .authorization_bearer(&waiter2_tok)
+            .with_session(&waiter2_tok)
             .json(&json!({ "reason": "Second applicant for Rust meetup" }))
             .await;
         assert_eq!(wait_res.status_code(), 201, "{}", wait_res.text());
@@ -425,7 +427,7 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
         let ev2 = row(&ctx, &ev2_pid).await;
         let sub_pend = request
             .post(&format!("/api/v1/events/{ev2_pid}/speaker-submissions"))
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({ "topic_title": "Pending Talk" }))
             .await;
         assert_eq!(sub_pend.status_code(), 201, "{}", sub_pend.text());
@@ -447,7 +449,7 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
         let ev3 = row(&ctx, &ev3_pid).await;
         let sub_app = request
             .post(&format!("/api/v1/events/{ev3_pid}/speaker-submissions"))
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({ "topic_title": "Approved Talk" }))
             .await;
         assert_eq!(sub_app.status_code(), 201, "{}", sub_app.text());
@@ -457,7 +459,7 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
                 .post(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_app_pid}/approve"
                 ))
-                .authorization_bearer(&admin2_tok)
+                .with_session(&admin2_tok)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -468,7 +470,7 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
         // 3. Alice deactivates her own account -> 200 OK { message: "account_deactivated" }.
         let deact = request
             .post("/api/v1/me/deactivate")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .json(&json!({
                 "current_password": TEST_PASSWORD,
                 "reason": "Closing my account cleanly"
@@ -559,17 +561,19 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
             .unwrap();
         assert_eq!(alice_ev3_part.status, "withdrawn");
 
-        // 4. Existing JWT fails with 401 (token_version bumped); login is blocked with 403 account_deactivated.
+        // 4. Existing session fails with 401 (revoked + token_version bumped); login is blocked with 403 account_deactivated.
         let me_after = request
             .get("/api/v1/me")
-            .authorization_bearer(&alice_tok)
+            .with_session(&alice_tok)
             .await;
         assert_eq!(me_after.status_code(), 401, "{}", me_after.text());
 
-        let login_after = request
-            .post("/api/v1/auth/login")
-            .json(&json!({ "email": "deact.alice@example.test", "password": TEST_PASSWORD }))
-            .await;
+        let login_after = guest_post(
+            &request,
+            "/api/v1/auth/login",
+            &json!({ "email": "deact.alice@example.test", "password": TEST_PASSWORD }),
+        )
+        .await;
         assert_eq!(login_after.status_code(), 403, "{}", login_after.text());
         assert_eq!(
             json_body(&login_after.text())["error"],
@@ -579,7 +583,7 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
         // 5. Admin visibility & terminal transitions on deactivated accounts.
         let users_q = request
             .get("/api/v1/admin/users?status=deactivated")
-            .authorization_bearer(&admin2_tok)
+            .with_session(&admin2_tok)
             .await;
         assert_eq!(users_q.status_code(), 200, "{}", users_q.text());
         let udata = json_body(&users_q.text())["data"].as_array().unwrap().clone();
@@ -615,13 +619,13 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
             let res = if method == "PATCH" {
                 request
                     .patch(&path)
-                    .authorization_bearer(&admin2_tok)
+                    .with_session(&admin2_tok)
                     .json(&payload)
                     .await
             } else {
                 request
                     .post(&path)
-                    .authorization_bearer(&admin2_tok)
+                    .with_session(&admin2_tok)
                     .json(&payload)
                     .await
             };
@@ -637,14 +641,14 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
         // 6. Admin1 can deactivate while Admin2 exists -> then Admin2 becomes last admin and is blocked.
         let admin1_deact = request
             .post("/api/v1/me/deactivate")
-            .authorization_bearer(&admin1_tok)
+            .with_session(&admin1_tok)
             .json(&json!({ "current_password": TEST_PASSWORD }))
             .await;
         assert_eq!(admin1_deact.status_code(), 200, "{}", admin1_deact.text());
 
         let admin2_last = request
             .post("/api/v1/me/deactivate")
-            .authorization_bearer(&admin2_tok)
+            .with_session(&admin2_tok)
             .json(&json!({ "current_password": TEST_PASSWORD }))
             .await;
         assert_eq!(admin2_last.status_code(), 409, "{}", admin2_last.text());

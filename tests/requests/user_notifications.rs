@@ -17,8 +17,8 @@ use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    auth_header, create_admin, create_manual_verified_user, create_user, insert_event, login,
-    row as event_row, TEST_PASSWORD,
+    create_admin, create_manual_verified_user, create_user, insert_event, login, row as event_row,
+    TestRequestSessionExt, TEST_PASSWORD,
 };
 
 #[tokio::test]
@@ -54,10 +54,9 @@ async fn outbox_bridges_suppressed_and_unproven_users_and_owner_inbox_apis_work(
         let admin_token = login(&request, &admin.email, TEST_PASSWORD).await;
 
         for tok in [&normal_token, &manual_token, &suppressed_token] {
-            let (hk, hv) = auth_header(tok);
             let res = request
                 .put("/api/v1/me/notification-preferences")
-                .add_header(hk, hv)
+                .with_session(tok)
                 .json(&json!({
                     "preferences": [
                         { "type": "event_published", "email_enabled": true }
@@ -78,10 +77,9 @@ async fn outbox_bridges_suppressed_and_unproven_users_and_owner_inbox_apis_work(
             ],
         )
         .await;
-        let (ak, av) = auth_header(&admin_token);
         let pub_res = request
             .post(&format!("/api/v1/admin/events/{ev_pid}/publish"))
-            .add_header(ak.clone(), av.clone())
+            .with_session(&admin_token)
             .await;
         assert_eq!(pub_res.status_code(), 200, "{}", pub_res.text());
 
@@ -114,10 +112,9 @@ async fn outbox_bridges_suppressed_and_unproven_users_and_owner_inbox_apis_work(
         }
 
         // Apply as suppressed_user to confirm single-recipient dual-CTE also preserves title/links cleanly.
-        let (sk, sv) = auth_header(&suppressed_token);
         let apply_res = request
             .post(&format!("/api/v1/events/{ev_pid}/registrations"))
-            .add_header(sk.clone(), sv.clone())
+            .with_session(&suppressed_token)
             .json(&json!({
                 "reason": "Want to learn Rust async architecture in production.",
             }))
@@ -131,7 +128,7 @@ async fn outbox_bridges_suppressed_and_unproven_users_and_owner_inbox_apis_work(
         // Suppressed user now has 2 unread in-app notifications (`event_published` + `attendee_application_received`).
         let inbox = request
             .get("/api/v1/me/notifications?unread_only=true")
-            .add_header(sk.clone(), sv.clone())
+            .with_session(&suppressed_token)
             .await;
         assert_eq!(inbox.status_code(), 200, "{}", inbox.text());
         assert_eq!(
@@ -162,16 +159,15 @@ async fn outbox_bridges_suppressed_and_unproven_users_and_owner_inbox_apis_work(
         assert_eq!(
             request
                 .post(&format!("/api/v1/me/notifications/{notif_pid}/read"))
-                .add_header(ak.clone(), av.clone())
+                .with_session(&admin_token)
                 .await
                 .status_code(),
             404
         );
-        let (nk, nv) = auth_header(&normal_token);
         assert_eq!(
             request
                 .post(&format!("/api/v1/me/notifications/{notif_pid}/read"))
-                .add_header(nk.clone(), nv.clone())
+                .with_session(&normal_token)
                 .await
                 .status_code(),
             404
@@ -185,7 +181,7 @@ async fn outbox_bridges_suppressed_and_unproven_users_and_owner_inbox_apis_work(
         // API-126 mark-read is idempotent and updates unread_count.
         let read1 = request
             .post(&format!("/api/v1/me/notifications/{notif_pid}/read"))
-            .add_header(sk.clone(), sv.clone())
+            .with_session(&suppressed_token)
             .await;
         assert_eq!(read1.status_code(), 200, "{}", read1.text());
         assert_eq!(read1.json::<Value>()["unread_count"], 1);
@@ -193,7 +189,7 @@ async fn outbox_bridges_suppressed_and_unproven_users_and_owner_inbox_apis_work(
 
         let read2 = request
             .post(&format!("/api/v1/me/notifications/{notif_pid}/read"))
-            .add_header(sk.clone(), sv.clone())
+            .with_session(&suppressed_token)
             .await;
         assert_eq!(read2.status_code(), 200);
         assert_eq!(read2.json::<Value>()["unread_count"], 1);
@@ -201,14 +197,14 @@ async fn outbox_bridges_suppressed_and_unproven_users_and_owner_inbox_apis_work(
         // Approve registration (single_recipient with review_note — must NEVER leak review_note).
         let approve_res = request
             .post(&format!("/api/v1/admin/registrations/{reg_id}/approve"))
-            .add_header(ak, av)
+            .with_session(&admin_token)
             .json(&json!({ "review_note": "INTERNAL-PRIVATE-NOTE-XYZ" }))
             .await;
         assert_eq!(approve_res.status_code(), 200, "{}", approve_res.text());
 
         let inbox2 = request
             .get("/api/v1/me/notifications")
-            .add_header(sk.clone(), sv.clone())
+            .with_session(&suppressed_token)
             .await
             .json::<Value>();
         assert_eq!(inbox2["unread_count"], 2);
@@ -226,7 +222,7 @@ async fn outbox_bridges_suppressed_and_unproven_users_and_owner_inbox_apis_work(
         // API-127 mark all read affects only caller.
         let read_all = request
             .post("/api/v1/me/notifications/read-all")
-            .add_header(sk, sv)
+            .with_session(&suppressed_token)
             .await;
         assert_eq!(read_all.status_code(), 200);
         assert_eq!(read_all.json::<Value>()["updated_count"], 2);
@@ -234,7 +230,7 @@ async fn outbox_bridges_suppressed_and_unproven_users_and_owner_inbox_apis_work(
 
         let manual_inbox = request
             .get("/api/v1/me/notifications")
-            .add_header(auth_header(&manual_token).0, auth_header(&manual_token).1)
+            .with_session(&manual_token)
             .await
             .json::<Value>();
         assert_eq!(manual_inbox["unread_count"], 1);

@@ -1,62 +1,32 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Kết quả đơn đăng ký tham dự</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Your registration result: {{ event.title | escape_html }}</title>
 </head>
-<body style="margin:0;padding:0;background-color:#f4f4f5;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f4f4f5;">
-    <tr>
-      <td align="center" style="padding:32px 16px;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:#ffffff;border:1px solid #e4e4e7;border-radius:12px;font-family:Arial,Helvetica,sans-serif;color:#18181b;">
-          <tr>
-            <td style="background-color:#18181b;border-radius:12px 12px 0 0;padding:20px 32px;">
-              <p style="margin:0;font-size:16px;font-weight:bold;letter-spacing:0.5px;color:#ffffff;">AWS First Cloud AI Journey</p>
-              <p style="margin:4px 0 0;font-size:13px;color:#d4d4d8;">Cộng đồng FCAJ Đà Nẵng</p>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:32px;">
-              <p style="margin:0 0 8px;font-size:12px;font-weight:bold;letter-spacing:1px;text-transform:uppercase;color:#71717a;">{% if approved %}Xác nhận tham dự{% else %}Kết quả đăng ký{% endif %}</p>
-              <h1 style="margin:0 0 24px;font-size:22px;line-height:1.3;color:#18181b;">{{ event.title | escape_html }}</h1>
-              <p style="margin:0 0 16px;font-size:15px;line-height:1.6;">Xin chào {{ recipient_name | escape_html }},</p>
-              {% if approved %}
-              <p style="margin:0 0 16px;font-size:15px;line-height:1.6;">Chúc mừng bạn! Đơn đăng ký tham dự <strong>{{ event.title | escape_html }}</strong> của bạn <strong>{{ status_label | escape_html }}</strong>.</p>
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;background-color:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;">
-                <tr>
-                  <td style="padding:16px 20px;">
-                    <p style="margin:0 0 4px;font-size:12px;font-weight:bold;letter-spacing:1px;text-transform:uppercase;color:#008236;">Trạng thái</p>
-                    <p style="margin:0 0 8px;font-size:15px;font-weight:bold;color:#008236;">Suất tham dự của bạn đã được xác nhận</p>
-                    <p style="margin:0;font-size:14px;line-height:1.6;color:#3f3f46;">Vé tham dự, thời gian, địa điểm và thông tin tham dự trực tuyến (nếu có) đều có trong trang tham gia của bạn. Vui lòng mang theo vé khi đến check-in.</p>
-                  </td>
-                </tr>
-              </table>
-              <p style="margin:0 0 24px;font-size:15px;line-height:1.6;">Nếu không thể tham dự, bạn vui lòng hủy đăng ký sớm để nhường suất cho người khác.</p>
-              {% else %}
-              <p style="margin:0 0 16px;font-size:15px;line-height:1.6;">Đơn đăng ký tham dự <strong>{{ event.title | escape_html }}</strong> của bạn <strong>{{ status_label | escape_html }}</strong>.</p>
-              <p style="margin:0 0 24px;font-size:15px;line-height:1.6;">Cảm ơn bạn đã quan tâm và đăng ký tham dự. Rất tiếc lần này chúng tôi chưa thể mời bạn tham gia vì số lượng chỗ có hạn. Hy vọng được gặp bạn trong một sự kiện khác của cộng đồng.</p>
-              {% endif %}
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 32px;">
-                <tr>
-                  <td style="background-color:#18181b;border-radius:999px;">
-                    <a href="{{ registration_url | escape_html }}" style="display:inline-block;padding:12px 28px;font-size:15px;font-weight:bold;color:#ffffff;text-decoration:none;">{% if approved %}Xem vé và chi tiết tham gia{% else %}Xem tham gia của tôi{% endif %}</a>
-                  </td>
-                </tr>
-              </table>
-              <p style="margin:0 0 4px;font-size:15px;line-height:1.6;">{% if approved %}Hẹn gặp bạn tại sự kiện!{% else %}Trân trọng,{% endif %}</p>
-              <p style="margin:0;font-size:15px;font-weight:bold;line-height:1.6;">Ban Tổ chức FCAJ Đà Nẵng</p>
-              <p style="margin:0;font-size:13px;line-height:1.6;color:#71717a;">AWS First Cloud AI Journey · Đà Nẵng</p>
-            </td>
-          </tr>
-          <tr>
-            <td style="border-top:1px solid #e4e4e7;padding:16px 32px;">
-              <p style="margin:0;font-size:12px;line-height:1.6;color:#71717a;">Email này được gửi tự động vì bạn đã đăng ký tham dự sự kiện. Vui lòng không trả lời trực tiếp email này.</p>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
+<body style="margin:0;padding:0;background-color:#ffffff;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#ffffff;">
+<tr><td align="left" style="padding:24px 16px;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;width:100%;">
+<tr><td align="left" style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">
+<p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">Hi {{ recipient_name | escape_html }},</p>
+{% if approved %}<p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">Good news: your registration for <strong>{{ event.title | escape_html }}</strong> is <strong>approved</strong>. Your seat is confirmed.</p>
+<div style="margin:0 0 20px 0;"><div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;font-weight:bold;color:#202124;">When</div><div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">Starts: {{ event.starts_at_local | escape_html }}<br>Ends: {{ event.ends_at_local | escape_html }}</div></div>
+<div style="margin:0 0 20px 0;"><div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;font-weight:bold;color:#202124;">Where</div><div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">{{ event.location_label | escape_html }}{% if event.venue_name %}<br>{{ event.venue_name | escape_html }}{% endif %}{% if event.venue_address %}<br>{{ event.venue_address | escape_html }}{% endif %}</div></div>
+<div style="margin:0 0 20px 0;"><div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;font-weight:bold;color:#202124;">Your ticket</div><div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">Your QR ticket is on your event page. Please bring it to check-in. For online or hybrid events, the join link is there too.</div></div>
+<div style="margin:0 0 20px 0;"><div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;font-weight:bold;color:#202124;">Next steps</div><div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">We usually send a reminder about 24 hours before the event. If you can no longer come, please cancel early so someone else can take your place.</div></div>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 20px 0;"><tr><td align="center" bgcolor="#1a73e8" style="background-color:#1a73e8;border-radius:6px;height:44px;"><a href="{{ ticket_url | escape_html }}" style="display:inline-block;padding:12px 24px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;">View your ticket</a></td></tr></table>
+<p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">Enjoy the event!</p>
+{% else %}<p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">Thank you for your interest in <strong>{{ event.title | escape_html }}</strong>.</p>
+<p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">Unfortunately, we couldn't offer you a seat this time. Seats are limited.</p>
+<p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">We hope to see you at one of our next events.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 20px 0;"><tr><td align="center" bgcolor="#1a73e8" style="background-color:#1a73e8;border-radius:6px;height:44px;"><a href="{{ registration_url | escape_html }}" style="display:inline-block;padding:12px 24px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;">View your application</a></td></tr></table>
+{% endif %}<p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">Message us in the <a href="{{ contact_url | escape_html }}" style="color:#1a73e8;text-decoration:underline;">FCAJ Da Nang Facebook group</a>.</p>
+<p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;margin-bottom:0;">FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang</p>
+</td></tr>
+</table>
+</td></tr></table>
 </body>
 </html>

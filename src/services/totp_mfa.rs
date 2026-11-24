@@ -26,14 +26,14 @@ use crate::{
     authz::{AccountStatus, Actor, Role},
     errors::AppError,
     models::{
-        user_recovery_codes,
+        user_recovery_codes, user_sessions,
         user_totp_credentials::{self, TotpStatus},
         users,
     },
     services::{
         begin_locking_tx, email_ownership_policies,
         identity::{
-            checked_next_i32, db_now, ensure_active_status, issue_session, now,
+            checked_next_i32, db_now, ensure_active_status, issue_session_in_conn, now,
             record_failed_login, verify_blocking, LoginResult,
         },
         tokens,
@@ -891,9 +891,11 @@ pub async fn enable_totp(
     am.updated_at = Set(tx_now_offset);
     users::Model::clear_mfa_challenge(&mut am);
     let updated_user = am.update(&tx).await?;
+    user_sessions::revoke_all_for_user(&tx, updated_user.id, user_sessions::REASON_MFA_ENABLED)
+        .await?;
+    let session = issue_session_in_conn(&tx, ctx, updated_user).await?;
     tx.commit().await?;
 
-    let session = issue_session(ctx, updated_user).await?;
     Ok(TotpEnableResult {
         session,
         recovery_codes,
@@ -912,6 +914,7 @@ pub async fn login_mfa(
     mfa_challenge_token: &str,
     code: Option<&str>,
     recovery_code: Option<&str>,
+    replaced_session_hash: Option<&str>,
 ) -> Result<MfaLoginResult, AppError> {
     if mfa_challenge_token.trim().is_empty() || mfa_challenge_token.len() > 256 {
         return Err(AppError::validation(
@@ -998,9 +1001,13 @@ pub async fn login_mfa(
     let updated_user = am.update(&tx).await?;
     let remaining =
         user_recovery_codes::Model::count_available_for_user(&tx, updated_user.id).await?;
+    if let Some(old_hash) = replaced_session_hash {
+        user_sessions::revoke_by_token_hash(&tx, old_hash, user_sessions::REASON_LOGIN_REPLACED)
+            .await?;
+    }
+    let session = issue_session_in_conn(&tx, ctx, updated_user).await?;
     tx.commit().await?;
 
-    let session = issue_session(ctx, updated_user).await?;
     Ok(MfaLoginResult {
         session,
         recovery_codes_remaining: remaining,
@@ -1111,9 +1118,12 @@ pub async fn disable_totp(
     am.updated_at = Set(tx_now_offset);
     users::Model::clear_mfa_challenge(&mut am);
     let updated_user = am.update(&tx).await?;
+    user_sessions::revoke_all_for_user(&tx, updated_user.id, user_sessions::REASON_MFA_DISABLED)
+        .await?;
+    let session = issue_session_in_conn(&tx, ctx, updated_user).await?;
     tx.commit().await?;
 
-    issue_session(ctx, updated_user).await
+    Ok(session)
 }
 
 #[cfg(test)]

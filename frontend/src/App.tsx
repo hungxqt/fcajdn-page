@@ -56,15 +56,10 @@ const EmailOwnershipConfirmPage = lazyNamed(
   () => import('./pages/me/EmailOwnershipConfirmPage'),
   'EmailOwnershipConfirmPage',
 );
-const MyParticipationsPage = lazyNamed(
-  () => import('./pages/me/MyParticipationsPage'),
-  'MyParticipationsPage',
-);
 const MySubmissionDetailPage = lazyNamed(
   () => import('./pages/me/MySubmissionDetailPage'),
   'MySubmissionDetailPage',
 );
-const MyTicketPage = lazyNamed(() => import('./pages/me/MyTicketPage'), 'MyTicketPage');
 const AdminEventsPage = lazyNamed(
   () => import('./pages/admin/AdminEventsPage'),
   'AdminEventsPage',
@@ -72,6 +67,24 @@ const AdminEventsPage = lazyNamed(
 const AdminEventFormPage = lazyNamed(
   () => import('./pages/admin/AdminEventFormPage'),
   'AdminEventFormPage',
+);
+const MyEventsPage = lazy(() =>
+  import('./pages/me/MyEventsPage').then((module) => ({ default: module.MyEventsPage })),
+);
+const EventParticipationView = lazy(() =>
+  import('./components/me/EventParticipationView').then((module) => ({
+    default: module.EventParticipationView,
+  })),
+);
+const LegacyParticipationsRedirect = lazy(() =>
+  import('./pages/me/LegacyMyRoutes').then((module) => ({
+    default: module.LegacyParticipationsRedirect,
+  })),
+);
+const LegacyTicketRedirect = lazy(() =>
+  import('./pages/me/LegacyMyRoutes').then((module) => ({
+    default: module.LegacyTicketRedirect,
+  })),
 );
 const AdminEventDetailPage = lazyNamed(
   () => import('./pages/admin/AdminEventDetailPage'),
@@ -203,7 +216,7 @@ export function AppRoutes() {
             path="/me"
             element={
               <RequireAuth>
-                <AccountPage />
+                <MyEventsPage />
               </RequireAuth>
             }
           />
@@ -244,10 +257,18 @@ export function AppRoutes() {
             }
           />
           <Route
+            path="/me/events/:eventId"
+            element={
+              <RequireAuth>
+                <EventParticipationView />
+              </RequireAuth>
+            }
+          />
+          <Route
             path="/me/participations"
             element={
               <RequireAuth>
-                <MyParticipationsPage defaultTab="registrations" />
+                <LegacyParticipationsRedirect />
               </RequireAuth>
             }
           />
@@ -255,7 +276,7 @@ export function AppRoutes() {
             path="/me/registrations"
             element={
               <RequireAuth>
-                <MyParticipationsPage defaultTab="registrations" />
+                <LegacyParticipationsRedirect />
               </RequireAuth>
             }
           />
@@ -263,7 +284,7 @@ export function AppRoutes() {
             path="/me/participations/:participationId/ticket"
             element={
               <RequireAuth>
-                <MyTicketPage />
+                <LegacyTicketRedirect />
               </RequireAuth>
             }
           />

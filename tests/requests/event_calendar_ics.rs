@@ -1,13 +1,16 @@
 //! Feature 3 HTTP request integration tests (`API-76` `GET /api/v1/events/{event_id}/calendar.ics`):
 //! - `draft` -> `404` for guests, users, and Admins
 //! - `online` & `hybrid` `published` event: `OptionalUser` + `can_view_online_url` redaction matrix
-//! - `Cache-Control: private, no-store`, `Vary: Authorization`, `X-Content-Type-Options: nosniff`,
+//! - `Cache-Control: private, no-store`, `Vary: Cookie`, `X-Content-Type-Options: nosniff`,
 //!   `Content-Type: text/calendar; charset=utf-8`, `Content-Disposition: attachment`
 //! - `SEQUENCE:<schedule_revision>` and `STATUS:CONFIRMED` vs `STATUS:CANCELLED` (omitting `online_url` on `cancelled`)
-//! - Invalid Bearer -> `401`; suspended user -> `403`.
+//! - Invalid session cookie -> `401`; suspended user -> `403`.
 
-use axum::http::header::{
-    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, VARY, X_CONTENT_TYPE_OPTIONS,
+use axum::http::{
+    header::{
+        CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, VARY, X_CONTENT_TYPE_OPTIONS,
+    },
+    HeaderValue,
 };
 use event_platform::app::App;
 use loco_rs::testing::prelude::*;
@@ -15,7 +18,7 @@ use serial_test::serial;
 
 use crate::support::{
     create_admin, create_user, execute, insert_event, login, registration_insert_sql, row,
-    TEST_PASSWORD,
+    TestRequestSessionExt, TEST_PASSWORD,
 };
 
 const SECRET_MEET_URL: &str = "https://meet.example.test/secret-room-987654";
@@ -59,10 +62,10 @@ async fn api76_calendar_ics_online_url_privacy_headers_sequence_and_cancelled_st
 
         // 1. Draft event -> 404 on public `.ics` endpoint for everyone (including Admin).
         let draft_pid = insert_event(&ctx, admin.id, "draft", &[]).await;
-        for maybe_tok in [None, Some(reg_token.as_str()), Some(admin_token.as_str())] {
+        for maybe_tok in [None, Some(&reg_token), Some(&admin_token)] {
             let mut req = request.get(&format!("/api/v1/events/{draft_pid}/calendar.ics"));
             if let Some(t) = maybe_tok {
-                req = req.authorization_bearer(t);
+                req = req.with_session(t);
             }
             assert_eq!(req.await.status_code(), 404);
         }
@@ -117,31 +120,31 @@ async fn api76_calendar_ics_online_url_privacy_headers_sequence_and_cancelled_st
             .await;
         }
 
-        // Invalid Bearer -> 401; Suspended user -> 403.
+        // Invalid session cookie -> 401; Suspended user -> 403.
         let r_bad_tok = request
             .get(&format!("/api/v1/events/{online_pid}/calendar.ics"))
-            .authorization_bearer("invalid.jwt.token")
+            .add_header(COOKIE, HeaderValue::from_static("eh_session=invalid-token"))
             .await;
         assert_eq!(r_bad_tok.status_code(), 401);
 
         let r_susp = request
             .get(&format!("/api/v1/events/{online_pid}/calendar.ics"))
-            .authorization_bearer(&susp_token)
+            .with_session(&susp_token)
             .await;
         assert_eq!(r_susp.status_code(), 403);
 
         // Guests & unconfirmed / other-event users MUST NOT see `SECRET_MEET_URL`!
         for (label, maybe_tok) in [
             ("guest", None),
-            ("attendee/pending", Some(pend_token.as_str())),
-            ("attendee/rejected", Some(rej_token.as_str())),
-            ("attendee/cancelled", Some(canc_token.as_str())),
-            ("speaker/pending", Some(spk_pend_token.as_str())),
-            ("registered-on-other-event", Some(other_ev_token.as_str())),
+            ("attendee/pending", Some(&pend_token)),
+            ("attendee/rejected", Some(&rej_token)),
+            ("attendee/cancelled", Some(&canc_token)),
+            ("speaker/pending", Some(&spk_pend_token)),
+            ("registered-on-other-event", Some(&other_ev_token)),
         ] {
             let mut req = request.get(&format!("/api/v1/events/{online_pid}/calendar.ics"));
             if let Some(t) = maybe_tok {
-                req = req.authorization_bearer(t);
+                req = req.with_session(t);
             }
             let res = req.await;
             assert_eq!(res.status_code(), 200, "{label}");
@@ -157,11 +160,11 @@ async fn api76_calendar_ics_online_url_privacy_headers_sequence_and_cancelled_st
                     .as_deref(),
                 Some("private, no-store")
             );
-            assert_eq!(
+            assert!(
                 res.maybe_header(VARY)
-                    .and_then(|v| v.to_str().ok().map(ToString::to_string))
-                    .as_deref(),
-                Some("Authorization")
+                    .and_then(|v| v.to_str().ok().map(str::to_string))
+                    .is_some_and(|s| s.split(',').any(|t| t.trim().eq_ignore_ascii_case("cookie"))),
+                "expected Vary to include Cookie for {label}"
             );
             assert_eq!(
                 res.maybe_header(X_CONTENT_TYPE_OPTIONS)
@@ -195,13 +198,13 @@ async fn api76_calendar_ics_online_url_privacy_headers_sequence_and_cancelled_st
 
         // Confirmed (`attendee/registered`, `speaker/approved`, and active `Admin`) DO receive `SECRET_MEET_URL`!
         for (label, tok) in [
-            ("attendee/registered", reg_token.as_str()),
-            ("speaker/approved", spk_app_token.as_str()),
-            ("admin", admin_token.as_str()),
+            ("attendee/registered", &reg_token),
+            ("speaker/approved", &spk_app_token),
+            ("admin", &admin_token),
         ] {
             let res = request
                 .get(&format!("/api/v1/events/{online_pid}/calendar.ics"))
-                .authorization_bearer(tok)
+                .with_session(tok)
                 .await;
             assert_eq!(res.status_code(), 200, "{label}");
             let unfolded = unfold_ics(&res.text());
@@ -222,10 +225,10 @@ async fn api76_calendar_ics_online_url_privacy_headers_sequence_and_cancelled_st
             vec![online_id.into()],
         )
         .await;
-        for tok in [reg_token.as_str(), admin_token.as_str()] {
+        for tok in [&reg_token, &admin_token] {
             let res = request
                 .get(&format!("/api/v1/events/{online_pid}/calendar.ics"))
-                .authorization_bearer(tok)
+                .with_session(tok)
                 .await;
             assert_eq!(res.status_code(), 200);
             let unfolded = unfold_ics(&res.text());

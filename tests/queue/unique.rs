@@ -13,8 +13,8 @@ use serial_test::serial;
 
 use crate::{
     support::{
-        create_user, fake_smtp::Reply, queue_harness::QueueHarness, reload,
-        request_was_accepted_seconds_ago, TEST_PASSWORD,
+        create_user, fake_smtp::Reply, fetch_guest_csrf, queue_harness::QueueHarness, reload,
+        request_was_accepted_seconds_ago, TestRequestSessionExt, TEST_PASSWORD,
     },
     workers::auth_email::{args, open_request},
 };
@@ -104,9 +104,11 @@ async fn v13_enqueue_auth_email_writes_class_priority_and_unique_key() {
 async fn tc_auth_stale_02b_two_reset_requests_become_two_jobs_and_only_the_newer_sends() {
     let mut h = QueueHarness::boot(vec![Reply::Accept250]).await;
     let user = create_user(&h.ctx, "stale02b@example.test", TEST_PASSWORD, true).await;
+    let guest = fetch_guest_csrf(&h.server).await;
     let forgot = |h: &QueueHarness| {
         h.server
             .post("/api/v1/auth/forgot-password")
+            .with_guest_csrf(&guest)
             .json(&json!({"email": "stale02b@example.test"}))
     };
 
@@ -152,6 +154,7 @@ async fn tc_auth_stale_02b_two_reset_requests_become_two_jobs_and_only_the_newer
     let reset = h
         .server
         .post("/api/v1/auth/reset-password")
+        .with_guest_csrf(&guest)
         .json(&json!({"token": messages[0].token(), "password": "a different passphrase 42"}))
         .await;
     assert_eq!(reset.status_code(), 200, "{}", reset.text());

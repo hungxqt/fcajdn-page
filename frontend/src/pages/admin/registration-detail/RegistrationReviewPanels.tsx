@@ -29,7 +29,7 @@ export function RegistrationReviewPanels({ controller: c, derived: d }: {
       {d.canRevoke ? (
         <Card>
           <div className="flex items-center gap-2 mb-3"><UserMinus size={18} /><h2 className="card-subtitle-inline">Revoke attendance</h2></div>
-          <p className="text-xs text-muted mb-3">Revoking frees exactly one seat. Nobody is promoted automatically, and the person is not offered another seat.</p>
+          <p className="text-xs text-muted mb-3">Revoking frees one seat. Nobody is promoted automatically, the attendee is notified, and self-service re-applications are blocked for this event.</p>
           <div className="flex flex-col gap-3">
             <TextareaField
               id="revoke-review-note"
@@ -83,7 +83,7 @@ export function RegistrationReviewPanels({ controller: c, derived: d }: {
       </Card>
       <Card>
         <div className="flex items-center gap-2 mb-3"><XCircle size={18} /><h2 className="card-subtitle-inline">Reject attendance application</h2></div>
-        <p className="text-xs text-muted mb-3">The applicant is notified after the event is finalized.</p>
+        <p className="text-xs text-muted mb-3">The applicant is notified immediately and can apply again while registration is open.</p>
         <div className="flex flex-col gap-3">
           <TextareaField
             id="reject-review-note"

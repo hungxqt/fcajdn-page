@@ -71,11 +71,14 @@ describe('v1.4 error code mappings', () => {
       status: 409, code: 'already_applied', description: 'raw backend text',
     }))).toContain('pending review');
     expect(getFriendlyErrorMessage(new ApiError({
+      status: 409, code: 'registration_revoked', description: 'raw backend text',
+    }))).toContain('revoked');
+    expect(getFriendlyErrorMessage(new ApiError({
       status: 409, code: 'registration_not_pending', description: 'raw backend text',
     }))).toContain('no longer pending review');
     expect(getFriendlyErrorMessage(new ApiError({
       status: 409, code: 'registration_not_active', description: 'raw backend text',
-    }))).toContain('rejected');
+    }))).toContain('no longer active');
     expect(getFriendlyErrorMessage(new ApiError({
       status: 409, code: 'withdrawal_window_closed', description: 'raw backend text',
     }))).toContain('cannot be withdrawn');

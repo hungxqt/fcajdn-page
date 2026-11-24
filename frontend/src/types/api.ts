@@ -153,8 +153,12 @@ export interface AgendaItemView {
   display_order: number;
 }
 
-export type RegistrationStatus = 'pending' | 'registered' | 'rejected' | 'cancelled';
-export type RegistrationClosedReason = 'converted_to_speaker' | 'withdrawn' | 'rejected_by_admin';
+export type RegistrationStatus = 'pending' | 'registered' | 'rejected' | 'cancelled' | 'revoked';
+export type RegistrationClosedReason =
+  | 'converted_to_speaker'
+  | 'withdrawn'
+  | 'rejected_by_admin'
+  | 'revoked_by_admin';
 
 export type RegistrationEventSummary = RegistrationEventBrief;
 export type RegistrationApplicationView = MyRegistrationApplicationView;

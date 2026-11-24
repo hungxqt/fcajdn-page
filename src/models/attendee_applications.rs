@@ -23,67 +23,41 @@ pub const REVIEW_NOTE_MAX_LENGTH: usize = 1000;
 /// `ck_attendee_applications_reason` (10 to 1000 characters). The Admin's note goes to `review_note`.
 pub const MANUAL_ADD_REASON: &str = "Manually added by an organizer";
 
-/// Whether the row is a rejection the applicant has not been told about yet (`INV-08`).
+/// Deferred rejection masking was retired in favor of immediate visible rejection + re-apply.
+/// Kept as an identity/false shim so call sites stay simple while removing masking.
 #[must_use]
 pub fn is_masked_rejection(
-    status: RegistrationStatus,
-    rejection_notified_at: Option<DateTimeWithTimeZone>,
+    _status: RegistrationStatus,
+    _rejection_notified_at: Option<DateTimeWithTimeZone>,
 ) -> bool {
-    status == RegistrationStatus::Rejected && rejection_notified_at.is_none()
+    false
 }
 
-/// The one masking helper for every applicant-facing surface: a rejection whose e-mail has not
-/// been sent is reported as `pending`; every other status is returned unchanged.
+/// Applicant-visible status for an attendee participation row.
 #[must_use]
 pub fn applicant_visible_status(
     status: RegistrationStatus,
-    rejection_notified_at: Option<DateTimeWithTimeZone>,
+    _rejection_notified_at: Option<DateTimeWithTimeZone>,
 ) -> RegistrationStatus {
-    if is_masked_rejection(status, rejection_notified_at) {
-        RegistrationStatus::Pending
-    } else {
-        status
-    }
+    status
 }
 
 /// [`applicant_visible_status`] for the raw status string of a row.
 #[must_use]
 pub fn applicant_visible_status_str(
     status: &str,
-    rejection_notified_at: Option<DateTimeWithTimeZone>,
+    _rejection_notified_at: Option<DateTimeWithTimeZone>,
 ) -> &str {
-    if status == RegistrationStatus::Rejected.as_str() && rejection_notified_at.is_none() {
-        RegistrationStatus::Pending.as_str()
-    } else {
-        status
-    }
+    status
 }
 
-/// SQL form of [`applicant_visible_status`] for a query that joins `attendee_applications`
-/// (left join on the participation) to `event_participations`: rows whose applicant-visible
-/// status is `status`. A `rejected` row is masked as `pending` while its application has
-/// `rejection_notified_at IS NULL`.
+/// SQL filter matching an attendee participation row's status directly.
 #[must_use]
 pub fn applicant_visible_status_condition(status: RegistrationStatus) -> sea_orm::Condition {
     use super::_entities::event_participations as ep;
     use sea_orm::{ColumnTrait, Condition};
 
-    let rejected = ep::Column::Status.eq(RegistrationStatus::Rejected.as_str());
-    let masked = Condition::all()
-        .add(rejected.clone())
-        .add(Column::Id.is_not_null())
-        .add(Column::RejectionNotifiedAt.is_null());
-    match status {
-        RegistrationStatus::Pending => Condition::any()
-            .add(ep::Column::Status.eq(RegistrationStatus::Pending.as_str()))
-            .add(masked),
-        RegistrationStatus::Rejected => Condition::all().add(rejected).add(
-            Condition::any()
-                .add(Column::Id.is_null())
-                .add(Column::RejectionNotifiedAt.is_not_null()),
-        ),
-        other => Condition::all().add(ep::Column::Status.eq(other.as_str())),
-    }
+    Condition::all().add(ep::Column::Status.eq(status.as_str()))
 }
 
 /// Reconciliation counts for §19.3.6 attendee application invariants.
@@ -327,7 +301,7 @@ impl Model {
                   JOIN attendee_applications a ON a.participation_id = p.id
                  WHERE p.participation_type = 'attendee'
                    AND ( (p.status = 'pending'    AND (a.reviewed_at IS NOT NULL OR a.reviewed_by IS NOT NULL OR a.review_note IS NOT NULL))
-                      OR (p.status = 'rejected'   AND (a.reviewed_at IS NULL OR a.review_note IS NULL))
+                      OR (p.status IN ('rejected', 'revoked') AND (a.reviewed_at IS NULL OR a.review_note IS NULL))
                       OR (p.status = 'registered' AND a.reviewed_at IS NULL) )) AS attendee_decision_mismatch,
                (SELECT COUNT(*) FROM attendee_applications a
                   JOIN event_participations p ON p.id = a.participation_id
@@ -552,13 +526,13 @@ mod tests {
     }
 
     #[test]
-    fn unnotified_rejection_is_reported_to_the_applicant_as_pending() {
-        assert!(is_masked_rejection(RegistrationStatus::Rejected, None));
+    fn unnotified_rejection_is_immediately_visible_as_rejected() {
+        assert!(!is_masked_rejection(RegistrationStatus::Rejected, None));
         assert_eq!(
             applicant_visible_status(RegistrationStatus::Rejected, None),
-            RegistrationStatus::Pending
+            RegistrationStatus::Rejected
         );
-        assert_eq!(applicant_visible_status_str("rejected", None), "pending");
+        assert_eq!(applicant_visible_status_str("rejected", None), "rejected");
     }
 
     #[test]
@@ -583,6 +557,7 @@ mod tests {
             RegistrationStatus::Pending,
             RegistrationStatus::Registered,
             RegistrationStatus::Cancelled,
+            RegistrationStatus::Revoked,
         ] {
             for n in [None, notified()] {
                 assert!(!is_masked_rejection(status, n));

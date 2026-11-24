@@ -1,13 +1,27 @@
-Xin chào {{ recipient_name }},
+Hi {{ recipient_name }},
 
-Sự kiện "{{ event.title }}" mà bạn đã xác nhận tham gia sắp diễn ra:
+{{ event.title }} is coming up soon. We look forward to seeing you!
 
-Bắt đầu: {{ event.starts_at_local }}
-Kết thúc: {{ event.ends_at_local }}
-Hình thức: {{ event.location_label }}
-{% if event.venue_name %}Địa điểm: {{ event.venue_name }}
-{% endif %}{% if event.venue_address %}Địa chỉ: {{ event.venue_address }}
-{% endif %}
-Đối với sự kiện trực tuyến hoặc kết hợp, liên kết tham dự trực tuyến đã sẵn sàng trong ứng dụng.
-Trang sự kiện: {{ event_url }}
-Tham gia của tôi: {{ participations_url }}
+When
+Starts: {{ event.starts_at_local }}
+Ends: {{ event.ends_at_local }}
+
+Where
+{{ event.location_label }}{% if event.venue_name %}
+{{ event.venue_name }}{% endif %}{% if event.venue_address %}
+{{ event.venue_address }}{% endif %}
+
+Your ticket
+Your ticket and, for online or hybrid events, the join link are on your event page. Please bring your QR ticket.
+{{ ticket_url }}
+
+Event details:
+{{ event_url }}
+
+If you can no longer come, please cancel early so someone else can take your place.
+
+Enjoy the event!
+
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
+
+FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang

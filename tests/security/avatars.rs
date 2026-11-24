@@ -21,7 +21,8 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    auth_header, create_admin, create_user, log_capture, login, mock_server, TEST_PASSWORD,
+    create_admin, create_user, log_capture, login, mock_server, TestRequestSessionExt,
+    TEST_PASSWORD,
 };
 
 fn small_png() -> Vec<u8> {
@@ -58,10 +59,9 @@ async fn avatar_views_errors_and_logs_never_leak_object_keys_hashes_or_credentia
 
     log_capture::start();
     let aid = Uuid::new_v4().to_string();
-    let auth_o = auth_header(&tok_owner);
     let up = server
         .put("/api/v1/me/avatar")
-        .add_header(auth_o.0.clone(), auth_o.1.clone())
+        .with_session(&tok_owner)
         .add_header(header::IF_MATCH, HeaderValue::from_static("\"avatar-0\""))
         .add_header(
             HeaderName::from_static("upload-attempt-id"),
@@ -95,7 +95,7 @@ async fn avatar_views_errors_and_logs_never_leak_object_keys_hashes_or_credentia
 
     let st = server
         .get(&format!("/api/v1/me/avatar/uploads/{aid}"))
-        .add_header(auth_o.0.clone(), auth_o.1.clone())
+        .with_session(&tok_owner)
         .await;
     assert_eq!(st.status_code(), 200);
     assert!(!st.text().contains(&key));
@@ -107,19 +107,15 @@ async fn avatar_views_errors_and_logs_never_leak_object_keys_hashes_or_credentia
         .as_str()
         .unwrap()
         .to_string();
-    let missing_resp = server
-        .get(&url)
-        .add_header(auth_o.0.clone(), auth_o.1.clone())
-        .await;
+    let missing_resp = server.get(&url).with_session(&tok_owner).await;
     assert_eq!(missing_resp.status_code(), 404);
     assert!(!missing_resp.text().contains(&key));
 
     // Admin CANNOT view or abandon owner's upload attempt status via /me/* routes
-    let auth_a = auth_header(&tok_admin);
     assert_eq!(
         server
             .get(&format!("/api/v1/me/avatar/uploads/{aid}"))
-            .add_header(auth_a.0.clone(), auth_a.1.clone())
+            .with_session(&tok_admin)
             .await
             .status_code(),
         404

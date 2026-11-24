@@ -4,6 +4,7 @@ import type { UserView } from "./UserView";
 /**
  * Response of `POST /api/v1/me/mfa/totp/enable` (`API-114`).
  *
- * Custom `Debug` masks `access_token` and `recovery_codes`.
+ * Authentication material stays strictly in the HttpOnly session cookie (`Set-Cookie`).
+ * Custom `Debug` masks `recovery_codes`.
  */
-export type TotpEnableResponse = { access_token: string, token_type: string, expires_in: number, user: UserView, recovery_codes: Array<string>, };
+export type TotpEnableResponse = { user: UserView, expires_in: number, csrf_token: string, recovery_codes: Array<string>, };

@@ -1,5 +1,17 @@
-Xin chào {{ recipient_name }},
+Hi {{ recipient_name }},
 
-Sự kiện "{{ event.title }}" (dự kiến diễn ra lúc {{ event.starts_at_local }}) đã bị ban tổ chức hủy.
+We're sorry to let you know that {{ event.title }} has been canceled.
 
-Vui lòng truy cập trang sự kiện để xem thông tin chi tiết: {{ event_url }}
+Was scheduled for
+{{ event.starts_at_local }}
+
+Next steps
+Your ticket for this event is void. You don't need to do anything.
+We hope to see you at one of our next events.
+
+Event page:
+{{ event_url }}
+
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
+
+FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang

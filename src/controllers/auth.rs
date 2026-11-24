@@ -1,7 +1,10 @@
 //! Authentication endpoints #1 to #7 (design 8.3). Handlers parse, call `services::identity`
 //! and render; no business rules live here.
 
-use axum::{http::StatusCode, Json as AxumJson};
+use axum::{
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    Json as AxumJson,
+};
 use loco_rs::prelude::*;
 use serde::Deserialize;
 use validator::Validate;
@@ -11,9 +14,18 @@ use crate::{
         current_user::CurrentUser,
         valid_json::{normalized_email, ValidJson},
     },
-    models::users::{RegisterParams, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH},
-    services::{identity, totp_mfa},
-    views::auth::{LoginOutcomeResponse, LoginResponse, MessageResponse},
+    models::{
+        user_sessions,
+        users::{RegisterParams, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH},
+    },
+    services::{
+        cookies::{self, CookieReadError},
+        csrf,
+        identity::{self, LoginOutcome},
+        tokens, totp_mfa,
+    },
+    settings::AppSettings,
+    views::auth::{CsrfTokenResponse, LoginOutcomeResponse, LoginResponse, MessageResponse},
 };
 
 const REGISTER_MESSAGE: &str =
@@ -109,35 +121,129 @@ async fn resend_verification(
     accepted(RESEND_MESSAGE)
 }
 
-/// `POST /api/v1/auth/login` (#4).
+/// `GET /api/v1/auth/csrf`: returns an HMAC-bound CSRF token for the active session, or issues
+/// a host-only HttpOnly pre-auth CSRF cookie and pre-auth token for guest forms (login/register).
+#[debug_handler]
+async fn get_csrf(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
+    let secret = settings.auth_session.csrf_secret.expose();
+
+    if let Ok(Some(raw_session)) =
+        cookies::read_cookie(&headers, &settings.auth_session.cookie_name)
+    {
+        if !raw_session.is_empty() {
+            let hash = tokens::hash(&raw_session);
+            if let Some((session, _user)) =
+                user_sessions::find_active_with_user_by_token_hash(&ctx.db, &hash).await?
+            {
+                let csrf_token = csrf::issue_session_token(secret, session.pid);
+                return format::render()
+                    .header("Cache-Control", "no-store")
+                    .header("Vary", "Cookie")
+                    .json(CsrfTokenResponse { csrf_token });
+            }
+        }
+    }
+
+    let existing_pre = match cookies::read_cookie(&headers, &settings.auth_session.csrf_cookie_name)
+    {
+        Ok(Some(v)) if csrf::is_valid_pre_auth_id(&v) => Some(v),
+        Ok(_) | Err(CookieReadError::Duplicate) => None,
+    };
+
+    let (pre_id, set_pre_cookie) = match existing_pre {
+        Some(existing) => (existing, None),
+        None => {
+            let (raw, _) = tokens::generate();
+            let raw_str = raw.expose().to_string();
+            let cookie = cookies::build_set_cookie(
+                &settings.auth_session.csrf_cookie_name,
+                &raw_str,
+                &settings.auth_session.cookie_path,
+                settings.auth_session.cookie_secure,
+                settings.auth_session.cookie_same_site,
+                settings.auth_session.ttl_seconds,
+            )?;
+            (raw_str, Some(cookie))
+        }
+    };
+
+    let csrf_token = csrf::issue_pre_auth_token(secret, &pre_id);
+    let mut response = AxumJson(CsrfTokenResponse { csrf_token }).into_response();
+    let res_headers = response.headers_mut();
+    res_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res_headers.insert(header::VARY, HeaderValue::from_static("Cookie"));
+    if let Some(cookie) = set_pre_cookie {
+        res_headers.append(header::SET_COOKIE, cookie);
+    }
+    Ok(response)
+}
+
+/// `POST /api/v1/auth/login` (#4). Issues HttpOnly session cookie (rotating any existing session).
 #[debug_handler]
 async fn login(
     State(ctx): State<AppContext>,
+    headers: HeaderMap,
     ValidJson(params): ValidJson<LoginParams>,
 ) -> Result<Response> {
-    let outcome = identity::login(&ctx, &params.email, &params.password).await?;
-    format::render()
-        .header("Cache-Control", "no-store")
-        .json(LoginOutcomeResponse::new(&outcome))
+    let settings = AppSettings::get(&ctx)?;
+    let replaced_hash = cookies::read_cookie(&headers, &settings.auth_session.cookie_name)
+        .ok()
+        .flatten()
+        .filter(|v| !v.is_empty())
+        .map(|raw| tokens::hash(&raw));
+
+    let outcome = identity::login(
+        &ctx,
+        &params.email,
+        &params.password,
+        replaced_hash.as_deref(),
+    )
+    .await?;
+    match outcome {
+        LoginOutcome::Authenticated(res) => {
+            let body = LoginOutcomeResponse::Authenticated(Box::new(LoginResponse::new(&res)));
+            Ok(cookies::session_json_response(
+                &settings.auth_session,
+                &res,
+                &body,
+            )?)
+        }
+        mfa @ LoginOutcome::MfaRequired { .. } => format::render()
+            .header("Cache-Control", "no-store")
+            .json(LoginOutcomeResponse::new(&mfa)),
+    }
 }
 
-/// `POST /api/v1/auth/login/mfa` (`API-112`).
+/// `POST /api/v1/auth/login/mfa` (`API-112`). Issues HttpOnly session cookie (rotating any existing session).
 #[debug_handler]
 async fn login_mfa(
     State(ctx): State<AppContext>,
+    headers: HeaderMap,
     ValidJson(params): ValidJson<LoginMfaParams>,
 ) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
+    let replaced_hash = cookies::read_cookie(&headers, &settings.auth_session.cookie_name)
+        .ok()
+        .flatten()
+        .filter(|v| !v.is_empty())
+        .map(|raw| tokens::hash(&raw));
+
     let result = totp_mfa::login_mfa(
         &ctx,
         &params.mfa_challenge_token,
         params.code.as_deref(),
         params.recovery_code.as_deref(),
+        replaced_hash.as_deref(),
     )
     .await?;
-    format::render().header("Cache-Control", "no-store").json(
-        LoginResponse::new(&result.session)
-            .with_mfa_recovery_codes_remaining(result.recovery_codes_remaining),
-    )
+    let body = LoginResponse::new(&result.session)
+        .with_mfa_recovery_codes_remaining(result.recovery_codes_remaining);
+    Ok(cookies::session_json_response(
+        &settings.auth_session,
+        &result.session,
+        &body,
+    )?)
 }
 
 /// `POST /api/v1/auth/forgot-password` (#5). Always `202`.
@@ -160,21 +266,40 @@ async fn reset_password(
     format::json(MessageResponse::new("password_reset"))
 }
 
+/// `POST /api/v1/auth/logout`: revokes current session on backend and clears session cookie.
+#[debug_handler]
+async fn logout(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
+    let raw_session = cookies::read_cookie(&headers, &settings.auth_session.cookie_name)
+        .ok()
+        .flatten();
+    identity::logout(&ctx, raw_session.as_deref()).await?;
+
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    cookies::attach_clear_session_cookie(&mut response, &settings.auth_session)?;
+    Ok(response)
+}
+
 /// `POST /api/v1/auth/logout-all` (#7).
 #[debug_handler]
 async fn logout_all(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
     identity::logout_all(&ctx, &current.actor).await?;
-    Ok(StatusCode::NO_CONTENT.into_response())
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    cookies::attach_clear_session_cookie(&mut response, &settings.auth_session)?;
+    Ok(response)
 }
 
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/auth")
+        .add("/csrf", get(get_csrf))
         .add("/register", post(register))
         .add("/verify-email", post(verify_email))
         .add("/resend-verification", post(resend_verification))
         .add("/login", post(login))
         .add("/login/mfa", post(login_mfa))
+        .add("/logout", post(logout))
         .add("/forgot-password", post(forgot_password))
         .add("/reset-password", post(reset_password))
         .add("/logout-all", post(logout_all))

@@ -183,17 +183,86 @@ export async function loginViaUi(page: Page, email: string, password: string): P
   await page.waitForURL((url) => !url.pathname.startsWith('/login'));
 }
 
+export interface ApiSession {
+  userId: string;
+  cookieHeader: string;
+  csrfToken: string;
+  headers: Record<string, string>;
+}
+
+function parseSetCookiePair(
+  headers: Headers,
+  expectedName?: string,
+): { name: string; value: string } | null {
+  const rawList = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : [];
+  for (const header of rawList) {
+    const first = header.split(';')[0]?.trim() ?? '';
+    const eq = first.indexOf('=');
+    if (eq <= 0) continue;
+    const name = first.slice(0, eq).trim();
+    const value = first.slice(eq + 1).trim();
+    if (!value) continue;
+    if (expectedName && name !== expectedName) continue;
+    return { name, value };
+  }
+  return null;
+}
+
+async function fetchPreAuthCsrf(): Promise<{
+  csrfToken: string;
+  headers: Record<string, string>;
+}> {
+  const origin = new URL(BASE_URL).origin;
+  const res = await fetch(`${BASE_URL}/api/v1/auth/csrf`);
+  expect(res.ok, `GET /api/v1/auth/csrf failed: ${res.status}`).toBeTruthy();
+  const body = (await res.json()) as { csrf_token?: string };
+  expect(body.csrf_token, 'GET /api/v1/auth/csrf omitted csrf_token').toBeTruthy();
+  const preCookie =
+    parseSetCookiePair(res.headers, 'eh_csrf_pre') ??
+    parseSetCookiePair(res.headers, '__Host-eh_csrf_pre') ??
+    parseSetCookiePair(res.headers);
+  expect(preCookie, 'GET /api/v1/auth/csrf omitted pre-auth CSRF cookie').toBeTruthy();
+  const csrfToken = body.csrf_token!;
+  return {
+    csrfToken,
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: origin,
+      Cookie: `${preCookie!.name}=${preCookie!.value}`,
+      'X-CSRF-Token': csrfToken,
+    },
+  };
+}
+
 export async function apiLogin(
-  request: APIRequestContext,
+  _request: APIRequestContext,
   email: string,
   password: string,
-): Promise<{ accessToken: string; userId: string }> {
-  const res = await request.post(`${BASE_URL}/api/v1/auth/login`, {
-    data: { email, password },
+): Promise<ApiSession> {
+  const origin = new URL(BASE_URL).origin;
+  const preAuth = await fetchPreAuthCsrf();
+  const res = await fetch(`${BASE_URL}/api/v1/auth/login`, {
+    method: 'POST',
+    headers: preAuth.headers,
+    body: JSON.stringify({ email, password }),
   });
-  expect(res.ok(), `API login failed for ${email}: ${res.status()}`).toBeTruthy();
-  const body = (await res.json()) as { access_token: string; user: { id: string } };
-  return { accessToken: body.access_token, userId: body.user.id };
+  expect(res.ok, `API login failed for ${email}: ${res.status}`).toBeTruthy();
+  const sessionCookie =
+    parseSetCookiePair(res.headers, 'eh_session') ??
+    parseSetCookiePair(res.headers, '__Host-eh_session');
+  expect(sessionCookie, `API login omitted HttpOnly session cookie for ${email}`).toBeTruthy();
+  const body = (await res.json()) as { csrf_token: string; user: { id: string } };
+  const cookieHeader = `${sessionCookie!.name}=${sessionCookie!.value}`;
+  return {
+    userId: body.user.id,
+    cookieHeader,
+    csrfToken: body.csrf_token,
+    headers: {
+      Origin: origin,
+      Cookie: cookieHeader,
+      'X-CSRF-Token': body.csrf_token,
+    },
+  };
 }
 
 export async function apiRegisterAndVerify(
@@ -201,15 +270,18 @@ export async function apiRegisterAndVerify(
   opts: { email: string; name: string; password?: string; subscribe?: boolean },
 ): Promise<{ email: string; password: string; name: string }> {
   const password = opts.password ?? E2E_USER_PASSWORD;
-  const regRes = await request.post(`${BASE_URL}/api/v1/auth/register`, {
-    data: {
+  const regCsrf = await fetchPreAuthCsrf();
+  const regRes = await fetch(`${BASE_URL}/api/v1/auth/register`, {
+    method: 'POST',
+    headers: regCsrf.headers,
+    body: JSON.stringify({
       email: opts.email,
       name: opts.name,
       password,
       subscribe_event_announcements: opts.subscribe ?? false,
-    },
+    }),
   });
-  expect(regRes.ok(), `Register failed for ${opts.email}: ${regRes.status()}`).toBeTruthy();
+  expect(regRes.ok, `Register failed for ${opts.email}: ${regRes.status}`).toBeTruthy();
 
   const { message } = await waitForMailpitMessage(request, opts.email, {
     predicate: (msg) => /\/verify-email\?token=/.test(`${msg.Text}\n${msg.HTML}`),
@@ -218,22 +290,25 @@ export async function apiRegisterAndVerify(
   const token = new URLSearchParams(path.split('?')[1]).get('token');
   expect(token).toBeTruthy();
 
-  const verifyRes = await request.post(`${BASE_URL}/api/v1/auth/verify-email`, {
-    data: { token },
+  const verifyCsrf = await fetchPreAuthCsrf();
+  const verifyRes = await fetch(`${BASE_URL}/api/v1/auth/verify-email`, {
+    method: 'POST',
+    headers: verifyCsrf.headers,
+    body: JSON.stringify({ token }),
   });
-  expect(verifyRes.ok(), `Verify failed for ${opts.email}: ${verifyRes.status()}`).toBeTruthy();
+  expect(verifyRes.ok, `Verify failed for ${opts.email}: ${verifyRes.status}`).toBeTruthy();
   return { email: opts.email, password, name: opts.name };
 }
 
 export async function apiCreateAndPublishEvent(
   request: APIRequestContext,
-  adminToken: string,
+  adminSession: ApiSession,
   opts: { title: string; capacity?: number; startsInMinutes?: number },
 ): Promise<string> {
   const startsAt = new Date(Date.now() + (opts.startsInMinutes ?? 90) * 60_000);
   const endsAt = new Date(startsAt.getTime() + 90 * 60_000);
   const createRes = await request.post(`${BASE_URL}/api/v1/admin/events`, {
-    headers: { Authorization: `Bearer ${adminToken}` },
+    headers: adminSession.headers,
     data: {
       title: opts.title,
       description: `Automated E2E verification event for ${opts.title}.`,
@@ -248,7 +323,6 @@ export async function apiCreateAndPublishEvent(
       },
       capacity: opts.capacity ?? 5,
       registration_closes_at: null,
-      cancellation_deadline: null,
       speaker_applications_enabled: false,
       speaker_application_closes_at: null,
       speaker_materials_closes_at: null,
@@ -259,7 +333,7 @@ export async function apiCreateAndPublishEvent(
   const created = (await createRes.json()) as { id: string };
 
   const pubRes = await request.post(`${BASE_URL}/api/v1/admin/events/${created.id}/publish`, {
-    headers: { Authorization: `Bearer ${adminToken}` },
+    headers: adminSession.headers,
   });
   expect(pubRes.ok(), `Publish event failed: ${pubRes.status()}`).toBeTruthy();
   return created.id;
@@ -267,12 +341,12 @@ export async function apiCreateAndPublishEvent(
 
 export async function apiApplyAndApproveMember(
   request: APIRequestContext,
-  adminToken: string,
-  memberToken: string,
+  adminSession: ApiSession,
+  memberSession: ApiSession,
   eventId: string,
 ): Promise<string> {
   const applyRes = await request.post(`${BASE_URL}/api/v1/events/${eventId}/registrations`, {
-    headers: { Authorization: `Bearer ${memberToken}` },
+    headers: memberSession.headers,
     data: { reason: 'E2E automated route and ticket verification attendance request.' },
   });
   expect(applyRes.ok(), `Apply failed: ${applyRes.status()}`).toBeTruthy();
@@ -281,7 +355,7 @@ export async function apiApplyAndApproveMember(
   const approveRes = await request.post(
     `${BASE_URL}/api/v1/admin/registrations/${reg.id}/approve`,
     {
-      headers: { Authorization: `Bearer ${adminToken}` },
+      headers: adminSession.headers,
       data: {},
     },
   );

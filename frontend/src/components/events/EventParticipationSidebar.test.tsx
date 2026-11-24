@@ -87,3 +87,48 @@ describe('EventParticipationSidebar speaker conversion', () => {
     expect(screen.getByRole('button', { name: 'Apply again' })).toBeTruthy();
   });
 });
+
+describe('EventParticipationSidebar ticket entry', () => {
+  function renderWithAttendee(status: string, canAttend = false) {
+    const attendee: ViewerParticipationView = {
+      type: 'attendee',
+      status: status as ViewerParticipationView['status'],
+      effective_status: status,
+      participation_id: 'part-1',
+      checked_in: false,
+      registration_id: 'reg-1',
+      submission_id: null,
+    };
+    return render(
+      <MemoryRouter>
+        <EventParticipationSidebar
+          event={event} user={user} locationPathWithSearch="/events/event-1" canExportIcs={false}
+          downloadingIcs={false} isPublished canAttend={canAttend} canSpeak={false} actionBusy={false}
+          attendee={attendee} speaker={null} lastClosedReg={null}
+          onDownloadIcs={vi.fn()} onOpenApplyModal={vi.fn()} onCancelAttendee={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+  }
+
+  it('shows View ticket linking to the event view for a registered attendee', () => {
+    renderWithAttendee('registered');
+    expect(screen.getByRole('link', { name: 'View ticket' }).getAttribute('href')).toBe('/me/events/event-1#ticket');
+    expect(screen.queryByRole('link', { name: 'View attendee ticket' })).toBeNull();
+  });
+
+  it('shows no ticket link while the application is pending', () => {
+    renderWithAttendee('pending');
+    expect(screen.queryByRole('link', { name: /ticket/i })).toBeNull();
+  });
+
+  it('allows applying again after rejection when open, and blocks re-apply when revoked', () => {
+    renderWithAttendee('rejected', true);
+    expect(screen.getByText('Your previous application was not selected. You can apply again.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Apply again' })).toBeTruthy();
+
+    renderWithAttendee('revoked', false);
+    expect(screen.getByText('Revoked')).toBeTruthy();
+    expect(screen.getByText('Your registration was revoked by an organizer. You cannot apply again for this event.')).toBeTruthy();
+  });
+});

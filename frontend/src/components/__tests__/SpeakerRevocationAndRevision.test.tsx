@@ -4,8 +4,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import { AdminSubmissionDetailPage } from '../../pages/admin/AdminSubmissionDetailPage';
 import { MySubmissionDetailPage } from '../../pages/me/MySubmissionDetailPage';
-import { MyParticipationsPage } from '../../pages/me/MyParticipationsPage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { MyEventsPage } from '../../pages/me/MyEventsPage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { AdminSpeakerSubmissionView, SpeakerSubmissionView } from '../../types/api';
 
 const futureIso = (hoursOffset: number) =>
@@ -109,16 +109,16 @@ function makeOwnerSub(overrides: Partial<SpeakerSubmissionView> = {}): SpeakerSu
 
 describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMarkdown', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('supports API-99 request-changes on AdminSubmissionDetailPage, reviewing revision_requested, and SafeMarkdown rendering', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     let currentSub = makeAdminSub({ status: 'pending', effective_status: 'pending' });
     const requestBodies: Record<string, unknown>[] = [];
 
@@ -256,7 +256,7 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
   });
 
   it('opens "Revoke talk" modal (API-98) for approved submissions and blocks self-revocation', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     let currentAdminId = 'admin-other';
     let currentSub = makeAdminSub({
       applicant: {
@@ -382,8 +382,8 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
     });
   });
 
-  it('renders revision_requested alert + edit + API-100 resubmit and revoked alert + ticket link on MySubmissionDetailPage and MyParticipationsPage', async () => {
-    saveSession('speaker-jwt', 3600);
+  it('renders revision_requested alert + edit + API-100 resubmit and revoked alert + ticket link on MySubmissionDetailPage, and the My events entry', async () => {
+    setCsrfToken('csrf-speaker');
     let mySub = makeOwnerSub({ status: 'revision_requested', effective_status: 'revision_requested' });
     let resubmitCalls = 0;
     const requestedUrls: string[] = [];
@@ -505,33 +505,23 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
     expect(ticketLink).toHaveAttribute('href', '/me/participations/part-spk-1/ticket');
     revokedView.unmount();
 
-    // 3. MyParticipationsPage supports revision_requested & revoked filters and shows ticket link for revoked
+    // 3. My events: the revoked proposal is a speaker entry with a manage link, and its review note stays off the list.
     render(
-      <MemoryRouter initialEntries={['/me/participations?tab=submissions']}>
+      <MemoryRouter initialEntries={['/me']}>
         <AuthProvider>
           <Routes>
-            <Route path="/me/participations" element={<MyParticipationsPage />} />
+            <Route path="/me" element={<MyEventsPage />} />
           </Routes>
         </AuthProvider>
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Revoked Talk')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /View ticket/i })).toHaveAttribute(
+    expect(await screen.findByText('Speaker: Revoked')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Manage proposal and slides/i })).toHaveAttribute(
       'href',
-      '/me/participations/part-spk-revoked/ticket',
+      '/me/submissions/sub-revoked',
     );
-
-    const statusSelect = screen.getByLabelText('Filter proposal status') as HTMLSelectElement;
-    const optionValues = Array.from(statusSelect.options).map((o) => o.value);
-    expect(optionValues).toContain('revision_requested');
-    expect(optionValues).toContain('revoked');
-
-    fireEvent.change(statusSelect, { target: { value: 'revision_requested' } });
-    await waitFor(() => {
-      expect(
-        requestedUrls.some((u) => u.includes('/api/v1/me/speaker-submissions') && u.includes('status=revision_requested')),
-      ).toBe(true);
-    });
+    expect(screen.queryByText('Thay đổi chương trình.')).not.toBeInTheDocument();
+    expect(requestedUrls.some((u) => u.includes('/api/v1/me/speaker-submissions') && u.includes('page=1'))).toBe(true);
   });
 });

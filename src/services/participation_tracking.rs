@@ -57,13 +57,18 @@ WITH tracked_events AS (
 ), history AS (
   SELECT ep.user_id, e.pid AS event_pid, e.title, e.status AS event_status,
          ep.status AS participation_status, ep.participation_type, e.starts_at,
-         CASE WHEN ep.participation_type = 'attendee' AND ep.status = 'cancelled'
-                    AND ep.cancelled_from_status = 'registered'
-                    AND ep.cancelled_by IN ('user','admin') THEN 1
+         CASE WHEN ep.participation_type = 'attendee' AND (
+                    (ep.status = 'cancelled'
+                     AND ep.cancelled_from_status = 'registered'
+                     AND ep.cancelled_by IN ('user','admin'))
+                    OR ep.status = 'revoked') THEN 1
               WHEN ep.participation_type = 'speaker' AND ep.status = 'revoked' THEN 1
               ELSE 0 END AS cancellation,
-         CASE WHEN ep.participation_type = 'attendee' AND ep.status = 'cancelled'
-                    AND ep.cancelled_from_status = 'registered' AND ep.cancelled_by = 'admin' THEN 1
+         CASE WHEN ep.participation_type = 'attendee' AND (
+                    ep.status = 'revoked'
+                    OR (ep.status = 'cancelled'
+                        AND ep.cancelled_from_status = 'registered'
+                        AND ep.cancelled_by = 'admin')) THEN 1
               WHEN ep.participation_type = 'speaker' AND ep.status = 'revoked' THEN 1
               ELSE 0 END AS admin_revoke,
          CASE WHEN ep.status IN ('registered','approved') AND te.event_id IS NOT NULL

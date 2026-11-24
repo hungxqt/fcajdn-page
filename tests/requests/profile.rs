@@ -9,7 +9,8 @@ use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    by_email, create_admin, create_user_without_profile, insert_event, login, reload, TEST_PASSWORD,
+    by_email, create_admin, create_user_without_profile, fetch_guest_csrf, insert_event, login,
+    reload, TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 const LINKEDIN: &str = "https://www.linkedin.com/in/lan-nguyen";
@@ -23,17 +24,17 @@ fn json_body(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
 }
 
-async fn patch_me(request: &TestServer, token: &str, body: &Value) -> (u16, Value) {
+async fn patch_me(request: &TestServer, token: &TestSession, body: &Value) -> (u16, Value) {
     let response = request
         .patch("/api/v1/me")
-        .authorization_bearer(token)
+        .with_session(token)
         .json(body)
         .await;
     (response.status_code().as_u16(), json_body(&response.text()))
 }
 
-async fn get_me(request: &TestServer, token: &str) -> Value {
-    let response = request.get("/api/v1/me").authorization_bearer(token).await;
+async fn get_me(request: &TestServer, token: &TestSession) -> Value {
+    let response = request.get("/api/v1/me").with_session(token).await;
     assert_eq!(response.status_code(), 200, "{}", response.text());
     json_body(&response.text())
 }
@@ -48,19 +49,19 @@ fn full_profile() -> Value {
     })
 }
 
-async fn apply(request: &TestServer, token: &str, event: &str) -> (u16, Value) {
+async fn apply(request: &TestServer, token: &TestSession, event: &str) -> (u16, Value) {
     let response = request
         .post(&format!("/api/v1/events/{event}/registrations"))
-        .authorization_bearer(token)
+        .with_session(token)
         .json(&json!({ "reason": REASON }))
         .await;
     (response.status_code().as_u16(), json_body(&response.text()))
 }
 
-async fn submit(request: &TestServer, token: &str, event: &str) -> (u16, Value) {
+async fn submit(request: &TestServer, token: &TestSession, event: &str) -> (u16, Value) {
     let response = request
         .post(&format!("/api/v1/events/{event}/speaker-submissions"))
-        .authorization_bearer(token)
+        .with_session(token)
         .json(&json!({ "topic_title": "Ownership guards in Rust" }))
         .await;
     (response.status_code().as_u16(), json_body(&response.text()))
@@ -174,8 +175,10 @@ async fn patch_me_rejects_invalid_profile_values_without_partial_writes() {
         assert_eq!(stored.name, "Test User", "a rejected patch writes nothing");
         assert!(stored.occupation_status.is_none());
 
+        let guest = fetch_guest_csrf(&request).await;
         let response = request
             .patch("/api/v1/me")
+            .with_guest_csrf(&guest)
             .json(&json!({"occupation_status": "student"}))
             .await;
         assert_eq!(response.status_code(), 401);
@@ -304,14 +307,14 @@ async fn profile_links_are_visible_only_to_the_owner_and_admins() {
         assert!(!other_me.to_string().contains("lan-nguyen"));
 
         // Public and participant-facing event payloads never carry profile data.
-        for token in [None, Some(other_token.as_str()), Some(owner_token.as_str())] {
+        for token in [None, Some(&other_token), Some(&owner_token)] {
             for path in [
                 "/api/v1/events".to_string(),
                 format!("/api/v1/events/{event}"),
             ] {
                 let mut req = request.get(&path);
                 if let Some(t) = token {
-                    req = req.authorization_bearer(t);
+                    req = req.with_session(t);
                 }
                 let text = req.await.text();
                 for needle in ["lan-nguyen", "lan.nguyen", "Bách Khoa", "linkedin_url"] {
@@ -322,10 +325,10 @@ async fn profile_links_are_visible_only_to_the_owner_and_admins() {
 
         // A plain user cannot read another user's account; an Admin sees the profile.
         let path = format!("/api/v1/admin/users/{}", owner.pid);
-        let forbidden = request.get(&path).authorization_bearer(&other_token).await;
+        let forbidden = request.get(&path).with_session(&other_token).await;
         assert_eq!(forbidden.status_code(), 403);
         assert!(!forbidden.text().contains("lan-nguyen"));
-        let as_admin = request.get(&path).authorization_bearer(&admin_token).await;
+        let as_admin = request.get(&path).with_session(&admin_token).await;
         assert_eq!(as_admin.status_code(), 200, "{}", as_admin.text());
         assert_eq!(
             json_body(&as_admin.text())["profile"]["linkedin_url"],
@@ -339,8 +342,10 @@ async fn profile_links_are_visible_only_to_the_owner_and_admins() {
 #[serial]
 async fn nullable_profile_columns_keep_signup_fixtures_and_admin_grant_working() {
     request::<App, _, _>(|request, ctx| async move {
+        let guest = fetch_guest_csrf(&request).await;
         let response = request
             .post("/api/v1/auth/register")
+            .with_guest_csrf(&guest)
             .json(&json!({
                 "email": "signup@example.com",
                 "password": TEST_PASSWORD,

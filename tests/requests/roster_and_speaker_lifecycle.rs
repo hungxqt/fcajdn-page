@@ -16,7 +16,10 @@ use serde_json::{json, Value};
 use serial_test::serial;
 use uuid::Uuid;
 
-use crate::support::{create_admin, create_user, execute, insert_event, login, row, TEST_PASSWORD};
+use crate::support::{
+    create_admin, create_user, execute, insert_event, login, row, TestRequestSessionExt,
+    TEST_PASSWORD,
+};
 
 fn json_body(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
@@ -42,7 +45,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
         let spk_pend_tok = login(&request, &spk_pend.email, TEST_PASSWORD).await;
         let _ = request
             .patch("/api/v1/me")
-            .authorization_bearer(&spk_pend_tok)
+            .with_session(&spk_pend_tok)
             .json(&json!({ "name": "Pending Speaker Bob" }))
             .await;
 
@@ -50,7 +53,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
         let att_ok_tok = login(&request, &att_ok.email, TEST_PASSWORD).await;
         let _ = request
             .patch("/api/v1/me")
-            .authorization_bearer(&att_ok_tok)
+            .with_session(&att_ok_tok)
             .json(&json!({ "name": "Confirmed Carol" }))
             .await;
 
@@ -58,7 +61,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
         let att_wait_tok = login(&request, &att_wait.email, TEST_PASSWORD).await;
         let _ = request
             .patch("/api/v1/me")
-            .authorization_bearer(&att_wait_tok)
+            .with_session(&att_wait_tok)
             .json(&json!({ "name": "Pending Dave" }))
             .await;
 
@@ -79,7 +82,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
         // Approved speaker with formula-triggering topic title (`+1+2, Track A`).
         let sub_ok = request
             .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
-            .authorization_bearer(&spk_ok_tok)
+            .with_session(&spk_ok_tok)
             .json(&json!({ "topic_title": "+1+2, Track A" }))
             .await;
         assert_eq!(sub_ok.status_code(), 201, "{}", sub_ok.text());
@@ -89,7 +92,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
                 .post(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_ok_id}/approve"
                 ))
-                .authorization_bearer(&admin_tok)
+                .with_session(&admin_tok)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -100,7 +103,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
         assert_eq!(
             request
                 .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
-                .authorization_bearer(&spk_pend_tok)
+                .with_session(&spk_pend_tok)
                 .json(&json!({ "topic_title": "Pending Topic" }))
                 .await
                 .status_code(),
@@ -110,7 +113,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
         // Confirmed attendee fills capacity=1; Dave stays pending.
         let reg_carol = request
             .post(&format!("/api/v1/events/{ev_pid}/registrations"))
-            .authorization_bearer(&att_ok_tok)
+            .with_session(&att_ok_tok)
             .json(&json!({ "reason": "Confirmed attendee registration" }))
             .await;
         assert_eq!(reg_carol.status_code(), 201, "{}", reg_carol.text());
@@ -121,7 +124,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/registrations/{reg_carol_id}/approve"))
-                .authorization_bearer(&admin_tok)
+                .with_session(&admin_tok)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -151,7 +154,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/events/{ev_pid}/roster.csv"))
-                .authorization_bearer(&att_ok_tok)
+                .with_session(&att_ok_tok)
                 .await
                 .status_code(),
             403
@@ -161,7 +164,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
                 .get(&format!(
                     "/api/v1/admin/events/{ev_pid}/roster.csv?include=bogus"
                 ))
-                .authorization_bearer(&admin_tok)
+                .with_session(&admin_tok)
                 .await
                 .status_code(),
             400
@@ -169,7 +172,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
         assert_eq!(
             request
                 .get(&format!("/api/v1/admin/events/{ev_pid}/roster.csv?type=bogus"))
-                .authorization_bearer(&admin_tok)
+                .with_session(&admin_tok)
                 .await
                 .status_code(),
             400
@@ -178,7 +181,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
         // Default confirmed export: BOM, headers, speakers first, formula-hardened cells, excludes pending rows.
         let confirmed = request
             .get(&format!("/api/v1/admin/events/{ev_pid}/roster.csv"))
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .await;
         assert_eq!(confirmed.status_code(), 200, "{}", confirmed.text());
         assert_eq!(
@@ -228,7 +231,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
             .get(&format!(
                 "/api/v1/admin/events/{ev_pid}/roster.csv?include=all"
             ))
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .await;
         assert_eq!(all.status_code(), 200);
         let all_text = all.text();
@@ -240,7 +243,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
             .get(&format!(
                 "/api/v1/admin/events/{ev_pid}/roster.csv?type=speaker"
             ))
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .await;
         let spk_only_text = spk_only.text();
         assert!(spk_only_text.contains("spk.ok@example.test"));
@@ -250,7 +253,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
             .get(&format!(
                 "/api/v1/admin/events/{ev_pid}/roster.csv?type=attendee"
             ))
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .await;
         let att_only_text = att_only.text();
         assert!(att_only_text.contains("att.ok@example.test"));
@@ -295,7 +298,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
         // Create submissions A, B, C (to be approved & revoked).
         let sub_a_res = request
             .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
-            .authorization_bearer(&spk_a_tok)
+            .with_session(&spk_a_tok)
             .json(&json!({ "topic_title": "Draft Async Talk" }))
             .await;
         assert_eq!(sub_a_res.status_code(), 201, "{}", sub_a_res.text());
@@ -307,7 +310,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
 
         let sub_b_res = request
             .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
-            .authorization_bearer(&spk_b_tok)
+            .with_session(&spk_b_tok)
             .json(&json!({
                 "topic_title": "Withdrawable Revision Talk"
             }))
@@ -320,7 +323,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
 
         let sub_c_res = request
             .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
-            .authorization_bearer(&spk_c_tok)
+            .with_session(&spk_c_tok)
             .json(&json!({
                 "topic_title": "Approved Then Revoked Talk",
                 "speaker_share_slides": true
@@ -338,7 +341,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
                 .post(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_a_pid}/request-changes"
                 ))
-                .authorization_bearer(&spk_a_tok)
+                .with_session(&spk_a_tok)
                 .json(&json!({ "review_note": "Nope" }))
                 .await
                 .status_code(),
@@ -349,7 +352,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
                 .post(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_a_pid}/revoke"
                 ))
-                .authorization_bearer(&admin_tok)
+                .with_session(&admin_tok)
                 .json(&json!({ "review_note": "Cannot revoke pending" }))
                 .await
                 .status_code(),
@@ -361,7 +364,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_a_pid}/request-changes"
             ))
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .json(&json!({ "review_note": "Add tokio benchmark numbers" }))
             .await;
         assert_eq!(req_chg.status_code(), 200, "{}", req_chg.text());
@@ -396,7 +399,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
         // Owner sees can_edit & can_manage_files both true in revision_requested; another speaker cannot resubmit.
         let mine_a = request
             .get(&format!("/api/v1/me/speaker-submissions/{sub_a_pid}"))
-            .authorization_bearer(&spk_a_tok)
+            .with_session(&spk_a_tok)
             .await;
         assert_eq!(mine_a.status_code(), 200);
         let mine_a_json = json_body(&mine_a.text());
@@ -406,7 +409,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
         assert_eq!(
             request
                 .post(&format!("/api/v1/me/speaker-submissions/{sub_a_pid}/resubmit"))
-                .authorization_bearer(&spk_b_tok)
+                .with_session(&spk_b_tok)
                 .await
                 .status_code(),
             404
@@ -422,14 +425,14 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
 
         let edit_a = request
             .patch(&format!("/api/v1/me/speaker-submissions/{sub_a_pid}"))
-            .authorization_bearer(&spk_a_tok)
+            .with_session(&spk_a_tok)
             .json(&json!({ "topic_title": "Benchmarked Async Talk" }))
             .await;
         assert_eq!(edit_a.status_code(), 200, "{}", edit_a.text());
 
         let resub_a = request
             .post(&format!("/api/v1/me/speaker-submissions/{sub_a_pid}/resubmit"))
-            .authorization_bearer(&spk_a_tok)
+            .with_session(&spk_a_tok)
             .await;
         assert_eq!(resub_a.status_code(), 200, "{}", resub_a.text());
         assert_eq!(
@@ -441,7 +444,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
         // Idempotent repeat of resubmit on pending revised proposal -> 200.
         let resub_idem = request
             .post(&format!("/api/v1/me/speaker-submissions/{sub_a_pid}/resubmit"))
-            .authorization_bearer(&spk_a_tok)
+            .with_session(&spk_a_tok)
             .await;
         assert_eq!(resub_idem.status_code(), 200);
 
@@ -451,7 +454,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
                 .post(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_a_pid}/approve"
                 ))
-                .authorization_bearer(&admin_tok)
+                .with_session(&admin_tok)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -465,7 +468,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
                 .post(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_b_pid}/request-changes"
                 ))
-                .authorization_bearer(&admin_tok)
+                .with_session(&admin_tok)
                 .json(&json!({ "review_note": "Clarify outline" }))
                 .await
                 .status_code(),
@@ -475,7 +478,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
             .post(&format!(
                 "/api/v1/me/speaker-submissions/{sub_b_pid}/withdraw"
             ))
-            .authorization_bearer(&spk_b_tok)
+            .with_session(&spk_b_tok)
             .await;
         assert_eq!(withdraw_b.status_code(), 200, "{}", withdraw_b.text());
         assert_eq!(json_body(&withdraw_b.text())["status"], "withdrawn");
@@ -485,7 +488,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
                 .post(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_c_pid}/approve"
                 ))
-                .authorization_bearer(&admin_tok)
+                .with_session(&admin_tok)
                 .json(&json!({}))
                 .await
                 .status_code(),
@@ -501,7 +504,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_c_pid}/revoke"
             ))
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .json(&json!({ "review_note": "Speaker conflict discovered" }))
             .await;
         assert_eq!(revoke_c.status_code(), 200, "{}", revoke_c.text());
@@ -519,7 +522,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_c_pid}/revoke"
             ))
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .json(&json!({ "review_note": "Duplicate click" }))
             .await;
         assert_eq!(revoke_c_idem.status_code(), 200);
@@ -546,7 +549,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
             .post(&format!(
                 "/api/v1/me/speaker-submissions/{sub_c_pid}/withdraw"
             ))
-            .authorization_bearer(&spk_c_tok)
+            .with_session(&spk_c_tok)
             .await;
         assert_eq!(wd_revoked.status_code(), 409, "{}", wd_revoked.text());
 
@@ -554,7 +557,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
             .post(&format!(
                 "/api/v1/me/speaker-submissions/{sub_c_pid}/resubmit"
             ))
-            .authorization_bearer(&spk_c_tok)
+            .with_session(&spk_c_tok)
             .await;
         assert_eq!(resub_revoked.status_code(), 409, "{}", resub_revoked.text());
     })

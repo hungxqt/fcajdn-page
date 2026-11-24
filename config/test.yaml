@@ -45,12 +45,6 @@ database:
   dangerously_truncate: true
   dangerously_recreate: true
 
-auth:
-  jwt:
-    # Fake, test-only secret (base64 of an ASCII placeholder).
-    secret: dGVzdC1vbmx5LWZha2Utand0LXNlY3JldC1kby1ub3QtdXNlLWluLXByb2R1Y3Rpb24tMDEyMzQ1Njc4OS1hYmNkZWZnaGlqa2xtbg==
-    expiration: 86400
-
 storage:
   kind: Aws
   bucket: <%= get_env(name="STORAGE_BUCKET", default="event-platform-test") %>
@@ -68,6 +62,8 @@ settings:
     webhook_enabled: true
     webhook_secret: "test-only-mail-webhook-secret-0123456789abcdef"
     webhook_replay_window_seconds: 300
+    # Where mails send people with questions (FCAJ Facebook group by default).
+    contact_url: <%= get_env(name="CONTACT_URL", default="https://www.facebook.com/groups/1829595901579920") %>
   auth:
     login_max_failed_attempts: 5
     login_lockout_minutes: 15
@@ -85,6 +81,20 @@ settings:
     max_retries: 3              # at most 4 runs in total
     retry_backoff_seconds: 30   # Loco: 30 s, 60 s, 120 s (doubling, capped at 1 hour)
     priority: 100
+  auth_session:
+    cookie_name: "eh_session"
+    csrf_cookie_name: "eh_csrf_pre"
+    cookie_secure: false
+    cookie_same_site: "lax"
+    cookie_path: "/"
+    ttl_seconds: 86400
+    cleanup_retention_days: 7
+    csrf_secret: "test-only-fake-csrf-secret-0123456789abcdef"
+    allow_cross_origin_cors: true
+    allowed_origins:
+      - "http://localhost:3000"
+      - "http://localhost:5150"
+      - "http://localhost:5173"
   notifications:
     unsubscribe_token_secret: test-only-fake-unsubscribe-secret-0123456789
     # Outbox and email notifications: the DB manages retries, Loco max_retries = 0 (design 10.4)

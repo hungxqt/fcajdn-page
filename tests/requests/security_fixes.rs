@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    by_email, create_admin, create_user, log_capture, login, reload, valid_event_body,
-    TEST_PASSWORD,
+    by_email, create_admin, create_user, fetch_guest_csrf, log_capture, login, reload,
+    valid_event_body, TestRequestSessionExt, TEST_PASSWORD,
 };
 
 fn json_body(text: &str) -> Value {
@@ -31,7 +31,7 @@ async fn wrong_current_password_counts_as_a_failed_login_and_locks_the_account()
             async move {
                 request
                     .post("/api/v1/me/password")
-                    .authorization_bearer(&token)
+                    .with_session(&token)
                     .json(&json!({"current_password": current, "new_password": "a long new passphrase"}))
                     .await
             }
@@ -55,8 +55,10 @@ async fn wrong_current_password_counts_as_a_failed_login_and_locks_the_account()
         assert_eq!(after.token_version, user.token_version);
 
         // /auth/login is locked too, with the correct password.
+        let guest = fetch_guest_csrf(&request).await;
         let login_response = request
             .post("/api/v1/auth/login")
+            .with_guest_csrf(&guest)
             .json(&json!({"email": "oracle@example.com", "password": TEST_PASSWORD}))
             .await;
         assert_eq!(login_response.status_code(), 401);
@@ -73,7 +75,7 @@ async fn failures_below_the_limit_do_not_lock_and_a_good_change_still_works() {
         for _ in 0..2 {
             let wrong = request
                 .post("/api/v1/me/password")
-                .authorization_bearer(&token)
+                .with_session(&token)
                 .json(&json!({"current_password": "nope nope nope", "new_password": "a long new passphrase"}))
                 .await;
             assert_eq!(wrong.status_code(), 401);
@@ -83,7 +85,7 @@ async fn failures_below_the_limit_do_not_lock_and_a_good_change_still_works() {
         assert!(mid.locked_until.is_none());
         let ok = request
             .post("/api/v1/me/password")
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&json!({"current_password": TEST_PASSWORD, "new_password": "a long new passphrase"}))
             .await;
         assert_eq!(ok.status_code(), 200);
@@ -120,7 +122,7 @@ async fn nul_in_free_text_is_validation_failed_not_500() {
             String,
             &'static str,
             String,
-            Option<String>,
+            Option<crate::support::TestSession>,
             Value,
             &'static str,
         );
@@ -212,14 +214,17 @@ async fn nul_in_free_text_is_validation_failed_not_500() {
             ));
         }
 
+        let guest = fetch_guest_csrf(&request).await;
         for (what, method, path, token, body, field) in cases {
             let mut req = match method {
                 "POST" => request.post(&path),
                 _ => request.patch(&path),
             };
-            if let Some(t) = &token {
-                req = req.authorization_bearer(t);
-            }
+            req = if let Some(t) = &token {
+                req.with_session(t)
+            } else {
+                req.with_guest_csrf(&guest)
+            };
             let response = req.json(&body).await;
             assert_nul_rejected(
                 response.status_code().as_u16(),
@@ -232,7 +237,7 @@ async fn nul_in_free_text_is_validation_failed_not_500() {
         // Query: the `q` search term (admin users list).
         let response = request
             .get("/api/v1/admin/users?q=ab%00cd")
-            .authorization_bearer(&admin_token)
+            .with_session(&admin_token)
             .await;
         assert_nul_rejected(
             response.status_code().as_u16(),
@@ -255,8 +260,10 @@ async fn nul_in_free_text_is_validation_failed_not_500() {
 #[serial]
 async fn control_characters_are_stripped_and_newlines_kept_in_multiline_fields() {
     request::<App, _, _>(|request, ctx| async move {
+        let guest = fetch_guest_csrf(&request).await;
         let response = request
             .post("/api/v1/auth/register")
+            .with_guest_csrf(&guest)
             .json(&json!({
                 "email": "ctrl@example.com",
                 "password": TEST_PASSWORD,
@@ -275,7 +282,7 @@ async fn control_characters_are_stripped_and_newlines_kept_in_multiline_fields()
         body["description"] = json!("line one\r\nline two\rthree\u{7}\nfour");
         let created = request
             .post("/api/v1/admin/events")
-            .authorization_bearer(&token)
+            .with_session(&token)
             .json(&body)
             .await;
         assert_eq!(created.status_code(), 201, "{}", created.text());
@@ -331,7 +338,7 @@ async fn huge_page_is_validation_failed_not_a_panic() {
         // Authenticated endpoints preserve MAX_PAGE = 1_000_000.
         let auth_edge = request
             .get("/api/v1/me/registrations?page=1000000&page_size=100")
-            .authorization_bearer(&token)
+            .with_session(&token)
             .await;
         assert_eq!(auth_edge.status_code(), 200);
     })

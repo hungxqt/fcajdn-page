@@ -15,8 +15,9 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    create_admin, create_user, email_notification_insert_sql, execute, insert_event, login,
-    preference_insert_sql, row, TEST_PASSWORD,
+    create_admin, create_user, email_notification_insert_sql, execute, fetch_guest_csrf,
+    insert_event, login, preference_insert_sql, row, TestRequestSessionExt, TestSession,
+    TEST_PASSWORD,
 };
 
 const LIST: &str = "/api/v1/admin/email-notifications";
@@ -26,18 +27,18 @@ fn json_body(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
 }
 
-async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, String) {
+async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, TestSession) {
     let admin = create_admin(ctx, email).await;
     (admin.id, login(request, email, TEST_PASSWORD).await)
 }
 
-async fn get(request: &TestServer, token: &str, path: &str) -> (u16, Value) {
-    let r = request.get(path).authorization_bearer(token).await;
+async fn get(request: &TestServer, token: &TestSession, path: &str) -> (u16, Value) {
+    let r = request.get(path).with_session(token).await;
     (r.status_code().as_u16(), json_body(&r.text()))
 }
 
-async fn list(request: &TestServer, token: &str, query: &[(&str, &str)]) -> (u16, Value) {
-    let mut req = request.get(LIST).authorization_bearer(token);
+async fn list(request: &TestServer, token: &TestSession, query: &[(&str, &str)]) -> (u16, Value) {
+    let mut req = request.get(LIST).with_session(token);
     for (k, v) in query {
         req = req.add_query_param(k, v);
     }
@@ -45,15 +46,15 @@ async fn list(request: &TestServer, token: &str, query: &[(&str, &str)]) -> (u16
     (r.status_code().as_u16(), json_body(&r.text()))
 }
 
-async fn retry(request: &TestServer, token: &str, id: &str) -> (u16, Value) {
+async fn retry(request: &TestServer, token: &TestSession, id: &str) -> (u16, Value) {
     let r = request
         .post(&format!("{LIST}/{id}/retry"))
-        .authorization_bearer(token)
+        .with_session(token)
         .await;
     (r.status_code().as_u16(), json_body(&r.text()))
 }
 
-async fn summary(request: &TestServer, token: &str, event: &str) -> (u16, Value) {
+async fn summary(request: &TestServer, token: &TestSession, event: &str) -> (u16, Value) {
     get(
         request,
         token,
@@ -138,20 +139,21 @@ async fn every_route_needs_an_admin() {
             ("GET", LIST.to_string()),
             ("POST", format!("{LIST}/{UNKNOWN}/retry")),
         ];
+        let guest = fetch_guest_csrf(&request).await;
         for (method, path) in &paths {
             let anonymous = if *method == "GET" {
                 request.get(path).await
             } else {
-                request.post(path).await
+                request.post(path).with_guest_csrf(&guest).await
             };
             assert_eq!(anonymous.status_code().as_u16(), 401, "{method} {path}");
         }
         let token = login(&request, "plain@example.com", TEST_PASSWORD).await;
         for (method, path) in &paths {
             let r = if *method == "GET" {
-                request.get(path).authorization_bearer(&token).await
+                request.get(path).with_session(&token).await
             } else {
-                request.post(path).authorization_bearer(&token).await
+                request.post(path).with_session(&token).await
             };
             assert_eq!(r.status_code().as_u16(), 403, "plain: {method} {path}");
             assert_eq!(json_body(&r.text())["error"], "forbidden");
@@ -343,7 +345,7 @@ async fn summary_of_an_unknown_or_malformed_event_is_404() {
 // ---------------------------------------------------------------------------------------------
 
 struct Fixture {
-    token: String,
+    token: TestSession,
     user_id: i64,
     event_a: (String, i64),
     event_b: (String, i64),
@@ -403,7 +405,7 @@ async fn list_defaults_to_failed_masks_the_address_and_shows_the_event() {
         )
         .await;
 
-        let r = request.get(LIST).authorization_bearer(&f.token).await;
+        let r = request.get(LIST).with_session(&f.token).await;
         let text = r.text();
         assert_eq!(r.status_code().as_u16(), 200, "{text}");
         let body = json_body(&text);
@@ -740,9 +742,11 @@ async fn opted_in_signup_then_publish_sends_one_email_and_the_summary_shows_it()
         let (boss, token) = admin(&request, &ctx, "boss@example.com").await;
 
         // Two verified signups through the API: one opted in, one not.
+        let guest = fetch_guest_csrf(&request).await;
         for (email, opt_in) in [("yes.user@rcpt.test", true), ("no.user@rcpt.test", false)] {
             let r = request
                 .post("/api/v1/auth/register")
+                .with_guest_csrf(&guest)
                 .json(&json!({
                     "email": email, "password": TEST_PASSWORD, "name": "Rcpt User",
                     "subscribe_event_announcements": opt_in
@@ -762,7 +766,7 @@ async fn opted_in_signup_then_publish_sends_one_email_and_the_summary_shows_it()
 
         let r = request
             .post(&format!("/api/v1/admin/events/{pid}/publish"))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .await;
         assert_eq!(r.status_code().as_u16(), 200, "{}", r.text());
 

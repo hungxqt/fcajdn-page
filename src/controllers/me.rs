@@ -27,7 +27,7 @@ use crate::{
             NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, PROFILE_URL_MAX_LENGTH,
         },
     },
-    services::{email_ownership_policies, identity, totp_mfa},
+    services::{cookies, email_ownership_policies, identity, totp_mfa},
     settings::AppSettings,
     views::{
         auth::{LoginResponse, MessageResponse, TotpEnableResponse, TotpSetupResponse},
@@ -260,7 +260,9 @@ async fn show(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Res
             user_recovery_codes::Model::count_available_for_user(&ctx.db, current.user.id).await?;
         view = view.with_mfa_recovery_codes_remaining(remaining);
     }
-    format::json(view)
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(view)
 }
 
 /// `PATCH /api/v1/me` (#9).
@@ -300,6 +302,7 @@ async fn change_password(
     current: CurrentUser,
     ValidJson(params): ValidJson<ChangePasswordParams>,
 ) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
     let result = identity::change_password(
         &ctx,
         &current.actor,
@@ -307,7 +310,12 @@ async fn change_password(
         &params.new_password,
     )
     .await?;
-    format::json(LoginResponse::new(&result))
+    let body = LoginResponse::new(&result);
+    Ok(cookies::session_json_response(
+        &settings.auth_session,
+        &result,
+        &body,
+    )?)
 }
 
 /// `POST /api/v1/me/email-ownership/requests` (API-58).
@@ -403,6 +411,7 @@ async fn confirm_email_change(
     current: CurrentUser,
     ValidJson(params): ValidJson<EmailChangeConfirmParams>,
 ) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
     let result = identity::confirm_email_change(
         &ctx,
         &current.actor,
@@ -410,9 +419,12 @@ async fn confirm_email_change(
         &params.token,
     )
     .await?;
-    format::render()
-        .header("Cache-Control", "no-store")
-        .json(LoginResponse::new(&result))
+    let body = LoginResponse::new(&result);
+    Ok(cookies::session_json_response(
+        &settings.auth_session,
+        &result,
+        &body,
+    )?)
 }
 
 /// `DELETE /api/v1/me/email-change` (API-94).
@@ -440,6 +452,7 @@ async fn deactivate_account(
     current: CurrentUser,
     ValidJson(params): ValidJson<DeactivateAccountParams>,
 ) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
     identity::deactivate_account(
         &ctx,
         &current.actor,
@@ -448,9 +461,13 @@ async fn deactivate_account(
         params.reason.as_deref(),
     )
     .await?;
-    format::render()
-        .header("Cache-Control", "no-store")
-        .json(MessageResponse::new("account_deactivated"))
+    let mut response = (
+        StatusCode::OK,
+        AxumJson(MessageResponse::new("account_deactivated")),
+    )
+        .into_response();
+    cookies::attach_clear_session_cookie(&mut response, &settings.auth_session)?;
+    Ok(response)
 }
 
 /// `POST /api/v1/me/mfa/totp/setup` (`API-113`).
@@ -479,6 +496,7 @@ async fn enable_totp(
     current: CurrentUser,
     ValidJson(params): ValidJson<EnableTotpParams>,
 ) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
     let result = totp_mfa::enable_totp(
         &ctx,
         &current.actor,
@@ -486,9 +504,12 @@ async fn enable_totp(
         &params.code,
     )
     .await?;
-    format::render()
-        .header("Cache-Control", "no-store")
-        .json(TotpEnableResponse::from_result(result))
+    let body = TotpEnableResponse::from_result(&result);
+    Ok(cookies::session_json_response(
+        &settings.auth_session,
+        &result.session,
+        &body,
+    )?)
 }
 
 /// `POST /api/v1/me/mfa/totp/disable` (`API-115`).
@@ -498,6 +519,7 @@ async fn disable_totp(
     current: CurrentUser,
     ValidJson(params): ValidJson<DisableTotpParams>,
 ) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
     let result = totp_mfa::disable_totp(
         &ctx,
         &current.actor,
@@ -507,9 +529,12 @@ async fn disable_totp(
         params.recovery_code.as_deref(),
     )
     .await?;
-    format::render()
-        .header("Cache-Control", "no-store")
-        .json(LoginResponse::new(&result))
+    let body = LoginResponse::new(&result);
+    Ok(cookies::session_json_response(
+        &settings.auth_session,
+        &result,
+        &body,
+    )?)
 }
 
 pub fn routes() -> Routes {

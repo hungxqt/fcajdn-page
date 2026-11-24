@@ -13,12 +13,14 @@ use super::v17_kit::{
     admin, assert_invariant, email_count, event_row, exec, outbox_count, post, published, scalar,
     status_of, suspend, user, REASON,
 };
-use crate::support::{app_server, create_user, log_capture, login, TEST_PASSWORD};
+use crate::support::{
+    app_server, create_user, log_capture, login, TestRequestSessionExt, TestSession, TEST_PASSWORD,
+};
 
-async fn apply_reg(request: &TestServer, token: &str, event_pid: &str) -> String {
+async fn apply_reg(request: &TestServer, session: &TestSession, event_pid: &str) -> String {
     let reply = post(
         request,
-        Some(token),
+        Some(session),
         &format!("/api/v1/events/{event_pid}/registrations"),
         Some(json!({ "reason": REASON })),
     )
@@ -60,7 +62,7 @@ async fn batch_approve_happy_path_tickets_over_limit_confirm_and_no_pii_logs() {
         .post(&format!(
             "/api/v1/admin/events/{event_pid}/registrations/batch-review"
         ))
-        .authorization_bearer(&admin_tok)
+        .with_session(&admin_tok)
         .json(&json!({
             "decision": "approve",
             "registration_ids": [p2, p1],
@@ -157,7 +159,7 @@ async fn batch_approve_happy_path_tickets_over_limit_confirm_and_no_pii_logs() {
 
 #[tokio::test]
 #[serial]
-async fn batch_reject_stores_deferred_rejection_and_handles_post_start_cleanup() {
+async fn batch_reject_sends_immediate_rejection_and_handles_post_start_cleanup() {
     let boot = boot_test::<App>().await.unwrap();
     let server = app_server(&boot);
     let ctx = &boot.app_context;
@@ -189,7 +191,7 @@ async fn batch_reject_stores_deferred_rejection_and_handles_post_start_cleanup()
     let reviewed_outbox_before = outbox_count(ctx, "attendee_application.reviewed").await;
     let rej_emails_before = email_count(ctx, "attendee_application_reviewed").await;
 
-    // Batch reject [w1, w2] -> stores internal rejection without sending immediate email (BR-04).
+    // Batch reject [w1, w2] -> records immediate rejection notification (split reject vs revoke).
     let rej = post(
         &server,
         Some(&admin_tok),
@@ -214,11 +216,23 @@ async fn batch_reject_stores_deferred_rejection_and_handles_post_start_cleanup()
     assert_eq!(status_of(ctx, &w4).await, "pending");
     assert_eq!(
         outbox_count(ctx, "attendee_application.reviewed").await,
-        reviewed_outbox_before
+        reviewed_outbox_before + 2
     );
     assert_eq!(
         email_count(ctx, "attendee_application_reviewed").await,
-        rej_emails_before
+        rej_emails_before + 2
+    );
+    assert_eq!(
+        scalar(
+            ctx,
+            &format!(
+                "SELECT count(*)::bigint FROM attendee_applications aa \
+                 JOIN event_participations ep ON ep.id = aa.participation_id \
+                 WHERE ep.pid IN ('{w1}', '{w2}') AND aa.rejection_notified_at IS NOT NULL"
+            )
+        )
+        .await,
+        2
     );
     assert_all_clean(ctx).await;
 

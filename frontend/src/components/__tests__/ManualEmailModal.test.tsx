@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { EMAIL_NOTIFICATION_TYPES, emailSkippedReasonLabel } from '../../lib/format';
 import { MANUAL_EMAIL_CATALOG, ManualEmailModal } from '../admin/ManualEmailModal';
 import { AdminNotificationsPage } from '../../pages/admin/AdminNotificationsPage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { AdminEmailView, ManualDispatchPayload } from '../../types/api';
 
 function jsonResponse(body: unknown, status = 200) {
@@ -18,11 +18,11 @@ function jsonResponse(body: unknown, status = 200) {
 
 describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations', () => {
   beforeEach(() => {
-    saveSession('admin-token', 3600);
+    setCsrfToken('csrf-admin');
   });
 
   afterEach(() => {
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 

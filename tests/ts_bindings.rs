@@ -22,8 +22,8 @@ use event_platform::{
             AdminAnnouncementView, AnnouncementDeliveryView, ParticipantAnnouncementView,
         },
         auth::{
-            LoginOutcomeResponse, LoginResponse, MessageResponse, TotpEnableResponse,
-            TotpSetupResponse,
+            CsrfTokenResponse, LoginOutcomeResponse, LoginResponse, MessageResponse,
+            TotpEnableResponse, TotpSetupResponse,
         },
         check_ins::{
             CheckInActorView, CheckInHistoryItemView, CheckInHistoryResponse,
@@ -120,6 +120,7 @@ fn export_bindings() {
     export_type::<CursorListResponse<()>>(&cfg, &mut expected_files);
 
     // views::auth
+    export_type::<CsrfTokenResponse>(&cfg, &mut expected_files);
     export_type::<LoginResponse>(&cfg, &mut expected_files);
     export_type::<LoginOutcomeResponse>(&cfg, &mut expected_files);
     export_type::<TotpSetupResponse>(&cfg, &mut expected_files);

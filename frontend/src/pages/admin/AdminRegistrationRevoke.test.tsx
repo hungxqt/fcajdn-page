@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { AdminRegistrationDetailPage } from './AdminRegistrationDetailPage';
 import type { AdminRegistrationView } from '../../types/api';
 
@@ -23,7 +24,11 @@ const registered: AdminRegistrationView = {
   review: { can_approve: false, can_reject: false, approve_blocked_reason: null },
 };
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+beforeEach(() => {
+  setCsrfToken('csrf-admin');
+});
+
+afterEach(() => { cleanup(); clearCsrfToken(); vi.restoreAllMocks(); });
 
 describe('admin revoke of a registered attendee', () => {
   it('requires a note, posts it to the revoke endpoint and shows the updated status', async () => {
@@ -31,7 +36,7 @@ describe('admin revoke of a registered attendee', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       calls.push({ url, method: init?.method ?? 'GET', body: typeof init?.body === 'string' ? init.body : null });
-      const body = url.endsWith('/revoke') ? { ...registered, status: 'rejected', effective_status: 'rejected' } : registered;
+      const body = url.endsWith('/revoke') ? { ...registered, status: 'revoked', effective_status: 'revoked' } : registered;
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
     });
     render(<MemoryRouter initialEntries={['/admin/registrations/reg-1']}><Routes>

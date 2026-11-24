@@ -1014,12 +1014,14 @@ reg_outcomes AS (
 cancel_outcomes AS (
   SELECT user_id,
          COUNT(*) FILTER (WHERE
-           (participation_type = 'attendee' AND status = 'cancelled'
-             AND cancelled_from_status = 'registered' AND cancelled_by IN ('user','admin'))
+           (participation_type = 'attendee' AND (
+             (status = 'cancelled' AND cancelled_from_status = 'registered' AND cancelled_by IN ('user','admin'))
+             OR status = 'revoked'))
            OR (participation_type = 'speaker' AND status = 'revoked'))::bigint AS cancelled_after_approval,
          COUNT(*) FILTER (WHERE
-           (participation_type = 'attendee' AND status = 'cancelled'
-             AND cancelled_from_status = 'registered' AND cancelled_by = 'admin')
+           (participation_type = 'attendee' AND (
+             status = 'revoked'
+             OR (status = 'cancelled' AND cancelled_from_status = 'registered' AND cancelled_by = 'admin')))
            OR (participation_type = 'speaker' AND status = 'revoked'))::bigint AS admin_revoked
     FROM event_participations WHERE user_id = ANY($1::bigint[]) GROUP BY user_id
 ),

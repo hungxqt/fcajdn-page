@@ -136,7 +136,7 @@ export function EventDetailPage() {
           .then((response) => {
             if (requestId !== loadReqIdRef.current) return;
             const latest = response.data[0] ?? null;
-            setLastClosedReg(latest && ['rejected', 'cancelled'].includes(latest.status) ? latest : null);
+            setLastClosedReg(latest && ['rejected', 'cancelled', 'revoked'].includes(latest.status) ? latest : null);
           })
           .catch(() => setLastClosedReg(null));
       }
@@ -238,10 +238,10 @@ export function EventDetailPage() {
   const isPublished = event.status === 'published';
   const canExportIcs = ['published', 'completed', 'cancelled'].includes(event.status);
   const registrationOpen = event.registration_window?.is_open ?? (isPublished && new Date(event.registration_closes_at ?? event.starts_at).getTime() > nowMs);
-  const canAttend = isPublished && registrationOpen && !event.viewer?.attendee_participation && event.viewer?.participation?.type !== 'attendee';
-  const canSpeak = isPublished && event.speaker_application_window.is_open && !event.viewer?.speaker_participation && event.viewer?.participation?.type !== 'speaker';
   const attendeeParticipation = event.viewer?.attendee_participation ?? (event.viewer?.participation?.type === 'attendee' ? event.viewer.participation : null);
   const speakerParticipation = event.viewer?.speaker_participation ?? (event.viewer?.participation?.type === 'speaker' ? event.viewer.participation : null);
+  const canAttend = isPublished && registrationOpen && (!attendeeParticipation || attendeeParticipation.status === 'rejected');
+  const canSpeak = isPublished && event.speaker_application_window.is_open && !event.viewer?.speaker_participation && event.viewer?.participation?.type !== 'speaker';
   const hasConfirmedAttendee = attendeeParticipation?.status === 'registered';
   const eventEnded = event.status === 'completed' || new Date(event.ends_at).getTime() <= nowMs;
   const canAccessFeedback = Boolean(user) && hasConfirmedAttendee && ['published', 'completed'].includes(event.status) && eventEnded;
@@ -250,8 +250,22 @@ export function EventDetailPage() {
   const announcementsOnly = canAccessAnnouncements && tabParam === 'announcements';
   const uniqueSpeakers = Array.from(new Map((program?.data ?? []).map((item) => [item.speaker.id, item.speaker])).values());
 
-  const mobileStatus = attendeeParticipation?.status === 'pending' ? 'Attendee application pending' : speakerParticipation ? `Speaker proposal: ${speakerParticipation.status}` : attendeeParticipation?.status === 'registered' ? 'Attendee approved' : 'Choose a role';
-  const mobileAction = canAttend && speakerParticipation?.status !== 'approved' ? <Button size="lg" onClick={openApplyModal}>Register to attend</Button> : canSpeak ? <Button asChild size="lg"><Link to={`/events/${event.id}/apply`}>Submit a speaker proposal</Link></Button> : <Button size="lg" disabled aria-disabled="true">{mobileStatus}</Button>;
+  const mobileStatus = attendeeParticipation?.status === 'pending'
+    ? 'Attendee application pending'
+    : attendeeParticipation?.status === 'revoked'
+      ? 'Registration revoked'
+      : attendeeParticipation?.status === 'rejected'
+        ? 'Application not selected'
+        : speakerParticipation
+          ? `Speaker proposal: ${speakerParticipation.status}`
+          : attendeeParticipation?.status === 'registered'
+            ? 'Attendee approved'
+            : 'Choose a role';
+  const mobileAction = canAttend && speakerParticipation?.status !== 'approved'
+    ? <Button size="lg" onClick={openApplyModal}>{attendeeParticipation?.status === 'rejected' ? 'Apply again' : 'Register to attend'}</Button>
+    : canSpeak
+      ? <Button asChild size="lg"><Link to={`/events/${event.id}/apply`}>Submit a speaker proposal</Link></Button>
+      : <Button size="lg" disabled aria-disabled="true">{mobileStatus}</Button>;
 
   return (
     <div
@@ -314,7 +328,7 @@ export function EventDetailPage() {
 
       <StickyRegisterBar status={mobileStatus}>{mobileAction}</StickyRegisterBar>
       <ParticipationModal open={participationModalOpen} eventTitle={event.title} canAttend={canAttend} canSpeak={canSpeak} registering={actionBusy} onClose={() => setParticipationModalOpen(false)} onRegisterAttendee={openApplyModal} onGoApplySpeaker={() => { setParticipationModalOpen(false); navigate(`/events/${event.id}/apply`); }} />
-      {applyModalOpen && user ? <RegistrationApplicationModal open={applyModalOpen} eventTitle={event.title} user={user} isReapply={Boolean(lastClosedReg?.status === 'cancelled')} submitting={actionBusy} formError={applyFormError} fieldErrors={applyFieldErrors} missingProfileItems={applyMissingProfile} onUpdateProfile={() => navigate(profileRedirectPath(`${location.pathname}${location.search}`))} onClose={() => setApplyModalOpen(false)} onSubmit={handleApplyAttendee} /> : null}
+      {applyModalOpen && user ? <RegistrationApplicationModal open={applyModalOpen} eventTitle={event.title} user={user} isReapply={Boolean(attendeeParticipation?.status === 'rejected' || lastClosedReg?.status === 'cancelled' || lastClosedReg?.status === 'rejected')} submitting={actionBusy} formError={applyFormError} fieldErrors={applyFieldErrors} missingProfileItems={applyMissingProfile} onUpdateProfile={() => navigate(profileRedirectPath(`${location.pathname}${location.search}`))} onClose={() => setApplyModalOpen(false)} onSubmit={handleApplyAttendee} /> : null}
       <CancelParticipationModal open={cancelConfirmOpen} eventTitle={event.title} busy={actionBusy} mode={attendeeParticipation?.status === 'registered' ? 'registered' : 'pending'} onClose={() => setCancelConfirmOpen(false)} onConfirm={handleCancelRegistration} />
     </div>
   );

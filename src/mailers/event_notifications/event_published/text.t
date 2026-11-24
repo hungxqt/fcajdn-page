@@ -1,13 +1,21 @@
-Xin chào {{ recipient_name }},
+Hi {{ recipient_name }},
 
-Một sự kiện mới vừa được công bố: {{ event.title }}
+A new FCAJ Da Nang event has been announced: {{ event.title }}
 
-Thời gian: {{ event.starts_at_local }}
-Hình thức: {{ event.location_label }}
-{% if event.venue_name %}Địa điểm: {{ event.venue_name }}
-{% endif %}
-Xem chi tiết và đăng ký: {{ event_url }}
+When
+{{ event.starts_at_local }}
 
-Bạn nhận email này vì đã bật thông báo sự kiện mới.
-Quản lý thông báo: {{ preferences_url }}
-Hủy nhận email này: {{ unsubscribe_url }}
+Where
+{{ event.location_label }}{% if event.venue_name %}
+{{ event.venue_name }}{% endif %}
+
+See the details and register here:
+{{ event_url }}
+
+Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
+
+FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang
+
+You're receiving this email because you turned on notifications for new events.
+Manage notifications: {{ preferences_url }}
+Unsubscribe: {{ unsubscribe_url }}

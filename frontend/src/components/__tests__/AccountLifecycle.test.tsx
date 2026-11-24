@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import { DeactivateAccountSection } from '../account/DeactivateAccountSection';
 import { EmailChangeSection } from '../account/EmailChangeSection';
-import { clearSession, loadSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, getCachedCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { AccountSuspendedPage } from '../../pages/auth/AccountSuspendedPage';
 import { LoginPage } from '../../pages/auth/LoginPage';
 import type { UserView } from '../../types/api';
@@ -47,17 +47,17 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
 
 describe('Finding 8 Account Lifecycle (EmailChangeSection, DeactivateAccountSection, Auth & Login)', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
     cleanup();
-    clearSession();
+    clearCsrfToken();
   });
 
   it('EmailChangeSection validates same-as-current locally, submits request, renders pending banner, and cancels', async () => {
-    saveSession('user-jwt', 3600);
+    setCsrfToken('csrf-user');
     const pendingUser = makeUser({
       pending_email_change: {
         pending_email: 'lan.new@example.com',
@@ -131,7 +131,7 @@ describe('Finding 8 Account Lifecycle (EmailChangeSection, DeactivateAccountSect
   });
 
   it('DeactivateAccountSection handles last-admin inline error and deactivates -> logs out -> navigates to /login', async () => {
-    saveSession('user-jwt', 3600);
+    setCsrfToken('csrf-user');
     let failFirst = true;
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -173,7 +173,7 @@ describe('Finding 8 Account Lifecycle (EmailChangeSection, DeactivateAccountSect
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm deactivation' }));
     expect(await screen.findByText(/last active admin/)).toBeInTheDocument();
-    expect(loadSession()?.accessToken).toBe('user-jwt');
+    expect(getCachedCsrfToken()).toBe('csrf-user');
 
     // Retry when backend allows deactivation
     fireEvent.click(screen.getByRole('button', { name: 'Confirm deactivation' }));
@@ -181,12 +181,18 @@ describe('Finding 8 Account Lifecycle (EmailChangeSection, DeactivateAccountSect
     expect(
       await screen.findByText(/Your account has been deactivated\. Your sessions have been revoked/i),
     ).toBeInTheDocument();
-    expect(loadSession()).toBeNull();
+    expect(getCachedCsrfToken()).toBeNull();
   });
 
   it('LoginPage handles account_deactivated cleanly and AccountSuspendedPage distinguishes deactivated state', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/csrf') {
+        return new Response(JSON.stringify({ csrf_token: 'p.guest-login' }), { status: 200 });
+      }
+      if (url === '/api/v1/me') {
+        return new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 });
+      }
       if (url === '/api/v1/auth/login') {
         return new Response(
           JSON.stringify({ error: 'account_deactivated', description: 'Closed' }),

@@ -19,8 +19,9 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    create_admin, create_user, email_notification_insert_sql, execute, insert_event, login,
-    preference_insert_sql, registration_insert_sql, reload, row, TEST_PASSWORD,
+    create_admin, create_user, email_notification_insert_sql, execute, fetch_guest_csrf,
+    insert_event, login, preference_insert_sql, registration_insert_sql, reload, row,
+    TestRequestSessionExt, TEST_PASSWORD,
 };
 
 fn json_body(text: &str) -> Value {
@@ -53,7 +54,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/users/{}/suspend", suspended.pid))
-                .authorization_bearer(&admin_tok)
+                .with_session(&admin_tok)
                 .json(&json!({ "reason": "Held" }))
                 .await
                 .status_code(),
@@ -75,6 +76,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
         let pub_ev = row(&ctx, &pub_pid).await;
 
         // 1. Access control: 401 anonymous, 403 non-admin on all 4 endpoints.
+        let guest = fetch_guest_csrf(&request).await;
         let fake_id = Uuid::new_v4();
         for (path, payload) in [
             (
@@ -95,14 +97,19 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
             ),
         ] {
             assert_eq!(
-                request.post(&path).json(&payload).await.status_code(),
+                request
+                    .post(&path)
+                    .with_guest_csrf(&guest)
+                    .json(&payload)
+                    .await
+                    .status_code(),
                 401,
                 "{path}"
             );
             assert_eq!(
                 request
                     .post(&path)
-                    .authorization_bearer(&member_tok)
+                    .with_session(&member_tok)
                     .json(&payload)
                     .await
                     .status_code(),
@@ -114,14 +121,14 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
         // 2. API-103 Preview: auth, event_notification with variants, XSS escaping, and validation.
         let bad_type = request
             .post("/api/v1/admin/emails/preview")
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .json(&json!({ "email_type": "unknown_type" }))
             .await;
         assert_eq!(bad_type.status_code(), 400, "{}", bad_type.text());
 
         let prev_auth = request
             .post("/api/v1/admin/emails/preview")
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .json(&json!({
                 "email_type": "verification",
                 "recipient_name": "<script>alert(1)</script>"
@@ -135,7 +142,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
         let p_auth = json_body(&prev_auth.text());
         assert_eq!(p_auth["family"], "auth");
         assert_eq!(p_auth["email_type"], "verification");
-        assert!(p_auth["subject"].as_str().unwrap().contains("[THỬ NGHIỆM]"));
+        assert!(p_auth["subject"].as_str().unwrap().contains("[TEST]"));
         assert!(!p_auth["html"]
             .as_str()
             .unwrap()
@@ -143,7 +150,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
 
         let prev_notif = request
             .post("/api/v1/admin/emails/preview")
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .json(&json!({
                 "email_type": "speaker_submission_reviewed",
                 "event_id": pub_pid,
@@ -166,7 +173,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
         let before_any = deliveries_count(&ctx);
         let allowed_any = request
             .post("/api/v1/admin/emails/send-test")
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .json(&json!({
                 "email_type": "event_published",
                 "event_id": pub_pid,
@@ -179,7 +186,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
         let before_test = deliveries_count(&ctx);
         let test_self = request
             .post("/api/v1/admin/emails/send-test")
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .json(&json!({
                 "email_type": "event_published",
                 "event_id": pub_pid
@@ -192,13 +199,13 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
         );
         let t_body = json_body(&test_self.text());
         assert_eq!(t_body["sent"], true);
-        assert!(t_body["subject"].as_str().unwrap().contains("[THỬ NGHIỆM]"));
+        assert!(t_body["subject"].as_str().unwrap().contains("[TEST]"));
         assert!(t_body["to_email_masked"].as_str().unwrap().contains("***@"));
         assert_eq!(deliveries_count(&ctx), before_test + 1);
 
         let test_co = request
             .post("/api/v1/admin/emails/send-test")
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .json(&json!({
                 "email_type": "email_change_confirm",
                 "to_email": co_admin.email
@@ -210,7 +217,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
         // 4. API-105 Auth dispatch conflicts & success.
         let already_ver = request
             .post("/api/v1/admin/emails/dispatch")
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .json(&json!({
                 "email_type": "verification",
                 "scope": "single_user",
@@ -222,7 +229,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
 
         let inactive_user = request
             .post("/api/v1/admin/emails/dispatch")
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .json(&json!({
                 "email_type": "password_reset",
                 "scope": "single_user",
@@ -234,7 +241,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
 
         let no_ec = request
             .post("/api/v1/admin/emails/dispatch")
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .json(&json!({
                 "email_type": "email_change_confirm",
                 "scope": "single_user",
@@ -250,7 +257,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
         let before_auth_q = deliveries_count(&ctx);
         let q_ver = request
             .post("/api/v1/admin/emails/dispatch")
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .json(&json!({
                 "email_type": "verification",
                 "scope": "single_user",
@@ -270,7 +277,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
         // 5. API-105 Event audience fanout & single_user reminder.
         let draft_fanout = request
             .post("/api/v1/admin/emails/dispatch")
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .json(&json!({
                 "email_type": "event_published",
                 "scope": "event_audience",
@@ -294,7 +301,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
 
         let fanout_ok = request
             .post("/api/v1/admin/emails/dispatch")
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .json(&json!({
                 "email_type": "event_published",
                 "scope": "event_audience",
@@ -325,7 +332,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
         .await;
         let inflight_fanout = request
             .post("/api/v1/admin/emails/dispatch")
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .json(&json!({
                 "email_type": "event_published",
                 "scope": "event_audience",
@@ -346,7 +353,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
         // Single-user reminder dispatch creates & delivers email_notification.
         let rem_ok = request
             .post("/api/v1/admin/emails/dispatch")
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .json(&json!({
                 "email_type": "event_reminder_24h",
                 "scope": "single_user",
@@ -394,7 +401,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
                 "/api/v1/admin/email-notifications/{}/resend",
                 failed_row.pid
             ))
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .await;
         assert_eq!(resend_ok.status_code(), 202, "{}", resend_ok.text());
         assert_eq!(
@@ -420,7 +427,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
                 "/api/v1/admin/email-notifications/{}/resend",
                 failed_row.pid
             ))
-            .authorization_bearer(&admin_tok)
+            .with_session(&admin_tok)
             .await;
         assert_eq!(
             resend_inflight.status_code(),
@@ -471,7 +478,7 @@ async fn api99_send_test_enforces_rate_limit_with_429_and_retry_after() {
     for _ in 0..2 {
         let ok = server
             .post("/api/v1/admin/emails/send-test")
-            .authorization_bearer(&tok)
+            .with_session(&tok)
             .json(&json!({ "email_type": "verification" }))
             .await;
         assert_eq!(ok.status_code(), 200, "{}", ok.text());
@@ -479,7 +486,7 @@ async fn api99_send_test_enforces_rate_limit_with_429_and_retry_after() {
 
     let blocked = server
         .post("/api/v1/admin/emails/send-test")
-        .authorization_bearer(&tok)
+        .with_session(&tok)
         .json(&json!({ "email_type": "verification" }))
         .await;
     assert_eq!(blocked.status_code(), 429, "{}", blocked.text());
@@ -532,7 +539,7 @@ async fn api99_send_test_restricts_non_admin_recipient_when_flag_disabled() {
 
     let restricted = server
         .post("/api/v1/admin/emails/send-test")
-        .authorization_bearer(&tok)
+        .with_session(&tok)
         .json(&json!({
             "email_type": "verification",
             "to_email": member.email

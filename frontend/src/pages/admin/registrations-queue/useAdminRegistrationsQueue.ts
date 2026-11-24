@@ -14,7 +14,7 @@ import type {
 
 export const MAX_BATCH_REVIEW = 50;
 
-const VALID_STATUSES: RegistrationStatus[] = ['pending', 'registered', 'rejected', 'cancelled'];
+const VALID_STATUSES: RegistrationStatus[] = ['pending', 'registered', 'rejected', 'revoked', 'cancelled'];
 const VALID_SORTS = ['applied_at', '-applied_at', 'links_first'] as const;
 const VALID_OCCUPATIONS = ['student', 'working'] as const;
 const VALID_BANDS = ['lt_1', '1_3', '3_5', 'gt_5'] as const;

@@ -9,4 +9,4 @@ import type { ApplicantAttendanceBriefView } from "./ApplicantAttendanceBriefVie
  * Admin attendee registration/application view (`API-50`, `API-51`, `API-52`, `API-53`,
  * design 8.12, 8.24.3).
  */
-export type AdminRegistrationView = { id: string, status: 'pending' | 'registered' | 'rejected' | 'cancelled', effective_status: string, pending_age_seconds: number | null, applied_at: string, registered_at: string | null, cancelled_at: string | null, applicant: AdminApplicantBrief, applicant_attendance: ApplicantAttendanceBriefView, event: AdminRegistrationEventBrief, application: AdminApplicationDetailView | null, review: AdminReviewHintsView, };
+export type AdminRegistrationView = { id: string, status: 'pending' | 'registered' | 'rejected' | 'cancelled' | 'revoked', effective_status: string, pending_age_seconds: number | null, applied_at: string, registered_at: string | null, cancelled_at: string | null, applicant: AdminApplicantBrief, applicant_attendance: ApplicantAttendanceBriefView, event: AdminRegistrationEventBrief, application: AdminApplicationDetailView | null, review: AdminReviewHintsView, };

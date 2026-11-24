@@ -5,7 +5,7 @@ import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
 import { ApiError } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { AdminSettingsPage } from '../../pages/admin/AdminSettingsPage';
 import { AdminUserDetailPage } from '../../pages/admin/AdminUserDetailPage';
 import { AccountPage } from '../../pages/me/AccountPage';
@@ -111,7 +111,7 @@ function makeAdminSettings(
 
 describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
   });
 
   afterEach(() => {
@@ -119,7 +119,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
   });
 
   it('adds Settings link to admin sidebar and enforces RequireAdmin on /admin/settings', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const adminMe = makeAdminUser();
     const initialSettings = makeAdminSettings();
 
@@ -153,7 +153,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
     adminRender.unmount();
 
     // Non-admin visiting /admin/settings is blocked by RequireAdmin
-    saveSession('user-jwt', 3600);
+    setCsrfToken('csrf-user');
     const memberMe = makeUnprovenMember();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -175,7 +175,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
   });
 
   it('shows load error without fake defaults on GET failure and recovers on retry', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const adminMe = makeAdminUser();
     let settingsAttempt = 0;
 
@@ -235,7 +235,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
   });
 
   it('toggles each setting independently with single-field PATCH, keyboard focusability, duplicate-submit guard, and audit display', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const adminMe = makeAdminUser();
     const patchBodies: Array<Record<string, unknown>> = [];
     let resolveFirstPatch!: (res: Response) => void;
@@ -384,7 +384,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
   });
 
   it('keeps persisted switch state unchanged and shows destructive Alert when PATCH fails', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const adminMe = makeAdminUser();
     const initial = makeAdminSettings({
       require_email_ownership_for_password_reset: true,
@@ -438,7 +438,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
   });
 
   it('reconciles AdminUserDetailPage manual verification notice with live policy and links to /admin/settings', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const adminMe = makeAdminUser();
     const detail: AdminUserDetailView = {
       id: 'user-det-v16',
@@ -600,7 +600,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
   ])(
     'renders AccountPage EmailOwnershipSection & #notifications accurately for $label and preserves voluntary verification controls',
     async ({ policy, expectedSummary, expectedNotificationNote }) => {
-      saveSession('user-jwt', 3600);
+      setCsrfToken('csrf-user');
       const member = makeUnprovenMember();
 
       vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -644,7 +644,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
   );
 
   it('shows warning on AccountPage policy load failure without claiming requirements are disabled and keeps voluntary verification working', async () => {
-    saveSession('user-jwt', 3600);
+    setCsrfToken('csrf-user');
     const member = makeUnprovenMember();
     let policyAttempts = 0;
 

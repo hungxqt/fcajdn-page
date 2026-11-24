@@ -35,12 +35,12 @@ export const faqItems: FaqItem[] = [
   },
   {
     question: 'How do I check in?',
-    answer: 'Open My tickets on your phone and show the QR code at the entrance',
+    answer: 'Open My events on your phone, select your event and show the QR code at the entrance',
   },
   {
     question: 'Can I cancel my registration?',
     answer:
-      'You can withdraw a pending application or cancel a confirmed registration from My tickets while the event rules allow it',
+      'You can withdraw a pending application or cancel a confirmed registration from My events while the event rules allow it',
   },
   {
     question: 'How do I become a speaker?',

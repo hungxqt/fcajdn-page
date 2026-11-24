@@ -5,11 +5,11 @@ import { AuthProvider } from '../../context/AuthContext';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
 import { AdminSubmissionDetailPage } from '../../pages/admin/AdminSubmissionDetailPage';
 import { AdminUsersPage } from '../../pages/admin/AdminUsersPage';
-import { clearSession, saveSession } from '../../lib/storage';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 
 describe('v1.3 EventDetail & Admin Submission Review flows', () => {
   beforeEach(() => {
-    clearSession();
+    clearCsrfToken();
   });
 
   afterEach(() => {
@@ -17,7 +17,7 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
   });
 
   it('displays public program without private fields and handles participation_conflict gracefully', async () => {
-    saveSession('user-jwt', 3600);
+    setCsrfToken('csrf-user');
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -142,7 +142,7 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
   });
 
   it('prevents self-review on admin submission detail and enforces review_note on rejection', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
 
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -296,7 +296,7 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
   });
 
   it('renders role selector under admin users list, disables self change, and updates another user role', async () => {
-    saveSession('admin-jwt', 3600);
+    setCsrfToken('csrf-admin');
     let memberRole: 'user' | 'admin' = 'user';
 
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {

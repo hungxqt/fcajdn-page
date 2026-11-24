@@ -16,8 +16,9 @@ use tokio::sync::Barrier;
 
 use crate::support::{
     app_server, create_admin, create_legacy_verified_user, create_manual_verified_user,
-    create_user, execute, insert_event, log_capture, login, plant_ownership_token,
-    plant_reset_token, plant_verification_token, reload, row, TEST_PASSWORD,
+    create_session_for_user, create_user, execute, fetch_guest_csrf, insert_event, log_capture,
+    login, plant_ownership_token, plant_reset_token, plant_verification_token, reload, row,
+    TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 const BASE: &str = "/api/v1/admin/users";
@@ -27,37 +28,34 @@ fn json_body(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
 }
 
-async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
+async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, TestSession) {
     let admin = create_admin(ctx, email).await;
     let token = login(request, email, TEST_PASSWORD).await;
     (admin, token)
 }
 
-async fn get(request: &TestServer, token: &str, path: &str) -> (u16, Value) {
-    let response = request.get(path).authorization_bearer(token).await;
+async fn get(request: &TestServer, token: &TestSession, path: &str) -> (u16, Value) {
+    let response = request.get(path).with_session(token).await;
     (response.status_code().as_u16(), json_body(&response.text()))
 }
 
-async fn post(request: &TestServer, token: &str, path: &str, body: &Value) -> (u16, Value) {
-    let response = request
-        .post(path)
-        .authorization_bearer(token)
-        .json(body)
-        .await;
+async fn post(request: &TestServer, token: &TestSession, path: &str, body: &Value) -> (u16, Value) {
+    let response = request.post(path).with_session(token).json(body).await;
     (response.status_code().as_u16(), json_body(&response.text()))
 }
 
-async fn patch(request: &TestServer, token: &str, path: &str, body: &Value) -> (u16, Value) {
-    let response = request
-        .patch(path)
-        .authorization_bearer(token)
-        .json(body)
-        .await;
+async fn patch(
+    request: &TestServer,
+    token: &TestSession,
+    path: &str,
+    body: &Value,
+) -> (u16, Value) {
+    let response = request.patch(path).with_session(token).json(body).await;
     (response.status_code().as_u16(), json_body(&response.text()))
 }
 
-async fn list(request: &TestServer, token: &str, query: &[(&str, &str)]) -> (u16, Value) {
-    let mut req = request.get(BASE).authorization_bearer(token);
+async fn list(request: &TestServer, token: &TestSession, query: &[(&str, &str)]) -> (u16, Value) {
+    let mut req = request.get(BASE).with_session(token);
     for (k, v) in query {
         req = req.add_query_param(k, v);
     }
@@ -592,13 +590,12 @@ async fn suspend_revokes_sessions_and_blocks_login() {
         assert_eq!(after.role, "user");
 
         // The old token is dead, a fresh login is refused.
-        let me = request
-            .get("/api/v1/me")
-            .authorization_bearer(&old_token)
-            .await;
+        let me = request.get("/api/v1/me").with_session(&old_token).await;
         assert_eq!(me.status_code(), 401);
+        let guest = fetch_guest_csrf(&request).await;
         let attempt = request
             .post("/api/v1/auth/login")
+            .with_guest_csrf(&guest)
             .json(&json!({"email": "target@example.com", "password": TEST_PASSWORD}))
             .await;
         assert_eq!(attempt.status_code(), 403);
@@ -768,7 +765,7 @@ async fn reactivate_restores_login() {
 
         // Login works again.
         let fresh = login(&request, "target@example.com", TEST_PASSWORD).await;
-        let me = request.get("/api/v1/me").authorization_bearer(&fresh).await;
+        let me = request.get("/api/v1/me").with_session(&fresh).await;
         assert_eq!(me.status_code(), 200);
     })
     .await;
@@ -799,7 +796,7 @@ async fn reactivate_active_user_is_unchanged() {
         // A body is not required, but an empty POST works too.
         let response = request
             .post(&format!("{BASE}/{}/reactivate", target.pid))
-            .authorization_bearer(&token)
+            .with_session(&token)
             .await;
         assert_eq!(response.status_code(), 200);
     })
@@ -891,20 +888,21 @@ async fn non_admins_get_403_and_anonymous_gets_401() {
                 json!({"confirm": true, "reason": "should not work"}),
             ),
         ];
+        let guest = fetch_guest_csrf(&request).await;
         for (method, path, body) in &routes {
             let req = match *method {
                 "GET" => request.get(path),
                 "PATCH" => request.patch(path).json(body),
                 _ => request.post(path).json(body),
             };
-            let response = req.authorization_bearer(&user_token).await;
+            let response = req.with_session(&user_token).await;
             assert_eq!(response.status_code(), 403, "user {method} {path}");
             assert_eq!(json_body(&response.text())["error"], "forbidden");
 
             let req = match *method {
                 "GET" => request.get(path),
-                "PATCH" => request.patch(path).json(body),
-                _ => request.post(path).json(body),
+                "PATCH" => request.patch(path).with_guest_csrf(&guest).json(body),
+                _ => request.post(path).with_guest_csrf(&guest).json(body),
             };
             let response = req.await;
             assert_eq!(response.status_code(), 401, "anonymous {method} {path}");
@@ -1057,8 +1055,10 @@ async fn suspend_clears_the_pending_reset_token_and_bumps_the_generation() {
         );
 
         // The link that was already sent is dead.
+        let guest = fetch_guest_csrf(&request).await;
         let response = request
             .post("/api/v1/auth/reset-password")
+            .with_guest_csrf(&guest)
             .json(&json!({"token": raw, "password": "a brand new passphrase 7"}))
             .await;
         assert_eq!(response.status_code(), 400);
@@ -1139,7 +1139,7 @@ async fn change_role_promotes_demotes_is_idempotent_and_revokes_stale_sessions()
         // Pre-promotion session token is invalidated.
         let stale = request
             .get("/api/v1/me")
-            .authorization_bearer(&old_user_token)
+            .with_session(&old_user_token)
             .await;
         assert_eq!(stale.status_code(), 401);
 
@@ -1281,7 +1281,7 @@ async fn active_admin_count(ctx: &AppContext) -> i64 {
 
 async fn fire_write_race(
     server: &std::sync::Arc<TestServer>,
-    calls: Vec<(&'static str, String, String, Value)>,
+    calls: Vec<(&'static str, TestSession, String, Value)>,
 ) -> Vec<(u16, Value)> {
     let local = tokio::task::LocalSet::new();
     let server = server.clone();
@@ -1298,7 +1298,7 @@ async fn fire_write_race(
                             "PATCH" => server.patch(&path),
                             _ => server.post(&path),
                         };
-                        let resp = req.authorization_bearer(&token).json(&body).await;
+                        let resp = req.with_session(&token).json(&body).await;
                         (resp.status_code().as_u16(), json_body(&resp.text()))
                     })
                 })
@@ -1314,7 +1314,7 @@ async fn fire_write_race(
 
 async fn fire_patch_race(
     server: &std::sync::Arc<TestServer>,
-    calls: Vec<(String, String, Value)>,
+    calls: Vec<(TestSession, String, Value)>,
 ) -> Vec<(u16, Value)> {
     let typed = calls
         .into_iter()
@@ -1467,9 +1467,9 @@ async fn tc_role_09_three_admin_http_races_and_suspended_or_non_admin_actors() {
     )
     .await;
 
-    let t1 = login(&server, "tc09-a1@example.com", TEST_PASSWORD).await;
+    let mut t1 = login(&server, "tc09-a1@example.com", TEST_PASSWORD).await;
     let t2 = login(&server, "tc09-a2@example.com", TEST_PASSWORD).await;
-    let t3 = login(&server, "tc09-a3@example.com", TEST_PASSWORD).await;
+    let mut t3 = login(&server, "tc09-a3@example.com", TEST_PASSWORD).await;
     let t_plain = login(&server, "tc09-user@example.com", TEST_PASSWORD).await;
 
     // (a1) 30 rounds: a1 and a3 concurrently demote the same target a2.
@@ -1517,6 +1517,8 @@ async fn tc_role_09_three_admin_http_races_and_suspended_or_non_admin_actors() {
             vec![a2.id.into()],
         )
         .await;
+        t1 = create_session_for_user(&ctx, &reload(&ctx, a1.id).await).await;
+        t3 = create_session_for_user(&ctx, &reload(&ctx, a3.id).await).await;
 
         let mut results = fire_patch_race(
             &server,
@@ -1554,6 +1556,7 @@ async fn tc_role_09_three_admin_http_races_and_suspended_or_non_admin_actors() {
         vec![a1.id.into(), a3.id.into()],
     )
     .await;
+    t1 = create_session_for_user(&ctx, &reload(&ctx, a1.id).await).await;
     let (susp_s, susp_b) = post(
         &server,
         &t1,
@@ -1696,15 +1699,11 @@ async fn suspend_and_reactivate_racing_demote_never_deadlock_or_bypass_authz() {
 
 async fn post_with_cache_control(
     request: &TestServer,
-    token: &str,
+    token: &TestSession,
     path: &str,
     body: &Value,
 ) -> (u16, Option<String>, Value) {
-    let response = request
-        .post(path)
-        .authorization_bearer(token)
-        .json(body)
-        .await;
+    let response = request.post(path).with_session(token).json(body).await;
     let cc = response
         .maybe_header("cache-control")
         .and_then(|v| v.to_str().ok().map(str::to_string));
@@ -2222,7 +2221,7 @@ async fn tc_aul_05_detail_scalar_counts_audits_and_legacy_fallback() {
         let ownership_raw = plant_ownership_token(&ctx, &target, 0).await;
         let confirm = request
             .post("/api/v1/me/email-ownership/confirm")
-            .authorization_bearer(&target_token)
+            .with_session(&target_token)
             .json(&json!({"token": ownership_raw}))
             .await;
         assert_eq!(confirm.status_code(), 200, "{}", confirm.text());
@@ -2393,8 +2392,10 @@ async fn tc_acv_01_02_04_05_verify_account_happy_path_side_effects_log_and_cache
         );
 
         // Cleared verification token fails; reset token is gone; user can now login.
+        let guest = fetch_guest_csrf(&request).await;
         let old_ver = request
             .post("/api/v1/auth/verify-email")
+            .with_guest_csrf(&guest)
             .json(&json!({"token": planted_verify}))
             .await;
         assert_eq!(old_ver.status_code(), 400);
@@ -2402,7 +2403,7 @@ async fn tc_acv_01_02_04_05_verify_account_happy_path_side_effects_log_and_cache
         let _ = planted_reset;
 
         let target_jwt = login(&request, "verify-target@example.com", TEST_PASSWORD).await;
-        assert!(!target_jwt.is_empty());
+        assert!(!target_jwt.secret.is_empty());
     })
     .await;
 }
@@ -2614,8 +2615,10 @@ async fn tc_acv_07_suspended_and_locked_targets_keep_status_and_lockout() {
         assert_eq!(susp_after.status_reason.as_deref(), Some("abuse"));
         assert!(susp_after.email_verified_at.is_some());
 
+        let guest = fetch_guest_csrf(&request).await;
         let login_susp = request
             .post("/api/v1/auth/login")
+            .with_guest_csrf(&guest)
             .json(&json!({"email": "susp-unv@example.com", "password": TEST_PASSWORD}))
             .await;
         assert_eq!(login_susp.status_code(), 403);
@@ -2662,6 +2665,7 @@ async fn tc_acv_04_07_races_demoted_actor_stale_tv_and_generation_overflow() {
     // 1. Concurrent admin verify-account vs self verify-email: single verification, single audit row.
     let target1 = create_user(&ctx, "race-t1@example.com", TEST_PASSWORD, false).await;
     let raw_tok = plant_verification_token(&ctx, &target1, 0).await;
+    let guest_race = fetch_guest_csrf(&server).await;
     let barrier1 = Arc::new(Barrier::new(2));
     let (s_adm, s_self) = tokio::join!(
         {
@@ -2683,10 +2687,12 @@ async fn tc_acv_04_07_races_demoted_actor_stale_tv_and_generation_overflow() {
         {
             let srv = Arc::clone(&server);
             let b = Arc::clone(&barrier1);
+            let guest_race = guest_race.clone();
             async move {
                 b.wait().await;
                 let res = srv
                     .post("/api/v1/auth/verify-email")
+                    .with_guest_csrf(&guest_race)
                     .json(&json!({"token": raw_tok}))
                     .await;
                 (res.status_code().as_u16(), json_body(&res.text()))
@@ -2874,8 +2880,10 @@ async fn tc_acv_04_07_races_demoted_actor_stale_tv_and_generation_overflow() {
         .is_empty());
 
     // 5. Regression check: POST /api/v1/auth/register remains 202.
+    let guest_reg = fetch_guest_csrf(&server).await;
     let reg = server
         .post("/api/v1/auth/register")
+        .with_guest_csrf(&guest_reg)
         .json(&json!({
             "email": "reg-regression@example.com",
             "password": TEST_PASSWORD,

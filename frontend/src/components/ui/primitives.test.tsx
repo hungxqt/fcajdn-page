@@ -107,6 +107,10 @@ describe('FCAJ UI primitives', () => {
     const badge = screen.getByText('Changes requested');
     expect(badge).toHaveAttribute('data-state', 'pending');
     expect(badge).toHaveClass('border-dashed');
+
+    render(<StatusBadge status="revoked" />);
+    const revokedBadge = screen.getByText('Revoked');
+    expect(revokedBadge).toHaveAttribute('data-state', 'declined');
   });
 
   it('reserves red treatment for destructive alerts', () => {

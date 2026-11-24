@@ -34,13 +34,13 @@ use crate::{
         events::EventStatus,
         notification_preferences::{Model as NotificationPreference, NotificationType},
         user_avatars::{self, AvatarRetiredReason, AvatarStatus},
-        user_recovery_codes,
+        user_recovery_codes, user_sessions,
         user_totp_credentials::{self, TotpStatus},
         users::{
             profile_violations_error, Model, ProfilePatch, RegisterParams, VerificationPurpose,
         },
     },
-    services::{begin_locking_tx, email_ownership_policies, participation, tokens},
+    services::{begin_locking_tx, csrf, email_ownership_policies, participation, tokens},
     settings::AppSettings,
     workers::auth_email::{enqueue_auth_email, AuthEmailArgs, AuthEmailKind},
 };
@@ -48,11 +48,11 @@ use crate::{
 /// SQLSTATE `unique_violation`.
 const UNIQUE_VIOLATION: &str = "23505";
 
-#[derive(Debug)]
 pub struct LoginResult {
     pub user: Model,
     pub avatar: Option<user_avatars::Model>,
-    pub access_token: String,
+    pub raw_session_token: tokens::RawToken,
+    pub csrf_token: String,
     pub expires_in: u64,
 }
 
@@ -63,6 +63,15 @@ pub enum LoginOutcome {
         mfa_challenge_token: String,
         expires_in: u64,
     },
+}
+
+impl std::fmt::Debug for LoginResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginResult")
+            .field("user_id", &self.user.id)
+            .field("expires_in", &self.expires_in)
+            .finish()
+    }
 }
 
 /// Result of [`verify_account_manual_in_tx`] / [`verify_account_manual`] (API-57).
@@ -571,15 +580,25 @@ pub async fn verify_email(ctx: &AppContext, raw_token: &str) -> Result<(), AppEr
 // login
 // ---------------------------------------------------------------------------------------------
 
-pub(crate) async fn issue_session(ctx: &AppContext, user: Model) -> Result<LoginResult, AppError> {
-    let jwt = ctx.config.get_jwt_config()?;
-    let access_token = user.generate_jwt(&jwt.secret, jwt.expiration)?;
-    let avatar = user_avatars::Model::find_active_for_user(&ctx.db, user.id).await?;
+pub(crate) async fn issue_session_in_conn<C: ConnectionTrait>(
+    conn: &C,
+    ctx: &AppContext,
+    user: Model,
+) -> Result<LoginResult, AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let ttl = settings.auth_session.ttl_seconds;
+    let created = user_sessions::create(conn, user.id, ttl).await?;
+    let csrf_token = csrf::issue_session_token(
+        settings.auth_session.csrf_secret.expose(),
+        created.session.pid,
+    );
+    let avatar = user_avatars::Model::find_active_for_user(conn, user.id).await?;
     Ok(LoginResult {
         user,
         avatar,
-        access_token,
-        expires_in: jwt.expiration,
+        raw_session_token: created.raw_token,
+        csrf_token,
+        expires_in: ttl,
     })
 }
 
@@ -609,15 +628,17 @@ pub(crate) async fn record_failed_login(
     Ok(())
 }
 
-/// Authenticate and issue a JWT (design 7.3).
+/// Authenticate and create a backend-managed HttpOnly session, rotating out `replaced_session_hash`
+/// if one was supplied on the request to prevent session fixation.
 ///
 /// # Errors
 /// `InvalidCredentials` (unknown email, wrong password, temporarily locked),
-/// `EmailNotVerified`, `AccountSuspended`.
+/// `EmailNotVerified`, `AccountSuspended`, `AccountDeactivated`.
 pub async fn login(
     ctx: &AppContext,
     email: &str,
     password: &str,
+    replaced_session_hash: Option<&str>,
 ) -> Result<LoginOutcome, AppError> {
     let settings = AppSettings::get(ctx)?;
 
@@ -692,10 +713,26 @@ pub async fn login(
     am.last_login_at = Set(Some(tx_now));
     Model::clear_mfa_challenge(&mut am);
     let user = am.update(&tx).await?;
+    if let Some(old_hash) = replaced_session_hash {
+        user_sessions::revoke_by_token_hash(&tx, old_hash, user_sessions::REASON_LOGIN_REPLACED)
+            .await?;
+    }
+    let result = issue_session_in_conn(&tx, ctx, user).await?;
     tx.commit().await?;
-    Ok(LoginOutcome::Authenticated(Box::new(
-        issue_session(ctx, user).await?,
-    )))
+    Ok(LoginOutcome::Authenticated(Box::new(result)))
+}
+
+/// Revoke a single login session identified by its raw cookie value (if present).
+///
+/// # Errors
+/// Database errors.
+pub async fn logout(ctx: &AppContext, raw_session_token: Option<&str>) -> Result<(), AppError> {
+    if let Some(raw) = raw_session_token.filter(|s| !s.is_empty()) {
+        let token_hash = tokens::hash(raw);
+        user_sessions::revoke_by_token_hash(&ctx.db, &token_hash, user_sessions::REASON_LOGOUT)
+            .await?;
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -754,6 +791,7 @@ pub async fn reset_password(
         return Err(AppError::InvalidToken);
     }
 
+    let user_id = user.id;
     let token_version = checked_next_i32(user.token_version, "token_version")?;
     let generation = checked_next_i32(user.password_reset_generation, "password_reset_generation")?;
     let email_change_generation =
@@ -769,6 +807,7 @@ pub async fn reset_password(
     Model::clear_email_change_challenge(&mut am, email_change_generation);
     Model::clear_mfa_challenge(&mut am);
     am.update(&tx).await?;
+    user_sessions::revoke_all_for_user(&tx, user_id, user_sessions::REASON_PASSWORD_RESET).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -838,13 +877,16 @@ pub async fn change_password(
     Model::clear_email_change_challenge(&mut am, email_change_generation);
     Model::clear_mfa_challenge(&mut am);
     let updated = am.update(&tx).await?;
+    user_sessions::revoke_all_for_user(&tx, updated.id, user_sessions::REASON_PASSWORD_CHANGED)
+        .await?;
+    let result = issue_session_in_conn(&tx, ctx, updated).await?;
     tx.commit().await?;
 
-    issue_session(ctx, updated).await
+    Ok(result)
 }
 
-/// Revoke every token of the user (`token_version + 1`) and clear any pending email-change
-/// challenge.
+/// Revoke every session and token of the user (`token_version + 1` and `user_sessions`) and
+/// clear any pending email-change challenge.
 ///
 /// # Errors
 /// `Unauthorized` when missing; `ServiceUnavailable` on `i32::MAX` overflow; database failures.
@@ -860,6 +902,7 @@ pub async fn logout_all(ctx: &AppContext, actor: &Actor) -> Result<(), AppError>
     Model::clear_email_change_challenge(&mut am, next_ec_gen);
     Model::clear_mfa_challenge(&mut am);
     am.update(&tx).await?;
+    user_sessions::revoke_all_for_user(&tx, actor.id, user_sessions::REASON_LOGOUT_ALL).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -992,7 +1035,10 @@ pub async fn suspend_in_tx(
     am.reset_sent_at = Set(None);
     Model::clear_email_change_challenge(&mut am, email_change_generation);
     Model::clear_mfa_challenge(&mut am);
-    Ok(am.update(tx).await?)
+    let updated = am.update(tx).await?;
+    user_sessions::revoke_all_for_user(tx, updated.id, user_sessions::REASON_ACCOUNT_SUSPENDED)
+        .await?;
+    Ok(updated)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1573,8 +1619,10 @@ pub async fn confirm_email_change(
     )
     .await?;
 
+    user_sessions::revoke_all_for_user(&tx, user_id, user_sessions::REASON_EMAIL_CHANGED).await?;
+    let result = issue_session_in_conn(&tx, ctx, updated).await?;
     tx.commit().await?;
-    issue_session(ctx, updated).await
+    Ok(result)
 }
 
 /// Cancel any pending email-change request on the caller's account (`DELETE /api/v1/me/email-change`, API-94).
@@ -1869,6 +1917,12 @@ pub async fn deactivate_account(
         Model::clear_email_change_challenge(&mut am, next_ec_gen);
         Model::clear_mfa_challenge(&mut am);
         am.update(&tx).await?;
+        user_sessions::revoke_all_for_user(
+            &tx,
+            actor.id,
+            user_sessions::REASON_ACCOUNT_DEACTIVATED,
+        )
+        .await?;
 
         tx.commit().await?;
         return Ok(());

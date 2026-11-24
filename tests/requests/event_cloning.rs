@@ -8,7 +8,10 @@ use loco_rs::testing::prelude::*;
 use serde_json::{json, Value};
 use serial_test::serial;
 
-use crate::support::{create_admin, create_user, execute, insert_event, login, row, TEST_PASSWORD};
+use crate::support::{
+    create_admin, create_user, execute, fetch_guest_csrf, insert_event, login, row,
+    TestRequestSessionExt, TEST_PASSWORD,
+};
 
 fn json_body(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
@@ -75,9 +78,11 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
         let new_start = Utc::now() + Duration::days(90);
 
         // 1. Auth & Not Found guards.
+        let guest = fetch_guest_csrf(&request).await;
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{src_pid}/clone"))
+                .with_guest_csrf(&guest)
                 .json(&json!({ "starts_at": new_start.to_rfc3339_opts(SecondsFormat::Secs, true) }))
                 .await
                 .status_code(),
@@ -86,7 +91,7 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
         assert_eq!(
             request
                 .post(&format!("/api/v1/admin/events/{src_pid}/clone"))
-                .authorization_bearer(&member_tok)
+                .with_session(&member_tok)
                 .json(&json!({ "starts_at": new_start.to_rfc3339_opts(SecondsFormat::Secs, true) }))
                 .await
                 .status_code(),
@@ -95,7 +100,7 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
         assert_eq!(
             request
                 .post("/api/v1/admin/events/00000000-0000-0000-0000-000000000000/clone")
-                .authorization_bearer(&admin2_tok)
+                .with_session(&admin2_tok)
                 .json(&json!({ "starts_at": new_start.to_rfc3339_opts(SecondsFormat::Secs, true) }))
                 .await
                 .status_code(),
@@ -105,7 +110,7 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
         // 2. Validation failures: past starts_at, ends_at <= starts_at, short title.
         let past_res = request
             .post(&format!("/api/v1/admin/events/{src_pid}/clone"))
-            .authorization_bearer(&admin2_tok)
+            .with_session(&admin2_tok)
             .json(&json!({
                 "starts_at": (Utc::now() - Duration::hours(1)).to_rfc3339_opts(SecondsFormat::Secs, true)
             }))
@@ -114,7 +119,7 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
 
         let bad_end = request
             .post(&format!("/api/v1/admin/events/{src_pid}/clone"))
-            .authorization_bearer(&admin2_tok)
+            .with_session(&admin2_tok)
             .json(&json!({
                 "starts_at": new_start.to_rfc3339_opts(SecondsFormat::Secs, true),
                 "ends_at": new_start.to_rfc3339_opts(SecondsFormat::Secs, true)
@@ -124,7 +129,7 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
 
         let short_title = request
             .post(&format!("/api/v1/admin/events/{src_pid}/clone"))
-            .authorization_bearer(&admin2_tok)
+            .with_session(&admin2_tok)
             .json(&json!({
                 "title": "ab",
                 "starts_at": new_start.to_rfc3339_opts(SecondsFormat::Secs, true)
@@ -135,7 +140,7 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
         // 3. Clone without title/ends_at: derives a " (copy)" title, 4h duration, shifted deadlines, reset state.
         let clone1 = request
             .post(&format!("/api/v1/admin/events/{src_pid}/clone"))
-            .authorization_bearer(&admin2_tok)
+            .with_session(&admin2_tok)
             .json(&json!({
                 "starts_at": new_start.to_rfc3339_opts(SecondsFormat::Secs, true)
             }))
@@ -210,7 +215,7 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
         .await;
         let clone_can = request
             .post(&format!("/api/v1/admin/events/{cancelled_pid}/clone"))
-            .authorization_bearer(&admin2_tok)
+            .with_session(&admin2_tok)
             .json(&json!({
                 "starts_at": (Utc::now() + Duration::days(60)).to_rfc3339_opts(SecondsFormat::Secs, true),
                 "ends_at": (Utc::now() + Duration::days(60) + Duration::hours(2)).to_rfc3339_opts(SecondsFormat::Secs, true)
@@ -243,7 +248,7 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
         .await;
         let clone_comp = request
             .post(&format!("/api/v1/admin/events/{completed_pid}/clone"))
-            .authorization_bearer(&admin2_tok)
+            .with_session(&admin2_tok)
             .json(&json!({
                 "title": "Season 2 Edition",
                 "starts_at": (Utc::now() + Duration::days(75)).to_rfc3339_opts(SecondsFormat::Secs, true)

@@ -26,7 +26,9 @@ use serde_json::{json, Value};
 use serial_test::serial;
 use validator::Validate;
 
-use crate::support::{create_user, mock_server, TEST_PASSWORD};
+use crate::support::{
+    create_user, fetch_guest_csrf, mock_server, TestRequestSessionExt, TEST_PASSWORD,
+};
 
 const LOGIN: &str = "/api/v1/auth/login";
 
@@ -80,10 +82,12 @@ fn assert_invalid_request(o: &Observed, status: u16) {
 #[serial]
 async fn valid_json_reports_every_rejection_as_invalid_request() {
     request::<App, _, _>(|request, _ctx| async move {
+        let guest = fetch_guest_csrf(&request).await;
         let malformed = observe!(
             "malformed JSON",
             request
                 .post(LOGIN)
+                .with_guest_csrf(&guest)
                 .content_type("application/json")
                 .bytes(r#"{"email":"#.into())
                 .await
@@ -94,6 +98,7 @@ async fn valid_json_reports_every_rejection_as_invalid_request() {
             "wrong types",
             request
                 .post(LOGIN)
+                .with_guest_csrf(&guest)
                 .json(&json!({"email": 1, "password": ["x"]}))
                 .await
         );
@@ -103,6 +108,7 @@ async fn valid_json_reports_every_rejection_as_invalid_request() {
             "missing field",
             request
                 .post(LOGIN)
+                .with_guest_csrf(&guest)
                 .json(&json!({"email": "a@b.test"}))
                 .await
         );
@@ -112,6 +118,7 @@ async fn valid_json_reports_every_rejection_as_invalid_request() {
             "form content-type",
             request
                 .post(LOGIN)
+                .with_guest_csrf(&guest)
                 .content_type("application/x-www-form-urlencoded")
                 .bytes("email=a%40b.test&password=x".into())
                 .await
@@ -122,6 +129,7 @@ async fn valid_json_reports_every_rejection_as_invalid_request() {
             "text/plain",
             request
                 .post(LOGIN)
+                .with_guest_csrf(&guest)
                 .text(r#"{"email":"a@b.test","password":"x"}"#)
                 .await
         );
@@ -131,6 +139,7 @@ async fn valid_json_reports_every_rejection_as_invalid_request() {
             "empty body",
             request
                 .post(LOGIN)
+                .with_guest_csrf(&guest)
                 .content_type("application/json")
                 .bytes(Vec::new().into())
                 .await
@@ -142,6 +151,7 @@ async fn valid_json_reports_every_rejection_as_invalid_request() {
             "secret not echoed",
             request
                 .post(LOGIN)
+                .with_guest_csrf(&guest)
                 .json(&json!({"email": "a@b.test", "password": 12345, "extra": "s3cret-value"}))
                 .await
         );
@@ -157,6 +167,7 @@ async fn valid_json_body_over_the_default_limit_is_413_invalid_request() {
     let boot = boot_test::<App>().await.unwrap();
     {
         let request = mock_server(&boot);
+        let guest = fetch_guest_csrf(&request).await;
         // test.yaml has no `limit_payload`, so Loco applies its 2 MB default.
         let big = format!(
             r#"{{"email":"a@b.test","password":"{}"}}"#,
@@ -166,6 +177,7 @@ async fn valid_json_body_over_the_default_limit_is_413_invalid_request() {
             "2.5 MB body, default limit",
             request
                 .post(LOGIN)
+                .with_guest_csrf(&guest)
                 .content_type("application/json")
                 .bytes(big.into())
                 .await
@@ -178,10 +190,12 @@ async fn valid_json_body_over_the_default_limit_is_413_invalid_request() {
 #[serial]
 async fn validation_failures_use_the_field_error_shape_and_never_echo_values() {
     request::<App, _, _>(|request, _ctx| async move {
+        let guest = fetch_guest_csrf(&request).await;
         let o = observe!(
             "register: bad fields",
             request
                 .post("/api/v1/auth/register")
+                .with_guest_csrf(&guest)
                 .json(&json!({"email": "not-an-email", "password": "short-pw", "name": "x"}))
                 .await
         );
@@ -286,14 +300,20 @@ async fn v12_rejection_paths_table() {
         "GET wrong method on /auth/login",
         app_server.get(LOGIN).await
     ));
+    let app_guest = fetch_guest_csrf(&app_server).await;
     rows.push(observe!(
         "POST wrong method on /me",
-        app_server.post("/api/v1/me").json(&json!({})).await
+        app_server
+            .post("/api/v1/me")
+            .with_guest_csrf(&app_guest)
+            .json(&json!({}))
+            .await
     ));
     rows.push(observe!("GET /_ping", app_server.get("/_ping").await));
 
     // Real app with the 1 MB limit of the development config.
     let limited = server_with_one_megabyte_limit().await;
+    let limited_guest = fetch_guest_csrf(&limited).await;
     let body_1_5mb = format!(
         r#"{{"email":"a@b.test","password":"{}"}}"#,
         "x".repeat(1_500_000)
@@ -302,6 +322,7 @@ async fn v12_rejection_paths_table() {
         "POST 1.5 MB JSON, limit_payload 1mb",
         limited
             .post(LOGIN)
+            .with_guest_csrf(&limited_guest)
             .content_type("application/json")
             .bytes(body_1_5mb.into())
             .await
@@ -394,9 +415,11 @@ async fn lock_timeout_is_503_service_unavailable_with_retry_after() {
             .await
             .unwrap();
 
+        let guest = fetch_guest_csrf(&request).await;
         let started = std::time::Instant::now();
         let response = request
             .post("/api/v1/auth/forgot-password")
+            .with_guest_csrf(&guest)
             .json(&json!({"email": "locked@example.test"}))
             .await;
         let waited = started.elapsed();
@@ -419,6 +442,7 @@ async fn lock_timeout_is_503_service_unavailable_with_retry_after() {
         let again = {
             let r = request
                 .post("/api/v1/auth/forgot-password")
+                .with_guest_csrf(&guest)
                 .json(&json!({"email": "locked@example.test"}))
                 .await;
             (
@@ -433,6 +457,7 @@ async fn lock_timeout_is_503_service_unavailable_with_retry_after() {
         holder.rollback().await.unwrap();
         let after = request
             .post("/api/v1/auth/forgot-password")
+            .with_guest_csrf(&guest)
             .json(&json!({"email": "locked@example.test"}))
             .await;
         assert_eq!(after.status_code(), 202);
@@ -495,7 +520,8 @@ async fn error_bodies_match_the_12_2_catalogue() {
 async fn error_descriptions_are_clean_text_with_stable_codes() {
     request::<App, _, _>(|request, ctx| async move {
         create_user(&ctx, "wire-user@example.com", TEST_PASSWORD, true).await;
-        let token = crate::support::login(&request, "wire-user@example.com", TEST_PASSWORD).await;
+        let session = crate::support::login(&request, "wire-user@example.com", TEST_PASSWORD).await;
+        let guest = fetch_guest_csrf(&request).await;
 
         let observed = [
             (
@@ -507,7 +533,7 @@ async fn error_descriptions_are_clean_text_with_stable_codes() {
             (
                 request
                     .get("/api/v1/admin/events")
-                    .authorization_bearer(&token)
+                    .with_session(&session)
                     .await,
                 403,
                 "forbidden",
@@ -515,6 +541,7 @@ async fn error_descriptions_are_clean_text_with_stable_codes() {
             (
                 request
                     .post(LOGIN)
+                    .with_guest_csrf(&guest)
                     .json(&json!({ "email": "not-an-email" }))
                     .await,
                 400,

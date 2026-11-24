@@ -29,7 +29,7 @@ use serde_json::Value;
 use serial_test::serial;
 use uuid::Uuid;
 
-use crate::support::{create_admin, insert_event, row};
+use crate::support::{create_admin, insert_event, row, TestRequestSessionExt};
 
 struct TempDirGuard(PathBuf);
 
@@ -478,11 +478,14 @@ async fn robots_txt_and_sitemap_xml_enforce_directives_xml_escaping_and_draft_ex
         assert_eq!(capped.len(), 2);
 
         // 4. Disallowed HTTP methods on SEO GET routes must return 405 Method Not Allowed
-        let post_event = request.post(&format!("/events/{pub_pid}")).await;
+        let post_event = request
+            .post(&format!("/events/{pub_pid}"))
+            .with_csrf_origin()
+            .await;
         assert_eq!(post_event.status_code(), 405);
-        let post_robots = request.post("/robots.txt").await;
+        let post_robots = request.post("/robots.txt").with_csrf_origin().await;
         assert_eq!(post_robots.status_code(), 405);
-        let post_sitemap = request.post("/sitemap.xml").await;
+        let post_sitemap = request.post("/sitemap.xml").with_csrf_origin().await;
         assert_eq!(post_sitemap.status_code(), 405);
     })
     .await;

@@ -24,7 +24,7 @@ test.describe('Wave 3 SEO, announcements, speaker portfolio, batch review & admi
     const endsAt = new Date(startsAt.getTime() + 90 * 60_000);
 
     const createRes = await request.post('/api/v1/admin/events', {
-      headers: { Authorization: `Bearer ${adminAuth.accessToken}` },
+      headers: adminAuth.headers,
       data: {
         title: eventTitle,
         description: 'Automated Wave 3 E2E verification event.',
@@ -39,7 +39,6 @@ test.describe('Wave 3 SEO, announcements, speaker portfolio, batch review & admi
         },
         capacity: 10,
         registration_closes_at: null,
-        cancellation_deadline: null,
         speaker_applications_enabled: true,
         speaker_application_closes_at: null,
         speaker_materials_closes_at: null,
@@ -51,7 +50,7 @@ test.describe('Wave 3 SEO, announcements, speaker portfolio, batch review & admi
     const eventId = createdEvent.id;
 
     const pubRes = await request.post(`/api/v1/admin/events/${eventId}/publish`, {
-      headers: { Authorization: `Bearer ${adminAuth.accessToken}` },
+      headers: adminAuth.headers,
     });
     expect(pubRes.ok(), `Publish event failed: ${pubRes.status()}`).toBeTruthy();
 
@@ -64,7 +63,7 @@ test.describe('Wave 3 SEO, announcements, speaker portfolio, batch review & admi
     const talkTitle = `Zero-Allocation Rust Proxies ${uniqueSuffix}`;
 
     const submitRes = await request.post(`/api/v1/events/${eventId}/speaker-submissions`, {
-      headers: { Authorization: `Bearer ${speakerAuth.accessToken}` },
+      headers: speakerAuth.headers,
       data: {
         topic_title: talkTitle,
         topic_description: 'High-throughput async networking in production.',
@@ -80,7 +79,7 @@ test.describe('Wave 3 SEO, announcements, speaker portfolio, batch review & admi
     const approveSubRes = await request.post(
       `/api/v1/admin/speaker-submissions/${submission.id}/approve`,
       {
-        headers: { Authorization: `Bearer ${adminAuth.accessToken}` },
+        headers: adminAuth.headers,
         data: {},
       },
     );
@@ -93,7 +92,7 @@ test.describe('Wave 3 SEO, announcements, speaker portfolio, batch review & admi
     });
     const attendeeAAuth = await apiLogin(request, attendeeA.email, attendeeA.password);
     const applyARes = await request.post(`/api/v1/events/${eventId}/registrations`, {
-      headers: { Authorization: `Bearer ${attendeeAAuth.accessToken}` },
+      headers: attendeeAAuth.headers,
       data: { reason: 'E2E batch approval test application for Attendee A.' },
     });
     expect(applyARes.ok(), `Apply A failed: ${applyARes.status()}`).toBeTruthy();
@@ -104,7 +103,7 @@ test.describe('Wave 3 SEO, announcements, speaker portfolio, batch review & admi
     });
     const attendeeBAuth = await apiLogin(request, attendeeB.email, attendeeB.password);
     const applyBRes = await request.post(`/api/v1/events/${eventId}/registrations`, {
-      headers: { Authorization: `Bearer ${attendeeBAuth.accessToken}` },
+      headers: attendeeBAuth.headers,
       data: { reason: 'E2E batch approval test application for Attendee B.' },
     });
     expect(applyBRes.ok(), `Apply B failed: ${applyBRes.status()}`).toBeTruthy();
