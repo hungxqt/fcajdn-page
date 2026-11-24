@@ -1,4 +1,4 @@
-import type { EventSummaryView, EventViewerView } from '@/types/api';
+import type { EventSummaryView } from '@/types/api';
 
 export interface FeaturedAction {
   label: string;
@@ -14,8 +14,14 @@ export interface FeaturedAction {
  * and everything else just opens the event page.
  */
 export function featuredAction(
-  event: Pick<EventSummaryView, 'status' | 'registration_window'>,
-  viewer?: Pick<EventViewerView, 'attendee_participation' | 'speaker_participation' | 'participation'> | null,
+  event: Pick<EventSummaryView, 'status'> & {
+    registration_window?: Partial<EventSummaryView['registration_window']> | null;
+  },
+  viewer?: {
+    attendee_participation?: { status: string } | null;
+    speaker_participation?: { status: string } | null;
+    participation?: { type: string; status: string } | null;
+  } | null,
 ): FeaturedAction {
   const open = (label: string): FeaturedAction => ({ label, isRegister: false });
   if (event.status !== 'published') return open('View event');

@@ -185,7 +185,13 @@ async fn program(
             speaker: PublicProgramSpeakerView {
                 id: row.speaker_pid,
                 name: row.speaker_name,
+                headline: row.speaker_headline,
                 bio: row.speaker_bio,
+                avatar_url: row.speaker_avatar_url,
+                github_url: row.speaker_github_url,
+                linkedin_url: row.speaker_linkedin_url,
+                website_url: row.speaker_website_url,
+                has_portfolio: row.speaker_has_portfolio,
             },
             shared_slide: row.shared_slide.map(|s| SharedSlideProgramView {
                 original_filename: s.original_filename,

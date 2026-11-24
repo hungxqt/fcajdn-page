@@ -2,6 +2,7 @@ import { clearAvatarCache, isSafeSameOriginApiUrl } from './avatarCache';
 import { clearCsrfToken, ensureCsrfToken, getCachedCsrfToken, setCsrfToken } from './csrf';
 import { purgeLegacyAuthStorage } from './storage';
 import type {
+  AdminAnnouncementView,
   AdminAuditLogQueryParams,
   AdminAuditLogView,
   AdminEmailOwnershipSettingsPatchPayload,
@@ -12,7 +13,10 @@ import type {
   AdminSpeakerSubmissionView,
   AvatarUploadErrorPayload,
   AvatarUploadStatusView,
+  BatchReviewRegistrationsPayload,
+  BatchReviewRegistrationsView,
   CloneEventPayload,
+  CreateAnnouncementPayload,
   EmailChangeRequestResponse,
   EmailOwnershipConfirmResponse,
   EmailOwnershipPolicyView,
@@ -24,9 +28,14 @@ import type {
   ManualDispatchPayload,
   ManualDispatchResponse,
   MessageResponse,
+  ParticipantAnnouncementView,
   SendTestEmailPayload,
   SendTestEmailView,
+  SpeakerPortfolioView,
   SpeakerSubmissionView,
+  TotpEnableResponse,
+  TotpSetupResponse,
+  UpdateMeProfilePayload,
   UserView,
 } from '../types/api';
 
@@ -59,9 +68,15 @@ export class ApiError extends Error {
 
 type UnauthorizedHandler = () => void;
 let unauthorizedHandler: UnauthorizedHandler | null = null;
+type AdminMfaRequiredHandler = () => void;
+let adminMfaRequiredHandler: AdminMfaRequiredHandler | null = null;
 
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
   unauthorizedHandler = handler;
+}
+
+export function setAdminMfaRequiredHandler(handler: AdminMfaRequiredHandler | null): void {
+  adminMfaRequiredHandler = handler;
 }
 
 export function notifyUnauthorized(): void {
@@ -115,6 +130,15 @@ function isNonRetryableMutation(method: string, path: string): boolean {
     return true;
   }
   if (method === 'POST' && cleanPath.startsWith('/api/v1/admin/emails/')) {
+    return true;
+  }
+  if (
+    method === 'POST' &&
+    (cleanPath === '/api/v1/auth/login' ||
+      cleanPath === '/api/v1/auth/login/mfa' ||
+      cleanPath.startsWith('/api/v1/me/mfa/') ||
+      /^\/api\/v1\/admin\/events\/[^/]+\/announcements$/.test(cleanPath))
+  ) {
     return true;
   }
   return false;
@@ -215,6 +239,7 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
         credentials: 'include',
         headers,
         body: bodyStr,
+        cache: 'no-store',
         signal: options.signal,
       });
     } catch (err) {
@@ -278,11 +303,19 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
       continue;
     }
 
-    if (res.status === 401 && !options.skipAuthRedirect && code !== 'invalid_credentials') {
+    if (
+      res.status === 401 &&
+      !options.skipAuthRedirect &&
+      code !== 'invalid_credentials' &&
+      code !== 'invalid_mfa_code'
+    ) {
       clearCsrfToken();
       purgeLegacyAuthStorage();
       clearAvatarCache();
       unauthorizedHandler?.();
+    }
+    if (res.status === 403 && code === 'admin_mfa_enrollment_required') {
+      adminMfaRequiredHandler?.();
     }
 
     throw new ApiError({
@@ -1060,6 +1093,118 @@ export function resendAdminEmailNotification(
     `/api/v1/admin/email-notifications/${encodeURIComponent(notificationId)}/resend`,
     {
       method: 'POST',
+    },
+  );
+}
+
+// ============================================================================
+// Wave 3 Finding 19: TOTP MFA
+// ============================================================================
+
+export function setupTotpMfa(currentPassword: string): Promise<TotpSetupResponse> {
+  return apiFetch<TotpSetupResponse>('/api/v1/me/mfa/totp/setup', {
+    method: 'POST',
+    body: { current_password: currentPassword },
+  });
+}
+
+export function enableTotpMfa(code: string): Promise<TotpEnableResponse> {
+  return apiFetch<TotpEnableResponse>('/api/v1/me/mfa/totp/enable', {
+    method: 'POST',
+    body: { code },
+  });
+}
+
+export function disableTotpMfa(payload: {
+  current_password: string;
+  code?: string | null;
+  recovery_code?: string | null;
+}): Promise<LoginResponse> {
+  return apiFetch<LoginResponse>('/api/v1/me/mfa/totp/disable', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+// ============================================================================
+// Wave 3 Finding 18: Speaker Profile Defaults & Public Portfolio
+// ============================================================================
+
+export function updateMyProfile(payload: UpdateMeProfilePayload): Promise<UserView> {
+  return apiFetch<UserView>('/api/v1/me', {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function getSpeakerPortfolio(
+  speakerId: string,
+  signal?: AbortSignal,
+): Promise<SpeakerPortfolioView> {
+  return apiFetch<SpeakerPortfolioView>(
+    `/api/v1/speakers/${encodeURIComponent(speakerId)}`,
+    { signal },
+  );
+}
+
+// ============================================================================
+// Wave 3 Finding 15: Organizer Event Announcements & Participant Broadcasts
+// ============================================================================
+
+export function createAdminEventAnnouncement(
+  eventId: string,
+  payload: CreateAnnouncementPayload,
+): Promise<AdminAnnouncementView> {
+  return apiFetch<AdminAnnouncementView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/announcements`,
+    {
+      method: 'POST',
+      body: payload,
+    },
+  );
+}
+
+export function listAdminEventAnnouncements(
+  eventId: string,
+  params?: { page?: number; page_size?: number; signal?: AbortSignal },
+): Promise<ListResponse<AdminAnnouncementView>> {
+  return apiFetch<ListResponse<AdminAnnouncementView>>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/announcements`,
+    {
+      method: 'GET',
+      query: { page: params?.page, page_size: params?.page_size },
+      signal: params?.signal,
+    },
+  );
+}
+
+export function listEventAnnouncements(
+  eventId: string,
+  params?: { page?: number; page_size?: number; signal?: AbortSignal },
+): Promise<ListResponse<ParticipantAnnouncementView>> {
+  return apiFetch<ListResponse<ParticipantAnnouncementView>>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/announcements`,
+    {
+      method: 'GET',
+      query: { page: params?.page, page_size: params?.page_size },
+      signal: params?.signal,
+    },
+  );
+}
+
+// ============================================================================
+// Wave 3 Finding 20: Transactional Batch Attendee Review (API-116)
+// ============================================================================
+
+export function batchReviewAdminRegistrations(
+  eventId: string,
+  payload: BatchReviewRegistrationsPayload,
+): Promise<BatchReviewRegistrationsView> {
+  return apiFetch<BatchReviewRegistrationsView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/registrations/batch-review`,
+    {
+      method: 'POST',
+      body: payload,
     },
   );
 }

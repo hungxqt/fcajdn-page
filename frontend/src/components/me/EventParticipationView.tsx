@@ -13,6 +13,7 @@ import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventCardDate, formatEventLocation, formatEventTimeRange } from '../../lib/eventFormat';
 import { findMyEvent, type AttendeeEntry, type MyEvent } from '../../lib/myEvents';
 import { registrationTone, submissionTone } from '../../lib/statusTone';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { EventView, RegistrationView, TicketView } from '../../types/api';
 import { AccountFrame } from './AccountFrame';
 
@@ -116,6 +117,9 @@ export function EventParticipationView() {
   const navigate = useNavigate();
   const { entries, loading, error, loadedAt, reload } = useMyEvents();
   const entry: MyEvent | null = useMemo(() => findMyEvent(entries, eventId), [entries, eventId]);
+  useDocumentTitle(entry ? `${entry.event.title} — My events` : null, {
+    fallbackTitle: 'My events',
+  });
   const attendee = entry?.attendee ?? null;
   const speaker = entry?.speaker ?? null;
   const registration = attendee?.registration ?? null;

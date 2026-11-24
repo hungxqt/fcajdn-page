@@ -27,7 +27,7 @@ export function ApprovalSplitWorkbench({ list, inspector, hasSelection, showInsp
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === '?' && !isTypingTarget(event.target) && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); setShortcutsOpen(true); return; }
-      if (!enabled || !hasSelection || isTypingTarget(event.target) || (event.target instanceof HTMLElement && event.target.closest('[role="dialog"]')) || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (!enabled || !hasSelection || isTypingTarget(event.target) || (event.target instanceof HTMLElement && event.target.closest('[role="dialog"], dialog')) || event.altKey || event.ctrlKey || event.metaKey) return;
       const action = ({ a: shortcuts.approve, r: shortcuts.reject, j: shortcuts.next, k: shortcuts.previous } as const)[event.key.toLowerCase() as 'a'];
       if (action) { event.preventDefault(); action(); }
     };
@@ -38,7 +38,7 @@ export function ApprovalSplitWorkbench({ list, inspector, hasSelection, showInsp
   useEffect(() => {
     if (inspectorOpen) {
       const active = document.activeElement;
-      if (active instanceof HTMLElement && active !== document.body && !active.closest('[role="dialog"]')) drawerOpenerRef.current = active;
+      if (active instanceof HTMLElement && active !== document.body && !active.closest('[role="dialog"], dialog')) drawerOpenerRef.current = active;
       drawerWasOpenRef.current = true;
       const frame = window.requestAnimationFrame(() => closeButtonRef.current?.focus());
       return () => window.cancelAnimationFrame(frame);

@@ -19,7 +19,7 @@ const event: AdminEventView = {
   banner_version: '0', banner: null,
   published_at: null, cancelled_at: null, cancellation_reason: null,
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', viewer: null,
-  venue_capacity_limit: 120, pending_application_count: 0, finalized_at: null,
+  venue_capacity_limit: 120, stale_pending_count: 0, pending_application_count: 0, finalized_at: null,
 };
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); clearCsrfToken(); });

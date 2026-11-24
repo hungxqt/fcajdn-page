@@ -29,6 +29,7 @@ const item: AdminRegistrationView = {
     id: 'ev-1', title: 'Cloud day', status: 'published', starts_at: '2027-01-01T00:00:00Z',
     capacity: 10, registered_count: 2, seats_remaining: 8,
   },
+  applicant_attendance: { checked_in_count: 0, tracked_completed_registered_count: 0, no_show_count: 0, cancelled_after_approval: 0, admin_revoked: 0 },
   application: null,
   review: { can_approve: true, can_reject: true, approve_blocked_reason: null },
 };

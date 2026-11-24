@@ -20,10 +20,12 @@ use crate::{
     },
     services::{
         cookies::{self, CookieReadError},
-        csrf, identity, tokens,
+        csrf,
+        identity::{self, LoginOutcome},
+        tokens, totp_mfa,
     },
     settings::AppSettings,
-    views::auth::{CsrfTokenResponse, LoginResponse, MessageResponse},
+    views::auth::{CsrfTokenResponse, LoginOutcomeResponse, LoginResponse, MessageResponse},
 };
 
 const REGISTER_MESSAGE: &str =
@@ -54,6 +56,18 @@ pub struct LoginParams {
     pub email: String,
     #[validate(length(min = 1, max = 128))]
     pub password: String,
+}
+
+/// No `Debug` derive: holds an MFA login challenge token and second-factor secret.
+#[derive(Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct LoginMfaParams {
+    #[validate(length(min = 1, max = 256))]
+    pub mfa_challenge_token: String,
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub recovery_code: Option<String>,
 }
 
 /// No `Debug` derive: holds a password.
@@ -179,17 +193,55 @@ async fn login(
         .filter(|v| !v.is_empty())
         .map(|raw| tokens::hash(&raw));
 
-    let result = identity::login(
+    let outcome = identity::login(
         &ctx,
         &params.email,
         &params.password,
         replaced_hash.as_deref(),
     )
     .await?;
-    let body = LoginResponse::new(&result);
+    match outcome {
+        LoginOutcome::Authenticated(res) => {
+            let body = LoginOutcomeResponse::Authenticated(Box::new(LoginResponse::new(&res)));
+            Ok(cookies::session_json_response(
+                &settings.auth_session,
+                &res,
+                &body,
+            )?)
+        }
+        mfa @ LoginOutcome::MfaRequired { .. } => format::render()
+            .header("Cache-Control", "no-store")
+            .json(LoginOutcomeResponse::new(&mfa)),
+    }
+}
+
+/// `POST /api/v1/auth/login/mfa` (`API-112`). Issues HttpOnly session cookie (rotating any existing session).
+#[debug_handler]
+async fn login_mfa(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    ValidJson(params): ValidJson<LoginMfaParams>,
+) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
+    let replaced_hash = cookies::read_cookie(&headers, &settings.auth_session.cookie_name)
+        .ok()
+        .flatten()
+        .filter(|v| !v.is_empty())
+        .map(|raw| tokens::hash(&raw));
+
+    let result = totp_mfa::login_mfa(
+        &ctx,
+        &params.mfa_challenge_token,
+        params.code.as_deref(),
+        params.recovery_code.as_deref(),
+        replaced_hash.as_deref(),
+    )
+    .await?;
+    let body = LoginResponse::new(&result.session)
+        .with_mfa_recovery_codes_remaining(result.recovery_codes_remaining);
     Ok(cookies::session_json_response(
         &settings.auth_session,
-        &result,
+        &result.session,
         &body,
     )?)
 }
@@ -246,6 +298,7 @@ pub fn routes() -> Routes {
         .add("/verify-email", post(verify_email))
         .add("/resend-verification", post(resend_verification))
         .add("/login", post(login))
+        .add("/login/mfa", post(login_mfa))
         .add("/logout", post(logout))
         .add("/forgot-password", post(forgot_password))
         .add("/reset-password", post(reset_password))

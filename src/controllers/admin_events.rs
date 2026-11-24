@@ -26,9 +26,9 @@ use crate::{
         current_user::RequireAdmin,
         listing::PageParams,
         valid_json::{
-            double_option, https_required, multi_line, multi_line_nonempty_opt, multi_line_present,
-            present, single_line, single_line_nonempty_opt, single_line_opt, single_line_present,
-            ValidJson, ValidQuery,
+            double_option, https_required, multi_line, multi_line_nonempty_opt, multi_line_opt,
+            multi_line_present, present, single_line, single_line_nonempty_opt, single_line_opt,
+            single_line_present, ValidJson, ValidQuery,
         },
     },
     models::{
@@ -38,14 +38,14 @@ use crate::{
     },
     services::{
         events::{self, AgendaItemInput, EventPatch, ListScope, LocationInput, NewEvent},
-        registrations::{self, AttendeeFilter},
+        registrations::{self, AttendeeFilter, BatchDecision},
     },
     settings::AppSettings,
     views::{
         common::ListResponse,
         event_agenda::AgendaListView,
         events::{AdminEventSummaryView, AdminEventView},
-        registrations::{AttendeeView, AttendeesListResponse},
+        registrations::{AttendeeView, AttendeesListResponse, BatchReviewRegistrationsView},
         tickets::with_no_store,
     },
 };
@@ -236,6 +236,8 @@ pub struct AttendeesQuery {
         message = "The search query must be between 2 and 100 characters."
     ))]
     pub q: Option<String>,
+    #[validate(range(min = 1, max = 720, message = "stale_hours phải từ 1 đến 720."))]
+    pub stale_hours: Option<u32>,
     pub sort: Option<String>,
     #[serde(flatten)]
     #[validate(nested)]
@@ -261,6 +263,18 @@ pub struct CloneEventParams {
     pub starts_at: DateTime<FixedOffset>,
     #[serde(default)]
     pub ends_at: Option<DateTime<FixedOffset>>,
+}
+
+/// Body of `POST /api/v1/admin/events/{event_id}/registrations/batch-review` (`API-116`).
+#[derive(Debug, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct BatchReviewRegistrationsParams {
+    pub decision: String,
+    pub registration_ids: Vec<String>,
+    #[serde(default, deserialize_with = "multi_line_opt")]
+    pub review_note: Option<String>,
+    #[serde(default)]
+    pub confirm_over_limit: bool,
 }
 
 fn utc(t: DateTime<FixedOffset>) -> DateTime<Utc> {
@@ -609,6 +623,43 @@ async fn cancel(
     format::json(admin_event_view(&ctx, &admin.actor, &event).await?)
 }
 
+/// `POST /api/v1/admin/events/{event_id}/registrations/batch-review` (`API-116`).
+#[debug_handler]
+async fn batch_review_registrations(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(event_id): Path<String>,
+    ValidJson(params): ValidJson<BatchReviewRegistrationsParams>,
+) -> Result<Response> {
+    let event_pid = uuid::Uuid::parse_str(event_id.trim()).map_err(|_| AppError::NotFound)?;
+    let decision = BatchDecision::parse(&params.decision)?;
+    let mut parsed_ids = Vec::with_capacity(params.registration_ids.len());
+    for raw_id in &params.registration_ids {
+        let parsed = uuid::Uuid::parse_str(raw_id.trim()).map_err(|_| {
+            AppError::validation(
+                "registration_ids",
+                "invalid_uuid",
+                "Mỗi registration_id phải là UUID hợp lệ.",
+            )
+        })?;
+        parsed_ids.push(parsed);
+    }
+    let outcome = registrations::batch_review(
+        &ctx,
+        &admin.actor,
+        event_pid,
+        decision,
+        &parsed_ids,
+        params.review_note,
+        params.confirm_over_limit,
+    )
+    .await?;
+    Ok((
+        StatusCode::OK,
+        axum::Json(BatchReviewRegistrationsView::from_outcome(outcome)),
+    )
+        .into_response())
+}
 /// `GET /api/v1/admin/events/{event_id}/registrations` (API-36).
 #[debug_handler]
 async fn attendees(
@@ -617,17 +668,18 @@ async fn attendees(
     Path(event_id): Path<String>,
     ValidQuery(query): ValidQuery<AttendeesQuery>,
 ) -> Result<Response> {
-    let filter = AttendeeFilter::parse_with_q(
+    let filter = AttendeeFilter::parse_full(
         query.status.as_deref(),
         query.q.as_deref(),
+        query.stale_hours,
         query.sort.as_deref(),
     )?;
-    let (page, summary) =
-        registrations::list_attendees_v14(&ctx, &admin.actor, &event_id, filter, &query.page)
-            .await?;
     let event = events::get_for_viewer(&ctx, Some(&admin.actor), &event_id)
         .await?
         .event;
+    let (page, summary) =
+        registrations::list_attendees_v14(&ctx, &admin.actor, &event_id, filter, &query.page)
+            .await?;
     let data = page
         .page
         .into_iter()
@@ -802,6 +854,10 @@ pub fn routes() -> Routes {
         .add(
             "/{event_id}/registrations",
             get(attendees).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}/registrations/batch-review",
+            post(batch_review_registrations).layer(axum::middleware::map_response(with_no_store)),
         )
         .add(
             "/{event_id}/roster.csv",

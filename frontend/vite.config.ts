@@ -83,14 +83,24 @@ export default defineConfig(({ mode }) => {
           target: 'http://localhost:5150',
           changeOrigin: true,
         },
+        '/robots.txt': {
+          target: 'http://localhost:5150',
+          changeOrigin: true,
+        },
+        '/sitemap.xml': {
+          target: 'http://localhost:5150',
+          changeOrigin: true,
+        },
       },
     },
     build: {
       outDir: 'dist',
       emptyOutDir: true,
       sourcemap: false,
+      assetsInlineLimit: 0,
     },
     test: {
+      include: ['src/**/*.{test,spec}.{ts,tsx}'],
       environment: 'jsdom',
       globals: true,
       setupFiles: ['./src/test/setup.ts'],

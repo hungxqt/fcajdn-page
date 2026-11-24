@@ -3,6 +3,7 @@
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
@@ -14,13 +15,14 @@ use crate::{
 
 /// Public metadata for an active event cover banner (`API-14`, `API-15`, `API-30..32`, `API-89..90`,
 /// Finding 7 §3.1). Never exposes `object_key`, `sha256`, or `uploaded_by`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct EventBannerView {
     pub id: Uuid,
     pub url: String,
     pub content_type: String,
     pub width: i32,
     pub height: i32,
+    #[ts(type = "number")]
     pub size_bytes: i64,
     pub updated_at: String,
 }
@@ -45,23 +47,24 @@ impl EventBannerView {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct LocationView {
     #[serde(rename = "type")]
+    #[ts(type = "'in_person' | 'online' | 'hybrid'")]
     pub kind: String,
     pub venue_name: Option<String>,
     pub venue_address: Option<String>,
     pub online_url: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct SpeakerApplicationWindowView {
     pub enabled: bool,
     pub closes_at: Option<String>,
     pub is_open: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct RegistrationWindowView {
     pub opens_at: Option<String>,
     pub closes_at: Option<String>,
@@ -103,10 +106,14 @@ fn build_speaker_application_window(
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct ViewerParticipationView {
     #[serde(rename = "type")]
+    #[ts(type = "'attendee' | 'speaker'")]
     pub kind: String,
+    #[ts(
+        type = "'pending' | 'registered' | 'rejected' | 'cancelled' | 'approved' | 'withdrawn' | 'revision_requested' | 'revoked'"
+    )]
     pub status: String,
     pub effective_status: String,
     pub registration_id: Option<Uuid>,
@@ -143,7 +150,7 @@ impl ViewerParticipations {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct ViewerView {
     pub participation: Option<ViewerParticipationView>,
     pub attendee_participation: Option<ViewerParticipationView>,
@@ -151,12 +158,13 @@ pub struct ViewerView {
     pub can_manage: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct EventView {
     pub id: Uuid,
     pub title: String,
     pub description: String,
     pub selection_criteria_note: Option<String>,
+    #[ts(type = "'draft' | 'published' | 'cancelled' | 'completed'")]
     pub status: String,
     pub starts_at: String,
     pub ends_at: String,
@@ -262,10 +270,11 @@ impl EventView {
 
 /// A list item: `EventView` without `description` and `viewer`; `location.online_url` is always
 /// `null` (design 8.6.1), the link only travels in the detail view.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct EventSummaryView {
     pub id: Uuid,
     pub title: String,
+    #[ts(type = "'draft' | 'published' | 'cancelled' | 'completed'")]
     pub status: String,
     pub starts_at: String,
     pub ends_at: String,
@@ -356,11 +365,14 @@ impl EventSummaryView {
 
 /// Admin detail view (`API-31`, `API-32`, `API-34`, `API-35`): `EventView` (with the real
 /// `registered_count`) plus the room limit and pending-queue counts.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminEventView {
     #[serde(flatten)]
     pub event: EventView,
     pub venue_capacity_limit: i32,
+    #[ts(type = "number")]
+    pub stale_pending_count: i64,
+    #[ts(type = "number")]
     pub pending_application_count: i64,
     pub finalized_at: Option<String>,
 }
@@ -371,6 +383,7 @@ impl AdminEventView {
         Self {
             event: EventView::new(event, true, ViewerParticipations::default(), false),
             venue_capacity_limit: event.venue_capacity_limit,
+            stale_pending_count: counts.stale_pending_count,
             pending_application_count: counts.pending_application_count,
             finalized_at: event.finalized_at.map(rfc3339),
         }
@@ -382,6 +395,7 @@ impl AdminEventView {
             event,
             AdminEventCounts {
                 pending_application_count,
+                stale_pending_count: 0,
             },
         )
     }
@@ -401,11 +415,14 @@ impl AdminEventView {
 }
 
 /// Admin list item (`API-30`): `EventSummaryView` plus the room limit and pending-queue counts.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminEventSummaryView {
     #[serde(flatten)]
     pub event: EventSummaryView,
     pub venue_capacity_limit: i32,
+    #[ts(type = "number")]
+    pub stale_pending_count: i64,
+    #[ts(type = "number")]
     pub pending_application_count: i64,
     pub finalized_at: Option<String>,
 }
@@ -416,6 +433,7 @@ impl AdminEventSummaryView {
         Self {
             event: EventSummaryView::new(&row.event).with_admin_counts(&row.event),
             venue_capacity_limit: row.event.venue_capacity_limit,
+            stale_pending_count: row.stale_pending_count,
             pending_application_count: row.pending_application_count,
             finalized_at: row.event.finalized_at.map(rfc3339),
         }
@@ -426,6 +444,7 @@ impl AdminEventSummaryView {
         Self {
             event: EventSummaryView::new(event).with_admin_counts(event),
             venue_capacity_limit: event.venue_capacity_limit,
+            stale_pending_count: 0,
             pending_application_count,
             finalized_at: event.finalized_at.map(rfc3339),
         }

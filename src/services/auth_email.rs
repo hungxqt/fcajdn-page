@@ -8,13 +8,16 @@
 
 use chrono::{Duration, Utc};
 use loco_rs::app::AppContext;
-use sea_orm::{ActiveValue::Set, IntoActiveModel};
+use sea_orm::{ActiveValue::Set, ConnectionTrait, EntityTrait, IntoActiveModel};
 use uuid::Uuid;
 
 use crate::{
     authz::AccountStatus,
     errors::AppError,
-    models::users::{Model, VerificationPurpose},
+    models::{
+        _entities::users,
+        users::{Model, VerificationPurpose},
+    },
     services::{begin_locking_tx, email_ownership_policies, tokens, tokens::RawToken},
     settings::AppSettings,
     workers::auth_email::{AuthEmailArgs, AuthEmailKind},
@@ -88,23 +91,18 @@ pub enum IssueOutcome {
     },
 }
 
-/// Issue a token when the job is still the current request; otherwise report why not.
-///
-/// # Errors
-/// A database error (including `55P03` when the lock wait times out) or an invalid stored
-/// role/status. Callers treat every error as transient.
-pub async fn issue_token(ctx: &AppContext, args: &AuthEmailArgs) -> Result<IssueOutcome, AppError> {
-    let settings = AppSettings::get(ctx)?;
-    let tx = begin_locking_tx(&ctx.db).await?;
-
-    let Some(user) = Model::find_by_id_for_update(&tx, args.user_id).await? else {
-        tx.commit().await?;
-        return Ok(IssueOutcome::Stale {
-            user_pid: None,
-            reason: StaleReason::UserMissing,
-        });
-    };
-
+async fn evaluate_staleness<C: ConnectionTrait>(
+    db: &C,
+    settings: &AppSettings,
+    args: &AuthEmailArgs,
+    user: &Model,
+) -> Result<
+    (
+        Option<chrono::DateTime<chrono::FixedOffset>>,
+        Option<StaleReason>,
+    ),
+    AppError,
+> {
     let (current_generation, requested_at) = match args.kind {
         AuthEmailKind::Verification | AuthEmailKind::EmailOwnership => (
             user.email_verification_generation,
@@ -129,7 +127,7 @@ pub async fn issue_token(ctx: &AppContext, args: &AuthEmailArgs) -> Result<Issue
             }
         }
         AuthEmailKind::PasswordReset => {
-            let policy = email_ownership_policies::load_effective_policy(&tx).await?;
+            let policy = email_ownership_policies::load_effective_policy(db).await?;
             if user.email_verified_at.is_none() {
                 Some(StaleReason::NotVerified)
             } else if policy.require_email_ownership_for_password_reset
@@ -178,6 +176,44 @@ pub async fn issue_token(ctx: &AppContext, args: &AuthEmailArgs) -> Result<Issue
     } else {
         None
     };
+    Ok((requested_at, stale))
+}
+
+/// Read-only eligibility pre-check run BEFORE acquiring an SMTP rate-limiter permit so
+/// superseded or ineligible jobs consume 0 shared SMTP tokens.
+///
+/// # Errors
+/// Propagates database connectivity or invalid stored role/status errors.
+pub async fn check_eligible_readonly(
+    ctx: &AppContext,
+    args: &AuthEmailArgs,
+) -> Result<Option<(Option<Uuid>, StaleReason)>, AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let Some(user) = users::Entity::find_by_id(args.user_id).one(&ctx.db).await? else {
+        return Ok(Some((None, StaleReason::UserMissing)));
+    };
+    let (_, stale) = evaluate_staleness(&ctx.db, &settings, args, &user).await?;
+    Ok(stale.map(|reason| (Some(user.pid), reason)))
+}
+
+/// Issue a token when the job is still the current request; otherwise report why not.
+///
+/// # Errors
+/// A database error (including `55P03` when the lock wait times out) or an invalid stored
+/// role/status. Callers treat every error as transient.
+pub async fn issue_token(ctx: &AppContext, args: &AuthEmailArgs) -> Result<IssueOutcome, AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let tx = begin_locking_tx(&ctx.db).await?;
+
+    let Some(user) = Model::find_by_id_for_update(&tx, args.user_id).await? else {
+        tx.commit().await?;
+        return Ok(IssueOutcome::Stale {
+            user_pid: None,
+            reason: StaleReason::UserMissing,
+        });
+    };
+
+    let (requested_at, stale) = evaluate_staleness(&tx, &settings, args, &user).await?;
     if let Some(reason) = stale {
         tx.commit().await?;
         return Ok(IssueOutcome::Stale {

@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use chrono::Utc;
 use loco_rs::{app::AppContext, model::query::PageResponse};
 use sea_orm::{
-    sea_query::NullOrdering, ColumnTrait, ConnectionTrait, EntityTrait, Order, QueryFilter,
-    QueryOrder,
+    sea_query::NullOrdering, ColumnTrait, ConnectionTrait, EntityTrait, JoinType, Order,
+    QueryFilter, QueryOrder, QuerySelect, RelationTrait,
 };
 use uuid::Uuid;
 
@@ -18,6 +18,7 @@ use crate::{
         event_participations::Model as ParticipationModel,
         events::{EventFilter, EventStatus, ListScope, Model},
         speaker_submission_files::Model as SubmissionFileModel,
+        speaker_submissions as speaker_submissions_model, user_avatars,
     },
     services::{
         fetch_page,
@@ -44,18 +45,39 @@ pub struct EventWithContext {
 pub struct AdminEventRow {
     pub event: Model,
     pub pending_application_count: i64,
+    pub stale_pending_count: i64,
 }
 
 /// Admin-only aggregate counts for a single event (`AdminEventView`, `8.24.2`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AdminEventCounts {
     pub pending_application_count: i64,
+    pub stale_pending_count: i64,
 }
 
 /// Load [`AdminEventCounts`] for a single event (used by `API-31`, `API-32`, `API-34`, `API-35`).
 ///
 /// # Errors
 /// `forbidden` for a non-admin, database errors.
+pub async fn compute_admin_event_counts(
+    ctx: &AppContext,
+    event: &Model,
+) -> Result<AdminEventCounts, AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let pending_application_count =
+        ParticipationModel::pending_application_count_for_event(&ctx.db, event.id).await?;
+    let stale_pending_count = ParticipationModel::stale_pending_count_for_event(
+        &ctx.db,
+        event.id,
+        settings.registration.default_stale_pending_hours,
+    )
+    .await?;
+    Ok(AdminEventCounts {
+        pending_application_count,
+        stale_pending_count,
+    })
+}
+
 pub async fn load_admin_event_counts(
     ctx: &AppContext,
     actor: &Actor,
@@ -64,11 +86,7 @@ pub async fn load_admin_event_counts(
     if !policies::can_manage_events(actor.role, actor.status) {
         return Err(AppError::Forbidden);
     }
-    let pending_application_count =
-        ParticipationModel::pending_application_count_for_event(&ctx.db, event.id).await?;
-    Ok(AdminEventCounts {
-        pending_application_count,
-    })
+    compute_admin_event_counts(ctx, event).await
 }
 
 /// `GET /events` (#24). Drafts never appear.
@@ -113,10 +131,17 @@ pub async fn list_admin_with_pending_counts(
     if !policies::can_manage_events(actor.role, actor.status) {
         return Err(AppError::Forbidden);
     }
+    let settings = AppSettings::get(ctx)?;
     let fetched = Model::find_list_page(&ctx.db, ListScope::Own, filter, page).await?;
     let event_ids: Vec<i64> = fetched.page.iter().map(|e| e.id).collect();
     let counts =
         ParticipationModel::pending_application_counts_by_event_ids(&ctx.db, &event_ids).await?;
+    let stale = ParticipationModel::stale_pending_counts_by_event_ids(
+        &ctx.db,
+        &event_ids,
+        settings.registration.default_stale_pending_hours,
+    )
+    .await?;
     let rows = fetched
         .page
         .into_iter()
@@ -124,6 +149,7 @@ pub async fn list_admin_with_pending_counts(
             let pending_application_count = counts.get(&event.id).copied().unwrap_or(0);
             AdminEventRow {
                 pending_application_count,
+                stale_pending_count: stale.get(&event.id).copied().unwrap_or(0),
                 event,
             }
         })
@@ -159,24 +185,24 @@ async fn viewer_participations_of<C: ConnectionTrait>(
     use crate::models::_entities::speaker_submissions;
     let event_status = event.status_enum()?;
     let now = Utc::now();
-    let attendee = ParticipationModel::find_viewer_attendee(db, event.id, user_id)
-        .await?
-        .map(|(p, visible)| ViewerParticipationView {
-            kind: "attendee".to_string(),
-            status: visible.as_str().to_string(),
-            effective_status:
-                crate::models::event_participations::effective_status_for_participation_at(
-                    "attendee",
-                    visible.as_str(),
-                    event_status,
-                    event.starts_at,
-                    now,
-                )
-                .to_string(),
-            registration_id: Some(p.pid),
-            submission_id: None,
-        });
-    let speaker = match ParticipationModel::find_active_speaker(db, event.id, user_id).await? {
+    let attendee_row = ParticipationModel::find_viewer_attendee(db, event.id, user_id).await?;
+    let speaker_row = ParticipationModel::find_active_speaker(db, event.id, user_id).await?;
+    let attendee = attendee_row.map(|(p, visible)| ViewerParticipationView {
+        kind: "attendee".to_string(),
+        status: visible.as_str().to_string(),
+        effective_status:
+            crate::models::event_participations::effective_status_for_participation_at(
+                "attendee",
+                visible.as_str(),
+                event_status,
+                event.starts_at,
+                now,
+            )
+            .to_string(),
+        registration_id: Some(p.pid),
+        submission_id: None,
+    });
+    let speaker = match speaker_row {
         Some(p) => {
             let sub = speaker_submissions::Entity::find()
                 .filter(speaker_submissions::Column::ParticipationId.eq(p.id))
@@ -266,7 +292,13 @@ pub struct PublicProgramRow {
     pub display_order: i32,
     pub speaker_pid: Uuid,
     pub speaker_name: String,
+    pub speaker_headline: Option<String>,
     pub speaker_bio: Option<String>,
+    pub speaker_avatar_url: Option<String>,
+    pub speaker_github_url: Option<String>,
+    pub speaker_linkedin_url: Option<String>,
+    pub speaker_website_url: Option<String>,
+    pub speaker_has_portfolio: bool,
     pub shared_slide: Option<PublicProgramSharedSlide>,
 }
 
@@ -294,9 +326,14 @@ pub async fn public_program(
     use crate::models::_entities::{event_participations, speaker_submissions, users};
     let select = speaker_submissions::Entity::find()
         .inner_join(event_participations::Entity)
+        .join(
+            JoinType::InnerJoin,
+            event_participations::Relation::Users.def(),
+        )
         .filter(event_participations::Column::EventId.eq(event.id))
         .filter(event_participations::Column::ParticipationType.eq("speaker"))
         .filter(event_participations::Column::Status.eq("approved"))
+        .filter(users::Column::Status.eq(AccountStatus::Active.as_str()))
         .order_by_with_nulls(
             speaker_submissions::Column::SessionStartsAt,
             Order::Asc,
@@ -332,12 +369,19 @@ pub async fn public_program(
         .await?;
     let user_ids: Vec<i64> = participations.iter().map(|p| p.user_id).collect();
     let users_map: HashMap<i64, users::Model> = users::Entity::find()
-        .filter(users::Column::Id.is_in(user_ids))
+        .filter(users::Column::Id.is_in(user_ids.clone()))
         .all(&ctx.db)
         .await?
         .into_iter()
         .map(|u| (u.id, u))
         .collect();
+    let avatars_map = user_avatars::Model::find_active_map_for_users(&ctx.db, &user_ids).await?;
+    let portfolio_user_ids = if event_status == EventStatus::Cancelled {
+        speaker_submissions_model::Model::find_ids_with_approved_public_talks(&ctx.db, &user_ids)
+            .await?
+    } else {
+        std::collections::HashSet::new()
+    };
     let part_map: HashMap<i64, &event_participations::Model> =
         participations.iter().map(|p| (p.id, p)).collect();
 
@@ -350,6 +394,10 @@ pub async fn public_program(
         .filter_map(|sub| {
             let part = part_map.get(&sub.participation_id)?;
             let user = users_map.get(&part.user_id)?;
+            let user_status = user.account_status().ok()?;
+            if !policies::is_public_program_entry(event_status, &part.status, user_status) {
+                return None;
+            }
             let active_file = active_files.get(&sub.id);
             let shared_slide = if policies::is_slide_shared_on_program(
                 event_status,
@@ -385,6 +433,31 @@ pub async fn public_program(
                 None
             };
 
+            let speaker_bio = sub
+                .speaker_bio
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .or_else(|| {
+                    user.default_speaker_bio
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToString::to_string)
+                });
+            let speaker_headline = user
+                .headline
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            let speaker_avatar_url = avatars_map
+                .get(&user.id)
+                .map(|av| format!("/api/v1/speakers/{}/avatar/{}", user.pid, av.pid));
+            let speaker_has_portfolio =
+                event_status != EventStatus::Cancelled || portfolio_user_ids.contains(&user.id);
+
             Some(PublicProgramRow {
                 submission_pid: sub.pid,
                 topic_title: sub.topic_title,
@@ -397,7 +470,13 @@ pub async fn public_program(
                 display_order: sub.display_order,
                 speaker_pid: user.pid,
                 speaker_name: user.name.clone(),
-                speaker_bio: sub.speaker_bio,
+                speaker_headline,
+                speaker_bio,
+                speaker_avatar_url,
+                speaker_github_url: user.github_url.clone(),
+                speaker_linkedin_url: user.linkedin_url.clone(),
+                speaker_website_url: user.website_url.clone(),
+                speaker_has_portfolio,
                 shared_slide,
             })
         })

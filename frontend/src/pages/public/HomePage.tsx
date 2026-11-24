@@ -12,6 +12,7 @@ import { FaqSection } from '@/components/events/FaqSection';
 import { faqItems } from '@/content/faq';
 import { Button } from '@/components/ui/Button';
 import { HeroVideoSection } from '@/components/home/HeroVideoSection';
+import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
 const MEETING_CARDS = 3;
 
@@ -30,6 +31,7 @@ function HomeSkeleton() {
 }
 
 export function HomePage() {
+  useDocumentTitle(null);
   /** Published meetings, soonest first: [0] is featured, the rest fill the Meetings grid. */
   const [upcoming, setUpcoming] = useState<EventSummaryView[] | null>(null);
   const [error, setError] = useState(false);

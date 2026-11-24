@@ -328,6 +328,7 @@ async fn check_in_vs_participation_cancel_or_withdraw() {
                 apply_as_attendee: None,
                 attendee_reason: None,
                 speaker_share_slides: None,
+                save_as_default_bio: None,
             },
         )
         .await

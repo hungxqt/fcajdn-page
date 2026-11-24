@@ -39,7 +39,7 @@ export function VerifyAccountModal({
   onClose: () => void;
   onConfirm: () => void;
 }) {
-  const panelRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDialogElement | null>(null);
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -81,8 +81,6 @@ export function VerifyAccountModal({
     >
       <DialogContent
         ref={panelRef}
-        role="dialog"
-        aria-modal="true"
         aria-labelledby="verify-account-modal-title"
         aria-describedby="verify-account-modal-desc"
         showCloseButton={false}

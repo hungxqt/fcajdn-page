@@ -3,7 +3,7 @@
 //! `RequireAdmin` / `CurrentUser`.
 
 use super::{AccountStatus, Actor, Role};
-use crate::models::events::EventStatus;
+use crate::models::{event_announcements::AnnouncementAudience, events::EventStatus};
 
 /// Suspend/reactivate: an admin acting on someone else, never on an admin or on themselves.
 #[must_use]
@@ -33,6 +33,26 @@ pub fn can_demote_active_admin(
         && target_status == AccountStatus::Active
         && new_role == Role::User
         && active_admin_count <= 1)
+}
+
+/// Last-active-MFA-admin protection (`V52`, `API-49`):
+/// when `require_mfa_for_admins` is active, demoting an active MFA-enabled `Admin` to `User`
+/// requires at least one other active MFA-enabled `Admin` (`active_mfa_admin_count > 1`).
+#[must_use]
+pub fn can_demote_active_mfa_admin(
+    require_mfa_for_admins: bool,
+    target_role: Role,
+    target_status: AccountStatus,
+    target_has_mfa: bool,
+    new_role: Role,
+    active_mfa_admin_count: usize,
+) -> bool {
+    !(require_mfa_for_admins
+        && target_role == Role::Admin
+        && target_status == AccountStatus::Active
+        && target_has_mfa
+        && new_role == Role::User
+        && active_mfa_admin_count <= 1)
 }
 
 /// Last-active-admin protection for self-service deactivation (`API-95`, `V52`):
@@ -141,10 +161,37 @@ pub fn can_adjust_event_capacity(admin: &Actor) -> bool {
     can_manage_events(admin.role, admin.status)
 }
 
-/// Public program entries: non-draft event and approved speaker participation.
+/// Public program entries: non-draft event and approved speaker participation (`Q45(b)`).
 #[must_use]
-pub fn is_public_program_entry(event_status: EventStatus, participation_status: &str) -> bool {
-    event_status != EventStatus::Draft && participation_status == "approved"
+pub fn is_public_program_entry(
+    event_status: EventStatus,
+    participation_status: &str,
+    speaker_status: AccountStatus,
+) -> bool {
+    event_status != EventStatus::Draft
+        && participation_status == "approved"
+        && speaker_status == AccountStatus::Active
+}
+
+/// Public speaker portfolio (`API-110`): active account with at least one approved talk on a
+/// `published` or `completed` event.
+#[must_use]
+pub fn can_view_public_speaker_portfolio(
+    user_status: AccountStatus,
+    has_approved_public_talk: bool,
+) -> bool {
+    user_status == AccountStatus::Active && has_approved_public_talk
+}
+
+/// Public speaker avatar (`API-111`): active account, active avatar row, and at least one approved
+/// talk on a non-draft event (`published`, `completed`, or `cancelled`).
+#[must_use]
+pub fn can_view_public_speaker_avatar(
+    user_status: AccountStatus,
+    avatar_status: &str,
+    has_approved_non_draft_talk: bool,
+) -> bool {
+    user_status == AccountStatus::Active && avatar_status == "active" && has_approved_non_draft_talk
 }
 
 /// Managing presentation files (init, complete, delete): active owner while submission is
@@ -342,6 +389,46 @@ pub fn can_submit_session_feedback(
         && actor.id != speaker_user_id
 }
 
+const ALL_ANNOUNCEMENT_AUDIENCES: &[AnnouncementAudience] = &[
+    AnnouncementAudience::AllConfirmed,
+    AnnouncementAudience::ConfirmedAttendees,
+    AnnouncementAudience::ApprovedSpeakers,
+];
+const ATTENDEE_ANNOUNCEMENT_AUDIENCES: &[AnnouncementAudience] = &[
+    AnnouncementAudience::AllConfirmed,
+    AnnouncementAudience::ConfirmedAttendees,
+];
+const SPEAKER_ANNOUNCEMENT_AUDIENCES: &[AnnouncementAudience] = &[
+    AnnouncementAudience::AllConfirmed,
+    AnnouncementAudience::ApprovedSpeakers,
+];
+
+/// Announcement audience segments visible to a caller on `API-109`
+/// (`GET /api/v1/events/{event_id}/announcements`). Returns `None` (`403 announcement_ineligible`)
+/// when the user is inactive, the event is a draft (for non-admins), or the user holds neither
+/// confirmed attendee (`registered`) nor approved speaker (`approved`) status.
+#[must_use]
+pub fn viewer_announcement_audiences(
+    actor: &Actor,
+    event_status: EventStatus,
+    viewer_participation: Option<(&str, &str)>,
+) -> Option<&'static [AnnouncementAudience]> {
+    if actor.status != AccountStatus::Active {
+        return None;
+    }
+    if actor.role == Role::Admin {
+        return Some(ALL_ANNOUNCEMENT_AUDIENCES);
+    }
+    if event_status == EventStatus::Draft {
+        return None;
+    }
+    match viewer_participation {
+        Some(("attendee", "registered")) => Some(ATTENDEE_ANNOUNCEMENT_AUDIENCES),
+        Some(("speaker", "approved")) => Some(SPEAKER_ANNOUNCEMENT_AUDIENCES),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,6 +510,27 @@ mod tests {
                             !is_demoting_last_active_admin,
                             "target_role={target_role:?} status={target_status:?} new_role={new_role:?} count={count}"
                         );
+                        for require_mfa in [false, true] {
+                            for target_has_mfa in [false, true] {
+                                let is_last_mfa_blocked = require_mfa
+                                    && target_role == Role::Admin
+                                    && target_status == AccountStatus::Active
+                                    && target_has_mfa
+                                    && new_role == Role::User
+                                    && count <= 1;
+                                assert_eq!(
+                                    can_demote_active_mfa_admin(
+                                        require_mfa,
+                                        target_role,
+                                        target_status,
+                                        target_has_mfa,
+                                        new_role,
+                                        count
+                                    ),
+                                    !is_last_mfa_blocked
+                                );
+                            }
+                        }
                     }
                 }
             }
@@ -566,12 +674,46 @@ mod tests {
     fn public_program_entry_approved_and_non_draft() {
         for status in EVENT_STATUSES {
             for part_status in ["pending", "approved", "rejected", "withdrawn"] {
-                let expected = status != EventStatus::Draft && part_status == "approved";
+                for speaker_status in STATUSES {
+                    let expected = status != EventStatus::Draft
+                        && part_status == "approved"
+                        && speaker_status == AccountStatus::Active;
+                    assert_eq!(
+                        is_public_program_entry(status, part_status, speaker_status),
+                        expected,
+                        "{status:?} {part_status} {speaker_status:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn public_speaker_portfolio_and_avatar_truth_tables() {
+        for user_status in STATUSES {
+            for has_public_talk in [false, true] {
+                let expected = user_status == AccountStatus::Active && has_public_talk;
                 assert_eq!(
-                    is_public_program_entry(status, part_status),
+                    can_view_public_speaker_portfolio(user_status, has_public_talk),
                     expected,
-                    "{status:?} {part_status}"
+                    "portfolio {user_status:?} {has_public_talk}"
                 );
+            }
+            for avatar_status in ["pending", "active", "retired"] {
+                for has_non_draft_talk in [false, true] {
+                    let expected = user_status == AccountStatus::Active
+                        && avatar_status == "active"
+                        && has_non_draft_talk;
+                    assert_eq!(
+                        can_view_public_speaker_avatar(
+                            user_status,
+                            avatar_status,
+                            has_non_draft_talk
+                        ),
+                        expected,
+                        "avatar {user_status:?} {avatar_status} {has_non_draft_talk}"
+                    );
+                }
             }
         }
     }
@@ -938,6 +1080,55 @@ mod tests {
                         !is_last_active_admin,
                         "role={role:?} status={status:?} count={count}"
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn viewer_announcement_audiences_truth_table() {
+        let statuses = [
+            ("attendee", "pending"),
+            ("attendee", "waitlisted"),
+            ("attendee", "registered"),
+            ("attendee", "rejected"),
+            ("attendee", "cancelled"),
+            ("speaker", "pending"),
+            ("speaker", "revision_requested"),
+            ("speaker", "approved"),
+            ("speaker", "rejected"),
+            ("speaker", "cancelled"),
+            ("speaker", "revoked"),
+        ];
+
+        for role in ROLES {
+            for account_status in STATUSES {
+                let a = actor(7, role, account_status);
+                for ev_status in EVENT_STATUSES {
+                    for part in [None].into_iter().chain(statuses.iter().copied().map(Some)) {
+                        let got = viewer_announcement_audiences(&a, ev_status, part);
+                        let expected = if account_status != AccountStatus::Active {
+                            None
+                        } else if role == Role::Admin {
+                            Some(ALL_ANNOUNCEMENT_AUDIENCES)
+                        } else if ev_status == EventStatus::Draft {
+                            None
+                        } else {
+                            match part {
+                                Some(("attendee", "registered")) => {
+                                    Some(ATTENDEE_ANNOUNCEMENT_AUDIENCES)
+                                }
+                                Some(("speaker", "approved")) => {
+                                    Some(SPEAKER_ANNOUNCEMENT_AUDIENCES)
+                                }
+                                _ => None,
+                            }
+                        };
+                        assert_eq!(
+                            got, expected,
+                            "role={role:?} account_status={account_status:?} ev_status={ev_status:?} part={part:?}"
+                        );
+                    }
                 }
             }
         }

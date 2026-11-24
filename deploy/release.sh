@@ -17,11 +17,11 @@
 #                (set SMOKE_EMAIL and SMOKE_PASSWORD to also test a login).
 # --minio        enable bundled MinIO object storage (`--profile minio`), overriding STORAGE_PROVIDER.
 # --s3           use external S3-compatible object storage (no bundled MinIO), overriding STORAGE_PROVIDER.
-# --maintenance  stop `api` and `worker`, fail closed if app sessions remain in `pg_stat_activity`,
+# --maintenance  stop `api`, `worker`, and `scheduler`, fail closed if app sessions remain in `pg_stat_activity`,
 #                create a verified pre-migration `pg_dump`, run `m5_gate.sh verify`, then migrate.
 #
 # Standard (zero-downtime backward-compatible migrations):
-#   1. build and tag the image by commit SHA        4. restart worker (graceful stop, new image)
+#   1. build and tag the image by commit SHA        4. restart worker and scheduler (graceful stop, new image)
 #   2. verify no non-compat migrations pending      5. restart api, wait for /_readiness
 #      then migrate as app_owner & harden grants    6. smoke test through the proxy
 #   3. doctor --environment production
@@ -187,13 +187,13 @@ if [ "$maintenance" != 1 ] && [ -n "$pending_non_compat" ]; then
 fi
 
 if [ "$maintenance" = 1 ]; then
-  log "2a/6 maintenance stop-then-migrate: stopping api and worker cleanly (timeout=${stop_timeout}s)"
-  compose stop -t "$stop_timeout" api worker
-  compose rm -sf api worker >/dev/null 2>&1 || true
+  log "2a/6 maintenance stop-then-migrate: stopping api, worker, and scheduler cleanly (timeout=${stop_timeout}s)"
+  compose stop -t "$stop_timeout" api worker scheduler
+  compose rm -sf api worker scheduler >/dev/null 2>&1 || true
 
-  running_apps="$(compose ps -q --status running api worker 2>/dev/null || true)"
+  running_apps="$(compose ps -q --status running api worker scheduler 2>/dev/null || true)"
   if [ -n "$running_apps" ]; then
-    echo "maintenance FAILED CLOSED: api/worker containers remain running before migrate: $running_apps" >&2
+    echo "maintenance FAILED CLOSED: api/worker/scheduler containers remain running before migrate: $running_apps" >&2
     exit 1
   fi
 
@@ -263,8 +263,8 @@ fi
 log "3/6 doctor --environment production"
 compose run --rm --no-deps doctor
 
-log "4/6 restart worker (exactly one replica)"
-compose up -d --no-deps --force-recreate worker
+log "4/6 restart worker and scheduler"
+compose up -d --no-deps --force-recreate worker scheduler
 
 if [ "$storage_provider" = s3 ]; then
   # Stop any previously running bundled MinIO services when switching back to external S3 (keeps miniodata volume intact).

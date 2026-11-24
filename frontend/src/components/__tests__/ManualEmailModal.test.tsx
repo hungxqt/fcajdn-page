@@ -27,7 +27,7 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
   });
 
   it('exposes all operational and preview email types including speaker_submission_revision_requested, validates preconditions, dispatches Auth/Single/Audience emails, and runs CSP-safe Preview/Test-send', async () => {
-    expect(MANUAL_EMAIL_CATALOG).toHaveLength(15);
+    expect(MANUAL_EMAIL_CATALOG).toHaveLength(18);
     for (const notifType of EMAIL_NOTIFICATION_TYPES) {
       expect(MANUAL_EMAIL_CATALOG.some((item) => item.value === notifType)).toBe(true);
     }
@@ -171,7 +171,7 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
     );
 
     const selectType = screen.getByLabelText(/Operational email type/i) as HTMLSelectElement;
-    expect(selectType.querySelectorAll('option')).toHaveLength(15);
+    expect(selectType.querySelectorAll('option')).toHaveLength(16);
     expect(selectType.querySelectorAll('optgroup')).toHaveLength(3);
     expect(
       selectType.querySelector('option[value="speaker_submission_revision_requested"]'),
@@ -254,10 +254,10 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
       submission_id: 'sub-rev-42',
     });
 
-    // 3. Switch to Tab 2: Preview & Test Send (every live ManualEmailKind option)
+    // 3. Switch to Tab 2: Preview & Test Send (every live + previewOnly ManualEmailKind option)
     fireEvent.click(screen.getByRole('tab', { name: /Preview & test send/i }));
     const previewTypeSelect = screen.getByLabelText(/Email template to test/i) as HTMLSelectElement;
-    expect(previewTypeSelect.querySelectorAll('option')).toHaveLength(15);
+    expect(previewTypeSelect.querySelectorAll('option')).toHaveLength(18);
     expect(previewTypeSelect.querySelectorAll('optgroup')).toHaveLength(3);
     expect(
       previewTypeSelect.querySelector('option[value="speaker_submission_revision_requested"]'),
@@ -311,7 +311,10 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
         notification_type: 'event_reminder_24h',
         status: 'sent',
         attempts: 1,
+        last_error_code: null,
         last_error: null,
+        event: null,
+        failed_at: null,
         skipped_reason: null,
         created_at: '2026-11-18T01:00:00Z',
         sent_at: '2026-11-18T01:00:05Z',
@@ -322,7 +325,10 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
         notification_type: 'event_published',
         status: 'skipped',
         attempts: 0,
+        last_error_code: null,
         last_error: null,
+        event: null,
+        failed_at: null,
         skipped_reason: 'unsubscribed',
         created_at: '2026-11-18T02:00:00Z',
         sent_at: null,
@@ -333,7 +339,10 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
         notification_type: 'event_cancelled',
         status: 'failed',
         attempts: 3,
+        last_error_code: 'smtp_421',
         last_error: 'SMTP 421 temporary failure',
+        event: null,
+        failed_at: '2026-11-18T03:05:00Z',
         skipped_reason: null,
         created_at: '2026-11-18T03:00:00Z',
         sent_at: null,
@@ -344,7 +353,10 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
         notification_type: 'speaker_submission_revision_requested',
         status: 'pending',
         attempts: 0,
+        last_error_code: null,
         last_error: null,
+        event: null,
+        failed_at: null,
         skipped_reason: null,
         created_at: '2026-11-18T04:00:00Z',
         sent_at: null,

@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Clock, Download, FileText } from 'lucide-react';
+import { Clock, Download, ExternalLink, FileText } from 'lucide-react';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
 import { Badge, Card } from '../../../components/ui/Card';
@@ -10,6 +10,7 @@ import {
   submissionStatusBadgeTone,
   submissionStatusLabel,
 } from '../../../lib/format';
+import { toSafeHttpsHref } from '../../../lib/validation';
 import type { SubmissionDetailController } from './useSubmissionDetailPage';
 import type { SubmissionDetailDerived } from './derived';
 
@@ -88,6 +89,33 @@ export function SubmissionOverview({
           <div className="text-xs font-semibold text-subtle uppercase">Speaker applicant</div>
           <div className="font-semibold mt-1">{submission.applicant.name}</div>
           <div className="text-sm text-muted">{submission.applicant.email}</div>
+          {submission.applicant.headline ? (
+            <div className="text-sm text-subtle mt-1">{submission.applicant.headline}</div>
+          ) : null}
+          {(() => {
+            const links = [
+              { key: 'github', label: 'GitHub', href: toSafeHttpsHref(submission.applicant.github_url) },
+              { key: 'linkedin', label: 'LinkedIn', href: toSafeHttpsHref(submission.applicant.linkedin_url) },
+              { key: 'website', label: 'Website', href: toSafeHttpsHref(submission.applicant.website_url) },
+            ].filter((item): item is { key: string; label: string; href: string } => Boolean(item.href));
+            if (links.length === 0) return null;
+            return (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {links.map((item) => (
+                  <a
+                    key={item.key}
+                    href={item.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full border border-solid border-border-hairline bg-surface-base px-2.5 py-0.5 text-xs font-medium text-text-strong no-underline hover:border-border-strong hover:underline"
+                  >
+                    <span>{item.label}</span>
+                    <ExternalLink size={12} aria-hidden="true" />
+                  </a>
+                ))}
+              </div>
+            );
+          })()}
         </div>
         <div className="text-xs text-subtle tabular-nums">
           <div>Submitted at: {formatEventDateTime(submission.submitted_at)}</div>
@@ -106,10 +134,18 @@ export function SubmissionOverview({
         </div>
 
         <div>
-          <div className="text-xs font-semibold text-subtle uppercase">Speaker bio</div>
+          <div className="text-xs font-semibold text-subtle uppercase">Speaker bio (talk proposal)</div>
           <p className="mt-1 pre-line m-0">
             {submission.speaker_bio || 'Not provided.'}
           </p>
+          {submission.applicant.bio ? (
+            <div className="mt-3">
+              <div className="text-xs font-semibold text-subtle uppercase">Default speaker profile bio</div>
+              <p className="mt-1 pre-line text-sm text-muted m-0">
+                {submission.applicant.bio}
+              </p>
+            </div>
+          ) : null}
         </div>
 
         {submission.tags.length > 0 ? (

@@ -197,6 +197,7 @@ async fn api62_api63_api64_defaults_authz_and_cache_control() {
             vec![
                 "require_email_ownership_for_event_emails",
                 "require_email_ownership_for_password_reset",
+                "require_mfa_for_admins",
             ]
         );
         assert_eq!(
@@ -204,6 +205,7 @@ async fn api62_api63_api64_defaults_authz_and_cache_control() {
             json!({
                 "require_email_ownership_for_password_reset": true,
                 "require_email_ownership_for_event_emails": true,
+                "require_mfa_for_admins": false,
             })
         );
 
@@ -220,16 +222,23 @@ async fn api62_api63_api64_defaults_authz_and_cache_control() {
                 "avatar",
                 "avatar_version",
                 "created_at",
+                "default_speaker_bio",
                 "email",
                 "email_ownership",
                 "email_verified",
+                "github_url",
+                "headline",
                 "id",
+                "linkedin_url",
+                "mfa_enabled",
+                "mfa_enabled_at",
                 "name",
                 "pending_email_change",
                 "profile",
                 "role",
                 "status",
                 "verification",
+                "website_url",
             ]
         );
 
@@ -270,6 +279,7 @@ async fn api62_api63_api64_defaults_authz_and_cache_control() {
             json!({
                 "require_email_ownership_for_password_reset": true,
                 "require_email_ownership_for_event_emails": true,
+                "require_mfa_for_admins": false,
                 "updated_at": null,
                 "updated_by_user_id": null,
                 "recent_audits": [],
@@ -427,6 +437,7 @@ async fn api63_validation_noop_audits_all_combinations_and_secret_hygiene() {
                 json!({
                     "require_email_ownership_for_password_reset": exp_reset,
                     "require_email_ownership_for_event_emails": exp_event,
+                    "require_mfa_for_admins": false,
                 })
             );
         }

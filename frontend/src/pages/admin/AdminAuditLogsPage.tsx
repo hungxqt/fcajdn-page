@@ -34,6 +34,7 @@ import {
   toDatetimeLocalValue,
   toIsoUtcOrNull,
 } from "../../lib/format";
+import { useDocumentTitle } from "../../lib/useDocumentTitle";
 import type {
   AdminAuditAction,
   AdminAuditLogView,
@@ -164,6 +165,7 @@ function formatMetadataEntries(
 }
 
 export function AdminAuditLogsPage() {
+  useDocumentTitle("Admin audit logs");
   const [searchParams, setSearchParams] = useSearchParams();
   const actionParam = searchParams.get("action") || "";
   const targetTypeParam = searchParams.get("target_type") || "";

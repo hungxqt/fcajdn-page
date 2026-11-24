@@ -23,10 +23,18 @@ type ProfileForm = {
   facebook_url: string;
 };
 
+function asOccupationStatus(v: string | null | undefined): OccupationStatus | '' {
+  return v === 'student' || v === 'working' ? v : '';
+}
+
+function asCloudExperienceBand(v: string | null | undefined): CloudExperienceBand | '' {
+  return v === 'lt_1' || v === '1_3' || v === '3_5' || v === 'gt_5' ? v : '';
+}
+
 const initialProfile = (user: UserView): ProfileForm => ({
-  occupation_status: user.profile?.occupation_status ?? '',
+  occupation_status: asOccupationStatus(user.profile?.occupation_status),
   school_name: user.profile?.school_name ?? '',
-  cloud_experience_band: user.profile?.cloud_experience_band ?? '',
+  cloud_experience_band: asCloudExperienceBand(user.profile?.cloud_experience_band),
   job_title: user.profile?.job_title ?? '',
   company_name: user.profile?.company_name ?? '',
   linkedin_url: user.profile?.linkedin_url ?? '',

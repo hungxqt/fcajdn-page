@@ -33,6 +33,7 @@ mod scheduler_config;
 mod security_fixes;
 mod speaker_submissions;
 mod submission_files;
+mod totp_mfa;
 pub(crate) mod v17_kit;
 mod vietnamese_search;
 
@@ -40,7 +41,12 @@ pub mod tickets;
 
 pub mod admin_check_ins;
 pub mod admin_user_attendance;
+pub mod batch_registrations_review;
 pub mod event_calendar_ics;
 pub mod feedback;
 pub mod lifecycle_emails;
 pub mod program_agenda_and_slides;
+
+pub mod announcements;
+pub mod seo;
+pub mod speakers;

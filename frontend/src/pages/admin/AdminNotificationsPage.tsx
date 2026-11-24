@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAdminMobileLayout } from "../../components/admin/useAdminMobileLayout";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { MailPlus, RotateCw } from "lucide-react";
 import { ManualEmailModal } from "../../components/admin/ManualEmailModal";
 import {
@@ -33,6 +33,7 @@ import {
   emailSkippedReasonLabel,
   formatEventDateTime,
 } from "../../lib/format";
+import { useDocumentTitle } from "../../lib/useDocumentTitle";
 import type { AdminEmailView, ListResponse } from "../../types/api";
 
 function EmailStatus({ row }: { row: AdminEmailView }) {
@@ -52,6 +53,7 @@ function EmailStatus({ row }: { row: AdminEmailView }) {
 }
 
 export function AdminNotificationsPage() {
+  useDocumentTitle("Email notifications");
   const [searchParams, setSearchParams] = useSearchParams();
   const status = searchParams.get("status") || "all";
   const notificationType = searchParams.get("notification_type") || "";
@@ -242,14 +244,27 @@ export function AdminNotificationsPage() {
                   }
                   details={
                     <div className="ui-flex-col ui-gap-2">
+                      {row.event ? (
+                        <div>
+                          Event:{" "}
+                          <Link
+                            to={`/admin/events/${encodeURIComponent(row.event.id)}`}
+                            className="underline underline-offset-4"
+                          >
+                            {row.event.title}
+                          </Link>
+                        </div>
+                      ) : null}
                       <div>
                         {row.skipped_reason
                           ? (emailSkippedReasonLabel(row.skipped_reason) ??
                             row.skipped_reason)
-                          : (row.last_error ?? "No error.")}
+                          : row.last_error_code
+                            ? `${row.last_error_code}: ${row.last_error ?? "Error"}`
+                            : (row.last_error ?? "No error.")}
                       </div>
                       <div className="font-mono">
-                        {formatEventDateTime(row.sent_at || row.created_at)}
+                        {formatEventDateTime(row.sent_at ?? row.failed_at ?? row.created_at)}
                       </div>
                     </div>
                   }
@@ -277,6 +292,7 @@ export function AdminNotificationsPage() {
                   <TableRow>
                     <TableHead>Recipient</TableHead>
                     <TableHead>Type</TableHead>
+                    <TableHead>Event</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead>Attempts</TableHead>
                     <TableHead>Error / skip reason</TableHead>
@@ -296,6 +312,18 @@ export function AdminNotificationsPage() {
                       >
                         {emailNotificationTypeLabel(row.notification_type)}
                       </TableCell>
+                      <TableCell className="whitespace-normal text-xs">
+                        {row.event ? (
+                          <Link
+                            to={`/admin/events/${encodeURIComponent(row.event.id)}`}
+                            className="font-medium underline underline-offset-4"
+                          >
+                            {row.event.title}
+                          </Link>
+                        ) : (
+                          <span className="text-text-muted">—</span>
+                        )}
+                      </TableCell>
                       <TableCell>
                         <EmailStatus row={row} />
                       </TableCell>
@@ -303,13 +331,29 @@ export function AdminNotificationsPage() {
                         {row.attempts}
                       </TableCell>
                       <TableCell className="whitespace-normal text-xs">
-                        {row.skipped_reason
-                          ? (emailSkippedReasonLabel(row.skipped_reason) ??
-                            row.skipped_reason)
-                          : (row.last_error ?? "—")}
+                        {row.skipped_reason || row.last_error_code || row.last_error ? (
+                          <div className="ui-flex ui-flex-col ui-gap-1">
+                            {row.skipped_reason ? (
+                              <Badge tone="neutral">
+                                {emailSkippedReasonLabel(row.skipped_reason) ??
+                                  row.skipped_reason}
+                              </Badge>
+                            ) : null}
+                            {row.last_error_code ? (
+                              <Badge tone="outline" className="font-mono">
+                                {row.last_error_code}
+                              </Badge>
+                            ) : null}
+                            {row.last_error ? (
+                              <span className="text-status-error-text">{row.last_error}</span>
+                            ) : null}
+                          </div>
+                        ) : (
+                          "—"
+                        )}
                       </TableCell>
                       <TableCell className="whitespace-normal font-mono text-xs text-text-muted">
-                        {formatEventDateTime(row.sent_at || row.created_at)}
+                        {formatEventDateTime(row.sent_at ?? row.failed_at ?? row.created_at)}
                       </TableCell>
                       <TableCell>
                         {canRetry(row) ? (

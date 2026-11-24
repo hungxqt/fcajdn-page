@@ -20,6 +20,7 @@ import {
   submissionStatusBadgeTone,
 } from '../../lib/format';
 import { updateMySubmissionSlideSharing } from '../../lib/submissionFilesApi';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { EventView, SpeakerSubmissionView, SubmissionPayload } from '../../types/api';
 
 function submissionStatusLabel(effectiveStatus: string): string {
@@ -40,6 +41,10 @@ export function MySubmissionDetailPage() {
   const { submissionId } = useParams<{ submissionId: string }>();
 
   const [submission, setSubmission] = useState<SpeakerSubmissionView | null>(null);
+  useDocumentTitle(
+    submission ? `${submission.topic_title} — My submission` : null,
+    { fallbackTitle: 'My speaker submission' },
+  );
   const [eventInfo, setEventInfo] = useState<EventView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);

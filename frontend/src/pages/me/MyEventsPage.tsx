@@ -9,6 +9,7 @@ import { EmptyState } from '../../components/ui/Feedback';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/shadcn/tabs';
 import { MAX_PAGES, useMyEvents } from '../../hooks/useMyEvents';
 import { splitMyEvents, type MyEvent } from '../../lib/myEvents';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
 type MyEventsTab = 'upcoming' | 'past';
 
@@ -24,6 +25,7 @@ function EventList({ entries, past, label }: { entries: MyEvent[]; past: boolean
 
 /** "My events": one card per event the member applied to, registered for or speaks at. */
 export function MyEventsPage() {
+  useDocumentTitle('My events');
   const [searchParams, setSearchParams] = useSearchParams();
   const tab: MyEventsTab = searchParams.get('tab') === 'past' ? 'past' : 'upcoming';
   const { entries, loading, error, truncated, loadedAt, reload } = useMyEvents();

@@ -233,6 +233,7 @@ pub enum AuditPayload {
     PolicyEmailOwnershipUpdated {
         reset_change: Option<(bool, bool)>,
         event_change: Option<(bool, bool)>,
+        mfa_change: Option<(bool, bool)>,
     },
 }
 
@@ -357,6 +358,7 @@ impl AuditPayload {
             Self::PolicyEmailOwnershipUpdated {
                 reset_change,
                 event_change,
+                mfa_change,
             } => {
                 let mut changes = Map::new();
                 if let Some((from, to)) = reset_change {
@@ -368,6 +370,12 @@ impl AuditPayload {
                 if let Some((from, to)) = event_change {
                     changes.insert(
                         "require_email_ownership_for_event_emails".to_string(),
+                        json!({ "from": from, "to": to }),
+                    );
+                }
+                if let Some((from, to)) = mfa_change {
+                    changes.insert(
+                        "require_mfa_for_admins".to_string(),
                         json!({ "from": from, "to": to }),
                     );
                 }
@@ -542,6 +550,7 @@ mod tests {
             AuditPayload::PolicyEmailOwnershipUpdated {
                 reset_change: Some((true, false)),
                 event_change: None,
+                mfa_change: Some((false, true)),
             },
             AuditPayload::EventFinalized {
                 reject_all_pending: true,

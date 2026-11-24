@@ -23,6 +23,7 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     id: 'ev-1',
     title: 'Rust Summit Hanoi',
     description: 'Chi tiết sự kiện',
+    selection_criteria_note: null,
     status: 'published',
     starts_at: '2026-12-20T02:00:00Z',
     ends_at: '2026-12-20T09:00:00Z',
@@ -36,7 +37,13 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     capacity: 100,
     registered_count: 10,
     seats_remaining: 90,
+    registration_opens_at: null,
     registration_closes_at: null,
+    registration_window: {
+      opens_at: null,
+      closes_at: null,
+      is_open: true,
+    },
     speaker_application_window: {
       enabled: true,
       closes_at: null,
@@ -52,7 +59,12 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     cancellation_reason: null,
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-17T08:00:00Z',
-    viewer: { participation: null, can_manage: true },
+    viewer: {
+      participation: null,
+      attendee_participation: null,
+      speaker_participation: null,
+      can_manage: true,
+    },
     ...overrides,
   };
 }
@@ -138,6 +150,7 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
         ...makeEvent({ banner_version: '3', banner: makeBanner({ id: 'ban-new', width: 1600, height: 900 }) }),
         venue_capacity_limit: 100,
         pending_application_count: 0,
+        stale_pending_count: 0,
         finalized_at: null,
       };
       return new Response(JSON.stringify(nextEvent), { status: 200 });
@@ -183,12 +196,14 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
       ...makeEvent({ banner_version: '5', banner: makeBanner({ id: 'ban-5' }) }),
       venue_capacity_limit: 100,
       pending_application_count: 0,
+      stale_pending_count: 0,
       finalized_at: null,
     };
     const deletedEvent: AdminEventView = {
       ...makeEvent({ banner_version: '6', banner: null }),
       venue_capacity_limit: 100,
       pending_application_count: 0,
+      stale_pending_count: 0,
       finalized_at: null,
     };
 

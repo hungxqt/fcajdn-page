@@ -7,6 +7,8 @@ import { AvatarEditor } from '../../components/account/AvatarEditor';
 import { DeactivateAccountSection } from '../../components/account/DeactivateAccountSection';
 import { EmailChangeSection } from '../../components/account/EmailChangeSection';
 import { EmailOwnershipSection } from '../../components/account/EmailOwnershipSection';
+import { SpeakerProfileCard } from '../../components/account/SpeakerProfileCard';
+import { TotpMfaSection } from '../../components/account/TotpMfaSection';
 import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
 import { Button } from '../../components/ui/Button';
@@ -18,6 +20,7 @@ import { useAuth } from '../../context/AuthContext';
 import { apiFetch, getMyEmailOwnershipPolicy } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateName, validatePassword } from '../../lib/validation';
 import type {
   EmailOwnershipPolicyView,
@@ -33,6 +36,9 @@ export function AccountPage() {
   const [searchParams] = useSearchParams();
   const { hash } = useLocation();
   const hasUser = Boolean(user);
+
+  useDocumentTitle('Account settings');
+
   useEffect(() => {
     if (hash && hasUser) document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: 'start' });
   }, [hash, hasUser]);
@@ -267,6 +273,11 @@ export function AccountPage() {
       </Card>
       <ApplicantProfileSection incomplete={searchParams.get('incomplete') === '1'} next={searchParams.get('next')} />
       <AvatarEditor />
+      <SpeakerProfileCard
+        key={user?.id ?? 'anon'}
+        user={user}
+        onUserUpdated={setUserDirectly}
+      />
       </section>
 
       <section id="email-settings" aria-labelledby="email-settings-title" className="account-group">
@@ -370,6 +381,7 @@ export function AccountPage() {
 
       <section id="security" aria-labelledby="security-title" className="account-group">
         <h2 id="security-title" className="account-group-title">Security</h2>
+      <TotpMfaSection />
       <Card>
         <h3 className="section-title">Change password</h3>
         <form className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleChangePassword} noValidate>

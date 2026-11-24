@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useAdminMobileLayout } from "../../components/admin/useAdminMobileLayout";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import {
@@ -28,6 +29,7 @@ import {
 } from "../../lib/api";
 import { getFriendlyErrorMessage } from "../../lib/errors";
 import { formatEventDateTime } from "../../lib/format";
+import { useDocumentTitle } from "../../lib/useDocumentTitle";
 import type {
   AdminEmailOwnershipSettingsView,
   EmailOwnershipPolicyKey,
@@ -38,18 +40,23 @@ const SETTING_LABELS: Record<EmailOwnershipPolicyKey, string> = {
     "Require email verification for password recovery",
   require_email_ownership_for_event_emails:
     "Require email verification to receive event notifications",
+  require_mfa_for_admins:
+    "Require two-factor authentication (2FA) for admins",
 };
 const SETTING_DESCRIPTIONS: Record<EmailOwnershipPolicyKey, string> = {
   require_email_ownership_for_password_reset:
     "When on, only active, verified accounts that have proven email ownership can reset their password by email.",
   require_email_ownership_for_event_emails:
     "When on, event emails are sent only to eligible accounts that have proven email ownership.",
+  require_mfa_for_admins:
+    "When on, every admin account must enable two-factor authentication (TOTP) before accessing the admin area. The last active MFA-enabled admin cannot disable 2FA or be demoted.",
 };
 function formatToggleTransition(oldValue: boolean, newValue: boolean): string {
   return `${oldValue ? "On" : "Off"} → ${newValue ? "On" : "Off"}`;
 }
 
 export function AdminSettingsPage() {
+  useDocumentTitle("Settings");
   const { refreshUser } = useAuth();
   const [settings, setSettings] =
     useState<AdminEmailOwnershipSettingsView | null>(null);
@@ -59,6 +66,7 @@ export function AdminSettingsPage() {
     null,
   );
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [callerMfaRequired, setCallerMfaRequired] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const mobile = useAdminMobileLayout();
   const reqSeqRef = useRef(0);
@@ -116,6 +124,7 @@ export function AdminSettingsPage() {
     inFlightRef.current = true;
     setSavingKey(key);
     setSaveError(null);
+    setCallerMfaRequired(false);
     setSaveSuccess(null);
     const nextValue = !settings[key];
     try {
@@ -128,7 +137,11 @@ export function AdminSettingsPage() {
         `Updated "${SETTING_LABELS[key]}" to ${updated[key] ? "On" : "Off"}.`,
       );
     } catch (err) {
-      setSaveError(getFriendlyErrorMessage(err));
+      if (err instanceof ApiError && err.code === "caller_mfa_required_first") {
+        setCallerMfaRequired(true);
+      } else {
+        setSaveError(getFriendlyErrorMessage(err));
+      }
       if (err instanceof ApiError && err.status === 403)
         await refreshUser().catch(() => {});
     } finally {
@@ -165,12 +178,14 @@ export function AdminSettingsPage() {
     );
 
   const renderSetting = (key: EmailOwnershipPolicyKey) => {
-    const enabled = settings[key];
+    const enabled = Boolean(settings[key]);
     const saving = savingKey === key;
     const settingId =
       key === "require_email_ownership_for_password_reset"
         ? "setting-password-reset"
-        : "setting-event-emails";
+        : key === "require_email_ownership_for_event_emails"
+          ? "setting-event-emails"
+          : "setting-admin-mfa";
     return (
       <Card key={key} className="ui-flex-col ui-gap-4">
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] ui-gap-4">
@@ -232,12 +247,12 @@ export function AdminSettingsPage() {
             the password of that account, even if email ownership has never been
             verified.
           </Alert>
-        ) : (
+        ) : key === "require_email_ownership_for_event_emails" ? (
           <p className="ui-m-0 text-sm text-text-muted">
             Emails that were skipped earlier are not resent automatically when
             the setting changes.
           </p>
-        )}
+        ) : null}
       </Card>
     );
   };
@@ -246,7 +261,7 @@ export function AdminSettingsPage() {
     <AdminPage>
       <AdminPageHeader
         title="Settings"
-        description="Manage two independent email ownership policies. Changes are saved centrally and take effect immediately."
+        description="Manage security and email ownership verification policies. Changes are saved centrally and take effect immediately."
         meta={
           settings.updated_at ? (
             <>
@@ -256,6 +271,22 @@ export function AdminSettingsPage() {
           ) : undefined
         }
       />
+      {callerMfaRequired ? (
+        <Alert
+          tone="warning"
+          title="Enable 2FA on your account first"
+          action={
+            <Button asChild size="sm" variant="secondary">
+              <Link to="/settings/notifications#mfa-security">
+                Set up 2FA now
+              </Link>
+            </Button>
+          }
+        >
+          You must enable two-factor authentication (2FA) on your own admin
+          account before requiring it for all admins.
+        </Alert>
+      ) : null}
       {saveError ? (
         <Alert tone="destructive" title="Could not save settings">
           {saveError}
@@ -264,6 +295,7 @@ export function AdminSettingsPage() {
       {saveSuccess ? <Alert tone="success">{saveSuccess}</Alert> : null}
       {renderSetting("require_email_ownership_for_password_reset")}
       {renderSetting("require_email_ownership_for_event_emails")}
+      {renderSetting("require_mfa_for_admins")}
       {settings.recent_audits.length > 0 ? (
         <section className="ui-flex-col ui-gap-4">
           <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">

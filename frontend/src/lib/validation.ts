@@ -93,3 +93,80 @@ export function validateReviewNote(note: string, required: boolean): string | nu
   }
   return null;
 }
+
+export const HEADLINE_MAX_LENGTH = 160;
+export const SPEAKER_BIO_MAX_LENGTH = 2000;
+export const PROFILE_URL_MAX_LENGTH = 512;
+
+export function validateHeadline(value: string): string | null {
+  if (value.includes('\0')) {
+    return 'Headline contains an invalid character.';
+  }
+  const trimmed = value.trim();
+  if (trimmed && countChars(trimmed) > HEADLINE_MAX_LENGTH) {
+    return `Headline must be no more than ${HEADLINE_MAX_LENGTH} characters.`;
+  }
+  return null;
+}
+
+export function validateSpeakerBio(value: string): string | null {
+  if (value.includes('\0')) {
+    return 'Speaker bio contains an invalid character.';
+  }
+  const trimmed = value.trim();
+  if (trimmed && countChars(trimmed) > SPEAKER_BIO_MAX_LENGTH) {
+    return `Speaker bio must be no more than ${SPEAKER_BIO_MAX_LENGTH} characters.`;
+  }
+  return null;
+}
+
+/**
+ * Validates an optional external profile URL requiring strict `https://` scheme and max length 512.
+ * Empty / whitespace-only input is considered cleared (valid).
+ */
+export function validateHttpsProfileUrl(value: string, label = 'Link'): string | null {
+  if (value.includes('\0')) {
+    return `${label} contains an invalid character.`;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (countChars(trimmed) > PROFILE_URL_MAX_LENGTH) {
+    return `${label} must be no more than ${PROFILE_URL_MAX_LENGTH} characters.`;
+  }
+  if (/\s/.test(trimmed) || !/^https:\/\//i.test(trimmed)) {
+    return `${label} must be a valid URL starting with https://.`;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || !parsed.hostname) {
+      return `${label} must be a valid URL starting with https://.`;
+    }
+    return null;
+  } catch {
+    return `${label} must be a valid https:// URL.`;
+  }
+}
+
+/**
+ * Sanitizes external speaker profile URLs before rendering into `<a href>`.
+ * Returns `null` for non-https schemes (`http:`, `javascript:`, `data:`, malformed, or > 512 chars).
+ */
+export function toSafeHttpsHref(value: string | null | undefined): string | null {
+  if (typeof value !== 'string' || value.includes('\0')) return null;
+  const trimmed = value.trim();
+  if (!trimmed || countChars(trimmed) > PROFILE_URL_MAX_LENGTH || /\s/.test(trimmed)) {
+    return null;
+  }
+  if (!/^https:\/\//i.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || !parsed.hostname) {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}

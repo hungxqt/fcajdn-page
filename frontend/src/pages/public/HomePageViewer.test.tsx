@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import type { EventSummaryView, EventView, ListResponse } from '../../types/api';
+import type { EventSummaryView, EventView, ListResponse, ViewerParticipationView } from '../../types/api';
 import { HomePage } from './HomePage';
 
 vi.mock('../../context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u1', role: 'user' } }) }));
@@ -11,10 +11,11 @@ function event(over: Partial<EventSummaryView> = {}): EventSummaryView {
     id: 'event-1', title: 'Cloud Day', status: 'published',
     starts_at: '2026-12-20T02:00:00Z', ends_at: '2026-12-20T04:00:00Z', timezone: 'Asia/Ho_Chi_Minh',
     location: { type: 'in_person', venue_name: 'Hall A', venue_address: 'Da Nang', online_url: null },
-    capacity: 100, registered_count: null, seats_remaining: null, registration_closes_at: null,
-    registration_window: { closes_at: null, is_open: true },
+    capacity: 100, registered_count: null, seats_remaining: null, registration_opens_at: null, registration_closes_at: null,
+    registration_window: { opens_at: null, closes_at: null, is_open: true },
     speaker_application_window: { enabled: false, closes_at: null, is_open: false },
     speaker_materials_closes_at: null, max_speakers: null, approved_speaker_count: 0,
+    banner_version: '0', banner: null,
     published_at: '2026-11-01T00:00:00Z', cancelled_at: null, cancellation_reason: null,
     created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z',
     ...over,
@@ -31,9 +32,11 @@ function mockApi(featured: EventSummaryView, viewer: EventView['viewer']) {
   });
 }
 
-const attendee = (status: string): EventView['viewer'] => ({
-  participation: null, can_manage: false,
-  attendee_participation: { type: 'attendee', status, registration_id: 'r1', submission_id: null },
+const attendee = (status: ViewerParticipationView['status']): EventView['viewer'] => ({
+  participation: null,
+  can_manage: false,
+  speaker_participation: null,
+  attendee_participation: { type: 'attendee', status, effective_status: status, registration_id: 'r1', submission_id: null },
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -54,13 +57,15 @@ describe('HomePage featured card for a signed-in member', () => {
   });
 
   it('keeps Register now for a member with no application while applications are open', async () => {
-    mockApi(event(), { participation: null, can_manage: false });
+    mockApi(event(), { participation: null, attendee_participation: null, speaker_participation: null, can_manage: false });
     render(<MemoryRouter><HomePage /></MemoryRouter>);
     expect(await screen.findByRole('link', { name: 'Register now' })).toBeInTheDocument();
   });
 
   it('shows View event, not Register now, when applications are closed', async () => {
-    mockApi(event({ registration_window: { closes_at: null, is_open: false } }), { participation: null, can_manage: false });
+    mockApi(event({ registration_window: { opens_at: null, closes_at: null, is_open: false } }), {
+      participation: null, attendee_participation: null, speaker_participation: null, can_manage: false,
+    });
     render(<MemoryRouter><HomePage /></MemoryRouter>);
     expect(await screen.findByRole('link', { name: 'View event' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Register now' })).toBeNull();

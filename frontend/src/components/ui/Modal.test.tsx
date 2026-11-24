@@ -86,13 +86,17 @@ describe('Modal', () => {
     await waitFor(() => expect(opener).toHaveFocus());
   });
 
-  it('locks body scrolling while open', async () => {
+  it('opens as a native modal dialog without mutating body scroll attributes', async () => {
     const user = userEvent.setup();
     render(<ModalHarness />);
     await user.click(screen.getByRole('button', { name: 'Open dialog' }));
 
-    await waitFor(() => expect(document.body).toHaveAttribute('data-scroll-locked'));
+    const dialog = screen.getByRole('dialog', { name: 'Confirm action' });
+    expect(dialog.tagName).toBe('DIALOG');
+    expect(dialog).toHaveAttribute('open');
+    expect(document.body).not.toHaveAttribute('data-scroll-locked');
+
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(document.body).not.toHaveAttribute('data-scroll-locked'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 });

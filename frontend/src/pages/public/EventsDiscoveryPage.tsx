@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { CalendarDays, List, RotateCcw, Search } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { eventDateKey } from '@/lib/eventFormat';
+import { useDocumentTitle } from '@/lib/useDocumentTitle';
 import type { EventSummaryView, ListResponse, LocationType } from '@/types/api';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
@@ -72,6 +73,7 @@ function ListSkeleton() {
 export function EventsDiscoveryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const view: DiscoveryView = searchParams.get('view') === 'calendar' ? 'calendar' : 'list';
+  useDocumentTitle(view === 'calendar' ? 'Event calendar' : 'Browse events');
   const month = parseMonth(searchParams);
   const page = Math.max(1, Number(searchParams.get('page') || '1') || 1);
   const search = searchParams.get('q') || '';

@@ -451,6 +451,40 @@
   transition-timing-function: ease-out;
 }
 
+/* Native modal <dialog> overlays (top layer + CSS-only scroll containment; zero <style> tag injection). */
+dialog[data-slot="dialog-content"],
+dialog[data-slot="sheet-content"],
+dialog[data-slot="drawer-content"] {
+  max-width: none;
+  max-height: none;
+}
+
+dialog[data-slot="dialog-content"]:not([open]),
+dialog[data-slot="sheet-content"]:not([open]),
+dialog[data-slot="drawer-content"]:not([open]) {
+  display: none;
+}
+
+dialog[data-slot="dialog-content"] {
+  margin: auto;
+}
+
+dialog[data-slot="sheet-content"],
+dialog[data-slot="drawer-content"] {
+  margin: 0;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background-color: var(--color-glass-scrim);
+  backdrop-filter: blur(var(--blur-sm));
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
 @supports not (backdrop-filter: blur(1px)) {
   .glass,
   .glass-strong,
@@ -466,6 +500,7 @@
   .glass-dark,
   .glass-strong,
   .glass-scrim,
+  dialog::backdrop,
   [data-slot="select-content"] {
     backdrop-filter: none;
   }
@@ -486,6 +521,7 @@
   .glass-dark,
   .glass-strong,
   .glass-scrim,
+  dialog::backdrop,
   [data-slot="select-content"] {
     backdrop-filter: none;
   }
@@ -816,7 +852,7 @@
 .filter-select {
   appearance: none;
   padding-inline: var(--spacing-ext-16) calc(var(--spacing-ext-16) * 3);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23525252' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-image: url("/icons/chevron-down.svg");
   background-repeat: no-repeat;
   background-position: right var(--spacing-ext-16) center;
   background-size: var(--spacing-ext-16) var(--spacing-ext-16);

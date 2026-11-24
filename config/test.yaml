@@ -68,6 +68,11 @@ settings:
     password_reset_ttl_minutes: 30
     email_resend_cooldown_seconds: 60   # compared with *_requested_at, not *_sent_at
     auth_request_max_age_minutes: 60    # older auth jobs end without sending
+    # Fake, test-only 32-byte AES-256-GCM key (base64). Never use in production.
+    mfa_encryption_key: <%= get_env(name="MFA_ENCRYPTION_KEY", default="ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=") %>
+    mfa_issuer: "EventHub"
+    mfa_challenge_ttl_seconds: 300
+    mfa_setup_ttl_minutes: 30
   auth_email:
     # AuthEmailWorker uses Loco retry (register_with_retry_policy)
     max_retries: 3              # at most 4 runs in total
@@ -108,6 +113,7 @@ settings:
     requeue_after_seconds: 300        # sweep skips rows enqueued more recently than this
     sweep_batch_size: 500
     max_sends_per_second: 1000
+    smtp_burst: 1
     outbox_retention_days: 30
     email_retention_days: 180
     reminder_lead_hours: 24
@@ -128,6 +134,8 @@ settings:
     reason_max_length: 1000
     review_note_max_length: 1000
     max_applications_per_event: 5
+    max_batch_review: 50
+    default_stale_pending_hours: 48
   participation:
     pending_review_threshold_hours: 48
     max_venue_capacity: 100000
@@ -161,3 +169,12 @@ settings:
     test_allow_any_recipient: true
     test_max_per_window: 10
     test_window_seconds: 600
+  seo:
+    site_name: "FCAJ Da Nang"
+    default_title: "FCAJ Da Nang"
+    default_description: "Events, registration, and tickets for AWS First Cloud AI Journey Da Nang."
+    sitemap_max_events: 1000
+  announcements:
+    enabled: true
+    max_per_event_24h: 3
+    min_interval_seconds: 300

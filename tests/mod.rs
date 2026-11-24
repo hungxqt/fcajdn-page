@@ -6,4 +6,5 @@ mod security;
 mod services;
 mod support;
 mod tasks;
+mod ts_bindings;
 mod workers;

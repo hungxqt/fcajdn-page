@@ -7,8 +7,8 @@ const EXPERIENCE_LABELS: Record<CloudExperienceBand, string> = {
   gt_5: 'More than 5 years of cloud experience',
 };
 
-export function cloudExperienceLabel(band: CloudExperienceBand | null | undefined): string {
-  return band ? EXPERIENCE_LABELS[band] : 'Cloud experience not provided';
+export function cloudExperienceLabel(band: string | null | undefined): string {
+  return (band && band in EXPERIENCE_LABELS ? EXPERIENCE_LABELS[band as CloudExperienceBand] : undefined) ?? 'Cloud experience not provided';
 }
 
 export function occupationLabel(applicant: AdminRegistrationApplicantView): string {

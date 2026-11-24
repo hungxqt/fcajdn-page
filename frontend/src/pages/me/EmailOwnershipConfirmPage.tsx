@@ -8,8 +8,10 @@ import { useAuth } from '../../context/AuthContext';
 import { ApiError, confirmEmailOwnership } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
 export function EmailOwnershipConfirmPage() {
+  useDocumentTitle('Verify email ownership');
   const { user, refreshUser } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();

@@ -16,6 +16,7 @@ pub const SINGLETON_ID: i16 = 1;
 pub struct EmailOwnershipPolicy {
     pub require_email_ownership_for_password_reset: bool,
     pub require_email_ownership_for_event_emails: bool,
+    pub require_mfa_for_admins: bool,
 }
 
 impl Default for EmailOwnershipPolicy {
@@ -23,6 +24,7 @@ impl Default for EmailOwnershipPolicy {
         Self {
             require_email_ownership_for_password_reset: true,
             require_email_ownership_for_event_emails: true,
+            require_mfa_for_admins: false,
         }
     }
 }
@@ -45,6 +47,7 @@ impl Model {
             require_email_ownership_for_password_reset: self
                 .require_email_ownership_for_password_reset,
             require_email_ownership_for_event_emails: self.require_email_ownership_for_event_emails,
+            require_mfa_for_admins: self.require_mfa_for_admins,
         }
     }
 
@@ -78,8 +81,8 @@ impl Model {
         tx.execute_raw(Statement::from_string(
             DbBackend::Postgres,
             "INSERT INTO email_ownership_policies \
-             (id, require_email_ownership_for_password_reset, require_email_ownership_for_event_emails) \
-             VALUES (1, true, true) ON CONFLICT (id) DO NOTHING",
+             (id, require_email_ownership_for_password_reset, require_email_ownership_for_event_emails, require_mfa_for_admins) \
+             VALUES (1, true, true, false) ON CONFLICT (id) DO NOTHING",
         ))
         .await?;
 

@@ -15,7 +15,7 @@ use crate::{
     middleware::auth_security::AuthenticatedSession,
     models::{
         _entities::{user_sessions, users},
-        user_sessions as session_model,
+        email_ownership_policies, user_sessions as session_model,
     },
     services::{
         cookies::{self, CookieReadError},
@@ -118,6 +118,13 @@ where
         let current = CurrentUser::from_request_parts(parts, state).await?;
         if !current.actor.is_admin() {
             return Err(AppError::Forbidden.into());
+        }
+        let ctx = AppContext::from_ref(state);
+        let policy = email_ownership_policies::Model::load_effective(&ctx.db)
+            .await
+            .map_err(|e| Error::from(AppError::from(e)))?;
+        if policy.require_mfa_for_admins && current.user.mfa_enabled_at.is_none() {
+            return Err(AppError::AdminMfaEnrollmentRequired.into());
         }
         Ok(Self(current))
     }

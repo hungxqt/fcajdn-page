@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/Button';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch, ApiError } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { TicketView } from '../../types/api';
 import { AccountFrame } from '../../components/me/AccountFrame';
 
@@ -21,6 +22,10 @@ export function MyTicketPage() {
   const userId = user?.id ?? null;
 
   const [state, setState] = useState<TicketLoadState>({ status: 'loading' });
+  useDocumentTitle(
+    state.status === 'ready' ? `Event ticket: ${state.ticket.event.title}` : null,
+    { fallbackTitle: 'Event ticket' },
+  );
   const [revalidating, setRevalidating] = useState(false);
   const activeAbortRef = useRef<AbortController | null>(null);
   const reqSeqRef = useRef(0);

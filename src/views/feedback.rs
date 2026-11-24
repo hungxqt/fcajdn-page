@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use serde::Serialize;
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
@@ -21,17 +22,22 @@ use crate::{
 };
 
 /// 1..=5 star distribution object (`{ "1": n1, "2": n2, "3": n3, "4": n4, "5": n5 }`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 pub struct FeedbackDistributionView {
     #[serde(rename = "1")]
+    #[ts(type = "number")]
     pub one: i64,
     #[serde(rename = "2")]
+    #[ts(type = "number")]
     pub two: i64,
     #[serde(rename = "3")]
+    #[ts(type = "number")]
     pub three: i64,
     #[serde(rename = "4")]
+    #[ts(type = "number")]
     pub four: i64,
     #[serde(rename = "5")]
+    #[ts(type = "number")]
     pub five: i64,
 }
 
@@ -48,7 +54,7 @@ impl From<RatingDistribution> for FeedbackDistributionView {
 }
 
 /// Caller's own overall event feedback (`API-78`, `API-79`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct OwnEventFeedbackView {
     pub id: Uuid,
     pub overall_rating: i16,
@@ -71,7 +77,7 @@ impl OwnEventFeedbackView {
 }
 
 /// Caller's own session feedback (`API-78`, `API-80`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct OwnSessionFeedbackView {
     pub id: Uuid,
     pub submission_id: Uuid,
@@ -96,7 +102,7 @@ impl OwnSessionFeedbackView {
 }
 
 /// Response of `GET /api/v1/events/{event_id}/my-feedback` (`API-78`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct MyEventFeedbackStateView {
     pub event_id: Uuid,
     pub can_submit: bool,
@@ -131,7 +137,7 @@ impl MyEventFeedbackStateView {
 }
 
 /// Strictly anonymized speaker comment item (`API-81`): ONLY `rating` and `comment`!
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct AnonymizedSpeakerCommentView {
     pub rating: i16,
     pub comment: String,
@@ -147,10 +153,11 @@ impl From<AnonymizedSpeakerCommentRow> for AnonymizedSpeakerCommentView {
 }
 
 /// Response of `GET /api/v1/me/speaker-submissions/{id}/feedback-summary` (`API-81`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct SpeakerOwnFeedbackSummaryView {
     pub submission_id: Uuid,
     pub available: bool,
+    #[ts(type = "number")]
     pub rating_count: i64,
     pub average_rating: Option<f64>,
     pub distribution: FeedbackDistributionView,
@@ -173,8 +180,9 @@ impl From<SpeakerOwnFeedbackSummary> for SpeakerOwnFeedbackSummaryView {
 }
 
 /// Overall event rating block inside `AdminEventFeedbackSummaryView` (`API-82`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct AdminOverallFeedbackStatsView {
+    #[ts(type = "number")]
     pub rating_count: i64,
     pub average_rating: Option<f64>,
     pub distribution: FeedbackDistributionView,
@@ -191,17 +199,18 @@ impl From<RatingAggregate> for AdminOverallFeedbackStatsView {
 }
 
 /// Per-session rating breakdown inside `AdminEventFeedbackSummaryView` (`API-82`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct AdminSessionFeedbackStatsView {
     pub submission_id: Uuid,
     pub topic_title: String,
     pub speaker_name: String,
+    #[ts(type = "number")]
     pub rating_count: i64,
     pub average_rating: Option<f64>,
 }
 
 /// Response of `GET /api/v1/admin/events/{event_id}/feedback-summary` (`API-82`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct AdminEventFeedbackSummaryView {
     pub event_id: Uuid,
     pub registered_attendee_count: i32,
@@ -231,7 +240,7 @@ impl From<AdminEventFeedbackSummary> for AdminEventFeedbackSummaryView {
 }
 
 /// Submission brief inside `AdminFeedbackItemView` (`API-83`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct AdminFeedbackSubmissionBriefView {
     pub id: Uuid,
     pub topic_title: String,
@@ -239,16 +248,17 @@ pub struct AdminFeedbackSubmissionBriefView {
 }
 
 /// Attendee brief inside `AdminFeedbackItemView` (`API-83` — never exposes `email`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct AdminFeedbackAttendeeBriefView {
     pub id: Uuid,
     pub name: String,
 }
 
 /// One item of `GET /api/v1/admin/events/{event_id}/feedback` (`API-83`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 pub struct AdminFeedbackItemView {
     pub id: Uuid,
+    #[ts(type = "'event' | 'sessions'")]
     pub scope: &'static str,
     pub rating: i16,
     pub comment: Option<String>,

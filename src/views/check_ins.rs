@@ -2,6 +2,7 @@
 
 use loco_rs::{controller::views::pagination::PagerMeta, model::query::PageResponse};
 use serde::Serialize;
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
@@ -13,23 +14,25 @@ use crate::{
     views::common::rfc3339,
 };
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 pub struct CheckInParticipantView {
     pub name: String,
     #[serde(rename = "type")]
+    #[ts(type = "'attendee' | 'speaker'")]
     pub participation_type: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 pub struct CheckInActorView {
     pub id: Uuid,
     pub name: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 pub struct CheckInReceiptView {
     pub id: Uuid,
     pub checked_in_at: String,
+    #[ts(type = "'qr' | 'manual'")]
     pub method: &'static str,
     pub checked_in_by: CheckInActorView,
 }
@@ -37,8 +40,9 @@ pub struct CheckInReceiptView {
 /// Response body of `POST /api/v1/admin/events/{event_id}/check-ins` (`API-71`).
 ///
 /// Intentionally omits `Debug` so ticket codes and participant names cannot leak into logs.
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 pub struct CheckInResponseView {
+    #[ts(type = "'checked_in' | 'already_checked_in'")]
     pub result: &'static str,
     pub ticket_id: String,
     pub participant: CheckInParticipantView,
@@ -76,12 +80,13 @@ impl CheckInResponseView {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 pub struct CheckInHistoryItemView {
     pub id: Uuid,
     pub ticket_id: String,
     pub participant: CheckInParticipantView,
     pub checked_in_at: String,
+    #[ts(type = "'qr' | 'manual'")]
     pub method: &'static str,
     pub checked_in_by: CheckInActorView,
 }
@@ -110,10 +115,13 @@ impl CheckInHistoryItemView {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 pub struct CheckInSummaryView {
+    #[ts(type = "number")]
     pub checked_in_total: i64,
+    #[ts(type = "number")]
     pub checked_in_attendees: i64,
+    #[ts(type = "number")]
     pub checked_in_speakers: i64,
 }
 
@@ -128,9 +136,10 @@ impl From<CheckInSummary> for CheckInSummaryView {
 }
 
 /// Response body of `GET /api/v1/admin/events/{event_id}/check-ins` (`API-72`).
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
 pub struct CheckInHistoryResponse {
     pub data: Vec<CheckInHistoryItemView>,
+    #[ts(as = "crate::views::common::PageMeta")]
     pub meta: PagerMeta,
     pub summary: CheckInSummaryView,
 }

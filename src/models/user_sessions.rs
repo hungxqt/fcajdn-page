@@ -22,6 +22,8 @@ pub const REASON_EMAIL_CHANGED: &str = "email_changed";
 pub const REASON_ACCOUNT_DEACTIVATED: &str = "account_deactivated";
 pub const REASON_ACCOUNT_SUSPENDED: &str = "account_suspended";
 pub const REASON_ROLE_CHANGED: &str = "role_changed";
+pub const REASON_MFA_ENABLED: &str = "mfa_enabled";
+pub const REASON_MFA_DISABLED: &str = "mfa_disabled";
 
 pub const CLEANUP_BATCH_SIZE: i64 = 500;
 

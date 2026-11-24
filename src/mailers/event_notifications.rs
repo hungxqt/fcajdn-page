@@ -9,9 +9,23 @@
 // The statics hold embedded template directories and follow the starter's naming.
 #![allow(non_upper_case_globals)]
 
+use std::sync::{Arc, Mutex};
+
 use chrono::DateTime;
 use include_dir::{include_dir, Dir};
-use loco_rs::mailer::{Email, EmailHeaders, Mailer};
+use lettre::{
+    message::{
+        header::{self, HeaderName, HeaderValue},
+        MultiPart,
+    },
+    transport::smtp::{authentication::Credentials, extension::ClientId},
+    AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
+};
+use loco_rs::{
+    app::AppContext,
+    config::{MailerTls, SmtpMailer},
+    mailer::{Email, EmailHeaders, Mailer, DEFAULT_FROM_SENDER},
+};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use serde_json::json;
 use tera::{Context, Tera};
@@ -19,10 +33,17 @@ use uuid::Uuid;
 
 use crate::{
     errors::AppError,
-    models::email_notifications::{ApplicationDecision, SpeakerReviewDecision},
+    models::{
+        email_notifications::{ApplicationDecision, SpeakerReviewDecision},
+        event_announcements::AnnouncementAudience,
+    },
     services::unsubscribe_tokens,
     settings::AppSettings,
 };
+
+const HEADER_LIST_UNSUBSCRIBE: HeaderName = HeaderName::new_from_ascii_str("List-Unsubscribe");
+const HEADER_LIST_UNSUBSCRIBE_POST: HeaderName =
+    HeaderName::new_from_ascii_str("List-Unsubscribe-Post");
 
 static event_published: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_published");
@@ -50,12 +71,47 @@ static event_schedule_changed: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_schedule_changed");
 static event_reminder_24h: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_reminder_24h");
+static event_announcement: Dir<'_> =
+    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_announcement");
 static admin_finalize_reminder: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/admin_finalize_reminder");
 
 pub struct EventNotificationMailer {}
 
 impl Mailer for EventNotificationMailer {}
+
+/// Extra RFC 8058 transport headers attached only to opt-in marketing mails (`event_published`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExtraMailHeaders {
+    pub list_unsubscribe: Option<String>,
+    pub list_unsubscribe_post: Option<String>,
+}
+
+impl ExtraMailHeaders {
+    /// Returns `true` when no RFC 8058 extra headers are present.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.list_unsubscribe.is_none() && self.list_unsubscribe_post.is_none()
+    }
+}
+
+/// Rendered email plus optional RFC 8058 extra transport headers.
+#[derive(Debug, Clone)]
+pub struct OutboundEmail {
+    pub email: Email,
+    pub extra_headers: ExtraMailHeaders,
+}
+
+impl OutboundEmail {
+    /// Wrap a transactional or operational email with no RFC 8058 extra headers.
+    #[must_use]
+    pub fn plain(email: Email) -> Self {
+        Self {
+            email,
+            extra_headers: ExtraMailHeaders::default(),
+        }
+    }
+}
 
 /// Everything the `event_published` mail shows, already loaded from the database.
 #[derive(Debug)]
@@ -238,6 +294,26 @@ pub struct AdminFinalizeReminderMail<'a> {
     pub pending_count: i64,
 }
 
+/// Transactional organizer announcement broadcast (`event_announcement`, Wave 3 Finding 15).
+/// Never includes `online_url`; every interpolated value is HTML-escaped in `html.t`.
+#[derive(Debug)]
+pub struct EventAnnouncementMail<'a> {
+    pub to: &'a str,
+    pub recipient_name: &'a str,
+    pub email_pid: Uuid,
+    pub event_pid: Uuid,
+    pub event_title: &'a str,
+    pub starts_at: DateTimeWithTimeZone,
+    pub ends_at: DateTimeWithTimeZone,
+    pub timezone: &'a str,
+    pub location_type: &'a str,
+    pub venue_name: Option<&'a str>,
+    pub venue_address: Option<&'a str>,
+    pub audience: AnnouncementAudience,
+    pub announcement_subject: &'a str,
+    pub body_markdown: &'a str,
+}
+
 /// `<en-<pid>@<domain>>`, the header value (angle brackets included).
 #[must_use]
 pub fn message_id(settings: &AppSettings, email_pid: Uuid) -> String {
@@ -305,14 +381,14 @@ fn insert_my_event_urls(context: &mut Context, frontend: &str, event_pid: Uuid) 
 }
 
 impl EventNotificationMailer {
-    /// Render the `event_published` mail.
+    /// Render the `event_published` mail along with its RFC 8058 one-click unsubscribe headers.
     ///
     /// # Errors
     /// `AppError::Internal` when the timezone is unknown or a template fails to render.
-    pub fn build_event_published(
+    pub fn build_event_published_outbound(
         settings: &AppSettings,
         input: &EventPublishedMail<'_>,
-    ) -> Result<Email, AppError> {
+    ) -> Result<OutboundEmail, AppError> {
         let frontend = settings.frontend_url.trim_end_matches('/');
         let token = unsubscribe_tokens::issue(
             settings.notifications.unsubscribe_token_secret.expose(),
@@ -347,13 +423,58 @@ impl EventNotificationMailer {
             &format!("{frontend}/unsubscribe?token={token}"),
         );
 
-        render_from_dir(
+        let email = render_from_dir(
             settings,
             &event_published,
             &context,
             input.to,
             input.email_pid,
-        )
+        )?;
+        Ok(OutboundEmail {
+            email,
+            extra_headers: ExtraMailHeaders {
+                list_unsubscribe: Some(format!(
+                    "<{frontend}/api/v1/notification-preferences/unsubscribe-one-click?token={token}>"
+                )),
+                list_unsubscribe_post: Some("List-Unsubscribe=One-Click".to_string()),
+            },
+        })
+    }
+
+    /// Render the `event_published` mail.
+    ///
+    /// # Errors
+    /// `AppError::Internal` when the timezone is unknown or a template fails to render.
+    pub fn build_event_published(
+        settings: &AppSettings,
+        input: &EventPublishedMail<'_>,
+    ) -> Result<Email, AppError> {
+        Self::build_event_published_outbound(settings, input).map(|outbound| outbound.email)
+    }
+
+    /// Deliver a prepared notification email, preserving RFC 8058 headers over SMTP.
+    ///
+    /// # Errors
+    /// Propagates Loco mailer / `lettre` address, message build, or SMTP transport errors.
+    pub async fn deliver_outbound(
+        ctx: &AppContext,
+        outbound: &OutboundEmail,
+    ) -> loco_rs::Result<()> {
+        if outbound.extra_headers.is_empty() {
+            return Self::deliver_now(ctx, &outbound.email).await;
+        }
+        if ctx.mailer.is_none() {
+            return Self::deliver_now(ctx, &outbound.email).await;
+        }
+        let msg = build_lettre_message(&outbound.email, &outbound.extra_headers)?;
+        if let Some(smtp_cfg) = active_smtp_config(ctx) {
+            let transport = cached_smtp_transport(ctx, smtp_cfg)?;
+            transport.send(msg).await?;
+            return Ok(());
+        }
+        // Loco 1.3.1 keeps `EmailTransport` inside a private module, so stub deliveries go through
+        // `Mailer::deliver_now` after validating `build_lettre_message` with RFC 8058 headers.
+        Self::deliver_now(ctx, &outbound.email).await
     }
 
     /// Render the transactional `attendee_application_received` mail (design 10.15).
@@ -718,6 +839,55 @@ impl EventNotificationMailer {
             input.email_pid,
         )
     }
+
+    /// Render an organizer event announcement email (`event_announcement`, Wave 3 Finding 15).
+    /// Never includes `online_url`; every user-supplied value is escaped via Tera `escape_html`.
+    ///
+    /// # Errors
+    /// `AppError::Internal` when the timezone is unknown or a template fails to render.
+    pub fn build_event_announcement(
+        settings: &AppSettings,
+        input: &EventAnnouncementMail<'_>,
+    ) -> Result<Email, AppError> {
+        let frontend = settings.frontend_url.trim_end_matches('/');
+
+        let mut context = Context::new();
+        context.insert("recipient_name", input.recipient_name);
+        // `online_url` is deliberately omitted from announcement emails.
+        context.insert(
+            "event",
+            &json!({
+                "title": input.event_title,
+                "starts_at_local": format_starts_at_local(input.starts_at, input.timezone)?,
+                "ends_at_local": format_starts_at_local(input.ends_at, input.timezone)?,
+                "location_type": input.location_type,
+                "location_label": location_label(input.location_type),
+                "venue_name": input.venue_name,
+                "venue_address": input.venue_address,
+            }),
+        );
+        context.insert("audience_label", input.audience.label_vi());
+        context.insert("announcement_subject", input.announcement_subject);
+        context.insert("body_markdown", input.body_markdown);
+        let body_lines: Vec<&str> = input.body_markdown.lines().collect();
+        context.insert("body_lines", &body_lines);
+        context.insert(
+            "announcements_url",
+            &format!("{frontend}/events/{}?tab=announcements", input.event_pid),
+        );
+        context.insert(
+            "event_url",
+            &format!("{frontend}/events/{}", input.event_pid),
+        );
+
+        render_from_dir(
+            settings,
+            &event_announcement,
+            &context,
+            input.to,
+            input.email_pid,
+        )
+    }
 }
 
 fn render_from_dir(
@@ -749,6 +919,155 @@ fn render_from_dir(
         }),
         ..Default::default()
     })
+}
+
+fn sanitize_header_value(raw: &str) -> String {
+    raw.chars()
+        .filter(|&ch| !matches!(ch, '\r' | '\n' | '\0'))
+        .collect()
+}
+
+/// Build a `lettre::Message` identically to Loco's `EmailSender::mail`, attaching RFC 8058
+/// `List-Unsubscribe` and `List-Unsubscribe-Post` headers when present.
+///
+/// # Errors
+/// Propagates `lettre` address parsing or message construction errors via `loco_rs::Error`.
+pub fn build_lettre_message(
+    email: &Email,
+    extra_headers: &ExtraMailHeaders,
+) -> loco_rs::Result<Message> {
+    let content = MultiPart::alternative_plain_html(email.text.clone(), email.html.clone());
+    let mut builder = Message::builder()
+        .from(
+            email
+                .from
+                .as_deref()
+                .unwrap_or(DEFAULT_FROM_SENDER)
+                .parse()?,
+        )
+        .to(email.to.parse()?);
+
+    if let Some(bcc) = &email.bcc {
+        builder = builder.bcc(bcc.parse()?);
+    }
+    if let Some(cc) = &email.cc {
+        builder = builder.cc(cc.parse()?);
+    }
+    if let Some(reply_to) = &email.reply_to {
+        builder = builder.reply_to(reply_to.parse()?);
+    }
+    if let Some(headers) = &email.headers {
+        if let Some(references) = &headers.references {
+            builder = builder.header(header::References::from(references.clone()));
+        }
+        if let Some(in_reply_to) = &headers.in_reply_to {
+            builder = builder.header(header::InReplyTo::from(in_reply_to.clone()));
+        }
+        if let Some(message_id) = &headers.message_id {
+            builder = builder.header(header::MessageId::from(message_id.clone()));
+        }
+    }
+    if let Some(value) = &extra_headers.list_unsubscribe {
+        builder = builder.raw_header(HeaderValue::new(
+            HEADER_LIST_UNSUBSCRIBE,
+            sanitize_header_value(value),
+        ));
+    }
+    if let Some(value) = &extra_headers.list_unsubscribe_post {
+        builder = builder.raw_header(HeaderValue::new(
+            HEADER_LIST_UNSUBSCRIBE_POST,
+            sanitize_header_value(value),
+        ));
+    }
+
+    Ok(builder.subject(email.subject.clone()).multipart(content)?)
+}
+
+fn active_smtp_config(ctx: &AppContext) -> Option<&SmtpMailer> {
+    let cfg = ctx.config.mailer.as_ref()?;
+    if cfg.stub {
+        return None;
+    }
+    cfg.smtp.as_ref().filter(|smtp| smtp.enable)
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct SmtpTransportKey {
+    host: String,
+    port: u16,
+    tls_mode: u8,
+    user: Option<String>,
+    password: Option<String>,
+    hello_name: Option<String>,
+}
+
+impl SmtpTransportKey {
+    fn from_config(config: &SmtpMailer) -> Self {
+        let tls_mode = match config.tls_mode() {
+            MailerTls::Starttls => 0,
+            MailerTls::Implicit => 1,
+            MailerTls::None => 2,
+        };
+        Self {
+            host: config.host.clone(),
+            port: config.port,
+            tls_mode,
+            user: config.auth.as_ref().map(|a| a.user.clone()),
+            password: config.auth.as_ref().map(|a| a.password.clone()),
+            hello_name: config.hello_name.clone(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct SmtpTransportCache(Mutex<Option<(SmtpTransportKey, AsyncSmtpTransport<Tokio1Executor>)>>);
+
+fn cached_smtp_transport(
+    ctx: &AppContext,
+    config: &SmtpMailer,
+) -> loco_rs::Result<AsyncSmtpTransport<Tokio1Executor>> {
+    let key = SmtpTransportKey::from_config(config);
+    let cache = if let Some(existing) = ctx.shared_store.get::<Arc<SmtpTransportCache>>() {
+        existing
+    } else {
+        let created = Arc::new(SmtpTransportCache::default());
+        ctx.shared_store.insert(created.clone());
+        created
+    };
+    let mut guard = cache
+        .0
+        .lock()
+        .map_err(|_| loco_rs::Error::Message("smtp transport cache lock poisoned".into()))?;
+    if let Some((cached_key, transport)) = guard.as_ref() {
+        if cached_key == &key {
+            return Ok(transport.clone());
+        }
+    }
+    let transport = build_smtp_transport(config)?;
+    *guard = Some((key, transport.clone()));
+    Ok(transport)
+}
+
+fn build_smtp_transport(
+    config: &SmtpMailer,
+) -> loco_rs::Result<AsyncSmtpTransport<Tokio1Executor>> {
+    let host = &config.host;
+    let mut builder = match config.tls_mode() {
+        MailerTls::Starttls => {
+            AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host)?.port(config.port)
+        }
+        MailerTls::Implicit => AsyncSmtpTransport::<Tokio1Executor>::relay(host)?.port(config.port),
+        MailerTls::None => {
+            AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(host).port(config.port)
+        }
+    };
+    if let Some(auth) = config.auth.as_ref() {
+        builder = builder.credentials(Credentials::new(auth.user.clone(), auth.password.clone()));
+    }
+    if let Some(hello_name) = config.hello_name.as_ref() {
+        builder = builder.hello_name(ClientId::Domain(hello_name.clone()));
+    }
+    Ok(builder.build())
 }
 
 fn load_templates(dir: &Dir<'_>) -> Result<Tera, AppError> {
@@ -800,6 +1119,12 @@ mod tests {
                 password_reset_ttl_minutes: 30,
                 email_resend_cooldown_seconds: 60,
                 auth_request_max_age_minutes: 60,
+                mfa_encryption_key: crate::settings::Secret::new(
+                    crate::settings::TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER,
+                ),
+                mfa_issuer: "EventHub".to_string(),
+                mfa_challenge_ttl_seconds: 300,
+                mfa_setup_ttl_minutes: 30,
             },
             auth_email: AuthEmailSettings {
                 max_retries: 3,
@@ -816,6 +1141,8 @@ mod tests {
             event_banners: Default::default(),
             admin_manual_email: Default::default(),
             auth_session: Default::default(),
+            seo: Default::default(),
+            announcements: Default::default(),
         }
     }
 
@@ -899,7 +1226,7 @@ mod tests {
         let s = settings();
         let event_pid = Uuid::from_u128(0x3f2e_0000_0000_4000_8000_0000_0000_0001);
         let submission_pid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_009a);
-        let email_pid = Uuid::new_v4();
+        let email_pid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_0003);
         let topic = "Zero-Downtime Migrations";
         let review = |approved: bool, note: Option<&'static str>| SpeakerSubmissionReviewedMail {
             to: "lan@example.test",
@@ -921,6 +1248,8 @@ mod tests {
         let mut published = input(title, name);
         published.venue_name = Some(venue);
         published.event_pid = event_pid;
+        published.user_pid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_0002);
+        published.email_pid = email_pid;
         vec![
             (
                 "event_published",
@@ -1775,5 +2104,142 @@ mod tests {
         let mut bad = Vec::new();
         visit(&root, &mut bad);
         assert!(bad.is_empty(), "unescaped variables: {bad:#?}");
+    }
+
+    #[test]
+    fn event_published_outbound_emits_rfc_8058_headers_and_matching_token() {
+        let s = settings();
+        let mail_input = input("Hội thảo Rust", "Lan");
+        let outbound = EventNotificationMailer::build_event_published_outbound(&s, &mail_input)
+            .expect("outbound");
+
+        assert!(!outbound.extra_headers.is_empty());
+        let list_unsub = outbound
+            .extra_headers
+            .list_unsubscribe
+            .as_deref()
+            .expect("List-Unsubscribe");
+        assert!(
+            list_unsub.starts_with(
+                "<https://app.example.test/api/v1/notification-preferences/unsubscribe-one-click?token="
+            ),
+            "{list_unsub}"
+        );
+        assert!(list_unsub.ends_with('>'), "{list_unsub}");
+        assert_eq!(
+            outbound.extra_headers.list_unsubscribe_post.as_deref(),
+            Some("List-Unsubscribe=One-Click")
+        );
+
+        let token = list_unsub
+            .split("token=")
+            .nth(1)
+            .and_then(|rest| rest.strip_suffix('>'))
+            .expect("token query parameter");
+        assert!(outbound.email.text.contains(&format!(
+            "https://app.example.test/unsubscribe?token={token}"
+        )));
+        assert!(outbound.email.html.contains(&format!(
+            "https://app.example.test/unsubscribe?token={token}"
+        )));
+        let (user_pid, notification_type) = crate::services::unsubscribe_tokens::verify(
+            s.notifications.unsubscribe_token_secret.expose(),
+            token,
+        )
+        .expect("token verifies");
+        assert_eq!(user_pid, mail_input.user_pid);
+        assert_eq!(notification_type, "event_published");
+
+        let msg = build_lettre_message(&outbound.email, &outbound.extra_headers).expect("lettre");
+        let raw = String::from_utf8(msg.formatted()).expect("utf8 mail");
+        assert!(
+            raw.contains(&format!("List-Unsubscribe: {list_unsub}\r\n")),
+            "{raw}"
+        );
+        assert!(
+            raw.contains("List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n"),
+            "{raw}"
+        );
+    }
+
+    #[test]
+    fn plain_outbound_has_no_extra_headers_and_sanitizes_crlf() {
+        let s = settings();
+        let event_pid = Uuid::new_v4();
+        let email = EventNotificationMailer::build_attendee_application_received(
+            &s,
+            &AttendeeApplicationReceivedMail {
+                to: "lan@example.test",
+                recipient_name: "Lan",
+                email_pid: Uuid::new_v4(),
+                event_pid,
+                event_title: "Rust Night",
+                starts_at: starts(),
+                ends_at: ends(),
+                timezone: "Asia/Ho_Chi_Minh",
+                location_type: "hybrid",
+                venue_name: Some("Hall A"),
+                venue_address: Some("100 Le Loi"),
+            },
+        )
+        .expect("email");
+        let plain = OutboundEmail::plain(email);
+        assert!(plain.extra_headers.is_empty());
+
+        let dirty = ExtraMailHeaders {
+            list_unsubscribe: Some(
+                "<https://app.example.test/ok>\r\nBcc: evil@example.test".into(),
+            ),
+            list_unsubscribe_post: Some("List-Unsubscribe=One-Click\nX-Evil: 1".into()),
+        };
+        let msg = build_lettre_message(&plain.email, &dirty).expect("sanitized");
+        let raw = String::from_utf8(msg.formatted()).expect("utf8");
+        assert!(!raw.contains("\r\nBcc: evil@example.test"), "{raw}");
+        assert!(!raw.contains("\nX-Evil: 1"), "{raw}");
+    }
+
+    #[test]
+    fn event_announcement_escapes_html_omits_online_url_and_links_tab() {
+        let s = settings();
+        let email_pid = Uuid::new_v4();
+        let event_pid = Uuid::new_v4();
+        let starts_at = chrono::Utc
+            .with_ymd_and_hms(2026, 12, 14, 12, 0, 0)
+            .unwrap()
+            .fixed_offset();
+        let ends_at = chrono::Utc
+            .with_ymd_and_hms(2026, 12, 14, 15, 0, 0)
+            .unwrap()
+            .fixed_offset();
+        let mail = EventNotificationMailer::build_event_announcement(
+            &s,
+            &EventAnnouncementMail {
+                to: "lan@example.test",
+                recipient_name: "Lan <script>",
+                email_pid,
+                event_pid,
+                event_title: "Rust & AI <b>Night</b>",
+                starts_at,
+                ends_at,
+                timezone: "Asia/Ho_Chi_Minh",
+                location_type: "hybrid",
+                venue_name: Some("Hall <A>"),
+                venue_address: Some("123 Street"),
+                audience: AnnouncementAudience::AllConfirmed,
+                announcement_subject: "Lịch <check-in> mới",
+                body_markdown: "Dòng 1 <script>alert(1)</script>\n\nDòng 2 **in đậm**",
+            },
+        )
+        .unwrap();
+
+        assert!(mail.subject.contains("Lịch <check-in> mới"));
+        assert!(!mail.html.contains("<script>"), "{}", mail.html);
+        assert!(mail.html.contains("&lt;script&gt;"), "{}", mail.html);
+        assert!(!mail.html.contains("style="), "{}", mail.html);
+        assert!(!mail.html.contains("online_url"), "{}", mail.html);
+        assert!(!mail.text.contains("online_url"), "{}", mail.text);
+        let tab_url = format!("https://app.example.test/events/{event_pid}?tab=announcements");
+        assert!(mail.text.contains(&tab_url), "{}", mail.text);
+        assert!(mail.html.contains(&tab_url), "{}", mail.html);
     }
 }

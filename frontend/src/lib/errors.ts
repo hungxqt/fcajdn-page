@@ -162,6 +162,21 @@ const ERROR_MESSAGES: Record<string, string> = {
   participation_status_mismatch: 'The recipient’s registration or proposal status does not match the selected email type.',
   email_already_in_flight: 'This email is queued or already being sent.',
   outbox_already_in_flight: 'This event notification batch is already queued.',
+  announcement_ineligible: 'Only confirmed attendees and approved speakers can view event announcements.',
+  announcement_unavailable: 'Announcements cannot be sent for this event in its current state.',
+  announcement_rate_limited: 'You have reached the announcement rate limit for this event. Try again later.',
+  invalid_mfa_code: 'The verification or recovery code is incorrect.',
+  admin_mfa_enrollment_required: 'Admins must enable two-factor authentication (2FA) before accessing the admin area.',
+  mfa_already_enabled: 'Two-factor authentication (2FA) is already enabled on this account.',
+  mfa_not_enabled: 'Two-factor authentication (2FA) is not enabled on this account.',
+  mfa_setup_required: 'No pending 2FA setup session exists. Generate a new QR code.',
+  mfa_setup_expired: 'Your 2FA setup session has expired. Generate a new QR code.',
+  caller_mfa_required_first: 'Enable two-factor authentication (2FA) on your own account before requiring it for all admins.',
+  last_mfa_admin_protected: 'The last active MFA-enabled admin cannot disable 2FA or be demoted while 2FA is required for admins.',
+  invalid_totp_code: 'The verification code must be 6 digits.',
+  invalid_recovery_code: 'Enter a valid recovery code.',
+  mfa_factor_required: 'Enter a 6-digit verification code or a recovery code.',
+  invalid_mfa_challenge_token: 'Your two-factor verification session is invalid or has expired.',
 
   http_408: 'The request timed out. Check the current status before trying again.',
   http_413: 'The image exceeds the 2 MiB size limit.',
@@ -177,6 +192,8 @@ const FALLBACK_VALIDATION_MESSAGES: Record<string, string> = {
   required: 'This field is required.',
   length: 'This value has an invalid length.',
   contains_nul: 'This value contains an invalid character.',
+  url: 'Enter a valid URL.',
+  https_required: 'Links must use https://.',
 };
 
 export function readErrorNumber(
@@ -287,6 +304,26 @@ function getContextualErrorMessage(err: ApiError): string | null {
     }
   }
 
+  if (err.code === 'announcement_unavailable' && reason) {
+    switch (reason) {
+      case 'feature_disabled': return 'Event announcements are currently disabled.';
+      case 'event_cancelled': return 'Announcements cannot be sent for a canceled event.';
+      case 'event_not_published': return 'Announcements can be sent only after the event is published.';
+      default: break;
+    }
+  }
+
+  if (err.code === 'announcement_rate_limited' && err.errors) {
+    const retryAfter = readErrorNumber(err.errors, 'retry_after_seconds');
+    const limit = readErrorNumber(err.errors, 'limit');
+    if (reason === 'window_cap' && limit !== null && retryAfter !== null) {
+      return `This event reached its limit of ${limit} announcements in 24 hours. Try again in ${retryAfter} seconds.`;
+    }
+    if (retryAfter !== null) {
+      return `An announcement was recently sent for this event. Wait ${retryAfter} seconds before sending another.`;
+    }
+  }
+
   if (err.code === 'capacity_exceeds_venue_limit' && err.errors) {
     const limit = readErrorNumber(err.errors, 'venue_capacity_limit') ??
       readErrorNumber(err.errors, 'effective_venue_limit');
@@ -344,6 +381,33 @@ export function getFriendlyErrorMessage(err: unknown): string {
           }
           return mappedFieldMessage(first);
         }
+      }
+    }
+    if (err.code === 'event_full' && err.errors) {
+      const seatsRemaining = Number(err.errors.seats_remaining);
+      const requestedCount = Number(err.errors.requested_count);
+      if (Number.isFinite(seatsRemaining) && Number.isFinite(requestedCount)) {
+        return `Only ${seatsRemaining} seats remain, but you selected ${requestedCount} applications to approve.`;
+      }
+    }
+    if (
+      err.code === 'invalid_state_transition' &&
+      err.errors &&
+      Array.isArray(err.errors.conflicting_registrations)
+    ) {
+      const count = err.errors.conflicting_registrations.length;
+      if (count > 0) {
+        return `${count} selected applications are no longer eligible for this batch action. Refreshing the queue.`;
+      }
+    }
+    if (
+      err.code === 'applicant_not_active' &&
+      err.errors &&
+      Array.isArray(err.errors.registration_ids)
+    ) {
+      const count = err.errors.registration_ids.length;
+      if (count > 0) {
+        return `${count} selected accounts are suspended or deactivated.`;
       }
     }
     const contextual = getContextualErrorMessage(err);

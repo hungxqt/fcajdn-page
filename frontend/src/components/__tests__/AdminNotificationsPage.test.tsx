@@ -8,6 +8,7 @@ const ALL_NOTIFICATION_TYPES = [
   'event_published',
   'attendee_application_received',
   'attendee_application_reviewed',
+  'attendee_registration_revoked',
   'speaker_submission_received',
   'speaker_submission_reviewed',
   'speaker_submission_revoked',
@@ -15,6 +16,8 @@ const ALL_NOTIFICATION_TYPES = [
   'event_cancelled',
   'event_schedule_changed',
   'event_reminder_24h',
+  'event_announcement',
+  'admin_finalize_reminder',
 ] as const;
 
 function LocationProbe() {

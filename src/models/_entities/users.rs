@@ -52,12 +52,19 @@ pub struct Model {
     pub email_change_request_tv: Option<i32>,
     pub email_change_generation: i32,
     pub deactivated_at: Option<DateTimeWithTimeZone>,
+    pub headline: Option<String>,
+    pub default_speaker_bio: Option<String>,
+    pub github_url: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub website_url: Option<String>,
+    pub mfa_enabled_at: Option<DateTimeWithTimeZone>,
+    pub mfa_challenge_token_hash: Option<String>,
+    pub mfa_challenge_expires_at: Option<DateTimeWithTimeZone>,
     pub occupation_status: Option<String>,
     pub school_name: Option<String>,
     pub cloud_experience_band: Option<String>,
     pub job_title: Option<String>,
     pub company_name: Option<String>,
-    pub linkedin_url: Option<String>,
     pub facebook_url: Option<String>,
 }
 
@@ -73,6 +80,8 @@ pub enum Relation {
     EmailOwnershipPolicies,
     #[sea_orm(has_many = "super::email_ownership_policy_audits::Entity")]
     EmailOwnershipPolicyAudits,
+    #[sea_orm(has_many = "super::event_announcements::Entity")]
+    EventAnnouncements,
     #[sea_orm(has_many = "super::event_banners::Entity")]
     EventBanners,
     #[sea_orm(has_many = "super::event_feedbacks::Entity")]
@@ -91,6 +100,10 @@ pub enum Relation {
     SpeakerSubmissions,
     #[sea_orm(has_many = "super::user_avatars::Entity")]
     UserAvatars,
+    #[sea_orm(has_many = "super::user_recovery_codes::Entity")]
+    UserRecoveryCodes,
+    #[sea_orm(has_one = "super::user_totp_credentials::Entity")]
+    UserTotpCredentials,
     #[sea_orm(
         belongs_to = "Entity",
         from = "Column::StatusChangedBy",
@@ -128,6 +141,12 @@ impl Related<super::email_ownership_policies::Entity> for Entity {
 impl Related<super::email_ownership_policy_audits::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EmailOwnershipPolicyAudits.def()
+    }
+}
+
+impl Related<super::event_announcements::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventAnnouncements.def()
     }
 }
 
@@ -182,5 +201,17 @@ impl Related<super::speaker_submissions::Entity> for Entity {
 impl Related<super::user_avatars::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::UserAvatars.def()
+    }
+}
+
+impl Related<super::user_recovery_codes::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::UserRecoveryCodes.def()
+    }
+}
+
+impl Related<super::user_totp_credentials::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::UserTotpCredentials.def()
     }
 }

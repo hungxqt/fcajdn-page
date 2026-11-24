@@ -8,7 +8,12 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { apiFetch, ApiError, setUnauthorizedHandler } from '../lib/api';
+import {
+  apiFetch,
+  ApiError,
+  setAdminMfaRequiredHandler,
+  setUnauthorizedHandler,
+} from '../lib/api';
 import {
   clearAvatarCache,
   clearPendingAvatarAttempt,
@@ -18,7 +23,13 @@ import {
 } from '../lib/avatarCache';
 import { clearCsrfToken, setCsrfToken } from '../lib/csrf';
 import { purgeLegacyAuthStorage } from '../lib/storage';
-import type { LoginResponse, MessageResponse, UserView } from '../types/api';
+import type {
+  LoginFlowOutcome,
+  LoginOutcomeResponse,
+  LoginResponse,
+  MessageResponse,
+  UserView,
+} from '../types/api';
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated';
 
@@ -35,8 +46,14 @@ interface AuthContextValue {
   sessionError: string | null;
   suspendedReason: string | null;
   deactivatedReason?: string | null;
+  adminMfaEnrollmentRequired?: boolean;
   isAdmin: boolean;
-  login: (email: string, password: string) => Promise<UserView>;
+  login: (email: string, password: string) => Promise<LoginFlowOutcome>;
+  completeMfaLogin: (params: {
+    mfaChallengeToken: string;
+    code?: string;
+    recoveryCode?: string;
+  }) => Promise<UserView>;
   register: (params: {
     email: string;
     password: string;
@@ -59,6 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [suspendedReason, setSuspendedReason] = useState<string | null>(null);
   const [deactivatedReason, setDeactivatedReason] = useState<string | null>(null);
+  const [adminMfaEnrollmentRequired, setAdminMfaEnrollmentRequired] = useState(false);
 
   const userRef = useRef<UserView | null>(null);
   const sessionErrorRef = useRef<string | null>(null);
@@ -95,6 +113,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAvatarAuthUser(nextUser?.id ?? null);
     userRef.current = nextUser;
     setUser(nextUser);
+    if (!nextUser || nextUser.role !== 'admin' || nextUser.mfa_enabled) {
+      setAdminMfaEnrollmentRequired(false);
+    }
     setStatus(nextUser ? 'authenticated' : 'unauthenticated');
   }, []);
 
@@ -267,9 +288,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
     setUnauthorizedHandler(handleUnauthorized);
     setAvatarUnauthorizedHandler(handleUnauthorized);
+    setAdminMfaRequiredHandler(() => {
+      setAdminMfaEnrollmentRequired(true);
+    });
     return () => {
       setUnauthorizedHandler(null);
       setAvatarUnauthorizedHandler(null);
+      setAdminMfaRequiredHandler(null);
     };
   }, [applyUserState, cancelPendingMeFetch, postAuthBroadcast, updateSessionError]);
 
@@ -336,13 +361,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [clearLocalAuthState, refreshUser]);
 
   const login = useCallback(
-    async (email: string, password: string): Promise<UserView> => {
+    async (email: string, password: string): Promise<LoginFlowOutcome> => {
       setSuspendedReason(null);
       setDeactivatedReason(null);
       updateSessionError(null);
-      const data = await apiFetch<LoginResponse>('/api/v1/auth/login', {
+      const data = await apiFetch<LoginOutcomeResponse>('/api/v1/auth/login', {
         method: 'POST',
         body: { email: email.trim(), password },
+        skipAuthRedirect: true,
+      });
+      if ('status' in data && data.status === 'mfa_required') {
+        return {
+          status: 'mfa_required',
+          mfaChallengeToken: data.mfa_challenge_token,
+          expiresIn: data.expires_in,
+        };
+      }
+      cancelPendingMeFetch();
+      clearAvatarCache();
+      if (data.csrf_token) {
+        setCsrfToken(data.csrf_token);
+      }
+      applyUserState(data.user);
+      postAuthBroadcast({ type: 'login', userId: data.user.id });
+      return { status: 'authenticated', user: data.user };
+    },
+    [applyUserState, cancelPendingMeFetch, postAuthBroadcast, updateSessionError],
+  );
+
+  const completeMfaLogin = useCallback(
+    async (params: {
+      mfaChallengeToken: string;
+      code?: string;
+      recoveryCode?: string;
+    }): Promise<UserView> => {
+      setSuspendedReason(null);
+      setDeactivatedReason(null);
+      const data = await apiFetch<LoginResponse>('/api/v1/auth/login/mfa', {
+        method: 'POST',
+        body: {
+          mfa_challenge_token: params.mfaChallengeToken,
+          code: params.code ?? null,
+          recovery_code: params.recoveryCode ?? null,
+        },
         skipAuthRedirect: true,
       });
       cancelPendingMeFetch();
@@ -354,7 +415,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       postAuthBroadcast({ type: 'login', userId: data.user.id });
       return data.user;
     },
-    [applyUserState, cancelPendingMeFetch, postAuthBroadcast, updateSessionError],
+    [applyUserState, cancelPendingMeFetch, postAuthBroadcast],
   );
 
   const register = useCallback(
@@ -403,8 +464,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       sessionError,
       suspendedReason,
       deactivatedReason,
+      adminMfaEnrollmentRequired,
       isAdmin: user?.role === 'admin',
       login,
+      completeMfaLogin,
       register,
       logout,
       logoutAll,
@@ -419,7 +482,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       sessionError,
       suspendedReason,
       deactivatedReason,
+      adminMfaEnrollmentRequired,
       login,
+      completeMfaLogin,
       register,
       logout,
       logoutAll,

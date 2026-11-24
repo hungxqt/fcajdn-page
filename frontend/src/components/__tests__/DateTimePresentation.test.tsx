@@ -13,13 +13,15 @@ import { changeDateTime24, dateTime24Value } from '../../test/dateTime24';
 const TECHNICAL_ZONE_LABEL = /Asia\/|America\/|Europe\/|\(GMT|\(UTC|\bUTC\b/;
 
 const event: EventView = {
-  id: 'clock-event', title: 'Sự kiện thời gian', description: 'Mô tả sự kiện', status: 'draft',
+  id: 'clock-event', title: 'Sự kiện thời gian', description: 'Mô tả sự kiện', selection_criteria_note: null, status: 'draft',
   starts_at: '2026-12-20T02:00:23.456Z', ends_at: '2026-12-20T04:00:00Z',
   timezone: 'Asia/Ho_Chi_Minh', location: { type: 'in_person', venue_name: 'Hội trường', venue_address: null, online_url: null },
   capacity: 100, registered_count: 0, seats_remaining: 100,
-  registration_closes_at: '2026-12-19T17:00:00Z',
+  registration_opens_at: null, registration_closes_at: '2026-12-19T17:00:00Z',
+  registration_window: { opens_at: null, closes_at: '2026-12-19T17:00:00Z', is_open: true },
   speaker_application_window: { enabled: true, is_open: true, closes_at: '2026-12-18T17:00:00Z' },
   speaker_materials_closes_at: '2026-12-19T00:00:00Z', max_speakers: 5, approved_speaker_count: 0,
+  banner_version: '0', banner: null,
   published_at: null, cancelled_at: null, cancellation_reason: null,
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', viewer: null,
 };

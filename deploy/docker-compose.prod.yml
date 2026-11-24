@@ -1,7 +1,8 @@
 # Production stack on one VM (design 14.1, 14.3, 14.6). One application image, run as:
-#   api      start                       (server only)
-#   worker   start --worker --scheduler (queue worker + scheduler, exactly ONE replica)
-#   migrate  db migrate                  (one-off, as app_owner)
+#   api       start                       (server only)
+#   worker    start --worker --no-banner  (queue worker, scalable)
+#   scheduler scheduler                   (cron task scheduler, exactly ONE replica)
+#   migrate   db migrate                  (one-off, as app_owner)
 # in front of nginx (TLS, per-IP rate limits), with Postgres, optional Mailpit (`--profile local`),
 # and optional bundled MinIO object storage (`--profile minio`, controlled by STORAGE_PROVIDER).
 #
@@ -47,6 +48,7 @@ x-app-env: &app-env
   LOG_LEVEL: ${LOG_LEVEL:-info}
   CSRF_SECRET: ${CSRF_SECRET:?set CSRF_SECRET}
   UNSUBSCRIBE_TOKEN_SECRET: ${UNSUBSCRIBE_TOKEN_SECRET:?set UNSUBSCRIBE_TOKEN_SECRET}
+  MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?set MFA_ENCRYPTION_KEY}
   CORS_ENABLED: ${CORS_ENABLED:-false}
   CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-}
   # DATABASE_URL: least-privilege DML role. QUEUE_URL: the queue owner. TLS defaults to `require`.
@@ -310,17 +312,36 @@ services:
       proxy-certs: {condition: service_completed_successfully}
       minio-init: {condition: service_completed_successfully, required: false}
 
-  # Exactly one replica: the scheduler must not run twice (design 14.3, 14.4). The sweeps are
-  # idempotent, so an accidental second copy only wastes resources.
   worker:
     <<: *app
     networks: [backend]
     mem_limit: ${WORKER_MEM_LIMIT:-512m}
     pids_limit: ${WORKER_PIDS_LIMIT:-512}
-    command: ["start", "--worker", "--scheduler", "--no-banner"]
+    command: ["start", "--worker", "--no-banner"]
     stop_grace_period: 30s
     environment:
       <<: *app-env
+    deploy:
+      replicas: ${WORKER_REPLICAS:-1}
+    depends_on:
+      db-grants: {condition: service_completed_successfully}
+      mailpit: {condition: service_healthy, required: false}
+      proxy-certs: {condition: service_completed_successfully}
+      minio-init: {condition: service_completed_successfully, required: false}
+
+  # Exactly one replica: spawns short-lived `<cli> task <name>` subprocesses per config/production.yaml.
+  # Note: Loco 1.3.1 `Commands::Scheduler` does not accept `--no-banner`.
+  scheduler:
+    <<: *app
+    networks: [backend]
+    mem_limit: ${SCHEDULER_MEM_LIMIT:-256m}
+    pids_limit: ${SCHEDULER_PIDS_LIMIT:-256}
+    command: ["scheduler"]
+    stop_grace_period: 30s
+    environment:
+      <<: *app-env
+      DB_MAX_CONNECTIONS: ${SCHEDULER_DB_MAX_CONNECTIONS:-2}
+      QUEUE_MAX_CONNECTIONS: ${SCHEDULER_QUEUE_MAX_CONNECTIONS:-2}
     deploy:
       replicas: 1
     depends_on:

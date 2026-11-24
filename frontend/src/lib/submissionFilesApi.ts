@@ -113,5 +113,5 @@ export async function updateAdminSubmissionSchedule(
 }
 
 export function extractPresignedDownloadUrl(res: SubmissionDownloadUrlResponse): string | null {
-  return res.url ?? res.download_url ?? null;
+  return res.download_url || res.url || null;
 }

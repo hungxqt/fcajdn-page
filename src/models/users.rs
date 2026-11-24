@@ -20,6 +20,9 @@ pub const PASSWORD_MAX_LENGTH: u64 = 128;
 /// Display-name bounds (design 6.3).
 pub const NAME_MIN_LENGTH: u64 = 2;
 pub const NAME_MAX_LENGTH: u64 = 100;
+pub const HEADLINE_MAX_LENGTH: u64 = 160;
+pub const DEFAULT_SPEAKER_BIO_MAX_LENGTH: u64 = 2000;
+pub const PROFILE_URL_MAX_LENGTH: u64 = 512;
 
 /// Purpose of the `email_verification_token` challenge on `users` (design 6.15, 7.14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,6 +334,15 @@ pub struct RegisterParams {
     pub subscribe_event_announcements: bool,
 }
 
+fn non_blank(value: &str) -> Result<(), validator::ValidationError> {
+    if value.trim().is_empty() {
+        let mut e = validator::ValidationError::new("length");
+        e.message = Some("Value cannot be blank.".into());
+        return Err(e);
+    }
+    Ok(())
+}
+
 /// Rules applied by `before_save` to the values being written. Unset or unchanged columns are
 /// skipped, so partial updates are safe.
 #[derive(Debug, Validate)]
@@ -343,6 +355,48 @@ pub struct Validator {
     pub name: Option<String>,
     #[validate(email(message = "invalid email"))]
     pub email: Option<String>,
+    #[validate(
+        length(
+            min = 1,
+            max = 160,
+            message = "Headline must be between 1 and 160 characters long."
+        ),
+        custom(function = "non_blank")
+    )]
+    pub headline: Option<String>,
+    #[validate(
+        length(
+            min = 1,
+            max = 2000,
+            message = "Default speaker bio must be between 1 and 2000 characters long."
+        ),
+        custom(function = "non_blank")
+    )]
+    pub default_speaker_bio: Option<String>,
+    #[validate(
+        length(max = 512, message = "GitHub URL must be at most 512 characters long."),
+        url(message = "GitHub URL must be a valid URL."),
+        custom(function = "crate::extractors::valid_json::https_required")
+    )]
+    pub github_url: Option<String>,
+    #[validate(
+        length(
+            max = 512,
+            message = "LinkedIn URL must be at most 512 characters long."
+        ),
+        url(message = "LinkedIn URL must be a valid URL."),
+        custom(function = "crate::extractors::valid_json::https_required")
+    )]
+    pub linkedin_url: Option<String>,
+    #[validate(
+        length(
+            max = 512,
+            message = "Website URL must be at most 512 characters long."
+        ),
+        url(message = "Website URL must be a valid URL."),
+        custom(function = "crate::extractors::valid_json::https_required")
+    )]
+    pub website_url: Option<String>,
 }
 
 impl Validatable for ActiveModel {
@@ -350,6 +404,31 @@ impl Validatable for ActiveModel {
         Box::new(Validator {
             name: self.name.is_set().then(|| self.name.as_ref().clone()),
             email: self.email.is_set().then(|| self.email.as_ref().clone()),
+            headline: self
+                .headline
+                .is_set()
+                .then(|| self.headline.as_ref().clone())
+                .flatten(),
+            default_speaker_bio: self
+                .default_speaker_bio
+                .is_set()
+                .then(|| self.default_speaker_bio.as_ref().clone())
+                .flatten(),
+            github_url: self
+                .github_url
+                .is_set()
+                .then(|| self.github_url.as_ref().clone())
+                .flatten(),
+            linkedin_url: self
+                .linkedin_url
+                .is_set()
+                .then(|| self.linkedin_url.as_ref().clone())
+                .flatten(),
+            website_url: self
+                .website_url
+                .is_set()
+                .then(|| self.website_url.as_ref().clone())
+                .flatten(),
         })
     }
 }
@@ -477,6 +556,23 @@ impl Model {
             .await?)
     }
 
+    /// `SELECT ... FOR NO KEY UPDATE` on the user row: serializes concurrent writers updating
+    /// non-key columns (e.g. `default_speaker_bio`) without conflicting with `FOR KEY SHARE`
+    /// foreign-key checks from child inserts (avoiding `40P01` lock-upgrade deadlocks).
+    ///
+    /// # Errors
+    ///
+    /// A DB error, including `55P03` when `lock_timeout` expires.
+    pub async fn find_by_id_for_no_key_update(
+        tx: &DatabaseTransaction,
+        id: i64,
+    ) -> ModelResult<Option<Self>> {
+        Ok(users::Entity::find_by_id(id)
+            .lock(sea_orm::sea_query::LockType::NoKeyUpdate)
+            .one(tx)
+            .await?)
+    }
+
     /// `SELECT ... FOR SHARE` on the user row: blocks a concurrent role/status change until this
     /// transaction ends, without blocking other `FOR SHARE` readers (design 7.10.1).
     ///
@@ -591,6 +687,41 @@ impl Model {
             .filter(users::Column::EmailChangeTokenHash.eq(hash))
             .one(db)
             .await?)
+    }
+
+    /// Look up a user by their hashed MFA login challenge token.
+    ///
+    /// # Errors
+    /// Returns a database error if the query fails.
+    pub async fn find_by_mfa_challenge_hash(
+        db: &impl sea_orm::ConnectionTrait,
+        hash: &str,
+    ) -> ModelResult<Option<Self>> {
+        Ok(users::Entity::find()
+            .filter(users::Column::MfaChallengeTokenHash.eq(hash))
+            .one(db)
+            .await?)
+    }
+
+    /// Lock a user row `FOR UPDATE` by their hashed MFA login challenge token.
+    ///
+    /// # Errors
+    /// Returns a database error if the query fails.
+    pub async fn find_by_mfa_challenge_hash_for_update(
+        tx: &DatabaseTransaction,
+        hash: &str,
+    ) -> ModelResult<Option<Self>> {
+        Ok(users::Entity::find()
+            .filter(users::Column::MfaChallengeTokenHash.eq(hash))
+            .lock_exclusive()
+            .one(tx)
+            .await?)
+    }
+
+    /// Clear both fields of the active MFA challenge pair to satisfy `ck_users_mfa_challenge_pair`.
+    pub fn clear_mfa_challenge(am: &mut ActiveModel) {
+        am.mfa_challenge_token_hash = sea_orm::ActiveValue::Set(None);
+        am.mfa_challenge_expires_at = sea_orm::ActiveValue::Set(None);
     }
 
     /// Lock every active `Admin` row plus `self_id` in ascending `id` order `FOR UPDATE` (`V52`).
@@ -898,5 +1029,63 @@ mod profile_tests {
         p.linkedin_url = Some("http://x.test");
         let v = validate_profile(&p);
         assert_eq!(missing_profile_fields(&v), vec!["job_title"]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn am_with_profile() -> ActiveModel {
+        ActiveModel {
+            headline: Set(Some("Rust Engineer".to_string())),
+            default_speaker_bio: Set(Some("Builds async systems.".to_string())),
+            github_url: Set(Some("https://github.com/rust-lang".to_string())),
+            linkedin_url: Set(Some("https://www.linkedin.com/in/rustacean".to_string())),
+            website_url: Set(Some("https://example.com".to_string())),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn speaker_profile_validator_accepts_valid_and_none_values() {
+        assert!(am_with_profile().validate().is_ok());
+
+        let cleared = ActiveModel {
+            headline: Set(None),
+            default_speaker_bio: Set(None),
+            github_url: Set(None),
+            linkedin_url: Set(None),
+            website_url: Set(None),
+            ..Default::default()
+        };
+        assert!(cleared.validate().is_ok());
+    }
+
+    #[test]
+    fn speaker_profile_validator_enforces_lengths_and_https_urls() {
+        let mut am = am_with_profile();
+        am.headline = Set(Some("x".repeat(161)));
+        assert!(am.validate().is_err());
+
+        let mut am = am_with_profile();
+        am.headline = Set(Some("   ".to_string()));
+        assert!(am.validate().is_err());
+
+        let mut am = am_with_profile();
+        am.default_speaker_bio = Set(Some("x".repeat(2001)));
+        assert!(am.validate().is_err());
+
+        let mut am = am_with_profile();
+        am.github_url = Set(Some("http://github.com/rust-lang".to_string()));
+        assert!(am.validate().is_err());
+
+        let mut am = am_with_profile();
+        am.linkedin_url = Set(Some("javascript:alert(1)".to_string()));
+        assert!(am.validate().is_err());
+
+        let mut am = am_with_profile();
+        am.website_url = Set(Some(format!("https://example.com/{}", "a".repeat(500))));
+        assert!(am.validate().is_err());
     }
 }

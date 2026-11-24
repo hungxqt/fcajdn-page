@@ -35,6 +35,11 @@ mod m20261804_000001_add_event_check_ins_user_index;
 mod m20261805_000001_add_post_event_feedback;
 mod m20261901_000001_unified_capacity_priority_and_extra_slots;
 mod m20261902_000001_extra_slot_and_stalled_alert_notifications;
+mod m20261903_000001_add_event_announcements;
+mod m20261904_000001_add_user_speaker_profile_fields;
+mod m20261905_000001_add_user_totp_mfa;
+mod m20261906_000001_add_smtp_rate_limits;
+mod m20261907_000001_hard_delete_event_announcements;
 
 mod m20261120_000001_enable_full_event_removal;
 mod m20261120_123145_curated_registration_phase1;
@@ -91,6 +96,11 @@ impl MigratorTrait for Migrator {
             Box::new(m20261121_000003_preserve_speaker_withdrawal_timestamps::Migration),
             Box::new(m20261121_000001_add_event_agenda_items::Migration),
             Box::new(m20261122_141653_curated_registration_phase2_contract::Migration),
+            Box::new(m20261903_000001_add_event_announcements::Migration),
+            Box::new(m20261904_000001_add_user_speaker_profile_fields::Migration),
+            Box::new(m20261905_000001_add_user_totp_mfa::Migration),
+            Box::new(m20261906_000001_add_smtp_rate_limits::Migration),
+            Box::new(m20261907_000001_hard_delete_event_announcements::Migration),
             Box::new(m20261123_121327_add_attendee_revoked_status::Migration),
             Box::new(m20261123_163915_user_sessions::Migration),
             // inject-above (do not remove this comment)

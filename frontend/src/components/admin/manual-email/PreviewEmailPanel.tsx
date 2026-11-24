@@ -35,7 +35,7 @@ export function PreviewEmailPanel({
             c.setTestSendError(null);
           }}
         >
-          <EmailTypeOptgroups />
+          <EmailTypeOptgroups includePreviewOnly />
         </SelectField>
 
         <TextInput

@@ -28,29 +28,31 @@ use crate::{
         auth::AuthMailer,
         event_notifications::{
             AdminFinalizeReminderMail, AttendeeApplicationReceivedMail,
-            AttendeeApplicationReviewedMail, AttendeeRegistrationRevokedMail, EventCancelledMail,
-            EventNotificationMailer, EventPublishedMail, EventReminderMail,
-            EventScheduleChangedMail, SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
-            SpeakerSubmissionRevisionRequestedMail, SpeakerSubmissionRevokedMail,
+            AttendeeApplicationReviewedMail, AttendeeRegistrationRevokedMail,
+            EventAnnouncementMail, EventCancelledMail, EventNotificationMailer, EventPublishedMail,
+            EventReminderMail, EventScheduleChangedMail, SpeakerSubmissionReceivedMail,
+            SpeakerSubmissionReviewedMail, SpeakerSubmissionRevisionRequestedMail,
+            SpeakerSubmissionRevokedMail,
         },
     },
     models::{
         _entities::{
-            attendee_applications, email_notifications as email_entity, event_participations,
-            events, notification_preferences, outbox_events as outbox_entity, speaker_submissions,
-            users,
+            attendee_applications, email_notifications as email_entity, event_announcements,
+            event_participations, events, notification_preferences, outbox_events as outbox_entity,
+            speaker_submissions, users,
         },
         email_notifications::{
             attendee_application_received_dedupe_key, attendee_application_reviewed_dedupe_key,
             event_cancelled_recipient_dedupe_key, event_reminder_24h_recipient_dedupe_key,
             event_schedule_changed_recipient_dedupe_key, parse_attendee_application_dedupe_key,
-            parse_event_schedule_changed_dedupe_key, parse_speaker_submission_dedupe_key,
-            recipient_dedupe_key, speaker_submission_received_dedupe_key,
-            speaker_submission_reviewed_dedupe_key,
+            parse_event_announcement_dedupe_key, parse_event_schedule_changed_dedupe_key,
+            parse_speaker_submission_dedupe_key, recipient_dedupe_key,
+            speaker_submission_received_dedupe_key, speaker_submission_reviewed_dedupe_key,
             speaker_submission_revision_requested_dedupe_key,
             speaker_submission_revoked_dedupe_key, ApplicationDecision, EmailNotificationType,
             EmailStatus, SpeakerReviewDecision, TYPE_EVENT_PUBLISHED,
         },
+        event_announcements::AnnouncementAudience,
         outbox_events::{
             event_cancelled_dedupe_key, event_published_dedupe_key, event_reminder_24h_dedupe_key,
             event_schedule_changed_dedupe_key, AGGREGATE_EVENT, EVENT_CANCELLED, EVENT_PUBLISHED,
@@ -465,6 +467,27 @@ fn build_preview_email(
                     },
                 )
             }
+            EmailNotificationType::EventAnnouncement => {
+                EventNotificationMailer::build_event_announcement(
+                    settings,
+                    &EventAnnouncementMail {
+                        to: to_address,
+                        recipient_name: &recipient_name,
+                        email_pid: sample_email_pid,
+                        event_pid,
+                        event_title,
+                        starts_at,
+                        ends_at,
+                        timezone,
+                        location_type,
+                        venue_name,
+                        venue_address,
+                        audience: AnnouncementAudience::AllConfirmed,
+                        announcement_subject: "Cập nhật hướng dẫn check-in và lịch trình",
+                        body_markdown: "Cửa check-in mở từ 08:30.\n\nVui lòng mang theo mã QR vé tham dự trong ứng dụng.",
+                    },
+                )
+            }
         },
     }
 }
@@ -615,7 +638,7 @@ pub async fn send_test_email_with_options(
 
     if let Ok(limiter) = RateLimiter::get(ctx) {
         let wait = Duration::from_secs(settings.notifications.rate_limit_max_wait_seconds);
-        if !limiter.acquire_within(wait).await {
+        if !limiter.acquire_within(&ctx.db, wait).await? {
             return Err(AppError::TooManyRequests {
                 retry_after_seconds: 1,
             });
@@ -1213,11 +1236,13 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
                 sub.revision_count.max(1),
             ))
         }
-        EmailNotificationType::AdminFinalizeReminder => Err(AppError::validation(
-            "email_type",
-            "invalid_email_type",
-            "This email type is managed automatically by the system.",
-        )),
+        EmailNotificationType::AdminFinalizeReminder | EmailNotificationType::EventAnnouncement => {
+            Err(AppError::validation(
+                "email_type",
+                "invalid_email_type",
+                "This email type is managed automatically by the system.",
+            ))
+        }
     }
 }
 
@@ -1486,6 +1511,14 @@ async fn validate_existing_row_eligibility(
                 return Err(AppError::EventStatusMismatch);
             }
         }
+        EmailNotificationType::EventAnnouncement => {
+            let Some(ev) = event_opt else {
+                return Err(AppError::EventStatusMismatch);
+            };
+            if !matches!(ev.status.as_str(), "published" | "completed") {
+                return Err(AppError::EventStatusMismatch);
+            }
+        }
         _ => {
             let Some(ev) = event_opt else {
                 return Err(AppError::EventStatusMismatch);
@@ -1650,6 +1683,34 @@ async fn validate_existing_row_eligibility(
                 return Err(AppError::ParticipationStatusMismatch);
             }
         }
+        EmailNotificationType::EventAnnouncement => {
+            let ev = event_opt.ok_or(AppError::EventStatusMismatch)?;
+            let Some((ann_id, dedupe_uid)) = parse_event_announcement_dedupe_key(&row.dedupe_key)
+            else {
+                return Err(AppError::ParticipationNotFound);
+            };
+            if dedupe_uid != user.id {
+                return Err(AppError::ParticipationNotFound);
+            }
+            let ann = event_announcements::Entity::find_by_id(ann_id)
+                .one(tx)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            if ann.event_id != ev.id {
+                return Err(AppError::ParticipationNotFound);
+            }
+            let audience = ann
+                .audience
+                .parse::<AnnouncementAudience>()
+                .map_err(|()| AppError::Internal("invalid announcement audience".into()))?;
+            let eligible = crate::services::email_notifications::recheck::has_announcement_audience_eligibility(
+                tx, ev.id, user.id, audience,
+            )
+            .await?;
+            if !eligible {
+                return Err(AppError::ParticipationStatusMismatch);
+            }
+        }
     }
     Ok(())
 }
@@ -1737,7 +1798,7 @@ mod tests {
     #[test]
     fn preview_renders_every_notification_type_including_revoked_and_revision_requested() {
         let settings = test_settings();
-        assert_eq!(EmailNotificationType::ALL.len(), 12);
+        assert_eq!(EmailNotificationType::ALL.len(), 13);
         for retired in [
             "waitlist_joined",
             "waitlist_promoted",

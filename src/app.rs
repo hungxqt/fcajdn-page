@@ -18,10 +18,11 @@ use crate::{
     controllers,
     models::_entities::{
         account_verification_audits, admin_audit_logs, attendee_applications, email_notifications,
-        email_ownership_policies, email_ownership_policy_audits, event_banners, event_check_ins,
-        event_feedbacks, event_participations, event_tickets, events, notification_preferences,
-        outbox_events, speaker_applications, speaker_profiles, speaker_session_feedbacks,
-        speaker_submission_files, speaker_submissions, user_avatars, user_sessions, users,
+        email_ownership_policies, email_ownership_policy_audits, event_agenda_items,
+        event_announcements, event_banners, event_check_ins, event_feedbacks, event_participations,
+        event_tickets, events, notification_preferences, outbox_events, speaker_applications,
+        speaker_profiles, speaker_session_feedbacks, speaker_submission_files, speaker_submissions,
+        user_avatars, user_recovery_codes, user_sessions, user_totp_credentials, users,
     },
     services::{ops::QueueMonitorPool, rate_limiter::RateLimiter},
     settings::AppSettings,
@@ -78,8 +79,11 @@ impl Hooks for App {
         ctx.shared_store
             .insert(std::sync::Arc::new(RateLimiter::new(
                 settings.notifications.max_sends_per_second,
+                settings.notifications.smtp_burst,
             )));
         ctx.shared_store.insert(std::sync::Arc::new(settings));
+        let spa_shell = crate::services::seo::SpaShellTemplate::load_for_boot(&ctx)?;
+        ctx.shared_store.insert(std::sync::Arc::new(spa_shell));
         Ok(ctx)
     }
 
@@ -89,6 +93,10 @@ impl Hooks for App {
 
     fn routes(ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes() // controller routes below
+            .add_route(controllers::seo::routes())
+            .add_route(controllers::announcements::admin_routes())
+            .add_route(controllers::announcements::event_routes())
+            .add_route(controllers::speakers::routes())
             .add_route(controllers::admin_audit_logs::routes())
             .add_route(controllers::admin_ops::routes())
             .add_route(controllers::admin_participation_tracking::routes())
@@ -192,9 +200,11 @@ impl Hooks for App {
         truncate_table(&ctx.db, event_feedbacks::Entity).await?;
         truncate_table(&ctx.db, event_check_ins::Entity).await?;
         truncate_table(&ctx.db, event_tickets::Entity).await?;
+        truncate_table(&ctx.db, event_agenda_items::Entity).await?;
         truncate_table(&ctx.db, speaker_submission_files::Entity).await?;
         truncate_table(&ctx.db, attendee_applications::Entity).await?;
         truncate_table(&ctx.db, speaker_submissions::Entity).await?;
+        truncate_table(&ctx.db, event_announcements::Entity).await?;
         truncate_table(&ctx.db, email_notifications::Entity).await?;
         truncate_table(&ctx.db, outbox_events::Entity).await?;
         truncate_table(&ctx.db, notification_preferences::Entity).await?;
@@ -220,7 +230,10 @@ impl Hooks for App {
         truncate_table(&ctx.db, account_verification_audits::Entity).await?;
         truncate_table(&ctx.db, email_ownership_policy_audits::Entity).await?;
         truncate_table(&ctx.db, email_ownership_policies::Entity).await?;
+        truncate_table(&ctx.db, user_recovery_codes::Entity).await?;
+        truncate_table(&ctx.db, user_totp_credentials::Entity).await?;
         truncate_table(&ctx.db, users::Entity).await?;
+        crate::models::smtp_rate_limits::Model::reset_singleton(&ctx.db, 1.0).await?;
         Ok(())
     }
     async fn seed(ctx: &AppContext, base: &Path) -> Result<()> {

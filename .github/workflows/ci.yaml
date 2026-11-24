@@ -91,6 +91,11 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Verify generated TypeScript API contracts
+        run: |
+          cargo test --test ts_bindings
+          git diff --exit-code -- frontend/src/types/generated
+          test -z "$(git status --porcelain -- frontend/src/types/generated)"
 
   frontend:
     name: Frontend
@@ -298,3 +303,155 @@ jobs:
           scanners: vuln,secret
           severity: CRITICAL,HIGH
           trivyignores: .trivyignore.yaml
+
+  e2e-browser:
+    name: Browser E2E (Playwright)
+    needs: changes
+    if: >-
+      (needs.changes.outputs.rust == 'true' ||
+       needs.changes.outputs.frontend == 'true') &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.base.ref == 'main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:17@sha256:0d938e975177bef9f1f61f3f9dbcf2e0aa0a139568f66d3415ed8892eb97f6ac
+        env:
+          POSTGRES_USER: loco
+          POSTGRES_PASSWORD: loco
+          POSTGRES_DB: event_platform_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U loco -d event_platform_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      mailpit:
+        image: axllent/mailpit:v1.33.1@sha256:aef2aacc11f075ec0fb6874275ee4a421e688e11a96ebb296134d1735c7761ce
+        ports:
+          - 1025:1025
+          - 8025:8025
+      minio:
+        image: cgr.dev/chainguard/minio@sha256:634c989a2f1029162fc2676c263caa181213b9410449968532f750a6fb77532d
+        command: server /data
+        env:
+          MINIO_ROOT_USER: minioadmin
+          MINIO_ROOT_PASSWORD: minioadmin
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd "mc ready local"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      LOCO_ENV: development
+      SERVE_STATIC_SPA: "true"
+      PORT: "5150"
+      BINDING: "127.0.0.1"
+      FRONTEND_URL: http://127.0.0.1:5150
+      E2E_BASE_URL: http://127.0.0.1:5150
+      DATABASE_URL: postgres://loco:loco@127.0.0.1:5432/event_platform_e2e
+      MAILER_HOST: 127.0.0.1
+      MAILER_PORT: "1025"
+      MAILER_TLS: none
+      MAILPIT_API_URL: http://127.0.0.1:8025
+      STORAGE_BUCKET: event-platform-e2e
+      STORAGE_REGION: us-east-1
+      STORAGE_ENDPOINT: http://127.0.0.1:9000
+      STORAGE_PUBLIC_ORIGIN: http://127.0.0.1:9000
+      STORAGE_ACCESS_KEY_ID: minioadmin
+      STORAGE_SECRET_ACCESS_KEY: minioadmin
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build SPA assets and install Playwright Chromium
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+          npx playwright install --with-deps chromium
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.95.0"
+      - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
+      - name: Create MinIO E2E bucket
+        run: >-
+          docker run --rm --network host
+          -e MC_HOST_local=http://minioadmin:minioadmin@127.0.0.1:9000
+          cgr.dev/chainguard/minio-client@sha256:0eb48929846b3d61effcde76d44b651cd9b5e500f7e26445ec7378b528c69e8e
+          mb --ignore-existing local/event-platform-e2e
+      - name: Build backend binary
+        run: cargo build --locked --bin event_platform-cli
+      - name: Run migrations, seed admin, and execute Playwright E2E suite
+        run: |
+          ./target/debug/event_platform-cli db migrate
+          ./target/debug/event_platform-cli start --all --no-banner > e2e-server.log 2>&1 &
+          SERVER_PID=$!
+          CSRF_COOKIE_JAR="$(mktemp)"
+          trap 'rm -f "$CSRF_COOKIE_JAR"; kill "$SERVER_PID" 2>/dev/null || true' EXIT
+
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:5150/_readiness >/dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:5150/_readiness >/dev/null
+
+          fetch_csrf_token() {
+            curl -fsS -c "$CSRF_COOKIE_JAR" http://127.0.0.1:5150/api/v1/auth/csrf \
+              | node -e 'let d="";process.stdin.on("data",c=>d+=c);process.stdin.on("end",()=>{const j=JSON.parse(d);process.stdout.write(j.csrf_token ?? "");})'
+          }
+
+          CSRF_TOKEN="$(fetch_csrf_token)"
+          test -n "$CSRF_TOKEN"
+
+          curl -fsS -X POST http://127.0.0.1:5150/api/v1/auth/register \
+            -H 'Content-Type: application/json' \
+            -H 'Origin: http://127.0.0.1:5150' \
+            -H "X-CSRF-Token: ${CSRF_TOKEN}" \
+            -b "$CSRF_COOKIE_JAR" \
+            -d '{"email":"e2e-admin@example.test","password":"E2eAdminPassw0rd!","name":"E2E Admin","subscribe_event_announcements":false}' >/dev/null
+
+          ADMIN_VERIFY_TOKEN=""
+          for _ in $(seq 1 40); do
+            MSG_ID="$(curl -fsS -G http://127.0.0.1:8025/api/v1/search --data-urlencode 'query=to:e2e-admin@example.test' | node -e 'let d="";process.stdin.on("data",c=>d+=c);process.stdin.on("end",()=>{const j=JSON.parse(d);console.log(j.messages?.[0]?.ID ?? "");})')"
+            if [ -n "$MSG_ID" ]; then
+              ADMIN_VERIFY_TOKEN="$(curl -fsS "http://127.0.0.1:8025/api/v1/message/${MSG_ID}" | grep -oE 'verify-email\?token=[A-Za-z0-9_-]+' | head -n1 | cut -d= -f2 || true)"
+              [ -n "$ADMIN_VERIFY_TOKEN" ] && break
+            fi
+            sleep 0.5
+          done
+          test -n "$ADMIN_VERIFY_TOKEN"
+
+          CSRF_TOKEN="$(fetch_csrf_token)"
+          test -n "$CSRF_TOKEN"
+
+          curl -fsS -X POST http://127.0.0.1:5150/api/v1/auth/verify-email \
+            -H 'Content-Type: application/json' \
+            -H 'Origin: http://127.0.0.1:5150' \
+            -H "X-CSRF-Token: ${CSRF_TOKEN}" \
+            -b "$CSRF_COOKIE_JAR" \
+            -d "{\"token\":\"${ADMIN_VERIFY_TOKEN}\"}" >/dev/null
+          ./target/debug/event_platform-cli task create_admin email:e2e-admin@example.test
+
+          npm --prefix frontend run test:e2e
+      - name: Upload Playwright report and traces
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-e2e-artifacts
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          retention-days: 7

@@ -1174,6 +1174,7 @@ async fn tc_app_01_02_03_apply_validation_and_no_seat_hold() {
         reason_max_length: 50,
         review_note_max_length: 100,
         max_applications_per_event: 2,
+        ..RegistrationSettings::default()
     };
     let narrowed_err =
         registrations::apply_in_tx(&tx, &applicants[0], &narrowed, &pid, "exactly 15 char")
@@ -1668,6 +1669,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             apply_as_attendee: None,
             attendee_reason: None,
             speaker_share_slides: None,
+            save_as_default_bio: None,
         },
     )
     .await
@@ -1698,6 +1700,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             apply_as_attendee: Some(true),
             attendee_reason: None,
             speaker_share_slides: None,
+            save_as_default_bio: None,
         },
     )
     .await
@@ -1727,6 +1730,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             apply_as_attendee: None,
             attendee_reason: None,
             speaker_share_slides: None,
+            save_as_default_bio: None,
         },
     )
     .await
@@ -1755,6 +1759,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             apply_as_attendee: Some(true),
             attendee_reason: None,
             speaker_share_slides: None,
+            save_as_default_bio: None,
         },
     )
     .await

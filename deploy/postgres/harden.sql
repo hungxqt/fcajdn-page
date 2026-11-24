@@ -1,8 +1,8 @@
 -- Run after every migration as app_owner (compose service `db-grants`; deploy/release.sh).
 -- Idempotent. Default privileges (roles.sql) already cover new tables; this removes what the app
--- must never do (design 11.15, optional hardening). The app deletes only events (drafts),
--- outbox_events and email_notifications (purge); see src/services/events.rs and
--- src/tasks/purge_history.rs.
+-- must never do (design 11.15, optional hardening). The app deletes only events (via
+-- f_hard_delete_event), outbox_events, and email_notifications (purge); see
+-- src/services/events/lifecycle.rs and src/tasks/purge_history.rs.
 \set ON_ERROR_STOP on
 REVOKE DELETE ON users, speaker_applications, event_participations, attendee_applications, speaker_submissions, speaker_submission_files FROM app_runtime;
 -- v1.5: account_verification_audits is append-only; user_avatars are soft-retired for async purge (design 6.15, 11.19).
@@ -20,10 +20,20 @@ REVOKE DELETE ON event_feedbacks, speaker_session_feedbacks FROM app_runtime;
 -- Curated registration Phase 2 (m20261122_141653) dropped speaker_submission_fallbacks,
 -- event_capacity_audits, attendee_approval_priority_audits and event_extra_slot_allocations;
 -- nothing to restrict on them any more (a REVOKE on a missing table would fail this script).
+
+-- Finding 15: organizer event announcements are append-only; outbox purge detaches via ON DELETE SET NULL.
+GRANT SELECT, INSERT ON event_announcements TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_announcements_id_seq TO app_runtime;
+REVOKE UPDATE, DELETE ON event_announcements FROM app_runtime;
+-- Wave 3 Finding 19: TOTP credentials transition in place (pending -> active -> disabled) and
+-- recovery codes close in place via used_at / revoked_at; the runtime never deletes either.
+REVOKE DELETE ON user_totp_credentials, user_recovery_codes FROM app_runtime;
 -- v1.3 M3+: legacy v1.2 speaker tables are frozen read-only for the runtime role (design 19.2.2, 19.3.4).
 REVOKE INSERT, UPDATE, DELETE ON speaker_applications, speaker_profiles FROM app_runtime;
 -- Migration bookkeeping is read-only for the runtime role.
 REVOKE INSERT, UPDATE, DELETE ON seaql_migrations FROM app_runtime;
+-- Wave 3 (ADR-009): shared multi-replica SMTP token bucket singleton is updated in place, never deleted.
+REVOKE DELETE ON smtp_rate_limits FROM app_runtime;
 
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;

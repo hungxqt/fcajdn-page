@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use chrono::Utc;
 use serde::Serialize;
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
@@ -22,13 +23,15 @@ use crate::{
 };
 
 /// Presentation file metadata returned inside submission views and upload completion (design 8.8.1).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct SubmissionFileView {
     pub id: Uuid,
+    #[ts(type = "'pending' | 'active' | 'superseded' | 'rejected' | 'expired' | 'deleted'")]
     pub status: String,
     pub original_filename: String,
     pub file_kind: String,
     pub content_type: String,
+    #[ts(type = "number | null")]
     pub size_bytes: Option<i64>,
     pub completed_at: Option<String>,
 }
@@ -49,33 +52,35 @@ impl SubmissionFileView {
 }
 
 /// Presigned PUT upload target metadata (API-26).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct UploadTargetView {
     pub method: String,
     pub url: String,
+    #[ts(type = "Record<string, string>")]
     pub headers: BTreeMap<String, String>,
     pub expires_at: String,
 }
 
 /// Presigned upload initiation response (API-26, 201 Created).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct InitUploadView {
     pub file: SubmissionFileView,
     pub upload: UploadTargetView,
 }
 
 /// Presigned download URL response (API-29, API-42).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct DownloadUrlView {
     pub url: String,
     pub download_url: String,
     pub expires_at: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct SubmissionEventView {
     pub id: Uuid,
     pub title: String,
+    #[ts(type = "'draft' | 'published' | 'cancelled' | 'completed'")]
     pub status: String,
     pub starts_at: String,
     pub ends_at: String,
@@ -139,7 +144,7 @@ fn speaker_effective_status_or_warn(
 }
 
 /// View of a speaker proposal for its author (API-21 to API-25, API-74).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct SpeakerSubmissionView {
     pub id: Uuid,
     pub participation_id: Uuid,
@@ -150,6 +155,9 @@ pub struct SpeakerSubmissionView {
     pub tags: Vec<String>,
     pub estimated_duration_minutes: Option<i32>,
     pub notes_to_admin: Option<String>,
+    #[ts(
+        type = "'pending' | 'revision_requested' | 'approved' | 'rejected' | 'withdrawn' | 'revoked'"
+    )]
     pub status: String,
     pub effective_status: String,
     pub review_note: Option<String>,
@@ -250,13 +258,22 @@ impl SpeakerSubmissionView {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+fn non_empty_trimmed(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct ApplicantView {
     pub id: Uuid,
     pub name: String,
     pub email: String,
     pub headline: Option<String>,
     pub bio: Option<String>,
+    pub github_url: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub website_url: Option<String>,
 }
 
 impl ApplicantView {
@@ -266,20 +283,25 @@ impl ApplicantView {
             id: user.pid,
             name: user.name.clone(),
             email: user.email.clone(),
-            headline: profile.map(|p| p.headline.clone()),
-            bio: profile.map(|p| p.bio.clone()),
+            headline: non_empty_trimmed(user.headline.as_deref())
+                .or_else(|| profile.and_then(|p| non_empty_trimmed(Some(&p.headline)))),
+            bio: non_empty_trimmed(user.default_speaker_bio.as_deref())
+                .or_else(|| profile.and_then(|p| non_empty_trimmed(Some(&p.bio)))),
+            github_url: user.github_url.clone(),
+            linkedin_url: user.linkedin_url.clone(),
+            website_url: user.website_url.clone(),
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct ReviewerView {
     pub id: Uuid,
     pub name: String,
 }
 
 /// Detailed admin view of a speaker submission (API-39, API-40, API-41, API-73).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminSpeakerSubmissionView {
     pub id: Uuid,
     pub event: SubmissionEventView,
@@ -290,6 +312,9 @@ pub struct AdminSpeakerSubmissionView {
     pub tags: Vec<String>,
     pub estimated_duration_minutes: Option<i32>,
     pub notes_to_admin: Option<String>,
+    #[ts(
+        type = "'pending' | 'revision_requested' | 'approved' | 'rejected' | 'withdrawn' | 'revoked'"
+    )]
     pub status: String,
     pub effective_status: String,
     pub reviewed_by: Option<ReviewerView>,
@@ -364,13 +389,16 @@ impl AdminSpeakerSubmissionView {
 }
 
 /// Summary admin view of a speaker submission in queue (API-38).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminSpeakerSubmissionSummaryView {
     pub id: Uuid,
     pub event: SubmissionEventView,
     pub applicant: ApplicantView,
     pub topic_title: String,
     pub tags: Vec<String>,
+    #[ts(
+        type = "'pending' | 'revision_requested' | 'approved' | 'rejected' | 'withdrawn' | 'revoked'"
+    )]
     pub status: String,
     pub effective_status: String,
     pub has_file: bool,
@@ -425,25 +453,32 @@ impl AdminSpeakerSubmissionSummaryView {
 
 /// Public speaker view in event program (API-16).
 /// Strips email, notes_to_admin, review_note, file downloads.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct PublicProgramSpeakerView {
     pub id: Uuid,
     pub name: String,
+    pub headline: Option<String>,
     pub bio: Option<String>,
+    pub avatar_url: Option<String>,
+    pub github_url: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub website_url: Option<String>,
+    pub has_portfolio: bool,
 }
 
 /// Shared slide metadata exposed on `API-16` once unlocked (`now >= event.starts_at` and two-party
 /// opt-in on an active file). Never exposes `object_key` or presigned URLs.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct SharedSlideProgramView {
     pub original_filename: String,
     pub file_kind: String,
+    #[ts(type = "number")]
     pub size_bytes: i64,
     pub can_download: bool,
 }
 
 /// Public program item view (API-16).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct PublicProgramItemView {
     pub submission_id: Uuid,
     pub topic_title: String,

@@ -31,7 +31,8 @@ pub use queries::{
 };
 pub use review::{
     approve, approve_confirmed, approve_confirmed_in_tx_with_outbox, approve_in_tx,
-    approve_in_tx_with_outbox, reject, reject_in_tx, reject_in_tx_with_outbox,
-    AttendeeReviewOutcome,
+    approve_in_tx_with_outbox, batch_review, batch_review_in_tx, batch_review_in_tx_with_outbox,
+    reject, reject_in_tx, reject_in_tx_with_outbox, AttendeeReviewOutcome, BatchDecision,
+    BatchReviewItemOutcome, BatchReviewOutcome,
 };
 pub(crate) use validation::{normalize_reason_for_field, sorted_unique_pair};

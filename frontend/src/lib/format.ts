@@ -321,9 +321,10 @@ export function submissionStatusBadgeTone(effectiveStatus: string): StatusBadgeT
 
 export const EMAIL_NOTIFICATION_TYPES: readonly EmailNotificationType[] = [
   'event_published', 'attendee_application_received', 'attendee_application_reviewed',
-  'speaker_submission_received', 'speaker_submission_reviewed',
+  'attendee_registration_revoked', 'speaker_submission_received', 'speaker_submission_reviewed',
   'speaker_submission_revoked', 'speaker_submission_revision_requested', 'event_cancelled',
-  'event_schedule_changed', 'event_reminder_24h',
+  'event_schedule_changed', 'event_reminder_24h', 'event_announcement',
+  'admin_finalize_reminder',
 ];
 
 export function emailNotificationTypeLabel(type: EmailNotificationType | string): string {
@@ -331,6 +332,7 @@ export function emailNotificationTypeLabel(type: EmailNotificationType | string)
     case 'event_published': return 'New event published';
     case 'attendee_application_received': return 'Registration application received';
     case 'attendee_application_reviewed': return 'Registration decision';
+    case 'attendee_registration_revoked': return 'Registration revoked';
     case 'speaker_submission_received': return 'Speaker proposal received';
     case 'speaker_submission_reviewed': return 'Speaker proposal decision';
     case 'speaker_submission_revoked': return 'Talk revoked';
@@ -338,7 +340,24 @@ export function emailNotificationTypeLabel(type: EmailNotificationType | string)
     case 'event_cancelled': return 'Event canceled';
     case 'event_schedule_changed': return 'Event schedule or location updated';
     case 'event_reminder_24h': return 'Event reminder (24 hr)';
+    case 'event_announcement': return 'Organizer announcement';
+    case 'admin_finalize_reminder': return 'Finalize event reminder (admin)';
     default: return type;
+  }
+}
+
+export function announcementAudienceLabel(
+  audience: 'all_confirmed' | 'confirmed_attendees' | 'approved_speakers' | string,
+): string {
+  switch (audience) {
+    case 'all_confirmed':
+      return 'All confirmed attendees and approved speakers';
+    case 'confirmed_attendees':
+      return 'Confirmed attendees only';
+    case 'approved_speakers':
+      return 'Approved speakers only';
+    default:
+      return audience;
   }
 }
 

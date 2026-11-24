@@ -8,6 +8,7 @@ import { SpeakerWizardStepper } from '../../components/events/SpeakerWizardStepp
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { isProfileIncompleteError, missingProfileItems, profileRedirectPath } from '../../lib/profile';
 import { ProfileIncompleteNotice } from '../../components/events/ProfileIncompleteNotice';
 import type { EventView, SpeakerSubmissionView, SubmissionPayload } from '../../types/api';
@@ -16,7 +17,7 @@ export function ApplyToSpeakPage() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const [event, setEvent] = useState<EventView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -24,6 +25,12 @@ export function ApplyToSpeakPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [missingProfile, setMissingProfile] = useState<string[] | null>(null);
+
+  const matchedEvent =
+    event && eventId && event.id.toLowerCase() === eventId.toLowerCase() ? event : null;
+  useDocumentTitle(
+    matchedEvent ? `Apply to speak: ${matchedEvent.title}` : 'Apply to speak',
+  );
 
   useEffect(() => {
     if (!eventId) return;
@@ -43,6 +50,9 @@ export function ApplyToSpeakPage() {
     setMissingProfile(null);
     try {
       const created = await apiFetch<SpeakerSubmissionView>(`/api/v1/events/${encodeURIComponent(eventId)}/speaker-submissions`, { method: 'POST', body: payload });
+      if (payload.save_as_default_bio) {
+        await refreshUser().catch(() => undefined);
+      }
       navigate(`/me/submissions/${created.id}`, { replace: true });
       return true;
     } catch (error) {
@@ -95,8 +105,11 @@ export function ApplyToSpeakPage() {
               </div>
             ) : null}
             <SpeakerWizardStepper
+              key={user.id}
               eventId={event.id}
               userId={user.id}
+              defaultSpeakerBio={user.default_speaker_bio ?? ''}
+              showSaveAsDefaultBio
               deadline={event.speaker_application_window.closes_at}
               windowOpen={event.speaker_application_window.is_open}
               registrationOpen={event.registration_window?.is_open ?? true}

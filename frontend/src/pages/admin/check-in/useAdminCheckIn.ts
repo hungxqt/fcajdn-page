@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { apiFetch } from '../../../lib/api';
 import { getCheckInErrorMessage, getFriendlyErrorMessage, isUncertainCheckInError } from '../../../lib/errors';
 import { computeCheckInWindowBounds, normalizeTicketIdInput } from '../../../lib/tickets';
-import type { CheckInHistoryResponse, CheckInResponse, EventStatus, EventSummaryView,
+import type { AdminEventSummaryView, CheckInHistoryResponse, CheckInResponse, EventStatus, EventSummaryView,
   EventView, ListResponse, ViewerParticipationType } from '../../../types/api';
 import type { CheckInSubmissionOutcome } from '../../../components/check-in/CheckInResult';
 
@@ -19,7 +19,7 @@ export function useAdminCheckIn() {
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<EventStatus | 'all'>('all');
   const [eventsPage, setEventsPage] = useState(1);
-  const [eventsResult, setEventsResult] = useState<ListResponse<EventSummaryView> | null>(null);
+  const [eventsResult, setEventsResult] = useState<ListResponse<AdminEventSummaryView> | null>(null);
   const [eventsLoading, setEventsLoading] = useState(true);
   const [eventsError, setEventsError] = useState<string | null>(null);
 
@@ -83,7 +83,7 @@ export function useAdminCheckIn() {
     setEventsLoading(true);
     setEventsError(null);
 
-    apiFetch<ListResponse<EventSummaryView>>('/api/v1/admin/events', {
+    apiFetch<ListResponse<AdminEventSummaryView>>('/api/v1/admin/events', {
       query: {
         status: statusFilter === 'all' ? undefined : statusFilter,
         sort: '-starts_at',

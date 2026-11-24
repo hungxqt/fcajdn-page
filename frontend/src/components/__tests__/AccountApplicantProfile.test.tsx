@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import { profileRedirectPath } from '../../lib/profile';
@@ -20,6 +20,25 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
     verification: { status: 'verified', method: 'admin_manual', verified_at: '2026-11-16T04:00:00Z' },
     avatar_version: '0',
     avatar: null,
+    pending_email_change: null,
+    mfa_enabled: false,
+    mfa_enabled_at: null,
+    headline: null,
+    default_speaker_bio: null,
+    github_url: null,
+    linkedin_url: null,
+    website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
     ...overrides,
   };
 }
@@ -68,31 +87,35 @@ describe('applicant profile lives in the account settings page', () => {
   it('shows the required fields with Facebook and LinkedIn icons inside Profile details', async () => {
     mockApi(makeUser());
     renderAt('/settings/notifications');
-    const linkedin = await screen.findByLabelText(/LinkedIn URL/i, {}, SLOW);
-    const facebook = screen.getByLabelText(/Facebook URL/i);
+    await screen.findByRole('heading', { name: 'Applicant profile' }, SLOW);
+    const profile = within(document.getElementById('applicant-profile') as HTMLElement);
+    const linkedin = profile.getByLabelText(/LinkedIn URL/i);
+    const facebook = profile.getByLabelText(/Facebook URL/i);
     expect(linkedin).toBeRequired();
     expect(facebook).toBeRequired();
     expect(linkedin.closest('[data-slot="field"]')?.querySelector('svg')).not.toBeNull();
     expect(facebook.closest('[data-slot="field"]')?.querySelector('svg')).not.toBeNull();
-    expect(screen.getByLabelText(/Current status/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Cloud experience/i)).toBeInTheDocument();
+    expect(profile.getByLabelText(/Current status/i)).toBeInTheDocument();
+    expect(profile.getByLabelText(/Cloud experience/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Full name/i)).toBeInTheDocument();
   });
 
   it('rejects non-https links and saves a complete profile from the same page', async () => {
     mockApi(makeUser());
     renderAt('/settings/notifications');
-    fireEvent.change(await screen.findByLabelText(/Current status/i, {}, SLOW), { target: { value: 'student' } });
-    fireEvent.change(await screen.findByLabelText(/^School/i), { target: { value: 'Danang University' } });
-    fireEvent.change(screen.getByLabelText(/Cloud experience/i), { target: { value: 'lt_1' } });
-    fireEvent.change(screen.getByLabelText(/LinkedIn URL/i), { target: { value: 'http://linkedin.com/in/lan' } });
-    fireEvent.change(screen.getByLabelText(/Facebook URL/i), { target: { value: 'https://www.facebook.com/lan' } });
-    fireEvent.click(screen.getByRole('button', { name: /save applicant profile/i }));
-    expect(await screen.findByText(/valid HTTPS link/i)).toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'Applicant profile' }, SLOW);
+    const profile = within(document.getElementById('applicant-profile') as HTMLElement);
+    fireEvent.change(profile.getByLabelText(/Current status/i), { target: { value: 'student' } });
+    fireEvent.change(profile.getByLabelText(/^School/i), { target: { value: 'Danang University' } });
+    fireEvent.change(profile.getByLabelText(/Cloud experience/i), { target: { value: 'lt_1' } });
+    fireEvent.change(profile.getByLabelText(/LinkedIn URL/i), { target: { value: 'http://linkedin.com/in/lan' } });
+    fireEvent.change(profile.getByLabelText(/Facebook URL/i), { target: { value: 'https://www.facebook.com/lan' } });
+    fireEvent.click(profile.getByRole('button', { name: /save applicant profile/i }));
+    expect(await profile.findByText(/valid HTTPS link/i)).toBeInTheDocument();
     expect(patchBody).toBeNull();
 
-    fireEvent.change(screen.getByLabelText(/LinkedIn URL/i), { target: { value: 'https://www.linkedin.com/in/lan' } });
-    fireEvent.click(screen.getByRole('button', { name: /save applicant profile/i }));
+    fireEvent.change(profile.getByLabelText(/LinkedIn URL/i), { target: { value: 'https://www.linkedin.com/in/lan' } });
+    fireEvent.click(profile.getByRole('button', { name: /save applicant profile/i }));
     await waitFor(() => expect(patchBody).not.toBeNull());
     expect(patchBody).toMatchObject({
       occupation_status: 'student',
@@ -101,14 +124,16 @@ describe('applicant profile lives in the account settings page', () => {
       linkedin_url: 'https://www.linkedin.com/in/lan',
       facebook_url: 'https://www.facebook.com/lan',
     });
-    expect(await screen.findByText(/Profile saved/i)).toBeInTheDocument();
+    expect(await profile.findByText(/Profile saved/i)).toBeInTheDocument();
   });
 
   it('shows the incomplete-profile notice and sends applicants to the account page', async () => {
     expect(profileRedirectPath('/events/e1')).toBe('/settings/notifications?incomplete=1&next=%2Fevents%2Fe1#profile-details');
     mockApi(makeUser());
     renderAt('/settings/notifications?incomplete=1&next=%2Fevents%2Fe1');
-    expect(await screen.findByLabelText(/LinkedIn URL/i, {}, SLOW)).toBeInTheDocument();
-    expect(screen.getByText(/Complete the required fields before applying/i)).toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'Applicant profile' }, SLOW);
+    const profile = within(document.getElementById('applicant-profile') as HTMLElement);
+    expect(profile.getByLabelText(/LinkedIn URL/i)).toBeInTheDocument();
+    expect(profile.getByText(/Complete the required fields before applying/i)).toBeInTheDocument();
   });
 });

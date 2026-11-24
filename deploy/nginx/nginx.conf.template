@@ -114,6 +114,14 @@ server {
         proxy_pass http://api_upstream;
     }
 
+    # TOTP/recovery-code MFA oracles (SEC-02): same budget as login, on top of per-account lockout.
+    location /api/v1/me/mfa/ {
+        limit_req zone=auth burst=${PROXY_AUTH_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        include /etc/nginx/snippets/api-headers.conf;
+        proxy_pass http://api_upstream;
+    }
+
     # Verified email-change & self-deactivation password checks (API-92, API-95, SEC-02): zone=auth.
     location = /api/v1/me/email-change {
         limit_req zone=auth burst=${PROXY_AUTH_BURST} nodelay;
@@ -148,6 +156,14 @@ server {
         limit_req zone=api burst=${PROXY_API_BURST} nodelay;
         error_page 429 = @rate_limited;
         include /etc/nginx/snippets/api-headers.conf;
+        proxy_pass http://api_upstream;
+    }
+
+    # Public speaker avatar binary (`API-111`): omit api-headers.conf so app's own
+    # `Cache-Control: public, max-age=86400, immutable` on 200 OK (and `no-store` on errors) passes through.
+    location ~ ^/api/v1/speakers/[^/]+/avatar/[^/]+$ {
+        limit_req zone=api burst=${PROXY_API_BURST} nodelay;
+        error_page 429 = @rate_limited;
         proxy_pass http://api_upstream;
     }
 

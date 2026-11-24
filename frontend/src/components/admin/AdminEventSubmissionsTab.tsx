@@ -89,11 +89,15 @@ export function AdminEventSubmissionsTab({
               }
               summary={sub.has_file ? "Has slide file" : "No slide file"}
               details={
-                sub.status === "approved"
-                  ? sub.session_starts_at
-                    ? `${formatDateRange(sub.session_starts_at, sub.session_ends_at ?? sub.session_starts_at)}${sub.session_room ? ` · ${sub.session_room}` : ""}`
-                    : "No time slot set"
-                  : `Submitted at ${formatEventDateTime(sub.submitted_at)}`
+                <div className="ui-flex-col ui-gap-2">
+                  <div>
+                    {sub.status === "approved"
+                      ? sub.session_starts_at
+                        ? `${formatDateRange(sub.session_starts_at, sub.session_ends_at ?? sub.session_starts_at)}${sub.session_room ? ` · ${sub.session_room}` : ""}`
+                        : "No time slot set"
+                      : `Submitted at ${formatEventDateTime(sub.submitted_at)}`}
+                  </div>
+                </div>
               }
               actions={actions(sub, true)}
             />
@@ -144,9 +148,11 @@ export function AdminEventSubmissionsTab({
                     </div>
                   </TableCell>
                   <TableCell>
-                    <Badge tone={submissionStatusBadgeTone(state(sub))}>
-                      {submissionStatusLabel(state(sub))}
-                    </Badge>
+                    <div className="ui-flex ui-flex-col ui-items-start ui-gap-1">
+                      <Badge tone={submissionStatusBadgeTone(state(sub))}>
+                        {submissionStatusLabel(state(sub))}
+                      </Badge>
+                    </div>
                   </TableCell>
                   <TableCell>{sub.has_file ? "Has file" : "None"}</TableCell>
                   <TableCell>

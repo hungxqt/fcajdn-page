@@ -20,6 +20,7 @@ import {
   toIsoUtcOrNull,
 } from "../../lib/format";
 import { countChars } from "../../lib/validation";
+import { useDocumentTitle } from "../../lib/useDocumentTitle";
 import type {
   AdminEventView,
   EventMutationPayload,
@@ -33,6 +34,14 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
   const formRef = useRef<HTMLFormElement | null>(null);
 
   const [originalEvent, setOriginalEvent] = useState<EventView | null>(null);
+  useDocumentTitle(
+    mode === "create"
+      ? "Create event"
+      : originalEvent
+        ? `Edit: ${originalEvent.title}`
+        : null,
+    { fallbackTitle: "Edit event" },
+  );
   const [originalVenueLimit, setOriginalVenueLimit] = useState<number | null>(
     null,
   );

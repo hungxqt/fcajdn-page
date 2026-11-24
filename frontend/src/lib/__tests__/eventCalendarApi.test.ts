@@ -31,7 +31,13 @@ function makeEvent(id: string, title = `Event ${id}`): EventSummaryView {
     capacity: 100,
     registered_count: 10,
     seats_remaining: 90,
+    registration_opens_at: null,
     registration_closes_at: null,
+    registration_window: {
+      opens_at: null,
+      closes_at: null,
+      is_open: true,
+    },
     speaker_application_window: {
       enabled: false,
       closes_at: null,
@@ -40,6 +46,8 @@ function makeEvent(id: string, title = `Event ${id}`): EventSummaryView {
     speaker_materials_closes_at: null,
     max_speakers: null,
     approved_speaker_count: 0,
+    banner_version: '0',
+    banner: null,
     published_at: '2026-11-01T00:00:00Z',
     cancelled_at: null,
     cancellation_reason: null,

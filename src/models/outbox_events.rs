@@ -37,6 +37,14 @@ pub const SPEAKER_SUBMISSION_REVIEWED: &str = "speaker_submission.reviewed";
 pub const SPEAKER_SUBMISSION_REVOKED: &str = "speaker_submission.revoked";
 /// Event type for speaker submission revision-requested notifications (`ck_outbox_events_type`, Wave 2 F10).
 pub const SPEAKER_SUBMISSION_REVISION_REQUESTED: &str = "speaker_submission.revision_requested";
+pub const EVENT_ANNOUNCEMENT: &str = "event.announcement";
+pub const AGGREGATE_EVENT_ANNOUNCEMENT: &str = "event_announcement";
+
+/// Deduplication key for `event.announcement` outbox rows (`event_announcement:<announcement_id>`).
+#[must_use]
+pub fn event_announcement_dedupe_key(announcement_id: i64) -> String {
+    format!("event_announcement:{announcement_id}")
+}
 pub const ADMIN_FINALIZE_REMINDER: &str = "admin.finalize_reminder";
 /// `aggregate_type` of an event row.
 pub const AGGREGATE_EVENT: &str = "event";

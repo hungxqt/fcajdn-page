@@ -29,6 +29,26 @@ function makeAdminMe(): AdminUserView {
     },
     avatar_version: '0',
     avatar: null,
+    deactivated_at: null,
+    pending_email_change: null,
+    mfa_enabled: false,
+    mfa_enabled_at: null,
+    headline: null,
+    default_speaker_bio: null,
+    github_url: null,
+    linkedin_url: null,
+    website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
   };
 }
 
@@ -49,6 +69,26 @@ function makeUnverifiedUser(overrides: Partial<AdminUserView> = {}): AdminUserVi
     verification: { status: 'unverified', method: null, verified_at: null },
     avatar_version: '0',
     avatar: null,
+    deactivated_at: null,
+    pending_email_change: null,
+    mfa_enabled: false,
+    mfa_enabled_at: null,
+    headline: null,
+    default_speaker_bio: null,
+    github_url: null,
+    linkedin_url: null,
+    website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
     ...overrides,
   };
 }
@@ -74,6 +114,26 @@ function makeLegacyVerifiedUser(overrides: Partial<AdminUserView> = {}): AdminUs
     },
     avatar_version: '0',
     avatar: null,
+    deactivated_at: null,
+    pending_email_change: null,
+    mfa_enabled: false,
+    mfa_enabled_at: null,
+    headline: null,
+    default_speaker_bio: null,
+    github_url: null,
+    linkedin_url: null,
+    website_url: null,
+    profile: {
+      occupation_status: null,
+      school_name: null,
+      cloud_experience_band: null,
+      job_title: null,
+      company_name: null,
+      linkedin_url: null,
+      facebook_url: null,
+      complete: false,
+      missing_fields: [],
+    },
     ...overrides,
   };
 }
@@ -347,7 +407,8 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     fireEvent.click(verifyTrigger);
 
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog.tagName).toBe('DIALOG');
+    expect(dialog).toHaveAttribute('open');
     expect(dialog).toHaveAttribute('aria-labelledby', 'verify-account-modal-title');
     expect(dialog).toHaveAttribute('aria-describedby', 'verify-account-modal-desc');
 
@@ -666,11 +727,40 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
       verification: { status: 'unverified', method: null, verified_at: null },
       avatar_version: '0',
       avatar: null,
+      deactivated_at: null,
+      pending_email_change: null,
+      mfa_enabled: false,
+      mfa_enabled_at: null,
+      headline: null,
+      default_speaker_bio: null,
+      github_url: null,
+      linkedin_url: null,
+      website_url: null,
+      profile: {
+        occupation_status: null,
+        school_name: null,
+        cloud_experience_band: null,
+        job_title: null,
+        company_name: null,
+        linkedin_url: null,
+        facebook_url: null,
+        complete: false,
+        missing_fields: [],
+      },
       registration_count: 3,
       pending_application_count: 1,
       speaker_submission_count: 2,
       verification_audit: null,
       ownership_audit: null,
+      attendance_summary: {
+        checked_in_attendee_count: 0,
+        checked_in_speaker_count: 0,
+        tracked_completed_registered_count: 0,
+        no_show_count: 0,
+        cancelled_after_approval: 0,
+        admin_revoked: 0,
+        last_checked_in_at: null,
+      },
     };
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -763,6 +853,15 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
       speaker_submission_count: 0,
       verification_audit: null,
       ownership_audit: null,
+      attendance_summary: {
+        checked_in_attendee_count: 0,
+        checked_in_speaker_count: 0,
+        tracked_completed_registered_count: 0,
+        no_show_count: 0,
+        cancelled_after_approval: 0,
+        admin_revoked: 0,
+        last_checked_in_at: null,
+      },
     };
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {

@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { AppShell } from './components/layout/AppShell';
@@ -6,68 +6,67 @@ import { GuestOnly, RequireAdmin, RequireAuth } from './components/layout/Guards
 import { RouteErrorBoundary } from './components/layout/RouteErrorBoundary';
 import { Toaster } from './components/ui/shadcn/sonner';
 import { TooltipProvider } from './components/ui/shadcn/tooltip';
+import { clearChunkReloadMarker, lazyNamed } from './lib/lazyRoute';
 
-const HomePage = lazy(() =>
-  import('./pages/public/HomePage').then((module) => ({ default: module.HomePage })),
+const HomePage = lazyNamed(() => import('./pages/public/HomePage'), 'HomePage');
+const EventsDiscoveryPage = lazyNamed(
+  () => import('./pages/public/EventsDiscoveryPage'),
+  'EventsDiscoveryPage',
 );
-const EventsDiscoveryPage = lazy(() =>
-  import('./pages/public/EventsDiscoveryPage').then((module) => ({
-    default: module.EventsDiscoveryPage,
-  })),
+const EventDetailPage = lazyNamed(
+  () => import('./pages/public/EventDetailPage'),
+  'EventDetailPage',
 );
-const EventDetailPage = lazy(() =>
-  import('./pages/public/EventDetailPage').then((module) => ({
-    default: module.EventDetailPage,
-  })),
+const SpeakerPortfolioPage = lazyNamed(
+  () => import('./pages/public/SpeakerPortfolioPage'),
+  'SpeakerPortfolioPage',
 );
-const UnsubscribePage = lazy(() =>
-  import('./pages/public/UnsubscribePage').then((module) => ({
-    default: module.UnsubscribePage,
-  })),
+const UnsubscribePage = lazyNamed(
+  () => import('./pages/public/UnsubscribePage'),
+  'UnsubscribePage',
 );
-const LoginPage = lazy(() =>
-  import('./pages/auth/LoginPage').then((module) => ({ default: module.LoginPage })),
+const LoginPage = lazyNamed(() => import('./pages/auth/LoginPage'), 'LoginPage');
+const RegisterPage = lazyNamed(() => import('./pages/auth/RegisterPage'), 'RegisterPage');
+const VerifyEmailPage = lazyNamed(
+  () => import('./pages/auth/VerifyEmailPage'),
+  'VerifyEmailPage',
 );
-const RegisterPage = lazy(() =>
-  import('./pages/auth/RegisterPage').then((module) => ({ default: module.RegisterPage })),
+const ForgotPasswordPage = lazyNamed(
+  () => import('./pages/auth/ForgotPasswordPage'),
+  'ForgotPasswordPage',
 );
-const VerifyEmailPage = lazy(() =>
-  import('./pages/auth/VerifyEmailPage').then((module) => ({
-    default: module.VerifyEmailPage,
-  })),
+const ResetPasswordPage = lazyNamed(
+  () => import('./pages/auth/ResetPasswordPage'),
+  'ResetPasswordPage',
 );
-const ForgotPasswordPage = lazy(() =>
-  import('./pages/auth/ForgotPasswordPage').then((module) => ({
-    default: module.ForgotPasswordPage,
-  })),
+const AccountSuspendedPage = lazyNamed(
+  () => import('./pages/auth/AccountSuspendedPage'),
+  'AccountSuspendedPage',
 );
-const ResetPasswordPage = lazy(() =>
-  import('./pages/auth/ResetPasswordPage').then((module) => ({
-    default: module.ResetPasswordPage,
-  })),
+const AccountPage = lazyNamed(() => import('./pages/me/AccountPage'), 'AccountPage');
+const ApplyToSpeakPage = lazyNamed(
+  () => import('./pages/me/ApplyToSpeakPage'),
+  'ApplyToSpeakPage',
 );
-const AccountSuspendedPage = lazy(() =>
-  import('./pages/auth/AccountSuspendedPage').then((module) => ({
-    default: module.AccountSuspendedPage,
-  })),
+const EmailChangeConfirmPage = lazyNamed(
+  () => import('./pages/me/EmailChangeConfirmPage'),
+  'EmailChangeConfirmPage',
 );
-const AccountPage = lazy(() =>
-  import('./pages/me/AccountPage').then((module) => ({ default: module.AccountPage })),
+const EmailOwnershipConfirmPage = lazyNamed(
+  () => import('./pages/me/EmailOwnershipConfirmPage'),
+  'EmailOwnershipConfirmPage',
 );
-const ApplyToSpeakPage = lazy(() =>
-  import('./pages/me/ApplyToSpeakPage').then((module) => ({
-    default: module.ApplyToSpeakPage,
-  })),
+const MySubmissionDetailPage = lazyNamed(
+  () => import('./pages/me/MySubmissionDetailPage'),
+  'MySubmissionDetailPage',
 );
-const EmailChangeConfirmPage = lazy(() =>
-  import('./pages/me/EmailChangeConfirmPage').then((module) => ({
-    default: module.EmailChangeConfirmPage,
-  })),
+const AdminEventsPage = lazyNamed(
+  () => import('./pages/admin/AdminEventsPage'),
+  'AdminEventsPage',
 );
-const EmailOwnershipConfirmPage = lazy(() =>
-  import('./pages/me/EmailOwnershipConfirmPage').then((module) => ({
-    default: module.EmailOwnershipConfirmPage,
-  })),
+const AdminEventFormPage = lazyNamed(
+  () => import('./pages/admin/AdminEventFormPage'),
+  'AdminEventFormPage',
 );
 const MyEventsPage = lazy(() =>
   import('./pages/me/MyEventsPage').then((module) => ({ default: module.MyEventsPage })),
@@ -87,89 +86,60 @@ const LegacyTicketRedirect = lazy(() =>
     default: module.LegacyTicketRedirect,
   })),
 );
-const MySubmissionDetailPage = lazy(() =>
-  import('./pages/me/MySubmissionDetailPage').then((module) => ({
-    default: module.MySubmissionDetailPage,
-  })),
+const AdminEventDetailPage = lazyNamed(
+  () => import('./pages/admin/AdminEventDetailPage'),
+  'AdminEventDetailPage',
 );
-const AdminEventsPage = lazy(() =>
-  import('./pages/admin/AdminEventsPage').then((module) => ({
-    default: module.AdminEventsPage,
-  })),
+const AdminCheckInPage = lazyNamed(
+  () => import('./pages/admin/AdminCheckInPage'),
+  'AdminCheckInPage',
 );
-const AdminEventFormPage = lazy(() =>
-  import('./pages/admin/AdminEventFormPage').then((module) => ({
-    default: module.AdminEventFormPage,
-  })),
+const AdminRegistrationDetailPage = lazyNamed(
+  () => import('./pages/admin/AdminRegistrationDetailPage'),
+  'AdminRegistrationDetailPage',
 );
-const AdminEventDetailPage = lazy(() =>
-  import('./pages/admin/AdminEventDetailPage').then((module) => ({
-    default: module.AdminEventDetailPage,
-  })),
+const AdminRegistrationsQueuePage = lazyNamed(
+  () => import('./pages/admin/AdminRegistrationsQueuePage'),
+  'AdminRegistrationsQueuePage',
 );
-const AdminCheckInPage = lazy(() =>
-  import('./pages/admin/AdminCheckInPage').then((module) => ({
-    default: module.AdminCheckInPage,
-  })),
+const AdminReviewQueuePage = lazyNamed(
+  () => import('./pages/admin/AdminReviewQueuePage'),
+  'AdminReviewQueuePage',
 );
-const AdminRegistrationDetailPage = lazy(() =>
-  import('./pages/admin/AdminRegistrationDetailPage').then((module) => ({
-    default: module.AdminRegistrationDetailPage,
-  })),
+const AdminSubmissionDetailPage = lazyNamed(
+  () => import('./pages/admin/AdminSubmissionDetailPage'),
+  'AdminSubmissionDetailPage',
 );
-const AdminRegistrationsQueuePage = lazy(() =>
-  import('./pages/admin/AdminRegistrationsQueuePage').then((module) => ({
-    default: module.AdminRegistrationsQueuePage,
-  })),
+const AdminUserDetailPage = lazyNamed(
+  () => import('./pages/admin/AdminUserDetailPage'),
+  'AdminUserDetailPage',
 );
-const AdminReviewQueuePage = lazy(() =>
-  import('./pages/admin/AdminReviewQueuePage').then((module) => ({
-    default: module.AdminReviewQueuePage,
-  })),
+const AdminUsersPage = lazyNamed(
+  () => import('./pages/admin/AdminUsersPage'),
+  'AdminUsersPage',
+);
+const AdminNotificationsPage = lazyNamed(
+  () => import('./pages/admin/AdminNotificationsPage'),
+  'AdminNotificationsPage',
+);
+const AdminSettingsPage = lazyNamed(
+  () => import('./pages/admin/AdminSettingsPage'),
+  'AdminSettingsPage',
 );
 const AdminParticipationTrackingPage = lazy(() =>
   import('./pages/admin/AdminParticipationTrackingPage').then((module) => ({
     default: module.AdminParticipationTrackingPage,
   })),
 );
-const AdminSubmissionDetailPage = lazy(() =>
-  import('./pages/admin/AdminSubmissionDetailPage').then((module) => ({
-    default: module.AdminSubmissionDetailPage,
-  })),
+const AdminHealthPage = lazyNamed(
+  () => import('./pages/admin/AdminHealthPage'),
+  'AdminHealthPage',
 );
-const AdminUserDetailPage = lazy(() =>
-  import('./pages/admin/AdminUserDetailPage').then((module) => ({
-    default: module.AdminUserDetailPage,
-  })),
+const AdminAuditLogsPage = lazyNamed(
+  () => import('./pages/admin/AdminAuditLogsPage'),
+  'AdminAuditLogsPage',
 );
-const AdminUsersPage = lazy(() =>
-  import('./pages/admin/AdminUsersPage').then((module) => ({
-    default: module.AdminUsersPage,
-  })),
-);
-const AdminNotificationsPage = lazy(() =>
-  import('./pages/admin/AdminNotificationsPage').then((module) => ({
-    default: module.AdminNotificationsPage,
-  })),
-);
-const AdminSettingsPage = lazy(() =>
-  import('./pages/admin/AdminSettingsPage').then((module) => ({
-    default: module.AdminSettingsPage,
-  })),
-);
-const AdminHealthPage = lazy(() =>
-  import('./pages/admin/AdminHealthPage').then((module) => ({
-    default: module.AdminHealthPage,
-  })),
-);
-const AdminAuditLogsPage = lazy(() =>
-  import('./pages/admin/AdminAuditLogsPage').then((module) => ({
-    default: module.AdminAuditLogsPage,
-  })),
-);
-const NotFoundPage = lazy(() =>
-  import('./pages/NotFoundPage').then((module) => ({ default: module.NotFoundPage })),
-);
+const NotFoundPage = lazyNamed(() => import('./pages/NotFoundPage'), 'NotFoundPage');
 
 function RouteFallback() {
   return (
@@ -178,6 +148,13 @@ function RouteFallback() {
       <span>Loading page…</span>
     </div>
   );
+}
+
+function ClearChunkReloadOnMount({ pathname }: { pathname: string }) {
+  useEffect(() => {
+    clearChunkReloadMarker(pathname);
+  }, [pathname]);
+  return null;
 }
 
 /** The applicant profile now lives in the account settings page; keep the old URL working. */
@@ -192,6 +169,7 @@ function RouteGroup() {
   return (
     <RouteErrorBoundary resetKey={location.key}>
       <Suspense fallback={<RouteFallback />}>
+        <ClearChunkReloadOnMount pathname={location.pathname} />
         <Outlet />
       </Suspense>
     </RouteErrorBoundary>
@@ -206,6 +184,7 @@ export function AppRoutes() {
           <Route path="/" element={<HomePage />} />
           <Route path="/events" element={<EventsDiscoveryPage />} />
           <Route path="/events/:eventId" element={<EventDetailPage />} />
+          <Route path="/speakers/:speakerId" element={<SpeakerPortfolioPage />} />
           <Route path="/unsubscribe" element={<UnsubscribePage />} />
         </Route>
 

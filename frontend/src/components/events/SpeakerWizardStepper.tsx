@@ -38,10 +38,23 @@ function firstErrorId(errors: Record<string, string>): string | undefined {
 }
 
 export function SpeakerWizardStepper({
-  eventId, userId, deadline, windowOpen, registrationOpen, submitting, formError, fieldErrors, onSubmit, onCancel,
+  eventId,
+  userId,
+  defaultSpeakerBio = '',
+  showSaveAsDefaultBio = false,
+  deadline,
+  windowOpen,
+  registrationOpen,
+  submitting,
+  formError,
+  fieldErrors,
+  onSubmit,
+  onCancel,
 }: {
   eventId: string;
   userId: string;
+  defaultSpeakerBio?: string | null;
+  showSaveAsDefaultBio?: boolean;
   deadline: string | null;
   windowOpen: boolean;
   registrationOpen: boolean;
@@ -52,13 +65,25 @@ export function SpeakerWizardStepper({
   onCancel: () => void;
 }) {
   const storageKey = `fcaj:speaker-draft:${eventId}:${userId}`;
+  const defaultBioClean = defaultSpeakerBio ?? '';
   const [step, setStep] = useState(1);
   const [draft, setDraft] = useState<DraftState>(() => {
     try {
       const stored = localStorage.getItem(storageKey);
-      return stored ? { ...EMPTY_DRAFT, ...JSON.parse(stored) as Partial<DraftState> } : EMPTY_DRAFT;
-    } catch { return EMPTY_DRAFT; }
+      if (stored) {
+        const parsed = JSON.parse(stored) as Partial<DraftState>;
+        return {
+          ...EMPTY_DRAFT,
+          ...parsed,
+          speaker_bio: parsed.speaker_bio || defaultBioClean,
+        };
+      }
+      return { ...EMPTY_DRAFT, speaker_bio: defaultBioClean };
+    } catch {
+      return { ...EMPTY_DRAFT, speaker_bio: defaultBioClean };
+    }
   });
+  const [saveAsDefaultBio, setSaveAsDefaultBio] = useState(false);
   const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
   const [saveStatus, setSaveStatus] = useState('');
   const [saveFailed, setSaveFailed] = useState(false);
@@ -133,6 +158,9 @@ export function SpeakerWizardStepper({
       estimated_duration_minutes: draft.estimated_duration_minutes ? Number(draft.estimated_duration_minutes) : null,
       speaker_bio: draft.speaker_bio.trim() || null,
       speaker_share_slides: draft.speaker_share_slides,
+      ...(showSaveAsDefaultBio && saveAsDefaultBio && draft.speaker_bio.trim()
+        ? { save_as_default_bio: true }
+        : {}),
       apply_as_attendee: draft.apply_as_attendee && registrationOpen,
       notes_to_admin: draft.notes_to_admin.trim() || null,
     });
@@ -174,7 +202,35 @@ export function SpeakerWizardStepper({
         </div>
       ) : step === 2 ? (
         <div className="ui-flex ui-flex-col ui-gap-4">
-          <TextareaField id="speaker_bio" label="Speaker bio" rows={6} maxLength={2000} value={draft.speaker_bio} onChange={(event) => update('speaker_bio', event.target.value)} error={errors.speaker_bio} />
+          <TextareaField
+            id="speaker_bio"
+            label="Speaker bio"
+            rows={6}
+            maxLength={2000}
+            value={draft.speaker_bio}
+            onChange={(event) => update('speaker_bio', event.target.value)}
+            error={errors.speaker_bio}
+            hint={
+              defaultBioClean
+                ? 'Pre-filled from your default speaker profile. You can customize it for this event.'
+                : 'Published alongside your talk after approval.'
+            }
+          />
+          {showSaveAsDefaultBio ? (
+            <div className="ui-flex ui-items-start ui-gap-3">
+              <Input
+                type="checkbox"
+                className="size-7 min-w-7 shrink-0 p-0 w-auto accent-action-primary"
+                id="save_as_default_bio"
+                checked={saveAsDefaultBio}
+                disabled={!draft.speaker_bio.trim() || submitting}
+                onChange={(event) => setSaveAsDefaultBio(event.target.checked)}
+              />
+              <Label htmlFor="save_as_default_bio">
+                Save this bio as my default speaker bio for future events
+              </Label>
+            </div>
+          ) : null}
           <Card compact className="ui-flex ui-flex-col ui-gap-4">
             <div className="ui-flex ui-items-start ui-gap-3"><Input type="checkbox" className="size-7 min-w-7 shrink-0 p-0 w-auto accent-action-primary" id="speaker_share_slides" checked={draft.speaker_share_slides} onChange={(event) => update('speaker_share_slides', event.target.checked)} /><Label htmlFor="speaker_share_slides">Share slides with confirmed attendees</Label></div>
             <div className="ui-flex ui-items-start ui-gap-3"><Input type="checkbox" className="size-7 min-w-7 shrink-0 p-0 w-auto accent-action-primary" id="apply_as_attendee" checked={draft.apply_as_attendee} disabled={!registrationOpen} onChange={(event) => update('apply_as_attendee', event.target.checked)} /><Label htmlFor="apply_as_attendee">Also apply to attend this event</Label></div>

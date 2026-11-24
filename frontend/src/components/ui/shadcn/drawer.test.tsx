@@ -32,12 +32,13 @@ describe('Drawer keyboard behavior', () => {
     trigger.focus();
     await user.keyboard('{Enter}');
     const dialog = await screen.findByRole('dialog', { name: 'Enter ticket code' });
-    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog.tagName).toBe('DIALOG');
+    expect(dialog).toHaveAttribute('open');
     expect(screen.getByLabelText('Ticket code')).toHaveFocus();
 
     await user.keyboard('{Shift>}{Tab}{/Shift}');
     expect(dialog).toContainElement(document.activeElement as HTMLElement);
-    expect(screen.queryByRole('button', { name: 'Page background' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Page background' })).not.toHaveFocus();
 
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

@@ -13,6 +13,7 @@ pub struct Model {
     pub updated_by_user_id: Option<i64>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: Option<DateTimeWithTimeZone>,
+    pub require_mfa_for_admins: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
