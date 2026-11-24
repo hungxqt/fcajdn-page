@@ -11,6 +11,7 @@ use crate::{
     models::_entities::{event_banners, events},
     services::events::{AdminEventCounts, AdminEventRow},
     views::common::rfc3339,
+    views::event_series::EventSeriesSummaryView,
 };
 
 /// Public metadata for an active event cover banner (`API-14`, `API-15`, `API-30..32`, `API-89..90`,
@@ -109,7 +110,7 @@ fn build_speaker_application_window(
 #[derive(Debug, Clone, Serialize, TS)]
 pub struct ViewerParticipationView {
     #[serde(rename = "type")]
-    #[ts(type = "'attendee' | 'speaker'")]
+    #[ts(type = "'attendee' | 'speaker' | 'co_speaker'")]
     pub kind: String,
     #[ts(
         type = "'pending' | 'registered' | 'rejected' | 'cancelled' | 'approved' | 'withdrawn' | 'revision_requested' | 'revoked'"
@@ -122,29 +123,31 @@ pub struct ViewerParticipationView {
     pub submission_id: Option<Uuid>,
 }
 
-/// The viewer's attendee and speaker participations for one event (they are independent, `INV-03`).
+/// The viewer's attendee, speaker, and co-speaker participations for one event (`INV-03`).
 #[derive(Debug, Clone, Default)]
 pub struct ViewerParticipations {
     pub attendee: Option<ViewerParticipationView>,
     pub speaker: Option<ViewerParticipationView>,
+    pub co_speaker: Option<ViewerParticipationView>,
 }
 
 impl ViewerParticipations {
     /// The single participation legacy clients read from `viewer.participation`: an approved
-    /// speaker first (its QR is the only valid ticket), then the attendee side, then the speaker side.
+    /// speaker first, then approved co-speaker, then attendee, then non-approved speaker.
     #[must_use]
     pub fn primary(&self) -> Option<&ViewerParticipationView> {
-        match (&self.attendee, &self.speaker) {
-            (_, Some(s)) if s.status == "approved" => Some(s),
-            (Some(a), _) => Some(a),
-            (None, s) => s.as_ref(),
+        match (&self.attendee, &self.speaker, &self.co_speaker) {
+            (_, Some(s), _) if s.status == "approved" => Some(s),
+            (_, _, Some(cs)) if cs.status == "approved" => Some(cs),
+            (Some(a), _, _) => Some(a),
+            (None, s, _) => s.as_ref(),
         }
     }
 
     /// `(type, applicant-visible status)` pairs for the admission-granting policies.
     #[must_use]
     pub fn pairs(&self) -> Vec<(&str, &str)> {
-        [&self.attendee, &self.speaker]
+        [&self.attendee, &self.speaker, &self.co_speaker]
             .into_iter()
             .flatten()
             .map(|p| (p.kind.as_str(), p.status.as_str()))
@@ -157,6 +160,7 @@ pub struct ViewerView {
     pub participation: Option<ViewerParticipationView>,
     pub attendee_participation: Option<ViewerParticipationView>,
     pub speaker_participation: Option<ViewerParticipationView>,
+    pub co_speaker_participation: Option<ViewerParticipationView>,
     pub can_manage: bool,
     /// Wave 4 (`Finding 23`, `API-15`): scoped per-event role held by a non-Admin caller (`null` otherwise).
     pub staff_role: Option<EventStaffRole>,
@@ -193,6 +197,10 @@ pub struct EventView {
     pub has_recording: bool,
     pub recap_markdown: Option<String>,
     pub recording_url: Option<String>,
+    pub series: Option<EventSeriesSummaryView>,
+    pub topic_tags: Vec<String>,
+    pub qa_enabled: bool,
+    pub qa_require_check_in: bool,
     pub intake_questions: Vec<crate::views::intake_questions::IntakeQuestionView>,
     pub created_at: String,
     pub updated_at: String,
@@ -221,6 +229,7 @@ impl EventView {
                 participation: viewer_participations.primary().cloned(),
                 attendee_participation: viewer_participations.attendee.clone(),
                 speaker_participation: viewer_participations.speaker.clone(),
+                co_speaker_participation: viewer_participations.co_speaker.clone(),
                 can_manage: viewer_is_admin,
                 staff_role: None,
             })
@@ -261,11 +270,22 @@ impl EventView {
             has_recording: event.recording_url.is_some(),
             recap_markdown: event.recap_markdown.clone(),
             recording_url: event.recording_url.clone(),
+            series: None,
+            topic_tags: event.topic_tags.clone(),
+            qa_enabled: event.qa_enabled,
+            qa_require_check_in: event.qa_require_check_in,
             intake_questions: Vec::new(),
             created_at: rfc3339(event.created_at),
             updated_at: rfc3339(event.updated_at),
             viewer,
         }
+    }
+
+    /// Attach series summary metadata (`Finding 34`).
+    #[must_use]
+    pub fn with_series(mut self, series: Option<EventSeriesSummaryView>) -> Self {
+        self.series = series;
+        self
     }
 
     /// Attach active intake question definitions (`Finding 29`, `API-15`).
@@ -331,6 +351,8 @@ pub struct EventSummaryView {
     pub cancellation_reason: Option<String>,
     pub has_recap: bool,
     pub has_recording: bool,
+    pub series: Option<EventSeriesSummaryView>,
+    pub topic_tags: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -372,9 +394,18 @@ impl EventSummaryView {
             cancellation_reason: event.cancellation_reason.clone(),
             has_recap: event.recap_markdown.is_some(),
             has_recording: event.recording_url.is_some(),
+            series: None,
+            topic_tags: event.topic_tags.clone(),
             created_at: rfc3339(event.created_at),
             updated_at: rfc3339(event.updated_at),
         }
+    }
+
+    /// Attach series summary metadata (`Finding 34`).
+    #[must_use]
+    pub fn with_series(mut self, series: Option<EventSeriesSummaryView>) -> Self {
+        self.series = series;
+        self
     }
 
     /// Fill the real `registered_count` and `seats_remaining` for an Admin list item; public list
@@ -460,6 +491,13 @@ impl AdminEventView {
         self.event = self.event.with_intake_questions(intake_questions);
         self
     }
+
+    /// Attach series summary metadata (`Finding 34`).
+    #[must_use]
+    pub fn with_series(mut self, series: Option<EventSeriesSummaryView>) -> Self {
+        self.event = self.event.with_series(series);
+        self
+    }
 }
 
 /// Admin list item (`API-30`): `EventSummaryView` plus the room limit and pending-queue counts.
@@ -509,5 +547,12 @@ impl AdminEventSummaryView {
     #[must_use]
     pub fn with_active_banner(self, banner: Option<&event_banners::Model>) -> Self {
         self.with_banner(banner)
+    }
+
+    /// Attach series summary metadata (`Finding 34`).
+    #[must_use]
+    pub fn with_series(mut self, series: Option<EventSeriesSummaryView>) -> Self {
+        self.event = self.event.with_series(series);
+        self
     }
 }

@@ -90,7 +90,8 @@ fn resolve_application_target(
         | EmailNotificationType::EventScheduleChanged
         | EmailNotificationType::EventReminder24h
         | EmailNotificationType::AdminFinalizeReminder
-        | EmailNotificationType::EventAnnouncement => None,
+        | EmailNotificationType::EventAnnouncement
+        | EmailNotificationType::CoSpeakerInvited => None,
     };
     Some((app_id, decision))
 }
@@ -263,13 +264,23 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
        u.pid AS user_pid, u.name AS user_name, u.email AS user_email, u.role AS user_role,
        u.status AS user_status, (u.email_verified_at IS NOT NULL) AS user_verified,
        (u.email_ownership_verified_at IS NOT NULL) AS user_ownership_verified,
-       COALESCE(p.email_enabled, false) AS pref_enabled
+       EXISTS (
+           SELECT 1
+             FROM notification_preferences p
+            WHERE p.user_id = n.user_id
+              AND p.notification_type = n.notification_type
+              AND p.email_enabled = true
+              AND (
+                  n.notification_type <> 'event_published'
+                  OR (p.series_id IS NULL AND p.topic_tag IS NULL)
+                  OR (e.series_id IS NOT NULL AND p.series_id = e.series_id)
+                  OR (p.topic_tag IS NOT NULL AND p.topic_tag = ANY(COALESCE(e.topic_tags, '{}'::text[])))
+              )
+       ) AS pref_enabled
   FROM email_notifications n
   JOIN users u ON u.id = n.user_id
   LEFT JOIN events e ON e.id = n.event_id
   LEFT JOIN outbox_events o ON o.id = n.outbox_event_id
-  LEFT JOIN notification_preferences p
-         ON p.user_id = n.user_id AND p.notification_type = n.notification_type
  WHERE n.id = $1::bigint",
             vec![claimed.id.into()],
         ))
@@ -837,6 +848,62 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                     },
                 )
             }
+            EmailNotificationType::CoSpeakerInvited => {
+                let dedupe_key: String = r.try_get("", "dedupe_key")?;
+                let outbox_aggregate_id: Option<i64> = r.try_get("", "outbox_aggregate_id")?;
+                let co_speaker_id = crate::models::email_notifications::parse_co_speaker_invited_dedupe_key(&dedupe_key)
+                    .or(outbox_aggregate_id);
+                let Some(co_speaker_id) = co_speaker_id else {
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+                if event_already_started {
+                    return Ok(Prepared::Skip(SKIP_EVENT_ALREADY_STARTED));
+                }
+                let cs_row = db
+                    .query_one_raw(stmt(
+                        r"SELECT cs.user_id, cs.event_id, cs.status AS invite_status,
+                                 ep.status AS submission_status,
+                                 ss.topic_title, inv.name AS inviter_name
+                            FROM speaker_submission_co_speakers cs
+                            JOIN speaker_submissions ss ON ss.id = cs.submission_id
+                            JOIN event_participations ep ON ep.id = ss.participation_id
+                            JOIN users inv ON inv.id = cs.invited_by
+                           WHERE cs.id = $1::bigint",
+                        vec![co_speaker_id.into()],
+                    ))
+                    .await?;
+                let Some(cs_row) = cs_row else {
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+                let cs_user_id: i64 = cs_row.try_get("", "user_id")?;
+                let cs_event_id: i64 = cs_row.try_get("", "event_id")?;
+                if cs_user_id != row_user_id || row_event_id != Some(cs_event_id) {
+                    return Ok(Prepared::Permanent("render_error"));
+                }
+                let invite_status: String = cs_row.try_get("", "invite_status")?;
+                let sub_status: String = cs_row.try_get("", "submission_status")?;
+                if !matches!(invite_status.as_str(), "pending" | "accepted")
+                    || !matches!(
+                        sub_status.as_str(),
+                        "pending" | "revision_requested" | "approved"
+                    )
+                {
+                    return Ok(Prepared::Skip(SKIP_SUBMISSION_STATUS_CHANGED));
+                }
+                let topic_title: String = cs_row.try_get("", "topic_title")?;
+                let inviter_name: String = cs_row.try_get("", "inviter_name")?;
+                EventNotificationMailer::build_co_speaker_invited(
+                    settings,
+                    &crate::mailers::event_notifications::CoSpeakerInvitedMail {
+                        to: &user_email,
+                        recipient_name: &user_name,
+                        email_pid: claimed.pid,
+                        event_title: &event_title,
+                        topic_title: &topic_title,
+                        inviter_name: &inviter_name,
+                    },
+                )
+            }
         }
         .map(OutboundEmail::plain)
     };
@@ -872,7 +939,7 @@ async fn has_confirmed_participation<C: ConnectionTrait>(
  WHERE event_id = $1::bigint
    AND user_id = $2::bigint
    AND ((participation_type = 'attendee' AND status = 'registered')
-     OR (participation_type = 'speaker' AND status = 'approved'))
+     OR (participation_type IN ('speaker', 'co_speaker') AND status = 'approved'))
  LIMIT 1",
             vec![event_id.into(), user_id.into()],
         ))
@@ -893,10 +960,10 @@ pub(crate) async fn has_announcement_audience_eligibility<C: ConnectionTrait>(
    AND (
        ($3 = 'all_confirmed' AND (
            (participation_type = 'attendee' AND status = 'registered')
-           OR (participation_type = 'speaker' AND status = 'approved')
+           OR (participation_type IN ('speaker', 'co_speaker') AND status = 'approved')
        ))
        OR ($3 = 'confirmed_attendees' AND participation_type = 'attendee' AND status = 'registered')
-       OR ($3 = 'approved_speakers' AND participation_type = 'speaker' AND status = 'approved')
+       OR ($3 = 'approved_speakers' AND participation_type IN ('speaker', 'co_speaker') AND status = 'approved')
    )
  LIMIT 1",
             vec![event_id.into(), user_id.into(), audience.as_str().into()],

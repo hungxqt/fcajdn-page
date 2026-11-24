@@ -59,10 +59,11 @@ fn parse_role_filter(
         None => Ok(None),
         Some("attendee") => Ok(Some(ParticipationType::Attendee)),
         Some("speaker") => Ok(Some(ParticipationType::Speaker)),
+        Some("co_speaker") => Ok(Some(ParticipationType::CoSpeaker)),
         Some(_) => Err(AppError::validation(
             "type",
             "invalid_type",
-            "The type value must be attendee or speaker.",
+            "The type value must be attendee, speaker, or co_speaker.",
         )),
     }
 }

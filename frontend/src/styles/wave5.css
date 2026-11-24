@@ -1,0 +1,310 @@
+/* Wave 5 CSP-safe platform styles: View Transitions, Scroll-Driven Parallax,
+ * content-visibility: auto, native <dialog> scroll containment, Web Components,
+ * interactive SVG venue map & responsive accessible data tables.
+ * Zero inline styles required. */
+
+/* 1. Native <dialog> modal backdrop scroll lock */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: var(--color-glass-scrim);
+}
+
+/* 2. View Transitions */
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
+/* 3. Scroll-driven parallax event hero header (with strict @supports gate) */
+.wave5-parallax-wrapper {
+  overflow: clip;
+}
+
+.wave5-parallax-layer {
+  will-change: transform;
+}
+
+@keyframes wave5-hero-parallax {
+  from {
+    transform: translateY(-16px) scale(1.03);
+  }
+  to {
+    transform: translateY(16px) scale(1.03);
+  }
+}
+
+@supports ((animation-timeline: view()) and (animation-range: entry)) {
+  .wave5-parallax-wrapper {
+    view-timeline: --wave5-hero-tl block;
+  }
+
+  .wave5-parallax-layer {
+    animation: wave5-hero-parallax linear both;
+    animation-timeline: --wave5-hero-tl;
+    animation-range: entry 0% exit 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wave5-parallax-layer {
+    animation: none !important;
+    transform: none !important;
+    will-change: auto;
+  }
+}
+
+/* 4. Offscreen rendering deferral (items outside initial above-the-fold viewport) */
+.wave5-deferred-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 220px;
+}
+
+/* 5. Custom elements host layout & fail-open :not(:defined) guard */
+ui-card:not(:defined),
+ui-toggle:not(:defined),
+ui-form-control:not(:defined) {
+  visibility: hidden;
+  opacity: 0;
+  animation: wave5-defined-fallback 0.2s 2s forwards;
+}
+
+@keyframes wave5-defined-fallback {
+  to {
+    visibility: visible;
+    opacity: 1;
+  }
+}
+
+ui-card {
+  display: block;
+  box-sizing: border-box;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-hairline);
+  background: var(--color-surface-base);
+  color: var(--color-text-default);
+  padding: var(--spacing-5);
+  box-shadow: var(--shadow-card);
+}
+
+ui-card[hidden] {
+  display: none;
+}
+
+ui-card[variant="muted"] {
+  background: var(--color-surface-muted);
+}
+
+ui-card[variant="highlight"] {
+  border-color: var(--color-border-focus);
+}
+
+ui-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  cursor: pointer;
+  user-select: none;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-text-default);
+}
+
+ui-toggle[hidden] {
+  display: none;
+}
+
+ui-toggle:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+ui-toggle::part(track) {
+  display: inline-flex;
+  align-items: center;
+  width: 40px;
+  height: 22px;
+  padding: 2px;
+  border-radius: var(--radius-lg);
+  background: var(--color-border-default);
+  transition: background-color 150ms ease;
+}
+
+ui-toggle::part(thumb) {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-base);
+  transition: transform 150ms ease;
+}
+
+ui-toggle[checked]::part(track),
+ui-toggle:state(checked)::part(track) {
+  background: var(--color-action-primary);
+}
+
+ui-toggle[checked]::part(thumb),
+ui-toggle:state(checked)::part(thumb) {
+  transform: translateX(18px);
+}
+
+ui-toggle[disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+ui-form-control {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+}
+
+ui-form-control[hidden] {
+  display: none;
+}
+
+/* 6. Interactive structured SVG venue map tokens (CSP safe, zero inline styles) */
+.venue-map-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--color-border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+}
+
+.venue-map-zone {
+  cursor: pointer;
+  transition: opacity 150ms ease, stroke-width 150ms ease;
+}
+
+.venue-map-zone:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+}
+
+.venue-map-zone[data-selected="true"] .venue-map-zone-rect {
+  stroke-width: 3;
+}
+
+.venue-map-zone[data-color="brand"] .venue-map-zone-rect {
+  fill: var(--color-status-info-surface);
+  stroke: var(--color-status-info-text);
+}
+
+.venue-map-zone[data-color="success"] .venue-map-zone-rect {
+  fill: var(--color-status-success-surface);
+  stroke: var(--color-status-success-text);
+}
+
+.venue-map-zone[data-color="warning"] .venue-map-zone-rect {
+  fill: var(--color-status-warning-surface);
+  stroke: var(--color-status-warning-text);
+}
+
+.venue-map-zone[data-color="accent"] .venue-map-zone-rect {
+  fill: var(--color-format-online-surface);
+  stroke: var(--color-format-online-text);
+}
+
+.venue-map-zone[data-color="neutral"] .venue-map-zone-rect {
+  fill: var(--color-status-done-surface);
+  stroke: var(--color-status-done-text);
+}
+
+.venue-map-zone-label {
+  fill: var(--color-text-strong);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.venue-map-zone-meta {
+  fill: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+/* 7. Responsive accessible tables */
+.wave5-table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(520px, 75vh);
+  container-type: inline-size;
+  border: 1px solid var(--color-border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-base);
+}
+
+.wave5-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+}
+
+.wave5-table th,
+.wave5-table td {
+  padding: var(--spacing-3) var(--spacing-4);
+  border-bottom: 1px solid var(--color-border-hairline);
+  vertical-align: middle;
+}
+
+.wave5-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--color-surface-muted);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-muted);
+}
+
+.wave5-table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  background: var(--color-surface-base);
+  font-weight: 600;
+  color: var(--color-text-strong);
+}
+
+@container (width < 560px) {
+  .wave5-table-stacked,
+  .wave5-table-stacked thead,
+  .wave5-table-stacked tbody,
+  .wave5-table-stacked tr,
+  .wave5-table-stacked th,
+  .wave5-table-stacked td {
+    display: block;
+  }
+
+  .wave5-table-stacked thead {
+    display: none;
+  }
+
+  .wave5-table-stacked tbody tr {
+    border-bottom: 2px solid var(--color-border-default);
+    padding: var(--spacing-2) 0;
+  }
+
+  .wave5-table-stacked tbody th {
+    position: static;
+    background: var(--color-surface-muted);
+  }
+
+  .wave5-table-stacked tbody td::before {
+    content: attr(data-label) ": ";
+    font-weight: 600;
+    color: var(--color-text-muted);
+  }
+}

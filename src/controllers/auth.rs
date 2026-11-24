@@ -26,7 +26,12 @@ use crate::{
         tokens, totp_mfa,
     },
     settings::AppSettings,
-    views::auth::{CsrfTokenResponse, LoginOutcomeResponse, LoginResponse, MessageResponse},
+    views::auth::{
+        CsrfTokenResponse, LoginOutcomeResponse, LoginResponse, MessageResponse,
+        SessionRenewResponse,
+    },
+    views::common::rfc3339,
+    views::users::UserView,
 };
 
 const REGISTER_MESSAGE: &str =
@@ -230,12 +235,18 @@ async fn login(
         .flatten()
         .filter(|v| !v.is_empty())
         .map(|raw| tokens::hash(&raw));
+    let device_label = identity::parse_device_label(
+        headers
+            .get(header::USER_AGENT)
+            .and_then(|v| v.to_str().ok()),
+    );
 
-    let outcome = identity::login(
+    let outcome = identity::login_with_device(
         &ctx,
         &params.email,
         &params.password,
         replaced_hash.as_deref(),
+        device_label.as_deref(),
     )
     .await?;
     match outcome {
@@ -270,13 +281,19 @@ async fn login_mfa(
         .flatten()
         .filter(|v| !v.is_empty())
         .map(|raw| tokens::hash(&raw));
+    let device_label = identity::parse_device_label(
+        headers
+            .get(header::USER_AGENT)
+            .and_then(|v| v.to_str().ok()),
+    );
 
-    let result = totp_mfa::login_mfa(
+    let result = totp_mfa::login_mfa_with_device(
         &ctx,
         &params.mfa_challenge_token,
         params.code.as_deref(),
         params.recovery_code.as_deref(),
         replaced_hash.as_deref(),
+        device_label.as_deref(),
     )
     .await?;
     let body = LoginResponse::new(&result.session)
@@ -347,6 +364,47 @@ async fn logout_all(State(ctx): State<AppContext>, current: CurrentUser) -> Resu
     Ok(response)
 }
 
+/// `POST /api/v1/auth/renew` (Finding 35): extends the current session up to `max_expires_at`.
+#[debug_handler]
+async fn renew(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    current: CurrentUser,
+) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
+    let raw_session = cookies::read_cookie(&headers, &settings.auth_session.cookie_name)
+        .ok()
+        .flatten()
+        .filter(|v| !v.is_empty())
+        .ok_or(crate::errors::AppError::Unauthorized)?;
+    let res = identity::renew_current_session(&ctx, current.session.id, current.user.id).await?;
+    let body = SessionRenewResponse {
+        user: UserView::with_avatar_and_ttl(
+            &res.user,
+            res.avatar.as_ref(),
+            settings.auth.email_verification_ttl_hours,
+        ),
+        expires_in: res.expires_in,
+        csrf_token: res.csrf_token,
+        expires_at: rfc3339(res.expires_at),
+        max_expires_at: rfc3339(res.max_expires_at),
+        can_renew: res.can_renew,
+    };
+    let cookie = cookies::build_set_cookie(
+        &settings.auth_session.cookie_name,
+        &raw_session,
+        &settings.auth_session.cookie_path,
+        settings.auth_session.cookie_secure,
+        settings.auth_session.cookie_same_site,
+        res.expires_in,
+    )?;
+    let mut response = AxumJson(body).into_response();
+    let res_headers = response.headers_mut();
+    res_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res_headers.append(header::SET_COOKIE, cookie);
+    Ok(response)
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/auth")
@@ -356,6 +414,7 @@ pub fn routes() -> Routes {
         .add("/resend-verification", post(resend_verification))
         .add("/login", post(login))
         .add("/login/mfa", post(login_mfa))
+        .add("/renew", post(renew))
         .add("/logout", post(logout))
         .add("/forgot-password", post(forgot_password))
         .add("/reset-password", post(reset_password))

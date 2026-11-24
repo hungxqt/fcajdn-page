@@ -57,15 +57,15 @@ pub enum Relation {
     Users,
 }
 
-impl Related<super::event_certificates::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::EventCertificates.def()
-    }
-}
-
 impl Related<super::attendee_applications::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::AttendeeApplications.def()
+    }
+}
+
+impl Related<super::event_certificates::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventCertificates.def()
     }
 }
 

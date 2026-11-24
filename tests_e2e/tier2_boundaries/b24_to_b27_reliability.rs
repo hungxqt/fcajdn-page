@@ -228,7 +228,8 @@ async fn test_b25_01_opted_out_user_excluded_from_email_recipients() {
             DatabaseBackend::Postgres,
             "INSERT INTO notification_preferences (user_id, notification_type, email_enabled, consented_at, created_at, updated_at)
              VALUES ($1, 'event_published', false, NULL, NOW(), NOW())
-             ON CONFLICT (user_id, notification_type) DO UPDATE SET email_enabled = false, consented_at = NULL",
+             ON CONFLICT (user_id, notification_type) WHERE series_id IS NULL AND topic_tag IS NULL
+             DO UPDATE SET email_enabled = false, consented_at = NULL",
             vec![user.id.into()],
         );
         let res = ctx.db.execute_raw(optout_stmt).await;
@@ -239,7 +240,10 @@ async fn test_b25_01_opted_out_user_excluded_from_email_recipients() {
             DatabaseBackend::Postgres,
             "SELECT u.id FROM users u
              LEFT JOIN notification_preferences np
-               ON np.user_id = u.id AND np.notification_type = 'event_published'
+               ON np.user_id = u.id
+              AND np.notification_type = 'event_published'
+              AND np.series_id IS NULL
+              AND np.topic_tag IS NULL
              WHERE u.id = $1 AND COALESCE(np.email_enabled, false) = true",
             vec![user.id.into()],
         );

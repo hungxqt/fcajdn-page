@@ -130,6 +130,34 @@ server {
         proxy_pass http://api_upstream;
     }
 
+    # Password-gated personal data export (Finding 38) & passkey enrollment/auth checks: zone=auth.
+    location = /api/v1/me/data-export {
+        limit_req zone=auth burst=${PROXY_AUTH_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        include /etc/nginx/snippets/api-headers.conf;
+        proxy_pass http://api_upstream;
+    }
+
+    location /api/v1/me/passkeys {
+        limit_req zone=auth burst=${PROXY_AUTH_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        include /etc/nginx/snippets/api-headers.conf;
+        proxy_pass http://api_upstream;
+    }
+
+    # Subscribable .ics calendar feeds (Finding 36): preserve app Cache-Control headers.
+    location = /api/v1/events/feed.ics {
+        limit_req zone=api burst=${PROXY_API_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        proxy_pass http://api_upstream;
+    }
+
+    location /api/v1/calendar/me/ {
+        limit_req zone=auth burst=${PROXY_AUTH_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        proxy_pass http://api_upstream;
+    }
+
     # Avatar upload route-scoped limit (design 13.6.1): 2 MiB image + 64 KiB multipart overhead.
     # Server-level client_max_body_size 1m stays unchanged for all other endpoints; request
     # buffering remains enabled so slow clients do not consume the 10s backend timeout.

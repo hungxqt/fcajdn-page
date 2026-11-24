@@ -64,7 +64,40 @@ impl ActiveModelBehavior for ActiveModel {
 const UPSERT_SQL: &str = "INSERT INTO notification_preferences \
      (user_id, notification_type, email_enabled, consented_at) \
      VALUES ($1, $2, $3, CASE WHEN $3 THEN now() ELSE NULL END) \
-     ON CONFLICT (user_id, notification_type) DO UPDATE SET \
+     ON CONFLICT (user_id, notification_type) WHERE series_id IS NULL AND topic_tag IS NULL DO UPDATE SET \
+       email_enabled = EXCLUDED.email_enabled, \
+       consented_at = CASE WHEN EXCLUDED.email_enabled \
+                           AND NOT notification_preferences.email_enabled THEN now() \
+                           ELSE notification_preferences.consented_at END, \
+       updated_at = now() \
+     RETURNING *";
+
+/// Scoped event notification subscription hydrated with series summary when applicable (`Finding 34`).
+#[derive(Debug, Clone, FromQueryResult)]
+pub struct ScopedSubscriptionRow {
+    pub series_pid: Option<Uuid>,
+    pub series_slug: Option<String>,
+    pub series_title: Option<String>,
+    pub topic_tag: Option<String>,
+    pub email_enabled: bool,
+    pub consented_at: Option<DateTimeWithTimeZone>,
+}
+
+const UPSERT_SERIES_SQL: &str = "INSERT INTO notification_preferences \
+     (user_id, notification_type, series_id, email_enabled, consented_at) \
+     VALUES ($1, 'event_published', $2, $3, CASE WHEN $3 THEN now() ELSE NULL END) \
+     ON CONFLICT (user_id, notification_type, series_id) WHERE series_id IS NOT NULL DO UPDATE SET \
+       email_enabled = EXCLUDED.email_enabled, \
+       consented_at = CASE WHEN EXCLUDED.email_enabled \
+                           AND NOT notification_preferences.email_enabled THEN now() \
+                           ELSE notification_preferences.consented_at END, \
+       updated_at = now() \
+     RETURNING *";
+
+const UPSERT_TAG_SQL: &str = "INSERT INTO notification_preferences \
+     (user_id, notification_type, topic_tag, email_enabled, consented_at) \
+     VALUES ($1, 'event_published', $2, $3, CASE WHEN $3 THEN now() ELSE NULL END) \
+     ON CONFLICT (user_id, notification_type, topic_tag) WHERE topic_tag IS NOT NULL DO UPDATE SET \
        email_enabled = EXCLUDED.email_enabled, \
        consented_at = CASE WHEN EXCLUDED.email_enabled \
                            AND NOT notification_preferences.email_enabled THEN now() \
@@ -73,7 +106,7 @@ const UPSERT_SQL: &str = "INSERT INTO notification_preferences \
      RETURNING *";
 
 impl Model {
-    /// All stored preference rows of a user, ordered by type.
+    /// All stored global preference rows of a user, ordered by type.
     ///
     /// # Errors
     ///
@@ -81,6 +114,8 @@ impl Model {
     pub async fn find_for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> ModelResult<Vec<Self>> {
         Ok(Entity::find()
             .filter(Column::UserId.eq(user_id))
+            .filter(Column::SeriesId.is_null())
+            .filter(Column::TopicTag.is_null())
             .order_by_asc(Column::NotificationType)
             .all(db)
             .await?)
@@ -112,7 +147,7 @@ impl Model {
             .ok_or_else(|| ModelError::msg("upsert returned no row"))
     }
 
-    /// True only when a row exists with `email_enabled = true`.
+    /// True only when a global row exists with `email_enabled = true`.
     ///
     /// # Errors
     ///
@@ -125,10 +160,105 @@ impl Model {
         Ok(Entity::find()
             .filter(Column::UserId.eq(user_id))
             .filter(Column::NotificationType.eq(notification_type.as_str()))
+            .filter(Column::SeriesId.is_null())
+            .filter(Column::TopicTag.is_null())
             .filter(Column::EmailEnabled.eq(true))
             .one(db)
             .await?
             .is_some())
+    }
+
+    /// All scoped (`series_id` or `topic_tag`) `event_published` subscriptions for `user_id`.
+    pub async fn find_subscriptions_for_user<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+    ) -> ModelResult<Vec<ScopedSubscriptionRow>> {
+        Ok(
+            ScopedSubscriptionRow::find_by_statement(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT es.pid AS series_pid,
+                    es.slug AS series_slug,
+                    es.title AS series_title,
+                    p.topic_tag,
+                    p.email_enabled,
+                    p.consented_at
+               FROM notification_preferences p
+               LEFT JOIN event_series es ON es.id = p.series_id
+              WHERE p.user_id = $1::bigint
+                AND p.notification_type = 'event_published'
+                AND (p.series_id IS NOT NULL OR p.topic_tag IS NOT NULL)
+              ORDER BY es.title ASC NULLS LAST, p.topic_tag ASC NULLS LAST, p.id ASC",
+                vec![user_id.into()],
+            ))
+            .all(db)
+            .await?,
+        )
+    }
+
+    /// Create or update a scoped series subscription for `user_id`.
+    pub async fn upsert_series_subscription<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+        series_id: i64,
+        email_enabled: bool,
+    ) -> ModelResult<Self> {
+        let stmt = Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            UPSERT_SERIES_SQL,
+            vec![user_id.into(), series_id.into(), email_enabled.into()],
+        );
+        Self::find_by_statement(stmt)
+            .one(db)
+            .await?
+            .ok_or_else(|| ModelError::msg("series subscription upsert returned no row"))
+    }
+
+    /// Create or update a scoped topic tag subscription for `user_id`.
+    pub async fn upsert_topic_tag_subscription<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+        topic_tag: &str,
+        email_enabled: bool,
+    ) -> ModelResult<Self> {
+        let stmt = Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            UPSERT_TAG_SQL,
+            vec![user_id.into(), topic_tag.into(), email_enabled.into()],
+        );
+        Self::find_by_statement(stmt)
+            .one(db)
+            .await?
+            .ok_or_else(|| ModelError::msg("topic_tag subscription upsert returned no row"))
+    }
+
+    /// Delete a series subscription for `user_id`.
+    pub async fn delete_series_subscription<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+        series_id: i64,
+    ) -> ModelResult<u64> {
+        let res = Entity::delete_many()
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::NotificationType.eq(NotificationType::EventPublished.as_str()))
+            .filter(Column::SeriesId.eq(series_id))
+            .exec(db)
+            .await?;
+        Ok(res.rows_affected)
+    }
+
+    /// Delete a topic tag subscription for `user_id`.
+    pub async fn delete_topic_tag_subscription<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+        topic_tag: &str,
+    ) -> ModelResult<u64> {
+        let res = Entity::delete_many()
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::NotificationType.eq(NotificationType::EventPublished.as_str()))
+            .filter(Column::TopicTag.eq(topic_tag))
+            .exec(db)
+            .await?;
+        Ok(res.rows_affected)
     }
 
     /// Disable all enabled email notification preferences for a user (used on account closure).

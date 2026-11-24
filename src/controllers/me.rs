@@ -8,6 +8,7 @@ use axum::{
 };
 use loco_rs::prelude::*;
 use serde::Deserialize;
+use uuid::Uuid;
 use validator::Validate;
 
 use crate::{
@@ -21,14 +22,14 @@ use crate::{
         },
     },
     models::{
-        user_avatars, user_recovery_codes,
+        user_avatars, user_recovery_codes, user_sessions,
         users::{
             ProfilePatch, DEFAULT_SPEAKER_BIO_MAX_LENGTH, HEADLINE_MAX_LENGTH, NAME_MAX_LENGTH,
             NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, PROFILE_URL_MAX_LENGTH,
         },
     },
     services::{
-        cookies, email_ownership_policies,
+        cookies, data_export, email_ownership_policies,
         http_rate_limit::{self, RateLimitScope},
         identity, totp_mfa,
     },
@@ -36,8 +37,8 @@ use crate::{
     views::{
         auth::{LoginResponse, MessageResponse, TotpEnableResponse, TotpSetupResponse},
         users::{
-            EmailChangeRequestResponse, EmailOwnershipConfirmResponse, EmailOwnershipPolicyView,
-            UserView,
+            ActiveSessionView, ActiveSessionsListResponse, EmailChangeRequestResponse,
+            EmailOwnershipConfirmResponse, EmailOwnershipPolicyView, UserView,
         },
     },
 };
@@ -595,12 +596,88 @@ async fn disable_totp(
     )?)
 }
 
+/// No `Debug` derive: holds the caller's current password.
+#[derive(Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct DataExportParams {
+    #[validate(length(min = 1, max = 128))]
+    pub current_password: String,
+}
+
+/// `GET /api/v1/me/sessions` (`Finding 35`).
+#[debug_handler]
+async fn list_sessions(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
+    let rows = user_sessions::list_active_for_user(&ctx.db, current.user.id).await?;
+    let data = rows
+        .iter()
+        .map(|s| ActiveSessionView::from_model(s, current.session.id))
+        .collect();
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(ActiveSessionsListResponse {
+            data,
+            sliding_renewal_threshold_seconds: settings
+                .auth_session
+                .sliding_renewal_threshold_seconds,
+        })
+}
+
+/// `DELETE /api/v1/me/sessions/{session_id}` (`Finding 35`).
+#[debug_handler]
+async fn revoke_session(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    Path(session_id): Path<Uuid>,
+) -> Result<Response> {
+    user_sessions::revoke_by_pid_for_user(&ctx.db, current.user.id, session_id, current.session.id)
+        .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `POST /api/v1/me/data-export` (`Finding 38`): password-gated personal data download.
+#[debug_handler]
+async fn export_personal_data(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    ValidJson(params): ValidJson<DataExportParams>,
+) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
+    let snapshot = data_export::export_personal_data(
+        &ctx,
+        &current.actor,
+        current.session.id,
+        &params.current_password,
+    )
+    .await?;
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"fcaj-personal-data-export.json\"",
+            ),
+        ],
+        AxumJson(snapshot),
+    )
+        .into_response())
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1")
         .add("/me", get(show))
         .add("/me", patch(update))
         .add("/me/password", post(change_password))
+        .add("/me/sessions", get(list_sessions))
+        .add("/me/sessions/{session_id}", delete(revoke_session))
+        .add("/me/data-export", post(export_personal_data))
         .add(
             "/me/email-ownership/requests",
             post(request_email_ownership),

@@ -36,6 +36,8 @@ pub struct NewProposalInput {
     pub speaker_share_slides: Option<bool>,
     /// Wave 3 Finding 18: persist non-empty `speaker_bio` onto `users.default_speaker_bio`.
     pub save_as_default_bio: Option<bool>,
+    /// Wave 5 Finding 37: optional community topic bank request linked to this proposal.
+    pub topic_request_id: Option<uuid::Uuid>,
 }
 
 /// Patch proposal input payload.
@@ -202,6 +204,24 @@ pub async fn submit_proposal(
     let participation =
         event_participations::Model::insert_pending_speaker(&tx, event.id, actor.id, now).await?;
 
+    let resolved_topic_request_id = if let Some(topic_pid) = input.topic_request_id {
+        let req =
+            crate::models::community_topic_requests::Model::find_by_pid_for_update(&tx, topic_pid)
+                .await?
+                .ok_or(AppError::TopicRequestNotFound)?;
+        let req_status = req.status_enum()?;
+        if !matches!(
+            req_status,
+            crate::models::community_topic_requests::TopicRequestStatus::Open
+                | crate::models::community_topic_requests::TopicRequestStatus::AcceptedForCfp
+        ) {
+            return Err(AppError::TopicRequestNotEditable);
+        }
+        Some(req.id)
+    } else {
+        None
+    };
+
     let submission = speaker_submissions::Model::insert_proposal(
         &tx,
         NewSubmissionRow {
@@ -213,6 +233,7 @@ pub async fn submit_proposal(
             estimated_duration_minutes: input.estimated_duration_minutes,
             notes_to_admin: input.notes_to_admin,
             speaker_share_slides: input.speaker_share_slides.unwrap_or(false),
+            topic_request_id: resolved_topic_request_id,
             submitted_at: now,
         },
     )
@@ -509,6 +530,9 @@ pub async fn withdraw_proposal(
     let updated_part = part
         .into_active_model()
         .mark_speaker_withdrawn(&tx, now)
+        .await?;
+
+    super::co_speakers::revoke_co_speakers_for_closed_submission(&tx, event.id, sub.id, now)
         .await?;
 
     tx.commit().await?;

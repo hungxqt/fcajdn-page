@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { AccountFrame } from '../../components/me/AccountFrame';
+import { MyAccountSecurityExtensions } from '../../components/me/MyAccountSecurityExtensions';
+import { ScopedNotificationSubscriptionsCard } from '../../components/me/ScopedNotificationSubscriptionsCard';
 import { StatusPill } from '../../components/ui/StatusPill';
 import { ApplicantProfileSection } from '../../components/account/ApplicantProfileSection';
 import { AvatarEditor } from '../../components/account/AvatarEditor';
@@ -398,11 +400,14 @@ export function AccountPage() {
         )}
       </Card>
 
+      <ScopedNotificationSubscriptionsCard />
+
       </section>
 
       <section id="security" aria-labelledby="security-title" className="account-group">
         <h2 id="security-title" className="account-group-title">Security</h2>
       <TotpMfaSection />
+      <MyAccountSecurityExtensions />
       <Card>
         <h3 className="section-title">Change password</h3>
         <form className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleChangePassword} noValidate>

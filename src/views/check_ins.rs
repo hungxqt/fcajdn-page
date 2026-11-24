@@ -21,7 +21,7 @@ use crate::{
 pub struct CheckInParticipantView {
     pub name: String,
     #[serde(rename = "type")]
-    #[ts(type = "'attendee' | 'speaker'")]
+    #[ts(type = "'attendee' | 'speaker' | 'co_speaker'")]
     pub participation_type: String,
 }
 
@@ -202,7 +202,7 @@ pub struct CheckInPackEntryView {
     pub ticket_code_hash: String,
     pub participant_name: String,
     #[serde(rename = "type")]
-    #[ts(type = "'attendee' | 'speaker'")]
+    #[ts(type = "'attendee' | 'speaker' | 'co_speaker'")]
     pub participation_type: String,
     pub checked_in_at: Option<String>,
 }

@@ -71,6 +71,7 @@ fn proposal(title: &str, with_attendee: bool) -> NewProposalInput {
         attendee_reason: with_attendee.then(|| VALID_REASON.to_string()),
         speaker_share_slides: None,
         save_as_default_bio: None,
+        topic_request_id: None,
     }
 }
 

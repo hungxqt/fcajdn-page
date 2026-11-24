@@ -1,3 +1,4 @@
+pub mod admin_analytics;
 pub mod admin_audit_logs;
 pub mod admin_events;
 pub mod admin_notifications;
@@ -9,18 +10,27 @@ pub mod admin_speaker_submissions;
 pub mod admin_users;
 pub mod auth;
 pub mod avatars;
+pub mod badges;
 pub mod brand;
+pub mod calendar_feeds;
 pub mod certificates;
 pub mod event_banners;
+pub mod event_qa;
 pub mod event_staff;
 pub mod events;
+pub mod live_interaction;
 pub mod me;
 pub mod metrics;
 pub mod notification_preferences;
+pub mod passkeys;
+pub mod recaps;
 pub mod registrations;
+pub mod series;
 pub mod speaker_submissions;
 
 pub mod tickets;
+pub mod topic_bank;
+pub mod ui_hints;
 
 pub mod admin_check_ins;
 pub mod admin_feedback;
@@ -30,4 +40,5 @@ pub mod announcements;
 pub mod seo;
 pub mod speakers;
 pub mod user_notifications;
+pub mod venue_maps;
 pub mod webhooks;

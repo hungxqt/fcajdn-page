@@ -166,6 +166,7 @@ impl Model {
             reviewed_at: sea_orm::ActiveValue::Set(None),
             review_note: sea_orm::ActiveValue::Set(None),
             speaker_share_slides: sea_orm::ActiveValue::Set(row.speaker_share_slides),
+            topic_request_id: sea_orm::ActiveValue::Set(row.topic_request_id),
             ..Default::default()
         };
         Ok(sea_orm::ActiveModelTrait::insert(sub_model, db).await?)
@@ -218,6 +219,7 @@ pub struct NewSubmissionRow {
     pub estimated_duration_minutes: Option<i32>,
     pub notes_to_admin: Option<String>,
     pub speaker_share_slides: bool,
+    pub topic_request_id: Option<i64>,
     pub submitted_at: DateTimeWithTimeZone,
 }
 
@@ -484,7 +486,14 @@ impl Model {
             .into_tuple()
             .all(db)
             .await?;
-        Ok(ids.into_iter().collect())
+        let mut set: std::collections::HashSet<i64> = ids.into_iter().collect();
+        let co_ids =
+            super::speaker_submission_co_speakers::Model::find_ids_with_approved_public_talks(
+                db, user_ids,
+            )
+            .await?;
+        set.extend(co_ids);
+        Ok(set)
     }
 
     /// Lists all `approved` speaker submissions for `user_id` on `published` or `completed` events,
@@ -549,7 +558,7 @@ impl Model {
             .map(|e| (e.id, e))
             .collect();
 
-        Ok(rows
+        let mut combined: Vec<PortfolioTalkRow> = rows
             .into_iter()
             .filter_map(|(sub, part)| {
                 let part = part?;
@@ -559,7 +568,74 @@ impl Model {
                     event,
                 })
             })
-            .collect())
+            .collect();
+
+        let co_talks = super::speaker_submission_co_speakers::Entity::find()
+            .filter(super::speaker_submission_co_speakers::Column::UserId.eq(user_id))
+            .filter(
+                super::speaker_submission_co_speakers::Column::Status
+                    .eq(super::speaker_submission_co_speakers::STATUS_ACCEPTED),
+            )
+            .all(db)
+            .await?;
+        if !co_talks.is_empty() {
+            let co_sub_ids: Vec<i64> = co_talks.iter().map(|c| c.submission_id).collect();
+            let co_rows = Entity::find()
+                .join(
+                    JoinType::InnerJoin,
+                    speaker_submissions::Relation::EventParticipations.def(),
+                )
+                .join(
+                    JoinType::InnerJoin,
+                    event_participations::Relation::Events.def(),
+                )
+                .select_also(event_participations::Entity)
+                .filter(Column::Id.is_in(co_sub_ids))
+                .filter(event_participations::Column::ParticipationType.eq("speaker"))
+                .filter(event_participations::Column::Status.eq("approved"))
+                .filter(events::Column::Status.is_in([
+                    EventStatus::Published.as_str(),
+                    EventStatus::Completed.as_str(),
+                ]))
+                .all(db)
+                .await?;
+            let co_ev_ids: Vec<i64> = co_rows
+                .iter()
+                .filter_map(|(_, p)| p.as_ref().map(|part| part.event_id))
+                .collect();
+            if !co_ev_ids.is_empty() {
+                let co_events_map: HashMap<i64, events::Model> = events::Entity::find()
+                    .filter(events::Column::Id.is_in(co_ev_ids))
+                    .all(db)
+                    .await?
+                    .into_iter()
+                    .map(|e| (e.id, e))
+                    .collect();
+                let mut seen_sub_ids: std::collections::HashSet<i64> =
+                    combined.iter().map(|r| r.submission.id).collect();
+                for (sub, part) in co_rows {
+                    if let (Some(part), true) = (part, seen_sub_ids.insert(sub.id)) {
+                        if let Some(event) = co_events_map.get(&part.event_id) {
+                            combined.push(PortfolioTalkRow {
+                                submission: sub,
+                                event: event.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+            combined.sort_by(|a, b| {
+                let a_sess = a.submission.session_starts_at.unwrap_or(a.event.starts_at);
+                let b_sess = b.submission.session_starts_at.unwrap_or(b.event.starts_at);
+                b.event
+                    .starts_at
+                    .cmp(&a.event.starts_at)
+                    .then_with(|| b_sess.cmp(&a_sess))
+                    .then_with(|| b.submission.id.cmp(&a.submission.id))
+            });
+        }
+
+        Ok(combined)
     }
 }
 

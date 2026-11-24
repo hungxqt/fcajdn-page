@@ -20,7 +20,9 @@ const event: AdminEventView = {
   published_at: null, cancelled_at: null, cancellation_reason: null,
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', viewer: null,
   venue_capacity_limit: 120, stale_pending_count: 0, pending_application_count: 0, finalized_at: null,
-  has_recap: false, has_recording: false, recap_markdown: null, recording_url: null, intake_questions: [],
+  has_recap: false, has_recording: false, recap_markdown: null, recording_url: null,
+  series: null, topic_tags: [], qa_enabled: true, qa_require_check_in: false,
+  intake_questions: [],
 };
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); clearCsrfToken(); });

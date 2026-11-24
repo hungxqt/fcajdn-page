@@ -120,12 +120,29 @@ impl Hooks for App {
             .add_route(controllers::registrations::me_routes())
             .add_route(controllers::speaker_submissions::event_routes())
             .add_route(controllers::speaker_submissions::me_routes())
+            .add_route(controllers::speaker_submissions::co_speaker_routes())
+            .add_route(controllers::series::public_routes())
+            .add_route(controllers::series::admin_routes())
+            .add_route(controllers::topic_bank::public_routes())
+            .add_route(controllers::topic_bank::admin_routes())
+            .add_route(controllers::calendar_feeds::routes())
+            .add_route(controllers::event_qa::public_routes())
+            .add_route(controllers::event_qa::admin_routes())
+            .add_route(controllers::admin_analytics::routes())
+            .add_route(controllers::badges::routes())
+            .add_route(controllers::live_interaction::routes())
+            .add_route(controllers::venue_maps::public_routes())
+            .add_route(controllers::venue_maps::admin_routes())
+            .add_route(controllers::recaps::routes())
+            .add_route(controllers::ui_hints::routes())
             .add_route(controllers::speaker_submissions::alias_routes())
             .add_route(controllers::admin_speaker_submissions::routes())
             .add_route(controllers::admin_settings::routes())
             .add_route(controllers::admin_users::routes())
             .add_route(controllers::auth::routes())
+            .add_route(controllers::passkeys::auth_routes())
             .add_route(controllers::me::routes())
+            .add_route(controllers::passkeys::me_routes())
             .add_route(controllers::avatars::routes(ctx))
             .add_route(controllers::brand::routes())
             .add_route(api_fallback_routes())
@@ -200,6 +217,87 @@ impl Hooks for App {
         // 11. user_avatars, account_verification_audits, admin_audit_logs,
         //     email_ownership_policy_audits, and email_ownership_policies reference users (ON DELETE RESTRICT)
         // 12. users is the root parent
+        // Truncate Wave 5 tables only when present so historical migration parity tests work.
+        async fn truncate_if_exists<E: sea_orm::EntityTrait>(
+            db: &sea_orm::DatabaseConnection,
+            table_name: &str,
+            entity: E,
+        ) -> Result<()> {
+            let exists = db
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT to_regclass($1) IS NOT NULL AS exists",
+                    [table_name.into()],
+                ))
+                .await?
+                .is_some_and(|row| row.try_get::<bool>("", "exists").unwrap_or(false));
+            if exists {
+                truncate_table(db, entity).await?;
+            }
+            Ok(())
+        }
+
+        truncate_if_exists(
+            &ctx.db,
+            "user_ui_hint_dismissals",
+            crate::models::_entities::user_ui_hint_dismissals::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "user_event_recaps",
+            crate::models::_entities::user_event_recaps::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_presence",
+            crate::models::_entities::event_presence::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_venue_maps",
+            crate::models::_entities::event_venue_maps::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_reactions",
+            crate::models::_entities::event_reactions::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "user_badges",
+            crate::models::_entities::user_badges::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_question_upvotes",
+            crate::models::_entities::event_question_upvotes::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_questions",
+            crate::models::_entities::event_questions::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "speaker_submission_co_speakers",
+            crate::models::_entities::speaker_submission_co_speakers::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "community_topic_votes",
+            crate::models::_entities::community_topic_votes::Entity,
+        )
+        .await?;
+
         truncate_table(&ctx.db, http_rate_limits::Entity).await?;
         truncate_table(&ctx.db, backup_runs::Entity).await?;
         truncate_table(&ctx.db, event_certificates::Entity).await?;
@@ -223,22 +321,41 @@ impl Hooks for App {
         truncate_table(&ctx.db, event_participations::Entity).await?;
         truncate_table(&ctx.db, event_banners::Entity).await?;
         truncate_table(&ctx.db, events::Entity).await?;
+        truncate_if_exists(
+            &ctx.db,
+            "community_topic_requests",
+            crate::models::_entities::community_topic_requests::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_series",
+            crate::models::_entities::event_series::Entity,
+        )
+        .await?;
         truncate_table(&ctx.db, speaker_profiles::Entity).await?;
         truncate_table(&ctx.db, speaker_applications::Entity).await?;
+        truncate_if_exists(
+            &ctx.db,
+            "user_calendar_feeds",
+            crate::models::_entities::user_calendar_feeds::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "webauthn_challenges",
+            crate::models::_entities::webauthn_challenges::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "user_passkeys",
+            crate::models::_entities::user_passkeys::Entity,
+        )
+        .await?;
         truncate_table(&ctx.db, email_suppressions::Entity).await?;
         truncate_table(&ctx.db, user_avatars::Entity).await?;
-        // Migration parity tests run `App::truncate` against pre-`user_sessions` schemas too.
-        let has_user_sessions = ctx
-            .db
-            .query_one_raw(Statement::from_string(
-                DbBackend::Postgres,
-                "SELECT to_regclass('user_sessions') IS NOT NULL AS exists".to_string(),
-            ))
-            .await?
-            .is_some_and(|row| row.try_get::<bool>("", "exists").unwrap_or(false));
-        if has_user_sessions {
-            truncate_table(&ctx.db, user_sessions::Entity).await?;
-        }
+        truncate_if_exists(&ctx.db, "user_sessions", user_sessions::Entity).await?;
         truncate_table(&ctx.db, admin_audit_logs::Entity).await?;
         truncate_table(&ctx.db, account_verification_audits::Entity).await?;
         truncate_table(&ctx.db, email_ownership_policy_audits::Entity).await?;

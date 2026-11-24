@@ -99,6 +99,8 @@ pub struct OpsSnapshot {
     pub http_rate_limit_active_buckets: i64,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub http_rate_limit_rejected_by_scope: BTreeMap<String, u64>,
+    /// Q&A upvote counter reconciliation mismatch (`Wave 5 — Finding 32`).
+    pub qa_upvote_count_mismatches: i64,
 }
 
 /// Serialised `ops_report` output: the verdict, the breached threshold names and the counts.
@@ -207,6 +209,9 @@ impl OpsSnapshot {
         }
         if self.backup_missing {
             list.push("backup_missing");
+        }
+        if self.qa_upvote_count_mismatches > 0 {
+            list.push("qa_upvote_count_mismatches_gt_0");
         }
         list
     }
@@ -538,6 +543,11 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
     } else {
         crate::models::http_rate_limits::HttpRateLimitMetrics::default()
     };
+    let qa_upvote_count_mismatches = if table_exists(&ctx.db, "public.event_questions").await? {
+        crate::models::event_questions::Model::upvote_counter_mismatch_count(&ctx.db).await?
+    } else {
+        0
+    };
 
     Ok(OpsSnapshot {
         outbox_pending: col_i64(&outbox_row, "outbox_pending")?,
@@ -587,5 +597,6 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
         http_rate_limited_1h: http_rl_metrics.rejected_1h,
         http_rate_limit_active_buckets: http_rl_metrics.active_buckets,
         http_rate_limit_rejected_by_scope: http_rl_metrics.rejected_by_scope,
+        qa_upvote_count_mismatches,
     })
 }

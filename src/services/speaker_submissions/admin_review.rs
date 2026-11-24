@@ -355,9 +355,16 @@ pub async fn admin_revoke(
         .record_review(&tx, admin.id, Some(review_note), None, now)
         .await?;
 
-    // 3. Decrement speaker counter and enqueue outbox row.
+    // 3. Decrement speaker counter, close co-speaker invites, and enqueue outbox row.
     events::Model::drop_approved_speaker_count(&tx, event.id).await?;
     event.approved_speaker_count -= 1;
+    super::co_speakers::revoke_co_speakers_for_closed_submission(
+        &tx,
+        event.id,
+        updated_sub.id,
+        now,
+    )
+    .await?;
 
     let outbox_id = outbox::insert_speaker_submission_revoked(&tx, updated_sub.id).await?;
 
@@ -659,6 +666,13 @@ pub async fn admin_approve_with_confirmation(
         .await?;
 
     crate::models::event_tickets::Model::issue_in_tx(&tx, &updated_part).await?;
+    super::co_speakers::activate_accepted_co_speakers_on_approval(
+        &tx,
+        event.id,
+        updated_sub.id,
+        now,
+    )
+    .await?;
 
     let outbox_id = crate::models::outbox_events::insert_speaker_submission_reviewed_with_transfer(
         &tx,
@@ -840,6 +854,14 @@ pub async fn admin_reject(
         .into_active_model()
         .record_review(&tx, admin.id, Some(review_note), None, now)
         .await?;
+
+    super::co_speakers::revoke_co_speakers_for_closed_submission(
+        &tx,
+        event.id,
+        updated_sub.id,
+        now,
+    )
+    .await?;
 
     // Speaker rejection must never create an attendee application. Attendee applications are
     // submitted independently through the explicit `apply_as_attendee` option.

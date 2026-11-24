@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::errors::AppError;
 
 mod admin_review;
+pub mod co_speakers;
 mod proposals;
 mod queries;
 

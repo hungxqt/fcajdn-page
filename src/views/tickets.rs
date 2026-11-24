@@ -33,7 +33,7 @@ pub async fn with_no_store(mut resp: Response) -> Response {
 pub struct TicketParticipantView {
     pub name: String,
     #[serde(rename = "type")]
-    #[ts(type = "'attendee' | 'speaker'")]
+    #[ts(type = "'attendee' | 'speaker' | 'co_speaker'")]
     pub participation_type: String,
 }
 

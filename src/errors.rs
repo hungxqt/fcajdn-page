@@ -23,6 +23,8 @@ pub enum AppError {
     ValidationFailed(Value),
     /// 400 `invalid_token`.
     InvalidToken,
+    /// 400 `invalid_webauthn_response` (`Finding 35`).
+    InvalidWebAuthnResponse,
     /// 401 `unauthorized`.
     Unauthorized,
     /// 401 `invalid_credentials`.
@@ -31,6 +33,8 @@ pub enum AppError {
     InvalidMfaCode,
     /// 401 `invalid_webhook_signature` (`API-122`).
     InvalidWebhookSignature,
+    /// 401 `webauthn_challenge_invalid` (`Finding 35`).
+    WebAuthnChallengeInvalid,
     /// 403 `email_not_verified`.
     EmailNotVerified,
     /// 403 `account_suspended`.
@@ -63,6 +67,10 @@ pub enum AppError {
     AttendanceRequiredForFeedback,
     /// 403 `announcement_ineligible`. Caller is not a confirmed attendee or approved speaker of the event.
     AnnouncementIneligible,
+    /// 403 `qa_disabled` (`Finding 32`).
+    QaDisabled,
+    /// 403 `qa_check_in_required` (`Finding 32`).
+    QaCheckInRequired,
     /// 404 `not_found`.
     NotFound,
     /// 404 `avatar_unavailable`. Active avatar row exists, but object is missing in storage.
@@ -71,6 +79,20 @@ pub enum AppError {
     TicketNotFound,
     /// 404 `user_not_found` (`Finding 23`, `API-119`).
     UserNotFound,
+    /// 404 `event_series_not_found` (`Finding 34`).
+    EventSeriesNotFound,
+    /// 404 `topic_request_not_found` (`Finding 37`).
+    TopicRequestNotFound,
+    /// 404 `question_not_found` (`Finding 32`).
+    QuestionNotFound,
+    /// 404 `passkey_not_found` (`Finding 35`).
+    PasskeyNotFound,
+    /// 404 `session_not_found` (`Finding 35`).
+    SessionNotFound,
+    /// 404 `venue_map_not_found` (`Finding 43`).
+    VenueMapNotFound,
+    /// 404 `recap_not_found` (`Finding 46`).
+    RecapNotFound,
     /// 412 `avatar_version_conflict`.
     AvatarVersionConflict,
     /// 413 `payload_too_large`.
@@ -255,6 +277,24 @@ pub enum AppError {
     EventNotCompleted { status: String },
     /// 409 `certificate_ineligible` (`Finding 27`, `API-130`). Carries `errors.reason`.
     CertificateIneligible { reason: &'static str },
+    /// 409 `series_slug_already_exists` (`Finding 34`).
+    SeriesSlugAlreadyExists,
+    /// 409 `co_speaker_already_invited` (`Finding 31`).
+    CoSpeakerAlreadyInvited,
+    /// 409 `co_speaker_limit_reached` (`Finding 31`). Carries `errors.limit`.
+    CoSpeakerLimitReached { limit: usize },
+    /// 409 `co_speaker_conflict` (`Finding 31`).
+    CoSpeakerConflict,
+    /// 409 `passkey_limit_reached` (`Finding 35`). Carries `errors.limit`.
+    PasskeyLimitReached { limit: usize },
+    /// 409 `session_cannot_renew` (`Finding 35`).
+    SessionCannotRenew,
+    /// 409 `cannot_revoke_current_session` (`Finding 35`).
+    CannotRevokeCurrentSession,
+    /// 409 `question_limit_reached` (`Finding 32`). Carries `errors.limit`.
+    QuestionLimitReached { limit: usize },
+    /// 409 `topic_request_not_editable` (`Finding 37`).
+    TopicRequestNotEditable,
     /// 429 `rate_limited` (`API-92`). Carries `errors.retry_after_seconds`.
     RateLimited { retry_after_seconds: u64 },
     /// 429 `too_many_requests` (`API-104`, `API-105`). Carries `errors.retry_after_seconds`.
@@ -281,13 +321,15 @@ impl AppError {
     #[must_use]
     pub const fn status(&self) -> StatusCode {
         match self {
-            Self::InvalidRequest(_) | Self::ValidationFailed(_) | Self::InvalidToken => {
-                StatusCode::BAD_REQUEST
-            }
+            Self::InvalidRequest(_)
+            | Self::ValidationFailed(_)
+            | Self::InvalidToken
+            | Self::InvalidWebAuthnResponse => StatusCode::BAD_REQUEST,
             Self::Unauthorized
             | Self::InvalidCredentials
             | Self::InvalidMfaCode
-            | Self::InvalidWebhookSignature => StatusCode::UNAUTHORIZED,
+            | Self::InvalidWebhookSignature
+            | Self::WebAuthnChallengeInvalid => StatusCode::UNAUTHORIZED,
             Self::EmailNotVerified
             | Self::AccountSuspended
             | Self::AccountDeactivated
@@ -303,11 +345,20 @@ impl AppError {
             | Self::FeedbackIneligible
             | Self::CannotRateOwnSession
             | Self::AttendanceRequiredForFeedback
-            | Self::AnnouncementIneligible => StatusCode::FORBIDDEN,
+            | Self::AnnouncementIneligible
+            | Self::QaDisabled
+            | Self::QaCheckInRequired => StatusCode::FORBIDDEN,
             Self::NotFound
             | Self::AvatarUnavailable
             | Self::TicketNotFound
-            | Self::UserNotFound => StatusCode::NOT_FOUND,
+            | Self::UserNotFound
+            | Self::EventSeriesNotFound
+            | Self::TopicRequestNotFound
+            | Self::QuestionNotFound
+            | Self::PasskeyNotFound
+            | Self::SessionNotFound
+            | Self::VenueMapNotFound
+            | Self::RecapNotFound => StatusCode::NOT_FOUND,
             Self::AvatarVersionConflict => StatusCode::PRECONDITION_FAILED,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -386,7 +437,16 @@ impl AppError {
             | Self::StaffUserIneligible { .. }
             | Self::StaffLimitReached { .. }
             | Self::EventNotCompleted { .. }
-            | Self::CertificateIneligible { .. } => StatusCode::CONFLICT,
+            | Self::CertificateIneligible { .. }
+            | Self::SeriesSlugAlreadyExists
+            | Self::CoSpeakerAlreadyInvited
+            | Self::CoSpeakerLimitReached { .. }
+            | Self::CoSpeakerConflict
+            | Self::PasskeyLimitReached { .. }
+            | Self::SessionCannotRenew
+            | Self::CannotRevokeCurrentSession
+            | Self::QuestionLimitReached { .. }
+            | Self::TopicRequestNotEditable => StatusCode::CONFLICT,
             Self::RateLimited { .. }
             | Self::TooManyRequests { .. }
             | Self::AnnouncementRateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
@@ -403,10 +463,12 @@ impl AppError {
             Self::InvalidRequest(_) => "invalid_request",
             Self::ValidationFailed(_) => "validation_failed",
             Self::InvalidToken => "invalid_token",
+            Self::InvalidWebAuthnResponse => "invalid_webauthn_response",
             Self::Unauthorized => "unauthorized",
             Self::InvalidCredentials => "invalid_credentials",
             Self::InvalidMfaCode => "invalid_mfa_code",
             Self::InvalidWebhookSignature => "invalid_webhook_signature",
+            Self::WebAuthnChallengeInvalid => "webauthn_challenge_invalid",
             Self::EmailNotVerified => "email_not_verified",
             Self::AccountSuspended => "account_suspended",
             Self::AccountDeactivated => "account_deactivated",
@@ -423,10 +485,19 @@ impl AppError {
             Self::CannotRateOwnSession => "cannot_rate_own_session",
             Self::AttendanceRequiredForFeedback => "attendance_required_for_feedback",
             Self::AnnouncementIneligible => "announcement_ineligible",
+            Self::QaDisabled => "qa_disabled",
+            Self::QaCheckInRequired => "qa_check_in_required",
             Self::NotFound => "not_found",
             Self::AvatarUnavailable => "avatar_unavailable",
             Self::TicketNotFound => "ticket_not_found",
             Self::UserNotFound => "user_not_found",
+            Self::EventSeriesNotFound => "event_series_not_found",
+            Self::TopicRequestNotFound => "topic_request_not_found",
+            Self::QuestionNotFound => "question_not_found",
+            Self::PasskeyNotFound => "passkey_not_found",
+            Self::SessionNotFound => "session_not_found",
+            Self::VenueMapNotFound => "venue_map_not_found",
+            Self::RecapNotFound => "recap_not_found",
             Self::AvatarVersionConflict => "avatar_version_conflict",
             Self::PayloadTooLarge => "payload_too_large",
             Self::UnsupportedMediaType => "unsupported_media_type",
@@ -510,6 +581,15 @@ impl AppError {
             Self::StaffLimitReached { .. } => "staff_limit_reached",
             Self::EventNotCompleted { .. } => "event_not_completed",
             Self::CertificateIneligible { .. } => "certificate_ineligible",
+            Self::SeriesSlugAlreadyExists => "series_slug_already_exists",
+            Self::CoSpeakerAlreadyInvited => "co_speaker_already_invited",
+            Self::CoSpeakerLimitReached { .. } => "co_speaker_limit_reached",
+            Self::CoSpeakerConflict => "co_speaker_conflict",
+            Self::PasskeyLimitReached { .. } => "passkey_limit_reached",
+            Self::SessionCannotRenew => "session_cannot_renew",
+            Self::CannotRevokeCurrentSession => "cannot_revoke_current_session",
+            Self::QuestionLimitReached { .. } => "question_limit_reached",
+            Self::TopicRequestNotEditable => "topic_request_not_editable",
             Self::RateLimited { .. } => "rate_limited",
             Self::TooManyRequests { .. } => "too_many_requests",
             Self::AnnouncementRateLimited { .. } => "announcement_rate_limited",
@@ -797,6 +877,11 @@ impl From<AppError> for loco_rs::Error {
                         "reason": reason,
                     })),
                     AppError::StaffLimitReached { limit } => Some(json!({
+                        "limit": limit,
+                    })),
+                    AppError::CoSpeakerLimitReached { limit }
+                    | AppError::PasskeyLimitReached { limit }
+                    | AppError::QuestionLimitReached { limit } => Some(json!({
                         "limit": limit,
                     })),
                     AppError::EventNotCompleted { status } => Some(json!({
@@ -1207,10 +1292,150 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             AppError::validation(
                 "answers",
                 "invalid_type",
-                "Giá trị câu trả lời không hợp lệ.",
+                "The answer value shape is invalid.",
             )
         },
     ),
+    ("23505", "uq_event_series_slug", || {
+        AppError::SeriesSlugAlreadyExists
+    }),
+    ("23505", "uq_event_series_pid", || {
+        AppError::Internal("duplicate event_series pid".into())
+    }),
+    ("23514", "ck_event_series_slug", || {
+        AppError::validation(
+            "slug",
+            "invalid_slug",
+            "Series slug must use lowercase letters, numbers, and hyphens (2-80 chars).",
+        )
+    }),
+    ("23514", "ck_event_series_title", || {
+        AppError::validation(
+            "title",
+            "length",
+            "Series title must be between 3 and 160 characters.",
+        )
+    }),
+    ("23514", "ck_event_series_description", || {
+        AppError::validation(
+            "description",
+            "length",
+            "Series description must not exceed 4,000 characters.",
+        )
+    }),
+    ("23514", "ck_event_series_region", || {
+        AppError::validation(
+            "region",
+            "length",
+            "Series region must be between 1 and 100 characters.",
+        )
+    }),
+    ("23514", "ck_events_topic_tags", || {
+        AppError::validation(
+            "topic_tags",
+            "invalid_tags",
+            "Up to 10 non-null topic tags are allowed.",
+        )
+    }),
+    ("23514", "ck_notification_preferences_scope", || {
+        AppError::validation(
+            "scope",
+            "invalid_scope",
+            "Preference cannot specify both series_id and topic_tag.",
+        )
+    }),
+    ("23514", "ck_notification_preferences_topic_tag", || {
+        AppError::validation(
+            "topic_tag",
+            "invalid_tag",
+            "Topic tag must be 2 to 50 lowercase characters without line breaks.",
+        )
+    }),
+    ("23505", "uq_submission_co_speaker_active", || {
+        AppError::CoSpeakerAlreadyInvited
+    }),
+    ("23505", "uq_ep_active_co_speaker_per_event_user", || {
+        AppError::CoSpeakerConflict
+    }),
+    ("23514", "ck_co_speakers_not_self_invited", || {
+        AppError::CoSpeakerConflict
+    }),
+    ("23514", "ck_co_speakers_bio", || {
+        AppError::validation(
+            "speaker_bio",
+            "length",
+            "Co-speaker bio must not exceed 2,000 characters.",
+        )
+    }),
+    ("23514", "ck_event_questions_body", || {
+        AppError::validation(
+            "body",
+            "length",
+            "Question must be between 5 and 1,000 characters.",
+        )
+    }),
+    ("23505", "uq_user_passkeys_cred_id", || {
+        AppError::validation(
+            "credential",
+            "already_registered",
+            "This passkey is already registered.",
+        )
+    }),
+    ("23505", "uq_user_passkeys_cred_b64url", || {
+        AppError::validation(
+            "credential",
+            "already_registered",
+            "This passkey is already registered.",
+        )
+    }),
+    ("23514", "ck_user_passkeys_nickname", || {
+        AppError::validation(
+            "nickname",
+            "length",
+            "Passkey nickname must be between 1 and 80 characters.",
+        )
+    }),
+    ("23514", "ck_community_topic_requests_title", || {
+        AppError::validation(
+            "title",
+            "length",
+            "Topic title must be between 5 and 160 characters.",
+        )
+    }),
+    ("23514", "ck_community_topic_requests_description", || {
+        AppError::validation(
+            "description",
+            "length",
+            "Topic description must not exceed 2,000 characters.",
+        )
+    }),
+    ("23514", "ck_event_reactions_kind", || {
+        AppError::validation(
+            "reaction_kind",
+            "invalid",
+            "Unsupported live reaction kind.",
+        )
+    }),
+    ("23514", "ck_event_venue_maps_title", || {
+        AppError::validation(
+            "title",
+            "length",
+            "Venue map title must be between 2 and 160 characters.",
+        )
+    }),
+    ("23514", "ck_event_venue_maps_dims", || {
+        AppError::validation(
+            "dimensions",
+            "out_of_range",
+            "Venue map width and height must be between 200 and 2400.",
+        )
+    }),
+    ("23514", "ck_event_presence_surface", || {
+        AppError::validation("surface", "invalid", "Invalid presence surface.")
+    }),
+    ("23514", "ck_ui_hint_key", || {
+        AppError::validation("hint_key", "invalid", "Invalid UI hint key format.")
+    }),
 ];
 
 /// Pool exhaustion, closed or unreachable database: temporary from the client's point of view.
@@ -1908,9 +2133,8 @@ mod tests {
                 | "uq_event_intake_questions_pid"
                 | "ck_event_intake_questions_status"
                 | "ck_event_intake_questions_event_status_pair"
-                | "uq_attendee_application_answers_app_question" => {
-                    StatusCode::INTERNAL_SERVER_ERROR
-                }
+                | "uq_attendee_application_answers_app_question"
+                | "uq_event_series_pid" => StatusCode::INTERNAL_SERVER_ERROR,
                 "ck_attendee_applications_reason"
                 | "ck_attendee_applications_note"
                 | "ck_account_verification_audits_reason"
@@ -1945,7 +2169,26 @@ mod tests {
                 | "ck_event_intake_questions_field_type"
                 | "ck_event_intake_questions_options"
                 | "ck_event_intake_questions_display_order"
-                | "ck_attendee_application_answers_value_shape" => StatusCode::BAD_REQUEST,
+                | "ck_attendee_application_answers_value_shape"
+                | "ck_event_series_slug"
+                | "ck_event_series_title"
+                | "ck_event_series_description"
+                | "ck_event_series_region"
+                | "ck_events_topic_tags"
+                | "ck_notification_preferences_scope"
+                | "ck_notification_preferences_topic_tag"
+                | "ck_co_speakers_bio"
+                | "ck_event_questions_body"
+                | "uq_user_passkeys_cred_id"
+                | "uq_user_passkeys_cred_b64url"
+                | "ck_user_passkeys_nickname"
+                | "ck_community_topic_requests_title"
+                | "ck_community_topic_requests_description"
+                | "ck_event_reactions_kind"
+                | "ck_event_venue_maps_title"
+                | "ck_event_venue_maps_dims"
+                | "ck_event_presence_surface"
+                | "ck_ui_hint_key" => StatusCode::BAD_REQUEST,
                 _ => StatusCode::CONFLICT,
             };
             assert_eq!(build().status(), expected_status, "{name}");

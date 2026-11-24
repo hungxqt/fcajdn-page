@@ -334,3 +334,84 @@ impl UserView {
         Self::with_avatar(user, None)
     }
 }
+
+/// Active multi-device session item (`GET /api/v1/me/sessions`, Finding 35). Never exposes `token_hash`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ActiveSessionView {
+    pub id: Uuid,
+    pub auth_method: String,
+    pub device_label: Option<String>,
+    pub created_at: String,
+    pub last_seen_at: String,
+    pub expires_at: String,
+    pub max_expires_at: String,
+    pub is_current: bool,
+    pub can_renew: bool,
+}
+
+impl ActiveSessionView {
+    #[must_use]
+    pub fn from_model(
+        session: &crate::models::_entities::user_sessions::Model,
+        current_session_id: i64,
+    ) -> Self {
+        Self {
+            id: session.pid,
+            auth_method: session.auth_method.clone(),
+            device_label: session.device_label.clone(),
+            created_at: rfc3339(session.created_at),
+            last_seen_at: rfc3339(session.last_seen_at),
+            expires_at: rfc3339(session.expires_at),
+            max_expires_at: rfc3339(session.max_expires_at),
+            is_current: session.id == current_session_id,
+            can_renew: session.expires_at < session.max_expires_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ActiveSessionsListResponse {
+    pub data: Vec<ActiveSessionView>,
+    #[ts(type = "number")]
+    pub sliding_renewal_threshold_seconds: u64,
+}
+
+/// Safe public view of a registered passkey (`GET /api/v1/me/passkeys`, Finding 35).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct PasskeyView {
+    pub id: Uuid,
+    pub credential_id: String,
+    pub nickname: String,
+    pub provider_name: Option<String>,
+    pub backup_eligible: bool,
+    pub backup_state: bool,
+    pub transports: Vec<String>,
+    pub last_used_at: Option<String>,
+    pub created_at: String,
+}
+
+impl PasskeyView {
+    #[must_use]
+    pub fn from_model(model: &crate::models::_entities::user_passkeys::Model) -> Self {
+        let transports =
+            serde_json::from_value::<Vec<String>>(model.transports.clone()).unwrap_or_default();
+        Self {
+            id: model.pid,
+            credential_id: model.credential_id_b64url.clone(),
+            nickname: model.nickname.clone(),
+            provider_name: model.provider_name().map(str::to_string),
+            backup_eligible: model.backup_eligible,
+            backup_state: model.backup_state,
+            transports,
+            last_used_at: model.last_used_at.map(rfc3339),
+            created_at: rfc3339(model.created_at),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct PasskeysListResponse {
+    pub data: Vec<PasskeyView>,
+    pub rp_id: String,
+    pub user_id_b64url: String,
+}

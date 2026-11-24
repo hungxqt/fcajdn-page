@@ -13,6 +13,11 @@ use super::{
 pub const MIN_CSRF_SECRET_LEN: usize = 16;
 pub const MIN_PRODUCTION_CSRF_SECRET_LEN: usize = 32;
 pub const MAX_SESSION_TTL_SECONDS: u64 = 30 * 86_400;
+pub const MAX_SESSION_LIFETIME_SECONDS: u64 = 90 * 86_400;
+pub const DEFAULT_MAX_SESSION_LIFETIME_SECONDS: u64 = 7 * 86_400;
+pub const DEFAULT_SLIDING_RENEWAL_THRESHOLD_SECONDS: u64 = 21_600;
+pub const DEFAULT_WEBAUTHN_RP_NAME: &str = "FCAJ Da Nang";
+pub const DEFAULT_WEBAUTHN_CHALLENGE_TTL_SECONDS: i64 = 300;
 pub const DEFAULT_SESSION_COOKIE_NAME: &str = "eh_session";
 pub const DEFAULT_CSRF_COOKIE_NAME: &str = "eh_csrf_pre";
 
@@ -35,6 +40,22 @@ impl CookieSameSite {
     }
 }
 
+const fn default_max_lifetime_seconds() -> u64 {
+    DEFAULT_MAX_SESSION_LIFETIME_SECONDS
+}
+
+const fn default_sliding_renewal_threshold_seconds() -> u64 {
+    DEFAULT_SLIDING_RENEWAL_THRESHOLD_SECONDS
+}
+
+fn default_webauthn_rp_name() -> String {
+    DEFAULT_WEBAUTHN_RP_NAME.to_string()
+}
+
+const fn default_webauthn_challenge_ttl_seconds() -> i64 {
+    DEFAULT_WEBAUTHN_CHALLENGE_TTL_SECONDS
+}
+
 /// `settings.auth_session` (HttpOnly cookie session + CSRF + credentialed CORS allowlist).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -45,6 +66,10 @@ pub struct AuthSessionSettings {
     pub cookie_same_site: CookieSameSite,
     pub cookie_path: String,
     pub ttl_seconds: u64,
+    #[serde(default = "default_max_lifetime_seconds")]
+    pub max_lifetime_seconds: u64,
+    #[serde(default = "default_sliding_renewal_threshold_seconds")]
+    pub sliding_renewal_threshold_seconds: u64,
     pub cleanup_retention_days: i64,
     pub csrf_secret: Secret,
     pub allowed_origins: Vec<String>,
@@ -52,6 +77,15 @@ pub struct AuthSessionSettings {
     /// Optional comma-separated origins populated from `CORS_ALLOW_ORIGINS` env var.
     #[serde(default, deserialize_with = "deserialize_null_string")]
     pub cors_allow_origins_env: String,
+    /// Explicit WebAuthn Relying Party ID (empty defaults to host of `frontend_url`).
+    #[serde(default, deserialize_with = "deserialize_null_string")]
+    pub webauthn_rp_id: String,
+    #[serde(default = "default_webauthn_rp_name")]
+    pub webauthn_rp_name: String,
+    #[serde(default)]
+    pub webauthn_allowed_origins: Vec<String>,
+    #[serde(default = "default_webauthn_challenge_ttl_seconds")]
+    pub webauthn_challenge_ttl_seconds: i64,
 }
 
 fn deserialize_null_string<'de, D>(deserializer: D) -> std::result::Result<String, D::Error>
@@ -70,11 +104,17 @@ impl Default for AuthSessionSettings {
             cookie_same_site: CookieSameSite::Lax,
             cookie_path: "/".to_string(),
             ttl_seconds: 86_400,
+            max_lifetime_seconds: DEFAULT_MAX_SESSION_LIFETIME_SECONDS,
+            sliding_renewal_threshold_seconds: DEFAULT_SLIDING_RENEWAL_THRESHOLD_SECONDS,
             cleanup_retention_days: 7,
             csrf_secret: Secret::default(),
             allowed_origins: Vec::new(),
             allow_cross_origin_cors: false,
             cors_allow_origins_env: String::new(),
+            webauthn_rp_id: String::new(),
+            webauthn_rp_name: default_webauthn_rp_name(),
+            webauthn_allowed_origins: Vec::new(),
+            webauthn_challenge_ttl_seconds: DEFAULT_WEBAUTHN_CHALLENGE_TTL_SECONDS,
         }
     }
 }
@@ -210,6 +250,41 @@ impl AuthSessionSettings {
         origins
     }
 
+    /// Effective WebAuthn RP ID (`webauthn_rp_id` when configured, otherwise the host of `frontend_url`).
+    #[must_use]
+    pub fn effective_webauthn_rp_id(&self, settings: &AppSettings) -> String {
+        let trimmed = self.webauthn_rp_id.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_ascii_lowercase();
+        }
+        canonical_origin_from_url(&settings.frontend_url)
+            .and_then(|o| parse_origin(&o).map(|(_, host, _)| host.to_ascii_lowercase()))
+            .unwrap_or_else(|| "localhost".to_string())
+    }
+
+    /// Effective allowed origins for WebAuthn ceremonies (`webauthn_allowed_origins`, or
+    /// `effective_trusted_origins` when empty).
+    #[must_use]
+    pub fn effective_webauthn_origins(
+        &self,
+        settings: &AppSettings,
+        config: &Config,
+    ) -> Vec<String> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for raw in &self.webauthn_allowed_origins {
+            if let Some(norm) = normalize_origin(raw) {
+                if seen.insert(norm.clone()) {
+                    out.push(norm);
+                }
+            }
+        }
+        if out.is_empty() {
+            return self.effective_trusted_origins(settings, config);
+        }
+        out
+    }
+
     /// Validate `settings.auth_session` bounds and cookie invariants.
     ///
     /// # Errors
@@ -257,6 +332,21 @@ impl AuthSessionSettings {
                 "settings.auth_session.ttl_seconds must be between 1 and {MAX_SESSION_TTL_SECONDS}"
             ));
         }
+        if self.max_lifetime_seconds < self.ttl_seconds
+            || self.max_lifetime_seconds > MAX_SESSION_LIFETIME_SECONDS
+        {
+            return Err(format!(
+                "settings.auth_session.max_lifetime_seconds must be between ttl_seconds and {MAX_SESSION_LIFETIME_SECONDS}"
+            ));
+        }
+        if self.sliding_renewal_threshold_seconds < 60
+            || self.sliding_renewal_threshold_seconds > self.ttl_seconds
+        {
+            return Err(
+                "settings.auth_session.sliding_renewal_threshold_seconds must be between 60 and ttl_seconds"
+                    .to_string(),
+            );
+        }
         if !(0..=3650).contains(&self.cleanup_retention_days) {
             return Err(
                 "settings.auth_session.cleanup_retention_days must be between 0 and 3650"
@@ -281,6 +371,38 @@ impl AuthSessionSettings {
                 "settings.auth_session.allow_cross_origin_cors requires at least one explicit entry in allowed_origins"
                     .to_string(),
             );
+        }
+        let rp_id = self.webauthn_rp_id.trim();
+        if !rp_id.is_empty()
+            && (rp_id.len() > 253
+                || !rp_id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-'))
+        {
+            return Err(
+                "settings.auth_session.webauthn_rp_id must be a valid DNS hostname".to_string(),
+            );
+        }
+        let rp_name = self.webauthn_rp_name.trim();
+        if rp_name.is_empty() || rp_name.chars().count() > 80 {
+            return Err(
+                "settings.auth_session.webauthn_rp_name must be between 1 and 80 characters"
+                    .to_string(),
+            );
+        }
+        if !(60..=900).contains(&self.webauthn_challenge_ttl_seconds) {
+            return Err(
+                "settings.auth_session.webauthn_challenge_ttl_seconds must be between 60 and 900"
+                    .to_string(),
+            );
+        }
+        for entry in &self.webauthn_allowed_origins {
+            if entry.trim() == "*" || normalize_origin(entry).is_none() {
+                return Err(
+                    "settings.auth_session.webauthn_allowed_origins entries must be explicit http(s)://host[:port] origins"
+                        .to_string(),
+                );
+            }
         }
         Ok(())
     }

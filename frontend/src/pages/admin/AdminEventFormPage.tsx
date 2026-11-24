@@ -12,7 +12,7 @@ import { EventBannerManager } from "../../components/admin/EventBannerManager";
 import { Button } from "../../components/ui/Button";
 import { Alert } from "../../components/ui/Alert";
 import { LoadingState } from "../../components/ui/Feedback";
-import { apiFetch } from "../../lib/api";
+import { apiFetch, listPublicSeries } from "../../lib/api";
 import { extractFieldErrors, getFriendlyErrorMessage } from "../../lib/errors";
 import {
   DEFAULT_DISPLAY_TIME_ZONE,
@@ -25,6 +25,7 @@ import { useUnsavedChangesGuard } from "../../hooks/useUnsavedChangesGuard";
 import type {
   AdminEventView,
   EventMutationPayload,
+  EventSeriesSummaryView,
   EventView,
   LocationType,
 } from "../../types/api";
@@ -69,6 +70,11 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
   const [speakerAppClosesAt, setSpeakerAppClosesAt] = useState("");
   const [speakerMaterialsClosesAt, setSpeakerMaterialsClosesAt] = useState("");
   const [maxSpeakers, setMaxSpeakers] = useState("");
+  const [seriesId, setSeriesId] = useState("");
+  const [topicTagsRaw, setTopicTagsRaw] = useState("");
+  const [qaEnabled, setQaEnabled] = useState(true);
+  const [qaRequireCheckIn, setQaRequireCheckIn] = useState(false);
+  const [seriesList, setSeriesList] = useState<EventSeriesSummaryView[]>([]);
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -94,6 +100,10 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
     speakerAppClosesAt,
     speakerMaterialsClosesAt,
     maxSpeakers,
+    seriesId,
+    topicTagsRaw,
+    qaEnabled,
+    qaRequireCheckIn,
   });
 
   const [baselineSnapshot, setBaselineSnapshot] = useState<string | null>(() =>
@@ -117,6 +127,10 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
           speakerAppClosesAt: "",
           speakerMaterialsClosesAt: "",
           maxSpeakers: "",
+          seriesId: "",
+          topicTagsRaw: "",
+          qaEnabled: true,
+          qaRequireCheckIn: false,
         })
       : null,
   );
@@ -178,6 +192,14 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
           ),
         );
         setMaxSpeakers(ev.max_speakers !== null ? String(ev.max_speakers) : "");
+        const loadedSeriesId = ev.series?.id ?? "";
+        const loadedTagsRaw = (ev.topic_tags ?? []).join(", ");
+        const loadedQaEnabled = ev.qa_enabled ?? true;
+        const loadedQaRequireCheckIn = ev.qa_require_check_in ?? false;
+        setSeriesId(loadedSeriesId);
+        setTopicTagsRaw(loadedTagsRaw);
+        setQaEnabled(loadedQaEnabled);
+        setQaRequireCheckIn(loadedQaRequireCheckIn);
 
         const resolvedVenueLimit = ev.venue_capacity_limit ?? ev.capacity;
         setOriginalVenueLimit(resolvedVenueLimit);
@@ -203,6 +225,10 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
             speakerAppClosesAt: toDatetimeLocalValue(ev.speaker_application_window.closes_at, tz),
             speakerMaterialsClosesAt: toDatetimeLocalValue(ev.speaker_materials_closes_at, tz),
             maxSpeakers: ev.max_speakers !== null ? String(ev.max_speakers) : "",
+            seriesId: loadedSeriesId,
+            topicTagsRaw: loadedTagsRaw,
+            qaEnabled: loadedQaEnabled,
+            qaRequireCheckIn: loadedQaRequireCheckIn,
           }),
         );
       })
@@ -216,6 +242,18 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
       active = false;
     };
   }, [mode, eventId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    listPublicSeries(false, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted && Array.isArray(res?.data)) {
+          setSeriesList(res.data);
+        }
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
 
   const changeTimezone = (nextZone: string) => {
     const fields = [
@@ -446,6 +484,17 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
           )
         : null,
       max_speakers: speakerApplicationsEnabled ? maxSpeakersNum : null,
+      series_id: seriesId || null,
+      topic_tags: Array.from(
+        new Set(
+          topicTagsRaw
+            .split(",")
+            .map((t) => t.trim())
+            .filter(Boolean),
+        ),
+      ),
+      qa_enabled: qaEnabled,
+      qa_require_check_in: qaEnabled ? qaRequireCheckIn : false,
     };
 
     if (mode === "create" && venueLimitNum !== null) {
@@ -713,6 +762,63 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
             onChange={(e) => setSelectionCriteriaNote(e.target.value)}
             hint="Explain how attendee applications will be reviewed."
           />
+
+          <div className="grid grid-cols-1 ui-gap-4 sm:grid-cols-2">
+            <SelectField
+              id="ev-series"
+              label="Event series (optional)"
+              value={seriesId}
+              onChange={(e) => setSeriesId(e.target.value)}
+            >
+              <option value="">Standalone event (no series)</option>
+              {seriesList.map((series) => (
+                <option key={series.id} value={series.id}>
+                  {series.title}
+                </option>
+              ))}
+              {originalEvent?.series &&
+              !seriesList.some((s) => s.id === originalEvent.series?.id) ? (
+                <option value={originalEvent.series.id}>
+                  {originalEvent.series.title}
+                </option>
+              ) : null}
+            </SelectField>
+
+            <TextInput
+              id="ev-topic-tags"
+              label="Topic tags (optional)"
+              placeholder="rust, serverless, k8s"
+              value={topicTagsRaw}
+              onChange={(e) => setTopicTagsRaw(e.target.value)}
+              error={fieldErrors.topic_tags}
+              hint="Comma-separated tags for series & subscription matching."
+            />
+          </div>
+
+          <div className="ui-flex ui-flex-col ui-gap-3">
+            <label className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
+              <input
+                type="checkbox"
+                data-slot="checkbox"
+                className="size-7 shrink-0 appearance-none rounded-xs border border-solid border-border-default bg-surface-base shadow-ring outline-none checked:border-action-primary checked:bg-action-primary focus-visible:shadow-focus"
+                checked={qaEnabled}
+                onChange={(e) => setQaEnabled(e.target.checked)}
+              />
+              Enable live event &amp; session Q&amp;A
+            </label>
+            {qaEnabled ? (
+              <label className="ui-flex ui-items-center ui-gap-3 pl-6 text-sm font-medium text-text-default">
+                <input
+                  type="checkbox"
+                  data-slot="checkbox"
+                  className="size-7 shrink-0 appearance-none rounded-xs border border-solid border-border-default bg-surface-base shadow-ring outline-none checked:border-action-primary checked:bg-action-primary focus-visible:shadow-focus"
+                  checked={qaRequireCheckIn}
+                  onChange={(e) => setQaRequireCheckIn(e.target.checked)}
+                />
+                Require event check-in before posting Q&amp;A questions
+              </label>
+            ) : null}
+          </div>
 
           <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
 

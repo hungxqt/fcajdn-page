@@ -7,6 +7,8 @@ import { Badge, Card } from '../../components/ui/Card';
 import { SafeMarkdown } from '../../components/ui/SafeMarkdown';
 import { CancelParticipationModal } from '../../components/events/CancelParticipationModal';
 import { EventBannerImage } from '../../components/events/EventBannerImage';
+import { EventLiveInteractionSection } from '../../components/events/EventLiveInteractionSection';
+import { EventVenueMapSection } from '../../components/events/EventVenueMapSection';
 import { EventParticipationSidebar } from '../../components/events/EventParticipationSidebar';
 import { ParticipationModal } from '../../components/events/ParticipationModal';
 import { ProgramTab } from '../../components/events/ProgramTab';
@@ -299,9 +301,34 @@ export function EventDetailPage() {
     >
       <header className="col-span-4 ui-flex ui-flex-col ui-gap-4 md:col-span-5 lg:col-span-7">
         {event.viewer?.can_manage && user?.role === 'admin' ? <div className="ui-flex ui-justify-end"><Button asChild variant="outline" size="sm"><Link to={`/admin/events/${event.id}`}><Shield className="size-ext-16" aria-hidden="true" />Manage event</Link></Button></div> : null}
-        <EventBannerImage banner={event.banner} eventTitle={event.title} decorative eventStatus={event.status} rounded />
+        <div className="wave5-parallax-wrapper rounded-md">
+          <div className="wave5-parallax-layer">
+            <EventBannerImage banner={event.banner} eventTitle={event.title} decorative eventStatus={event.status} rounded />
+          </div>
+        </div>
         {event.status !== 'published' ? <div className="ui-flex ui-flex-wrap ui-gap-2"><Badge tone="outline">{event.status === 'completed' ? 'Completed' : event.status === 'cancelled' ? 'Canceled' : 'Draft'}</Badge></div> : null}
         <h1 className="ui-m-0 break-words text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">{event.title}</h1>
+        {event.series || event.topic_tags?.length ? (
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+            {event.series ? (
+              <Link
+                to={`/series/${encodeURIComponent(event.series.slug)}`}
+                className="no-underline"
+              >
+                <Badge tone="ink">Series: {event.series.title}</Badge>
+              </Link>
+            ) : null}
+            {(event.topic_tags ?? []).map((tag) => (
+              <Link
+                key={tag}
+                to={`/events?tag=${encodeURIComponent(tag)}`}
+                className="no-underline"
+              >
+                <Badge tone="outline">#{tag}</Badge>
+              </Link>
+            ))}
+          </div>
+        ) : null}
       </header>
 
       <div className="col-span-4 md:col-span-3 md:col-start-6 md:row-span-6 md:row-start-1 lg:col-span-5 lg:col-start-8">
@@ -399,6 +426,15 @@ export function EventDetailPage() {
               </div>
             </section>
           ) : null}
+          <EventVenueMapSection eventId={event.id} />
+          <EventLiveInteractionSection
+            eventId={event.id}
+            eventStatus={event.status}
+            qaEnabled={event.qa_enabled ?? true}
+            qaRequireCheckIn={event.qa_require_check_in ?? false}
+            programItems={program?.data}
+            locationPathWithSearch={`${location.pathname}${location.search}`}
+          />
         </> : null}
         {canAccessAnnouncements && !feedbackOnly ? (
           <section aria-labelledby="event-announcements">

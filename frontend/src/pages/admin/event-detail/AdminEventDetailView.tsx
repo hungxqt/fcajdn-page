@@ -8,6 +8,7 @@ import { AdminEventHeaderStats } from "../../../components/admin/AdminEventHeade
 import { AdminEventIntakeTab } from "../../../components/admin/AdminEventIntakeTab";
 import { AdminEventLifecycleModals } from "../../../components/admin/AdminEventLifecycleModals";
 import { AdminEventNotificationsTab } from "../../../components/admin/AdminEventNotificationsTab";
+import { AdminEventLiveOpsTab } from "../../../components/admin/AdminEventLiveOpsTab";
 import { AdminEventRecapTab } from "../../../components/admin/AdminEventRecapTab";
 import { AdminEventStaffTab } from "../../../components/admin/AdminEventStaffTab";
 import { AdminEventSubmissionsTab } from "../../../components/admin/AdminEventSubmissionsTab";
@@ -195,6 +196,15 @@ export function AdminEventDetailView({
           <Toggle
             role="tab"
             variant="tab"
+            selected={activeTab === "live"}
+            aria-selected={activeTab === "live"}
+            onClick={() => setActiveTab("live")}
+          >
+            Live Q&amp;A &amp; map
+          </Toggle>
+          <Toggle
+            role="tab"
+            variant="tab"
             selected={activeTab === "intake"}
             aria-selected={activeTab === "intake"}
             onClick={() => setActiveTab("intake")}
@@ -310,6 +320,9 @@ export function AdminEventDetailView({
       ) : null}
       {activeTab === "recap" ? (
         <AdminEventRecapTab key={event.id} event={event} onUpdated={() => void loadEvent()} />
+      ) : null}
+      {activeTab === "live" ? (
+        <AdminEventLiveOpsTab eventId={event.id} />
       ) : null}
       {activeTab === "intake" ? (
         <AdminEventIntakeTab

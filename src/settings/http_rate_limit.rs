@@ -102,6 +102,10 @@ const fn default_check_in_invalid() -> BucketRule {
     BucketRule::new(30, 10)
 }
 
+const fn default_live_reactions() -> BucketRule {
+    BucketRule::new(60, 20)
+}
+
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -134,6 +138,8 @@ pub struct HttpRateLimitSettings {
     pub feedback: BucketRule,
     #[serde(default = "default_check_in_invalid")]
     pub check_in_invalid: BucketRule,
+    #[serde(default = "default_live_reactions")]
+    pub live_reactions: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -153,6 +159,7 @@ impl Default for HttpRateLimitSettings {
             registrations_and_submissions: default_registrations_and_submissions(),
             feedback: default_feedback(),
             check_in_invalid: default_check_in_invalid(),
+            live_reactions: default_live_reactions(),
         }
     }
 }
@@ -183,6 +190,7 @@ impl HttpRateLimitSettings {
             .validate("registrations_and_submissions")?;
         self.feedback.validate("feedback")?;
         self.check_in_invalid.validate("check_in_invalid")?;
+        self.live_reactions.validate("live_reactions")?;
         Ok(())
     }
 }

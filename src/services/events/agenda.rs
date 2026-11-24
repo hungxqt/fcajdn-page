@@ -223,6 +223,10 @@ mod tests {
             finalize_reminder_sent_at: None,
             recap_markdown: None,
             recording_url: None,
+            series_id: None,
+            topic_tags: Vec::new(),
+            qa_enabled: true,
+            qa_require_check_in: false,
         }
     }
 

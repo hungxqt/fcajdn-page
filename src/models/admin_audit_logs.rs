@@ -41,10 +41,19 @@ pub enum AuditTargetType {
     Event,
     Registration,
     Policy,
+    EventSeries,
+    TopicRequest,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 4] = ["user", "event", "registration", "policy"];
+    pub const ALL: [&'static str; 6] = [
+        "user",
+        "event",
+        "registration",
+        "policy",
+        "event_series",
+        "topic_request",
+    ];
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -53,6 +62,8 @@ impl AuditTargetType {
             Self::Event => "event",
             Self::Registration => "registration",
             Self::Policy => "policy",
+            Self::EventSeries => "event_series",
+            Self::TopicRequest => "topic_request",
         }
     }
 }
@@ -66,6 +77,8 @@ impl FromStr for AuditTargetType {
             "event" => Ok(Self::Event),
             "registration" => Ok(Self::Registration),
             "policy" => Ok(Self::Policy),
+            "event_series" => Ok(Self::EventSeries),
+            "topic_request" => Ok(Self::TopicRequest),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -88,10 +101,15 @@ pub enum AuditAction {
     EventFinalized,
     AttendeeManuallyAdded,
     AttendeeRevoked,
+    EventSeriesCreated,
+    EventSeriesUpdated,
+    TopicRequestModerated,
+    QaModerated,
+    VenueMapUpdated,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 15] = [
+    pub const ALL: [&'static str; 20] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -107,6 +125,11 @@ impl AuditAction {
         "event.finalized",
         "attendee.manually_added",
         "attendee.revoked",
+        "event_series.created",
+        "event_series.updated",
+        "topic_request.moderated",
+        "qa.moderated",
+        "venue_map.updated",
     ];
 
     #[must_use]
@@ -127,6 +150,11 @@ impl AuditAction {
             Self::EventFinalized => "event.finalized",
             Self::AttendeeManuallyAdded => "attendee.manually_added",
             Self::AttendeeRevoked => "attendee.revoked",
+            Self::EventSeriesCreated => "event_series.created",
+            Self::EventSeriesUpdated => "event_series.updated",
+            Self::TopicRequestModerated => "topic_request.moderated",
+            Self::QaModerated => "qa.moderated",
+            Self::VenueMapUpdated => "venue_map.updated",
         }
     }
 
@@ -143,11 +171,15 @@ impl AuditAction {
             | Self::EventDeleted
             | Self::EventStaffAssigned
             | Self::EventStaffRevoked
-            | Self::EventFinalized => AuditTargetType::Event,
+            | Self::EventFinalized
+            | Self::QaModerated
+            | Self::VenueMapUpdated => AuditTargetType::Event,
             Self::WaitlistPromoted | Self::AttendeeManuallyAdded | Self::AttendeeRevoked => {
                 AuditTargetType::Registration
             }
             Self::PolicyEmailOwnershipUpdated => AuditTargetType::Policy,
+            Self::EventSeriesCreated | Self::EventSeriesUpdated => AuditTargetType::EventSeries,
+            Self::TopicRequestModerated => AuditTargetType::TopicRequest,
         }
     }
 }
@@ -182,6 +214,11 @@ impl FromStr for AuditAction {
             "event.finalized" => Ok(Self::EventFinalized),
             "attendee.manually_added" => Ok(Self::AttendeeManuallyAdded),
             "attendee.revoked" => Ok(Self::AttendeeRevoked),
+            "event_series.created" => Ok(Self::EventSeriesCreated),
+            "event_series.updated" => Ok(Self::EventSeriesUpdated),
+            "topic_request.moderated" => Ok(Self::TopicRequestModerated),
+            "qa.moderated" => Ok(Self::QaModerated),
+            "venue_map.updated" => Ok(Self::VenueMapUpdated),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -256,6 +293,28 @@ pub enum AuditPayload {
         event_change: Option<(bool, bool)>,
         mfa_change: Option<(bool, bool)>,
     },
+    EventSeriesCreated {
+        slug: String,
+        title: String,
+    },
+    EventSeriesUpdated {
+        slug: String,
+        title: String,
+        is_archived: bool,
+    },
+    TopicRequestModerated {
+        from_status: String,
+        to_status: String,
+        target_event_pid: Option<Uuid>,
+    },
+    QaModerated {
+        question_pid: Uuid,
+        operation: &'static str,
+    },
+    VenueMapUpdated {
+        title: String,
+        zone_count: usize,
+    },
 }
 
 impl AuditPayload {
@@ -277,6 +336,11 @@ impl AuditPayload {
             Self::EventFinalized { .. } => AuditAction::EventFinalized,
             Self::AttendeeManuallyAdded { .. } => AuditAction::AttendeeManuallyAdded,
             Self::AttendeeRevoked { .. } => AuditAction::AttendeeRevoked,
+            Self::EventSeriesCreated { .. } => AuditAction::EventSeriesCreated,
+            Self::EventSeriesUpdated { .. } => AuditAction::EventSeriesUpdated,
+            Self::TopicRequestModerated { .. } => AuditAction::TopicRequestModerated,
+            Self::QaModerated { .. } => AuditAction::QaModerated,
+            Self::VenueMapUpdated { .. } => AuditAction::VenueMapUpdated,
         }
     }
 
@@ -440,6 +504,46 @@ impl AuditPayload {
                 }
                 json!({ "changes": Value::Object(changes) })
             }
+            Self::EventSeriesCreated { slug, title } => json!({
+                "slug": slug,
+                "title": title,
+            }),
+            Self::EventSeriesUpdated {
+                slug,
+                title,
+                is_archived,
+            } => json!({
+                "slug": slug,
+                "title": title,
+                "is_archived": is_archived,
+            }),
+            Self::TopicRequestModerated {
+                from_status,
+                to_status,
+                target_event_pid,
+            } => {
+                let mut map = Map::new();
+                map.insert("from_status".to_string(), Value::String(from_status));
+                map.insert("to_status".to_string(), Value::String(to_status));
+                if let Some(pid) = target_event_pid {
+                    map.insert(
+                        "target_event_pid".to_string(),
+                        Value::String(pid.to_string()),
+                    );
+                }
+                Value::Object(map)
+            }
+            Self::QaModerated {
+                question_pid,
+                operation,
+            } => json!({
+                "question_pid": question_pid.to_string(),
+                "operation": operation,
+            }),
+            Self::VenueMapUpdated { title, zone_count } => json!({
+                "title": title,
+                "zone_count": zone_count,
+            }),
         }
     }
 }
@@ -637,6 +741,28 @@ mod tests {
                 event_pid,
                 applicant_user_id: user_pid,
             },
+            AuditPayload::EventSeriesCreated {
+                slug: "rust-danang".to_string(),
+                title: "Rust Da Nang".to_string(),
+            },
+            AuditPayload::EventSeriesUpdated {
+                slug: "rust-danang".to_string(),
+                title: "Rust Da Nang Updated".to_string(),
+                is_archived: false,
+            },
+            AuditPayload::TopicRequestModerated {
+                from_status: "open".to_string(),
+                to_status: "accepted_for_cfp".to_string(),
+                target_event_pid: Some(event_pid),
+            },
+            AuditPayload::QaModerated {
+                question_pid: audit_pid,
+                operation: "pin",
+            },
+            AuditPayload::VenueMapUpdated {
+                title: "Main Hall".to_string(),
+                zone_count: 4,
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -676,6 +802,11 @@ mod tests {
             ("event.finalized", AuditTargetType::Event),
             ("attendee.manually_added", AuditTargetType::Registration),
             ("attendee.revoked", AuditTargetType::Registration),
+            ("event_series.created", AuditTargetType::EventSeries),
+            ("event_series.updated", AuditTargetType::EventSeries),
+            ("topic_request.moderated", AuditTargetType::TopicRequest),
+            ("qa.moderated", AuditTargetType::Event),
+            ("venue_map.updated", AuditTargetType::Event),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -696,7 +827,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 15);
+        assert_eq!(AuditAction::ALL.len(), 20);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

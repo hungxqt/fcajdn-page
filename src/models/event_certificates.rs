@@ -287,6 +287,30 @@ impl Model {
                 }
                 (CertificateRoleKind::Speaker, Some(topic), false)
             }
+            "co_speaker" => {
+                if part.status != "approved" {
+                    return Err(AppError::CertificateIneligible {
+                        reason: "submission_not_approved",
+                    });
+                }
+                let raw_topic =
+                    crate::models::speaker_submission_co_speakers::Model::find_approved_topic_title_for_event_user(
+                        &tx,
+                        event.id,
+                        part.user_id,
+                    )
+                    .await?
+                    .ok_or(AppError::CertificateIneligible {
+                        reason: "submission_not_approved",
+                    })?;
+                let topic: String = raw_topic.trim().chars().take(200).collect();
+                if topic.is_empty() {
+                    return Err(AppError::Internal(
+                        "approved co-speaker submission has empty topic_title".into(),
+                    ));
+                }
+                (CertificateRoleKind::Speaker, Some(topic), false)
+            }
             other => {
                 return Err(AppError::Internal(format!(
                     "unknown participation_type on certificate issuance: {other}"

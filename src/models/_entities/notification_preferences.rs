@@ -8,18 +8,26 @@ use serde::{Deserialize, Serialize};
 pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i64,
-    #[sea_orm(unique_key = "uq_notification_preferences_user_type")]
     pub user_id: i64,
-    #[sea_orm(unique_key = "uq_notification_preferences_user_type")]
     pub notification_type: String,
     pub email_enabled: bool,
     pub consented_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+    pub series_id: Option<i64>,
+    pub topic_tag: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::event_series::Entity",
+        from = "Column::SeriesId",
+        to = "super::event_series::Column::Id",
+        on_update = "NoAction",
+        on_delete = "Cascade"
+    )]
+    EventSeries,
     #[sea_orm(
         belongs_to = "super::users::Entity",
         from = "Column::UserId",
@@ -28,6 +36,12 @@ pub enum Relation {
         on_delete = "Cascade"
     )]
     Users,
+}
+
+impl Related<super::event_series::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventSeries.def()
+    }
 }
 
 impl Related<super::users::Entity> for Entity {

@@ -267,6 +267,17 @@ pub async fn update(
         .and_then(|raw| Uuid::parse_str(raw).ok());
     let tx = begin_locking_tx(&ctx.db).await?;
     let (g, speaker_row) = lock_and_guard_with_speaker(&tx, actor, pid, valid_speaker_pid).await?;
+    let resolved_series_id: Option<Option<i64>> = match patch.series_id {
+        Some(Some(raw)) => {
+            let s_pid = Uuid::parse_str(raw.trim()).map_err(|_| AppError::EventSeriesNotFound)?;
+            let found = crate::models::event_series::Model::find_by_pid_for_share(&tx, s_pid)
+                .await?
+                .ok_or(AppError::EventSeriesNotFound)?;
+            Some(Some(found.id))
+        }
+        Some(None) => Some(None),
+        None => None,
+    };
     if !matches!(g.status, EventStatus::Draft | EventStatus::Published) {
         return Err(transition(g.status, g.status.as_str()));
     }
@@ -465,6 +476,19 @@ pub async fn update(
         } else {
             am.speaker_id = Set(None);
         }
+    }
+    if let Some(series_val) = resolved_series_id {
+        am.series_id = Set(series_val);
+    }
+    if let Some(tags) = patch.topic_tags {
+        let cleaned = crate::models::events::sanitize_event_topic_tags(tags)?;
+        am.topic_tags = Set(cleaned);
+    }
+    if let Some(qa_enabled) = patch.qa_enabled {
+        am.qa_enabled = Set(qa_enabled);
+    }
+    if let Some(qa_require_check_in) = patch.qa_require_check_in {
+        am.qa_require_check_in = Set(qa_require_check_in);
     }
 
     // Capacity and the room limit are advisory targets; changing them writes nothing else.

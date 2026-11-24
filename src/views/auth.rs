@@ -167,3 +167,31 @@ impl MessageResponse {
         }
     }
 }
+
+/// Response of `POST /api/v1/auth/renew` (Finding 35).
+#[derive(Debug, Serialize, Deserialize, TS)]
+pub struct SessionRenewResponse {
+    pub user: UserView,
+    #[ts(type = "number")]
+    pub expires_in: u64,
+    pub csrf_token: String,
+    pub expires_at: String,
+    pub max_expires_at: String,
+    pub can_renew: bool,
+}
+
+/// Response of `POST /api/v1/me/passkeys/register/options` (Finding 35).
+#[derive(Debug, Serialize, Deserialize, TS)]
+pub struct PasskeyRegistrationOptionsResponse {
+    pub challenge_id: uuid::Uuid,
+    #[ts(type = "Record<string, unknown>")]
+    pub options: serde_json::Value,
+}
+
+/// Response of `POST /api/v1/auth/passkeys/login/options` (Finding 35).
+#[derive(Debug, Serialize, Deserialize, TS)]
+pub struct PasskeyAuthenticationOptionsResponse {
+    pub challenge_id: uuid::Uuid,
+    #[ts(type = "Record<string, unknown>")]
+    pub options: serde_json::Value,
+}

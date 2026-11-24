@@ -43,6 +43,14 @@ pub fn production_findings(
     if auth_session.cookie_same_site == CookieSameSite::None {
         findings.push("auth_session.cookie_same_site must not be 'none' in production");
     }
+    if !auth_session.webauthn_allowed_origins.is_empty()
+        && auth_session
+            .webauthn_allowed_origins
+            .iter()
+            .any(|o| !o.trim().starts_with("https://"))
+    {
+        findings.push("auth_session.webauthn_allowed_origins must use https:// in production");
+    }
     if unsubscribe_secret.len() < MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN {
         findings.push("UNSUBSCRIBE_TOKEN_SECRET is shorter than 32 bytes");
     }
@@ -278,6 +286,7 @@ mod tests {
             allowed_origins: vec!["https://events.example.com".to_string()],
             allow_cross_origin_cors: false,
             cors_allow_origins_env: String::new(),
+            ..Default::default()
         }
     }
 

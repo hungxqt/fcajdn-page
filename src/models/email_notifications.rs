@@ -25,6 +25,7 @@ pub const TYPE_EVENT_SCHEDULE_CHANGED: &str = "event_schedule_changed";
 pub const TYPE_EVENT_REMINDER_24H: &str = "event_reminder_24h";
 pub const TYPE_EVENT_ANNOUNCEMENT: &str = "event_announcement";
 pub const TYPE_ADMIN_FINALIZE_REMINDER: &str = "admin_finalize_reminder";
+pub const TYPE_CO_SPEAKER_INVITED: &str = "co_speaker_invited";
 
 /// Catalogue of `email_notifications.notification_type` (`ck_email_notifications_type`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,10 +43,11 @@ pub enum EmailNotificationType {
     EventReminder24h,
     EventAnnouncement,
     AdminFinalizeReminder,
+    CoSpeakerInvited,
 }
 
 impl EmailNotificationType {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::EventPublished,
         Self::AttendeeApplicationReceived,
         Self::AttendeeApplicationReviewed,
@@ -59,6 +61,7 @@ impl EmailNotificationType {
         Self::EventReminder24h,
         Self::EventAnnouncement,
         Self::AdminFinalizeReminder,
+        Self::CoSpeakerInvited,
     ];
 
     #[must_use]
@@ -77,6 +80,7 @@ impl EmailNotificationType {
             Self::EventReminder24h => TYPE_EVENT_REMINDER_24H,
             Self::EventAnnouncement => TYPE_EVENT_ANNOUNCEMENT,
             Self::AdminFinalizeReminder => TYPE_ADMIN_FINALIZE_REMINDER,
+            Self::CoSpeakerInvited => TYPE_CO_SPEAKER_INVITED,
         }
     }
 }
@@ -101,6 +105,7 @@ impl FromStr for EmailNotificationType {
             TYPE_EVENT_REMINDER_24H => Ok(Self::EventReminder24h),
             TYPE_EVENT_ANNOUNCEMENT => Ok(Self::EventAnnouncement),
             TYPE_ADMIN_FINALIZE_REMINDER => Ok(Self::AdminFinalizeReminder),
+            TYPE_CO_SPEAKER_INVITED => Ok(Self::CoSpeakerInvited),
             other => Err(AppError::Internal(format!(
                 "unknown email notification type in database: {other}"
             ))),
@@ -317,6 +322,21 @@ pub fn speaker_submission_revision_requested_dedupe_key(
     revision_count: i32,
 ) -> String {
     format!("{TYPE_SPEAKER_SUBMISSION_REVISION_REQUESTED}:{submission_id}:{revision_count}")
+}
+
+/// `dedupe_key` for a co-speaker invitation notification:
+/// `co_speaker_invited:<co_speaker id>`.
+#[must_use]
+pub fn co_speaker_invited_dedupe_key(co_speaker_id: i64) -> String {
+    format!("{TYPE_CO_SPEAKER_INVITED}:{co_speaker_id}")
+}
+
+/// Parse `co_speaker_invited:<co_speaker id>`.
+#[must_use]
+pub fn parse_co_speaker_invited_dedupe_key(dedupe_key: &str) -> Option<i64> {
+    dedupe_key
+        .strip_prefix("co_speaker_invited:")
+        .and_then(|s| s.parse::<i64>().ok())
 }
 
 /// `dedupe_key` for a recipient's cancelled-event notification:
@@ -599,7 +619,7 @@ mod tests {
         for t in EmailNotificationType::ALL {
             assert_eq!(t.as_str().parse::<EmailNotificationType>().unwrap(), t);
         }
-        assert_eq!(EmailNotificationType::ALL.len(), 13);
+        assert_eq!(EmailNotificationType::ALL.len(), 14);
         for retired in [
             "waitlist_joined",
             "waitlist_promoted",

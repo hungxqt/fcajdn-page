@@ -82,6 +82,108 @@ pub struct AppSettings {
     pub event_staff: EventStaffSettings,
     #[serde(default)]
     pub http_rate_limit: HttpRateLimitSettings,
+    #[serde(default)]
+    pub calendar_feeds: CalendarFeedSettings,
+    #[serde(default)]
+    pub live_interaction: LiveInteractionSettings,
+}
+
+const fn default_calendar_cache_ttl_seconds() -> u64 {
+    300
+}
+
+/// `settings.calendar_feeds` (Finding 36).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct CalendarFeedSettings {
+    #[serde(default = "default_calendar_cache_ttl_seconds")]
+    pub cache_ttl_seconds: u64,
+}
+
+impl Default for CalendarFeedSettings {
+    fn default() -> Self {
+        Self {
+            cache_ttl_seconds: default_calendar_cache_ttl_seconds(),
+        }
+    }
+}
+
+impl CalendarFeedSettings {
+    /// Validate `settings.calendar_feeds`.
+    ///
+    /// # Errors
+    /// Returns an error naming `settings.calendar_feeds.cache_ttl_seconds` when out of bounds.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if !(10..=86_400).contains(&self.cache_ttl_seconds) {
+            return Err(
+                "settings.calendar_feeds.cache_ttl_seconds must be between 10 and 86400"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+}
+
+const fn default_qa_max_per_event_user() -> usize {
+    20
+}
+
+const fn default_presence_ttl_seconds() -> i64 {
+    90
+}
+
+const fn default_venue_map_max_zones() -> usize {
+    40
+}
+
+/// `settings.live_interaction` (Q&A, reactions, presence, venue maps).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct LiveInteractionSettings {
+    #[serde(default = "default_qa_max_per_event_user")]
+    pub qa_max_per_event_user: usize,
+    #[serde(default = "default_presence_ttl_seconds")]
+    pub presence_ttl_seconds: i64,
+    #[serde(default = "default_venue_map_max_zones")]
+    pub venue_map_max_zones: usize,
+}
+
+impl Default for LiveInteractionSettings {
+    fn default() -> Self {
+        Self {
+            qa_max_per_event_user: default_qa_max_per_event_user(),
+            presence_ttl_seconds: default_presence_ttl_seconds(),
+            venue_map_max_zones: default_venue_map_max_zones(),
+        }
+    }
+}
+
+impl LiveInteractionSettings {
+    /// Validate `settings.live_interaction`.
+    ///
+    /// # Errors
+    /// Returns an error naming the offending field when out of range.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if !(1..=200).contains(&self.qa_max_per_event_user) {
+            return Err(
+                "settings.live_interaction.qa_max_per_event_user must be between 1 and 200"
+                    .to_string(),
+            );
+        }
+        if !(10..=600).contains(&self.presence_ttl_seconds) {
+            return Err(
+                "settings.live_interaction.presence_ttl_seconds must be between 10 and 600"
+                    .to_string(),
+            );
+        }
+        if !(1..=200).contains(&self.venue_map_max_zones) {
+            return Err(
+                "settings.live_interaction.venue_map_max_zones must be between 1 and 200"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
 }
 
 pub const DEFAULT_MAX_ACTIVE_EVENT_STAFF: usize = 50;
@@ -257,6 +359,10 @@ const fn default_mfa_setup_ttl_minutes() -> i64 {
     30
 }
 
+const fn default_unverified_reclaim_after_minutes() -> i64 {
+    1440
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct AuthSettings {
     pub login_max_failed_attempts: i32,
@@ -278,6 +384,9 @@ pub struct AuthSettings {
     /// Pending TOTP setup secret TTL in minutes before confirmation is refused (5..=120, default 30).
     #[serde(default = "default_mfa_setup_ttl_minutes")]
     pub mfa_setup_ttl_minutes: i64,
+    /// `SEC-18`: Minutes after which an unverified, unused signup record can be reclaimed (default 1440 = 24h).
+    #[serde(default = "default_unverified_reclaim_after_minutes")]
+    pub unverified_reclaim_after_minutes: i64,
 }
 
 impl AuthSettings {
@@ -332,6 +441,12 @@ impl AuthSettings {
         if !(5..=120).contains(&self.mfa_setup_ttl_minutes) {
             return Err(
                 "settings.auth.mfa_setup_ttl_minutes must be between 5 and 120".to_string(),
+            );
+        }
+        if !(1..=43_200).contains(&self.unverified_reclaim_after_minutes) {
+            return Err(
+                "settings.auth.unverified_reclaim_after_minutes must be between 1 and 43200"
+                    .to_string(),
             );
         }
         Ok(())
@@ -467,6 +582,14 @@ impl AppSettings {
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
             .http_rate_limit
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .calendar_feeds
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .live_interaction
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         Ok(settings)

@@ -2,7 +2,7 @@
 import type { EventStaffRole } from "./EventStaffRole";
 import type { ViewerParticipationView } from "./ViewerParticipationView";
 
-export type ViewerView = { participation: ViewerParticipationView | null, attendee_participation: ViewerParticipationView | null, speaker_participation: ViewerParticipationView | null, can_manage: boolean, 
+export type ViewerView = { participation: ViewerParticipationView | null, attendee_participation: ViewerParticipationView | null, speaker_participation: ViewerParticipationView | null, co_speaker_participation: ViewerParticipationView | null, can_manage: boolean, 
 /**
  * Wave 4 (`Finding 23`, `API-15`): scoped per-event role held by a non-Admin caller (`null` otherwise).
  */

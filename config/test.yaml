@@ -76,6 +76,7 @@ settings:
     mfa_issuer: "EventHub"
     mfa_challenge_ttl_seconds: 300
     mfa_setup_ttl_minutes: 30
+    unverified_reclaim_after_minutes: 1440
   auth_email:
     # AuthEmailWorker uses Loco retry (register_with_retry_policy)
     max_retries: 3              # at most 4 runs in total
@@ -88,8 +89,13 @@ settings:
     cookie_same_site: "lax"
     cookie_path: "/"
     ttl_seconds: 86400
+    max_lifetime_seconds: 604800
+    sliding_renewal_threshold_seconds: 21600
     cleanup_retention_days: 7
     csrf_secret: "test-only-fake-csrf-secret-0123456789abcdef"
+    webauthn_rp_id: "localhost"
+    webauthn_rp_name: "FCAJ Da Nang"
+    webauthn_challenge_ttl_seconds: 300
     allow_cross_origin_cors: true
     allowed_origins:
       - "http://localhost:3000"
@@ -224,3 +230,12 @@ settings:
     check_in_invalid:
       per_minute: 10000
       burst: 10000
+    live_reactions:
+      per_minute: 10000
+      burst: 10000
+  calendar_feeds:
+    cache_ttl_seconds: 300
+  live_interaction:
+    qa_max_per_event_user: 20
+    presence_ttl_seconds: 90
+    venue_map_max_zones: 40

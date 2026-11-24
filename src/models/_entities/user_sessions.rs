@@ -18,6 +18,9 @@ pub struct Model {
     pub last_seen_at: DateTimeWithTimeZone,
     pub revoked_at: Option<DateTimeWithTimeZone>,
     pub revoked_reason: Option<String>,
+    pub auth_method: String,
+    pub device_label: Option<String>,
+    pub max_expires_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -37,5 +40,3 @@ impl Related<super::users::Entity> for Entity {
         Relation::Users.def()
     }
 }
-
-impl ActiveModelBehavior for ActiveModel {}

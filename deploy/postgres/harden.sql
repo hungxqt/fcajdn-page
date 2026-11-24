@@ -77,6 +77,60 @@ GRANT SELECT, INSERT ON attendee_application_answers TO app_runtime;
 REVOKE UPDATE, DELETE ON attendee_application_answers FROM app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE event_intake_questions_id_seq, attendee_application_answers_id_seq TO app_runtime;
 
+-- Wave 5: event series, co-speakers, live Q&A, passkeys, calendar feeds, topics, badges, reactions, venue maps, presence, recaps, UI hints.
+GRANT SELECT, INSERT, UPDATE ON event_series TO app_runtime;
+REVOKE DELETE ON event_series FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_series_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, UPDATE ON speaker_submission_co_speakers TO app_runtime;
+REVOKE DELETE ON speaker_submission_co_speakers FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE speaker_submission_co_speakers_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, UPDATE ON event_questions TO app_runtime;
+REVOKE DELETE ON event_questions FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_questions_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, DELETE ON event_question_upvotes TO app_runtime;
+
+GRANT SELECT, INSERT, UPDATE ON user_passkeys TO app_runtime;
+REVOKE DELETE ON user_passkeys FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE user_passkeys_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON webauthn_challenges TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE webauthn_challenges_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, UPDATE ON user_calendar_feeds TO app_runtime;
+REVOKE DELETE ON user_calendar_feeds FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE user_calendar_feeds_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, UPDATE ON community_topic_requests TO app_runtime;
+REVOKE DELETE ON community_topic_requests FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE community_topic_requests_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, DELETE ON community_topic_votes TO app_runtime;
+
+GRANT SELECT ON badges TO app_runtime;
+REVOKE INSERT, UPDATE, DELETE ON badges FROM app_runtime;
+GRANT SELECT, INSERT, UPDATE ON user_badges TO app_runtime;
+REVOKE DELETE ON user_badges FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE user_badges_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT ON event_reactions TO app_runtime;
+REVOKE UPDATE, DELETE ON event_reactions FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_reactions_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, UPDATE ON event_venue_maps TO app_runtime;
+REVOKE DELETE ON event_venue_maps FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_venue_maps_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON event_presence TO app_runtime;
+
+GRANT SELECT, INSERT, UPDATE ON user_event_recaps TO app_runtime;
+REVOKE DELETE ON user_event_recaps FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE user_event_recaps_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, DELETE ON user_ui_hint_dismissals TO app_runtime;
+
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;
 

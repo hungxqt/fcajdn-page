@@ -3,6 +3,7 @@ import { ArrowLeft, Award, Calendar, Clock, ExternalLink, Info, MapPin, MessageS
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { CancelRegistrationModal } from '../participations/CancelRegistrationModal';
 import { IntakeAnswersList } from '../events/IntakeAnswersList';
+import { EventPersonalRecapCard } from './EventPersonalRecapCard';
 import { ActiveTicketHero } from '../tickets/ActiveTicketHero';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
@@ -461,6 +462,8 @@ export function EventParticipationView() {
           ) : null}
         </div>
       ) : null}
+
+      <EventPersonalRecapCard eventId={event.id} eventStatus={event.status} />
 
       <CancelRegistrationModal
         target={cancelTarget}

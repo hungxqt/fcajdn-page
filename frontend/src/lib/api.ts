@@ -59,6 +59,50 @@ import type {
   UpdateSpeakerResourcesPayload,
   UserNotificationListResponse,
   UserView,
+  AcceptCoSpeakerPayload,
+  ActiveSessionsListResponse,
+  AdminAnalyticsOverviewView,
+  AdminLiveEventAnalyticsView,
+  CoSpeakerInviteView,
+  CreateQuestionPayload,
+  CreateSeriesPayload,
+  CreateTopicRequestPayload,
+  EventPresenceSummaryView,
+  EventQuestionListResponse,
+  EventQuestionView,
+  EventReactionsSummaryView,
+  EventSeriesDetailView,
+  EventSeriesListResponse,
+  EventSeriesView,
+  EventVenueMapView,
+  FinishPasskeyAuthenticationPayload,
+  FinishPasskeyRegistrationPayload,
+  InviteCoSpeakerPayload,
+  ModerateQuestionPayload,
+  ModerateTopicRequestPayload,
+  MyBadgesResponse,
+  MyCalendarFeedView,
+  MyCoSpeakerInvitationView,
+  PasskeyAuthenticationOptionsResponse,
+  PasskeyRegistrationOptionsResponse,
+  PasskeyView,
+  PasskeysListResponse,
+  PersonalDataExportView,
+  PresenceSurface,
+  QuestionUpvoteResponseView,
+  ReactionKind,
+  SessionRenewResponse,
+  SubscriptionPreferenceView,
+  SubscriptionsResponse,
+  TopicRequestStatus,
+  TopicRequestView,
+  TopicVoteResponseView,
+  UiHintsResponse,
+  UpdateSeriesPayload,
+  UpdateTopicRequestPayload,
+  UpsertNotificationSubscriptionPayload,
+  UpsertVenueMapPayload,
+  UserEventRecapView,
 } from '../types/api';
 
 export class ApiError extends Error {
@@ -1489,4 +1533,505 @@ export function syncEventCheckIns(
       retryOnTransient: false,
     },
   );
+}
+
+// ============================================================================
+// Wave 5 Batch A: Multi-Device Sessions, Passkeys, & Data Export (F35, F38)
+// ============================================================================
+
+export function renewCurrentSession(): Promise<SessionRenewResponse> {
+  return apiFetch<SessionRenewResponse>('/api/v1/auth/renew', {
+    method: 'POST',
+    skipAuthRedirect: true,
+    retryOnTransient: false,
+  });
+}
+
+export function listMySessions(signal?: AbortSignal): Promise<ActiveSessionsListResponse> {
+  return apiFetch<ActiveSessionsListResponse>('/api/v1/me/sessions', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function revokeMySession(sessionId: string): Promise<void> {
+  return apiFetch<void>(`/api/v1/me/sessions/${encodeURIComponent(sessionId)}`, {
+    method: 'DELETE',
+    retryOnTransient: false,
+  });
+}
+
+export function listMyPasskeys(signal?: AbortSignal): Promise<PasskeysListResponse> {
+  return apiFetch<PasskeysListResponse>('/api/v1/me/passkeys', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function beginPasskeyRegistration(): Promise<PasskeyRegistrationOptionsResponse> {
+  return apiFetch<PasskeyRegistrationOptionsResponse>('/api/v1/me/passkeys/register/options', {
+    method: 'POST',
+    retryOnTransient: false,
+  });
+}
+
+export function finishPasskeyRegistration(
+  payload: FinishPasskeyRegistrationPayload,
+): Promise<PasskeyView> {
+  return apiFetch<PasskeyView>('/api/v1/me/passkeys/register/finish', {
+    method: 'POST',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function renamePasskey(passkeyId: string, nickname: string): Promise<PasskeyView> {
+  return apiFetch<PasskeyView>(`/api/v1/me/passkeys/${encodeURIComponent(passkeyId)}`, {
+    method: 'PATCH',
+    body: { nickname },
+  });
+}
+
+export function deletePasskey(passkeyId: string): Promise<void> {
+  return apiFetch<void>(`/api/v1/me/passkeys/${encodeURIComponent(passkeyId)}`, {
+    method: 'DELETE',
+    retryOnTransient: false,
+  });
+}
+
+export function beginPasskeyLogin(): Promise<PasskeyAuthenticationOptionsResponse> {
+  return apiFetch<PasskeyAuthenticationOptionsResponse>('/api/v1/auth/passkeys/login/options', {
+    method: 'POST',
+    skipAuthRedirect: true,
+    retryOnTransient: false,
+  });
+}
+
+export function finishPasskeyLogin(
+  payload: FinishPasskeyAuthenticationPayload,
+): Promise<LoginResponse> {
+  return apiFetch<LoginResponse>('/api/v1/auth/passkeys/login/finish', {
+    method: 'POST',
+    body: payload,
+    skipAuthRedirect: true,
+    retryOnTransient: false,
+  });
+}
+
+export function exportMyPersonalData(currentPassword: string): Promise<PersonalDataExportView> {
+  return apiFetch<PersonalDataExportView>('/api/v1/me/data-export', {
+    method: 'POST',
+    body: { current_password: currentPassword },
+    retryOnTransient: false,
+  });
+}
+
+// ============================================================================
+// Wave 5 Batch B: Co-Speakers, Series, Subscriptions, Feeds, Topic Bank
+// ============================================================================
+
+export function listSubmissionCoSpeakers(
+  submissionId: string,
+  signal?: AbortSignal,
+): Promise<{ data: CoSpeakerInviteView[] }> {
+  return apiFetch<{ data: CoSpeakerInviteView[] }>(
+    `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/co-speakers`,
+    { method: 'GET', signal },
+  );
+}
+
+export function inviteSubmissionCoSpeaker(
+  submissionId: string,
+  payload: InviteCoSpeakerPayload,
+): Promise<CoSpeakerInviteView> {
+  return apiFetch<CoSpeakerInviteView>(
+    `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/co-speakers`,
+    { method: 'POST', body: payload, retryOnTransient: false },
+  );
+}
+
+export function revokeSubmissionCoSpeaker(submissionId: string, inviteId: string): Promise<void> {
+  return apiFetch<void>(
+    `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/co-speakers/${encodeURIComponent(inviteId)}`,
+    { method: 'DELETE', retryOnTransient: false },
+  );
+}
+
+export function listMyCoSpeakerInvitations(
+  signal?: AbortSignal,
+): Promise<{ data: MyCoSpeakerInvitationView[] }> {
+  return apiFetch<{ data: MyCoSpeakerInvitationView[] }>('/api/v1/me/co-speaker-invitations', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function acceptCoSpeakerInvitation(
+  invitationId: string,
+  payload: AcceptCoSpeakerPayload = {},
+): Promise<MyCoSpeakerInvitationView> {
+  return apiFetch<MyCoSpeakerInvitationView>(
+    `/api/v1/me/co-speaker-invitations/${encodeURIComponent(invitationId)}/accept`,
+    { method: 'POST', body: payload, retryOnTransient: false },
+  );
+}
+
+export function declineCoSpeakerInvitation(
+  invitationId: string,
+): Promise<MyCoSpeakerInvitationView> {
+  return apiFetch<MyCoSpeakerInvitationView>(
+    `/api/v1/me/co-speaker-invitations/${encodeURIComponent(invitationId)}/decline`,
+    { method: 'POST', retryOnTransient: false },
+  );
+}
+
+export function listPublicSeries(
+  includeArchived = false,
+  signal?: AbortSignal,
+): Promise<EventSeriesListResponse> {
+  return apiFetch<EventSeriesListResponse>('/api/v1/series', {
+    method: 'GET',
+    query: includeArchived ? { include_archived: true } : undefined,
+    signal,
+  });
+}
+
+export function getPublicSeries(
+  idOrSlug: string,
+  signal?: AbortSignal,
+): Promise<EventSeriesDetailView> {
+  return apiFetch<EventSeriesDetailView>(`/api/v1/series/${encodeURIComponent(idOrSlug)}`, {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function listAdminSeries(signal?: AbortSignal): Promise<EventSeriesListResponse> {
+  return apiFetch<EventSeriesListResponse>('/api/v1/admin/series', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function createAdminSeries(payload: CreateSeriesPayload): Promise<EventSeriesView> {
+  return apiFetch<EventSeriesView>('/api/v1/admin/series', {
+    method: 'POST',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function updateAdminSeries(
+  seriesId: string,
+  payload: UpdateSeriesPayload,
+): Promise<EventSeriesView> {
+  return apiFetch<EventSeriesView>(`/api/v1/admin/series/${encodeURIComponent(seriesId)}`, {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function listNotificationSubscriptions(signal?: AbortSignal): Promise<SubscriptionsResponse> {
+  return apiFetch<SubscriptionsResponse>('/api/v1/me/notification-preferences/subscriptions', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function upsertNotificationSubscription(
+  payload: UpsertNotificationSubscriptionPayload,
+): Promise<SubscriptionPreferenceView> {
+  return apiFetch<SubscriptionPreferenceView>('/api/v1/me/notification-preferences/subscriptions', {
+    method: 'POST',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function deleteNotificationSubscription(subscriptionId: string): Promise<void> {
+  return apiFetch<void>(
+    `/api/v1/me/notification-preferences/subscriptions/${encodeURIComponent(subscriptionId)}`,
+    { method: 'DELETE', retryOnTransient: false },
+  );
+}
+
+export function getMyCalendarFeed(signal?: AbortSignal): Promise<MyCalendarFeedView> {
+  return apiFetch<MyCalendarFeedView>('/api/v1/me/calendar-feed', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function rotateMyCalendarFeed(): Promise<MyCalendarFeedView> {
+  return apiFetch<MyCalendarFeedView>('/api/v1/me/calendar-feed/rotate', {
+    method: 'POST',
+    retryOnTransient: false,
+  });
+}
+
+export function buildPublicCalendarFeedUrl(filters?: { series?: string; tag?: string }): string {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const url = buildUrl('/api/v1/events/feed.ics', {
+    series: filters?.series,
+    tag: filters?.tag,
+  });
+  return origin ? `${origin}${url}` : url;
+}
+
+export function listTopicRequests(
+  params?: {
+    status?: TopicRequestStatus;
+    tag?: string;
+    q?: string;
+    sort?: 'votes' | 'newest';
+    page?: number;
+    page_size?: number;
+    signal?: AbortSignal;
+  },
+): Promise<ListResponse<TopicRequestView>> {
+  return apiFetch<ListResponse<TopicRequestView>>('/api/v1/topic-bank', {
+    method: 'GET',
+    query: {
+      status: params?.status,
+      tag: params?.tag,
+      q: params?.q,
+      sort: params?.sort,
+      page: params?.page,
+      page_size: params?.page_size,
+    },
+    signal: params?.signal,
+  });
+}
+
+export function createTopicRequest(payload: CreateTopicRequestPayload): Promise<TopicRequestView> {
+  return apiFetch<TopicRequestView>('/api/v1/topic-bank', {
+    method: 'POST',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function updateTopicRequest(
+  topicId: string,
+  payload: UpdateTopicRequestPayload,
+): Promise<TopicRequestView> {
+  return apiFetch<TopicRequestView>(`/api/v1/topic-bank/${encodeURIComponent(topicId)}`, {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function toggleTopicRequestVote(topicId: string): Promise<TopicVoteResponseView> {
+  return apiFetch<TopicVoteResponseView>(
+    `/api/v1/topic-bank/${encodeURIComponent(topicId)}/vote`,
+    { method: 'POST', retryOnTransient: false },
+  );
+}
+
+export function moderateAdminTopicRequest(
+  topicId: string,
+  payload: ModerateTopicRequestPayload,
+): Promise<TopicRequestView> {
+  return apiFetch<TopicRequestView>(`/api/v1/admin/topic-bank/${encodeURIComponent(topicId)}`, {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+// ============================================================================
+// Wave 5 Batch C: Q&A, Analytics, Badges, Reactions, Presence, Venue Maps, Recaps, UI Hints
+// ============================================================================
+
+export function listEventQuestions(
+  eventId: string,
+  params?: { session_id?: string; include_hidden?: boolean; signal?: AbortSignal },
+): Promise<EventQuestionListResponse> {
+  return apiFetch<EventQuestionListResponse>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/questions`,
+    {
+      method: 'GET',
+      query: {
+        session_id: params?.session_id,
+        include_hidden: params?.include_hidden,
+      },
+      signal: params?.signal,
+    },
+  );
+}
+
+export function createEventQuestion(
+  eventId: string,
+  payload: CreateQuestionPayload,
+): Promise<EventQuestionView> {
+  return apiFetch<EventQuestionView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/questions`,
+    { method: 'POST', body: payload, retryOnTransient: false },
+  );
+}
+
+export function toggleEventQuestionUpvote(
+  eventId: string,
+  questionId: string,
+): Promise<QuestionUpvoteResponseView> {
+  return apiFetch<QuestionUpvoteResponseView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/questions/${encodeURIComponent(questionId)}/upvote`,
+    { method: 'POST', retryOnTransient: false },
+  );
+}
+
+export function moderateAdminEventQuestion(
+  eventId: string,
+  questionId: string,
+  payload: ModerateQuestionPayload,
+): Promise<EventQuestionView> {
+  return apiFetch<EventQuestionView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/questions/${encodeURIComponent(questionId)}`,
+    { method: 'PATCH', body: payload },
+  );
+}
+
+export function getAdminAnalyticsOverview(
+  params?: { months?: number; series_id?: string; signal?: AbortSignal },
+): Promise<AdminAnalyticsOverviewView> {
+  return apiFetch<AdminAnalyticsOverviewView>('/api/v1/admin/analytics/overview', {
+    method: 'GET',
+    query: {
+      months: params?.months,
+      series_id: params?.series_id,
+    },
+    signal: params?.signal,
+  });
+}
+
+export function downloadAdminAnalyticsCsv(
+  params?: { months?: number; series_id?: string; signal?: AbortSignal },
+): Promise<void> {
+  return downloadApiFile(
+    '/api/v1/admin/analytics/overview.csv',
+    'fcaj-analytics-overview.csv',
+    {
+      query: {
+        months: params?.months,
+        series_id: params?.series_id,
+      },
+      accept: 'text/csv, application/json',
+      signal: params?.signal,
+    },
+  );
+}
+
+export function getAdminLiveEventAnalytics(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<AdminLiveEventAnalyticsView> {
+  return apiFetch<AdminLiveEventAnalyticsView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/live-analytics`,
+    { method: 'GET', signal },
+  );
+}
+
+export function getMyBadges(signal?: AbortSignal): Promise<MyBadgesResponse> {
+  return apiFetch<MyBadgesResponse>('/api/v1/me/badges', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function getEventReactions(
+  eventId: string,
+  windowMinutes = 60,
+  signal?: AbortSignal,
+): Promise<EventReactionsSummaryView> {
+  return apiFetch<EventReactionsSummaryView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/reactions`,
+    { method: 'GET', query: { window_minutes: windowMinutes }, signal },
+  );
+}
+
+export function postEventReaction(
+  eventId: string,
+  reactionKind: ReactionKind,
+): Promise<EventReactionsSummaryView> {
+  return apiFetch<EventReactionsSummaryView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/reactions`,
+    { method: 'POST', body: { reaction_kind: reactionKind }, retryOnTransient: false },
+  );
+}
+
+export function getEventPresence(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<EventPresenceSummaryView> {
+  return apiFetch<EventPresenceSummaryView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/presence`,
+    { method: 'GET', signal },
+  );
+}
+
+export function heartbeatEventPresence(
+  eventId: string,
+  payload: { surface?: PresenceSurface; is_typing?: boolean },
+): Promise<EventPresenceSummaryView> {
+  return apiFetch<EventPresenceSummaryView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/presence`,
+    { method: 'POST', body: payload, retryOnTransient: false },
+  );
+}
+
+export function getEventVenueMap(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<EventVenueMapView> {
+  return apiFetch<EventVenueMapView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/venue-map`,
+    { method: 'GET', signal },
+  );
+}
+
+export function upsertAdminEventVenueMap(
+  eventId: string,
+  payload: UpsertVenueMapPayload,
+): Promise<EventVenueMapView> {
+  return apiFetch<EventVenueMapView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/venue-map`,
+    { method: 'PUT', body: payload },
+  );
+}
+
+export function deleteAdminEventVenueMap(eventId: string): Promise<void> {
+  return apiFetch<void>(`/api/v1/admin/events/${encodeURIComponent(eventId)}/venue-map`, {
+    method: 'DELETE',
+    retryOnTransient: false,
+  });
+}
+
+export function getMyEventRecap(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<UserEventRecapView> {
+  return apiFetch<UserEventRecapView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/me/recap`,
+    { method: 'GET', signal },
+  );
+}
+
+export function generateMyEventRecap(eventId: string): Promise<UserEventRecapView> {
+  return apiFetch<UserEventRecapView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/me/recap`,
+    { method: 'POST', retryOnTransient: false },
+  );
+}
+
+export function getMyUiHints(signal?: AbortSignal): Promise<UiHintsResponse> {
+  return apiFetch<UiHintsResponse>('/api/v1/me/ui-hints', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function dismissMyUiHint(key: string): Promise<UiHintsResponse> {
+  return apiFetch<UiHintsResponse>(`/api/v1/me/ui-hints/${encodeURIComponent(key)}/dismiss`, {
+    method: 'POST',
+    retryOnTransient: false,
+  });
 }

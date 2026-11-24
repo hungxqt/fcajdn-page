@@ -87,8 +87,21 @@ pub async fn get_public_portfolio(
                 .all(&ctx.db)
                 .await?
                 .into_iter()
-                .map(|p| (p.event_id, p))
-                .collect()
+                .fold(HashMap::new(), |mut acc, p| {
+                    let replace = acc.get(&p.event_id).is_none_or(|cur| {
+                        let is_admitted = |row: &event_participations::Model| {
+                            matches!(
+                                (row.participation_type.as_str(), row.status.as_str()),
+                                ("attendee", "registered") | ("speaker" | "co_speaker", "approved")
+                            )
+                        };
+                        !is_admitted(cur) && is_admitted(&p)
+                    });
+                    if replace {
+                        acc.insert(p.event_id, p);
+                    }
+                    acc
+                })
         }
     } else {
         HashMap::new()

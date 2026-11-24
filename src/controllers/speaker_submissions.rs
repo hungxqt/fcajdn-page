@@ -84,6 +84,8 @@ pub struct CreateSubmissionParams {
     /// Wave 3 Finding 18: persist `speaker_bio` onto `users.default_speaker_bio` atomically.
     #[serde(default)]
     pub save_as_default_bio: Option<bool>,
+    #[serde(default)]
+    pub topic_request_id: Option<uuid::Uuid>,
 }
 
 #[derive(Debug, Default, Deserialize, Validate)]
@@ -199,6 +201,7 @@ async fn create(
             attendee_reason: params.attendee_reason,
             speaker_share_slides: params.speaker_share_slides,
             save_as_default_bio: params.save_as_default_bio,
+            topic_request_id: params.topic_request_id,
         },
     )
     .await?;
@@ -526,6 +529,152 @@ pub fn me_routes() -> Routes {
         .add("/{id}/files/{file_id}", delete(delete_file))
         .add("/{id}/files/{file_id}/download-url", get(download_url))
         .add("/{id}/files/{file_id}/download", get(download_url))
+        .add("/{id}/co-speakers", get(list_co_speakers))
+        .add("/{id}/co-speakers", post(invite_co_speaker))
+        .add(
+            "/{id}/co-speakers/{invite_id}",
+            axum::routing::delete(revoke_co_speaker),
+        )
+}
+
+#[derive(Debug, Deserialize, validator::Validate)]
+#[serde(deny_unknown_fields)]
+pub struct InviteCoSpeakerParams {
+    #[serde(deserialize_with = "crate::extractors::valid_json::single_line")]
+    pub email: String,
+}
+
+#[derive(Debug, Default, Deserialize, validator::Validate)]
+#[serde(deny_unknown_fields)]
+pub struct AcceptCoSpeakerParams {
+    #[serde(
+        default,
+        deserialize_with = "crate::extractors::valid_json::multi_line_opt"
+    )]
+    pub speaker_bio: Option<String>,
+}
+
+/// `GET /api/v1/me/speaker-submissions/{id}/co-speakers`.
+#[debug_handler]
+async fn list_co_speakers(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    Path(id): Path<String>,
+) -> Result<Response> {
+    let rows = crate::services::speaker_submissions::co_speakers::list_for_submission(
+        &ctx,
+        &current.actor,
+        &id,
+    )
+    .await?;
+    let views: Vec<crate::views::speaker_submissions::CoSpeakerInviteView> = rows
+        .iter()
+        .map(crate::views::speaker_submissions::CoSpeakerInviteView::from_row)
+        .collect();
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(serde_json::json!({ "data": views }))
+}
+
+/// `POST /api/v1/me/speaker-submissions/{id}/co-speakers`.
+#[debug_handler]
+async fn invite_co_speaker(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    Path(id): Path<String>,
+    ValidJson(params): ValidJson<InviteCoSpeakerParams>,
+) -> Result<Response> {
+    let row = crate::services::speaker_submissions::co_speakers::invite(
+        &ctx,
+        &current.actor,
+        &id,
+        &params.email,
+    )
+    .await?;
+    format::render()
+        .status(axum::http::StatusCode::CREATED)
+        .header("Cache-Control", "no-store")
+        .json(crate::views::speaker_submissions::CoSpeakerInviteView::from_row(&row))
+}
+
+/// `DELETE /api/v1/me/speaker-submissions/{id}/co-speakers/{invite_id}`.
+#[debug_handler]
+async fn revoke_co_speaker(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    Path((id, invite_id)): Path<(String, String)>,
+) -> Result<Response> {
+    crate::services::speaker_submissions::co_speakers::revoke(
+        &ctx,
+        &current.actor,
+        &id,
+        &invite_id,
+    )
+    .await?;
+    format::render()
+        .status(axum::http::StatusCode::NO_CONTENT)
+        .header("Cache-Control", "no-store")
+        .empty()
+}
+
+/// `GET /api/v1/me/co-speaker-invitations`.
+#[debug_handler]
+async fn list_my_invitations(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+) -> Result<Response> {
+    let rows =
+        crate::services::speaker_submissions::co_speakers::list_mine(&ctx, &current.actor).await?;
+    let views: Vec<crate::views::speaker_submissions::MyCoSpeakerInvitationView> = rows
+        .iter()
+        .map(crate::views::speaker_submissions::MyCoSpeakerInvitationView::from_row)
+        .collect();
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(serde_json::json!({ "data": views }))
+}
+
+/// `POST /api/v1/me/co-speaker-invitations/{id}/accept`.
+#[debug_handler]
+async fn accept_co_speaker_invitation(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    Path(id): Path<String>,
+    ValidJson(params): ValidJson<AcceptCoSpeakerParams>,
+) -> Result<Response> {
+    let row = crate::services::speaker_submissions::co_speakers::accept(
+        &ctx,
+        &current.actor,
+        &id,
+        params.speaker_bio,
+    )
+    .await?;
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(crate::views::speaker_submissions::MyCoSpeakerInvitationView::from_row(&row))
+}
+
+/// `POST /api/v1/me/co-speaker-invitations/{id}/decline`.
+#[debug_handler]
+async fn decline_co_speaker_invitation(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    Path(id): Path<String>,
+) -> Result<Response> {
+    let row = crate::services::speaker_submissions::co_speakers::decline(&ctx, &current.actor, &id)
+        .await?;
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(crate::views::speaker_submissions::MyCoSpeakerInvitationView::from_row(&row))
+}
+
+/// Routes under `/api/v1/me/co-speaker-invitations` (`Finding 31`).
+pub fn co_speaker_routes() -> Routes {
+    Routes::new()
+        .prefix("/api/v1/me/co-speaker-invitations")
+        .add("", get(list_my_invitations))
+        .add("/{id}/accept", post(accept_co_speaker_invitation))
+        .add("/{id}/decline", post(decline_co_speaker_invitation))
 }
 
 /// Compatibility aliases for `/api/v1/speaker-submissions/{id}/files*`.

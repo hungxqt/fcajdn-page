@@ -162,6 +162,7 @@ async fn check_in_attendee_and_speaker() {
             attendee_reason: None,
             speaker_share_slides: None,
             save_as_default_bio: None,
+            topic_request_id: None,
         },
     )
     .await

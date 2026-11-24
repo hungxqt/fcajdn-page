@@ -31,12 +31,16 @@ pub const ACTIVE_ATTENDEE_STATUSES: [&str; 2] = ["registered", "pending"];
 /// Active speaker statuses (`uq_ep_active_speaker_per_event_user`).
 pub const ACTIVE_SPEAKER_STATUSES: [&str; 3] = ["pending", "revision_requested", "approved"];
 
+/// Active co-speaker statuses (`uq_ep_active_co_speaker_per_event_user`).
+pub const ACTIVE_CO_SPEAKER_STATUSES: [&str; 1] = ["approved"];
+
 /// The active statuses of one participation type (at most one active row per type, `INV-03`).
 #[must_use]
 pub fn active_statuses_for(participation_type: ParticipationType) -> &'static [&'static str] {
     match participation_type {
         ParticipationType::Attendee => &ACTIVE_ATTENDEE_STATUSES,
         ParticipationType::Speaker => &ACTIVE_SPEAKER_STATUSES,
+        ParticipationType::CoSpeaker => &ACTIVE_CO_SPEAKER_STATUSES,
     }
 }
 
@@ -93,6 +97,7 @@ pub fn attendee_application_relation() -> sea_orm::RelationDef {
 pub enum ParticipationType {
     Attendee,
     Speaker,
+    CoSpeaker,
 }
 
 impl ParticipationType {
@@ -101,6 +106,7 @@ impl ParticipationType {
         match self {
             Self::Attendee => "attendee",
             Self::Speaker => "speaker",
+            Self::CoSpeaker => "co_speaker",
         }
     }
 }
@@ -112,6 +118,7 @@ impl FromStr for ParticipationType {
         match s {
             "attendee" => Ok(Self::Attendee),
             "speaker" => Ok(Self::Speaker),
+            "co_speaker" => Ok(Self::CoSpeaker),
             other => Err(AppError::Internal(format!(
                 "unknown participation type in database: {other}"
             ))),
@@ -634,6 +641,70 @@ impl Model {
             .await?)
     }
 
+    /// The active approved co-speaker row of `(event_id, user_id)`, if any.
+    pub async fn find_active_co_speaker<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        user_id: i64,
+    ) -> ModelResult<Option<Self>> {
+        Ok(Entity::find()
+            .filter(Column::EventId.eq(event_id))
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::ParticipationType.eq(ParticipationType::CoSpeaker.as_str()))
+            .filter(Column::Status.is_in(ACTIVE_CO_SPEAKER_STATUSES))
+            .one(db)
+            .await?)
+    }
+
+    /// Ensure an active `co_speaker/approved` participation exists for `(event_id, user_id)` inside `tx`.
+    pub async fn ensure_approved_co_speaker_in_tx(
+        tx: &DatabaseTransaction,
+        event_id: i64,
+        user_id: i64,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Self> {
+        if let Some(existing) = Entity::find()
+            .filter(Column::EventId.eq(event_id))
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::ParticipationType.eq(ParticipationType::CoSpeaker.as_str()))
+            .filter(Column::Status.eq("approved"))
+            .lock_exclusive()
+            .one(tx)
+            .await?
+        {
+            return Ok(existing);
+        }
+        Self::insert_participation(
+            tx,
+            event_id,
+            user_id,
+            ParticipationType::CoSpeaker,
+            "approved",
+            now,
+        )
+        .await
+    }
+
+    /// Transition an active `co_speaker/approved` participation row to `target_status` (`revoked` or `withdrawn`).
+    pub async fn close_co_speaker_in_tx(
+        tx: &DatabaseTransaction,
+        event_id: i64,
+        user_id: i64,
+        target_status: &str,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<u64> {
+        let res = Entity::update_many()
+            .col_expr(Column::Status, Expr::value(target_status))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::EventId.eq(event_id))
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::ParticipationType.eq(ParticipationType::CoSpeaker.as_str()))
+            .filter(Column::Status.eq("approved"))
+            .exec(tx)
+            .await?;
+        Ok(res.rows_affected)
+    }
+
     /// The attendee row a viewer sees for `(event_id, user_id)`, with its applicant-visible status:
     /// `registered`, else `pending`, else `revoked`, else the latest `rejected` row. A `cancelled`
     /// history is invisible.
@@ -685,6 +756,7 @@ impl Model {
         user_id: i64,
     ) -> ModelResult<Option<(String, String)>> {
         let speaker = Self::find_active_speaker(db, event_id, user_id).await?;
+        let co_speaker = Self::find_active_co_speaker(db, event_id, user_id).await?;
         let attendee = Self::find_viewer_attendee(db, event_id, user_id)
             .await?
             .filter(|(_, visible)| {
@@ -695,6 +767,9 @@ impl Model {
             });
         if let Some(s) = speaker.as_ref().filter(|s| s.status == "approved") {
             return Ok(Some((s.participation_type.clone(), s.status.clone())));
+        }
+        if let Some(cs) = co_speaker {
+            return Ok(Some((cs.participation_type, cs.status)));
         }
         if let Some((a, visible)) = attendee {
             return Ok(Some((
@@ -1370,7 +1445,11 @@ mod tests {
         }
         assert!("nope".parse::<RegistrationStatus>().is_err());
 
-        for t in [ParticipationType::Attendee, ParticipationType::Speaker] {
+        for t in [
+            ParticipationType::Attendee,
+            ParticipationType::Speaker,
+            ParticipationType::CoSpeaker,
+        ] {
             assert_eq!(t.as_str().parse::<ParticipationType>().unwrap(), t);
         }
         assert!("nope".parse::<ParticipationType>().is_err());
@@ -1418,6 +1497,10 @@ mod tests {
         assert_eq!(
             active_statuses_for(ParticipationType::Speaker),
             &ACTIVE_SPEAKER_STATUSES[..]
+        );
+        assert_eq!(
+            active_statuses_for(ParticipationType::CoSpeaker),
+            &ACTIVE_CO_SPEAKER_STATUSES[..]
         );
     }
 

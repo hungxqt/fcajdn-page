@@ -189,7 +189,9 @@ async fn viewer_participations_of<C: ConnectionTrait>(
     let now = Utc::now();
     let attendee_row = ParticipationModel::find_viewer_attendee(db, event.id, user_id).await?;
     let speaker_row = ParticipationModel::find_active_speaker(db, event.id, user_id).await?;
-    let checked_in = if attendee_row.is_some() || speaker_row.is_some() {
+    let co_speaker_row = ParticipationModel::find_active_co_speaker(db, event.id, user_id).await?;
+    let checked_in = if attendee_row.is_some() || speaker_row.is_some() || co_speaker_row.is_some()
+    {
         crate::models::event_check_ins::Model::exists_for_event_user(db, event.id, user_id).await?
     } else {
         false
@@ -237,7 +239,31 @@ async fn viewer_participations_of<C: ConnectionTrait>(
         }
         None => None,
     };
-    Ok(ViewerParticipations { attendee, speaker })
+    let co_speaker = match co_speaker_row {
+        Some(p) => Some(ViewerParticipationView {
+            kind: "co_speaker".to_string(),
+            effective_status:
+                crate::models::event_participations::effective_status_for_participation_at(
+                    "speaker",
+                    &p.status,
+                    event_status,
+                    event.starts_at,
+                    now,
+                )
+                .to_string(),
+            status: p.status,
+            participation_id: p.pid,
+            checked_in,
+            registration_id: None,
+            submission_id: None,
+        }),
+        None => None,
+    };
+    Ok(ViewerParticipations {
+        attendee,
+        speaker,
+        co_speaker,
+    })
 }
 
 /// `GET /events/{id}` (#25). A draft the viewer cannot manage is `404`.
@@ -312,6 +338,19 @@ pub struct PublicProgramSharedSlide {
 }
 
 #[derive(Debug)]
+pub struct PublicProgramCoSpeakerRow {
+    pub pid: Uuid,
+    pub name: String,
+    pub headline: Option<String>,
+    pub bio: Option<String>,
+    pub avatar_url: Option<String>,
+    pub github_url: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub website_url: Option<String>,
+    pub has_portfolio: bool,
+}
+
+#[derive(Debug)]
 pub struct PublicProgramRow {
     pub submission_pid: Uuid,
     pub topic_title: String,
@@ -331,6 +370,7 @@ pub struct PublicProgramRow {
     pub speaker_linkedin_url: Option<String>,
     pub speaker_website_url: Option<String>,
     pub speaker_has_portfolio: bool,
+    pub co_speakers: Vec<PublicProgramCoSpeakerRow>,
     pub shared_slide: Option<PublicProgramSharedSlide>,
     pub recording_url: Option<String>,
     pub repo_url: Option<String>,
@@ -401,7 +441,19 @@ pub async fn public_program(
         .filter(event_participations::Column::Id.is_in(part_ids))
         .all(&ctx.db)
         .await?;
-    let user_ids: Vec<i64> = participations.iter().map(|p| p.user_id).collect();
+    let co_speakers_map =
+        crate::models::speaker_submission_co_speakers::Model::find_public_program_entries(
+            &ctx.db, &sub_ids,
+        )
+        .await?;
+    let mut user_ids: Vec<i64> = participations.iter().map(|p| p.user_id).collect();
+    for entries in co_speakers_map.values() {
+        for cs in entries {
+            user_ids.push(cs.user_id);
+        }
+    }
+    user_ids.sort_unstable();
+    user_ids.dedup();
     let users_map: HashMap<i64, users::Model> = users::Entity::find()
         .filter(users::Column::Id.is_in(user_ids.clone()))
         .all(&ctx.db)
@@ -491,6 +543,51 @@ pub async fn public_program(
                 .map(|av| format!("/api/v1/speakers/{}/avatar/{}", user.pid, av.pid));
             let speaker_has_portfolio =
                 event_status != EventStatus::Cancelled || portfolio_user_ids.contains(&user.id);
+            let co_speakers = co_speakers_map
+                .get(&sub.id)
+                .map(|entries| {
+                    entries
+                        .iter()
+                        .map(|cs| {
+                            let bio = cs
+                                .co_speaker_bio
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(ToString::to_string)
+                                .or_else(|| {
+                                    cs.default_speaker_bio
+                                        .as_deref()
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                        .map(ToString::to_string)
+                                });
+                            let headline = cs
+                                .user_headline
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(ToString::to_string);
+                            let avatar_url = avatars_map.get(&cs.user_id).map(|av| {
+                                format!("/api/v1/speakers/{}/avatar/{}", cs.user_pid, av.pid)
+                            });
+                            let has_portfolio = event_status != EventStatus::Cancelled
+                                || portfolio_user_ids.contains(&cs.user_id);
+                            PublicProgramCoSpeakerRow {
+                                pid: cs.user_pid,
+                                name: cs.user_name.clone(),
+                                headline,
+                                bio,
+                                avatar_url,
+                                github_url: cs.github_url.clone(),
+                                linkedin_url: cs.linkedin_url.clone(),
+                                website_url: cs.website_url.clone(),
+                                has_portfolio,
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
 
             let include_resources = matches!(
                 event_status,
@@ -526,6 +623,7 @@ pub async fn public_program(
                 speaker_linkedin_url: user.linkedin_url.clone(),
                 speaker_website_url: user.website_url.clone(),
                 speaker_has_portfolio,
+                co_speakers,
                 shared_slide,
                 recording_url,
                 repo_url,

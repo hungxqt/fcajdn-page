@@ -205,7 +205,7 @@ impl Model {
                 participation.participation_type.as_str(),
                 participation.status.as_str()
             ),
-            ("attendee", "registered") | ("speaker", "approved")
+            ("attendee", "registered") | ("speaker", "approved") | ("co_speaker", "approved")
         )
     }
 
@@ -453,7 +453,7 @@ impl Model {
                     AND u.status = 'active'
                     AND (
                       (ep.participation_type = 'attendee' AND ep.status = 'registered')
-                      OR (ep.participation_type = 'speaker' AND ep.status = 'approved')
+                      OR (ep.participation_type IN ('speaker', 'co_speaker') AND ep.status = 'approved')
                     )
                     AND NOT EXISTS (
                       SELECT 1 FROM event_tickets et WHERE et.participation_id = ep.id

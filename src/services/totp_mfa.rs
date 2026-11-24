@@ -916,6 +916,30 @@ pub async fn login_mfa(
     recovery_code: Option<&str>,
     replaced_session_hash: Option<&str>,
 ) -> Result<MfaLoginResult, AppError> {
+    login_mfa_with_device(
+        ctx,
+        mfa_challenge_token,
+        code,
+        recovery_code,
+        replaced_session_hash,
+        None,
+    )
+    .await
+}
+
+/// Complete step-2 MFA login recording `device_label` on the created `user_sessions` row.
+///
+/// # Errors
+/// `ValidationFailed`, `InvalidToken`, `InvalidCredentials`, `AccountSuspended`,
+/// `AccountDeactivated`, `EmailNotVerified`, or `InvalidMfaCode`.
+pub async fn login_mfa_with_device(
+    ctx: &AppContext,
+    mfa_challenge_token: &str,
+    code: Option<&str>,
+    recovery_code: Option<&str>,
+    replaced_session_hash: Option<&str>,
+    device_label: Option<&str>,
+) -> Result<MfaLoginResult, AppError> {
     if mfa_challenge_token.trim().is_empty() || mfa_challenge_token.len() > 256 {
         return Err(AppError::validation(
             "mfa_challenge_token",
@@ -1005,7 +1029,14 @@ pub async fn login_mfa(
         user_sessions::revoke_by_token_hash(&tx, old_hash, user_sessions::REASON_LOGIN_REPLACED)
             .await?;
     }
-    let session = issue_session_in_conn(&tx, ctx, updated_user).await?;
+    let session = crate::services::identity::issue_session_in_conn_with_meta(
+        &tx,
+        ctx,
+        updated_user,
+        user_sessions::AUTH_METHOD_PASSWORD_MFA,
+        device_label,
+    )
+    .await?;
     tx.commit().await?;
 
     Ok(MfaLoginResult {
