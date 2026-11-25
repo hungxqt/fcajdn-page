@@ -1,11 +1,16 @@
-# CI saves its pull request caches (rust-cache for clippy, tests and e2e, plus the Trivy DB) under refs/pull/<number>/merge, about 1.4 GB per pull
-# request. Only that pull request can restore them, so they are dead weight once it is closed or merged, and
-# they count against the 10 GB repository cache quota. This workflow deletes them when the pull request
-# closes (merged or not). It does not check out any code and only uses the gh CLI that ships on the runner.
+# CI saves its pull request caches (rust-cache for clippy, tests and e2e, plus the Trivy DB) under
+# refs/pull/<number>/merge, about 1.4 GB per pull request. Only that pull request can restore them, so they are
+# dead weight once it is closed or merged, and they count against the 10 GB repository cache quota. This
+# workflow deletes them when the pull request closes (merged or not).
+#
+# It uses pull_request_target so pull requests from forks and Dependabot also get a token that can delete
+# caches (pull_request gives them a read-only token). That is safe here only because the job never checks out
+# or runs code from the pull request: it reads the PR number from the event and calls the runner's gh CLI.
+# Do not add a checkout of the pull request head to this workflow.
 name: Cache cleanup
 
 on:
-  pull_request:
+  pull_request_target:
     types: [closed]
 
 permissions:
@@ -31,21 +36,25 @@ jobs:
         run: |
           set -euo pipefail
           ref="refs/pull/${PR_NUMBER}/merge"
-          ids="$(gh cache list --ref "$ref" --limit 100 --json id --jq '.[].id')"
-          if [ -z "$ids" ]; then
-            echo "No caches found for ${ref}."
-            exit 0
-          fi
           deleted=0
           failed=0
-          while IFS= read -r id; do
-            [ -n "$id" ] || continue
-            if gh cache delete "$id"; then
-              deleted=$((deleted + 1))
-            else
-              # The cache may already be gone, or the token may be read-only (pull request from a fork).
-              echo "::warning::could not delete cache ${id} of ${ref}"
-              failed=$((failed + 1))
-            fi
-          done <<< "$ids"
+          # gh cache list returns at most --limit entries, so list and delete in rounds until the ref is empty.
+          # A round that deletes nothing (every delete failed) stops the loop instead of retrying forever.
+          for _ in $(seq 1 20); do
+            ids="$(gh cache list --ref "$ref" --limit 100 --json id --jq '.[].id')"
+            [ -n "$ids" ] || break
+            round_deleted=0
+            while IFS= read -r id; do
+              [ -n "$id" ] || continue
+              if gh cache delete "$id"; then
+                deleted=$((deleted + 1))
+                round_deleted=$((round_deleted + 1))
+              else
+                # The cache may already have been evicted by GitHub.
+                echo "::warning::could not delete cache ${id} of ${ref}"
+                failed=$((failed + 1))
+              fi
+            done <<< "$ids"
+            [ "$round_deleted" -gt 0 ] || break
+          done
           echo "Deleted ${deleted} cache(s) of ${ref}; ${failed} could not be deleted."
