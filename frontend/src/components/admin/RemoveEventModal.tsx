@@ -51,6 +51,7 @@ export function RemoveEventModal({
   return (
     <Modal
       open={open}
+      size="sm"
       title="Remove event"
       onClose={() => !busy && onClose()}
       initialFocusRef={keepBtnRef}

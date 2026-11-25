@@ -11,27 +11,37 @@ interface FieldWrapperProps {
   label: ReactNode;
   error?: string;
   hint?: string;
+  persistentHint?: boolean;
   required?: boolean;
   children: ReactNode;
 }
 
-export function Field({ id, label, error, hint, required, children }: FieldWrapperProps) {
+export function Field({
+  id,
+  label,
+  error,
+  hint,
+  persistentHint = false,
+  required,
+  children,
+}: FieldWrapperProps) {
+  const showHint = Boolean(hint) && (persistentHint || !error);
   return (
-    <div className="flex flex-col gap-1" data-slot="field">
+    <div className="ui-flex min-w-0 ui-flex-col gap-1.5" data-slot="field">
       <Label htmlFor={id}>
         {label}
         {required ? <span aria-hidden="true"> *</span> : null}
       </Label>
       {children}
-      {hint && !error ? (
-        <span id={`${id}-hint`} className="text-xs leading-body-sm text-text-subtle">
+      {showHint ? (
+        <span id={`${id}-hint`} className="ui-text-xs leading-body-sm text-text-subtle">
           {hint}
         </span>
       ) : null}
       {error ? (
         <span
           id={`${id}-error`}
-          className="text-xs font-medium leading-body-sm text-status-error-text"
+          className="ui-text-xs wrap-anywhere font-medium leading-body-sm text-status-error-text"
           role="alert"
         >
           {error}
@@ -95,6 +105,7 @@ interface TextareaFieldProps extends TextareaHTMLAttributes<HTMLTextAreaElement>
   label: string;
   error?: string;
   hint?: string;
+  persistentHint?: boolean;
 }
 
 export function TextareaField({
@@ -102,16 +113,19 @@ export function TextareaField({
   label,
   error,
   hint,
+  persistentHint = false,
   required,
   'aria-describedby': ariaDescribedBy,
   ...rest
 }: TextareaFieldProps) {
+  const hintId = hint && (persistentHint || !error) ? `${id}-hint` : undefined;
+  const errorId = error ? `${id}-error` : undefined;
   const describedBy =
-    [ariaDescribedBy, error ? `${id}-error` : hint ? `${id}-hint` : undefined]
+    [ariaDescribedBy, errorId, hintId]
       .filter(Boolean)
       .join(' ') || undefined;
   return (
-    <Field id={id} label={label} error={error} hint={hint} required={required}>
+    <Field id={id} label={label} error={error} hint={hint} persistentHint={persistentHint} required={required}>
       <Textarea
         id={id}
         required={required}

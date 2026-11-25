@@ -5,8 +5,8 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  type DialogSize,
 } from '@/components/ui/shadcn/dialog';
-import { cn } from '@/lib/utils';
 
 export type ModalProps = {
   open: boolean;
@@ -14,7 +14,7 @@ export type ModalProps = {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
-  size?: 'md' | 'lg';
+  size?: DialogSize;
   initialFocusRef?: RefObject<HTMLElement | null>;
 };
 
@@ -58,7 +58,7 @@ export function Modal({
     >
       <DialogContent
         aria-describedby={undefined}
-        className={cn(size === 'lg' && 'max-w-modal-lg')}
+        size={size}
         onOpenAutoFocus={(event) => {
           if (initialFocusRef?.current) {
             event.preventDefault();
@@ -73,7 +73,7 @@ export function Modal({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <div>{children}</div>
+        <div className="min-w-0">{children}</div>
         {footer ? <DialogFooter>{footer}</DialogFooter> : null}
       </DialogContent>
     </Dialog>

@@ -205,4 +205,18 @@ describe('Phase 3 application shell', () => {
       '/admin/check-in',
     );
   });
+
+  it('marks the active desktop primary navigation link with aria-current="page" and opts out of legacy inline reverts', () => {
+    renderShell('/series');
+
+    const desktopNav = screen.getByRole('navigation', { name: 'Primary' });
+    const seriesLink = screen.getByRole('link', { name: 'Series' });
+    const topicBankLink = screen.getByRole('link', { name: 'Topic bank' });
+
+    expect(desktopNav).toContainElement(seriesLink);
+    expect(desktopNav).toContainElement(topicBankLink);
+    expect(seriesLink).toHaveAttribute('aria-current', 'page');
+    expect(seriesLink).toHaveAttribute('data-slot', 'topnav-link');
+    expect(topicBankLink).not.toHaveAttribute('aria-current');
+  });
 });

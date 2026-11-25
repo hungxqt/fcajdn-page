@@ -10,8 +10,9 @@ export function BrandLogo({ className }: BrandLogoProps) {
     <Link
       to="/"
       aria-label="FCAJ home"
+      data-slot="brand-logo"
       className={cn(
-        'inline-flex min-w-0 shrink items-center rounded-md text-text-strong outline-hidden transition-colors duration-instant hover:text-text-default focus-visible:shadow-focus active:text-text-muted motion-reduce:transition-none',
+        'ui-inline-flex min-w-0 shrink ui-items-center rounded-md py-1 text-text-strong outline-hidden transition-colors duration-instant hover:text-text-default focus-visible:shadow-focus active:text-text-muted motion-reduce:transition-none',
         className,
       )}
     >

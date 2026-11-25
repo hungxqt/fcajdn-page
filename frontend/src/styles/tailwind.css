@@ -139,8 +139,10 @@
   --blur-lg: 12px;
   --layout-container-max: 1280px;
   --layout-reading-max: 960px;
-  --layout-header-height: 52px;
-  --layout-header-height-mobile: 48px;
+  --layout-header-height: 64px;
+  --layout-header-height-mobile: 56px;
+  --layout-logo-height: 36px;
+  --layout-logo-height-mobile: 32px;
   --layout-bottom-nav-height: 56px;
   --layout-sticky-bar-height: 68px;
   --layout-sidebar-width: 220px;
@@ -153,8 +155,10 @@
   --layout-hero-height-max: 620px;
   --layout-hero-panel-max: 600px;
   --layout-featured-media-min: 320px;
+  --container-modal-sm: 440px;
   --container-modal: 520px;
-  --container-modal-lg: 760px;
+  --container-modal-lg: 624px;
+  --container-modal-xl: 760px;
 
   /* Natural Tailwind utility names backed by generated tokens. */
   --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
@@ -294,6 +298,9 @@
 .ui-flex {
   display: flex;
 }
+.ui-inline-flex {
+  display: inline-flex;
+}
 .ui-flex-col {
   display: flex;
   flex-direction: column;
@@ -386,6 +393,27 @@
 .ui-dialog-max-height {
   max-height: calc(100dvh - 2 * var(--layout-gutter));
 }
+.ui-dialog-footer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+}
+.ui-dialog-footer > [data-slot="button"],
+.ui-dialog-footer > a {
+  width: 100%;
+}
+@media (min-width: 640px) {
+  .ui-dialog-footer {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  .ui-dialog-footer > [data-slot="button"],
+  .ui-dialog-footer > a {
+    width: auto;
+  }
+}
 .ui-text-sm {
   font-size: var(--typography-body-sm-font-size);
   line-height: var(--typography-body-sm-line-height);
@@ -451,27 +479,31 @@
   transition-timing-function: ease-out;
 }
 
-/* Native modal <dialog> overlays (top layer + CSS-only scroll containment; zero <style> tag injection). */
-dialog[data-slot="dialog-content"],
-dialog[data-slot="sheet-content"],
-dialog[data-slot="drawer-content"] {
-  max-width: none;
-  max-height: none;
+/* Native modal <dialog> overlays (top layer + CSS-only scroll containment; zero <style> tag injection).
+ * Keep UA max-width/max-height/margin resets in @layer base so Tailwind sizing utilities
+ * (max-w-modal-sm, max-w-modal, max-w-modal-lg, max-w-modal-xl, max-w-none) and .ui-dialog-max-height win. */
+@layer base {
+  dialog[data-slot="dialog-content"],
+  dialog[data-slot="sheet-content"],
+  dialog[data-slot="drawer-content"] {
+    max-width: none;
+    max-height: none;
+  }
+
+  dialog[data-slot="dialog-content"] {
+    margin: auto;
+  }
+
+  dialog[data-slot="sheet-content"],
+  dialog[data-slot="drawer-content"] {
+    margin: 0;
+  }
 }
 
 dialog[data-slot="dialog-content"]:not([open]),
 dialog[data-slot="sheet-content"]:not([open]),
 dialog[data-slot="drawer-content"]:not([open]) {
   display: none;
-}
-
-dialog[data-slot="dialog-content"] {
-  margin: auto;
-}
-
-dialog[data-slot="sheet-content"],
-dialog[data-slot="drawer-content"] {
-  margin: 0;
 }
 
 dialog:modal {
@@ -1329,7 +1361,7 @@ html {
 }
 
 .shell-brand-logo {
-  block-size: calc(var(--spacing-7) + var(--spacing-0-5));
+  block-size: var(--layout-logo-height-mobile);
   inline-size: auto;
 }
 
@@ -1406,7 +1438,7 @@ html:has([data-bottom-nav-visible="true"]) {
   }
 
   .shell-brand-logo {
-    block-size: var(--spacing-ext-32);
+    block-size: var(--layout-logo-height);
   }
 
   .shell-main-with-bottom-nav {
