@@ -38,6 +38,7 @@ Use this runbook when `ops_report` triggers `email_failed_1h_gt_5pct` or `email_
    | `event_not_published` | Event is no longer `'published'` at send time | All types **except** `event_cancelled` (expects `'cancelled'`) |
    | `event_status_changed` | Event status is not `'cancelled'` when attempting to send cancellation notice | `event_cancelled` |
    | `event_already_started` | `events.starts_at <= now()` reached before SMTP send | `event_schedule_changed`, `event_reminder_24h`, `speaker_submission_revision_requested` |
+   | `event_ended` | `events.ends_at <= now()` reached before SMTP send (ticket no longer eligible) | `attendee_application_reviewed`, `speaker_submission_reviewed` (`approved`) |
    | `superseded_schedule_revision` | `events.schedule_revision` advanced past the email's revision due to a newer schedule/venue edit | `event_schedule_changed` |
    | `application_status_changed` | Attendee application left expected state (`pending`, `registered`, `rejected`) before send | `attendee_application_received`, `attendee_application_reviewed`, `attendee_registration_revoked` |
    | `finalize_backlog_cleared` | No `pending` attendee applications remain on the event before send | `admin_finalize_reminder` |
@@ -60,7 +61,8 @@ Use this runbook when `ops_report` triggers `email_failed_1h_gt_5pct` or `email_
 | `smtp_transient` | Connection, TLS or auth failure, SES throttling (SMTP 4xx), sandbox or quota limits | Check worker logs and provider status. If credentials are wrong (`MAILER_USER`, `MAILER_PASSWORD`, `MAILER_TLS`, SES IAM policy), fix the env file, restart `worker` and `api`, run `doctor --environment production`, then retry. For quota (Q16) keep `max_sends_per_second` below the provider limit; `email_notification_sweep` backs off automatically. |
 | `timeout` / `outcome_unknown` | Slow SMTP server, or worker killed mid-send (the provider may have accepted the message) | Inspect the provider dashboard to avoid sending duplicates. Row-level idempotency stopped before terminal failure; check `last_error` before resetting. |
 | `lease_expired` | Worker died before sending and attempts ran out | Verify `worker` health, then bulk-retry once it is stable. |
-| `render_error` | Mail could not be built, or the mailer is not configured | Fix the template or mailer config, then retry. Do not retry blindly. |
+| `missing_event_ticket` | Approved attendee/speaker participation has no `event_tickets` row (invariant violation; worker refused to mint or send un-ticketed email) | Run `cargo loco task backfill_event_tickets` (with `dry_run:true` then live) to repair ticket issuance, verify DB approval integrity, and then resend via `API-48` / `API-106`. |
+| `render_error` | Mail could not be built, QR encoding failed, or the mailer is not configured | Fix the template, ticket invariant, or mailer config, then retry. Do not retry blindly. |
 | `smtp_permanent` / `invalid_address` | Hard bounce, invalid recipient, or DNS/DKIM problem at the provider | Do not blindly retry. Check domain DNS/DKIM first; leave bad addresses alone. |
 
 ## 3. Recover Stale or Abandoned Rows
@@ -81,9 +83,9 @@ Use this runbook when `ops_report` triggers `email_failed_1h_gt_5pct` or `email_
     -H "Origin: https://<host>" \
     -H "X-CSRF-Token: $csrf"
   ```
-  `API-106` synchronously validates live DB state and `v1.6` ownership/opt-in rules (`409` if still ineligible), and automatically mints a fresh `Message-ID` when re-sending a previously `sent` row so Gmail/Exchange delivers the new copy instead of deduplicating it.
+  `API-106` synchronously validates live DB state and `v1.6` ownership/opt-in rules (`409` if still ineligible), reuses any existing eligible ticket QR without minting new tickets, and automatically mints a fresh `Message-ID` when re-sending a previously `sent` row so Gmail/Exchange delivers the new copy instead of deduplicating it.
 - **Template preview, `[TEST]` SMTP test send, and operational manual dispatch (`API-103..105`, `ManualEmailModal` in `/admin/notifications`, `/admin/users/:id`, `/admin/events/:id`)**:
-  - `POST /api/v1/admin/emails/preview` (`API-103`) & `POST /api/v1/admin/emails/send-test` (`API-104`, restricted to active Admin recipients in production when `settings.admin_manual_email.test_allow_any_recipient = false`) verify Tera rendering and live SMTP connectivity with zero domain side effects.
+  - `POST /api/v1/admin/emails/preview` (`API-103`) & `POST /api/v1/admin/emails/send-test` (`API-104`, restricted to active Admin recipients in production when `settings.admin_manual_email.test_allow_any_recipient = false`) verify Tera rendering, demo QR generation (`DEMO-NOTV-ALID-QR00-PRVW` / `PREVIEW-NOT-A-VALID-TICKET`, always rejected by live `API-71` check-in), and live multipart inline SMTP connectivity without touching `event_tickets`.
   - `POST /api/v1/admin/emails/dispatch` (`API-105`) dispatches operational auth emails (bumping generation + enqueueing `AuthEmailWorker` with zero raw token exposure) or event/participation emails after verifying live DB state preconditions.
 
 ### Bulk Retry via SQL (as `app_owner` or `app_runtime`)

@@ -551,3 +551,152 @@ async fn api99_send_test_restricts_non_admin_recipient_when_flag_disabled() {
         "test_recipient_restricted"
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn api103_104_preview_and_send_test_handle_demo_qr_safely_over_smtp_without_real_tickets() {
+    use event_platform::models::event_tickets::{normalize_ticket_id, parse_ticket_qr};
+    use event_platform::services::ticket_qr::{
+        DEMO_PREVIEW_QR_PAYLOAD, DEMO_PREVIEW_TICKET_ID_DISPLAY,
+    };
+    use loco_rs::mailer::EmailSender;
+
+    let boot = boot_test::<App>().await.unwrap();
+    let smtp = crate::support::fake_smtp::FakeSmtp::start(
+        "127.0.0.1:0",
+        vec![crate::support::fake_smtp::Reply::Accept250],
+    )
+    .await;
+
+    let mut ctx = boot.app_context.clone();
+    let mut cfg = ctx.config.clone();
+    let mut mailer_cfg = cfg.mailer.clone().expect("mailer cfg");
+    mailer_cfg.stub = false;
+    let smtp_cfg = loco_rs::config::SmtpMailer {
+        enable: true,
+        host: "127.0.0.1".to_string(),
+        port: smtp.port(),
+        secure: false,
+        tls: Some(loco_rs::config::MailerTls::None),
+        auth: None,
+        hello_name: None,
+    };
+    mailer_cfg.smtp = Some(smtp_cfg.clone());
+    cfg.mailer = Some(mailer_cfg);
+    ctx.config = cfg;
+    ctx.mailer = Some(EmailSender::smtp(&smtp_cfg).expect("fake smtp sender"));
+
+    let router = App::routes(&ctx)
+        .to_router::<App>(ctx.clone(), axum::Router::new())
+        .expect("manual email router");
+    let router = App::after_routes(router, &ctx).await.expect("after_routes");
+    let server = TestServer::builder()
+        .mock_transport()
+        .build(router)
+        .expect("mock server");
+
+    let admin = create_admin(&ctx, "manual-qr-admin@example.test").await;
+    let tok = login(&server, &admin.email, TEST_PASSWORD).await;
+    let pub_pid = insert_event(
+        &ctx,
+        admin.id,
+        "published",
+        &[
+            ("title", "'Manual QR Preview Conf'"),
+            ("starts_at", "now() + interval '3 days'"),
+            ("ends_at", "now() + interval '3 days 4 hours'"),
+        ],
+    )
+    .await;
+    async fn count_event_tickets(db: &loco_rs::app::AppContext) -> i64 {
+        use sea_orm::{ConnectionTrait, DbBackend, Statement};
+        let row = db
+            .db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT count(*)::bigint AS cnt FROM event_tickets".to_string(),
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        row.try_get::<i64>("", "cnt").unwrap()
+    }
+    let before_tickets = count_event_tickets(&ctx).await;
+
+    // 1. Approved attendee/speaker API-103 preview returns valid demo PNG base64 + non-cid placeholder HTML.
+    for kind in [
+        "attendee_application_reviewed",
+        "speaker_submission_reviewed",
+    ] {
+        let prev = server
+            .post("/api/v1/admin/emails/preview")
+            .with_session(&tok)
+            .json(&json!({
+                "email_type": kind,
+                "event_id": pub_pid,
+                "variant": { "decision": "approved" }
+            }))
+            .await;
+        assert_eq!(prev.status_code(), 200, "{}", prev.text());
+        let body = json_body(&prev.text());
+        assert_eq!(body["preview_qr_ticket_id"], DEMO_PREVIEW_TICKET_ID_DISPLAY);
+        assert_eq!(body["preview_qr_payload"], DEMO_PREVIEW_QR_PAYLOAD);
+        let b64 = body["preview_qr_png_base64"]
+            .as_str()
+            .expect("demo PNG b64");
+        use base64::Engine as _;
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .expect("valid base64");
+        let decoded = crate::support::decode_qr_png_bytes(&png);
+        assert_eq!(decoded, DEMO_PREVIEW_QR_PAYLOAD);
+        assert!(parse_ticket_qr(&decoded).is_err());
+        assert!(normalize_ticket_id(DEMO_PREVIEW_TICKET_ID_DISPLAY).is_err());
+        let html = body["html"].as_str().unwrap();
+        assert!(!html.contains("cid:"), "preview HTML must omit cid: {html}");
+        assert!(
+            !html.contains("data:image/"),
+            "preview HTML must omit data:"
+        );
+        assert!(html.contains(DEMO_PREVIEW_TICKET_ID_DISPLAY));
+
+        // Rejected preview never exposes demo QR or Ticket ID.
+        let rej = server
+            .post("/api/v1/admin/emails/preview")
+            .with_session(&tok)
+            .json(&json!({
+                "email_type": kind,
+                "event_id": pub_pid,
+                "variant": { "decision": "rejected" }
+            }))
+            .await;
+        assert_eq!(rej.status_code(), 200, "{}", rej.text());
+        let rej_body = json_body(&rej.text());
+        assert!(rej_body["preview_qr_ticket_id"].is_null());
+        assert!(rej_body["preview_qr_png_base64"].is_null());
+        assert!(!rej_body["html"].as_str().unwrap().contains("cid:"));
+    }
+
+    // 2. Approved API-104 send-test delivers real MIME multipart/related inline CID demo PNG over SMTP.
+    let sent = server
+        .post("/api/v1/admin/emails/send-test")
+        .with_session(&tok)
+        .json(&json!({
+            "email_type": "attendee_application_reviewed",
+            "event_id": pub_pid,
+            "variant": { "decision": "approved" }
+        }))
+        .await;
+    assert_eq!(sent.status_code(), 200, "{}", sent.text());
+    let sent_msgs = smtp.messages();
+    assert_eq!(sent_msgs.len(), 1);
+    let extracted = crate::support::extract_inline_qr_mime(sent_msgs[0].data.as_bytes());
+    assert_eq!(extracted.qr_payload, DEMO_PREVIEW_QR_PAYLOAD);
+    assert!(extracted.html.contains("[TEST EMAIL]"));
+    assert!(extracted.text.contains("[TEST EMAIL]"));
+    assert!(extracted.text.contains(DEMO_PREVIEW_TICKET_ID_DISPLAY));
+
+    // Preview and send-test never mint rows in event_tickets.
+    let after_tickets = count_event_tickets(&ctx).await;
+    assert_eq!(before_tickets, after_tickets);
+}

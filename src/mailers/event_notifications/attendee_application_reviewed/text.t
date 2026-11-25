@@ -12,8 +12,14 @@ Where
 {{ event.venue_address }}{% endif %}
 
 Your ticket
-Your QR ticket is on your event page. Please bring it to check-in. For online or hybrid events, the join link is there too.
-{{ ticket_url }}
+{% if qr_cid %}Your QR check-in code is embedded inline in the HTML version of this email. Show it at check-in without signing in, or provide your Ticket ID below:
+Ticket ID: {{ ticket_id }}
+Keep this ticket private and do not share your QR code or Ticket ID. For online or hybrid events, the join link is on your event page.
+{% elif preview_demo_qr %}Check-in QR code preview (demo only). Real approval emails embed the attendee's live QR code PNG inline.
+Demo Ticket ID: {{ ticket_id }}
+Sample QR payload: {{ demo_qr_payload }}
+{% else %}Your QR ticket is on your event page. Please bring it to check-in. For online or hybrid events, the join link is there too.
+{% endif %}{{ ticket_url }}
 
 Next steps
 We usually send a reminder about 24 hours before the event. If you can no longer come, please cancel early so someone else can take your place.

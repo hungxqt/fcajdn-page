@@ -1,9 +1,9 @@
 use crate::{
     mailers::event_notifications::{
-        AdminFinalizeReminderMail, AttendeeApplicationReceivedMail,
+        AdminFinalizeReminderMail, ApprovalQrDisplay, AttendeeApplicationReceivedMail,
         AttendeeApplicationReviewedMail, AttendeeRegistrationRevokedMail, EventAnnouncementMail,
         EventCancelledMail, EventNotificationMailer, EventPublishedMail, EventReminderMail,
-        EventScheduleChangedMail, OutboundEmail, SpeakerSubmissionReceivedMail,
+        EventScheduleChangedMail, OutboundEmail, RenderedApprovalQr, SpeakerSubmissionReceivedMail,
         SpeakerSubmissionReviewedMail, SpeakerSubmissionRevisionRequestedMail,
         SpeakerSubmissionRevokedMail,
     },
@@ -17,7 +17,7 @@ use crate::{
     },
     services::{
         email_notifications::{stmt, Claimed},
-        email_ownership_policies,
+        email_ownership_policies, ticket_qr,
     },
     settings::AppSettings,
 };
@@ -38,6 +38,7 @@ pub enum Prepared {
 pub const SKIP_EVENT_NOT_PUBLISHED: &str = "event_not_published";
 pub const SKIP_EVENT_STATUS_CHANGED: &str = "event_status_changed";
 pub const SKIP_EVENT_ALREADY_STARTED: &str = "event_already_started";
+pub const SKIP_EVENT_ENDED: &str = "event_ended";
 pub const SKIP_SUPERSEDED_SCHEDULE_REVISION: &str = "superseded_schedule_revision";
 pub const SKIP_PARTICIPATION_STATUS_CHANGED: &str = "participation_status_changed";
 pub const SKIP_FINALIZE_BACKLOG_CLEARED: &str = "finalize_backlog_cleared";
@@ -135,6 +136,134 @@ fn resolve_submission_target(
     Some((sub_id, decision))
 }
 
+struct PreparedInlineQr {
+    content_id: String,
+    ticket_id_display: String,
+    width_px: String,
+    height_px: String,
+    qr: Option<RenderedApprovalQr>,
+}
+
+impl PreparedInlineQr {
+    fn from_optional(
+        claimed_id: i64,
+        email_pid: Uuid,
+        mail_domain: &str,
+        ticket_code: Option<&str>,
+    ) -> Result<Option<Self>, Prepared> {
+        let Some(code) = ticket_code else {
+            return Ok(None);
+        };
+        let (ticket_id_display, png) = match ticket_qr::render_ticket_qr_png_from_code(code) {
+            Ok(pair) => pair,
+            Err(err) => {
+                tracing::error!(
+                    email_notification_id = claimed_id,
+                    error_code = "render_error",
+                    reason = %err,
+                    "failed to render inline QR PNG for approved participation"
+                );
+                return Err(Prepared::Permanent("render_error"));
+            }
+        };
+        let width_px = png.width_px.to_string();
+        let height_px = png.height_px.to_string();
+        let content_id = ticket_qr::make_qr_content_id(email_pid, mail_domain);
+        Ok(Some(Self {
+            content_id: content_id.clone(),
+            ticket_id_display: ticket_id_display.clone(),
+            width_px,
+            height_px,
+            qr: Some(RenderedApprovalQr {
+                content_id,
+                ticket_id_display,
+                png,
+            }),
+        }))
+    }
+
+    fn take_qr(&mut self) -> Option<RenderedApprovalQr> {
+        self.qr.take()
+    }
+
+    fn display(&self) -> ApprovalQrDisplay<'_> {
+        ApprovalQrDisplay::InlineCid {
+            ticket_id_display: self.ticket_id_display.as_str(),
+            content_id: self.content_id.as_str(),
+            width_px: self.width_px.as_str(),
+            height_px: self.height_px.as_str(),
+        }
+    }
+}
+
+fn resolve_approved_ticket_code(
+    claimed_id: i64,
+    participation_id: i64,
+    expected_participation_type: &str,
+    row: &sea_orm::QueryResult,
+) -> Result<Result<String, Prepared>, DbErr> {
+    let p_participation_type: String = row.try_get("", "participation_type")?;
+    if p_participation_type != expected_participation_type {
+        return Ok(Err(Prepared::Skip(SKIP_PARTICIPATION_STATUS_CHANGED)));
+    }
+    let p_status: String = row.try_get("", "status")?;
+    let event_status: String = row.try_get("", "event_status")?;
+    let event_ends_at: sea_orm::prelude::DateTimeWithTimeZone = row.try_get("", "event_ends_at")?;
+    let user_status: String = row.try_get("", "user_status")?;
+
+    match crate::models::event_tickets::Model::evaluate_live_eligibility_parts(
+        &p_participation_type,
+        &p_status,
+        &event_status,
+        event_ends_at,
+        &user_status,
+        chrono::Utc::now(),
+    ) {
+        Ok(crate::models::event_tickets::TicketEligibility::Eligible) => {}
+        Ok(crate::models::event_tickets::TicketEligibility::Ineligible(reason)) => {
+            let skip_reason = match reason {
+                crate::models::event_tickets::TicketBlockedReason::ParticipantSuspended => {
+                    SKIP_USER_INACTIVE
+                }
+                crate::models::event_tickets::TicketBlockedReason::ParticipationIneligible => {
+                    SKIP_PARTICIPATION_STATUS_CHANGED
+                }
+                crate::models::event_tickets::TicketBlockedReason::EventEnded => SKIP_EVENT_ENDED,
+                crate::models::event_tickets::TicketBlockedReason::EventCancelled
+                | crate::models::event_tickets::TicketBlockedReason::EventCompleted
+                | crate::models::event_tickets::TicketBlockedReason::EventNotPublished => {
+                    SKIP_EVENT_NOT_PUBLISHED
+                }
+            };
+            return Ok(Err(Prepared::Skip(skip_reason)));
+        }
+        Err(_) => return Ok(Err(Prepared::Permanent("render_error"))),
+    }
+
+    let ticket_id: Option<i64> = row.try_get("", "ticket_id")?;
+    let ticket_participation_id: Option<i64> = row.try_get("", "ticket_participation_id")?;
+    let ticket_code: Option<String> = row.try_get("", "ticket_code")?;
+    if ticket_id.is_none() || ticket_participation_id != Some(participation_id) {
+        tracing::error!(
+            email_notification_id = claimed_id,
+            participation_id,
+            error_code = "missing_event_ticket",
+            "approved participation is missing its event ticket; refusing to send approval email without QR"
+        );
+        return Ok(Err(Prepared::Permanent("missing_event_ticket")));
+    }
+    let Some(ticket_code) = ticket_code else {
+        tracing::error!(
+            email_notification_id = claimed_id,
+            participation_id,
+            error_code = "missing_event_ticket",
+            "approved participation ticket row has null ticket_code"
+        );
+        return Ok(Err(Prepared::Permanent("missing_event_ticket")));
+    };
+    Ok(Ok(ticket_code))
+}
+
 async fn check_submission_status<C: ConnectionTrait>(
     db: &C,
     claimed_id: i64,
@@ -142,12 +271,19 @@ async fn check_submission_status<C: ConnectionTrait>(
     row_user_id: i64,
     row_event_id: Option<i64>,
     expected_status: &str,
+    require_ticket: bool,
 ) -> Result<Result<SubmissionTarget, Prepared>, DbErr> {
     let sub_row = db
         .query_one_raw(stmt(
-            r"SELECT p.user_id, p.event_id, p.status, s.pid AS submission_pid, s.topic_title, s.review_note
+            r"SELECT p.id AS participation_id, p.participation_type, p.user_id, p.event_id, p.status,
+       e.status AS event_status, e.ends_at AS event_ends_at, u.status AS user_status,
+       t.id AS ticket_id, t.participation_id AS ticket_participation_id, t.ticket_code AS ticket_code,
+       s.pid AS submission_pid, s.topic_title, s.review_note
   FROM speaker_submissions s
   JOIN event_participations p ON p.id = s.participation_id
+  JOIN events e ON e.id = p.event_id
+  JOIN users u ON u.id = p.user_id
+  LEFT JOIN event_tickets t ON t.participation_id = p.id
  WHERE s.id = $1::bigint",
             vec![submission_id.into()],
         ))
@@ -160,6 +296,7 @@ async fn check_submission_status<C: ConnectionTrait>(
         );
         return Ok(Err(Prepared::Permanent("render_error")));
     };
+    let participation_id: i64 = sub_row.try_get("", "participation_id")?;
     let p_user_id: i64 = sub_row.try_get("", "user_id")?;
     let p_event_id: i64 = sub_row.try_get("", "event_id")?;
     if p_user_id != row_user_id || row_event_id != Some(p_event_id) {
@@ -174,10 +311,19 @@ async fn check_submission_status<C: ConnectionTrait>(
     if current_status != expected_status {
         return Ok(Err(Prepared::Skip(SKIP_SUBMISSION_STATUS_CHANGED)));
     }
+    let ticket_code = if require_ticket {
+        match resolve_approved_ticket_code(claimed_id, participation_id, "speaker", &sub_row)? {
+            Ok(code) => Some(code),
+            Err(skip_or_perm) => return Ok(Err(skip_or_perm)),
+        }
+    } else {
+        None
+    };
     Ok(Ok(SubmissionTarget {
         topic_title: sub_row.try_get("", "topic_title")?,
         submission_pid: sub_row.try_get("", "submission_pid")?,
         review_note: sub_row.try_get("", "review_note")?,
+        ticket_code,
     }))
 }
 
@@ -185,6 +331,7 @@ struct SubmissionTarget {
     pub topic_title: String,
     pub submission_pid: Uuid,
     pub review_note: Option<String>,
+    pub ticket_code: Option<String>,
 }
 
 async fn check_application_status<C: ConnectionTrait>(
@@ -194,15 +341,22 @@ async fn check_application_status<C: ConnectionTrait>(
     row_user_id: i64,
     row_event_id: Option<i64>,
     expected_status: &str,
-) -> Result<Result<(), Prepared>, DbErr> {
+    require_ticket: bool,
+) -> Result<Result<Option<String>, Prepared>, DbErr> {
     let app_row = db
         .query_one_raw(stmt(
-            r"SELECT p.user_id, p.event_id, p.status, a.rejection_notified_at,
+            r"SELECT p.id AS participation_id, p.participation_type, p.user_id, p.event_id, p.status,
+       e.status AS event_status, e.ends_at AS event_ends_at, u.status AS user_status,
+       t.id AS ticket_id, t.participation_id AS ticket_participation_id, t.ticket_code AS ticket_code,
+       a.rejection_notified_at,
        EXISTS (SELECT 1 FROM event_participations live
                 WHERE live.event_id = p.event_id AND live.user_id = p.user_id
                   AND live.participation_type = 'attendee' AND live.status = 'registered') AS readmitted
   FROM attendee_applications a
   JOIN event_participations p ON p.id = a.participation_id
+  JOIN events e ON e.id = p.event_id
+  JOIN users u ON u.id = p.user_id
+  LEFT JOIN event_tickets t ON t.participation_id = p.id
  WHERE a.id = $1::bigint",
             vec![application_id.into()],
         ))
@@ -215,6 +369,7 @@ async fn check_application_status<C: ConnectionTrait>(
         );
         return Ok(Err(Prepared::Permanent("render_error")));
     };
+    let participation_id: i64 = app_row.try_get("", "participation_id")?;
     let p_user_id: i64 = app_row.try_get("", "user_id")?;
     let p_event_id: i64 = app_row.try_get("", "event_id")?;
     if p_user_id != row_user_id || row_event_id != Some(p_event_id) {
@@ -237,7 +392,14 @@ async fn check_application_status<C: ConnectionTrait>(
     {
         return Ok(Err(Prepared::Skip(SKIP_APPLICATION_STATUS_CHANGED)));
     }
-    Ok(Ok(()))
+    if require_ticket {
+        match resolve_approved_ticket_code(claimed_id, participation_id, "attendee", &app_row)? {
+            Ok(code) => Ok(Ok(Some(code))),
+            Err(skip_or_perm) => Ok(Err(skip_or_perm)),
+        }
+    } else {
+        Ok(Ok(None))
+    }
 }
 
 pub async fn recheck_and_render<C: ConnectionTrait>(
@@ -407,19 +569,28 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                     (EmailNotificationType::AttendeeRegistrationRevoked, None) => "revoked",
                     _ => return Ok(Prepared::Permanent("render_error")),
                 };
+                let require_ticket = matches!(
+                    (notif_type, decision_opt),
+                    (
+                        EmailNotificationType::AttendeeApplicationReviewed,
+                        Some(ApplicationDecision::Approved)
+                    )
+                );
 
-                if let Err(skip_or_perm) = check_application_status(
+                let ticket_code = match check_application_status(
                     db,
                     claimed.id,
                     application_id,
                     row_user_id,
                     row_event_id,
                     expected_status,
+                    require_ticket,
                 )
                 .await?
                 {
-                    return Ok(skip_or_perm);
-                }
+                    Ok(code) => code,
+                    Err(skip_or_perm) => return Ok(skip_or_perm),
+                };
 
                 let (
                     Some(event_pid),
@@ -464,9 +635,21 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                                 venue_address: venue_address.as_deref(),
                             },
                         )
+                        .map(OutboundEmail::plain)
                     }
                     (EmailNotificationType::AttendeeApplicationReviewed, Some(decision)) => {
-                        EventNotificationMailer::build_attendee_application_reviewed(
+                        let mut inline_bundle = match PreparedInlineQr::from_optional(
+                            claimed.id,
+                            claimed.pid,
+                            &settings.mail.domain,
+                            ticket_code.as_deref(),
+                        ) {
+                            Ok(bundle) => bundle,
+                            Err(perm) => return Ok(perm),
+                        };
+                        let qr_asset = inline_bundle.as_mut().and_then(PreparedInlineQr::take_qr);
+                        let qr_display = inline_bundle.as_ref().map(PreparedInlineQr::display);
+                        EventNotificationMailer::build_attendee_application_reviewed_outbound(
                             settings,
                             &AttendeeApplicationReviewedMail {
                                 to: &user_email,
@@ -481,7 +664,9 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                                 venue_name: venue_name.as_deref(),
                                 venue_address: venue_address.as_deref(),
                                 decision,
+                                qr: qr_display,
                             },
+                            qr_asset,
                         )
                     }
                     (EmailNotificationType::AttendeeRegistrationRevoked, None) => {
@@ -495,6 +680,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                                 event_title: &event_title,
                             },
                         )
+                        .map(OutboundEmail::plain)
                     }
                     _ => return Ok(Prepared::Permanent("render_error")),
                 }
@@ -526,6 +712,13 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                     }
                     _ => return Ok(Prepared::Permanent("render_error")),
                 };
+                let require_ticket = matches!(
+                    (notif_type, decision_opt),
+                    (
+                        EmailNotificationType::SpeakerSubmissionReviewed,
+                        Some(SpeakerReviewDecision::Approved)
+                    )
+                );
                 let target = match check_submission_status(
                     db,
                     claimed.id,
@@ -533,6 +726,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                     row_user_id,
                     row_event_id,
                     expected_status,
+                    require_ticket,
                 )
                 .await?
                 {
@@ -552,20 +746,35 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                                 submission_pid: target.submission_pid,
                             },
                         )
+                        .map(OutboundEmail::plain)
                     }
                     (EmailNotificationType::SpeakerSubmissionReviewed, Some(decision)) => {
-                        let Some(timezone) = r.try_get::<Option<String>>("", "event_timezone")?
-                        else {
+                        let (Some(event_pid), Some(timezone)) = (
+                            r.try_get::<Option<Uuid>>("", "event_pid")?,
+                            r.try_get::<Option<String>>("", "event_timezone")?,
+                        ) else {
                             return Ok(Prepared::Permanent("render_error"));
                         };
                         let materials_closes_at: Option<sea_orm::prelude::DateTimeWithTimeZone> =
                             r.try_get("", "event_materials_closes_at")?;
-                        EventNotificationMailer::build_speaker_submission_reviewed(
+                        let mut inline_bundle = match PreparedInlineQr::from_optional(
+                            claimed.id,
+                            claimed.pid,
+                            &settings.mail.domain,
+                            target.ticket_code.as_deref(),
+                        ) {
+                            Ok(bundle) => bundle,
+                            Err(perm) => return Ok(perm),
+                        };
+                        let qr_asset = inline_bundle.as_mut().and_then(PreparedInlineQr::take_qr);
+                        let qr_display = inline_bundle.as_ref().map(PreparedInlineQr::display);
+                        EventNotificationMailer::build_speaker_submission_reviewed_outbound(
                             settings,
                             &SpeakerSubmissionReviewedMail {
                                 to: &user_email,
                                 recipient_name: &user_name,
                                 email_pid: claimed.pid,
+                                event_pid,
                                 event_title: &event_title,
                                 topic_title: &target.topic_title,
                                 decision,
@@ -575,7 +784,9 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                                 materials_closes_at,
                                 timezone: &timezone,
                                 submission_pid: target.submission_pid,
+                                qr: qr_display,
                             },
+                            qr_asset,
                         )
                     }
                     (EmailNotificationType::SpeakerSubmissionRevoked, None) => {
@@ -590,6 +801,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                                 submission_pid: target.submission_pid,
                             },
                         )
+                        .map(OutboundEmail::plain)
                     }
                     (EmailNotificationType::SpeakerSubmissionRevisionRequested, None) => {
                         EventNotificationMailer::build_speaker_submission_revision_requested(
@@ -603,11 +815,13 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                                 submission_pid: target.submission_pid,
                             },
                         )
+                        .map(OutboundEmail::plain)
                     }
                     _ => return Ok(Prepared::Permanent("render_error")),
                 }
             }
-            EmailNotificationType::EventCancelled => {
+            other => match other {
+                EmailNotificationType::EventCancelled => {
                 let (Some(event_pid), Some(starts_at), Some(timezone)) = (
                     r.try_get::<Option<Uuid>>("", "event_pid")?,
                     r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>(
@@ -904,8 +1118,19 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                     },
                 )
             }
+            EmailNotificationType::EventPublished
+            | EmailNotificationType::AttendeeApplicationReceived
+            | EmailNotificationType::AttendeeApplicationReviewed
+            | EmailNotificationType::AttendeeRegistrationRevoked
+            | EmailNotificationType::SpeakerSubmissionReceived
+            | EmailNotificationType::SpeakerSubmissionReviewed
+            | EmailNotificationType::SpeakerSubmissionRevoked
+            | EmailNotificationType::SpeakerSubmissionRevisionRequested => {
+                Err(crate::errors::AppError::Internal("unreachable".into()))
+            }
         }
         .map(OutboundEmail::plain)
+        }
     };
     match built {
         Ok(mut outbound) => {

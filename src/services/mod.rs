@@ -40,6 +40,7 @@ pub mod seo;
 pub mod speaker_submissions;
 pub mod speakers;
 pub mod submission_files;
+pub mod ticket_qr;
 pub mod tokens;
 pub mod topic_bank;
 pub mod totp_mfa;

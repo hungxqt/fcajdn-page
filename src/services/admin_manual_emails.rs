@@ -7,11 +7,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use chrono::{TimeZone, Utc};
-use loco_rs::{
-    app::AppContext,
-    mailer::{Email as MailerEmail, Mailer},
-};
+use loco_rs::{app::AppContext, mailer::Email as MailerEmail};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseTransaction,
     DbBackend, EntityTrait, FromQueryResult, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
@@ -27,12 +25,12 @@ use crate::{
     mailers::{
         auth::AuthMailer,
         event_notifications::{
-            AdminFinalizeReminderMail, AttendeeApplicationReceivedMail,
+            AdminFinalizeReminderMail, ApprovalQrDisplay, AttendeeApplicationReceivedMail,
             AttendeeApplicationReviewedMail, AttendeeRegistrationRevokedMail, CoSpeakerInvitedMail,
             EventAnnouncementMail, EventCancelledMail, EventNotificationMailer, EventPublishedMail,
-            EventReminderMail, EventScheduleChangedMail, SpeakerSubmissionReceivedMail,
-            SpeakerSubmissionReviewedMail, SpeakerSubmissionRevisionRequestedMail,
-            SpeakerSubmissionRevokedMail,
+            EventReminderMail, EventScheduleChangedMail, OutboundEmail, RenderedApprovalQr,
+            SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
+            SpeakerSubmissionRevisionRequestedMail, SpeakerSubmissionRevokedMail,
         },
     },
     models::{
@@ -61,6 +59,7 @@ use crate::{
         },
         users::VerificationPurpose,
     },
+    services::ticket_qr::{self, DEMO_PREVIEW_QR_PAYLOAD, DEMO_PREVIEW_TICKET_ID_DISPLAY},
     services::{
         begin_locking_tx,
         email_notifications::{self as email_svc, mask_email},
@@ -160,16 +159,31 @@ fn inject_test_banner(mut email: MailerEmail) -> MailerEmail {
     email
 }
 
+fn inject_test_banner_outbound(mut outbound: OutboundEmail) -> OutboundEmail {
+    outbound.email = inject_test_banner(outbound.email);
+    outbound
+}
+
+struct PreviewRenderedEmail {
+    outbound: OutboundEmail,
+    demo_qr_png_base64: Option<String>,
+}
+
+struct PreviewRenderRequest<'a> {
+    kind: ManualEmailKind,
+    to_address: &'a str,
+    event_id: Option<Uuid>,
+    recipient_name: Option<&'a str>,
+    variant: Option<&'a serde_json::Value>,
+    inline_cid_for_smtp: bool,
+}
+
 async fn render_preview_or_test_email(
     ctx: &AppContext,
     settings: &AppSettings,
-    kind: ManualEmailKind,
-    to_address: &str,
-    event_id: Option<Uuid>,
-    recipient_name: Option<String>,
-    variant: Option<serde_json::Value>,
-) -> Result<MailerEmail, AppError> {
-    let event_row = match event_id {
+    req: &PreviewRenderRequest<'_>,
+) -> Result<PreviewRenderedEmail, AppError> {
+    let event_row = match req.event_id {
         Some(pid) => Some(
             events::Entity::find()
                 .filter(events::Column::Pid.eq(pid))
@@ -181,12 +195,70 @@ async fn render_preview_or_test_email(
     };
     build_preview_email(
         settings,
-        kind,
-        to_address,
+        req.kind,
+        req.to_address,
         event_row.as_ref(),
-        recipient_name.as_deref(),
-        variant.as_ref(),
+        req.recipient_name,
+        req.variant,
+        req.inline_cid_for_smtp,
     )
+}
+
+struct DemoQrState {
+    cid: String,
+    dims: Option<(String, String)>,
+    preview_base64: Option<String>,
+    inline_qr: Option<RenderedApprovalQr>,
+}
+
+impl DemoQrState {
+    fn prepare(
+        sample_email_pid: Uuid,
+        mail_domain: &str,
+        inline_cid_for_smtp: bool,
+    ) -> Result<Self, AppError> {
+        let cid = ticket_qr::make_qr_content_id(sample_email_pid, mail_domain);
+        let demo_png = ticket_qr::render_demo_preview_qr_png().map_err(AppError::from)?;
+        if inline_cid_for_smtp {
+            let dims = (
+                demo_png.width_px.to_string(),
+                demo_png.height_px.to_string(),
+            );
+            let inline_qr = RenderedApprovalQr {
+                content_id: cid.clone(),
+                ticket_id_display: DEMO_PREVIEW_TICKET_ID_DISPLAY.to_string(),
+                png: demo_png,
+            };
+            Ok(Self {
+                cid,
+                dims: Some(dims),
+                preview_base64: None,
+                inline_qr: Some(inline_qr),
+            })
+        } else {
+            Ok(Self {
+                cid,
+                dims: None,
+                preview_base64: Some(BASE64_STANDARD.encode(demo_png.png_bytes())),
+                inline_qr: None,
+            })
+        }
+    }
+
+    fn display(&self) -> ApprovalQrDisplay<'_> {
+        match self.dims.as_ref() {
+            Some((w, h)) => ApprovalQrDisplay::InlineCid {
+                ticket_id_display: DEMO_PREVIEW_TICKET_ID_DISPLAY,
+                content_id: self.cid.as_str(),
+                width_px: w.as_str(),
+                height_px: h.as_str(),
+            },
+            None => ApprovalQrDisplay::PreviewPlaceholder {
+                ticket_id_display: DEMO_PREVIEW_TICKET_ID_DISPLAY,
+                demo_qr_payload: DEMO_PREVIEW_QR_PAYLOAD,
+            },
+        }
+    }
 }
 
 fn build_preview_email(
@@ -196,7 +268,8 @@ fn build_preview_email(
     event_row: Option<&events::Model>,
     recipient_name: Option<&str>,
     variant: Option<&serde_json::Value>,
-) -> Result<MailerEmail, AppError> {
+    inline_cid_for_smtp: bool,
+) -> Result<PreviewRenderedEmail, AppError> {
     let recipient_name = recipient_name
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -263,7 +336,10 @@ fn build_preview_email(
     let sample_user_pid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_0099);
     let sample_submission_pid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_009a);
 
-    match kind {
+    let mut demo_qr_png_base64: Option<String> = None;
+    let mut inline_qr: Option<RenderedApprovalQr> = None;
+
+    let email = match kind {
         ManualEmailKind::Auth(auth_kind) => {
             let tok = if auth_kind == AuthEmailKind::EmailChangeNotice {
                 None
@@ -364,6 +440,19 @@ fn build_preview_email(
                     "rejected" => ApplicationDecision::Rejected,
                     _ => ApplicationDecision::Approved,
                 };
+                let demo_qr = if matches!(decision, ApplicationDecision::Approved) {
+                    Some(DemoQrState::prepare(
+                        sample_email_pid,
+                        &settings.mail.domain,
+                        inline_cid_for_smtp,
+                    )?)
+                } else {
+                    None
+                };
+                if let Some(ref state) = demo_qr {
+                    demo_qr_png_base64 = state.preview_base64.clone();
+                    inline_qr = state.inline_qr.clone();
+                }
                 EventNotificationMailer::build_attendee_application_reviewed(
                     settings,
                     &AttendeeApplicationReviewedMail {
@@ -379,6 +468,7 @@ fn build_preview_email(
                         venue_name,
                         venue_address,
                         decision,
+                        qr: demo_qr.as_ref().map(DemoQrState::display),
                     },
                 )
             }
@@ -400,12 +490,26 @@ fn build_preview_email(
                     "rejected" => SpeakerReviewDecision::Rejected,
                     _ => SpeakerReviewDecision::Approved,
                 };
+                let demo_qr = if matches!(decision, SpeakerReviewDecision::Approved) {
+                    Some(DemoQrState::prepare(
+                        sample_email_pid,
+                        &settings.mail.domain,
+                        inline_cid_for_smtp,
+                    )?)
+                } else {
+                    None
+                };
+                if let Some(ref state) = demo_qr {
+                    demo_qr_png_base64 = state.preview_base64.clone();
+                    inline_qr = state.inline_qr.clone();
+                }
                 EventNotificationMailer::build_speaker_submission_reviewed(
                     settings,
                     &SpeakerSubmissionReviewedMail {
                         to: to_address,
                         recipient_name: &recipient_name,
                         email_pid: sample_email_pid,
+                        event_pid,
                         event_title,
                         topic_title,
                         decision,
@@ -414,6 +518,7 @@ fn build_preview_email(
                         materials_closes_at,
                         timezone,
                         submission_pid: sample_submission_pid,
+                        qr: demo_qr.as_ref().map(DemoQrState::display),
                     },
                 )
             }
@@ -503,7 +608,27 @@ fn build_preview_email(
                 )
             }
         },
-    }
+    }?;
+
+    let outbound = if let Some(qr) = inline_qr {
+        OutboundEmail::with_inline_resources(
+            email,
+            vec![
+                crate::mailers::event_notifications::InlineEmailResource::new(
+                    qr.content_id,
+                    ticket_qr::QR_INLINE_CONTENT_TYPE,
+                    Some(ticket_qr::QR_INLINE_FILENAME.to_string()),
+                    qr.png.into_png_bytes(),
+                ),
+            ],
+        )
+    } else {
+        OutboundEmail::plain(email)
+    };
+    Ok(PreviewRenderedEmail {
+        outbound,
+        demo_qr_png_base64,
+    })
 }
 
 /// `POST /api/v1/admin/emails/preview` (`API-103`, Finding 14 §3.1).
@@ -517,24 +642,39 @@ pub async fn preview_template(
     let settings = AppSettings::get(ctx)?;
     ensure_enabled(&settings)?;
     let kind = ManualEmailKind::parse(email_type)?;
-    let email = render_preview_or_test_email(
+    let rendered = render_preview_or_test_email(
         ctx,
         &settings,
-        kind,
-        "preview@example.test",
-        event_id,
-        recipient_name,
-        variant,
+        &PreviewRenderRequest {
+            kind,
+            to_address: "preview@example.test",
+            event_id,
+            recipient_name: recipient_name.as_deref(),
+            variant: variant.as_ref(),
+            inline_cid_for_smtp: false,
+        },
     )
     .await?;
-    let email = inject_test_banner(email);
-    Ok(json!({
+    let email = inject_test_banner(rendered.outbound.email);
+    let mut payload = json!({
         "email_type": email_type.trim(),
         "family": kind.family(),
         "subject": email.subject,
         "text": email.text,
         "html": email.html,
-    }))
+    });
+    if let (Some(obj), Some(qr_b64)) = (payload.as_object_mut(), rendered.demo_qr_png_base64) {
+        obj.insert(
+            "preview_qr_ticket_id".to_string(),
+            json!(DEMO_PREVIEW_TICKET_ID_DISPLAY),
+        );
+        obj.insert(
+            "preview_qr_payload".to_string(),
+            json!(DEMO_PREVIEW_QR_PAYLOAD),
+        );
+        obj.insert("preview_qr_png_base64".to_string(), json!(qr_b64));
+    }
+    Ok(payload)
 }
 
 async fn check_admin_test_rate_limit(
@@ -663,20 +803,23 @@ pub async fn send_test_email_with_options(
     let rendered = render_preview_or_test_email(
         ctx,
         &settings,
-        kind,
-        &target_email,
-        event_id,
-        default_name,
-        variant,
+        &PreviewRenderRequest {
+            kind,
+            to_address: &target_email,
+            event_id,
+            recipient_name: default_name.as_deref(),
+            variant: variant.as_ref(),
+            inline_cid_for_smtp: true,
+        },
     )
     .await?;
-    let mut email = inject_test_banner(rendered);
-    email.to = target_email.clone();
+    let mut outbound = inject_test_banner_outbound(rendered.outbound);
+    outbound.email.to = target_email.clone();
 
     let send_timeout = Duration::from_secs(settings.notifications.send_timeout_seconds);
     match tokio::time::timeout(
         send_timeout,
-        EventNotificationMailer::deliver_now(ctx, &email),
+        EventNotificationMailer::deliver_outbound(ctx, &outbound),
     )
     .await
     {
@@ -697,7 +840,7 @@ pub async fn send_test_email_with_options(
         "sent": true,
         "email_type": email_type.trim(),
         "to_email_masked": mask_email(&target_email),
-        "subject": email.subject,
+        "subject": outbound.email.subject,
     }))
 }
 
@@ -1941,13 +2084,87 @@ mod tests {
                 None,
                 Some("Lan"),
                 None,
+                false,
             )
             .expect("build preview email");
             assert!(
-                !rendered.subject.is_empty(),
+                !rendered.outbound.email.subject.is_empty(),
                 "empty subject for {notif_type:?}"
             );
-            assert!(!rendered.html.contains("online_url"), "{notif_type:?}");
+            assert!(
+                !rendered.outbound.email.html.contains("online_url"),
+                "{notif_type:?}"
+            );
+            assert!(
+                !rendered.outbound.email.html.contains("cid:"),
+                "preview HTML must never reference unresolved cid: {notif_type:?}"
+            );
+            assert!(
+                !rendered.outbound.email.html.contains("data:image/"),
+                "preview HTML must never embed data:image URIs {notif_type:?}"
+            );
+        }
+
+        // Approved attendee/speaker previews include demo PNG bytes (non-ticket) & non-cid placeholder;
+        // SMTP test-send (`inline_cid_for_smtp = true`) attaches real inline MIME resource instead.
+        for notif_type in [
+            EmailNotificationType::AttendeeApplicationReviewed,
+            EmailNotificationType::SpeakerSubmissionReviewed,
+        ] {
+            let preview_only = build_preview_email(
+                &settings,
+                ManualEmailKind::Notification(notif_type),
+                "speaker@example.test",
+                None,
+                Some("Lan"),
+                None,
+                false,
+            )
+            .unwrap();
+            let b64 = preview_only
+                .demo_qr_png_base64
+                .expect("approved preview renders demo png");
+            let png = BASE64_STANDARD.decode(b64).expect("valid base64");
+            assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+            assert!(preview_only.outbound.inline_resources.is_empty());
+            assert!(preview_only
+                .outbound
+                .email
+                .html
+                .contains(DEMO_PREVIEW_TICKET_ID_DISPLAY));
+            assert!(!preview_only.outbound.email.html.contains("cid:"));
+
+            let smtp_test = build_preview_email(
+                &settings,
+                ManualEmailKind::Notification(notif_type),
+                "speaker@example.test",
+                None,
+                Some("Lan"),
+                None,
+                true,
+            )
+            .unwrap();
+            assert!(smtp_test.demo_qr_png_base64.is_none());
+            assert_eq!(smtp_test.outbound.inline_resources.len(), 1);
+            let msg = crate::mailers::event_notifications::build_lettre_outbound_message(
+                &inject_test_banner_outbound(smtp_test.outbound),
+            )
+            .expect("test email builds valid multipart MIME");
+            assert!(!msg.formatted().is_empty());
+
+            let rejected_preview = build_preview_email(
+                &settings,
+                ManualEmailKind::Notification(notif_type),
+                "speaker@example.test",
+                None,
+                Some("Lan"),
+                Some(&json!({ "decision": "rejected" })),
+                true,
+            )
+            .unwrap();
+            assert!(rejected_preview.demo_qr_png_base64.is_none());
+            assert!(rejected_preview.outbound.inline_resources.is_empty());
+            assert!(!rejected_preview.outbound.email.html.contains("cid:"));
         }
 
         let revoked = build_preview_email(
@@ -1957,10 +2174,19 @@ mod tests {
             None,
             Some("Lan"),
             None,
+            false,
         )
         .unwrap();
-        assert!(revoked.subject.contains("withdrawn"), "{}", revoked.subject);
-        assert!(!revoked.html.contains("unsubscribe"), "{}", revoked.html);
+        assert!(
+            revoked.outbound.email.subject.contains("withdrawn"),
+            "{}",
+            revoked.outbound.email.subject
+        );
+        assert!(
+            !revoked.outbound.email.html.contains("unsubscribe"),
+            "{}",
+            revoked.outbound.email.html
+        );
 
         let rev_req = build_preview_email(
             &settings,
@@ -1971,13 +2197,18 @@ mod tests {
             None,
             Some("Lan"),
             None,
+            false,
         )
         .unwrap();
         assert!(
-            rev_req.subject.contains("Changes requested"),
+            rev_req.outbound.email.subject.contains("Changes requested"),
             "{}",
-            rev_req.subject
+            rev_req.outbound.email.subject
         );
-        assert!(!rev_req.html.contains("unsubscribe"), "{}", rev_req.html);
+        assert!(
+            !rev_req.outbound.email.html.contains("unsubscribe"),
+            "{}",
+            rev_req.outbound.email.html
+        );
     }
 }

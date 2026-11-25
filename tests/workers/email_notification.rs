@@ -2979,3 +2979,529 @@ async fn email_job_for_a_missing_notification_row_is_a_no_op() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn qr_ticket_delivered_across_individual_batch_manual_speaker_transfer_formats_and_logs() {
+    use event_platform::models::event_tickets::{format_qr_payload, Model as TicketModel};
+    use event_platform::services::{
+        participation::BatchDecision,
+        speaker_submissions::{self, NewProposalInput},
+        ticket_qr,
+    };
+
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let admin_user = create_admin(&env.ctx, "qr-all-admin@test.local").await;
+        let admin = actor_from(&admin_user, Role::Admin);
+
+        let u_ind = create_user(&env.ctx, "qr-ind@test.local", TEST_PASSWORD, true).await;
+        let u_b1 = create_user(&env.ctx, "qr-b1@test.local", TEST_PASSWORD, true).await;
+        let u_b2 = create_user(&env.ctx, "qr-b2@test.local", TEST_PASSWORD, true).await;
+        let u_man = create_user(&env.ctx, "qr-man@test.local", TEST_PASSWORD, true).await;
+        let u_spk = create_user(&env.ctx, "qr-spk@test.local", TEST_PASSWORD, true).await;
+
+        let ev_pid_str = insert_event(
+            &env.ctx,
+            admin_user.id,
+            "published",
+            &[
+                ("title", "'QR Multi-Flow Conf'"),
+                ("location_type", "'hybrid'"),
+                (
+                    "online_url",
+                    "'https://meet.example.com/secret-hybrid-room'",
+                ),
+                ("starts_at", "now() + interval '2 days'"),
+                ("ends_at", "now() + interval '2 days 4 hours'"),
+                ("capacity", "50"),
+            ],
+        )
+        .await;
+        let ev_pid = Uuid::parse_str(&ev_pid_str).unwrap();
+
+        let (p_ind, _, _) = participation::apply(
+            &env.ctx,
+            &actor_from(&u_ind, Role::User),
+            &ev_pid_str,
+            "Individual attendee registration reason",
+        )
+        .await
+        .unwrap();
+        let (p_b1, _, _) = participation::apply(
+            &env.ctx,
+            &actor_from(&u_b1, Role::User),
+            &ev_pid_str,
+            "Batch applicant one attendance reason",
+        )
+        .await
+        .unwrap();
+        let (p_b2, _, _) = participation::apply(
+            &env.ctx,
+            &actor_from(&u_b2, Role::User),
+            &ev_pid_str,
+            "Batch applicant two attendance reason",
+        )
+        .await
+        .unwrap();
+        let (p_spk_att, _, _) = participation::apply(
+            &env.ctx,
+            &actor_from(&u_spk, Role::User),
+            &ev_pid_str,
+            "Attendee application before speaker transfer",
+        )
+        .await
+        .unwrap();
+
+        log_capture::start();
+
+        // 1. Individual approve (hybrid event).
+        participation::approve(&env.ctx, &admin, &p_ind.pid.to_string(), None)
+            .await
+            .unwrap();
+        let t_ind = TicketModel::find_by_participation_id(&env.ctx.db, p_ind.id)
+            .await
+            .unwrap()
+            .expect("individual ticket");
+
+        // 2. Batch approve across 2 recipients.
+        let batch_out = participation::batch_review(
+            &env.ctx,
+            &admin,
+            ev_pid,
+            BatchDecision::Approve,
+            &[p_b1.pid, p_b2.pid],
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(batch_out.approved_count, 2);
+        let t_b1 = TicketModel::find_by_participation_id(&env.ctx.db, p_b1.id)
+            .await
+            .unwrap()
+            .expect("batch 1 ticket");
+        let t_b2 = TicketModel::find_by_participation_id(&env.ctx.db, p_b2.id)
+            .await
+            .unwrap()
+            .expect("batch 2 ticket");
+        assert_ne!(t_b1.ticket_code, t_b2.ticket_code);
+
+        // 3. Manual admin add (online event to also test online format parity).
+        let ev_online_pid = insert_event(
+            &env.ctx,
+            admin_user.id,
+            "published",
+            &[
+                ("title", "'QR Online Summit'"),
+                ("location_type", "'online'"),
+                ("venue_name", "NULL"),
+                (
+                    "online_url",
+                    "'https://meet.example.com/secret-online-room'",
+                ),
+                ("starts_at", "now() + interval '3 days'"),
+                ("ends_at", "now() + interval '3 days 2 hours'"),
+                ("capacity", "50"),
+            ],
+        )
+        .await;
+        let p_man_pid = participation::manual_add(
+            &env.ctx,
+            &admin,
+            &ev_online_pid,
+            &u_man.pid.to_string(),
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+        let p_man_id = int(
+            &env.ctx,
+            &format!(
+                "SELECT id FROM event_participations WHERE pid = '{}'::uuid",
+                p_man_pid
+            ),
+        )
+        .await;
+        let t_man = TicketModel::find_by_participation_id(&env.ctx.db, p_man_id)
+            .await
+            .unwrap()
+            .expect("manual add ticket");
+
+        // 4. Approve u_spk as attendee first, then submit proposal + approve speaker (cancels attendee seat).
+        participation::approve(&env.ctx, &admin, &p_spk_att.pid.to_string(), None)
+            .await
+            .unwrap();
+        let t_spk_old_att = TicketModel::find_by_participation_id(&env.ctx.db, p_spk_att.id)
+            .await
+            .unwrap()
+            .expect("prior attendee ticket");
+
+        let (sub, p_spk, _, _) = speaker_submissions::submit_proposal(
+            &env.ctx,
+            &actor_from(&u_spk, Role::User),
+            &ev_pid_str,
+            NewProposalInput {
+                topic_title: "QR Delivery Under Load".to_string(),
+                topic_description: Some("Deep dive".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let (_, _, _, _, cancelled_att) = speaker_submissions::admin_approve_with_confirmation(
+            &env.ctx,
+            &admin,
+            &sub.pid.to_string(),
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+        assert!(cancelled_att.is_some());
+        let t_spk = TicketModel::find_by_participation_id(&env.ctx.db, p_spk.id)
+            .await
+            .unwrap()
+            .expect("speaker ticket");
+        assert_ne!(t_spk.ticket_code, t_spk_old_att.ticket_code);
+
+        let logs = log_capture::stop();
+
+        // Inspect captured SMTP messages: every approved path delivered its exact recipient QR PNG.
+        let msgs = env.smtp.messages();
+        let assert_recipient_qr = |rcpt_email: &str, subj_hint: &str, expected_code: &str| {
+            let msg = msgs
+                .iter()
+                .rev()
+                .find(|m| {
+                    m.rcpt.iter().any(|r| r == rcpt_email)
+                        && m.header("Subject").is_some_and(|s| s.contains(subj_hint))
+                })
+                .unwrap_or_else(|| panic!("missing mail for {rcpt_email} ({subj_hint})"));
+            let extracted = crate::support::extract_inline_qr_mime(msg.data.as_bytes());
+            assert_eq!(extracted.qr_payload, format_qr_payload(expected_code));
+            let grouped = ticket_qr::format_ticket_id_display(expected_code).unwrap();
+            assert!(extracted.text.contains(&grouped));
+            assert!(extracted.html.contains(&grouped));
+            assert!(!extracted.html.contains("secret-online-room"));
+            assert!(!extracted.text.contains("secret-online-room"));
+            extracted
+        };
+
+        assert_recipient_qr(&u_ind.email, "Your registration result", &t_ind.ticket_code);
+        assert_recipient_qr(&u_b1.email, "Your registration result", &t_b1.ticket_code);
+        assert_recipient_qr(&u_b2.email, "Your registration result", &t_b2.ticket_code);
+        assert_recipient_qr(&u_man.email, "Your registration result", &t_man.ticket_code);
+        let spk_mail = assert_recipient_qr(
+            &u_spk.email,
+            "Your talk proposal result",
+            &t_spk.ticket_code,
+        );
+        assert!(spk_mail
+            .text
+            .contains("canceled because you're now a speaker"));
+        assert!(!spk_mail.text.contains(&t_spk_old_att.ticket_code));
+
+        // Zero raw ticket codes or QR payloads leaked in logs.
+        let worker_logs: String = logs
+            .lines()
+            .filter(|l| l.contains("event_platform"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for code in [
+            &t_ind.ticket_code,
+            &t_b1.ticket_code,
+            &t_b2.ticket_code,
+            &t_man.ticket_code,
+            &t_spk.ticket_code,
+        ] {
+            let grouped = ticket_qr::format_ticket_id_display(code).unwrap();
+            assert!(!worker_logs.contains(code), "raw ticket leaked in logs");
+            assert!(
+                !worker_logs.contains(&grouped),
+                "grouped ticket leaked in logs"
+            );
+            assert!(
+                !worker_logs.contains(&format_qr_payload(code)),
+                "QR payload leaked in logs"
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn qr_approval_smtp_retry_reuses_same_ticket_and_guards_missing_revoked_ended_and_rejected() {
+    use event_platform::models::event_tickets::{format_qr_payload, Model as TicketModel};
+
+    within(async {
+        let env = env(vec![
+            Reply::Accept250,     // application_received mail for r1
+            Reply::Transient451,  // first attempt for r1 approved
+            Reply::Accept250,     // retry attempt for r1 approved
+            Reply::Accept250,     // application_received for rej
+            Reply::Accept250,     // rejected mail for rej
+            Reply::Accept250,     // extra safety
+        ])
+        .await;
+        let admin_user = create_admin(&env.ctx, "qr-guard-admin@test.local").await;
+        let admin = actor_from(&admin_user, Role::Admin);
+        let u1 = create_user(&env.ctx, "qr-retry@test.local", TEST_PASSWORD, true).await;
+        let u_rej = create_user(&env.ctx, "qr-rej@test.local", TEST_PASSWORD, true).await;
+        let u_miss = create_user(&env.ctx, "qr-miss@test.local", TEST_PASSWORD, true).await;
+        let u_rev = create_user(&env.ctx, "qr-rev@test.local", TEST_PASSWORD, true).await;
+        let u_end = create_user(&env.ctx, "qr-end@test.local", TEST_PASSWORD, true).await;
+
+        let ev_pid = insert_event(
+            &env.ctx,
+            admin_user.id,
+            "published",
+            &[
+                ("title", "'QR Guards Conf'"),
+                ("starts_at", "now() + interval '2 days'"),
+                ("ends_at", "now() + interval '2 days 4 hours'"),
+                ("capacity", "50"),
+            ],
+        )
+        .await;
+
+        // 1. Transient SMTP retry preserves exact single ticket & delivers valid QR on attempt 2.
+        let (p1, app1, _) = participation::apply(
+            &env.ctx,
+            &actor_from(&u1, Role::User),
+            &ev_pid,
+            "Transient retry test registration",
+        )
+        .await
+        .unwrap();
+        let before_msgs = env.smtp.messages().len();
+        participation::approve(&env.ctx, &admin, &p1.pid.to_string(), None)
+            .await
+            .unwrap();
+        let ticket_1 = TicketModel::find_by_participation_id(&env.ctx.db, p1.id)
+            .await
+            .unwrap()
+            .expect("ticket 1");
+        let n1_id = int(
+            &env.ctx,
+            &format!(
+                "SELECT id FROM email_notifications WHERE dedupe_key = 'attendee_application_reviewed:{}:approved'",
+                app1.id
+            ),
+        )
+        .await;
+        assert_eq!(email(&env.ctx, n1_id).await.status, "pending");
+        make_due(&env.ctx, n1_id).await;
+        run_worker(&env.ctx, n1_id).await;
+        assert_eq!(email(&env.ctx, n1_id).await.status, "sent");
+        assert_eq!(
+            int(
+                &env.ctx,
+                &format!("SELECT count(*) FROM event_tickets WHERE participation_id = {}", p1.id)
+            )
+            .await,
+            1,
+            "SMTP retry never mints a second ticket"
+        );
+        let retry_msgs = &env.smtp.messages()[before_msgs..];
+        assert_eq!(retry_msgs.len(), 2);
+        let ex0 = crate::support::extract_inline_qr_mime(retry_msgs[0].data.as_bytes());
+        let ex1 = crate::support::extract_inline_qr_mime(retry_msgs[1].data.as_bytes());
+        assert_eq!(ex0.qr_payload, format_qr_payload(&ticket_1.ticket_code));
+        assert_eq!(ex0.png_bytes, ex1.png_bytes);
+
+        // 2. Rejected application never receives QR, CID, or Ticket ID.
+        let (p_rej, _, _) = participation::apply(
+            &env.ctx,
+            &actor_from(&u_rej, Role::User),
+            &ev_pid,
+            "Rejected application test reason",
+        )
+        .await
+        .unwrap();
+        let before_rej = env.smtp.messages().len();
+        participation::reject(&env.ctx, &admin, &p_rej.pid.to_string(), "nope")
+            .await
+            .unwrap();
+        let rej_msgs = &env.smtp.messages()[before_rej..];
+        assert_eq!(rej_msgs.len(), 1);
+        let rej_parsed = mailparse::parse_mail(rej_msgs[0].data.as_bytes()).unwrap();
+        assert_eq!(rej_parsed.ctype.mimetype, "multipart/alternative");
+        assert!(
+            rej_parsed.subparts.iter().all(|p| p.ctype.mimetype != "multipart/related"),
+            "rejected emails must not contain multipart/related inline QR images"
+        );
+        assert!(!rej_msgs[0].data.contains("Ticket ID"));
+        assert!(!rej_msgs[0].data.contains("cid:"));
+
+        // Helper: enqueue approved notification in DB WITHOUT running SMTP yet (by approving, then resetting/inspecting or calling recheck via raw row).
+        // 3. Synthetic missing event_tickets row triggers invariant violation without sending email or creating ticket.
+        let (p_miss, app_miss, _) = participation::apply(
+            &env.ctx,
+            &actor_from(&u_miss, Role::User),
+            &ev_pid,
+            "Missing ticket invariant check",
+        )
+        .await
+        .unwrap();
+        sql(
+            &env.ctx,
+            &format!("UPDATE event_participations SET status = 'registered' WHERE id = {}", p_miss.id),
+        )
+        .await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE attendee_applications SET reviewed_by = {}, reviewed_at = now() WHERE id = {}",
+                admin_user.id, app_miss.id
+            ),
+        )
+        .await;
+        let miss_notif_id = int(
+            &env.ctx,
+            &format!(
+                "{} RETURNING id",
+                email_notification_insert_sql(
+                    u_miss.id,
+                    &[
+                        ("notification_type", "'attendee_application_reviewed'"),
+                        (
+                            "event_id",
+                            &int(&env.ctx, &format!("SELECT id FROM events WHERE pid = '{}'::uuid", ev_pid))
+                                .await
+                                .to_string()
+                        ),
+                        (
+                            "dedupe_key",
+                            &format!("'attendee_application_reviewed:{}:approved'", app_miss.id)
+                        ),
+                    ]
+                )
+            ),
+        )
+        .await;
+        let smtp_before_miss = env.smtp.messages().len();
+        run_worker(&env.ctx, miss_notif_id).await;
+        let miss_after = email(&env.ctx, miss_notif_id).await;
+        assert_eq!(miss_after.status, "failed");
+        assert_eq!(
+            miss_after.last_error_code.as_deref(),
+            Some("missing_event_ticket")
+        );
+        assert_eq!(env.smtp.messages().len(), smtp_before_miss, "must never send un-ticketed email");
+        assert!(
+            TicketModel::find_by_participation_id(&env.ctx.db, p_miss.id)
+                .await
+                .unwrap()
+                .is_none(),
+            "worker must never mint tickets"
+        );
+
+        // 4. Revoked via real service after approval, before worker delivers -> skipped cleanly with zero QR sent.
+        let (p_rev, app_rev, _) = participation::apply(
+            &env.ctx,
+            &actor_from(&u_rev, Role::User),
+            &ev_pid,
+            "Revoked participation test check",
+        )
+        .await
+        .unwrap();
+        participation::approve(&env.ctx, &admin, &p_rev.pid.to_string(), None)
+            .await
+            .unwrap();
+        let rev_notif_id = int(
+            &env.ctx,
+            &format!(
+                "SELECT id FROM email_notifications WHERE dedupe_key = 'attendee_application_reviewed:{}:approved'",
+                app_rev.id
+            ),
+        )
+        .await;
+        participation::revoke(
+            &env.ctx,
+            &admin,
+            &p_rev.pid.to_string(),
+            "Revoked before queued approval send",
+        )
+        .await
+        .unwrap();
+        // Reset approval row to pending so we can observe the worker recheck skipping it.
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE email_notifications \
+                 SET status = 'pending', sent_at = NULL, skipped_reason = NULL, attempts = 0 \
+                 WHERE id = {rev_notif_id}"
+            ),
+        )
+        .await;
+        let smtp_before_rev = env.smtp.messages().len();
+        run_worker(&env.ctx, rev_notif_id).await;
+        assert_eq!(email(&env.ctx, rev_notif_id).await.status, "skipped");
+        assert_eq!(env.smtp.messages().len(), smtp_before_rev);
+
+        // 5. Event ended before SMTP -> skipped with `event_ended`.
+        let ev_ended_pid = insert_event(
+            &env.ctx,
+            admin_user.id,
+            "published",
+            &[
+                ("title", "'Ended Event'"),
+                ("starts_at", "now() - interval '4 hours'"),
+                ("ends_at", "now() - interval '10 minutes'"),
+                ("capacity", "50"),
+            ],
+        )
+        .await;
+        let ended_ev_id =
+            int(&env.ctx, &format!("SELECT id FROM events WHERE pid = '{}'::uuid", ev_ended_pid)).await;
+        let p_end_id = int(
+            &env.ctx,
+            &format!(
+                "{} RETURNING id",
+                registration_insert_sql(
+                    ended_ev_id,
+                    u_end.id,
+                    &[("status", "'registered'")]
+                )
+            ),
+        )
+        .await;
+        let app_end_id = int(
+            &env.ctx,
+            &format!(
+                "INSERT INTO attendee_applications (pid, participation_id, reason, reviewed_by, reviewed_at) \
+                 VALUES (gen_random_uuid(), {p_end_id}, 'Event ended check reason', {}, now()) RETURNING id",
+                admin_user.id
+            ),
+        )
+        .await;
+        let end_notif_id = int(
+            &env.ctx,
+            &format!(
+                "{} RETURNING id",
+                email_notification_insert_sql(
+                    u_end.id,
+                    &[
+                        ("notification_type", "'attendee_application_reviewed'"),
+                        ("event_id", &ended_ev_id.to_string()),
+                        (
+                            "dedupe_key",
+                            &format!("'attendee_application_reviewed:{}:approved'", app_end_id)
+                        ),
+                    ]
+                )
+            ),
+        )
+        .await;
+        let smtp_before_end = env.smtp.messages().len();
+        run_worker(&env.ctx, end_notif_id).await;
+        let end_after = email(&env.ctx, end_notif_id).await;
+        assert_eq!(end_after.status, "skipped");
+        assert_eq!(end_after.skipped_reason.as_deref(), Some("event_ended"));
+        assert_eq!(env.smtp.messages().len(), smtp_before_end);
+    })
+    .await;
+}

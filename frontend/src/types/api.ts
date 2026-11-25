@@ -487,6 +487,9 @@ export interface EmailPreviewView {
   subject: string;
   text: string;
   html: string;
+  preview_qr_ticket_id?: string | null;
+  preview_qr_payload?: string | null;
+  preview_qr_png_base64?: string | null;
 }
 
 export interface SendTestEmailPayload extends EmailPreviewPayload {
