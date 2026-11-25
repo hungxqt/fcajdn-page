@@ -1,0 +1,51 @@
+# CI saves its pull request caches (rust-cache for clippy, tests and e2e, plus the Trivy DB) under refs/pull/<number>/merge, about 1.4 GB per pull
+# request. Only that pull request can restore them, so they are dead weight once it is closed or merged, and
+# they count against the 10 GB repository cache quota. This workflow deletes them when the pull request
+# closes (merged or not). It does not check out any code and only uses the gh CLI that ships on the runner.
+name: Cache cleanup
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  actions: write
+  contents: read
+
+# One cleanup per pull request at a time. A run that is already deleting is never cancelled.
+concurrency:
+  group: cache-cleanup-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Delete pull request caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Delete caches of this pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          ref="refs/pull/${PR_NUMBER}/merge"
+          ids="$(gh cache list --ref "$ref" --limit 100 --json id --jq '.[].id')"
+          if [ -z "$ids" ]; then
+            echo "No caches found for ${ref}."
+            exit 0
+          fi
+          deleted=0
+          failed=0
+          while IFS= read -r id; do
+            [ -n "$id" ] || continue
+            if gh cache delete "$id"; then
+              deleted=$((deleted + 1))
+            else
+              # The cache may already be gone, or the token may be read-only (pull request from a fork).
+              echo "::warning::could not delete cache ${id} of ${ref}"
+              failed=$((failed + 1))
+            fi
+          done <<< "$ids"
+          echo "Deleted ${deleted} cache(s) of ${ref}; ${failed} could not be deleted."
