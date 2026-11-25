@@ -11,8 +11,18 @@ import {
   type NativeModalContentProps,
 } from './native-modal-dialog';
 
+export type DialogSize = 'sm' | 'md' | 'lg' | 'xl' | 'full';
+
+const dialogSizeClasses: Record<DialogSize, string> = {
+  sm: 'max-w-modal-sm',
+  md: 'max-w-modal',
+  lg: 'max-w-modal-lg',
+  xl: 'max-w-modal-xl',
+  full: 'max-w-none min-h-[calc(100dvh-2*var(--layout-gutter))]',
+};
+
 const panelClass =
-  'fixed inset-0 z-50 m-auto box-border grid w-11/12 max-w-modal ui-gap-4 ui-dialog-max-height overflow-y-auto overscroll-contain rounded-md border border-solid border-border-hairline bg-surface-base p-6 font-sans ui-text-sm text-text-default shadow-overlay outline-hidden motion-reduce:transition-none';
+  'fixed inset-0 z-50 m-auto box-border grid grid-cols-[minmax(0,1fr)] content-start w-[calc(100%-2*var(--spacing-ext-16))] max-w-modal ui-gap-4 ui-dialog-max-height overflow-y-auto overscroll-contain rounded-md border border-solid border-border-hairline bg-surface-base p-ext-16 font-sans ui-text-sm text-text-default shadow-overlay outline-hidden motion-reduce:transition-none sm:p-7';
 
 function Dialog(props: React.ComponentProps<typeof NativeModalRoot>) {
   return <NativeModalRoot data-slot="dialog" {...props} />;
@@ -39,19 +49,21 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  size = 'md',
   ...props
-}: NativeModalContentProps & { showCloseButton?: boolean }) {
+}: NativeModalContentProps & { showCloseButton?: boolean; size?: DialogSize }) {
   return (
     <NativeModalContent
-      className={cn(panelClass, className)}
+      className={cn(panelClass, dialogSizeClasses[size], className)}
       data-slot="dialog-content"
+      data-size={size}
       {...props}
     >
       {children}
       {showCloseButton ? (
         <DialogClose
           aria-label="Close dialog"
-          className="absolute right-4 top-4 ui-m-0 inline-flex h-8 w-8 box-border ui-items-center justify-center rounded-lg border-0 border-solid bg-transparent p-0 font-inherit text-text-muted transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:outline-hidden focus-visible:shadow-focus active:bg-surface-hover disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none"
+          className="absolute right-4 top-4 ui-m-0 ui-inline-flex h-control-md w-control-md box-border ui-items-center ui-justify-center rounded-lg border-0 border-solid bg-transparent p-0 font-inherit text-text-muted transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:outline-hidden focus-visible:shadow-focus active:bg-surface-hover disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none sm:right-6 sm:top-6"
         >
           <X aria-hidden="true" className="size-5" />
         </DialogClose>
@@ -63,7 +75,7 @@ function DialogContent({
 function DialogHeader({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
-      className={cn('ui-flex ui-flex-col ui-gap-2 pr-8', className)}
+      className={cn('ui-flex min-w-0 ui-flex-col ui-gap-2 pr-ext-48', className)}
       data-slot="dialog-header"
       {...props}
     />
@@ -73,7 +85,10 @@ function DialogHeader({ className, ...props }: React.ComponentProps<'div'>) {
 function DialogFooter({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
-      className={cn('ui-flex ui-flex-wrap ui-items-center ui-justify-end ui-gap-2 pt-2', className)}
+      className={cn(
+        'ui-dialog-footer mt-1 border-0 border-t border-solid border-border-hairline pt-4',
+        className,
+      )}
       data-slot="dialog-footer"
       {...props}
     />

@@ -127,15 +127,17 @@ export function NotificationBell() {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
+          data-slot="notification-bell-trigger"
           aria-label={
             unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'
           }
-          className="relative m-0 inline-flex min-h-ext-48 min-w-ext-48 items-center justify-center rounded-lg border-0 bg-transparent p-2 text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
+          className="relative ui-m-0 ui-inline-flex h-control-lg w-control-lg ui-items-center ui-justify-center rounded-lg border-0 bg-transparent p-0 text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
         >
           <Bell aria-hidden="true" className="size-5" />
           {unreadCount > 0 ? (
             <span
-              className="absolute right-1 top-1 inline-flex min-w-4 items-center justify-center rounded-full bg-action-primary px-1 text-[11px] font-semibold leading-4 text-text-inverse tabular-nums"
+              data-slot="notification-bell-badge"
+              className="pointer-events-none absolute right-1 top-1 ui-inline-flex h-4 min-w-4 ui-items-center ui-justify-center rounded-full bg-action-primary px-1 text-[11px] font-semibold leading-none text-text-inverse tabular-nums"
               aria-hidden="true"
             >
               {unreadCount > 99 ? '99+' : unreadCount}
@@ -144,14 +146,15 @@ export function NotificationBell() {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-80">
-        <DropdownMenuLabel className="flex items-center justify-between gap-2 normal-case tracking-normal">
+        <DropdownMenuLabel className="ui-flex ui-items-center ui-justify-between ui-gap-2 normal-case tracking-normal">
           <span className="font-semibold text-text-strong">
             Notifications{unreadCount > 0 ? ` (${unreadCount})` : ''}
           </span>
           {unreadCount > 0 ? (
             <button
               type="button"
-              className="inline-flex items-center gap-1 border-0 bg-transparent p-0 text-xs font-medium text-text-muted underline hover:text-text-strong"
+              data-slot="notification-mark-read"
+              className="ui-inline-flex ui-items-center ui-gap-1 border-0 bg-transparent p-0 ui-text-xs font-medium text-text-muted underline hover:text-text-strong"
               onClick={() => void handleMarkAllRead()}
             >
               <CheckCheck className="size-3.5" aria-hidden="true" />

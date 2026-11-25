@@ -102,6 +102,7 @@ export function useUnsavedChangesGuard(
       ) : null}
       <Modal
         open={isBlocked}
+        size="sm"
         title={title}
         initialFocusRef={stayButtonRef}
         onClose={() => blocker?.reset?.()}

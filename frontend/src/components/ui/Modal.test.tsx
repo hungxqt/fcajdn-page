@@ -99,4 +99,22 @@ describe('Modal', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
+
+  it.each([
+    ['sm', 'max-w-modal-sm'],
+    ['md', 'max-w-modal'],
+    ['lg', 'max-w-modal-lg'],
+    ['xl', 'max-w-modal-xl'],
+    ['full', 'max-w-none'],
+  ] as const)('applies %s size variant (%s)', (size, expectedClass) => {
+    render(
+      <Modal open size={size} title={`Size ${size}`} onClose={() => undefined}>
+        <p>Content</p>
+      </Modal>,
+    );
+
+    const dialog = screen.getByRole('dialog', { name: `Size ${size}` });
+    expect(dialog).toHaveAttribute('data-size', size);
+    expect(dialog.className).toContain(expectedClass);
+  });
 });

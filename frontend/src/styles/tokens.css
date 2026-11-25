@@ -109,9 +109,11 @@
   --blur-lg: 12px;
 
   /* Layout */
-  --layout-header-height: 52px;
-  --layout-header-height-mobile: 48px;
+  --layout-header-height: 64px;
+  --layout-header-height-mobile: 56px;
   --layout-bottom-nav-height: 56px;
+  --layout-logo-height: 36px;
+  --layout-logo-height-mobile: 32px;
   --layout-sticky-bar-height: 68px;
   --layout-sidebar-width: 220px;
   --layout-reading-max: 960px;

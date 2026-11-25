@@ -56,7 +56,7 @@ function ManualEmailModalInner({
     <>
     <Modal
       open
-      size="lg"
+      size="xl"
       title="Send and test emails manually"
       onClose={onClose}
       footer={

@@ -25,7 +25,7 @@ import { BrandLogo } from './BrandLogo';
 import { NotificationBell } from './NotificationBell';
 
 const mobileLinkClass =
-  'inline-flex min-h-ext-48 w-full items-center gap-3 rounded-md px-4 py-3 text-sm font-medium text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none aria-[current=page]:font-semibold';
+  'ui-inline-flex min-h-ext-48 w-full ui-items-center ui-gap-3 rounded-md px-4 py-3 ui-text-sm font-medium text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none aria-[current=page]:bg-surface-muted aria-[current=page]:font-semibold aria-[current=page]:text-text-strong';
 
 function currentFor(pathname: string, search: string, target: string) {
   if (target === '/events?tab=cfp') {
@@ -59,36 +59,41 @@ export function TopNav() {
     { to: '/topic-bank', label: 'Topic bank' },
   ];
 
+  const seriesActive = currentFor(location.pathname, location.search, '/series');
+  const topicBankActive = currentFor(location.pathname, location.search, '/topic-bank');
+
   return (
     <header className="glass sticky top-0 z-40 h-(--layout-header-height-mobile) border-0 border-b border-solid border-glass-border md:h-(--layout-header-height)">
-      <div className="mx-auto flex h-full min-w-0 max-w-(--layout-container-max) items-center justify-between gap-4 px-ext-16 md:gap-6 md:px-7 lg:px-ext-32">
-        <div className="flex min-w-0 items-center gap-6">
-          <BrandLogo className="shell-brand-link md:max-w-none" />
-          <div className="hidden items-center gap-1 md:flex">
+      <div className="mx-auto ui-flex h-full w-full min-w-0 max-w-(--layout-container-max) ui-items-center ui-justify-between ui-gap-4 px-ext-16 md:ui-gap-6 md:px-7 lg:px-ext-32">
+        <div className="ui-flex h-full min-w-0 ui-items-center ui-gap-6">
+          <BrandLogo className="shell-brand-link min-h-control-lg md:max-w-none" />
+          <nav aria-label="Primary" className="hidden h-full ui-items-center ui-gap-2 md:flex">
             <Link
               to="/series"
-              aria-current={currentFor('/series', location.pathname, location.search) ? 'page' : undefined}
+              data-slot="topnav-link"
+              aria-current={seriesActive ? 'page' : undefined}
               className={cn(
-                'inline-flex min-h-control-lg items-center rounded-lg px-3 text-sm font-medium text-text-muted transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus',
-                currentFor('/series', location.pathname, location.search) && 'text-text-strong bg-surface-muted',
+                'ui-inline-flex min-h-control-lg ui-items-center ui-justify-center rounded-lg px-3 ui-text-sm font-medium text-text-muted outline-hidden transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none',
+                seriesActive && 'bg-surface-muted font-semibold text-text-strong shadow-ring',
               )}
             >
               Series
             </Link>
             <Link
               to="/topic-bank"
-              aria-current={currentFor('/topic-bank', location.pathname, location.search) ? 'page' : undefined}
+              data-slot="topnav-link"
+              aria-current={topicBankActive ? 'page' : undefined}
               className={cn(
-                'inline-flex min-h-control-lg items-center rounded-lg px-3 text-sm font-medium text-text-muted transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus',
-                currentFor('/topic-bank', location.pathname, location.search) && 'text-text-strong bg-surface-muted',
+                'ui-inline-flex min-h-control-lg ui-items-center ui-justify-center rounded-lg px-3 ui-text-sm font-medium text-text-muted outline-hidden transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none',
+                topicBankActive && 'bg-surface-muted font-semibold text-text-strong shadow-ring',
               )}
             >
               Topic bank
             </Link>
-          </div>
+          </nav>
         </div>
 
-        <div className="hidden shrink-0 items-center gap-2 md:flex">
+        <div className="hidden h-full shrink-0 ui-items-center ui-gap-2 md:flex">
           {user ? (
             <>
               <NotificationBell />
@@ -96,8 +101,9 @@ export function TopNav() {
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
+                    data-slot="account-menu-trigger"
                     aria-label="Open account menu"
-                    className="m-0 inline-flex min-h-ext-48 min-w-ext-48 items-center justify-center rounded-lg border-0 bg-transparent p-2 outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
+                    className="ui-m-0 ui-inline-flex h-control-lg w-control-lg ui-items-center ui-justify-center rounded-lg border-0 bg-transparent p-0 outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
                   >
                     <UserAvatar
                       avatar={user.avatar ?? null}
@@ -158,7 +164,8 @@ export function TopNav() {
             <>
               <Link
                 to="/login"
-                className="inline-flex min-h-ext-32 items-center rounded-md px-4 py-2 text-sm font-medium text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
+                data-slot="topnav-link"
+                className="ui-inline-flex h-control-sm ui-items-center ui-justify-center rounded-md px-3 ui-text-sm font-medium text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
               >
                 Sign in
               </Link>
@@ -169,12 +176,13 @@ export function TopNav() {
           )}
         </div>
 
-        <div className="ui-flex shrink-0 items-center gap-1 md:hidden!">
+        <div className="ui-flex h-full shrink-0 ui-items-center ui-gap-1 md:hidden!">
           {inAdminArea ? (
             <Link
               to="/admin/check-in"
+              data-slot="topnav-icon-link"
               aria-label="Scan QR code"
-              className="inline-flex min-h-ext-48 min-w-ext-48 items-center justify-center rounded-lg text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
+              className="ui-inline-flex h-control-lg w-control-lg ui-items-center ui-justify-center rounded-lg text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
             >
               <QrCode aria-hidden="true" className="size-6" />
             </Link>
@@ -183,8 +191,9 @@ export function TopNav() {
             <SheetTrigger asChild>
               <button
                 type="button"
+                data-slot="topnav-menu-trigger"
                 aria-label="Open navigation menu"
-                className="m-0 inline-flex min-h-ext-48 min-w-ext-48 items-center justify-center rounded-lg border-0 bg-transparent p-0 text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
+                className="ui-m-0 ui-inline-flex h-control-lg w-control-lg ui-items-center ui-justify-center rounded-lg border-0 bg-transparent p-0 text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
               >
                 <Menu aria-hidden="true" className="size-6" />
               </button>

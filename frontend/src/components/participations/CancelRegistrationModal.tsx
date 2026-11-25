@@ -16,6 +16,7 @@ export function CancelRegistrationModal({
   return (
     <Modal
       open={Boolean(target)}
+      size="sm"
       title={target?.status === 'pending' ? 'Confirm withdrawal' : 'Confirm cancellation'}
       onClose={() => !cancelling && onClose()}
       footer={
@@ -33,11 +34,11 @@ export function CancelRegistrationModal({
         </>
       }
     >
-      <p className="text-muted m-0">
+      <p className="ui-m-0 ui-text-sm text-text-muted wrap-anywhere">
         {target?.status === 'pending'
           ? 'Are you sure you want to withdraw your registration application for '
           : 'Are you sure you want to cancel your registration for '}
-        <strong>{target?.event.title}</strong>?
+        <strong className="font-semibold text-text-strong">{target?.event.title}</strong>?
       </p>
     </Modal>
   );

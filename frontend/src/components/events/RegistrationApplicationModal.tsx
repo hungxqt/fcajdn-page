@@ -47,6 +47,7 @@ export function RegistrationApplicationModal({
   onSubmit: (payload: { reason: string; answers: IntakeAnswerInput[] }) => Promise<void> | void;
 }) {
   const [reason, setReason] = useState('');
+  const [reasonTouched, setReasonTouched] = useState(false);
   const [answersById, setAnswersById] = useState<Record<string, AnswerDraftValue>>({});
   const [localError, setLocalError] = useState<string | null>(null);
   const [localAnswerErrors, setLocalAnswerErrors] = useState<Record<string, string>>({});
@@ -130,6 +131,7 @@ export function RegistrationApplicationModal({
       }
     }
 
+    setReasonTouched(true);
     setLocalError(error);
     setLocalAnswerErrors(nextAnswerErrors);
 
@@ -149,6 +151,7 @@ export function RegistrationApplicationModal({
   return (
     <Modal
       open={open}
+      size="lg"
       title={isReapply ? 'Submit another registration' : 'Register for event'}
       onClose={() => !submitting && onClose()}
       footer={
@@ -164,16 +167,18 @@ export function RegistrationApplicationModal({
     >
       <form
         id="registration-apply-form"
-        className="ui-flex ui-flex-col ui-gap-4"
+        className="min-w-0 ui-flex ui-flex-col ui-gap-4"
         onSubmit={handleSubmit}
         noValidate
       >
-        <p className="ui-m-0 text-text-muted">
-          Event: <strong className="text-text-strong">{eventTitle}</strong>
-        </p>
-        <p className="ui-m-0 text-sm text-text-muted">
-          Registering as {user.name} ({user.email})
-        </p>
+        <div className="min-w-0 rounded-md border border-solid border-border-hairline bg-surface-muted p-4 ui-flex ui-flex-col ui-gap-1">
+          <p className="ui-m-0 ui-text-sm leading-body-sm text-text-muted wrap-anywhere">
+            Event: <strong className="font-semibold text-text-strong">{eventTitle}</strong>
+          </p>
+          <p className="ui-m-0 ui-text-sm leading-body-sm text-text-muted wrap-anywhere">
+            Registering as {user.name} ({user.email})
+          </p>
+        </div>
         {missingProfileItems && onUpdateProfile ? (
           <ProfileIncompleteNotice
             missingItems={missingProfileItems}
@@ -187,16 +192,22 @@ export function RegistrationApplicationModal({
           id="registration-reason"
           label="Reason for attending"
           required
-          rows={4}
+          rows={5}
           placeholder="Briefly share what you hope to get from the event…"
           value={reason}
-          onBlur={() => setLocalError(validateRegistrationReason(reason))}
+          onBlur={() => {
+            if (reasonTouched) {
+              setLocalError(validateRegistrationReason(reason));
+            }
+          }}
           onChange={(event) => {
+            setReasonTouched(true);
             setReason(event.target.value);
             if (localError) setLocalError(null);
           }}
           error={reasonError}
           hint={`${trimmedLength}/${REGISTRATION_REASON_MAX} characters (${REGISTRATION_REASON_MIN} minimum).`}
+          persistentHint
         />
 
         {orderedQuestions.map((q) => {
@@ -252,20 +263,20 @@ export function RegistrationApplicationModal({
                 key={q.id}
                 id={inputId}
                 tabIndex={-1}
-                className="m-0 flex flex-col gap-2 border-0 p-0"
+                className="ui-m-0 min-w-0 ui-flex ui-flex-col ui-gap-2 border-0 p-0"
               >
-                <legend className="text-sm font-medium text-text-strong">
+                <legend className="wrap-anywhere ui-text-sm font-medium text-text-strong">
                   {q.label}
                   {q.is_required ? <span aria-hidden="true"> *</span> : null}
                 </legend>
                 {q.help_text ? (
-                  <span className="text-xs text-text-subtle">{q.help_text}</span>
+                  <span className="wrap-anywhere ui-text-xs text-text-subtle">{q.help_text}</span>
                 ) : null}
-                <div className="flex flex-col gap-2 rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
+                <div className="min-w-0 ui-flex ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
                   {q.options.map((opt) => (
                     <label
                       key={opt}
-                      className="flex items-center gap-2 text-sm text-text-default cursor-pointer"
+                      className="min-w-0 ui-flex ui-items-center ui-gap-2 ui-text-sm text-text-default cursor-pointer"
                     >
                       <Checkbox
                         checked={selected.includes(opt)}
@@ -273,12 +284,12 @@ export function RegistrationApplicationModal({
                           toggleMultiOption(q.id, opt, checked === true)
                         }
                       />
-                      <span>{opt}</span>
+                      <span className="min-w-0 wrap-anywhere">{opt}</span>
                     </label>
                   ))}
                 </div>
                 {err ? (
-                  <span className="text-xs font-medium text-status-error-text" role="alert">
+                  <span className="wrap-anywhere ui-text-xs font-medium text-status-error-text" role="alert">
                     {err}
                   </span>
                 ) : null}
@@ -288,26 +299,26 @@ export function RegistrationApplicationModal({
 
           const checked = answersById[q.id] === true;
           return (
-            <div key={q.id} className="flex flex-col gap-1">
-              <label className="flex items-start gap-2.5 text-sm text-text-default cursor-pointer">
+            <div key={q.id} className="min-w-0 ui-flex ui-flex-col ui-gap-1">
+              <label className="min-w-0 ui-flex ui-items-start gap-2.5 ui-text-sm text-text-default cursor-pointer">
                 <Checkbox
                   id={inputId}
                   checked={checked}
                   aria-invalid={Boolean(err) || undefined}
                   onCheckedChange={(next) => setAnswer(q.id, next === true)}
                 />
-                <span>
+                <span className="min-w-0 wrap-anywhere">
                   <span className="font-medium text-text-strong">
                     {q.label}
                     {q.is_required ? <span aria-hidden="true"> *</span> : null}
                   </span>
                   {q.help_text ? (
-                    <span className="block text-xs text-text-subtle">{q.help_text}</span>
+                    <span className="block ui-text-xs text-text-subtle">{q.help_text}</span>
                   ) : null}
                 </span>
               </label>
               {err ? (
-                <span className="text-xs font-medium text-status-error-text" role="alert">
+                <span className="wrap-anywhere ui-text-xs font-medium text-status-error-text" role="alert">
                   {err}
                 </span>
               ) : null}

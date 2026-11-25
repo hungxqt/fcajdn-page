@@ -101,7 +101,7 @@ export function VerifyAccountModal({
           );
         }}
       >
-        <DialogHeader>
+        <DialogHeader className="pr-0">
           <div className="ui-flex ui-items-start ui-justify-between ui-gap-3">
             <DialogTitle id="verify-account-modal-title">
               Verify account manually

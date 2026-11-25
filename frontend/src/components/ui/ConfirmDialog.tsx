@@ -35,6 +35,7 @@ export function ConfirmDialog({
   return (
     <Modal
       open={open}
+      size="sm"
       title={title}
       onClose={() => {
         if (!busy) onCancel();
