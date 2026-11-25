@@ -8,6 +8,7 @@ use axum::{
     Router as AXRouter,
 };
 use loco_rs::{app::AppContext, controller::middleware::MiddlewareLayer, Result};
+use std::sync::Arc;
 
 use crate::{
     errors::AppError,
@@ -85,7 +86,7 @@ fn append_vary_header(headers: &mut HeaderMap, tokens_to_add: &[&str]) {
 /// Credentialed CORS layer driven strictly by `settings.auth_session` explicit origins (never `*`).
 pub struct AuthCorsLayer {
     enabled: bool,
-    ctx: AppContext,
+    ctx: Arc<AppContext>,
 }
 
 impl AuthCorsLayer {
@@ -96,7 +97,7 @@ impl AuthCorsLayer {
             .unwrap_or(false);
         Self {
             enabled,
-            ctx: ctx.clone(),
+            ctx: Arc::new(ctx.clone()),
         }
     }
 }
@@ -107,13 +108,10 @@ pub fn wrap_cors(ctx: &AppContext, router: AXRouter) -> AXRouter {
     if !layer.is_enabled() {
         return router;
     }
-    router.layer(axum::middleware::from_fn_with_state(
-        ctx.clone(),
-        handle_cors,
-    ))
+    router.layer(axum::middleware::from_fn_with_state(layer.ctx, handle_cors))
 }
 
-async fn handle_cors(State(ctx): State<AppContext>, req: Request, next: Next) -> Response {
+async fn handle_cors(State(ctx): State<Arc<AppContext>>, req: Request, next: Next) -> Response {
     let Ok(settings) = AppSettings::get(&ctx) else {
         return app_error_response(AppError::Internal("settings unavailable".to_string()));
     };
@@ -213,7 +211,7 @@ impl MiddlewareLayer for AuthCorsLayer {
 
     fn apply(&self, app: AXRouter<AppContext>) -> Result<AXRouter<AppContext>> {
         Ok(app.layer(axum::middleware::from_fn_with_state(
-            self.ctx.clone(),
+            Arc::clone(&self.ctx),
             handle_cors,
         )))
     }
@@ -221,17 +219,19 @@ impl MiddlewareLayer for AuthCorsLayer {
 
 /// CSRF protection layer validating `Origin`/`Referer` and HMAC-bound `X-CSRF-Token`.
 pub struct CsrfProtectionLayer {
-    ctx: AppContext,
+    ctx: Arc<AppContext>,
 }
 
 impl CsrfProtectionLayer {
     #[must_use]
     pub fn new(ctx: &AppContext) -> Self {
-        Self { ctx: ctx.clone() }
+        Self {
+            ctx: Arc::new(ctx.clone()),
+        }
     }
 }
 
-async fn verify_csrf(State(ctx): State<AppContext>, mut req: Request, next: Next) -> Response {
+async fn verify_csrf(State(ctx): State<Arc<AppContext>>, mut req: Request, next: Next) -> Response {
     if is_safe_method(req.method()) {
         return next.run(req).await;
     }
@@ -388,7 +388,7 @@ impl MiddlewareLayer for CsrfProtectionLayer {
 
     fn apply(&self, app: AXRouter<AppContext>) -> Result<AXRouter<AppContext>> {
         Ok(app.layer(axum::middleware::from_fn_with_state(
-            self.ctx.clone(),
+            Arc::clone(&self.ctx),
             verify_csrf,
         )))
     }
