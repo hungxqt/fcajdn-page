@@ -430,3 +430,132 @@ async fn api71_invalid_check_in_precheck_preserves_403_anti_oracle_metrics_and_p
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn shared_nat_100_users_complete_bootstrap_and_login_while_bruteforce_and_reset_isolate() {
+    request::<App, _, _>(|request, ctx| async move {
+        overwrite_rate_limits(&ctx, |rl| {
+            rl.enabled = true;
+            rl.enforce_unresolved_ip = false;
+            rl.auth_init_ip = BucketRule::new(300, 100);
+            rl.auth_ip = BucketRule::new(120, 60);
+            rl.auth_register_ip = BucketRule::new(30, 10);
+            rl.auth_forgot_password_ip = BucketRule::new(20, 5);
+            rl.auth_token_ip = BucketRule::new(60, 20);
+            rl.auth_email = BucketRule::new(5, 3);
+        });
+
+        let nat_ip = "203.0.113.200";
+        let shared_pw_hash = loco_rs::hash::hash_password(TEST_PASSWORD).unwrap();
+        let now = Utc::now().fixed_offset();
+
+        // Bulk-create 100 verified accounts and run all 100 through bootstrap + login behind ONE NAT IP.
+        for i in 0..100 {
+            let email = format!("nat-100-{i}@example.test");
+            execute(
+                &ctx,
+                "INSERT INTO users (email, password, name, pid, api_key, role, status, email_verified_at, account_verification_method, email_ownership_verified_at)
+                 VALUES ($1, $2, $3, gen_random_uuid(), $4, 'user', 'active', $5, 'email_link', $5)",
+                vec![
+                    email.clone().into(),
+                    shared_pw_hash.clone().into(),
+                    format!("Attendee {i}").into(),
+                    format!("k-nat100-{i}").into(),
+                    now.into(),
+                ],
+            )
+            .await;
+
+            // Simulate 35 seconds of arrival spacing midway so 100 NAT users arrive within the
+            // 1-minute shared-NAT event window (`auth_ip: 120/m, burst=60` = 2 logins/s + 60 burst).
+            if i == 50 {
+                execute(
+                    &ctx,
+                    "UPDATE http_rate_limits SET updated_at = updated_at - interval '35 seconds' WHERE bucket_key LIKE '%:auth_ip'",
+                    vec![],
+                )
+                .await;
+            }
+
+            let boot = request
+                .get("/api/v1/auth/bootstrap")
+                .add_header("X-Forwarded-For", nat_ip)
+                .await;
+            assert_eq!(boot.status_code(), 200, "bootstrap user {i}: {}", boot.text());
+            let set_cookies = crate::support::all_set_cookies(&boot);
+            let pre_id = crate::support::extract_cookie_value(&set_cookies, "eh_csrf_pre").unwrap();
+            let boot_json = json_body(&boot.text());
+            let csrf = boot_json["csrf_token"].as_str().unwrap().to_string();
+
+            let login_resp = request
+                .post("/api/v1/auth/login")
+                .add_header("X-Forwarded-For", nat_ip)
+                .add_header("Origin", crate::support::TEST_ORIGIN)
+                .add_header("Cookie", format!("eh_csrf_pre={pre_id}"))
+                .add_header("X-CSRF-Token", csrf)
+                .json(&json!({ "email": email, "password": TEST_PASSWORD }))
+                .await;
+            assert_eq!(login_resp.status_code(), 200, "login user {i}: {}", login_resp.text());
+        }
+
+        // Single-account brute-force from distributed IPs STILL hits strict auth_login_email (burst=3 -> 4th 429) with Retry-After JSON + header.
+        let _victim = create_user(&ctx, "nat-victim@example.test", TEST_PASSWORD, true).await;
+        for i in 1..=3 {
+            let ip = format!("198.51.100.{}", 10 + i);
+            let resp = guest_post_with_headers(
+                &request,
+                "/api/v1/auth/login",
+                &json!({ "email": "nat-victim@example.test", "password": "WrongPassword123!" }),
+                &[("X-Forwarded-For", &ip)],
+            )
+            .await;
+            assert_eq!(resp.status_code(), 401, "attempt {i}: {}", resp.text());
+        }
+        let blocked = guest_post_with_headers(
+            &request,
+            "/api/v1/auth/login",
+            &json!({ "email": "nat-victim@example.test", "password": "WrongPassword123!" }),
+            &[("X-Forwarded-For", "198.51.100.99")],
+        )
+        .await;
+        assert_eq!(blocked.status_code(), 429, "{}", blocked.text());
+        assert!(blocked.headers().contains_key(header::RETRY_AFTER));
+        let blocked_json = json_body(&blocked.text());
+        assert_eq!(blocked_json["error"], "rate_limited");
+        assert!(blocked_json["errors"]["retry_after_seconds"].as_u64().unwrap_or(0) >= 1);
+
+        // Forgot-password spam from a separate IP exhausts auth_forgot_password_ip (burst=5 -> 6th 429) WITHOUT blocking login from that IP!
+        let spam_ip = "203.0.113.222";
+        for i in 0..5 {
+            let r = guest_post_with_headers(
+                &request,
+                "/api/v1/auth/forgot-password",
+                &json!({ "email": format!("spam-fp-{i}@example.test") }),
+                &[("X-Forwarded-For", spam_ip)],
+            )
+            .await;
+            assert_eq!(r.status_code(), 202, "forgot-pw {i}: {}", r.text());
+        }
+        let fp_429 = guest_post_with_headers(
+            &request,
+            "/api/v1/auth/forgot-password",
+            &json!({ "email": "spam-fp-5@example.test" }),
+            &[("X-Forwarded-For", spam_ip)],
+        )
+        .await;
+        assert_eq!(fp_429.status_code(), 429);
+
+        // Even after hitting auth_forgot_password_ip on spam_ip, normal login & bootstrap on spam_ip still work!
+        let innocent = create_user(&ctx, "innocent-same-nat@example.test", TEST_PASSWORD, true).await;
+        let ok_login = guest_post_with_headers(
+            &request,
+            "/api/v1/auth/login",
+            &json!({ "email": innocent.email, "password": TEST_PASSWORD }),
+            &[("X-Forwarded-For", spam_ip)],
+        )
+        .await;
+        assert_eq!(ok_login.status_code(), 200, "{}", ok_login.text());
+    })
+    .await;
+}

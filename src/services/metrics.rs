@@ -482,5 +482,148 @@ pub fn format_prometheus(
         );
     }
 
+    // Resilient authentication observability (bootstrap, login, CSRF, retries, recovery, 429s)
+    let auth = crate::services::auth_metrics::snapshot();
+
+    push_counter_header(
+        &mut out,
+        "event_platform_auth_bootstrap_total",
+        "Total GET /api/v1/auth/bootstrap outcomes.",
+    );
+    for &(outcome, idx) in &crate::services::auth_metrics::BootstrapMetricOutcome::ALL {
+        let _ = writeln!(
+            out,
+            "event_platform_auth_bootstrap_total{{outcome=\"{outcome}\"}} {}",
+            auth.bootstrap_outcomes[idx]
+        );
+    }
+
+    let _ = writeln!(
+        out,
+        "# HELP event_platform_auth_bootstrap_duration_seconds Auth bootstrap latency histogram in seconds."
+    );
+    let _ = writeln!(
+        out,
+        "# TYPE event_platform_auth_bootstrap_duration_seconds histogram"
+    );
+    for (i, label) in DURATION_BOUND_LABELS.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "event_platform_auth_bootstrap_duration_seconds_bucket{{le=\"{label}\"}} {}",
+            auth.bootstrap_duration.cumulative_buckets[i]
+        );
+    }
+    let _ = writeln!(
+        out,
+        "event_platform_auth_bootstrap_duration_seconds_bucket{{le=\"+Inf\"}} {}",
+        auth.bootstrap_duration.total_count
+    );
+    let _ = writeln!(
+        out,
+        "event_platform_auth_bootstrap_duration_seconds_sum {:.6}",
+        auth.bootstrap_duration.duration_sum_seconds
+    );
+    let _ = writeln!(
+        out,
+        "event_platform_auth_bootstrap_duration_seconds_count {}",
+        auth.bootstrap_duration.total_count
+    );
+
+    push_counter_header(
+        &mut out,
+        "event_platform_auth_login_total",
+        "Total POST /api/v1/auth/login outcomes.",
+    );
+    for &(outcome, idx) in &crate::services::auth_metrics::LoginMetricOutcome::ALL {
+        let _ = writeln!(
+            out,
+            "event_platform_auth_login_total{{outcome=\"{outcome}\"}} {}",
+            auth.login_outcomes[idx]
+        );
+    }
+
+    let _ = writeln!(
+        out,
+        "# HELP event_platform_auth_login_duration_seconds Auth login latency histogram in seconds."
+    );
+    let _ = writeln!(
+        out,
+        "# TYPE event_platform_auth_login_duration_seconds histogram"
+    );
+    for (i, label) in DURATION_BOUND_LABELS.iter().enumerate() {
+        let _ = writeln!(
+            out,
+            "event_platform_auth_login_duration_seconds_bucket{{le=\"{label}\"}} {}",
+            auth.login_duration.cumulative_buckets[i]
+        );
+    }
+    let _ = writeln!(
+        out,
+        "event_platform_auth_login_duration_seconds_bucket{{le=\"+Inf\"}} {}",
+        auth.login_duration.total_count
+    );
+    let _ = writeln!(
+        out,
+        "event_platform_auth_login_duration_seconds_sum {:.6}",
+        auth.login_duration.duration_sum_seconds
+    );
+    let _ = writeln!(
+        out,
+        "event_platform_auth_login_duration_seconds_count {}",
+        auth.login_duration.total_count
+    );
+
+    push_counter_header(
+        &mut out,
+        "event_platform_auth_csrf_initialization_failures_total",
+        "Total CSRF validation and initialization failures by failure reason.",
+    );
+    for &(reason, idx) in &crate::services::auth_metrics::CsrfFailureReason::ALL {
+        let _ = writeln!(
+            out,
+            "event_platform_auth_csrf_initialization_failures_total{{reason=\"{reason}\"}} {}",
+            auth.csrf_failures[idx]
+        );
+    }
+
+    push_counter_header(
+        &mut out,
+        "event_platform_auth_retry_total",
+        "Total client retry attempts observed on safe auth recovery endpoints.",
+    );
+    for &(endpoint, idx) in &crate::services::auth_metrics::RetryEndpointMetric::ALL {
+        let _ = writeln!(
+            out,
+            "event_platform_auth_retry_total{{endpoint=\"{endpoint}\"}} {}",
+            auth.retry_counts[idx]
+        );
+    }
+
+    push_counter_header(
+        &mut out,
+        "event_platform_auth_session_recovery_total",
+        "Total post-failure login attempt reconciliation outcomes on auth bootstrap.",
+    );
+    for &(outcome, idx) in &crate::services::auth_metrics::SessionRecoveryOutcome::ALL {
+        let _ = writeln!(
+            out,
+            "event_platform_auth_session_recovery_total{{outcome=\"{outcome}\"}} {}",
+            auth.session_recoveries[idx]
+        );
+    }
+
+    push_counter_header(
+        &mut out,
+        "event_platform_auth_rate_limited_total",
+        "Total in-process HTTP 429 rate-limit rejections by auth scope.",
+    );
+    for &(scope, idx) in &crate::services::auth_metrics::AuthRateLimitScopeMetric::ALL {
+        let _ = writeln!(
+            out,
+            "event_platform_auth_rate_limited_total{{scope=\"{scope}\"}} {}",
+            auth.rate_limited[idx]
+        );
+    }
+
     out
 }

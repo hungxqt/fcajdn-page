@@ -97,7 +97,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     <button
       ref={ref}
       type={type}
-      disabled={disabled}
+      disabled={disabled || (loading && type === 'submit')}
       {...rest}
       {...sharedProps}
       onClick={handleClick}

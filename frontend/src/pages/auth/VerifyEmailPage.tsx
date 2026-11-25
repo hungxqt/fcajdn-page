@@ -4,8 +4,10 @@ import { Card } from '../../components/ui/Card';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { TextInput } from '../../components/ui/FormFields';
+import { useRateLimitCooldown } from '../../hooks/useRateLimitCooldown';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
+import { guardImeEnterSubmit, presentAuthError } from '../../lib/formGuards';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail } from '../../lib/validation';
 
@@ -20,8 +22,24 @@ export function VerifyEmailPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [resendEmail, setResendEmail] = useState('');
   const [resendError, setResendError] = useState<string | null>(null);
+  const [resendBanner, setResendBanner] = useState<{
+    tone: 'warning' | 'destructive';
+    message: string;
+  } | null>(null);
   const [resending, setResending] = useState(false);
   const [resendSent, setResendSent] = useState(false);
+
+  const submitGuardRef = useRef(false);
+  const mountedRef = useRef(true);
+  const cooldown = useRateLimitCooldown();
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      submitGuardRef.current = false;
+    };
+  }, []);
 
   // React StrictMode runs effects twice in development; the single-use token must only be submitted once.
   const verification = useRef<{ token: string; promise: Promise<void> } | null>(null);
@@ -39,7 +57,9 @@ export function VerifyEmailPage() {
     }
     let active = true;
     verification.current.promise.then(
-      () => { if (active) setStatus('verified'); },
+      () => {
+        if (active) setStatus('verified');
+      },
       (err: unknown) => {
         if (active) {
           setStatus('error');
@@ -54,12 +74,17 @@ export function VerifyEmailPage() {
 
   const handleResend = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitGuardRef.current || cooldown.isCoolingDown) {
+      return;
+    }
     const err = validateEmail(resendEmail);
     if (err) {
       setResendError(err);
       return;
     }
     setResendError(null);
+    setResendBanner(null);
+    submitGuardRef.current = true;
     setResending(true);
     try {
       await apiFetch('/api/v1/auth/resend-verification', {
@@ -67,20 +92,35 @@ export function VerifyEmailPage() {
         body: { email: resendEmail.trim() },
         skipAuthRedirect: true,
       });
+      if (!mountedRef.current) return;
       setResendSent(true);
     } catch (apiErr) {
-      setResendError(getFriendlyErrorMessage(apiErr));
+      if (!mountedRef.current) return;
+      const presented = presentAuthError(apiErr);
+      if (presented.retryAfterSeconds !== null) {
+        cooldown.startCooldown(presented.retryAfterSeconds);
+      }
+      setResendBanner({
+        tone: presented.tone,
+        message: presented.message,
+      });
     } finally {
-      setResending(false);
+      submitGuardRef.current = false;
+      if (mountedRef.current) {
+        setResending(false);
+      }
     }
   };
+
+  const resendBannerMessage =
+    resendBanner && cooldown.isCoolingDown
+      ? `${resendBanner.message} You can retry in ${cooldown.remainingSeconds}s.`
+      : resendBanner?.message;
 
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title text-2xl!">
-          Verify email
-        </h1>
+        <h1 className="page-title text-2xl!">Verify email</h1>
 
         {status === 'verifying' ? (
           <Alert tone="info" className="mt-4">
@@ -108,10 +148,19 @@ export function VerifyEmailPage() {
         ) : null}
 
         {status !== 'verified' && status !== 'verifying' ? (
-          <form className="form-stack mt-6" onSubmit={handleResend} noValidate>
-            <p className="text-sm text-muted m-0!">
-              Did not receive the email, or has the link expired? Enter your registered email to receive a new link.
+          <form
+            className="form-stack mt-6"
+            onSubmit={handleResend}
+            onKeyDown={guardImeEnterSubmit}
+            noValidate
+          >
+            <p className="m-0! text-sm text-muted">
+              Did not receive the email, or has the link expired? Enter your registered email to
+              receive a new link.
             </p>
+            {resendBannerMessage ? (
+              <Alert tone={resendBanner?.tone ?? 'destructive'}>{resendBannerMessage}</Alert>
+            ) : null}
             {resendSent ? (
               <Alert tone="success">
                 If the email exists and is not verified, a new link has been sent.
@@ -120,14 +169,17 @@ export function VerifyEmailPage() {
             <TextInput
               id="resend-email"
               type="email"
+              autoComplete="email"
               label="Email"
               required
               value={resendEmail}
               onChange={(e) => setResendEmail(e.target.value)}
               error={resendError ?? undefined}
             />
-            <Button type="submit" loading={resending}>
-              Resend verification email
+            <Button type="submit" loading={resending} disabled={cooldown.isCoolingDown}>
+              {cooldown.isCoolingDown
+                ? `Wait ${cooldown.remainingSeconds}s`
+                : 'Resend verification email'}
             </Button>
           </form>
         ) : null}

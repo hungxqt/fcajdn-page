@@ -33,7 +33,10 @@ const SUBKEY_DERIVATION_CONTEXT: &[u8] = b"fcaj-http-rl-v1:subkey";
 /// Named rate-limit scopes matching `settings.http_rate_limit.<scope>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RateLimitScope {
+    AuthInitIp,
     AuthIp,
+    AuthRegisterIp,
+    AuthForgotPasswordIp,
     AuthRegisterEmail,
     AuthResendVerificationEmail,
     AuthLoginEmail,
@@ -55,7 +58,10 @@ impl RateLimitScope {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::AuthInitIp => "auth_init_ip",
             Self::AuthIp => "auth_ip",
+            Self::AuthRegisterIp => "auth_register_ip",
+            Self::AuthForgotPasswordIp => "auth_forgot_password_ip",
             Self::AuthRegisterEmail => "auth_register_email",
             Self::AuthResendVerificationEmail => "auth_resend_verification_email",
             Self::AuthLoginEmail => "auth_login_email",
@@ -77,7 +83,10 @@ impl RateLimitScope {
     #[must_use]
     pub const fn rule(self, settings: &HttpRateLimitSettings) -> BucketRule {
         match self {
+            Self::AuthInitIp => settings.auth_init_ip,
             Self::AuthIp => settings.auth_ip,
+            Self::AuthRegisterIp => settings.auth_register_ip,
+            Self::AuthForgotPasswordIp => settings.auth_forgot_password_ip,
             Self::AuthRegisterEmail
             | Self::AuthResendVerificationEmail
             | Self::AuthLoginEmail
@@ -247,6 +256,7 @@ async fn reject_with_metric(
         retry_after_seconds,
         "http request rate limited"
     );
+    crate::services::auth_metrics::record_rate_limited_scope(scope.as_str());
     Ok(RateLimitExceeded {
         scope,
         retry_after_seconds,
@@ -264,18 +274,27 @@ pub async fn check_auth_ip_and_email(
     email: &str,
     email_scope: RateLimitScope,
 ) -> Result<Option<Response>, AppError> {
+    check_scoped_ip_and_email(ctx, ip, email, RateLimitScope::AuthIp, email_scope).await
+}
+
+/// Check an explicit IP bucket `ip_scope`, then per-target-email bucket `email_scope`.
+///
+/// # Errors
+/// Propagates settings or PostgreSQL errors via [`AppError`].
+pub async fn check_scoped_ip_and_email(
+    ctx: &AppContext,
+    ip: RemoteIP,
+    email: &str,
+    ip_scope: RateLimitScope,
+    email_scope: RateLimitScope,
+) -> Result<Option<Response>, AppError> {
     let settings = AppSettings::get(ctx)?;
     if !settings.http_rate_limit.enabled {
         return Ok(None);
     }
-    if let Some(ip_key) = build_ip_bucket_key(&settings, ip, RateLimitScope::AuthIp) {
-        if let Some(resp) = consume_and_handle_rejection(
-            ctx,
-            &ip_key,
-            RateLimitScope::AuthIp,
-            &settings.http_rate_limit,
-        )
-        .await?
+    if let Some(ip_key) = build_ip_bucket_key(&settings, ip, ip_scope) {
+        if let Some(resp) =
+            consume_and_handle_rejection(ctx, &ip_key, ip_scope, &settings.http_rate_limit).await?
         {
             return Ok(Some(resp));
         }
@@ -292,11 +311,23 @@ pub async fn check_auth_ip_and_token(
     ctx: &AppContext,
     ip: RemoteIP,
 ) -> Result<Option<Response>, AppError> {
+    check_scoped_ip_and_token(ctx, ip, RateLimitScope::AuthIp).await
+}
+
+/// Check an explicit outer IP bucket `ip_scope` then `auth_token_ip` (inner).
+///
+/// # Errors
+/// Propagates settings or PostgreSQL errors via [`AppError`].
+pub async fn check_scoped_ip_and_token(
+    ctx: &AppContext,
+    ip: RemoteIP,
+    ip_scope: RateLimitScope,
+) -> Result<Option<Response>, AppError> {
     let settings = AppSettings::get(ctx)?;
     if !settings.http_rate_limit.enabled {
         return Ok(None);
     }
-    for scope in [RateLimitScope::AuthIp, RateLimitScope::AuthTokenIp] {
+    for scope in [ip_scope, RateLimitScope::AuthTokenIp] {
         if let Some(ip_key) = build_ip_bucket_key(&settings, ip, scope) {
             if let Some(resp) =
                 consume_and_handle_rejection(ctx, &ip_key, scope, &settings.http_rate_limit).await?

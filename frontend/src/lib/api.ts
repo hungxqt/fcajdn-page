@@ -1,6 +1,24 @@
+import { ApiError } from './apiError';
 import { clearAvatarCache, isSafeSameOriginApiUrl } from './avatarCache';
-import { clearCsrfToken, ensureCsrfToken, getCachedCsrfToken, setCsrfToken } from './csrf';
+import {
+  advanceSessionCsrfEpoch,
+  clearCsrfToken,
+  ensureCsrfToken,
+  getCachedCsrfToken,
+  getCsrfEpoch,
+  setCsrfToken,
+} from './csrf';
+import {
+  DEFAULT_SAFE_RETRY_CONFIG,
+  computeBackoffDelayMs,
+  isAbortError,
+  parseRetryAfterMs as parseHttpRetryAfterMs,
+  parseRetryAfterSeconds as parseHttpRetryAfterSeconds,
+  sleepWithAbort,
+} from './httpRetry';
 import { purgeLegacyAuthStorage } from './storage';
+
+export { ApiError } from './apiError';
 import type {
   AdminAnnouncementView,
   AdminAuditLogQueryParams,
@@ -105,33 +123,6 @@ import type {
   UserEventRecapView,
 } from '../types/api';
 
-export class ApiError extends Error {
-  status: number;
-  code: string;
-  description: string;
-  errors?: Record<string, unknown>;
-  requestId?: string | null;
-  retryAfterSeconds?: number | null;
-
-  constructor(params: {
-    status: number;
-    code: string;
-    description: string;
-    errors?: Record<string, unknown>;
-    requestId?: string | null;
-    retryAfterSeconds?: number | null;
-  }) {
-    super(params.description || params.code);
-    this.name = 'ApiError';
-    this.status = params.status;
-    this.code = params.code;
-    this.description = params.description;
-    this.errors = params.errors;
-    this.requestId = params.requestId;
-    this.retryAfterSeconds = params.retryAfterSeconds;
-  }
-}
-
 type UnauthorizedHandler = () => void;
 let unauthorizedHandler: UnauthorizedHandler | null = null;
 type AdminMfaRequiredHandler = () => void;
@@ -177,9 +168,11 @@ export interface ApiRequestOptions {
   signal?: AbortSignal;
   /** Skip triggering the global 401 handler (e.g. during login/refresh probes). */
   skipAuthRedirect?: boolean;
-  /** Enable Retry-After backoff on 408 / 429 / 503 (defaults true for GET or idempotent POSTs when set). */
+  /** Enable Retry-After backoff on 408 / 429 / 502 / 503 / 504 (defaults true for GET). */
   retryOnTransient?: boolean;
   maxAttempts?: number;
+  /** Optional per-attempt timeout in milliseconds. */
+  timeoutMs?: number;
 }
 
 function isNonRetryableMutation(method: string, path: string): boolean {
@@ -217,6 +210,12 @@ function isNonRetryableMutation(method: string, path: string): boolean {
     method === 'POST' &&
     (cleanPath === '/api/v1/auth/login' ||
       cleanPath === '/api/v1/auth/login/mfa' ||
+      cleanPath === '/api/v1/auth/passkeys/login/finish' ||
+      cleanPath === '/api/v1/auth/register' ||
+      cleanPath === '/api/v1/auth/resend-verification' ||
+      cleanPath === '/api/v1/auth/forgot-password' ||
+      cleanPath === '/api/v1/auth/reset-password' ||
+      cleanPath === '/api/v1/auth/verify-email' ||
       cleanPath.startsWith('/api/v1/me/mfa/') ||
       /^\/api\/v1\/admin\/events\/[^/]+\/announcements$/.test(cleanPath))
   ) {
@@ -225,7 +224,16 @@ function isNonRetryableMutation(method: string, path: string): boolean {
   return false;
 }
 
-const MAX_RETRY_DELAY_MS = 10_000;
+const SESSION_PROMOTING_PATHS = new Set([
+  '/api/v1/auth/login',
+  '/api/v1/auth/login/mfa',
+  '/api/v1/auth/passkeys/login/finish',
+  '/api/v1/auth/renew',
+  '/api/v1/me/password',
+  '/api/v1/me/mfa/totp/enable',
+  '/api/v1/me/mfa/totp/disable',
+  '/api/v1/me/email-change/confirm',
+]);
 
 function buildUrl(path: string, query?: ApiRequestOptions['query']): string {
   if (!path.startsWith('/api/')) {
@@ -244,38 +252,6 @@ function buildUrl(path: string, query?: ApiRequestOptions['query']): string {
   return qs ? `${path}?${qs}` : path;
 }
 
-function parseRetryAfterMs(header: string | null, attempt: number): number {
-  if (header) {
-    const secs = Number(header);
-    if (Number.isFinite(secs) && secs >= 0) {
-      return Math.min(secs * 1000, MAX_RETRY_DELAY_MS);
-    }
-    const targetMs = Date.parse(header);
-    if (Number.isFinite(targetMs)) {
-      return Math.min(Math.max(0, targetMs - Date.now()), MAX_RETRY_DELAY_MS);
-    }
-  }
-  return Math.min(500 * 2 ** (attempt - 1), MAX_RETRY_DELAY_MS);
-}
-
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new DOMException('Aborted', 'AbortError'));
-      return;
-    }
-    const id = window.setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      window.clearTimeout(id);
-      reject(new DOMException('Aborted', 'AbortError'));
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
-
 async function parseErrorBody(res: Response): Promise<ErrorDetailBody | null> {
   const text = await res.text();
   if (!text) return null;
@@ -286,25 +262,52 @@ async function parseErrorBody(res: Response): Promise<ErrorDetailBody | null> {
   }
 }
 
+function extractBodyRetryAfterSeconds(body: ErrorDetailBody | null): number | null {
+  const val = body?.errors && (body.errors as Record<string, unknown>).retry_after_seconds;
+  if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+    return Math.max(1, Math.ceil(val));
+  }
+  return null;
+}
+
 export async function apiFetch<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
+  const cleanPath = path.replace(/\/+$/, '');
   const url = buildUrl(path, options.query);
   const nonRetryable = isNonRetryableMutation(method, path);
   const canRetry = nonRetryable ? false : (options.retryOnTransient ?? method === 'GET');
   const maxAttempts = nonRetryable ? 1 : Math.max(1, options.maxAttempts ?? (canRetry ? 3 : 1));
   const needsCsrf = STATE_CHANGING_METHODS.has(method);
+  const deadlineAt = canRetry ? Date.now() + DEFAULT_SAFE_RETRY_CONFIG.overallDeadlineMs : null;
   let csrfRetried = false;
 
   let attempt = 1;
   while (attempt <= maxAttempts) {
+    if (options.signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+
+    if (deadlineAt !== null && Date.now() >= deadlineAt) {
+      throw new ApiError({
+        status: 408,
+        code: 'request_timeout',
+        description: 'The request timed out before completing.',
+      });
+    }
+
+    const requestEpoch = getCsrfEpoch();
     const headers: Record<string, string> = {
       Accept: 'application/json',
       ...options.headers,
     };
 
+    if (canRetry && attempt >= 2 && !headers['X-Auth-Attempt']) {
+      headers['X-Auth-Attempt'] = String(attempt);
+    }
+
     if (needsCsrf && !headers['X-CSRF-Token']) {
       const cached = csrfRetried ? null : getCachedCsrfToken();
-      headers['X-CSRF-Token'] = cached ?? (await ensureCsrfToken(csrfRetried));
+      headers['X-CSRF-Token'] = cached ?? (await ensureCsrfToken(csrfRetried, { signal: options.signal }));
     }
 
     let bodyStr: string | undefined;
@@ -312,6 +315,26 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
       headers['Content-Type'] = 'application/json';
       bodyStr = JSON.stringify(options.body);
     }
+
+    const remainingDeadlineMs = deadlineAt !== null ? Math.max(1, deadlineAt - Date.now()) : null;
+    const configuredTimeoutMs =
+      options.timeoutMs ?? (canRetry ? DEFAULT_SAFE_RETRY_CONFIG.attemptTimeoutMs : undefined);
+    const effectiveTimeoutMs =
+      configuredTimeoutMs !== undefined && remainingDeadlineMs !== null
+        ? Math.min(configuredTimeoutMs, remainingDeadlineMs)
+        : (configuredTimeoutMs ?? remainingDeadlineMs ?? undefined);
+
+    const attemptController = new AbortController();
+    let timedOut = false;
+    const onCallerAbort = () => attemptController.abort();
+    options.signal?.addEventListener('abort', onCallerAbort, { once: true });
+    const timeoutId =
+      effectiveTimeoutMs !== undefined
+        ? window.setTimeout(() => {
+            timedOut = true;
+            attemptController.abort();
+          }, effectiveTimeoutMs)
+        : null;
 
     let res: Response;
     try {
@@ -321,23 +344,50 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
         headers,
         body: bodyStr,
         cache: 'no-store',
-        signal: options.signal,
+        signal: attemptController.signal,
       });
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        throw err;
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      options.signal?.removeEventListener('abort', onCallerAbort);
+
+      if (options.signal?.aborted) {
+        throw err instanceof DOMException && err.name === 'AbortError'
+          ? err
+          : new DOMException('Aborted', 'AbortError');
       }
+
+      const timeoutOccurred = timedOut || isAbortError(err);
       if (attempt < maxAttempts && canRetry) {
-        await sleep(parseRetryAfterMs(null, attempt), options.signal);
-        attempt += 1;
-        continue;
+        const delayMs = computeBackoffDelayMs(
+          attempt,
+          DEFAULT_SAFE_RETRY_CONFIG.initialBackoffMs,
+          DEFAULT_SAFE_RETRY_CONFIG.backoffMultiplier,
+          DEFAULT_SAFE_RETRY_CONFIG.jitterMaxMs,
+        );
+        if (deadlineAt === null || Date.now() + delayMs < deadlineAt) {
+          await sleepWithAbort(delayMs, options.signal);
+          attempt += 1;
+          continue;
+        }
       }
+
+      if (timeoutOccurred) {
+        throw new ApiError({
+          status: 408,
+          code: 'request_timeout',
+          description: 'The request timed out before confirmation was received.',
+        });
+      }
+
       throw new ApiError({
         status: 0,
         code: 'network_error',
-        description: 'Could not connect to the server. Check your connection and try again.',
+        description: 'Network connection interrupted. Check your internet connection and try again.',
       });
     }
+
+    if (timeoutId !== null) window.clearTimeout(timeoutId);
+    options.signal?.removeEventListener('abort', onCallerAbort);
 
     if (res.ok) {
       if (res.status === 204) {
@@ -354,39 +404,72 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
         'csrf_token' in parsed &&
         typeof (parsed as { csrf_token?: unknown }).csrf_token === 'string'
       ) {
-        setCsrfToken((parsed as { csrf_token: string }).csrf_token);
+        const nextCsrf = (parsed as { csrf_token: string }).csrf_token;
+        if (nextCsrf.startsWith('a.') && SESSION_PROMOTING_PATHS.has(cleanPath)) {
+          advanceSessionCsrfEpoch(nextCsrf);
+        } else {
+          setCsrfToken(nextCsrf, requestEpoch);
+        }
       }
       return parsed;
     }
 
     const requestId = res.headers.get('x-request-id');
     const retryAfterHeader = res.headers.get('retry-after');
-    const retryAfterSec = retryAfterHeader ? Number(retryAfterHeader) : null;
+    const retryAfterMs = parseHttpRetryAfterMs(retryAfterHeader);
+    const headerRetryAfterSec = parseHttpRetryAfterSeconds(retryAfterHeader);
 
     if (
       canRetry &&
       attempt < maxAttempts &&
-      (res.status === 408 || res.status === 429 || res.status === 503)
+      (res.status === 408 || res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504)
     ) {
-      await sleep(parseRetryAfterMs(retryAfterHeader, attempt), options.signal);
-      attempt += 1;
-      continue;
+      let waitMs: number;
+      if (res.status === 429) {
+        waitMs =
+          retryAfterMs !== null
+            ? retryAfterMs + Math.floor(Math.random() * 150)
+            : computeBackoffDelayMs(attempt, 1000, 2, 300);
+      } else {
+        waitMs =
+          retryAfterMs !== null
+            ? retryAfterMs
+            : computeBackoffDelayMs(
+                attempt,
+                DEFAULT_SAFE_RETRY_CONFIG.initialBackoffMs,
+                DEFAULT_SAFE_RETRY_CONFIG.backoffMultiplier,
+                DEFAULT_SAFE_RETRY_CONFIG.jitterMaxMs,
+              );
+      }
+
+      if (deadlineAt === null || Date.now() + waitMs < deadlineAt) {
+        await sleepWithAbort(waitMs, options.signal);
+        attempt += 1;
+        continue;
+      }
     }
 
     const body = await parseErrorBody(res);
     const code = body?.error || `http_${res.status}`;
     const description = body?.description || `Request failed (${res.status})`;
+    const retryAfterSec = headerRetryAfterSec ?? extractBodyRetryAfterSeconds(body);
 
-    // If a concurrent tab rotated the session cleanly, refresh CSRF once and retry before failing.
+    // Bounded single CSRF recovery retry (never loops indefinitely).
     if (res.status === 403 && code === 'csrf_invalid' && needsCsrf && !csrfRetried) {
       csrfRetried = true;
       clearCsrfToken();
       continue;
     }
 
+    const isPreAuthLoginAttempt =
+      cleanPath === '/api/v1/auth/login' ||
+      cleanPath === '/api/v1/auth/login/mfa' ||
+      cleanPath === '/api/v1/auth/passkeys/login/finish';
+
     if (
       res.status === 401 &&
       !options.skipAuthRedirect &&
+      !isPreAuthLoginAttempt &&
       code !== 'invalid_credentials' &&
       code !== 'invalid_mfa_code'
     ) {
@@ -405,7 +488,7 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
       description,
       errors: body?.errors,
       requestId,
-      retryAfterSeconds: Number.isFinite(retryAfterSec) ? retryAfterSec : null,
+      retryAfterSeconds: retryAfterSec,
     });
   }
 
@@ -426,14 +509,7 @@ function parseRawErrorBody(text: string): ErrorDetailBody | null {
 }
 
 function parseRetryAfterSeconds(header: string | null): number | null {
-  if (!header) return null;
-  const num = Number(header);
-  if (Number.isFinite(num) && num >= 0) return num;
-  const ts = Date.parse(header);
-  if (Number.isFinite(ts)) {
-    return Math.max(0, Math.ceil((ts - Date.now()) / 1000));
-  }
-  return null;
+  return parseHttpRetryAfterSeconds(header);
 }
 
 function extractUploadErrorPayload(
@@ -1609,10 +1685,16 @@ export function beginPasskeyLogin(): Promise<PasskeyAuthenticationOptionsRespons
 
 export function finishPasskeyLogin(
   payload: FinishPasskeyAuthenticationPayload,
+  options?: { attemptId?: string; timeoutMs?: number },
 ): Promise<LoginResponse> {
+  const headers: Record<string, string> | undefined = options?.attemptId
+    ? { 'X-Login-Attempt-Id': options.attemptId }
+    : undefined;
   return apiFetch<LoginResponse>('/api/v1/auth/passkeys/login/finish', {
     method: 'POST',
     body: payload,
+    headers,
+    timeoutMs: options?.timeoutMs ?? 30_000,
     skipAuthRedirect: true,
     retryOnTransient: false,
   });

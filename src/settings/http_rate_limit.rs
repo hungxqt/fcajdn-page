@@ -66,8 +66,20 @@ const fn default_bucket_ttl_seconds() -> i64 {
     1_800
 }
 
+const fn default_auth_init_ip() -> BucketRule {
+    BucketRule::new(300, 100)
+}
+
 const fn default_auth_ip() -> BucketRule {
-    BucketRule::new(60, 20)
+    BucketRule::new(120, 60)
+}
+
+const fn default_auth_register_ip() -> BucketRule {
+    BucketRule::new(30, 10)
+}
+
+const fn default_auth_forgot_password_ip() -> BucketRule {
+    BucketRule::new(20, 5)
 }
 
 const fn default_auth_email() -> BucketRule {
@@ -75,7 +87,7 @@ const fn default_auth_email() -> BucketRule {
 }
 
 const fn default_auth_token_ip() -> BucketRule {
-    BucketRule::new(30, 10)
+    BucketRule::new(60, 20)
 }
 
 const fn default_sensitive_account() -> BucketRule {
@@ -120,8 +132,14 @@ pub struct HttpRateLimitSettings {
     pub purge_batch_size: usize,
     #[serde(default = "default_bucket_ttl_seconds")]
     pub bucket_ttl_seconds: i64,
+    #[serde(default = "default_auth_init_ip")]
+    pub auth_init_ip: BucketRule,
     #[serde(default = "default_auth_ip")]
     pub auth_ip: BucketRule,
+    #[serde(default = "default_auth_register_ip")]
+    pub auth_register_ip: BucketRule,
+    #[serde(default = "default_auth_forgot_password_ip")]
+    pub auth_forgot_password_ip: BucketRule,
     #[serde(default = "default_auth_email")]
     pub auth_email: BucketRule,
     #[serde(default = "default_auth_token_ip")]
@@ -150,7 +168,10 @@ impl Default for HttpRateLimitSettings {
             key_secret: Secret::default(),
             purge_batch_size: default_purge_batch_size(),
             bucket_ttl_seconds: default_bucket_ttl_seconds(),
+            auth_init_ip: default_auth_init_ip(),
             auth_ip: default_auth_ip(),
+            auth_register_ip: default_auth_register_ip(),
+            auth_forgot_password_ip: default_auth_forgot_password_ip(),
             auth_email: default_auth_email(),
             auth_token_ip: default_auth_token_ip(),
             sensitive_account: default_sensitive_account(),
@@ -180,7 +201,11 @@ impl HttpRateLimitSettings {
                 "settings.http_rate_limit.bucket_ttl_seconds must be between {MIN_BUCKET_TTL_SECONDS} and {MAX_BUCKET_TTL_SECONDS}"
             ));
         }
+        self.auth_init_ip.validate("auth_init_ip")?;
         self.auth_ip.validate("auth_ip")?;
+        self.auth_register_ip.validate("auth_register_ip")?;
+        self.auth_forgot_password_ip
+            .validate("auth_forgot_password_ip")?;
         self.auth_email.validate("auth_email")?;
         self.auth_token_ip.validate("auth_token_ip")?;
         self.sensitive_account.validate("sensitive_account")?;
@@ -204,7 +229,11 @@ mod tests {
         let mut s = HttpRateLimitSettings::default();
         assert!(s.enabled);
         assert!(s.enforce_unresolved_ip);
-        assert_eq!(s.auth_ip, BucketRule::new(60, 20));
+        assert_eq!(s.auth_init_ip, BucketRule::new(300, 100));
+        assert_eq!(s.auth_ip, BucketRule::new(120, 60));
+        assert_eq!(s.auth_register_ip, BucketRule::new(30, 10));
+        assert_eq!(s.auth_forgot_password_ip, BucketRule::new(20, 5));
+        assert_eq!(s.auth_token_ip, BucketRule::new(60, 20));
         assert_eq!(s.auth_email, BucketRule::new(5, 3));
         assert_eq!(s.sensitive_account, BucketRule::new(5, 3));
         assert!(s.validate().is_ok());

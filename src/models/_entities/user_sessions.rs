@@ -21,6 +21,7 @@ pub struct Model {
     pub auth_method: String,
     pub device_label: Option<String>,
     pub max_expires_at: DateTimeWithTimeZone,
+    pub login_attempt_hash: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

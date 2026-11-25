@@ -591,6 +591,9 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
     setCsrfToken('csrf-admin');
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/bootstrap' || url === '/api/v1/auth/csrf') {
+        return jsonResponse({ error: 'not_found' }, 404);
+      }
       if (url === '/api/v1/me') {
         return jsonResponse({
           id: 'u-adm',

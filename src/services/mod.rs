@@ -7,6 +7,7 @@ pub mod admin_notifications;
 pub mod admin_users;
 pub mod announcements;
 pub mod auth_email;
+pub mod auth_metrics;
 pub mod avatar_codec;
 pub mod avatars;
 pub mod badges;

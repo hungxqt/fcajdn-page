@@ -200,7 +200,16 @@ settings:
     key_secret: "test-only-http-rate-limit-secret-0123456789"
     purge_batch_size: 10000
     bucket_ttl_seconds: 1800
+    auth_init_ip:
+      per_minute: 10000
+      burst: 10000
     auth_ip:
+      per_minute: 10000
+      burst: 10000
+    auth_register_ip:
+      per_minute: 10000
+      burst: 10000
+    auth_forgot_password_ip:
       per_minute: 10000
       burst: 10000
     auth_email:

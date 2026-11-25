@@ -163,6 +163,24 @@ pub fn is_valid_pre_auth_id(pre_id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// Validate an optional `X-Login-Attempt-Id` header (`16..=64` ASCII `[A-Za-z0-9_-]`) and return
+/// its SHA-256 hex digest for session attempt correlation. Returns `None` if absent or malformed.
+#[must_use]
+pub fn parse_login_attempt_hash(headers: &HeaderMap) -> Option<String> {
+    let raw = headers
+        .get("x-login-attempt-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)?;
+    if !(16..=64).contains(&raw.len())
+        || !raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    Some(crate::services::tokens::hash(raw))
+}
+
 /// Validate `Origin` / `Referer` against the configured set of trusted canonical origins.
 ///
 /// Policy:

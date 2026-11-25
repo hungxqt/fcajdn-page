@@ -940,6 +940,27 @@ pub async fn login_mfa_with_device(
     replaced_session_hash: Option<&str>,
     device_label: Option<&str>,
 ) -> Result<MfaLoginResult, AppError> {
+    login_mfa_with_device_and_attempt(
+        ctx,
+        mfa_challenge_token,
+        code,
+        recovery_code,
+        replaced_session_hash,
+        device_label,
+        None,
+    )
+    .await
+}
+
+pub async fn login_mfa_with_device_and_attempt(
+    ctx: &AppContext,
+    mfa_challenge_token: &str,
+    code: Option<&str>,
+    recovery_code: Option<&str>,
+    replaced_session_hash: Option<&str>,
+    device_label: Option<&str>,
+    login_attempt_hash: Option<&str>,
+) -> Result<MfaLoginResult, AppError> {
     if mfa_challenge_token.trim().is_empty() || mfa_challenge_token.len() > 256 {
         return Err(AppError::validation(
             "mfa_challenge_token",
@@ -1029,12 +1050,13 @@ pub async fn login_mfa_with_device(
         user_sessions::revoke_by_token_hash(&tx, old_hash, user_sessions::REASON_LOGIN_REPLACED)
             .await?;
     }
-    let session = crate::services::identity::issue_session_in_conn_with_meta(
+    let session = crate::services::identity::issue_session_in_conn_with_meta_and_attempt(
         &tx,
         ctx,
         updated_user,
         user_sessions::AUTH_METHOD_PASSWORD_MFA,
         device_label,
+        login_attempt_hash,
     )
     .await?;
     tx.commit().await?;

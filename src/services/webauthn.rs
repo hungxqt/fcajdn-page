@@ -28,7 +28,7 @@ use crate::{
     },
     services::{
         begin_locking_tx,
-        identity::{db_now, issue_session_in_conn_with_meta, LoginResult},
+        identity::{db_now, issue_session_in_conn_with_meta_and_attempt, LoginResult},
     },
     settings::{normalize_origin, AppSettings},
 };
@@ -894,6 +894,25 @@ pub async fn finish_authentication(
     replaced_session_hash: Option<&str>,
     device_label: Option<&str>,
 ) -> Result<LoginResult, AppError> {
+    finish_authentication_with_attempt(
+        ctx,
+        challenge_id,
+        credential,
+        replaced_session_hash,
+        device_label,
+        None,
+    )
+    .await
+}
+
+pub async fn finish_authentication_with_attempt(
+    ctx: &AppContext,
+    challenge_id: Uuid,
+    credential: &AuthenticationCredentialPayload,
+    replaced_session_hash: Option<&str>,
+    device_label: Option<&str>,
+    login_attempt_hash: Option<&str>,
+) -> Result<LoginResult, AppError> {
     if credential.kind != "public-key" || credential.id != credential.raw_id {
         return Err(AppError::InvalidWebAuthnResponse);
     }
@@ -984,12 +1003,13 @@ pub async fn finish_authentication(
         user_sessions::revoke_by_token_hash(&tx, old_hash, user_sessions::REASON_LOGIN_REPLACED)
             .await?;
     }
-    let result = issue_session_in_conn_with_meta(
+    let result = issue_session_in_conn_with_meta_and_attempt(
         &tx,
         ctx,
         updated_user,
         user_sessions::AUTH_METHOD_PASSKEY,
         device_label,
+        login_attempt_hash,
     )
     .await?;
     tx.commit().await?;

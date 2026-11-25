@@ -16,18 +16,21 @@ use crate::{
         user_sessions as session_model,
     },
     services::{
+        auth_metrics::{self, CsrfFailureReason},
         cookies::{self, CookieReadError},
         csrf, tokens,
     },
     settings::{normalize_origin, AppSettings},
 };
 
-const PRE_AUTH_CSRF_PATHS: [&str; 8] = [
+const PRE_AUTH_CSRF_PATHS: [&str; 10] = [
     "/api/v1/auth/register",
     "/api/v1/auth/verify-email",
     "/api/v1/auth/resend-verification",
     "/api/v1/auth/login",
     "/api/v1/auth/login/mfa",
+    "/api/v1/auth/passkeys/login/options",
+    "/api/v1/auth/passkeys/login/finish",
     "/api/v1/auth/forgot-password",
     "/api/v1/auth/reset-password",
     "/api/v1/notification-preferences/unsubscribe",
@@ -44,6 +47,11 @@ pub struct AuthenticatedSession {
 
 fn app_error_response(err: AppError) -> Response {
     loco_rs::Error::from(err).into_response()
+}
+
+fn reject_csrf(reason: CsrfFailureReason) -> Response {
+    auth_metrics::record_csrf_failure(reason);
+    app_error_response(AppError::CsrfInvalid)
 }
 
 fn is_safe_method(method: &Method) -> bool {
@@ -145,12 +153,12 @@ async fn handle_cors(State(ctx): State<AppContext>, req: Request, next: Next) ->
             r.headers_mut().insert(
                 header::ACCESS_CONTROL_ALLOW_HEADERS,
                 HeaderValue::from_static(
-                    "Content-Type, X-CSRF-Token, If-Match, If-None-Match, Upload-Attempt-ID",
+                    "Content-Type, X-CSRF-Token, X-Login-Attempt-Id, X-Auth-Attempt, If-Match, If-None-Match, Upload-Attempt-ID",
                 ),
             );
             r.headers_mut().insert(
                 header::ACCESS_CONTROL_EXPOSE_HEADERS,
-                HeaderValue::from_static("ETag"),
+                HeaderValue::from_static("ETag, Retry-After"),
             );
             r.headers_mut().insert(
                 header::ACCESS_CONTROL_MAX_AGE,
@@ -183,7 +191,7 @@ async fn handle_cors(State(ctx): State<AppContext>, req: Request, next: Next) ->
             );
             resp.headers_mut().insert(
                 header::ACCESS_CONTROL_EXPOSE_HEADERS,
-                HeaderValue::from_static("ETag"),
+                HeaderValue::from_static("ETag, Retry-After"),
             );
         }
     }
@@ -248,6 +256,7 @@ async fn verify_csrf(State(ctx): State<AppContext>, mut req: Request, next: Next
         .auth_session
         .effective_trusted_origins(&settings, &ctx.config);
     if let Err(err) = csrf::validate_origin_or_referer(req.headers(), &trusted_origins) {
+        auth_metrics::record_csrf_failure(CsrfFailureReason::Origin);
         return app_error_response(err);
     }
     let csrf_header = req
@@ -265,7 +274,7 @@ async fn verify_csrf(State(ctx): State<AppContext>, mut req: Request, next: Next
     let pre_csrf_cookie =
         match cookies::read_cookie(req.headers(), &settings.auth_session.csrf_cookie_name) {
             Ok(c) => c,
-            Err(CookieReadError::Duplicate) => return app_error_response(AppError::CsrfInvalid),
+            Err(CookieReadError::Duplicate) => return reject_csrf(CsrfFailureReason::Malformed),
         };
 
     let secret = settings.auth_session.csrf_secret.expose();
@@ -273,11 +282,11 @@ async fn verify_csrf(State(ctx): State<AppContext>, mut req: Request, next: Next
 
     if path == LOGOUT_PATH {
         let Some(tok) = csrf_header.as_deref() else {
-            return app_error_response(AppError::CsrfInvalid);
+            return reject_csrf(CsrfFailureReason::MissingHeader);
         };
         if tok.starts_with("a.") {
             let Some(raw) = session_cookie.as_deref().filter(|v| !v.is_empty()) else {
-                return app_error_response(AppError::CsrfInvalid);
+                return reject_csrf(CsrfFailureReason::SessionBinding);
             };
             let hash = tokens::hash(raw);
             let row = match session_model::find_by_token_hash(&ctx.db, &hash).await {
@@ -285,17 +294,17 @@ async fn verify_csrf(State(ctx): State<AppContext>, mut req: Request, next: Next
                 Err(err) => return app_error_response(err),
             };
             let Some(row) = row else {
-                return app_error_response(AppError::CsrfInvalid);
+                return reject_csrf(CsrfFailureReason::SessionBinding);
             };
             if csrf::verify_session_token(secret, row.pid, tok, ttl).is_err() {
-                return app_error_response(AppError::CsrfInvalid);
+                return reject_csrf(CsrfFailureReason::InvalidMac);
             }
         } else {
             let Some(pre_id) = pre_csrf_cookie.as_deref() else {
-                return app_error_response(AppError::CsrfInvalid);
+                return reject_csrf(CsrfFailureReason::MissingCookie);
             };
             if csrf::verify_pre_auth_token(secret, pre_id, tok, ttl).is_err() {
-                return app_error_response(AppError::CsrfInvalid);
+                return reject_csrf(CsrfFailureReason::InvalidMac);
             }
         }
         return next.run(req).await;
@@ -303,11 +312,11 @@ async fn verify_csrf(State(ctx): State<AppContext>, mut req: Request, next: Next
 
     if PRE_AUTH_CSRF_PATHS.contains(&path.as_str()) {
         let Some(tok) = csrf_header.as_deref() else {
-            return app_error_response(AppError::CsrfInvalid);
+            return reject_csrf(CsrfFailureReason::MissingHeader);
         };
         if tok.starts_with("a.") {
             let Some(raw) = session_cookie.as_deref().filter(|v| !v.is_empty()) else {
-                return app_error_response(AppError::CsrfInvalid);
+                return reject_csrf(CsrfFailureReason::SessionBinding);
             };
             let hash = tokens::hash(raw);
             let active =
@@ -316,19 +325,19 @@ async fn verify_csrf(State(ctx): State<AppContext>, mut req: Request, next: Next
                     Err(err) => return app_error_response(err),
                 };
             let Some((session, user)) = active else {
-                return app_error_response(AppError::CsrfInvalid);
+                return reject_csrf(CsrfFailureReason::SessionBinding);
             };
             if csrf::verify_session_token(secret, session.pid, tok, ttl).is_err() {
-                return app_error_response(AppError::CsrfInvalid);
+                return reject_csrf(CsrfFailureReason::InvalidMac);
             }
             req.extensions_mut()
                 .insert(AuthenticatedSession { session, user });
         } else {
             let Some(pre_id) = pre_csrf_cookie.as_deref() else {
-                return app_error_response(AppError::CsrfInvalid);
+                return reject_csrf(CsrfFailureReason::MissingCookie);
             };
             if csrf::verify_pre_auth_token(secret, pre_id, tok, ttl).is_err() {
-                return app_error_response(AppError::CsrfInvalid);
+                return reject_csrf(CsrfFailureReason::InvalidMac);
             }
         }
         return next.run(req).await;
@@ -343,7 +352,7 @@ async fn verify_csrf(State(ctx): State<AppContext>, mut req: Request, next: Next
         Some("") => app_error_response(AppError::Unauthorized),
         Some(raw) => {
             let Some(tok) = csrf_header.as_deref() else {
-                return app_error_response(AppError::CsrfInvalid);
+                return reject_csrf(CsrfFailureReason::MissingHeader);
             };
             let hash = tokens::hash(raw);
             let active =
@@ -355,7 +364,7 @@ async fn verify_csrf(State(ctx): State<AppContext>, mut req: Request, next: Next
                 return app_error_response(AppError::Unauthorized);
             };
             if csrf::verify_session_token(secret, session.pid, tok, ttl).is_err() {
-                return app_error_response(AppError::CsrfInvalid);
+                return reject_csrf(CsrfFailureReason::InvalidMac);
             }
             req.extensions_mut()
                 .insert(AuthenticatedSession { session, user });

@@ -95,15 +95,19 @@ describe('Phase 3 application shell', () => {
 
   it('lists the current destinations in the mobile menu and no longer offers the talk link', async () => {
     setCsrfToken('csrf-menu');
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
-      new Response(
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/bootstrap' || url === '/api/v1/auth/csrf') {
+        return new Response('{}', { status: 404 });
+      }
+      return new Response(
         JSON.stringify({
           id: 'user-9', email: 'm@example.com', name: 'Menu Member', role: 'user', status: 'active',
           email_verified: true, created_at: '2026-11-01T00:00:00Z', avatar: null,
         }),
         { status: 200 },
-      ),
-    );
+      );
+    });
     const user = userEvent.setup();
     renderShell();
     await user.click(await screen.findByRole('button', { name: 'Open navigation menu' }));
@@ -145,8 +149,12 @@ describe('Phase 3 application shell', () => {
 
   it('keeps My events in the account menu and marks the bottom My events link on its routes', async () => {
     setCsrfToken('csrf-user');
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/bootstrap' || url === '/api/v1/auth/csrf') {
+        return new Response('{}', { status: 404 });
+      }
+      return new Response(
         JSON.stringify({
           id: 'user-1',
           email: 'user@example.com',
@@ -158,8 +166,8 @@ describe('Phase 3 application shell', () => {
           avatar: null,
         }),
         { status: 200 },
-      ),
-    );
+      );
+    });
 
     renderShell('/me');
     expect(await screen.findByRole('button', { name: 'Open account menu' })).toBeInTheDocument();
@@ -170,8 +178,12 @@ describe('Phase 3 application shell', () => {
 
   it('shows the QR shortcut in the admin mobile header', async () => {
     setCsrfToken('csrf-admin');
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/auth/bootstrap' || url === '/api/v1/auth/csrf') {
+        return new Response('{}', { status: 404 });
+      }
+      return new Response(
         JSON.stringify({
           id: 'admin-1',
           email: 'admin@example.com',
@@ -183,8 +195,8 @@ describe('Phase 3 application shell', () => {
           avatar: null,
         }),
         { status: 200 },
-      ),
-    );
+      );
+    });
 
     renderShell('/admin/events');
 

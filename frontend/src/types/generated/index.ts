@@ -58,6 +58,7 @@ export type { AttendeeBrief } from './AttendeeBrief';
 export type { AttendeeSummaryView } from './AttendeeSummaryView';
 export type { AttendeeView } from './AttendeeView';
 export type { AttendeesListResponse } from './AttendeesListResponse';
+export type { AuthBootstrapResponse } from './AuthBootstrapResponse';
 export type { AvatarUploadStatusView } from './AvatarUploadStatusView';
 export type { AvatarView } from './AvatarView';
 export type { BatchReviewItemResultView } from './BatchReviewItemResultView';

@@ -22,9 +22,10 @@ use event_platform::{
             AdminAnnouncementView, AnnouncementDeliveryView, ParticipantAnnouncementView,
         },
         auth::{
-            CsrfTokenResponse, LoginOutcomeResponse, LoginResponse, MessageResponse,
-            PasskeyAuthenticationOptionsResponse, PasskeyRegistrationOptionsResponse,
-            SessionRenewResponse, TotpEnableResponse, TotpSetupResponse,
+            AuthBootstrapResponse, CsrfTokenResponse, LoginOutcomeResponse, LoginResponse,
+            MessageResponse, PasskeyAuthenticationOptionsResponse,
+            PasskeyRegistrationOptionsResponse, SessionRenewResponse, TotpEnableResponse,
+            TotpSetupResponse,
         },
         certificates::{CertificateOwnerView, CertificatePublicView},
         check_ins::{
@@ -136,6 +137,7 @@ fn export_bindings() {
     export_type::<CursorListResponse<()>>(&cfg, &mut expected_files);
 
     // views::auth
+    export_type::<AuthBootstrapResponse>(&cfg, &mut expected_files);
     export_type::<CsrfTokenResponse>(&cfg, &mut expected_files);
     export_type::<LoginResponse>(&cfg, &mut expected_files);
     export_type::<LoginOutcomeResponse>(&cfg, &mut expected_files);
