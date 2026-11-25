@@ -1,0 +1,116 @@
+name: Cache warm
+
+# Why this workflow exists
+# ------------------------
+# CI (ci.yaml) runs on pull_request only, so main never saves a Rust cache. A pull request can
+# restore caches from its own ref and from main only, so the first run of every new pull request
+# missed the `rust-tests` and `clippy` caches and compiled all dependencies again in each job.
+# This workflow builds the same artefacts on main and saves them there, where every pull request
+# can restore them. It compiles only; it runs no tests and needs no service containers.
+#
+# KEEP IN SYNC WITH ci.yaml
+# -------------------------
+# Swatinem/rust-cache builds its key from the shared key (or the job id), the runner OS, a hash of
+# the rustc version plus every CARGO*/CC*/CFLAGS*/CXX*/CMAKE*/RUST* variable in effect, and a hash
+# of Cargo.toml/Cargo.lock/rust-toolchain/.cargo/config.toml. A pull request only gets a hit when
+# every part is identical. So, compared with the matching job in ci.yaml, keep identical:
+#   - the workflow-level and job-level `env` (CARGO_TERM_COLOR, CARGO_PROFILE_*_DEBUG, ...);
+#   - the toolchain step (same action SHA, same `toolchain`, no extra components that change rustc);
+#   - the rust-cache step (same SHA, same prefix-key / shared-key / key / env-vars inputs).
+#   warm-rust-tests  <->  ci.yaml job `test-mod-rest` (shard B, the shard that saves rust-tests)
+#   warm-clippy      <->  ci.yaml job `clippy`
+# After changing either file, compare the "Cache key" lines in both runs' rust-cache logs.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - "**/Cargo.toml"
+      - rust-toolchain
+      - rust-toolchain.toml
+      - ".cargo/**"
+      - .github/workflows/cache-warm.yml
+      # ci.yaml defines the env and the rust-cache inputs that make up the key.
+      - .github/workflows/ci.yaml
+  # GitHub evicts caches that are not used for 7 days. A weekly run restores (and so touches) them,
+  # or saves them again if they were evicted.
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Same as ci.yaml.
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  warm-rust-tests:
+    name: Warm rust-tests cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    # Same job env as ci.yaml `test-mod-rest`. Only the CARGO_* entries reach the cache key; the rest
+    # is copied so the two blocks can be compared line by line. Nothing here connects to them.
+    env:
+      DATABASE_URL: postgres://loco:loco@localhost:5432/event_platform_test
+      TEST_QUEUE_DATABASE_URL: postgres://loco:loco@localhost:5432/event_platform_test_queue
+      MAILPIT_API_URL: http://localhost:8025
+      STORAGE_BUCKET: event-platform-test
+      STORAGE_REGION: us-east-1
+      STORAGE_ENDPOINT: http://127.0.0.1:9000
+      STORAGE_ACCESS_KEY_ID: minioadmin
+      STORAGE_SECRET_ACCESS_KEY: minioadmin
+      TEST_DB_METRICS_FILE: /tmp/test-db-metrics.tsv
+      # Keep these identical to the test shards in ci.yaml: rust-cache puts CARGO_* variables into its cache key.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.95.0"
+      - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
+        with:
+          shared-key: rust-tests
+      # Builds every test target the three shards run (tests/mod.rs, tests_e2e, ts_bindings, lib and
+      # bin unit tests) with the same profile and features. The shards pass no --features flags.
+      - name: Compile all test targets
+        run: cargo test --workspace --all-targets --locked --no-run
+
+  warm-clippy:
+    name: Warm clippy cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    # ci.yaml `clippy` has no job-level env.
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.95.0"
+          components: clippy
+      # ci.yaml `clippy` sets no shared-key, so its key uses the job id: v0-rust-clippy-<OS>-...
+      # This job's id is warm-clippy, so `shared-key: clippy` is needed to produce that same key.
+      - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
+        with:
+          shared-key: clippy
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # ci.yaml `clippy` also runs `cargo test --test ts_bindings` before its cache is saved, so its
+      # cache holds those test artefacts too. Build them here; otherwise a pull request gets an exact
+      # hit, skips saving, and compiles them on every run.
+      - name: Compile ts_bindings test (as in ci.yaml clippy)
+        run: cargo test --test ts_bindings --no-run
