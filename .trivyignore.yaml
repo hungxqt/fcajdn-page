@@ -46,3 +46,6 @@ vulnerabilities:
   - id: CVE-2026-107494
     expired_at: 2027-02-16
     statement: "Debian bookworm openssl/libssl3 3.0.22-1~deb12u2 is vulnerable with no fixed package in any suite (upstream fixes only on 3.5/4.0/master); libssl3 is pulled in solely by ca-certificates, event_platform-cli links no OpenSSL (rustls + aws-lc-rs, no openssl-sys) and never uses the OpenSSL QUIC stack."
+  - id: CVE-2026-124851
+    expired_at: 2027-02-23
+    statement: "Debian bookworm zstd/libzstd1 1.5.4+dfsg2-5 has no fixed package (Trivy status: affected); libzstd1 ships only as a base-image dependency of apt/dpkg tooling, event_platform-cli links no zstd (no zstd/zstd-sys crate in Cargo.lock) and the runtime never decompresses untrusted zstd input."
