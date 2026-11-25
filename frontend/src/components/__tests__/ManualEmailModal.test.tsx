@@ -142,6 +142,23 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
       if (url.endsWith('/api/v1/admin/emails/preview')) {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         previewCalls.push(body);
+        const variantDecision =
+          typeof body.variant === 'object' && body.variant !== null
+            ? (body.variant as { decision?: string }).decision
+            : undefined;
+        if (body.email_type === 'attendee_application_reviewed' && variantDecision === 'approved') {
+          return jsonResponse({
+            email_type: 'attendee_application_reviewed',
+            family: 'event_notification',
+            subject: '[TEST] Your registration result: Rust Workshop',
+            text: 'Demo Ticket ID: DEMO-NOTV-ALID-QR00-PRVW',
+            html: '<div>Demo Ticket ID: DEMO-NOTV-ALID-QR00-PRVW</div>',
+            preview_qr_ticket_id: 'DEMO-NOTV-ALID-QR00-PRVW',
+            preview_qr_payload: 'PREVIEW-NOT-A-VALID-TICKET',
+            preview_qr_png_base64:
+              'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+          });
+        }
         return jsonResponse({
           email_type: String(body.email_type),
           family: 'event_notification',
@@ -286,6 +303,34 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
       await screen.findByText('<p style="color:red">Không thực thi inline HTML</p>'),
     ).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
+
+    // Approved preview with demo QR renders PNG via Blob URL and keeps [style] empty
+    const origCreateObjectUrl = URL.createObjectURL;
+    const origRevokeObjectUrl = URL.revokeObjectURL;
+    const createdBlobUrls: string[] = [];
+    URL.createObjectURL = vi.fn(() => {
+      const url = 'blob:http://localhost/demo-qr';
+      createdBlobUrls.push(url);
+      return url;
+    });
+    URL.revokeObjectURL = vi.fn();
+    try {
+      fireEvent.change(previewTypeSelect, { target: { value: 'attendee_application_reviewed' } });
+      fireEvent.change(screen.getByLabelText(/Review decision/i), {
+        target: { value: 'approved' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Preview template/i }));
+      const qrImg = await screen.findByAltText('Demonstration check-in QR preview');
+      expect(qrImg).toHaveAttribute('src', 'blob:http://localhost/demo-qr');
+      expect(screen.getByText('DEMO-NOTV-ALID-QR00-PRVW')).toBeInTheDocument();
+      expect(createdBlobUrls.length).toBeGreaterThanOrEqual(1);
+      expect(container.querySelector('[style]')).toBeNull();
+    } finally {
+      URL.createObjectURL = origCreateObjectUrl;
+      URL.revokeObjectURL = origRevokeObjectUrl;
+    }
+
+    fireEvent.change(previewTypeSelect, { target: { value: 'speaker_submission_reviewed' } });
 
     // Send test email
     fireEvent.change(screen.getByLabelText(/Email to receive the test/i), {

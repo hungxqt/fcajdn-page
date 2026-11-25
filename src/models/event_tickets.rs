@@ -209,6 +209,59 @@ impl Model {
         )
     }
 
+    /// Evaluate live admission eligibility from primitive field values at `now`.
+    ///
+    /// Shared by [`Self::evaluate_live_eligibility`] and email notification recheck so
+    /// ticket eligibility rules stay identical across API checks and async email delivery.
+    ///
+    /// # Errors
+    /// Returns `AppError::Internal` if stored `users.status` or `events.status` holds a corrupt value.
+    pub fn evaluate_live_eligibility_parts(
+        participation_type: &str,
+        participation_status: &str,
+        event_status: &str,
+        event_ends_at: DateTimeWithTimeZone,
+        account_status: &str,
+        now: DateTime<Utc>,
+    ) -> Result<TicketEligibility, AppError> {
+        let parsed_account: AccountStatus = account_status.parse()?;
+        if parsed_account != AccountStatus::Active {
+            return Ok(TicketEligibility::Ineligible(
+                TicketBlockedReason::ParticipantSuspended,
+            ));
+        }
+        let admissible = matches!(
+            (participation_type, participation_status),
+            ("attendee", "registered") | ("speaker", "approved") | ("co_speaker", "approved")
+        );
+        if !admissible {
+            return Ok(TicketEligibility::Ineligible(
+                TicketBlockedReason::ParticipationIneligible,
+            ));
+        }
+        let parsed_event: EventStatus = event_status.parse()?;
+        match parsed_event {
+            EventStatus::Cancelled => Ok(TicketEligibility::Ineligible(
+                TicketBlockedReason::EventCancelled,
+            )),
+            EventStatus::Completed => Ok(TicketEligibility::Ineligible(
+                TicketBlockedReason::EventCompleted,
+            )),
+            EventStatus::Draft => Ok(TicketEligibility::Ineligible(
+                TicketBlockedReason::EventNotPublished,
+            )),
+            EventStatus::Published => {
+                if now >= event_ends_at.to_utc() {
+                    Ok(TicketEligibility::Ineligible(
+                        TicketBlockedReason::EventEnded,
+                    ))
+                } else {
+                    Ok(TicketEligibility::Eligible)
+                }
+            }
+        }
+    }
+
     /// Evaluate live eligibility of a participation/event/user triple at `now`.
     ///
     /// Shared by owner ticket display (`API-70`) and transactional check-in admission (`API-71`).
@@ -221,36 +274,14 @@ impl Model {
         participant: &users::Model,
         now: DateTime<Utc>,
     ) -> Result<TicketEligibility, AppError> {
-        if participant.account_status()? != AccountStatus::Active {
-            return Ok(TicketEligibility::Ineligible(
-                TicketBlockedReason::ParticipantSuspended,
-            ));
-        }
-        if !Self::is_admissible_participation(participation) {
-            return Ok(TicketEligibility::Ineligible(
-                TicketBlockedReason::ParticipationIneligible,
-            ));
-        }
-        match event.status_enum()? {
-            EventStatus::Cancelled => Ok(TicketEligibility::Ineligible(
-                TicketBlockedReason::EventCancelled,
-            )),
-            EventStatus::Completed => Ok(TicketEligibility::Ineligible(
-                TicketBlockedReason::EventCompleted,
-            )),
-            EventStatus::Draft => Ok(TicketEligibility::Ineligible(
-                TicketBlockedReason::EventNotPublished,
-            )),
-            EventStatus::Published => {
-                if now >= event.ends_at.to_utc() {
-                    Ok(TicketEligibility::Ineligible(
-                        TicketBlockedReason::EventEnded,
-                    ))
-                } else {
-                    Ok(TicketEligibility::Eligible)
-                }
-            }
-        }
+        Self::evaluate_live_eligibility_parts(
+            &participation.participation_type,
+            &participation.status,
+            &event.status,
+            event.ends_at,
+            &participant.status,
+            now,
+        )
     }
 
     /// Issue or return the existing durable ticket for an eligible participation inside `tx`.

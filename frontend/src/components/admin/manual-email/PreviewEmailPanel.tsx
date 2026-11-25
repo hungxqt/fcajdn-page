@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { useEffect, useMemo, type RefObject } from 'react';
 import { Eye, MailCheck } from 'lucide-react';
 import { Alert } from '../../ui/Alert';
 import { Button } from '../../ui/Button';
@@ -10,6 +10,15 @@ import { EmailTypeOptgroups } from './EmailTypeOptgroups';
 import { SearchableEntityPicker } from './SearchableEntityPicker';
 import type { ManualEmailModalController } from './useManualEmailModal';
 
+function decodeBase64PngBlob(base64Png: string): Blob {
+  const binary = window.atob(base64Png);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: 'image/png' });
+}
+
 export function PreviewEmailPanel({
   controller: c,
   testEmailRef,
@@ -17,6 +26,23 @@ export function PreviewEmailPanel({
   controller: ManualEmailModalController;
   testEmailRef: RefObject<HTMLInputElement | null>;
 }) {
+  const previewQrBase64 = c.previewResult?.preview_qr_png_base64 ?? null;
+  const previewQrBlobUrl = useMemo(() => {
+    if (!previewQrBase64 || typeof URL.createObjectURL !== 'function') {
+      return null;
+    }
+    return URL.createObjectURL(decodeBase64PngBlob(previewQrBase64));
+  }, [previewQrBase64]);
+
+  useEffect(() => {
+    if (!previewQrBlobUrl || typeof URL.revokeObjectURL !== 'function') {
+      return undefined;
+    }
+    return () => {
+      URL.revokeObjectURL(previewQrBlobUrl);
+    };
+  }, [previewQrBlobUrl]);
+
   return (
     <div role="tabpanel" className="flex flex-col gap-4">
       <Alert tone="info" title="Safe preview &amp; test send mode">
@@ -164,6 +190,33 @@ export function PreviewEmailPanel({
               <code>{c.previewTab === 'text' ? c.previewResult.text : c.previewResult.html}</code>
             </pre>
           </div>
+
+          {c.previewResult.preview_qr_ticket_id ? (
+            <Card compact>
+              <div className="flex flex-wrap items-center gap-4">
+                {previewQrBlobUrl ? (
+                  <img
+                    src={previewQrBlobUrl}
+                    alt="Demonstration check-in QR preview"
+                    className="h-28 w-28 border border-border bg-white p-1"
+                  />
+                ) : null}
+                <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+                  <span className="font-semibold text-foreground">
+                    Demo QR preview (invalid for real check-in)
+                  </span>
+                  <span>
+                    Ticket ID: <code>{c.previewResult.preview_qr_ticket_id}</code>
+                  </span>
+                  {c.previewResult.preview_qr_payload ? (
+                    <span>
+                      QR payload: <code>{c.previewResult.preview_qr_payload}</code>
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            </Card>
+          ) : null}
         </div>
       ) : null}
 

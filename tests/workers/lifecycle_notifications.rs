@@ -128,6 +128,17 @@ async fn seed_submission(w: &World, user_id: i64, status: &str, title: &str) -> 
         ),
     )
     .await;
+    if status == "approved" {
+        sql(
+            &w.ctx,
+            &format!(
+                "INSERT INTO event_tickets (pid, participation_id, ticket_code, issued_at, created_at, updated_at) \
+                 VALUES (gen_random_uuid(), {part_id}, upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 20)), now(), now(), now()) \
+                 ON CONFLICT DO NOTHING"
+            ),
+        )
+        .await;
+    }
     (part_id, sub_id)
 }
 
@@ -557,6 +568,18 @@ async fn v16_email_ownership_policy_enforced_at_dispatch_and_recheck_for_lifecyc
             &w.ctx,
             &format!(
                 "UPDATE event_participations SET status = 'approved' WHERE user_id = {}",
+                manual.id
+            ),
+        )
+        .await;
+        sql(
+            &w.ctx,
+            &format!(
+                "INSERT INTO event_tickets (pid, participation_id, ticket_code, issued_at, created_at, updated_at) \
+                 SELECT gen_random_uuid(), id, upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 20)), now(), now(), now() \
+                 FROM event_participations \
+                 WHERE user_id = {} AND participation_type = 'speaker' AND status = 'approved' \
+                 ON CONFLICT DO NOTHING",
                 manual.id
             ),
         )

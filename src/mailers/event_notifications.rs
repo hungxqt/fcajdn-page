@@ -9,14 +9,15 @@
 // The statics hold embedded template directories and follow the starter's naming.
 #![allow(non_upper_case_globals)]
 
+use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use chrono::DateTime;
 use include_dir::{include_dir, Dir};
 use lettre::{
     message::{
-        header::{self, HeaderName, HeaderValue},
-        MultiPart,
+        header::{self, ContentType, HeaderName, HeaderValue},
+        Attachment, Body, MultiPart, SinglePart,
     },
     transport::smtp::{authentication::Credentials, extension::ClientId},
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
@@ -37,7 +38,10 @@ use crate::{
         email_notifications::{ApplicationDecision, SpeakerReviewDecision},
         event_announcements::AnnouncementAudience,
     },
-    services::unsubscribe_tokens,
+    services::{
+        ticket_qr::{RenderedQrPng, QR_INLINE_CONTENT_TYPE, QR_INLINE_FILENAME},
+        unsubscribe_tokens,
+    },
     settings::AppSettings,
 };
 
@@ -97,20 +101,123 @@ impl ExtraMailHeaders {
     }
 }
 
-/// Rendered email plus optional RFC 8058 extra transport headers.
-#[derive(Debug, Clone)]
+/// An inline binary resource embedded into a multipart/related MIME email (`cid:<content_id>`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct InlineEmailResource {
+    pub content_id: String,
+    pub content_type: String,
+    pub filename: Option<String>,
+    bytes: Vec<u8>,
+}
+
+impl InlineEmailResource {
+    /// Construct an inline MIME resource whose raw bytes are redacted from `Debug` logs.
+    #[must_use]
+    pub fn new(
+        content_id: impl Into<String>,
+        content_type: impl Into<String>,
+        filename: Option<String>,
+        bytes: Vec<u8>,
+    ) -> Self {
+        Self {
+            content_id: content_id.into(),
+            content_type: content_type.into(),
+            filename,
+            bytes,
+        }
+    }
+
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl fmt::Debug for InlineEmailResource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InlineEmailResource")
+            .field("content_id", &self.content_id)
+            .field("content_type", &self.content_type)
+            .field("filename", &self.filename)
+            .field("byte_len", &self.bytes.len())
+            .finish()
+    }
+}
+
+/// Ticket QR display configuration for approval emails.
+#[derive(Debug, Clone, Copy)]
+pub enum ApprovalQrDisplay<'a> {
+    /// Production SMTP delivery: inline MIME image part (`cid:<content_id>`) + canonical Ticket ID.
+    InlineCid {
+        ticket_id_display: &'a str,
+        content_id: &'a str,
+        width_px: &'a str,
+        height_px: &'a str,
+    },
+    /// Safe admin preview (`API-103`): no `cid:` or `data:` URI; renders demo placeholder box & ID.
+    PreviewPlaceholder {
+        ticket_id_display: &'a str,
+        demo_qr_payload: &'a str,
+    },
+}
+
+/// Rendered inline QR asset attached to an approval outbound email.
+#[derive(Clone)]
+pub struct RenderedApprovalQr {
+    pub content_id: String,
+    pub ticket_id_display: String,
+    pub png: RenderedQrPng,
+}
+
+impl fmt::Debug for RenderedApprovalQr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RenderedApprovalQr")
+            .field("content_id", &self.content_id)
+            .field("png", &self.png)
+            .finish()
+    }
+}
+
+/// Rendered email plus optional RFC 8058 extra transport headers and inline MIME resources.
+///
+/// Custom `Debug` intentionally redacts `email` text/HTML bodies and inline binary bytes so
+/// debug logs never expose ticket codes or rendered QR payloads.
+#[derive(Clone)]
 pub struct OutboundEmail {
     pub email: Email,
     pub extra_headers: ExtraMailHeaders,
+    pub inline_resources: Vec<InlineEmailResource>,
+}
+
+impl fmt::Debug for OutboundEmail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OutboundEmail")
+            .field("to", &self.email.to)
+            .field("subject", &self.email.subject)
+            .field("has_extra_headers", &(!self.extra_headers.is_empty()))
+            .field("inline_resources", &self.inline_resources)
+            .finish()
+    }
 }
 
 impl OutboundEmail {
-    /// Wrap a transactional or operational email with no RFC 8058 extra headers.
+    /// Wrap a transactional or operational email with no RFC 8058 extra headers or inline parts.
     #[must_use]
     pub fn plain(email: Email) -> Self {
         Self {
             email,
             extra_headers: ExtraMailHeaders::default(),
+            inline_resources: Vec::new(),
+        }
+    }
+
+    /// Wrap an email with inline MIME resources (e.g., approval ticket QR PNGs).
+    #[must_use]
+    pub fn with_inline_resources(email: Email, inline_resources: Vec<InlineEmailResource>) -> Self {
+        Self {
+            email,
+            extra_headers: ExtraMailHeaders::default(),
+            inline_resources,
         }
     }
 }
@@ -183,6 +290,7 @@ pub struct AttendeeApplicationReviewedMail<'a> {
     pub venue_name: Option<&'a str>,
     pub venue_address: Option<&'a str>,
     pub decision: ApplicationDecision,
+    pub qr: Option<ApprovalQrDisplay<'a>>,
 }
 
 /// Transactional "speaker submission received" email (Wave 1 Feature 1).
@@ -205,6 +313,7 @@ pub struct SpeakerSubmissionReviewedMail<'a> {
     pub to: &'a str,
     pub recipient_name: &'a str,
     pub email_pid: Uuid,
+    pub event_pid: Uuid,
     pub event_title: &'a str,
     pub topic_title: &'a str,
     pub decision: SpeakerReviewDecision,
@@ -213,6 +322,7 @@ pub struct SpeakerSubmissionReviewedMail<'a> {
     pub materials_closes_at: Option<DateTimeWithTimeZone>,
     pub timezone: &'a str,
     pub submission_pid: Uuid,
+    pub qr: Option<ApprovalQrDisplay<'a>>,
 }
 
 /// Transactional "speaker submission revoked" email (Wave 2 Finding 10, `API-98`).
@@ -451,6 +561,7 @@ impl EventNotificationMailer {
                 )),
                 list_unsubscribe_post: Some("List-Unsubscribe=One-Click".to_string()),
             },
+            inline_resources: Vec::new(),
         })
     }
 
@@ -465,7 +576,8 @@ impl EventNotificationMailer {
         Self::build_event_published_outbound(settings, input).map(|outbound| outbound.email)
     }
 
-    /// Deliver a prepared notification email, preserving RFC 8058 headers over SMTP.
+    /// Deliver a prepared notification email, preserving RFC 8058 headers and inline MIME parts
+    /// over SMTP.
     ///
     /// # Errors
     /// Propagates Loco mailer / `lettre` address, message build, or SMTP transport errors.
@@ -473,20 +585,20 @@ impl EventNotificationMailer {
         ctx: &AppContext,
         outbound: &OutboundEmail,
     ) -> loco_rs::Result<()> {
-        if outbound.extra_headers.is_empty() {
+        if outbound.extra_headers.is_empty() && outbound.inline_resources.is_empty() {
             return Self::deliver_now(ctx, &outbound.email).await;
         }
         if ctx.mailer.is_none() {
             return Self::deliver_now(ctx, &outbound.email).await;
         }
-        let msg = build_lettre_message(&outbound.email, &outbound.extra_headers)?;
+        let msg = build_lettre_outbound_message(outbound)?;
         if let Some(smtp_cfg) = active_smtp_config(ctx) {
             let transport = cached_smtp_transport(ctx, smtp_cfg)?;
             transport.send(msg).await?;
             return Ok(());
         }
-        // Loco 1.3.1 keeps `EmailTransport` inside a private module, so stub deliveries go through
-        // `Mailer::deliver_now` after validating `build_lettre_message` with RFC 8058 headers.
+        // Loco 1.3.1 keeps `EmailTransport` inside a private module, so non-SMTP stub deliveries
+        // still validate `build_lettre_outbound_message` before delegating to `Mailer::deliver_now`.
         Self::deliver_now(ctx, &outbound.email).await
     }
 
@@ -528,12 +640,13 @@ impl EventNotificationMailer {
     /// Render the transactional `attendee_application_reviewed` mail (design 10.15).
     ///
     /// # Errors
-    /// `AppError::Internal` when a template fails to render.
+    /// `AppError::Internal` when a template fails to render or QR options conflict with rejection.
     pub fn build_attendee_application_reviewed(
         settings: &AppSettings,
         input: &AttendeeApplicationReviewedMail<'_>,
     ) -> Result<Email, AppError> {
         let frontend = settings.frontend_url.trim_end_matches('/');
+        let approved = matches!(input.decision, ApplicationDecision::Approved);
         let mut context = Context::new();
         context.insert("contact_url", settings.mail.contact_url.as_str());
         context.insert("recipient_name", input.recipient_name);
@@ -549,10 +662,8 @@ impl EventNotificationMailer {
                 venue_address: input.venue_address,
             })?,
         );
-        context.insert(
-            "approved",
-            &matches!(input.decision, ApplicationDecision::Approved),
-        );
+        context.insert("approved", &approved);
+        insert_approval_qr_context(&mut context, approved, input.qr)?;
         insert_my_event_urls(&mut context, frontend, input.event_pid);
 
         render_from_dir(
@@ -561,6 +672,25 @@ impl EventNotificationMailer {
             &context,
             input.to,
             input.email_pid,
+        )
+    }
+
+    /// Render the transactional `attendee_application_reviewed` outbound message, attaching inline
+    /// QR PNG MIME resources when `inline_qr` is provided for an approved decision.
+    ///
+    /// # Errors
+    /// `AppError::Internal` if template rendering fails or an inline QR is supplied for a non-approved decision.
+    pub fn build_attendee_application_reviewed_outbound(
+        settings: &AppSettings,
+        input: &AttendeeApplicationReviewedMail<'_>,
+        inline_qr: Option<RenderedApprovalQr>,
+    ) -> Result<OutboundEmail, AppError> {
+        let email = Self::build_attendee_application_reviewed(settings, input)?;
+        finalize_approval_outbound(
+            email,
+            matches!(input.decision, ApplicationDecision::Approved),
+            input.qr,
+            inline_qr,
         )
     }
 
@@ -618,7 +748,8 @@ impl EventNotificationMailer {
     /// Render the transactional `speaker_submission_reviewed` mail (Wave 1 Feature 1).
     ///
     /// # Errors
-    /// `AppError::Internal` when the timezone is unknown or a template fails to render.
+    /// `AppError::Internal` when the timezone is unknown, QR options conflict with rejection, or a
+    /// template fails to render.
     pub fn build_speaker_submission_reviewed(
         settings: &AppSettings,
         input: &SpeakerSubmissionReviewedMail<'_>,
@@ -650,6 +781,8 @@ impl EventNotificationMailer {
             "submission_url",
             &format!("{frontend}/me/submissions/{}", input.submission_pid),
         );
+        insert_approval_qr_context(&mut context, approved, input.qr)?;
+        insert_my_event_urls(&mut context, frontend, input.event_pid);
 
         render_from_dir(
             settings,
@@ -657,6 +790,25 @@ impl EventNotificationMailer {
             &context,
             input.to,
             input.email_pid,
+        )
+    }
+
+    /// Render the transactional `speaker_submission_reviewed` outbound message, attaching inline
+    /// QR PNG MIME resources when `inline_qr` is provided for an approved decision.
+    ///
+    /// # Errors
+    /// `AppError::Internal` if template rendering fails or an inline QR is supplied for a non-approved decision.
+    pub fn build_speaker_submission_reviewed_outbound(
+        settings: &AppSettings,
+        input: &SpeakerSubmissionReviewedMail<'_>,
+        inline_qr: Option<RenderedApprovalQr>,
+    ) -> Result<OutboundEmail, AppError> {
+        let email = Self::build_speaker_submission_reviewed(settings, input)?;
+        finalize_approval_outbound(
+            email,
+            matches!(input.decision, SpeakerReviewDecision::Approved),
+            input.qr,
+            inline_qr,
         )
     }
 
@@ -960,6 +1112,92 @@ fn render_from_dir(
     })
 }
 
+fn insert_approval_qr_context(
+    context: &mut Context,
+    approved: bool,
+    qr: Option<ApprovalQrDisplay<'_>>,
+) -> Result<(), AppError> {
+    if !approved && qr.is_some() {
+        return Err(AppError::Internal(
+            "QR ticket context must never be present in non-approved emails".into(),
+        ));
+    }
+    match (approved, qr) {
+        (
+            true,
+            Some(ApprovalQrDisplay::InlineCid {
+                ticket_id_display,
+                content_id,
+                width_px,
+                height_px,
+            }),
+        ) => {
+            context.insert("qr_cid", content_id);
+            context.insert("ticket_id", ticket_id_display);
+            context.insert("qr_width_px", width_px);
+            context.insert("qr_height_px", height_px);
+            context.insert("preview_demo_qr", &false);
+        }
+        (
+            true,
+            Some(ApprovalQrDisplay::PreviewPlaceholder {
+                ticket_id_display,
+                demo_qr_payload,
+            }),
+        ) => {
+            context.insert("qr_cid", &Option::<&str>::None);
+            context.insert("ticket_id", ticket_id_display);
+            context.insert("demo_qr_payload", demo_qr_payload);
+            context.insert("preview_demo_qr", &true);
+        }
+        _ => {
+            context.insert("qr_cid", &Option::<&str>::None);
+            context.insert("ticket_id", &Option::<&str>::None);
+            context.insert("demo_qr_payload", &Option::<&str>::None);
+            context.insert("preview_demo_qr", &false);
+        }
+    }
+    Ok(())
+}
+
+fn finalize_approval_outbound(
+    email: Email,
+    approved: bool,
+    qr_display: Option<ApprovalQrDisplay<'_>>,
+    inline_qr: Option<RenderedApprovalQr>,
+) -> Result<OutboundEmail, AppError> {
+    if !approved && inline_qr.is_some() {
+        return Err(AppError::Internal(
+            "inline QR binary resource cannot be attached to a non-approved email".into(),
+        ));
+    }
+    let Some(qr) = inline_qr else {
+        return Ok(OutboundEmail::plain(email));
+    };
+    let expected_cid = match qr_display {
+        Some(ApprovalQrDisplay::InlineCid { content_id, .. }) => content_id,
+        _ => {
+            return Err(AppError::Internal(
+                "inline QR asset requires ApprovalQrDisplay::InlineCid".into(),
+            ));
+        }
+    };
+    if expected_cid != qr.content_id {
+        return Err(AppError::Internal(
+            "inline QR asset content_id mismatch with template context".into(),
+        ));
+    }
+    Ok(OutboundEmail::with_inline_resources(
+        email,
+        vec![InlineEmailResource::new(
+            qr.content_id,
+            QR_INLINE_CONTENT_TYPE,
+            Some(QR_INLINE_FILENAME.to_string()),
+            qr.png.into_png_bytes(),
+        )],
+    ))
+}
+
 fn sanitize_header_value(raw: &str) -> String {
     raw.chars()
         .filter(|&ch| !matches!(ch, '\r' | '\n' | '\0'))
@@ -967,15 +1205,45 @@ fn sanitize_header_value(raw: &str) -> String {
 }
 
 /// Build a `lettre::Message` identically to Loco's `EmailSender::mail`, attaching RFC 8058
-/// `List-Unsubscribe` and `List-Unsubscribe-Post` headers when present.
+/// `List-Unsubscribe` and `List-Unsubscribe-Post` headers and any inline `multipart/related`
+/// image parts.
+///
+/// MIME layout when `inline_resources` is non-empty:
+/// `multipart/alternative` -> [`text/plain`, `multipart/related` -> (`text/html`, `image/png` inline CID...)].
 ///
 /// # Errors
-/// Propagates `lettre` address parsing or message construction errors via `loco_rs::Error`.
-pub fn build_lettre_message(
-    email: &Email,
-    extra_headers: &ExtraMailHeaders,
-) -> loco_rs::Result<Message> {
-    let content = MultiPart::alternative_plain_html(email.text.clone(), email.html.clone());
+/// Propagates `lettre` address parsing, content-type parsing, or message construction errors.
+pub fn build_lettre_outbound_message(outbound: &OutboundEmail) -> loco_rs::Result<Message> {
+    let email = &outbound.email;
+    let extra_headers = &outbound.extra_headers;
+    let content = if outbound.inline_resources.is_empty() {
+        MultiPart::alternative_plain_html(email.text.clone(), email.html.clone())
+    } else {
+        let mut related = MultiPart::related().singlepart(SinglePart::html(email.html.clone()));
+        for resource in &outbound.inline_resources {
+            let clean_cid = sanitize_header_value(&resource.content_id);
+            let cid = clean_cid.trim_matches(|ch| ch == '<' || ch == '>').trim();
+            if cid.is_empty() {
+                return Err(loco_rs::Error::Message(
+                    "inline email resource content_id cannot be empty".to_string(),
+                ));
+            }
+            let content_type = ContentType::parse(&resource.content_type).map_err(|err| {
+                loco_rs::Error::Message(format!("invalid inline resource content type: {err}"))
+            })?;
+            let body = Body::new(resource.bytes().to_vec());
+            let attachment = match resource.filename.as_deref().map(sanitize_header_value) {
+                Some(name) if !name.is_empty() => {
+                    Attachment::new_inline_with_name(cid.to_string(), name)
+                }
+                _ => Attachment::new_inline(cid.to_string()),
+            };
+            related = related.singlepart(attachment.body(body, content_type));
+        }
+        MultiPart::alternative()
+            .singlepart(SinglePart::plain(email.text.clone()))
+            .multipart(related)
+    };
     let mut builder = Message::builder()
         .from(
             email
@@ -1020,6 +1288,22 @@ pub fn build_lettre_message(
     }
 
     Ok(builder.subject(email.subject.clone()).multipart(content)?)
+}
+
+/// Build a `lettre::Message` identically to Loco's `EmailSender::mail`, attaching RFC 8058
+/// `List-Unsubscribe` and `List-Unsubscribe-Post` headers when present.
+///
+/// # Errors
+/// Propagates `lettre` address parsing or message construction errors via `loco_rs::Error`.
+pub fn build_lettre_message(
+    email: &Email,
+    extra_headers: &ExtraMailHeaders,
+) -> loco_rs::Result<Message> {
+    build_lettre_outbound_message(&OutboundEmail {
+        email: email.clone(),
+        extra_headers: extra_headers.clone(),
+        inline_resources: Vec::new(),
+    })
 }
 
 fn active_smtp_config(ctx: &AppContext) -> Option<&SmtpMailer> {
@@ -1262,6 +1546,7 @@ mod tests {
             venue_name: Some("Hall A"),
             venue_address: Some("100 Le Loi"),
             decision,
+            qr: None,
         }
     }
 
@@ -1276,10 +1561,17 @@ mod tests {
         let submission_pid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_009a);
         let email_pid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_0003);
         let topic = "Zero-Downtime Migrations";
+        let qr_approved = Some(ApprovalQrDisplay::InlineCid {
+            ticket_id_display: "0123-4567-89AB-CDEF-0123",
+            content_id: "ticket-qr-sample@example.test",
+            width_px: "330",
+            height_px: "330",
+        });
         let review = |approved: bool, note: Option<&'static str>| SpeakerSubmissionReviewedMail {
             to: "lan@example.test",
             recipient_name: name,
             email_pid,
+            event_pid,
             event_title: title,
             topic_title: topic,
             decision: if approved {
@@ -1292,6 +1584,7 @@ mod tests {
             materials_closes_at: Some(ends()),
             timezone: "Asia/Ho_Chi_Minh",
             submission_pid,
+            qr: if approved { qr_approved } else { None },
         };
         let mut published = input(title, name);
         published.venue_name = Some(venue);
@@ -1379,6 +1672,7 @@ mod tests {
                         recipient_name: name,
                         venue_name: Some(venue),
                         venue_address: Some(venue),
+                        qr: qr_approved,
                         ..reviewed(event_pid, title, ApplicationDecision::Approved)
                     },
                 )
@@ -1822,10 +2116,13 @@ mod tests {
         assert!(sub_received.text.contains(&submission_url));
         assert!(unescape(&sub_received.html).contains(&submission_url));
 
+        let ticket_url = format!("https://app.example.test/me/events/{event_pid}#ticket");
+        let demo_cid = "ticket-qr-speaker-test@example.test";
         let reviewed_in = |decision, note, cancelled, materials| SpeakerSubmissionReviewedMail {
             to: "lan@example.test",
             recipient_name: "Lan",
             email_pid,
+            event_pid,
             event_title: "Rust Night",
             topic_title: "Zero-Downtime Migrations",
             decision,
@@ -1834,6 +2131,16 @@ mod tests {
             materials_closes_at: materials,
             timezone: "Asia/Ho_Chi_Minh",
             submission_pid,
+            qr: if matches!(decision, SpeakerReviewDecision::Approved) {
+                Some(ApprovalQrDisplay::InlineCid {
+                    ticket_id_display: "0123-4567-89AB-CDEF-0123",
+                    content_id: demo_cid,
+                    width_px: "330",
+                    height_px: "330",
+                })
+            } else {
+                None
+            },
         };
         let approved = EventNotificationMailer::build_speaker_submission_reviewed(
             &s,
@@ -1853,8 +2160,20 @@ mod tests {
             assert!(body.contains("approved"), "{body}");
             assert!(body.contains("Fri, Dec 18, 5:00 PM (GMT+07:00)"), "{body}");
             assert!(body.contains("registration was canceled"), "{body}");
+            assert!(body.contains("0123-4567-89AB-CDEF-0123"), "{body}");
             assert!(!body.contains("unsubscribe"), "{body}");
         }
+        assert!(approved.text.contains(&ticket_url), "{}", approved.text);
+        assert!(
+            unescape(&approved.html).contains(&ticket_url),
+            "{}",
+            approved.html
+        );
+        assert!(
+            approved.html.contains(&format!("src=\"cid:{demo_cid}\"")),
+            "{}",
+            approved.html
+        );
         let approved_plain = EventNotificationMailer::build_speaker_submission_reviewed(
             &s,
             &reviewed_in(SpeakerReviewDecision::Approved, None, false, None),
@@ -1882,6 +2201,8 @@ mod tests {
                 body.contains("The topic does not fit the program."),
                 "{body}"
             );
+            assert!(!body.contains("0123-4567-89AB-CDEF-0123"), "{body}");
+            assert!(!body.contains("cid:"), "{body}");
             assert!(!body.contains("(GMT"), "{body}");
         }
 
@@ -2304,5 +2625,128 @@ mod tests {
         let tab_url = format!("https://app.example.test/events/{event_pid}?tab=announcements");
         assert!(mail.text.contains(&tab_url), "{}", mail.text);
         assert!(mail.html.contains(&tab_url), "{}", mail.html);
+    }
+
+    #[test]
+    fn approval_qr_mime_structure_embeds_inline_png_and_redacts_debug() {
+        let s = settings();
+        let event_pid = Uuid::new_v4();
+        let email_pid = Uuid::new_v4();
+        let code = "ABCDEF0123456789ABCD";
+        let (ticket_id_display, png) =
+            crate::services::ticket_qr::render_ticket_qr_png_from_code(code).expect("qr");
+        let cid = crate::services::ticket_qr::make_qr_content_id(email_pid, &s.mail.domain);
+        let w = png.width_px.to_string();
+        let h = png.height_px.to_string();
+        let expected_bytes = png.png_bytes().to_vec();
+
+        let outbound = EventNotificationMailer::build_attendee_application_reviewed_outbound(
+            &s,
+            &AttendeeApplicationReviewedMail {
+                qr: Some(ApprovalQrDisplay::InlineCid {
+                    ticket_id_display: &ticket_id_display,
+                    content_id: &cid,
+                    width_px: &w,
+                    height_px: &h,
+                }),
+                email_pid,
+                ..reviewed(event_pid, "Rust Night", ApplicationDecision::Approved)
+            },
+            Some(RenderedApprovalQr {
+                content_id: cid.clone(),
+                ticket_id_display: ticket_id_display.clone(),
+                png,
+            }),
+        )
+        .expect("outbound");
+
+        assert!(outbound.email.html.contains(&format!("src=\"cid:{cid}\"")));
+        assert!(!outbound.email.html.contains("data:image/"));
+        assert!(!outbound.email.html.contains("EH1:"));
+        assert!(outbound.email.text.contains(&ticket_id_display));
+
+        // Redacted Debug never dumps HTML/text or PNG bytes or ticket code.
+        let dbg = format!("{outbound:?}");
+        assert!(!dbg.contains(&ticket_id_display), "{dbg}");
+        assert!(!dbg.contains(code), "{dbg}");
+        assert!(dbg.contains("byte_len"), "{dbg}");
+
+        let msg = build_lettre_outbound_message(&outbound).expect("lettre MIME build");
+        let raw_bytes = msg.formatted();
+        let parsed = mailparse::parse_mail(&raw_bytes).expect("parse MIME");
+        assert_eq!(parsed.ctype.mimetype, "multipart/alternative");
+        assert_eq!(parsed.subparts.len(), 2);
+        assert_eq!(parsed.subparts[0].ctype.mimetype, "text/plain");
+        assert_eq!(parsed.subparts[1].ctype.mimetype, "multipart/related");
+        assert_eq!(parsed.subparts[1].subparts.len(), 2);
+        let html_part = &parsed.subparts[1].subparts[0];
+        let img_part = &parsed.subparts[1].subparts[1];
+        assert_eq!(html_part.ctype.mimetype, "text/html");
+        assert_eq!(img_part.ctype.mimetype, "image/png");
+        let disp = img_part.get_content_disposition();
+        assert_eq!(disp.disposition, mailparse::DispositionType::Inline);
+        let cid_hdr = img_part
+            .headers
+            .iter()
+            .find(|hdr| hdr.get_key().eq_ignore_ascii_case("Content-ID"))
+            .map(|hdr| hdr.get_value())
+            .expect("Content-ID header");
+        assert_eq!(cid_hdr, format!("<{cid}>"));
+        assert_eq!(img_part.get_body_raw().expect("png body"), expected_bytes);
+    }
+
+    #[test]
+    fn rejected_approval_emails_never_accept_qr_or_inline_resources() {
+        let s = settings();
+        let event_pid = Uuid::new_v4();
+        let email_pid = Uuid::new_v4();
+        let (ticket_id_display, png) =
+            crate::services::ticket_qr::render_ticket_qr_png_from_code("ABCDEF0123456789ABCD")
+                .unwrap();
+        let cid = crate::services::ticket_qr::make_qr_content_id(email_pid, &s.mail.domain);
+        let w = png.width_px.to_string();
+        let h = png.height_px.to_string();
+
+        let err = EventNotificationMailer::build_attendee_application_reviewed(
+            &s,
+            &AttendeeApplicationReviewedMail {
+                qr: Some(ApprovalQrDisplay::InlineCid {
+                    ticket_id_display: &ticket_id_display,
+                    content_id: &cid,
+                    width_px: &w,
+                    height_px: &h,
+                }),
+                email_pid,
+                ..reviewed(event_pid, "Rust Night", ApplicationDecision::Rejected)
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("non-approved"));
+
+        let err2 = EventNotificationMailer::build_speaker_submission_reviewed_outbound(
+            &s,
+            &SpeakerSubmissionReviewedMail {
+                to: "lan@example.test",
+                recipient_name: "Lan",
+                email_pid,
+                event_pid,
+                event_title: "Rust Night",
+                topic_title: "Async",
+                decision: SpeakerReviewDecision::Rejected,
+                review_note: None,
+                attendee_application_cancelled: false,
+                materials_closes_at: None,
+                timezone: "Asia/Ho_Chi_Minh",
+                submission_pid: Uuid::new_v4(),
+                qr: None,
+            },
+            Some(RenderedApprovalQr {
+                content_id: cid,
+                ticket_id_display,
+                png,
+            }),
+        )
+        .unwrap_err();
+        assert!(err2.to_string().contains("non-approved"));
     }
 }

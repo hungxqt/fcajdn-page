@@ -32,6 +32,18 @@ fn with_complete_profile(mut am: users::ActiveModel) -> users::ActiveModel {
     am
 }
 
+pub fn actor_from(
+    user: &users::Model,
+    role: event_platform::authz::Role,
+) -> event_platform::authz::Actor {
+    event_platform::authz::Actor {
+        id: user.id,
+        pid: user.pid,
+        role,
+        status: event_platform::authz::AccountStatus::Active,
+    }
+}
+
 /// Insert a user directly (no API, no email) with a complete profile. `verified` sets
 /// `email_verified_at`, `account_verification_method = 'email_link'`, and
 /// `email_ownership_verified_at`.
@@ -620,4 +632,94 @@ pub fn email_notification_insert_sql(user_id: i64, overrides: &[(&str, &str)]) -
         ],
         overrides,
     )
+}
+
+/// Decoded inline QR email MIME structure returned by [`extract_inline_qr_mime`].
+pub struct ExtractedInlineQrMail {
+    pub content_id: String,
+    pub text: String,
+    pub html: String,
+    pub png_bytes: Vec<u8>,
+    pub qr_payload: String,
+}
+
+/// Decode a QR PNG byte slice via independent `rqrr` grayscale detector.
+pub fn decode_qr_png_bytes(png_bytes: &[u8]) -> String {
+    assert!(
+        png_bytes.len() >= 8 && &png_bytes[..8] == b"\x89PNG\r\n\x1a\n",
+        "expected PNG magic header"
+    );
+    let gray = image::load_from_memory_with_format(png_bytes, image::ImageFormat::Png)
+        .expect("decode PNG image")
+        .into_luma8();
+    let mut prepared = rqrr::PreparedImage::prepare(gray);
+    let grids = prepared.detect_grids();
+    assert_eq!(grids.len(), 1, "expected 1 QR code in PNG");
+    let (_meta, payload) = grids[0].decode().expect("decode QR code");
+    payload
+}
+
+/// Parse raw RFC 5322 email bytes into MIME parts, verify `multipart/alternative` ->
+/// [`text/plain`, `multipart/related` -> (`text/html`, inline `image/png` with `Content-ID`)],
+/// assert `<img src="cid:...">` matches, and decode the QR PNG via `rqrr`.
+pub fn extract_inline_qr_mime(raw: &[u8]) -> ExtractedInlineQrMail {
+    let parsed = mailparse::parse_mail(raw).expect("parse MIME");
+    assert_eq!(
+        parsed.ctype.mimetype, "multipart/alternative",
+        "expected top-level multipart/alternative, got {}",
+        parsed.ctype.mimetype
+    );
+    assert_eq!(parsed.subparts.len(), 2, "expected text + related parts");
+    let plain_part = &parsed.subparts[0];
+    assert_eq!(plain_part.ctype.mimetype, "text/plain");
+    let text = plain_part.get_body().expect("plain body");
+
+    let related_part = &parsed.subparts[1];
+    assert_eq!(related_part.ctype.mimetype, "multipart/related");
+    assert_eq!(
+        related_part.subparts.len(),
+        2,
+        "expected html + single inline QR image in multipart/related"
+    );
+    let html_part = &related_part.subparts[0];
+    let img_part = &related_part.subparts[1];
+    assert_eq!(html_part.ctype.mimetype, "text/html");
+    assert_eq!(img_part.ctype.mimetype, "image/png");
+    let html = html_part.get_body().expect("html body");
+
+    let disp = img_part.get_content_disposition();
+    assert_eq!(disp.disposition, mailparse::DispositionType::Inline);
+
+    let cid_raw = img_part
+        .headers
+        .iter()
+        .find(|h| h.get_key().eq_ignore_ascii_case("Content-ID"))
+        .map(|h| h.get_value())
+        .expect("Content-ID header on inline QR image");
+    let content_id = cid_raw
+        .trim()
+        .trim_matches(|c| c == '<' || c == '>')
+        .to_string();
+    assert!(
+        html.contains(&format!("src=\"cid:{content_id}\"")),
+        "HTML must reference inline Content-ID cid:{content_id}: {html}"
+    );
+    assert!(
+        !html.contains("data:image/"),
+        "HTML must never use data: URI"
+    );
+    assert!(
+        !html.contains("EH1:"),
+        "HTML text must never echo raw QR payload"
+    );
+
+    let png_bytes = img_part.get_body_raw().expect("inline QR PNG bytes");
+    let qr_payload = decode_qr_png_bytes(&png_bytes);
+    ExtractedInlineQrMail {
+        content_id,
+        text,
+        html,
+        png_bytes,
+        qr_payload,
+    }
 }

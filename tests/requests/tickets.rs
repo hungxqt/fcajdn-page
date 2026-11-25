@@ -555,3 +555,169 @@ async fn owner_ticket_lazily_backfills_pre_v1_8_approved_participations() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn email_qr_png_decodes_to_valid_api71_checkin_and_rejects_demo_revoked_and_cross_event() {
+    use axum::http::header;
+    use event_platform::services::{participation, ticket_qr};
+
+    request::<App, _, _>(|request, ctx| async move {
+        let admin_user = create_admin(&ctx, "tkt-qr-admin@example.test").await;
+        let admin_token = login(&request, "tkt-qr-admin@example.test", TEST_PASSWORD).await;
+        let admin_actor =
+            crate::support::actor_from(&admin_user, event_platform::authz::Role::Admin);
+        let attendee = create_user(&ctx, "tkt-qr-att@example.test", TEST_PASSWORD, true).await;
+        let attendee_actor =
+            crate::support::actor_from(&attendee, event_platform::authz::Role::User);
+        let revoked_user =
+            create_user(&ctx, "tkt-qr-revoked@example.test", TEST_PASSWORD, true).await;
+        let revoked_actor =
+            crate::support::actor_from(&revoked_user, event_platform::authz::Role::User);
+
+        let event_a_pid = insert_event(
+            &ctx,
+            admin_user.id,
+            "published",
+            &[
+                ("title", "'Email QR Check-in Event A'"),
+                ("starts_at", "now() + interval '1 hour'"),
+                ("ends_at", "now() + interval '4 hours'"),
+            ],
+        )
+        .await;
+        let event_b_pid = insert_event(
+            &ctx,
+            admin_user.id,
+            "published",
+            &[
+                ("title", "'Email QR Check-in Event B'"),
+                ("starts_at", "now() + interval '1 hour'"),
+                ("ends_at", "now() + interval '4 hours'"),
+            ],
+        )
+        .await;
+
+        let (p_att, _, _) = participation::apply(&ctx, &attendee_actor, &event_a_pid, "Testing QR")
+            .await
+            .unwrap();
+        let approve_out = participation::approve(&ctx, &admin_actor, &p_att.pid.to_string(), None)
+            .await
+            .unwrap();
+        assert!(approve_out.transitioned);
+        let ticket_att = TicketModel::find_by_participation_id(&ctx.db, p_att.id)
+            .await
+            .unwrap()
+            .expect("ticket issued on approval");
+
+        // Render PNG using the exact email QR encoder, decode via independent `rqrr`, then admit via API-71.
+        let (ticket_id_display, rendered_png) =
+            ticket_qr::render_ticket_qr_png(&ticket_att).expect("render ticket QR");
+        let decoded_payload = crate::support::decode_qr_png_bytes(rendered_png.png_bytes());
+
+        let checkin_1 = request
+            .post(&format!("/api/v1/admin/events/{event_a_pid}/check-ins"))
+            .with_session(&admin_token)
+            .json(&json!({ "method": "qr", "qr_payload": decoded_payload }))
+            .await;
+        assert_eq!(checkin_1.status_code(), 201, "{}", checkin_1.text());
+        assert_eq!(
+            checkin_1.header(header::CACHE_CONTROL).to_str().unwrap(),
+            "no-store"
+        );
+        let c1 = json_body(&checkin_1.text());
+        assert_eq!(c1["result"], "checked_in");
+        assert_eq!(c1["ticket_id"], ticket_att.ticket_code);
+
+        // Concurrent duplicate check-ins (e.g., scanned email QR + manual Ticket ID at gate) remain idempotent.
+        let (dup_a, dup_b) = tokio::join!(
+            request
+                .post(&format!("/api/v1/admin/events/{event_a_pid}/check-ins"))
+                .with_session(&admin_token)
+                .json(&json!({ "method": "qr", "qr_payload": decoded_payload })),
+            request
+                .post(&format!("/api/v1/admin/events/{event_a_pid}/check-ins"))
+                .with_session(&admin_token)
+                .json(&json!({ "method": "manual", "ticket_id": ticket_id_display }))
+        );
+        assert_eq!(dup_a.status_code(), 200, "{}", dup_a.text());
+        let dup_a_json = json_body(&dup_a.text());
+        assert_eq!(dup_a_json["result"], "already_checked_in");
+        assert_eq!(dup_a_json["check_in"]["id"], c1["check_in"]["id"]);
+        assert_eq!(dup_b.status_code(), 200, "{}", dup_b.text());
+        let dup_b_json = json_body(&dup_b.text());
+        assert_eq!(dup_b_json["result"], "already_checked_in");
+        assert_eq!(dup_b_json["check_in"]["id"], c1["check_in"]["id"]);
+
+        // Cross-event check-in returns uniform 404 ticket_not_found.
+        let cross_ev = request
+            .post(&format!("/api/v1/admin/events/{event_b_pid}/check-ins"))
+            .with_session(&admin_token)
+            .json(&json!({ "method": "qr", "qr_payload": decoded_payload }))
+            .await;
+        assert_eq!(cross_ev.status_code(), 404, "{}", cross_ev.text());
+        assert_eq!(json_body(&cross_ev.text())["error"], "ticket_not_found");
+
+        // Demonstration QR payload & Ticket ID from admin preview / test-send NEVER authenticate check-in.
+        let demo_qr_resp = request
+            .post(&format!("/api/v1/admin/events/{event_a_pid}/check-ins"))
+            .with_session(&admin_token)
+            .json(&json!({ "method": "qr", "qr_payload": ticket_qr::DEMO_PREVIEW_QR_PAYLOAD }))
+            .await;
+        assert_eq!(demo_qr_resp.status_code(), 400, "{}", demo_qr_resp.text());
+        assert_eq!(
+            json_body(&demo_qr_resp.text())["error"],
+            "validation_failed"
+        );
+
+        let demo_id_resp = request
+            .post(&format!("/api/v1/admin/events/{event_a_pid}/check-ins"))
+            .with_session(&admin_token)
+            .json(&json!({ "method": "manual", "ticket_id": ticket_qr::DEMO_PREVIEW_TICKET_ID_DISPLAY }))
+            .await;
+        assert_eq!(demo_id_resp.status_code(), 400, "{}", demo_id_resp.text());
+        assert_eq!(
+            json_body(&demo_id_resp.text())["error"],
+            "validation_failed"
+        );
+
+        // Revoked participant's pre-rendered QR PNG is rejected live at API-71.
+        let (p_rev, _, _) = participation::apply(
+            &ctx,
+            &revoked_actor,
+            &event_a_pid,
+            "Revoke check reason",
+        )
+        .await
+        .unwrap();
+        participation::approve(&ctx, &admin_actor, &p_rev.pid.to_string(), None)
+            .await
+            .unwrap();
+        let rev_ticket = TicketModel::find_by_participation_id(&ctx.db, p_rev.id)
+            .await
+            .unwrap()
+            .expect("ticket issued before revoke");
+        let (_, rev_png) = ticket_qr::render_ticket_qr_png(&rev_ticket).unwrap();
+        let rev_decoded = crate::support::decode_qr_png_bytes(rev_png.png_bytes());
+
+        participation::revoke(
+            &ctx,
+            &admin_actor,
+            &p_rev.pid.to_string(),
+            "Revoked after email",
+        )
+        .await
+        .unwrap();
+        let rev_checkin = request
+            .post(&format!("/api/v1/admin/events/{event_a_pid}/check-ins"))
+            .with_session(&admin_token)
+            .json(&json!({ "method": "qr", "qr_payload": rev_decoded }))
+            .await;
+        assert_eq!(rev_checkin.status_code(), 409, "{}", rev_checkin.text());
+        assert_eq!(
+            json_body(&rev_checkin.text())["error"],
+            "participation_ineligible"
+        );
+    })
+    .await;
+}
