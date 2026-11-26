@@ -1,5 +1,6 @@
 //! Endpoints #24, #25, #17 and #42 (design 8.6.1, 8.6.2, TC-AZ-05, TC-AZ-08).
 
+use axum::http::{header, HeaderValue};
 use event_platform::{app::App, models::_entities::users};
 use loco_rs::{app::AppContext, testing::prelude::*, TestServer};
 use serde_json::Value;
@@ -415,7 +416,7 @@ async fn event_view_reports_speaker_application_window_state() {
 
 #[tokio::test]
 #[serial]
-async fn malformed_and_unknown_ids_are_404_and_bad_tokens_are_401() {
+async fn malformed_and_unknown_event_ids_are_404_and_invalid_sessions_see_guest_view() {
     request::<App, _, _>(|request, ctx| async move {
         let (owner, _) = admin(&request, &ctx, "owner@example.com").await;
         let id = event_at(&ctx, &owner, "published", "Fine", 48, &[]).await;
@@ -424,15 +425,18 @@ async fn malformed_and_unknown_ids_are_404_and_bad_tokens_are_401() {
             assert_eq!(status, 404, "{bad}");
             assert_eq!(body["error"], "not_found");
         }
-        // A header/cookie that is not a valid session is an error, not a silent guest.
+        // An invalid session cookie receives the guest view without a cookie update.
         let bad_resp = request
             .get(&format!("{BASE}/{id}"))
             .add_header(
-                axum::http::header::COOKIE,
-                axum::http::HeaderValue::from_static("eh_session=garbage"),
+                header::COOKIE,
+                HeaderValue::from_static("eh_session=garbage"),
             )
             .await;
-        assert_eq!(bad_resp.status_code(), 401, "{}", bad_resp.text());
+        assert_eq!(bad_resp.status_code(), 200, "{}", bad_resp.text());
+        let body = json_body(&bad_resp.text());
+        assert_eq!(body.get("viewer"), Some(&Value::Null));
+        assert!(bad_resp.maybe_header(header::SET_COOKIE).is_none());
     })
     .await;
 }

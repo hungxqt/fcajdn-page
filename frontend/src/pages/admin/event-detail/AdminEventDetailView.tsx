@@ -20,8 +20,7 @@ import { CuratedRegistrationControls } from "./CuratedRegistrationControls";
 import { Alert } from "../../../components/ui/Alert";
 import { Button } from "../../../components/ui/Button";
 import { Toggle } from "../../../components/ui/Toggle";
-import { apiFetch } from "../../../lib/api";
-import type { NotificationSummaryView } from "../../../types/api";
+
 import type { AdminEventDetailModel } from "./useAdminEventDetail";
 
 export function AdminEventDetailView({
@@ -53,7 +52,7 @@ export function AdminEventDetailView({
     setSubPage,
     subsLoading,
     notifSummary,
-    setNotifSummary,
+    loadNotificationSummary,
     publishOpen,
     setPublishOpen,
     cancelOpen,
@@ -373,11 +372,7 @@ export function AdminEventDetailView({
         }}
         onDispatched={() => {
           if (event.status !== "draft") {
-            apiFetch<NotificationSummaryView>(
-              `/api/v1/admin/events/${encodeURIComponent(event.id)}/notification-summary`,
-            )
-              .then((ns) => setNotifSummary(ns))
-              .catch(() => undefined);
+            void loadNotificationSummary(event.id);
           }
         }}
       />

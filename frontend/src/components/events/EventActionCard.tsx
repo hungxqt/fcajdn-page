@@ -1,10 +1,12 @@
-import type { ReactNode } from 'react';
-import { ArrowRight, CalendarDays, MapPin } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowRight, CalendarDays, Check, Copy, ExternalLink, MapPin } from 'lucide-react';
+import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { CapacityMeter } from './CapacityMeter';
 import { formatEventDateTime } from '../../lib/format';
 import { eventDateKey, formatEventCardDate, formatEventTime, locationTypeText } from '../../lib/eventFormat';
 import { formatToneClass, isPastEvent, pastToneClass } from '../../lib/eventPhase';
+import { mapsSearchUrl, ticketVenue } from '../../lib/ticketVenue';
 import type { EventView } from '../../types/api';
 
 /** "Friday, Dec 11, 2026" in Vietnam time. */
@@ -28,6 +30,48 @@ function eventLocationLabelForViewer(event: EventView): string {
     return canViewOnline && location.online_url ? 'Online' : 'Online — link available after approval';
   }
   return [location.venue_name, location.venue_address].filter(Boolean).join(' · ') || 'Location to be announced';
+}
+
+/** Map link and copy button for the venue of an in-person or hybrid event (3.1 · 5). */
+function VenueActions({ event }: { event: EventView }) {
+  const venue = ticketVenue(event.location);
+  const [copyState, setCopyState] = useState<'idle' | 'done' | 'error'>('idle');
+  const timer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+  }, []);
+  if (!venue) return null;
+
+  const copyAddress = async () => {
+    try {
+      await navigator.clipboard.writeText(venue.query);
+      setCopyState('done');
+      if (timer.current !== null) window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setCopyState('idle'), 3000);
+    } catch {
+      setCopyState('error');
+    }
+  };
+
+  return (
+    <div className="ui-mt-2 ui-flex ui-flex-col ui-gap-2" data-slot="event-venue-actions">
+      <div className="ui-flex ui-flex-wrap ui-gap-3">
+        <Button asChild variant="outline" size="sm" className="min-h-ext-48">
+          <a href={mapsSearchUrl(venue.query)} target="_blank" rel="noopener noreferrer">
+            <ExternalLink className="size-ext-16" aria-hidden="true" />
+            Open in Maps
+          </a>
+        </Button>
+        <Button variant="outline" size="sm" className="min-h-ext-48" onClick={() => void copyAddress()}>
+          {copyState === 'done' ? <Check className="size-ext-16" aria-hidden="true" /> : <Copy className="size-ext-16" aria-hidden="true" />}
+          {copyState === 'done' ? 'Address copied' : 'Copy address'}
+        </Button>
+      </div>
+      <div role="status" aria-live="polite" className="text-xs text-text-muted empty:hidden">
+        {copyState === 'done' ? 'Address copied.' : copyState === 'error' ? 'Could not copy automatically. Select the address and copy it manually.' : ''}
+      </div>
+    </div>
+  );
 }
 
 interface EventActionCardProps {
@@ -84,6 +128,7 @@ export function EventActionCard({ event, children }: EventActionCardProps) {
           <div>
             <dt className="sr-only">Location</dt>
             <dd className="ui-m-0 break-words text-base font-medium text-text-strong">{eventLocationLabelForViewer(event)}</dd>
+            <VenueActions event={event} />
             {event.location.online_url && canViewOnlineUrl(event) ? (
               <a
                 className="ui-mt-2 ui-flex min-h-8 ui-items-center rounded-sm font-medium underline underline-offset-4 focus-visible:shadow-focus"

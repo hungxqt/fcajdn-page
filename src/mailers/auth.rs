@@ -6,27 +6,39 @@
 // The statics hold embedded template directories and follow the starter's naming.
 #![allow(non_upper_case_globals)]
 
-use include_dir::{include_dir, Dir};
+use include_dir::include_dir;
 use loco_rs::mailer::{Email, Mailer};
-use tera::{Context, Tera};
+use tera::Context;
+
+use super::EmbeddedTemplates;
 
 use crate::{errors::AppError, settings::AppSettings, workers::auth_email::AuthEmailKind};
 
-static welcome: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/welcome");
-static forgot: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/forgot");
-static ownership: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/ownership");
-static email_change_confirm: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/email_change_confirm");
-static email_change_notice: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/email_change_notice");
-static security_google_linked: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/security_google_linked");
-static security_google_unlinked: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/security_google_unlinked");
-static security_password_set: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/security_password_set");
-static security_password_removed: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/security_password_removed");
+static welcome: EmbeddedTemplates =
+    EmbeddedTemplates::new(include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/welcome"));
+static forgot: EmbeddedTemplates =
+    EmbeddedTemplates::new(include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/forgot"));
+static ownership: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/auth/ownership"
+));
+static email_change_confirm: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/auth/email_change_confirm"
+));
+static email_change_notice: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/auth/email_change_notice"
+));
+static security_google_linked: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/auth/security_google_linked"
+));
+static security_google_unlinked: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/auth/security_google_unlinked"
+));
+static security_password_set: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/auth/security_password_set"
+));
+static security_password_removed: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/auth/security_password_removed"
+));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -113,9 +125,11 @@ impl AuthMailer {
                     settings.auth.email_verification_ttl_hours,
                 )
             }
+            // The account page (cancel the request, change the password, sign out everywhere) lives at
+            // `/settings/notifications`; `/me` is the My events list.
             AuthEmailKind::EmailChangeNotice => (
                 &email_change_notice,
-                format!("{base_url}/me"),
+                format!("{base_url}/settings/notifications#email-change"),
                 "ttl_hours",
                 settings.auth.email_verification_ttl_hours,
             ),
@@ -127,7 +141,7 @@ impl AuthMailer {
         context.insert("link", link.as_str());
         context.insert(ttl_key, &ttl_value);
 
-        let tera = load_templates(dir)?;
+        let tera = dir.get()?;
         let render = |file: &str| -> Result<String, AppError> {
             tera.render(file, &context)
                 .map_err(|e| AppError::Internal(format!("render {file}: {e}")))
@@ -166,7 +180,7 @@ impl AuthMailer {
         context.insert("contact_url", settings.mail.contact_url.as_str());
         context.insert("link", security_url.as_str());
 
-        let tera = load_templates(dir)?;
+        let tera = dir.get()?;
         let render = |file: &str| -> Result<String, AppError> {
             tera.render(file, &context)
                 .map_err(|e| AppError::Internal(format!("render {file}: {e}")))
@@ -181,22 +195,6 @@ impl AuthMailer {
             ..Default::default()
         })
     }
-}
-
-fn load_templates(dir: &Dir<'_>) -> Result<Tera, AppError> {
-    let mut tera = Tera::default();
-    for file in dir.files() {
-        let name = file
-            .path()
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| AppError::Internal("invalid mail template path".to_string()))?;
-        let content = std::str::from_utf8(file.contents())
-            .map_err(|e| AppError::Internal(format!("mail template {name} is not UTF-8: {e}")))?;
-        tera.add_raw_template(name, content)
-            .map_err(|e| AppError::Internal(format!("mail template {name}: {e}")))?;
-    }
-    Ok(tera)
 }
 
 #[cfg(test)]
@@ -348,14 +346,48 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(notice.text.contains("https://app.example.test/me"));
-        assert!(notice.html.contains("https://app.example.test/me"));
+        let account_link = "https://app.example.test/settings/notifications#email-change";
+        assert!(notice.text.contains(account_link), "{}", notice.text);
+        assert!(notice.html.contains(account_link), "{}", notice.html);
+        assert!(!notice.text.contains("https://app.example.test/me\n"));
+        assert!(!notice.html.contains("href=\"https://app.example.test/me\""));
         assert!(!notice.text.contains("?token="));
         assert!(!notice.html.contains("?token="));
         assert_eq!(
             notice.subject,
             "[FCAJ] Email change requested for your FCAJ Da Nang account"
         );
+    }
+
+    #[test]
+    fn security_alerts_render_all_four_kinds() {
+        let settings = settings();
+        let security_url = "https://app.example.test/settings/notifications";
+        for (kind, subject) in [
+            (
+                SecurityAlertKind::GoogleLinked,
+                "[FCAJ] Google Sign-In linked to your FCAJ Da Nang account",
+            ),
+            (
+                SecurityAlertKind::GoogleUnlinked,
+                "[FCAJ] Google Sign-In unlinked from your FCAJ Da Nang account",
+            ),
+            (
+                SecurityAlertKind::PasswordSet,
+                "[FCAJ] Local password added to your FCAJ Da Nang account",
+            ),
+            (
+                SecurityAlertKind::PasswordRemoved,
+                "[FCAJ] Local password removed from your FCAJ Da Nang account",
+            ),
+        ] {
+            let email =
+                AuthMailer::build_security_alert(&settings, kind, "lan@example.test", "Lan")
+                    .unwrap();
+            assert_eq!(email.subject, subject);
+            assert!(email.text.contains(security_url), "{kind:?}");
+            assert!(email.html.contains(security_url), "{kind:?}");
+        }
     }
 
     #[test]

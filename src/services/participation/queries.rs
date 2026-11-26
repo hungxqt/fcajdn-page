@@ -33,6 +33,7 @@ use crate::{
     settings::AppSettings,
 };
 
+use super::review::AttendeeReviewOutcome;
 use super::validation::{parse_optional_event_id, parse_pid};
 use crate::services::event_staff;
 
@@ -1392,6 +1393,94 @@ async fn hydrate_admin_application_rows(
         });
     }
     Ok(rows)
+}
+
+/// Hydrate fields that are not already part of a successful review transaction.
+pub async fn admin_review_row(
+    ctx: &AppContext,
+    actor: &Actor,
+    outcome: AttendeeReviewOutcome,
+) -> Result<AdminApplicationRow, AppError> {
+    let AttendeeReviewOutcome {
+        participation,
+        application,
+        event,
+        applicant,
+        reviewer,
+        ..
+    } = outcome;
+    let answers = if let Some(app) = &application {
+        crate::models::attendee_application_answers::Model::find_views_by_application_ids(
+            &ctx.db,
+            &[app.id],
+        )
+        .await?
+        .remove(&app.id)
+        .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let applicant_attendance =
+        event_check_ins::Model::batch_user_attendance_summaries(&ctx.db, &[applicant.id])
+            .await?
+            .remove(&applicant.id)
+            .unwrap_or_default();
+
+    // Every successful mutation ends in a non-pending status. The mutation already
+    // checked review access, and an admin's own registration can only be revoked.
+    let approve_blocked_reason = if actor.id == applicant.id {
+        ApproveBlockReason::OwnApplication
+    } else {
+        ApproveBlockReason::NotPending
+    };
+    let staff_role = if actor.role == Role::Admin {
+        None
+    } else {
+        Some(EventStaffRole::CoOrganizer)
+    };
+    let actor_email_verified = actor.role == Role::Admin || staff_role.is_some();
+    let approver = match application.as_ref().and_then(|a| a.approved_by) {
+        Some(id) if reviewer.as_ref().is_some_and(|r| r.id == id) => reviewer.clone(),
+        Some(id) => users::Entity::find_by_id(id).one(&ctx.db).await?,
+        None => None,
+    };
+    let has_checked_in =
+        event_check_ins::Model::checked_in_participation_ids(&ctx.db, &[participation.id])
+            .await?
+            .contains(&participation.id);
+    let active_restriction = load_active_restriction_rows(ctx, &[(event.id, applicant.id)])
+        .await?
+        .remove(&(event.id, applicant.id));
+    let (can_reject, reject_blocked_reason, can_revoke, revoke_blocked_reason) =
+        compute_attendee_moderation_hints_for_event(
+            actor,
+            actor_email_verified,
+            staff_role,
+            applicant.id,
+            &participation,
+            &event,
+            has_checked_in,
+            Utc::now(),
+        );
+    Ok(AdminApplicationRow {
+        participation,
+        application,
+        answers,
+        event,
+        applicant,
+        applicant_attendance,
+        reviewer,
+        approver,
+        has_checked_in,
+        pending_age_seconds: None,
+        can_approve: false,
+        can_reject,
+        can_revoke,
+        approve_blocked_reason: Some(approve_blocked_reason),
+        reject_blocked_reason,
+        revoke_blocked_reason,
+        active_restriction,
+    })
 }
 
 /// Get one attendee application detail for admin review (`GET /api/v1/admin/registrations/{id}`, API-53).

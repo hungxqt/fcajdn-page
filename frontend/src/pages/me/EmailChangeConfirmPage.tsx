@@ -60,7 +60,7 @@ export function EmailChangeConfirmPage() {
           </Alert>
           <div className="[margin-top:var(--spacing-5)] ui-flex ui-gap-3 ui-flex-wrap">
             <Button asChild>
-              <Link to="/me">Back to account</Link>
+              <Link to="/settings/notifications">Back to account</Link>
             </Button>
           </div>
         </Card>
@@ -83,7 +83,7 @@ export function EmailChangeConfirmPage() {
             </Alert>
             <div className="[margin-top:var(--spacing-5)]">
               <Button asChild variant="secondary">
-                <Link to="/me">Back to account</Link>
+                <Link to="/settings/notifications">Back to account</Link>
               </Button>
             </div>
           </>
@@ -121,7 +121,7 @@ export function EmailChangeConfirmPage() {
                 Confirm email change
               </Button>
               <Button asChild variant="secondary">
-                <Link to="/me">Back to account</Link>
+                <Link to="/settings/notifications">Back to account</Link>
               </Button>
             </div>
           </div>

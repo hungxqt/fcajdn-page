@@ -13,6 +13,8 @@ import {
   UserX,
 } from "lucide-react";
 import { AdminPage } from "../../components/admin/AdminPage";
+import { ApplicantProfileLinks } from "../../components/admin/ApplicantProfileSummary";
+import { cloudExperienceLabel } from "../../components/admin/applicantProfileLabels";
 import { ManualEmailModal } from "../../components/admin/ManualEmailModal";
 import {
   UserAttendanceHistoryCard,
@@ -388,6 +390,15 @@ export function AdminUserDetailPage() {
   const canVerifyManually =
     !verified && isViewerActiveAdmin && !isSelf && !isDeactivated;
   const canChangeStatus = !isSelf && !isDeactivated && detail.role !== "admin";
+  const profile = detail.profile;
+  const profileRows = profile ? [
+    ["Occupation", profile.occupation_status === "student" ? "Student" :
+      profile.occupation_status === "working" ? "Working professional" : null],
+    ["School", profile.school_name],
+    ["Company", profile.company_name],
+    ["Job title", profile.job_title],
+    ["Cloud experience", profile.cloud_experience_band && cloudExperienceLabel(profile.cloud_experience_band)],
+  ].filter(([, value]) => Boolean(value)) : [];
 
   return (
     <AdminPage>
@@ -559,6 +570,29 @@ export function AdminUserDetailPage() {
           ) : null}
         </Alert>
       ) : null}
+
+      <Card role="region" aria-labelledby="applicant-profile-heading">
+        <h2 id="applicant-profile-heading" className="ui-m-0 text-lg font-semibold text-text-strong">
+          Applicant profile
+        </h2>
+        {profile && (profileRows.length > 0 || profile.linkedin_url || profile.facebook_url) ? (
+          <div className="ui-flex-col ui-gap-3 pt-3">
+            {profileRows.length > 0 ? (
+              <dl className="ui-m-0 grid grid-cols-1 ui-gap-3 text-sm sm:grid-cols-2">
+                {profileRows.map(([label, value]) => (
+                  <div key={label} className="min-w-0">
+                    <dt className="text-text-muted">{label}</dt>
+                    <dd className="ui-m-0 break-words text-text-strong">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
+            <ApplicantProfileLinks applicant={profile} />
+          </div>
+        ) : (
+          <p className="ui-m-0 pt-3 text-sm text-text-muted">No applicant profile yet</p>
+        )}
+      </Card>
 
       <UserVerificationSection
         detail={detail}

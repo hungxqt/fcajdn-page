@@ -4,6 +4,7 @@ import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
 import { EventActionCard } from './EventActionCard';
+import { loginPath } from '../../lib/redirect';
 import { registrationStatusBadgeTone, registrationStatusLabel, submissionStatusBadgeTone, submissionStatusLabel } from '../../lib/format';
 import type {
   EventView,
@@ -14,7 +15,7 @@ import type {
 } from '../../types/api';
 
 export function EventParticipationSidebar({
-  event, user, locationPathWithSearch, canExportIcs, downloadingIcs, isPublished,
+  event, user, locationPathWithSearch, canExportIcs, downloadingIcs, canCancel,
   canAttend, canSpeak, actionBusy, attendee, speaker, lastClosedReg,
   isRestricted, viewerRestriction,
   onDownloadIcs, onOpenApplyModal, onCancelAttendee,
@@ -24,7 +25,8 @@ export function EventParticipationSidebar({
   locationPathWithSearch: string;
   canExportIcs: boolean;
   downloadingIcs: boolean;
-  isPublished: boolean;
+  /** Published, not started yet and not checked in (UX-01, BUG-03). */
+  canCancel: boolean;
   canAttend: boolean;
   canSpeak: boolean;
   actionBusy: boolean;
@@ -37,7 +39,6 @@ export function EventParticipationSidebar({
   onOpenApplyModal: () => void;
   onCancelAttendee: () => void;
 }) {
-  const canCancel = isPublished;
   // An approved speaker's ticket replaces any attendee registration (the backend refuses attendee applications, CR-S11).
   const wasConverted = lastClosedReg?.closed_reason === 'converted_to_speaker';
   const speakerActive = speaker?.status === 'approved';
@@ -100,7 +101,7 @@ export function EventParticipationSidebar({
   const showCrossRoleRestrictionBanner = Boolean(user && restricted && attendee?.status !== 'revoked');
   return <aside className="md:sticky md:top-[calc(var(--layout-header-height)+var(--spacing-7))]">
     <EventActionCard event={event}>
-      {!user ? <Button asChild><Link to="/login" state={{ from: locationPathWithSearch }}>Sign in to participate</Link></Button> : null}
+      {!user ? <Button asChild><Link to={loginPath(locationPathWithSearch)}>Sign in to participate</Link></Button> : null}
       {attendeeCard}
       {speakerCard}
       {showCrossRoleRestrictionBanner ? (

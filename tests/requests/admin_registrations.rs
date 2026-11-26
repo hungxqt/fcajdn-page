@@ -269,6 +269,10 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
         assert_eq!(r1.body["review"]["can_revoke"], true);
         assert_eq!(r1.body["review"]["approve_blocked_reason"], "not_pending");
 
+        let detail = get(&request, Some(&owner_token), &format!("{BASE}/{reg1}"), &[]).await;
+        assert_eq!(detail.status, 200);
+        assert_eq!(r1.body, detail.body);
+
         // Owner's API-19 view mirrors registered_at = reviewed_at and review_note without reviewed_by.
         let mine = get(
             &request,
@@ -459,6 +463,10 @@ async fn tc_app_06_reject_transitions_pending_without_changing_capacity() {
             "Prerequisite check failed."
         );
         assert_eq!(row(&ctx, &event).await.registered_count, 1);
+
+        let detail = get(&request, Some(&admin1_token), &format!("{BASE}/{reg}"), &[]).await;
+        assert_eq!(detail.status, 200);
+        assert_eq!(ok.body, detail.body);
 
         // Idempotent second reject by another admin preserves original note & reviewer.
         let again = reject(

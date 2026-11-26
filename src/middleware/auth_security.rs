@@ -8,7 +8,10 @@ use axum::{
     Router as AXRouter,
 };
 use loco_rs::{app::AppContext, controller::middleware::MiddlewareLayer, Result};
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 
 use crate::{
     errors::AppError,
@@ -45,6 +48,16 @@ const LOGOUT_PATH: &str = "/api/v1/auth/logout";
 pub struct AuthenticatedSession {
     pub session: user_sessions::Model,
     pub user: users::Model,
+}
+
+// Extractors flag an invalid cookie so middleware can clear it on the final response.
+#[derive(Clone, Default)]
+pub(crate) struct InvalidSessionCookie(Arc<AtomicBool>);
+
+impl InvalidSessionCookie {
+    pub(crate) fn mark(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 fn app_error_response(err: AppError) -> Response {
@@ -233,6 +246,47 @@ impl CsrfProtectionLayer {
 }
 
 async fn verify_csrf(State(ctx): State<Arc<AppContext>>, mut req: Request, next: Next) -> Response {
+    let invalid = req.headers().contains_key(header::COOKIE).then(|| {
+        let invalid = InvalidSessionCookie::default();
+        req.extensions_mut().insert(invalid.clone());
+        invalid
+    });
+    let mut response = verify_csrf_request(&ctx, req, next, invalid.as_ref()).await;
+    if invalid.is_some_and(|cookie| cookie.0.load(Ordering::Relaxed)) {
+        let settings = match AppSettings::get(&ctx) {
+            Ok(settings) => settings,
+            Err(err) => return err.into_response(),
+        };
+        // A successful login may already have replaced the invalid session.
+        let session_was_set = response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|value| value.to_str().ok()?.split_once('='))
+            .any(|(name, _)| name == settings.auth_session.cookie_name);
+        if session_was_set {
+            return response;
+        }
+        if let Err(err) =
+            cookies::attach_clear_session_cookie(&mut response, &settings.auth_session)
+        {
+            return app_error_response(err);
+        }
+    }
+    response
+}
+
+async fn verify_csrf_request(
+    ctx: &AppContext,
+    mut req: Request,
+    next: Next,
+    invalid: Option<&InvalidSessionCookie>,
+) -> Response {
+    let mark_invalid = || {
+        if let Some(cookie) = invalid {
+            cookie.mark();
+        }
+    };
     if is_safe_method(req.method()) {
         return next.run(req).await;
     }
@@ -249,7 +303,7 @@ async fn verify_csrf(State(ctx): State<Arc<AppContext>>, mut req: Request, next:
         return next.run(req).await;
     }
 
-    let Ok(settings) = AppSettings::get(&ctx) else {
+    let Ok(settings) = AppSettings::get(ctx) else {
         return app_error_response(AppError::Internal("settings unavailable".to_string()));
     };
 
@@ -270,8 +324,14 @@ async fn verify_csrf(State(ctx): State<Arc<AppContext>>, mut req: Request, next:
     let session_cookie =
         match cookies::read_cookie(req.headers(), &settings.auth_session.cookie_name) {
             Ok(c) => c,
-            Err(CookieReadError::Duplicate) => return app_error_response(AppError::Unauthorized),
+            Err(CookieReadError::Duplicate) => {
+                mark_invalid();
+                return app_error_response(AppError::Unauthorized);
+            }
         };
+    if session_cookie.as_deref() == Some("") {
+        mark_invalid();
+    }
     let pre_csrf_cookie =
         match cookies::read_cookie(req.headers(), &settings.auth_session.csrf_cookie_name) {
             Ok(c) => c,
@@ -295,6 +355,7 @@ async fn verify_csrf(State(ctx): State<Arc<AppContext>>, mut req: Request, next:
                 Err(err) => return app_error_response(err),
             };
             let Some(row) = row else {
+                mark_invalid();
                 return reject_csrf(CsrfFailureReason::SessionBinding);
             };
             if csrf::verify_session_token(secret, row.pid, tok, ttl).is_err() {
@@ -326,6 +387,7 @@ async fn verify_csrf(State(ctx): State<Arc<AppContext>>, mut req: Request, next:
                     Err(err) => return app_error_response(err),
                 };
             let Some((session, user)) = active else {
+                mark_invalid();
                 return reject_csrf(CsrfFailureReason::SessionBinding);
             };
             if csrf::verify_session_token(secret, session.pid, tok, ttl).is_err() {
@@ -362,6 +424,7 @@ async fn verify_csrf(State(ctx): State<Arc<AppContext>>, mut req: Request, next:
                     Err(err) => return app_error_response(err),
                 };
             let Some((session, user)) = active else {
+                mark_invalid();
                 return app_error_response(AppError::Unauthorized);
             };
             if csrf::verify_session_token(secret, session.pid, tok, ttl).is_err() {

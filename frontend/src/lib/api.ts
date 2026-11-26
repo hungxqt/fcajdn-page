@@ -584,14 +584,27 @@ export async function uploadAvatarFile(options: UploadAvatarOptions): Promise<Av
     };
   }
 
+  const outcome = await uploadAvatarOnce(options, path, false);
+  if (outcome.kind === 'forbidden' && outcome.error.code === 'csrf_invalid') {
+    return uploadAvatarOnce(options, path, true);
+  }
+  return outcome;
+}
+
+async function uploadAvatarOnce(
+  options: UploadAvatarOptions,
+  path: string,
+  refreshCsrf: boolean,
+): Promise<AvatarUploadOutcome> {
   if (options.signal?.aborted) {
     return { kind: 'aborted' };
   }
 
   let csrfToken: string;
   try {
-    csrfToken = await ensureCsrfToken();
+    csrfToken = await ensureCsrfToken(refreshCsrf, { signal: options.signal });
   } catch (err) {
+    if (options.signal?.aborted) return { kind: 'aborted' };
     return {
       kind: 'uncertain',
       error: new ApiError({
@@ -888,11 +901,27 @@ export async function uploadEventBanner(
     });
   }
 
+  try {
+    return await uploadEventBannerOnce(options, path, false);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 403 && err.code === 'csrf_invalid') {
+      return uploadEventBannerOnce(options, path, true);
+    }
+    throw err;
+  }
+}
+
+async function uploadEventBannerOnce(
+  options: UploadEventBannerOptions,
+  path: string,
+  refreshCsrf: boolean,
+): Promise<AdminEventView> {
+  options.signal?.throwIfAborted();
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'If-Match': `"banner-${options.bannerVersion}"`,
     'Upload-Attempt-ID': options.attemptId,
-    'X-CSRF-Token': await ensureCsrfToken(),
+    'X-CSRF-Token': await ensureCsrfToken(refreshCsrf, { signal: options.signal }),
   };
 
   const formData = new FormData();
@@ -925,7 +954,9 @@ export async function uploadEventBanner(
   const requestId = res.headers.get('x-request-id');
   const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get('retry-after'));
   const body = await parseErrorBody(res);
-  const code = body?.error || (res.status === 412 ? 'precondition_failed' : `http_${res.status}`);
+  const code = res.status === 413
+    ? 'event_banner_payload_too_large'
+    : body?.error || (res.status === 412 ? 'precondition_failed' : `http_${res.status}`);
   const description = body?.description || `Request failed (${res.status})`;
 
   if (res.status === 401) {

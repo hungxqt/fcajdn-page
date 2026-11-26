@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
 import { apiFetch, deleteAdminEvent, downloadApiFile } from '../../../lib/api';
@@ -49,6 +49,17 @@ export function useAdminEventDetail() {
   const navigate = useNavigate();
   const user = useSafeAuthUser();
   const [nowMs] = useState(() => Date.now());
+  const routeMounted = useRef(false);
+  useLayoutEffect(() => {
+    routeMounted.current = true;
+    return () => {
+      routeMounted.current = false;
+    };
+  }, []);
+  const isCurrentEvent = useCallback(
+    (id: string) => routeMounted.current && id.toLowerCase() === eventId?.toLowerCase(),
+    [eventId],
+  );
   const [event, setEvent] = useState<AdminEventView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -85,6 +96,17 @@ export function useAdminEventDetail() {
   const [busyAction, setBusyAction] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const loadNotificationSummary = useCallback(async (id: string) => {
+    if (!isCurrentEvent(id)) return;
+    try {
+      const summary = await apiFetch<NotificationSummaryView>(
+        `/api/v1/admin/events/${encodeURIComponent(id)}/notification-summary`,
+      );
+      if (isCurrentEvent(summary.event_id)) setNotifSummary(summary);
+    } catch {
+      // A summary failure does not prevent viewing or updating the event.
+    }
+  }, [isCurrentEvent]);
   const loadEvent = useCallback(async () => {
     if (!eventId) return;
     await Promise.resolve();
@@ -92,20 +114,17 @@ export function useAdminEventDetail() {
     setLoadError(null);
     try {
       const ev = await apiFetch<AdminEventView>(`/api/v1/admin/events/${encodeURIComponent(eventId)}`);
+      if (!isCurrentEvent(ev.id)) return;
       setEvent(ev);
       if (ev.status !== 'draft') {
-        apiFetch<NotificationSummaryView>(
-          `/api/v1/admin/events/${encodeURIComponent(eventId)}/notification-summary`,
-        )
-          .then((ns) => setNotifSummary(ns))
-          .catch(() => undefined);
+        void loadNotificationSummary(ev.id);
       }
     } catch (err) {
       setLoadError(getFriendlyErrorMessage(err));
     } finally {
       setLoading(false);
     }
-  }, [eventId]);
+  }, [eventId, isCurrentEvent, loadNotificationSummary]);
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const trimmed = attendeeSearchInput.trim();
@@ -231,10 +250,11 @@ export function useAdminEventDetail() {
         `/api/v1/admin/events/${encodeURIComponent(event.id)}/publish`,
         { method: 'POST' },
       );
+      if (!isCurrentEvent(updated.id)) return;
       setEvent(updated);
       setPublishOpen(false);
       setActionSuccess('Event published and notification emails queued.');
-      void loadEvent();
+      void loadNotificationSummary(updated.id);
     } catch (err) {
       setPublishOpen(false);
       setActionError(getFriendlyErrorMessage(err));
@@ -256,11 +276,12 @@ export function useAdminEventDetail() {
         `/api/v1/admin/events/${encodeURIComponent(event.id)}/cancel`,
         { method: 'POST', body: { reason: cancelReason.trim() } },
       );
+      if (!isCurrentEvent(updated.id)) return;
       setEvent(updated);
       setCancelOpen(false);
       setCancelReason('');
       setActionSuccess('Event canceled.');
-      void loadEvent();
+      void loadNotificationSummary(updated.id);
     } catch (err) {
       setCancelOpen(false);
       setActionError(getFriendlyErrorMessage(err));
@@ -275,6 +296,7 @@ export function useAdminEventDetail() {
     setDeleteError(null);
     try {
       await deleteAdminEvent(event.id);
+      if (!isCurrentEvent(event.id)) return;
       navigate('/admin/events', {
         replace: true,
         state: { notice: `Removed "${event.title}".` },
@@ -289,7 +311,7 @@ export function useAdminEventDetail() {
     setAttendeeStatus, attendeeStaleOnly, setAttendeeStaleOnly, attendeeSearchInput,
     setAttendeeSearchInput, attendeeSort, setAttendeeSort,
     setAttendeePage, attendees, attendeesLoading, loadAttendees, loadEvent, csvInclude, setCsvInclude,
-    exportingCsv, submissions, setSubPage, subsLoading, notifSummary, setNotifSummary, publishOpen,
+    exportingCsv, submissions, setSubPage, subsLoading, notifSummary, loadNotificationSummary, publishOpen,
     setPublishOpen, cancelOpen, setCancelOpen, cancelReason, setCancelReason, deleteOpen,
     setDeleteOpen, deleteError, setDeleteError, cloneOpen, setCloneOpen, manualEmailOpen,
     setManualEmailOpen, busyAction, actionError, actionSuccess, handleExportRosterCsv,

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
+import { formatEventDateTime } from '../../lib/format';
 import { AdminRegistrationDetailPage } from './AdminRegistrationDetailPage';
 import type { AdminRegistrationView } from '../../types/api';
 
@@ -53,6 +54,8 @@ describe('admin revoke of a registered attendee', () => {
     </Routes></MemoryRouter>);
 
     const trigger = await screen.findByRole('button', { name: 'Revoke attendance' });
+    const inspector = screen.getByRole('complementary', { name: 'Applicant Tran Minh' });
+    expect(within(inspector).getByText(formatEventDateTime(registered.applied_at))).toBeInTheDocument();
     fireEvent.click(trigger);
     const dialog = await screen.findByRole('dialog');
     const confirmButton = within(dialog).getByRole('button', { name: 'Confirm revocation' });

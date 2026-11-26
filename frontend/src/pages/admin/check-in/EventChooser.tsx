@@ -40,10 +40,10 @@ export function EventChooser({ model }: { model: AdminCheckInModel }) {
 
   if (selectedEvent && !chooserOpen) {
     return (
-      <section ref={selectedSummaryRef} tabIndex={-1} className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-6 shadow-card" aria-label="Event being checked in">
+      <section ref={selectedSummaryRef} tabIndex={-1} className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-base p-2 shadow-card sm:ui-gap-4 sm:p-6" aria-label="Event being checked in">
         <div className="min-w-0 ui-flex-1">
-          <p className="ui-m-0 ui-text-xs uppercase tracking-wider text-text-subtle">Selected event</p>
-          <p className="ui-m-0 ui-mt-2 text-lg ui-font-semibold text-text-strong">{selectedEvent.title}</p>
+          <p className="ui-m-0 ui-text-xs uppercase tracking-wider text-text-subtle max-sm:sr-only">Selected event</p>
+          <p className="ui-m-0 ui-font-semibold text-text-strong sm:ui-mt-2 sm:text-lg">{selectedEvent.title}</p>
         </div>
         <Button variant="outline" size="lg" onClick={() => setChooserOpen(true)}>Change event</Button>
       </section>

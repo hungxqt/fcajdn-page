@@ -5,7 +5,7 @@ import { AppShell } from '../layout/AppShell';
 import { RequireAuth } from '../layout/Guards';
 import { UserAvatar } from '../ui/UserAvatar';
 import { AuthProvider, useAuth } from '../../context/AuthContext';
-import { apiFetch, ApiError } from '../../lib/api';
+import { apiFetch, ApiError, uploadAvatarFile } from '../../lib/api';
 import {
   clearAvatarCache,
   clearPendingAvatarAttempt,
@@ -202,6 +202,26 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     globalThis.XMLHttpRequest = originalXhr;
     URL.createObjectURL = originalCreateObjectURL;
     URL.revokeObjectURL = originalRevokeObjectURL;
+  });
+
+  it('refreshes CSRF and retries the same avatar upload only once', async () => {
+    setCsrfToken('a.stale-token');
+    const refresh = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ csrf_token: 'a.fresh-token' })),
+    );
+    MockXMLHttpRequest.handler = ({ xhr }) => xhr.emitLoad(403, { error: 'csrf_invalid' });
+    const outcome = await uploadAvatarFile({
+      file: new File(['image'], 'avatar.png', { type: 'image/png' }),
+      avatarVersion: '2',
+      attemptId: 'same-attempt',
+    });
+
+    expect(outcome).toMatchObject({ kind: 'forbidden', error: { code: 'csrf_invalid' } });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(MockXMLHttpRequest.instances).toHaveLength(2);
+    const [first, second] = MockXMLHttpRequest.instances;
+    expect(second.headers).toEqual({ ...first.headers, 'X-CSRF-Token': 'a.fresh-token' });
+    expect((second.body as FormData).get('file')).toMatchObject({ name: 'avatar.png' });
   });
 
   it('never retries PUT/DELETE avatar, abandon, or email-ownership POSTs in apiFetch (TC-AV-15)', async () => {
@@ -947,6 +967,43 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     // Timestamp formatted in Vietnam time with no raw timezone label
     expect(document.body.textContent).toContain('11/16/2026, 01:30 PM');
     expect(document.body.textContent).not.toMatch(/Asia\/Ho_Chi_Minh|\bUTC\b|GMT\+7|\bICT\b/);
+  });
+
+  it('points every Back to account link at the account page and its email ownership card (BUG-09)', async () => {
+    setCsrfToken('csrf-own-links');
+    const user = makeUser({ email_ownership: { status: 'unproven', verified_at: null } });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') return new Response(JSON.stringify(user), { status: 200 });
+      if (url === '/api/v1/me/notification-preferences') return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      return new Response('{}', { status: 404 });
+    });
+
+    // No token: the link goes to the email ownership card of the account page.
+    const noToken = render(
+      <MemoryRouter initialEntries={['/me/email-ownership']}>
+        <AuthProvider>
+          <EmailOwnershipConfirmPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('link', { name: 'Back to account' })).toHaveAttribute(
+      'href',
+      '/settings/notifications#email-ownership',
+    );
+    noToken.unmount();
+
+    // The anchor exists on the page the router serves at /settings/notifications.
+    render(
+      <MemoryRouter initialEntries={['/settings/notifications#email-ownership']}>
+        <AuthProvider>
+          <AccountPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/Email ownership not verified/i)).toBeInTheDocument();
+    expect(document.getElementById('email-ownership')).not.toBeNull();
+    expect(document.getElementById('email-change')).not.toBeNull();
   });
 
   it('redirects unauthenticated /me/email-ownership?token=... visitors to /login preserving target', async () => {

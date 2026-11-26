@@ -16,6 +16,7 @@ use crate::{
     errors::AppError,
     models::{
         attendee_applications::Model as AttendeeAppModel,
+        event_check_ins,
         event_participations::{self, CancelledBy, ParticipationType, RegistrationStatus},
         events::{self, EventStatus},
     },
@@ -120,6 +121,12 @@ pub async fn cancel_in_tx(
             RegistrationStatus::Registered => AppError::CancellationWindowClosed,
             _ => AppError::WithdrawalWindowClosed,
         });
+    }
+
+    // 7. A checked-in attendee keeps the seat: cancelling would undercount the room (BUG-03).
+    //    `events FOR UPDATE` above serializes this read with `event_check_ins::Model::admit`.
+    if event_check_ins::Model::exists_for_event_user(tx, event.id, part.user_id).await? {
+        return Err(AppError::AttendeeAlreadyCheckedIn);
     }
 
     let updated_part = cancel_attendee_after_locks_in_tx(

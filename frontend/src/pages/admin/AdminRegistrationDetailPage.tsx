@@ -4,6 +4,7 @@ import { ApplicantInspectorPanel } from '../../components/admin/workbench/Applic
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
+import { formatEventDateTime } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { getRegistrationDetailDerived } from './registration-detail/derived';
 import { RegistrationApplicationDetails } from './registration-detail/RegistrationApplicationDetails';
@@ -68,7 +69,7 @@ export function AdminRegistrationDetailPage() {
           { label: 'Status', value: registration.effective_status || registration.status },
           { label: 'Checked in', value: registration.has_checked_in ? 'Yes' : 'No' },
           { label: 'Reason for attending', value: registration.application?.reason || 'No reason saved.' },
-          { label: 'Submitted', value: registration.applied_at, mono: true },
+          { label: 'Submitted', value: formatEventDateTime(registration.applied_at) },
           { label: 'Target capacity', value: `${registration.event.registered_count}/${registration.event.capacity}`, mono: true },
           { label: 'Attendance history', value: registration.applicant_attendance ? `${registration.applicant_attendance.checked_in_count} check-ins · ${registration.applicant_attendance.no_show_count} no-shows` : 'No data yet' },
         ]}

@@ -35,6 +35,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   registration_window_closed: 'The registration deadline has passed.',
   cancellation_window_closed: 'The cancellation deadline for this event has passed.',
   withdrawal_window_closed: 'Applications cannot be withdrawn after the event starts.',
+  attendee_already_checked_in: 'This participant has already checked in, so this participation can no longer be canceled, withdrawn, rejected, or revoked.',
   already_registered: 'You are already registered for this event.',
   already_applied: 'Your registration application is already pending review.',
   registration_revoked: 'Your participation access for this event was revoked by an organizer. Self-service registration, speaker proposals, and co-speaker invitations for this event are blocked unless an admin lifts the restriction.',
@@ -45,7 +46,6 @@ const ERROR_MESSAGES: Record<string, string> = {
   already_cancelled: 'This registration was already canceled.',
   invalid_event_state: 'This action is not available in the event’s current state.',
   invalid_state_transition: 'The current status does not allow this action.',
-  attendee_already_checked_in: 'This participant has already checked in, so the approved registration or proposal can no longer be rejected or revoked.',
   capacity_below_registrations: 'Capacity cannot be lower than the number of confirmed attendees.',
   cannot_edit_non_draft_or_published: 'Completed or canceled events cannot be edited.',
   cannot_delete_non_draft: 'Only draft events can be deleted.',
@@ -99,6 +99,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   network_error: 'Network connection interrupted. Check your internet connection and try again.',
   request_timeout: 'The request took too long to complete on the current network.',
 
+  event_banner_payload_too_large: 'The cover image exceeds the 5 MiB size limit.',
   payload_too_large: 'The image exceeds the 2 MiB size limit.',
   unsupported_media_type: 'Select a JPEG, PNG, or WebP image.',
   precondition_required: 'The current profile photo version is missing. Sync and try again.',
@@ -430,7 +431,20 @@ export function getCheckInErrorMessage(err: unknown): string {
   return base;
 }
 
-function mappedFieldMessage(first: Partial<FieldValidationError> | string): string {
+function mappedFieldMessage(field: string, first: Partial<FieldValidationError> | string): string {
+  if (typeof first === 'object' && first) {
+    if (field === 'new_password' && first.code === 'same_as_current') {
+      return 'The new password must differ from your current password.';
+    }
+    if (first.code === 'out_of_range' || first.code === 'range') {
+      if (field === 'overall_rating' || field === 'rating') {
+        return 'Select a rating from 1 to 5 stars.';
+      }
+      if (field === 'estimated_duration_minutes') {
+        return 'Enter a talk duration between 5 and 480 minutes.';
+      }
+    }
+  }
   if (typeof first === 'string') return GENERIC_FIELD_ERROR_MESSAGE;
   if (first.code && ERROR_MESSAGES[first.code]) return ERROR_MESSAGES[first.code];
   if (first.code && FALLBACK_VALIDATION_MESSAGES[first.code]) return FALLBACK_VALIDATION_MESSAGES[first.code];
@@ -443,12 +457,7 @@ export function getFriendlyErrorMessage(err: unknown): string {
       for (const [field, value] of Object.entries(err.errors)) {
         if (Array.isArray(value) && value.length > 0) {
           const first = value[0] as Partial<FieldValidationError> | string;
-          if (typeof first === 'object' && first &&
-              (field === 'overall_rating' || field === 'rating') &&
-              (first.code === 'out_of_range' || first.code === 'range')) {
-            return 'Select a rating from 1 to 5 stars.';
-          }
-          return mappedFieldMessage(first);
+          return mappedFieldMessage(field, first);
         }
       }
     }
@@ -555,13 +564,7 @@ export function extractFieldErrors(err: unknown): Record<string, string> {
   for (const [field, value] of Object.entries(err.errors)) {
     if (Array.isArray(value) && value.length > 0) {
       const first = value[0] as Partial<FieldValidationError> | string;
-      if (typeof first === 'object' && first &&
-          (field === 'overall_rating' || field === 'rating') &&
-          (first.code === 'out_of_range' || first.code === 'range')) {
-        result[field] = 'Select a rating from 1 to 5 stars.';
-      } else {
-        result[field] = mappedFieldMessage(first);
-      }
+      result[field] = mappedFieldMessage(field, first);
     } else if (typeof value === 'string') {
       result[field] = GENERIC_FIELD_ERROR_MESSAGE;
     }

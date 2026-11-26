@@ -1127,7 +1127,7 @@ pub async fn remove_banner(
 }
 
 pub struct DownloadResult {
-    pub bytes: Bytes,
+    pub bytes: Option<Bytes>,
     pub is_public: bool,
     pub etag: String,
 }
@@ -1143,6 +1143,7 @@ pub async fn fetch_banner_bytes(
     viewer: Option<&Actor>,
     event_id_raw: &str,
     banner_id_raw: &str,
+    request_headers: &axum::http::HeaderMap,
 ) -> Result<DownloadResult, EventBannerError> {
     let settings = AppSettings::get(ctx).map_err(|e| AppError::Internal(e.to_string()))?;
     let event_pid = Uuid::parse_str(event_id_raw).map_err(|_| AppError::NotFound)?;
@@ -1173,6 +1174,21 @@ pub async fn fetch_banner_bytes(
 
     if banner.status != BannerStatus::Active.as_str() {
         return Err(AppError::NotFound.into());
+    }
+
+    let etag = format!("\"{}\"", banner.sha256);
+    let not_modified = request_headers
+        .get_all(axum::http::header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(',').map(str::trim))
+        .any(|tag| tag == "*" || tag.strip_prefix("W/").unwrap_or(tag) == etag);
+    if not_modified {
+        return Ok(DownloadResult {
+            bytes: None,
+            is_public,
+            etag,
+        });
     }
 
     let storage = resolve_banner_storage(ctx)
@@ -1234,8 +1250,8 @@ pub async fn fetch_banner_bytes(
     }
 
     Ok(DownloadResult {
-        bytes,
+        bytes: Some(bytes),
         is_public,
-        etag: format!("\"{}\"", banner.sha256),
+        etag,
     })
 }

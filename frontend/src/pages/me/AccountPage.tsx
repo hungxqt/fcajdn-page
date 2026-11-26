@@ -14,6 +14,7 @@ import { SpeakerProfileCard } from '../../components/account/SpeakerProfileCard'
 import { TotpMfaSection } from '../../components/account/TotpMfaSection';
 import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
+import { PasswordField } from '../../components/ui/PasswordField';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { Modal } from '../../components/ui/Modal';
@@ -54,6 +55,7 @@ export function AccountPage() {
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [pwSaving, setPwSaving] = useState(false);
   const [pwMsg, setPwMsg] = useState<string | null>(null);
   const [pwError, setPwError] = useState<string | null>(null);
@@ -81,6 +83,7 @@ export function AccountPage() {
       (name !== user.name ||
         currentPassword !== '' ||
         newPassword !== '' ||
+        confirmPassword !== '' ||
         applicantProfileDirty ||
         speakerProfileDirty),
   );
@@ -181,6 +184,8 @@ export function AccountPage() {
     if (!currentPassword) errs.current_password = 'Enter your current password.';
     const newPwErr = validatePassword(newPassword);
     if (newPwErr) errs.new_password = newPwErr;
+    if (!confirmPassword) errs.confirm_password = 'Enter the new password again.';
+    else if (confirmPassword !== newPassword) errs.confirm_password = 'The passwords do not match.';
     setPwFieldErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
@@ -193,6 +198,7 @@ export function AccountPage() {
       setUserDirectly(res.user);
       setCurrentPassword('');
       setNewPassword('');
+      setConfirmPassword('');
       setPwMsg('Password changed. Your previous sessions have been revoked.');
     } catch (apiErr) {
       setPwFieldErrors(extractFieldErrors(apiErr));
@@ -417,9 +423,8 @@ export function AccountPage() {
           {pwMsg ? <Alert tone="success">{pwMsg}</Alert> : null}
           {pwError ? <Alert tone="destructive">{pwError}</Alert> : null}
 
-          <TextInput
+          <PasswordField
             id="current-password"
-            type="password"
             autoComplete="current-password"
             label="Current password"
             required
@@ -428,9 +433,8 @@ export function AccountPage() {
             error={pwFieldErrors.current_password}
           />
 
-          <TextInput
+          <PasswordField
             id="new-password"
-            type="password"
             autoComplete="new-password"
             label="New password"
             required
@@ -438,6 +442,16 @@ export function AccountPage() {
             onChange={(e) => setNewPassword(e.target.value)}
             error={pwFieldErrors.new_password}
             hint="At least 12 characters."
+          />
+
+          <PasswordField
+            id="confirm-new-password"
+            autoComplete="new-password"
+            label="Confirm new password"
+            required
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            error={pwFieldErrors.confirm_password}
           />
 
           <div className="ui-flex ui-justify-end">

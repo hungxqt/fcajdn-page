@@ -2,6 +2,7 @@ import { CalendarDays, Home, QrCode, UserRound } from 'lucide-react';
 import type { ComponentType } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
+import { loginPath } from '@/lib/redirect';
 
 interface BottomNavItem {
   label: string;
@@ -17,18 +18,19 @@ const items: BottomNavItem[] = [
   {
     label: 'My events',
     to: '/me',
-    guestTo: '/login?next=%2Fme',
+    guestTo: loginPath('/me'),
     icon: QrCode,
     active: (pathname) =>
       pathname === '/me' ||
       pathname.startsWith('/me/participations') ||
       pathname === '/me/registrations' ||
-      pathname.startsWith('/me/submissions/'),
+      pathname.startsWith('/me/submissions/') ||
+      /^\/me\/events\/[^/]+$/.test(pathname),
   },
   {
     label: 'Profile',
     to: '/settings/notifications',
-    guestTo: '/login?next=%2Fsettings%2Fnotifications',
+    guestTo: loginPath('/settings/notifications'),
     icon: UserRound,
     active: (pathname) => pathname === '/settings/notifications',
   },
@@ -42,7 +44,7 @@ const visibleExactPaths = new Set([
 ]);
 
 function shouldShowMobileBottomNav(pathname: string) {
-  return visibleExactPaths.has(pathname) || /^\/me\/submissions\/[^/]+$/.test(pathname);
+  return visibleExactPaths.has(pathname) || /^\/me\/(?:submissions|events)\/[^/]+$/.test(pathname);
 }
 
 export function MobileBottomNav() {

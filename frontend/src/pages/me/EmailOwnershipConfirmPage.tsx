@@ -107,7 +107,7 @@ export function EmailOwnershipConfirmPage() {
             </Alert>
             <div>
               <Button asChild>
-                <Link to="/me">Back to account</Link>
+                <Link to="/settings/notifications">Back to account</Link>
               </Button>
             </div>
           </div>
@@ -122,7 +122,7 @@ export function EmailOwnershipConfirmPage() {
             </Alert>
             <div>
               <Button asChild>
-                <Link to="/me">Back to account</Link>
+                <Link to="/settings/notifications">Back to account</Link>
               </Button>
             </div>
           </div>
@@ -134,7 +134,7 @@ export function EmailOwnershipConfirmPage() {
             </Alert>
             <div>
               <Button asChild variant="outline">
-                <Link to="/me#email-ownership">Back to account</Link>
+                <Link to="/settings/notifications#email-ownership">Back to account</Link>
               </Button>
             </div>
           </div>

@@ -497,6 +497,7 @@ async fn api84_85_86_banner_upload_preconditions_public_draft_delivery_replace_d
                 .any(|t| t.trim().eq_ignore_ascii_case("cookie"))),
         "public banner must not vary on Cookie"
     );
+    let cached_objects = std::mem::take(&mut *mock_s3.objects.lock().unwrap());
     let pub_304 = server
         .get(&b1_url)
         .add_header(
@@ -505,6 +506,19 @@ async fn api84_85_86_banner_upload_preconditions_public_draft_delivery_replace_d
         )
         .await;
     assert_eq!(pub_304.status_code(), 304);
+    assert_eq!(pub_304.header(header::ETAG).to_str().unwrap(), draft_etag);
+    assert_eq!(
+        pub_304.header(header::CACHE_CONTROL).to_str().unwrap(),
+        "public, max-age=86400, immutable"
+    );
+    *mock_s3.objects.lock().unwrap() = cached_objects;
+
+    let stale_session = server
+        .get(&b1_url)
+        .add_header("cookie", "eh_session=")
+        .await;
+    assert_eq!(stale_session.status_code(), 200);
+    assert!(stale_session.maybe_header(header::SET_COOKIE).is_none());
 
     // 5. Storage outage during replacement -> 503 retires failed pending attempt without incrementing banner_version.
     *mock_s3.mode.lock().unwrap() = MockS3Mode::Put403;

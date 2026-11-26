@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Award, Calendar, Clock, ExternalLink, Info, MapPin, MessageSquare, RefreshCw } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Award, Calendar, Clock, ExternalLink, Info, MapPin, MessageSquare, RefreshCw, WifiOff } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { CancelRegistrationModal } from '../participations/CancelRegistrationModal';
 import { IntakeAnswersList } from '../events/IntakeAnswersList';
@@ -9,22 +9,17 @@ import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { StatusPill } from '../ui/StatusPill';
 import { useMyEvents } from '../../hooks/useMyEvents';
-import { apiFetch, ApiError } from '../../lib/api';
+import { useParticipationTicket } from '../../hooks/useParticipationTicket';
+import { useScreenWakeLock } from '../../hooks/useScreenWakeLock';
+import { apiFetch } from '../../lib/api';
 import { downloadEventIcs } from '../../lib/calendarIcs';
 import { getFriendlyErrorMessage } from '../../lib/errors';
-import { formatEventCardDate, formatEventLocation, formatEventTimeRange } from '../../lib/eventFormat';
+import { formatEventCardDate, formatEventLocation, formatEventTime, formatEventTimeRange } from '../../lib/eventFormat';
 import { findMyEvent, type AttendeeEntry, type MyEvent } from '../../lib/myEvents';
 import { registrationTone, submissionTone } from '../../lib/statusTone';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
-import type { EventView, RegistrationView, TicketView } from '../../types/api';
+import type { EventView, RegistrationView } from '../../types/api';
 import { AccountFrame } from './AccountFrame';
-
-type TicketState =
-  | { status: 'idle' }
-  | { status: 'loading' }
-  | { status: 'ready'; ticket: TicketView }
-  | { status: 'not_issued' }
-  | { status: 'error'; message: string };
 
 const FEEDBACK_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -57,59 +52,27 @@ function attendeeDescription(attendee: AttendeeEntry): string {
   }
 }
 
-function useTicket(registration: RegistrationView | null) {
-  const registrationId = registration?.status === 'registered' ? registration.id : null;
-  const [state, setState] = useState<TicketState>({ status: 'idle' });
-  const [revalidating, setRevalidating] = useState(false);
-  const seqRef = useRef(0);
-  const controllerRef = useRef<AbortController | null>(null);
-
-  const load = useCallback(
-    async (background: boolean) => {
-      if (!registrationId) return;
-      controllerRef.current?.abort();
-      const controller = new AbortController();
-      controllerRef.current = controller;
-      const seq = ++seqRef.current;
-      if (background) setRevalidating(true);
-      else setState({ status: 'loading' });
-      try {
-        const ticket = await apiFetch<TicketView>(
-          `/api/v1/me/participations/${encodeURIComponent(registrationId)}/ticket`,
-          { signal: controller.signal },
-        );
-        if (seq === seqRef.current) setState({ status: 'ready', ticket });
-      } catch (err) {
-        if (seq !== seqRef.current || (err instanceof DOMException && err.name === 'AbortError')) return;
-        if (err instanceof ApiError && err.code === 'ticket_not_issued') setState({ status: 'not_issued' });
-        else setState({ status: 'error', message: getFriendlyErrorMessage(err) });
-      } finally {
-        if (seq === seqRef.current) setRevalidating(false);
-      }
-    },
-    [registrationId],
-  );
-
+/** Re-render every `intervalMs` so time-based states (check-in window) change while the page stays open. */
+function useNow(intervalMs: number): number {
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!registrationId) {
-      seqRef.current += 1;
-      controllerRef.current?.abort();
-      void Promise.resolve().then(() => setState({ status: 'idle' }));
-      return undefined;
-    }
-    void Promise.resolve().then(() => load(false));
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') void load(true);
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      seqRef.current += 1;
-      controllerRef.current?.abort();
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [load, registrationId]);
+    const id = window.setInterval(() => setNow(Date.now()), intervalMs);
+    return () => window.clearInterval(id);
+  }, [intervalMs]);
+  return now;
+}
 
-  return { state, revalidating, reload: load };
+/**
+ * Participation whose ticket the page shows: the approved attendee registration, otherwise the
+ * participation of an approved speaker proposal (speakers check in with the same QR ticket).
+ */
+function ticketParticipationId(entry: MyEvent | null): string | null {
+  if (!entry) return null;
+  const registration = entry.attendee?.registration;
+  if (entry.attendee?.kind === 'registered' && registration?.status === 'registered') return registration.id;
+  const submission = entry.speaker?.submission;
+  if (entry.speaker?.status === 'approved' && submission?.participation_id) return submission.participation_id;
+  return null;
 }
 
 /** Everything about one event for the signed-in member: ticket, registration, speaker entry. */
@@ -126,8 +89,12 @@ export function EventParticipationView() {
   const speaker = entry?.speaker ?? null;
   const registration = attendee?.registration ?? null;
 
-  const [detail, setDetail] = useState<EventView | null>(null);
-  const ticket = useTicket(registration);
+  const [loadedDetail, setLoadedDetail] = useState<{ eventId: string; view: EventView } | null>(null);
+  // Only the response for the current URL counts; a failed reload must not show the previous event.
+  const detail = loadedDetail?.eventId === eventId ? loadedDetail.view : null;
+  const participationId = ticketParticipationId(entry);
+  const ticket = useParticipationTicket(participationId);
+  const clockMs = useNow(30_000);
   const [cancelTarget, setCancelTarget] = useState<RegistrationView | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -138,12 +105,22 @@ export function EventParticipationView() {
     if (!eventId) return undefined;
     const controller = new AbortController();
     apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`, { signal: controller.signal })
-      .then(setDetail)
+      .then((view) => setLoadedDetail({ eventId, view }))
       .catch(() => undefined);
     return () => controller.abort();
   }, [eventId]);
 
   const ticketReady = ticket.state.status === 'ready';
+  const readyTicket = ticket.state.status === 'ready' ? ticket.state.ticket : null;
+  // At the gate: the ticket can be scanned now and has not been used, so it goes first and the screen stays on.
+  const atGate = Boolean(
+    readyTicket &&
+      readyTicket.admission_status === 'eligible' &&
+      !readyTicket.checked_in_at &&
+      clockMs >= new Date(readyTicket.check_in_opens_at).getTime() &&
+      clockMs < new Date(readyTicket.check_in_closes_at).getTime(),
+  );
+  useScreenWakeLock(atGate);
   useEffect(() => {
     if (location.hash === '#ticket' && ticketReady) {
       document.getElementById('ticket')?.scrollIntoView?.({ block: 'start' });
@@ -290,9 +267,65 @@ export function EventParticipationView() {
     nowMs >= endsMs &&
     nowMs < endsMs + FEEDBACK_WINDOW_MS;
 
+  const ticketSection = participationId ? (
+    <section
+      id="ticket"
+      aria-labelledby="ticket-title"
+      className="ui-flex ui-flex-col ui-gap-3 scroll-mt-24"
+      data-slot="ticket-section"
+      data-gate={atGate ? 'true' : undefined}
+    >
+      <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
+        <h2 id="ticket-title" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">
+          {atGate ? 'Your ticket · Check-in is open' : 'Your ticket'}
+        </h2>
+        {ticket.state.status === 'ready' ? (
+          <Button variant="secondary" size="sm" className="min-h-ext-48" loading={ticket.revalidating} onClick={() => void ticket.reload(true)}>
+            <RefreshCw className="size-ext-16" aria-hidden="true" />
+            Refresh status
+          </Button>
+        ) : null}
+      </div>
+      {ticket.refreshFailed ? (
+        <div
+          role="status"
+          className="ui-flex ui-items-start ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-4 text-sm text-text-default"
+          data-slot="ticket-offline"
+        >
+          <WifiOff className="mt-0.5 size-ext-16 shrink-0" aria-hidden="true" />
+          <span>
+            You appear to be offline, so the ticket status could not be updated. This QR code is still the one
+            loaded{ticket.loadedAt ? ` at ${formatEventTime(new Date(ticket.loadedAt).toISOString())}` : ''}. You can still
+            show it at the entrance.
+          </span>
+        </div>
+      ) : null}
+      {ticket.state.status === 'ready' ? (
+        <ActiveTicketHero ticket={ticket.state.ticket} compact embedded headingLevel="h2" location={detail?.location ?? null} />
+      ) : ticket.state.status === 'not_issued' ? (
+        <Alert tone="info">Your application is approved, but your ticket has not been issued yet. Try again later.</Alert>
+      ) : ticket.state.status === 'error' ? (
+        <Alert
+          tone="destructive"
+          action={
+            <Button variant="outline" size="sm" onClick={() => void ticket.reload(false)}>
+              Try again
+            </Button>
+          }
+        >
+          Could not load your ticket. {getFriendlyErrorMessage(ticket.state.error)}
+        </Alert>
+      ) : (
+        <div className="h-ext-220 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" role="status" aria-label="Loading ticket" />
+      )}
+    </section>
+  ) : null;
+
   return (
     <AccountFrame>
       {backButton}
+
+      {atGate ? ticketSection : null}
 
       <header className="ui-flex ui-flex-col ui-gap-3" data-slot="event-view-header">
         <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
@@ -340,37 +373,7 @@ export function EventParticipationView() {
         </Alert>
       ) : null}
 
-      {attendee?.kind === 'registered' ? (
-        <section id="ticket" aria-labelledby="ticket-title" className="ui-flex ui-flex-col ui-gap-3 scroll-mt-24">
-          <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
-            <h2 id="ticket-title" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">Your ticket</h2>
-            {ticket.state.status === 'ready' ? (
-              <Button variant="secondary" size="sm" className="min-h-ext-48" loading={ticket.revalidating} onClick={() => void ticket.reload(true)}>
-                <RefreshCw className="size-ext-16" aria-hidden="true" />
-                Refresh status
-              </Button>
-            ) : null}
-          </div>
-          {ticket.state.status === 'ready' ? (
-            <ActiveTicketHero ticket={ticket.state.ticket} compact embedded headingLevel="h2" />
-          ) : ticket.state.status === 'not_issued' ? (
-            <Alert tone="info">Your application is approved, but your ticket has not been issued yet. Try again later.</Alert>
-          ) : ticket.state.status === 'error' ? (
-            <Alert
-              tone="destructive"
-              action={
-                <Button variant="outline" size="sm" onClick={() => void ticket.reload(false)}>
-                  Try again
-                </Button>
-              }
-            >
-              Could not load your ticket. {ticket.state.message}
-            </Alert>
-          ) : (
-            <div className="h-ext-220 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" role="status" aria-label="Loading ticket" />
-          )}
-        </section>
-      ) : null}
+      {atGate ? null : ticketSection}
 
       <section aria-labelledby="registration-title" className="ui-flex ui-flex-col ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-base p-5 shadow-card">
         <h2 id="registration-title" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">Registration</h2>

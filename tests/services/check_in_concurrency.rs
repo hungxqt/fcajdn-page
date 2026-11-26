@@ -296,22 +296,36 @@ async fn check_in_vs_participation_cancel_or_withdraw() {
         });
 
         let admit_res = h_admit.await.unwrap();
-        h_cancel.await.unwrap().expect("attendee cancel succeeds");
-        if let Err(e) = &admit_res {
-            assert_eq!(e.code(), "participation_ineligible");
+        let cancel_res = h_cancel.await.unwrap();
+        // Exactly one side wins (BUG-03): a committed check-in blocks the cancellation with
+        // `attendee_already_checked_in`; a committed cancellation blocks the check-in.
+        match (&admit_res, &cancel_res) {
+            (Ok(_), Err(e)) => assert_eq!(e.code(), "attendee_already_checked_in"),
+            (Err(e), Ok(_)) => assert_eq!(e.code(), "participation_ineligible"),
+            other => panic!("check-in vs cancel must have one winner: {other:?}"),
         }
-        // Once cancelled, any subsequent admission attempt MUST fail!
-        let post_cancel = CheckInModel::admit(
-            &ctx.db,
-            &admin.to_actor().unwrap(),
-            admin.token_version,
-            event_pid,
-            &att_ticket.ticket_code,
-            CheckInMethod::Manual,
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(post_cancel.code(), "participation_ineligible");
+        if admit_res.is_ok() {
+            // Checked in: the registration stays and a repeated scan is idempotent.
+            let reloaded = event_participations::Entity::find_by_id(att_part.id)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(reloaded.status, "registered");
+        } else {
+            // Once cancelled, any subsequent admission attempt MUST fail!
+            let post_cancel = CheckInModel::admit(
+                &ctx.db,
+                &admin.to_actor().unwrap(),
+                admin.token_version,
+                event_pid,
+                &att_ticket.ticket_code,
+                CheckInMethod::Manual,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(post_cancel.code(), "participation_ineligible");
+        }
 
         // Speaker withdraw vs check-in
         let (sub, spk_part, _, _) = speaker_submissions::submit_proposal(
@@ -375,9 +389,20 @@ async fn check_in_vs_participation_cancel_or_withdraw() {
         });
 
         let spk_admit_res = hs_admit.await.unwrap();
-        hs_wd.await.unwrap().expect("speaker withdraw succeeds");
-        if let Err(e) = &spk_admit_res {
-            assert_eq!(e.code(), "participation_ineligible");
+        let wd_res = hs_wd.await.unwrap();
+        match (&spk_admit_res, &wd_res) {
+            (Ok(_), Err(e)) => assert_eq!(e.code(), "attendee_already_checked_in"),
+            (Err(e), Ok(_)) => assert_eq!(e.code(), "participation_ineligible"),
+            other => panic!("check-in vs withdraw must have one winner: {other:?}"),
+        }
+        let reloaded_spk_part = event_participations::Entity::find_by_id(spk_part.id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        if spk_admit_res.is_ok() {
+            assert_eq!(reloaded_spk_part.status, "approved");
+            continue;
         }
         let post_wd = CheckInModel::admit(
             &ctx.db,
@@ -390,11 +415,6 @@ async fn check_in_vs_participation_cancel_or_withdraw() {
         .await
         .unwrap_err();
         assert_eq!(post_wd.code(), "participation_ineligible");
-        let reloaded_spk_part = event_participations::Entity::find_by_id(spk_part.id)
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap();
         assert_eq!(reloaded_spk_part.status, "withdrawn");
     }
 }

@@ -520,6 +520,14 @@ pub async fn withdraw_proposal(
         return Err(AppError::WithdrawalWindowClosed);
     }
 
+    // A checked-in speaker cannot leave the program (BUG-03). `events FOR UPDATE` above
+    // serializes this read with `event_check_ins::Model::admit`.
+    if crate::models::event_check_ins::Model::exists_for_event_user(&tx, event.id, part.user_id)
+        .await?
+    {
+        return Err(AppError::AttendeeAlreadyCheckedIn);
+    }
+
     let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, pid)
         .await?
         .ok_or(AppError::NotFound)?;

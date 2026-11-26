@@ -12,7 +12,7 @@ use loco_rs::{app::AppContext, Error};
 use crate::{
     authz::{AccountStatus, Actor, Role},
     errors::AppError,
-    middleware::auth_security::AuthenticatedSession,
+    middleware::auth_security::{AuthenticatedSession, InvalidSessionCookie},
     models::{
         _entities::{user_sessions, users},
         email_ownership_policies, user_sessions as session_model,
@@ -31,9 +31,8 @@ pub struct CurrentUser {
     pub session: user_sessions::Model,
 }
 
-/// Public routes that adjust output for a signed-in viewer. Absent session cookie means guest;
-/// a session cookie that is invalid, expired, revoked, or belongs to a non-active user is an
-/// explicit error, never a silent downgrade.
+/// Public routes that adjust output for a signed-in viewer. Invalid sessions are treated as guests.
+/// Valid sessions for suspended or deactivated accounts are rejected.
 pub struct OptionalUser(pub Option<CurrentUser>);
 
 /// `CurrentUser` whose role is `admin`.
@@ -48,17 +47,44 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let ctx = AppContext::from_ref(state);
+        Self::load(parts, &ctx, false)
+            .await?
+            .ok_or_else(|| AppError::Unauthorized.into())
+    }
+}
+
+impl CurrentUser {
+    async fn load(parts: &Parts, ctx: &AppContext, optional: bool) -> Result<Option<Self>, Error> {
+        let reject = |error: AppError| {
+            if let Some(cookie) = parts
+                .extensions
+                .get::<InvalidSessionCookie>()
+                .filter(|_| !optional)
+            {
+                cookie.mark();
+            }
+            Err(error.into())
+        };
+        let invalid_session = || {
+            if optional {
+                // A late guest response must not clear a session set by a concurrent login.
+                Ok(None)
+            } else {
+                reject(AppError::Unauthorized)
+            }
+        };
         let (session, user) = if let Some(prevalidated) =
             parts.extensions.get::<AuthenticatedSession>().cloned()
         {
             (prevalidated.session, prevalidated.user)
         } else {
-            let settings = AppSettings::get(&ctx)?;
+            let settings = AppSettings::get(ctx)?;
             let raw = match cookies::read_cookie(&parts.headers, &settings.auth_session.cookie_name)
             {
                 Ok(Some(v)) if !v.is_empty() => v,
-                Ok(_) | Err(CookieReadError::Duplicate) => {
-                    return Err(AppError::Unauthorized.into())
+                Ok(None) => return Ok(None),
+                Ok(Some(_)) | Err(CookieReadError::Duplicate) => {
+                    return invalid_session();
                 }
             };
             let token_hash = tokens::hash(&raw);
@@ -67,7 +93,7 @@ where
                     .await
                     .map_err(Error::from)?
             else {
-                return Err(AppError::Unauthorized.into());
+                return invalid_session();
             };
             session_model::touch_last_seen_if_stale(&ctx.db, session.id).await;
             (session, user)
@@ -75,15 +101,15 @@ where
 
         match user.account_status().map_err(Error::from)? {
             AccountStatus::Active => {}
-            AccountStatus::Suspended => return Err(AppError::AccountSuspended.into()),
-            AccountStatus::Deactivated => return Err(AppError::AccountDeactivated.into()),
+            AccountStatus::Suspended => return reject(AppError::AccountSuspended),
+            AccountStatus::Deactivated => return reject(AppError::AccountDeactivated),
         }
         let actor = user.to_actor().map_err(Error::from)?;
-        Ok(Self {
+        Ok(Some(Self {
             actor,
             user,
             session,
-        })
+        }))
     }
 }
 
@@ -96,14 +122,7 @@ where
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let ctx = AppContext::from_ref(state);
-        let settings = AppSettings::get(&ctx)?;
-        match cookies::read_cookie(&parts.headers, &settings.auth_session.cookie_name) {
-            Ok(None) => return Ok(Self(None)),
-            Ok(Some(_)) | Err(CookieReadError::Duplicate) => {}
-        }
-        Ok(Self(Some(
-            CurrentUser::from_request_parts(parts, state).await?,
-        )))
+        Ok(Self(CurrentUser::load(parts, &ctx, true).await?))
     }
 }
 

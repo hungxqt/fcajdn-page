@@ -29,6 +29,7 @@ import {
 } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
+import { loginPath } from '../../lib/redirect';
 import type {
   EventPresenceSummaryView,
   EventQuestionView,
@@ -285,7 +286,7 @@ export function EventLiveInteractionSection({
           </div>
           {!user ? (
             <p className="ui-m-0 mt-2 text-xs text-text-subtle">
-              <Link to="/login" state={{ from: locationPathWithSearch }} className="underline">
+              <Link to={loginPath(locationPathWithSearch)} className="underline">
                 Sign in
               </Link>{' '}
               to send live reactions or ask questions.

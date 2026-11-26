@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiFetch, ApiError, setUnauthorizedHandler } from '../api';
+import { apiFetch, ApiError, setUnauthorizedHandler, uploadEventBanner } from '../api';
 import { clearCsrfToken, getCachedCsrfToken, setCsrfToken } from '../csrf';
-import { classifyAuthFailure, getRateLimitRetrySeconds } from '../errors';
+import { classifyAuthFailure, extractFieldErrors, getFriendlyErrorMessage, getRateLimitRetrySeconds } from '../errors';
 import { purgeLegacyAuthStorage } from '../storage';
 
 describe('apiFetch HttpOnly cookie, CSRF & resilient transport handling', () => {
@@ -15,6 +15,56 @@ describe('apiFetch HttpOnly cookie, CSRF & resilient transport handling', () => 
     vi.useRealTimers();
     vi.restoreAllMocks();
     clearCsrfToken();
+  });
+
+  it('refreshes CSRF and resends the same event cover upload only once', async () => {
+    setCsrfToken('a.stale-token');
+    const rejected = () => new Response(JSON.stringify({ error: 'csrf_invalid' }), { status: 403 });
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(rejected())
+      .mockResolvedValueOnce(new Response(JSON.stringify({ csrf_token: 'a.fresh-token' })))
+      .mockResolvedValueOnce(rejected());
+    await expect(uploadEventBanner({
+      eventId: 'event', bannerVersion: '2', attemptId: 'same-attempt',
+      file: new File(['image'], 'cover.png', { type: 'image/png' }),
+    })).rejects.toMatchObject({ code: 'csrf_invalid' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const [first, refresh, second] = fetchMock.mock.calls;
+    expect(refresh[0]).toBe('/api/v1/auth/csrf');
+    expect(second[0]).toBe(first[0]);
+    const headers = new Headers(second[1]?.headers);
+    expect(headers.get('X-CSRF-Token')).toBe('a.fresh-token');
+    expect(headers.get('If-Match')).toBe('"banner-2"');
+    expect(headers.get('Upload-Attempt-ID')).toBe('same-attempt');
+    expect((second[1]?.body as FormData).get('file')).toMatchObject({ name: 'cover.png' });
+  });
+
+  it.each([
+    ['new_password', 'same_as_current', 'The new password must differ from your current password.'],
+    ['estimated_duration_minutes', 'out_of_range', 'Enter a talk duration between 5 and 480 minutes.'],
+    ['overall_rating', 'range', 'Select a rating from 1 to 5 stars.'],
+  ])('describes %s validation with the field-specific message', (field, code, message) => {
+    const error = new ApiError({
+      status: 422, code: 'validation_failed', description: '',
+      errors: { [field]: [{ code, message: '' }] },
+    });
+    expect(getFriendlyErrorMessage(error)).toBe(message);
+    expect(extractFieldErrors(error)[field]).toBe(message);
+  });
+
+  it('uses the event cover limit for a 413 response', async () => {
+    setCsrfToken('a.upload-token');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 413 }));
+    try {
+      await uploadEventBanner({
+        eventId: 'event', bannerVersion: '0', attemptId: 'attempt',
+        file: new File(['image'], 'cover.png'),
+      });
+      throw new Error('Expected upload to fail');
+    } catch (err) {
+      expect(getFriendlyErrorMessage(err)).toBe('The cover image exceeds the 5 MiB size limit.');
+    }
   });
 
   it('sends GET requests with credentials: "include", no Authorization header, and no Web Storage tokens', async () => {

@@ -302,41 +302,35 @@ async fn show(
     Path((event_id, banner_id)): Path<(String, String)>,
 ) -> Result<Response> {
     let viewer = current.0.as_ref().map(|c| &c.actor);
-    let download =
-        match event_banners::fetch_banner_bytes(&ctx, viewer, &event_id, &banner_id).await {
-            Ok(res) => res,
-            Err(err) => {
-                let mut resp = match map_banner_err(err) {
-                    Ok(r) => r,
-                    Err(loco_err) => loco_err.into_response(),
-                };
-                resp.headers_mut().insert(
-                    header::CACHE_CONTROL,
-                    header::HeaderValue::from_static("private, no-store"),
-                );
-                resp.headers_mut()
-                    .insert(header::VARY, header::HeaderValue::from_static("Cookie"));
-                return Ok(resp);
-            }
-        };
+    let download = match event_banners::fetch_banner_bytes(
+        &ctx, viewer, &event_id, &banner_id, &headers,
+    )
+    .await
+    {
+        Ok(res) => res,
+        Err(err) => {
+            let mut resp = match map_banner_err(err) {
+                Ok(r) => r,
+                Err(loco_err) => loco_err.into_response(),
+            };
+            resp.headers_mut().insert(
+                header::CACHE_CONTROL,
+                header::HeaderValue::from_static("private, no-store"),
+            );
+            resp.headers_mut()
+                .insert(header::VARY, header::HeaderValue::from_static("Cookie"));
+            return Ok(resp);
+        }
+    };
 
-    let if_none_match = headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|inm| {
-            inm.split(',')
-                .map(str::trim)
-                .any(|tag| tag == "*" || tag == download.etag)
-        });
-
-    let mut response = if if_none_match {
-        StatusCode::NOT_MODIFIED.into_response()
-    } else {
-        (StatusCode::OK, download.bytes).into_response()
+    let has_body = download.bytes.is_some();
+    let mut response = match download.bytes {
+        Some(bytes) => (StatusCode::OK, bytes).into_response(),
+        None => StatusCode::NOT_MODIFIED.into_response(),
     };
 
     let res_headers = response.headers_mut();
-    if !if_none_match {
+    if has_body {
         res_headers.insert(
             header::CONTENT_TYPE,
             header::HeaderValue::from_static("image/webp"),

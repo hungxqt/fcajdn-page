@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, CalendarDays, Clock, MapPin, Users } from 'lucide-react';
 import type { EventSummaryView, EventViewerView } from '@/types/api';
@@ -5,7 +6,28 @@ import { seatState, seatToneClass } from '@/lib/seatState';
 import { featuredAction } from '@/lib/featuredAction';
 import { formatEventCardDate, formatEventTime, locationTypeText } from '@/lib/eventFormat';
 import { formatToneClass, venueText } from '@/lib/eventPhase';
+import { isSafeSameOriginApiUrl } from '@/lib/avatarCache';
 import { Button } from '@/components/ui/Button';
+
+const FALLBACK_COVER = '/media/featured-event.png';
+
+/** The event's own cover image (UX-06); the default artwork only when there is none or it fails. */
+function FeaturedCover({ event }: { event: EventSummaryView }) {
+  const bannerUrl = event.banner?.url && isSafeSameOriginApiUrl(event.banner.url) ? event.banner.url : null;
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const src = bannerUrl && failedUrl !== bannerUrl ? bannerUrl : FALLBACK_COVER;
+  return (
+    <img
+      className="featured-meeting-fallback"
+      src={src}
+      alt=""
+      aria-hidden="true"
+      decoding="async"
+      data-cover={src === FALLBACK_COVER ? 'fallback' : 'event'}
+      onError={() => { if (src === bannerUrl) setFailedUrl(bannerUrl); }}
+    />
+  );
+}
 
 /** Compact card for the next meeting: cover image, title first, then date, time and place, seats and one action. */
 export function FeaturedMeetingCard({ event, viewer }: { event: EventSummaryView; viewer?: EventViewerView | null }) {
@@ -20,7 +42,7 @@ export function FeaturedMeetingCard({ event, viewer }: { event: EventSummaryView
       data-slot="featured-meeting"
     >
       <div className="relative bg-surface-inverse" data-slot="featured-meeting-media">
-        <img className="featured-meeting-fallback" src="/media/featured-event.png" alt="" aria-hidden="true" decoding="async" />
+        <FeaturedCover key={event.banner?.url ?? 'fallback'} event={event} />
       </div>
 
       <div className="ui-flex ui-flex-col ui-justify-center ui-gap-5 p-6 md:p-7">

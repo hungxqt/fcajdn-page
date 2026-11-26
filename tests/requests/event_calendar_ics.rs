@@ -4,16 +4,19 @@
 //! - `Cache-Control: private, no-store`, `Vary: Cookie`, `X-Content-Type-Options: nosniff`,
 //!   `Content-Type: text/calendar; charset=utf-8`, `Content-Disposition: attachment`
 //! - `SEQUENCE:<schedule_revision>` and `STATUS:CONFIRMED` vs `STATUS:CANCELLED` (omitting `online_url` on `cancelled`)
-//! - Invalid session cookie -> `401`; suspended user -> `403`.
+//! - Invalid sessions receive the guest calendar without a session cookie update.
+//! - Suspended and deactivated accounts with valid sessions receive 403 without a cookie update.
 
 use axum::http::{
     header::{
-        CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, VARY, X_CONTENT_TYPE_OPTIONS,
+        CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, SET_COOKIE, VARY,
+        X_CONTENT_TYPE_OPTIONS,
     },
     HeaderValue,
 };
 use event_platform::app::App;
 use loco_rs::testing::prelude::*;
+use serde_json::Value;
 use serial_test::serial;
 
 use crate::support::{
@@ -22,6 +25,45 @@ use crate::support::{
 };
 
 const SECRET_MEET_URL: &str = "https://meet.example.test/secret-room-987654";
+
+#[tokio::test]
+#[serial]
+async fn calendar_ics_rejects_suspended_and_deactivated_accounts_without_clearing_session() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "ics-status-admin@example.test").await;
+        let event = insert_event(&ctx, admin.id, "published", &[]).await;
+        let url = format!("/api/v1/events/{event}/calendar.ics");
+
+        for (status, error) in [
+            ("suspended", "account_suspended"),
+            ("deactivated", "account_deactivated"),
+        ] {
+            let user = create_user(
+                &ctx,
+                &format!("ics-{status}@example.test"),
+                TEST_PASSWORD,
+                true,
+            )
+            .await;
+            let token = login(&request, &user.email, TEST_PASSWORD).await;
+            // Keep the session valid so the extractor observes the account status.
+            execute(
+                &ctx,
+                "UPDATE users SET status = $1, status_reason = 'test', \
+                 deactivated_at = CASE WHEN $1 = 'deactivated' THEN now() ELSE NULL END \
+                 WHERE id = $2",
+                vec![status.into(), user.id.into()],
+            )
+            .await;
+
+            let response = request.get(&url).with_session(&token).await;
+            assert_eq!(response.status_code(), 403, "{status}");
+            assert_eq!(response.json::<Value>()["error"], error);
+            assert!(response.maybe_header(SET_COOKIE).is_none(), "{status}");
+        }
+    })
+    .await;
+}
 
 /// Unfold RFC 5545 `CRLF + SPACE` continuation lines so assertions inspect logical properties.
 fn unfold_ics(raw: &str) -> String {
@@ -51,14 +93,6 @@ async fn api76_calendar_ics_online_url_privacy_headers_sequence_and_cancelled_st
         let canc_token = login(&request, &u_canc.email, TEST_PASSWORD).await;
         let u_other_ev = create_user(&ctx, "ics-other@example.test", TEST_PASSWORD, true).await;
         let other_ev_token = login(&request, &u_other_ev.email, TEST_PASSWORD).await;
-        let u_susp = create_user(&ctx, "ics-susp@example.test", TEST_PASSWORD, true).await;
-        let susp_token = login(&request, &u_susp.email, TEST_PASSWORD).await;
-        execute(
-            &ctx,
-            "UPDATE users SET status = 'suspended', status_reason = 'abuse' WHERE id = $1",
-            vec![u_susp.id.into()],
-        )
-        .await;
 
         // 1. Draft event -> 404 on public `.ics` endpoint for everyone (including Admin).
         let draft_pid = insert_event(&ctx, admin.id, "draft", &[]).await;
@@ -120,18 +154,20 @@ async fn api76_calendar_ics_online_url_privacy_headers_sequence_and_cancelled_st
             .await;
         }
 
-        // Invalid session cookie -> 401; Suspended user -> 403.
+        // An invalid session receives the guest calendar.
         let r_bad_tok = request
             .get(&format!("/api/v1/events/{online_pid}/calendar.ics"))
             .add_header(COOKIE, HeaderValue::from_static("eh_session=invalid-token"))
             .await;
-        assert_eq!(r_bad_tok.status_code(), 401);
-
-        let r_susp = request
-            .get(&format!("/api/v1/events/{online_pid}/calendar.ics"))
-            .with_session(&susp_token)
+        assert_eq!(r_bad_tok.status_code(), 200);
+        assert!(r_bad_tok.maybe_header(SET_COOKIE).is_none());
+        assert!(!unfold_ics(&r_bad_tok.text()).contains(SECRET_MEET_URL));
+        let no_event = request
+            .get("/api/v1/events/11111111-1111-4111-8111-111111111111/calendar.ics")
+            .add_header(COOKIE, HeaderValue::from_static("eh_session=invalid-token"))
             .await;
-        assert_eq!(r_susp.status_code(), 403);
+        assert_eq!(no_event.status_code(), 404);
+        assert!(no_event.maybe_header(SET_COOKIE).is_none());
 
         // Guests & unconfirmed / other-event users MUST NOT see `SECRET_MEET_URL`!
         for (label, maybe_tok) in [

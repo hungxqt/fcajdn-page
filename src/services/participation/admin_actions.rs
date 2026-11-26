@@ -33,6 +33,8 @@ pub struct LiftRestrictionOutcome {
     pub transitioned: bool,
 }
 
+use super::review::{load_reviewer_opt, AttendeeReviewOutcome};
+
 pub async fn manual_add(
     ctx: &AppContext,
     admin: &Actor,
@@ -197,7 +199,7 @@ pub async fn revoke(
     admin: &Actor,
     registration_pid: &str,
     note: &str,
-) -> Result<(), AppError> {
+) -> Result<AttendeeReviewOutcome, AppError> {
     revoke_with_request_id(ctx, admin, registration_pid, note, None).await
 }
 
@@ -209,7 +211,7 @@ pub async fn revoke_with_request_id(
     registration_pid: &str,
     note: &str,
     request_id: Option<String>,
-) -> Result<(), AppError> {
+) -> Result<AttendeeReviewOutcome, AppError> {
     if admin.status != AccountStatus::Active {
         return Err(AppError::Forbidden);
     }
@@ -223,7 +225,7 @@ pub async fn revoke_with_request_id(
     let settings = AppSettings::get(ctx)?;
     let note = super::validation::normalize_required_review_note(note, &settings.registration)?;
     let tx = begin_locking_tx(&ctx.db).await?;
-    let event = events::Entity::find_by_id(pre.event_id)
+    let mut event = events::Entity::find_by_id(pre.event_id)
         .lock_exclusive()
         .one(&tx)
         .await?
@@ -234,6 +236,8 @@ pub async fn revoke_with_request_id(
         .find(|r| r.id == pre.id && r.participation_type == "attendee")
         .cloned()
         .ok_or(AppError::NotFound)?;
+    let already_revoked = part.status == RegistrationStatus::Revoked.as_str();
+    let application = AppModel::find_by_participation_id_for_update(&tx, part.id).await?;
     let users_locked =
         crate::models::users::Model::find_by_ids_for_share(&tx, &[admin.id, part.user_id]).await?;
     let admin_row = users_locked
@@ -255,15 +259,28 @@ pub async fn revoke_with_request_id(
     if !policies::can_revoke_attendee_for_event(&fresh_actor, part.user_id) {
         return Err(AppError::Forbidden);
     }
-    let applicant_pid = users_locked
+    let applicant = users_locked
         .iter()
         .find(|u| u.id == part.user_id)
-        .ok_or(AppError::NotFound)?
-        .pid;
+        .cloned()
+        .ok_or(AppError::NotFound)?;
 
-    if part.status == RegistrationStatus::Revoked.as_str() {
+    if already_revoked {
+        let reviewer = load_reviewer_opt(
+            &tx,
+            application.as_ref().and_then(|app| app.reviewed_by),
+            admin_row,
+        )
+        .await?;
         tx.commit().await?;
-        return Ok(());
+        return Ok(AttendeeReviewOutcome {
+            participation: part,
+            application,
+            event,
+            applicant,
+            reviewer,
+            transitioned: false,
+        });
     }
     let prev_status = part.registration_status_enum()?;
     if !ModerationAction::Revoke.allows_attendee_source(prev_status) {
@@ -288,9 +305,8 @@ pub async fn revoke_with_request_id(
         moderation::ensure_event_published_for_moderation(&event, ModerationDomain::Attendee)?;
     }
 
-    let app = AppModel::find_by_participation_id_for_update(&tx, part.id)
-        .await?
-        .ok_or_else(|| AppError::Internal("attendee application missing".into()))?;
+    let app =
+        application.ok_or_else(|| AppError::Internal("attendee application missing".into()))?;
 
     let updated_part =
         event_participations::Model::guarded_revoke_attendee(&tx, part.id, prev_status, &note, now)
@@ -298,6 +314,7 @@ pub async fn revoke_with_request_id(
 
     let ticket_invalidated = if was_registered {
         events::Model::drop_registered_count(&tx, event.id).await?;
+        event.registered_count -= 1;
         event_tickets::Model::invalidate_for_participations_in_tx(
             &tx,
             &[updated_part.id],
@@ -322,7 +339,8 @@ pub async fn revoke_with_request_id(
         )
         .await?;
     let application_id = app.id;
-    app.into_active_model()
+    let application = app
+        .into_active_model()
         .mark_rejection_notified(&tx, now_fixed)
         .await?;
 
@@ -346,7 +364,7 @@ pub async fn revoke_with_request_id(
         AuditPayload::AttendeeRevoked {
             event_pid: event.pid,
             registration_id: pid,
-            applicant_user_id: applicant_pid,
+            applicant_user_id: applicant.pid,
             previous_status: prev_status.as_str(),
             reason: note,
             ticket_invalidated,
@@ -358,7 +376,14 @@ pub async fn revoke_with_request_id(
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
-    Ok(())
+    Ok(AttendeeReviewOutcome {
+        participation: updated_part,
+        application: Some(application),
+        event,
+        applicant,
+        reviewer: Some(admin_row.clone()),
+        transitioned: true,
+    })
 }
 
 /// Explicitly lift an active per-(event, user) self-service revocation restriction (`RequireAdmin`).

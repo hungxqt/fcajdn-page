@@ -126,9 +126,10 @@ describe('Finding 8 EmailChangeConfirmPage', () => {
     ]);
     expect(getCachedCsrfToken()).toBe('rotated-csrf');
     expect(window.sessionStorage.getItem('eventhub_access_token')).toBeNull();
+    // BUG-09: the account page is /settings/notifications; /me is the My events list.
     expect(screen.getByRole('link', { name: 'Back to account' })).toHaveAttribute(
       'href',
-      '/me',
+      '/settings/notifications',
     );
   });
 
@@ -158,6 +159,7 @@ describe('Finding 8 EmailChangeConfirmPage', () => {
       </AuthProvider>,
     );
     expect(await screen.findByText(/missing its verification token/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to account' })).toHaveAttribute('href', '/settings/notifications');
     unmount();
 
     render(
@@ -172,5 +174,6 @@ describe('Finding 8 EmailChangeConfirmPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm email change' }));
     expect(await screen.findByText(/Link has expired/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to account' })).toHaveAttribute('href', '/settings/notifications');
   });
 });
