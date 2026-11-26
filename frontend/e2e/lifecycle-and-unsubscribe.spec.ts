@@ -148,7 +148,7 @@ test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)',
       // Step D: User A opens QR ticket, Admin checks User A in via manual ticket ID, User A sees attendance recorded.
       await userAPage.goto('/me');
       await expect(userAPage.getByRole('link', { name: event1Title, exact: true })).toBeVisible();
-      await userAPage.getByRole('link', { name: /Show ticket/i }).first().click();
+      await userAPage.getByRole('link', { name: /Open QR ticket|Show ticket/i }).first().click();
       await userAPage.waitForURL(new RegExp(`/me/events/${event1Id}(#ticket)?$`));
       await expect(userAPage.getByRole('img', { name: /Ticket QR code/i })).toBeVisible();
       const ticketCode = (
