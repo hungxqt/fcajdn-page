@@ -113,9 +113,11 @@ impl AuthMailer {
                     settings.auth.email_verification_ttl_hours,
                 )
             }
+            // The account page (cancel the request, change the password, sign out everywhere) lives at
+            // `/settings/notifications`; `/me` is the My events list.
             AuthEmailKind::EmailChangeNotice => (
                 &email_change_notice,
-                format!("{base_url}/me"),
+                format!("{base_url}/settings/notifications#email-change"),
                 "ttl_hours",
                 settings.auth.email_verification_ttl_hours,
             ),
@@ -348,8 +350,11 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(notice.text.contains("https://app.example.test/me"));
-        assert!(notice.html.contains("https://app.example.test/me"));
+        let account_link = "https://app.example.test/settings/notifications#email-change";
+        assert!(notice.text.contains(account_link), "{}", notice.text);
+        assert!(notice.html.contains(account_link), "{}", notice.html);
+        assert!(!notice.text.contains("https://app.example.test/me\n"));
+        assert!(!notice.html.contains("href=\"https://app.example.test/me\""));
         assert!(!notice.text.contains("?token="));
         assert!(!notice.html.contains("?token="));
         assert_eq!(

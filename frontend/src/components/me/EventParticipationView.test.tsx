@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
@@ -205,5 +205,168 @@ describe('EventParticipationView', () => {
     expect(date.contains(time)).toBe(false);
     expect(await screen.findByText('Hall A — Da Nang')).not.toBe(time);
     expect(screen.queryByRole('navigation', { name: 'Account' })).toBeNull();
+  });
+
+  it('UX-02: shows the QR ticket of an approved speaker directly on the event view', async () => {
+    const { calls } = mockMyEventsApi({
+      submissions: [submission('sub1', ev, { status: 'approved', effective_status: 'approved' })],
+      tickets: { 'part-sub1': ticketFor('part-sub1', ev, { participant: { name: 'Speaker One', type: 'speaker' } }) },
+    });
+    renderView();
+    expect(await screen.findByRole('img', { name: 'Ticket QR code ABCD1234EF5678900123' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Your ticket' })).toBeInTheDocument();
+    expect(calls.filter((call) => call.path === '/api/v1/me/participations/part-sub1/ticket')).toHaveLength(1);
+  });
+
+  it('UX-02: a speaker whose proposal is not approved gets no ticket and no ticket request', async () => {
+    const { calls } = mockMyEventsApi({ submissions: [submission('sub1', ev)] });
+    renderView();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Speaker' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Your ticket' })).toBeNull();
+    expect(calls.some((call) => call.path.endsWith('/ticket'))).toBe(false);
+  });
+
+  it('3.1·1: keeps the loaded QR and says it is offline when a background refresh fails', async () => {
+    const api = mockMyEventsApi({ registrations: [registeredRow()], tickets: { reg1: ticketFor('reg1', ev) } });
+    const base = api.spy.getMockImplementation();
+    let offline = false;
+    api.spy.mockImplementation(async (input, init) => {
+      if (offline && String(input).includes('/ticket')) throw new TypeError('Failed to fetch');
+      return base ? base(input, init) : new Response('{}');
+    });
+    const user = userEvent.setup();
+    renderView();
+    expect(await screen.findByRole('img', { name: /Ticket QR code/ })).toBeInTheDocument();
+    offline = true;
+    await user.click(screen.getByRole('button', { name: /Refresh status/ }));
+    expect(await screen.findByText(/You appear to be offline/, {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /Ticket QR code/ })).toBeInTheDocument();
+    expect(screen.queryByText(/Could not load your ticket/)).toBeNull();
+  }, 10000);
+
+  it('refreshes the ticket once when focus and visibilitychange arrive together', async () => {
+    const { calls } = mockMyEventsApi({ registrations: [registeredRow()], tickets: { reg1: ticketFor('reg1', ev) } });
+    renderView();
+    await screen.findByRole('img', { name: /Ticket QR code/ });
+    const ticketCalls = () => calls.filter((call) => call.path === '/api/v1/me/participations/reg1/ticket').length;
+    expect(ticketCalls()).toBe(1);
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitFor(() => expect(ticketCalls()).toBe(2));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(ticketCalls()).toBe(2);
+  });
+
+  it('3.1·4: during check-in puts the ticket first, keeps the screen on and offers a full-screen QR', async () => {
+    const live = eventWindow('ev1', 1);
+    const release = vi.fn(async () => undefined);
+    const request = vi.fn(async () => ({ released: false, release }));
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request } });
+    try {
+      mockMyEventsApi({
+        registrations: [registration('reg1', live, { status: 'registered', effective_status: 'registered' })],
+        tickets: { reg1: ticketFor('reg1', live) },
+      });
+      const user = userEvent.setup();
+      const view = renderView();
+      await screen.findByRole('img', { name: /Ticket QR code/ });
+      const section = document.querySelector('[data-slot="ticket-section"]') as HTMLElement;
+      const header = document.querySelector('[data-slot="event-view-header"]') as HTMLElement;
+      expect(section).toHaveAttribute('data-gate', 'true');
+      expect(section.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      await waitFor(() => expect(request).toHaveBeenCalledWith('screen'));
+
+      await user.click(screen.getByRole('button', { name: /Enlarge QR code/ }));
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByRole('img', { name: 'Enlarged ticket QR code ABCD1234EF5678900123' })).toBeInTheDocument();
+      expect(dialog.className).toMatch(/bg-white/);
+
+      view.unmount();
+      expect(release).toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(navigator, 'wakeLock');
+    }
+  });
+
+  it('3.1·4: before the check-in window the page keeps its usual order and asks for no wake lock', async () => {
+    const request = vi.fn();
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request } });
+    try {
+      mockMyEventsApi({ registrations: [registeredRow()], tickets: { reg1: ticketFor('reg1', ev) } });
+      renderView();
+      await screen.findByRole('img', { name: /Ticket QR code/ });
+      const section = document.querySelector('[data-slot="ticket-section"]') as HTMLElement;
+      const header = document.querySelector('[data-slot="event-view-header"]') as HTMLElement;
+      expect(section).not.toHaveAttribute('data-gate');
+      expect(header.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(navigator, 'wakeLock');
+    }
+  });
+
+  it('3.1·4: the page works when the browser has no wake lock', async () => {
+    const live = eventWindow('ev1', 1);
+    expect('wakeLock' in navigator).toBe(false);
+    mockMyEventsApi({
+      registrations: [registration('reg1', live, { status: 'registered', effective_status: 'registered' })],
+      tickets: { reg1: ticketFor('reg1', live) },
+    });
+    renderView();
+    expect(await screen.findByRole('img', { name: /Ticket QR code/ })).toBeInTheDocument();
+    expect(document.querySelector('[data-slot="ticket-section"]')).toHaveAttribute('data-gate', 'true');
+  });
+
+  it('3.1·4: once checked in the ticket goes back below the event header', async () => {
+    const live = eventWindow('ev1', 1);
+    mockMyEventsApi({
+      registrations: [registration('reg1', live, { status: 'registered', effective_status: 'registered' })],
+      tickets: { reg1: ticketFor('reg1', live, { checked_in_at: new Date().toISOString() }) },
+    });
+    renderView();
+    await screen.findByText(/^Checked in at /);
+    expect(document.querySelector('[data-slot="ticket-section"]')).not.toHaveAttribute('data-gate');
+  });
+
+  it('3.1·5: shows the venue on the ticket with a map link and a copy button', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    mockMyEventsApi({
+      registrations: [registeredRow()],
+      tickets: { reg1: ticketFor('reg1', ev) },
+      events: { ev1: { location: { type: 'in_person', venue_name: 'Hall A', venue_address: '1 Bach Dang, Da Nang', online_url: null } } },
+    });
+    renderView();
+    const ticketCard = await screen.findByLabelText('Event ticket');
+    const venue = await waitFor(() => {
+      const node = ticketCard.querySelector('[data-slot="ticket-venue"]') as HTMLElement | null;
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    expect(within(venue).getByText('Hall A')).toBeInTheDocument();
+    expect(within(venue).getByText('1 Bach Dang, Da Nang')).toBeInTheDocument();
+    const map = within(venue).getByRole('link', { name: /Open in Maps/ });
+    expect(map).toHaveAttribute('href', 'https://www.google.com/maps/search/?api=1&query=Hall%20A%2C%201%20Bach%20Dang%2C%20Da%20Nang');
+    expect(map).toHaveAttribute('target', '_blank');
+    expect(map).toHaveAttribute('rel', 'noopener noreferrer');
+    fireEvent.click(within(venue).getByRole('button', { name: /Copy address/ }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('Hall A, 1 Bach Dang, Da Nang'));
+    expect(await within(venue).findByText('Address copied.')).toBeInTheDocument();
+  });
+
+  it('3.1·5: an online event shows no venue on the ticket', async () => {
+    mockMyEventsApi({
+      registrations: [registeredRow()],
+      tickets: { reg1: ticketFor('reg1', ev) },
+      events: { ev1: { location: { type: 'online', venue_name: null, venue_address: null, online_url: 'https://meet.example.test' } } },
+    });
+    renderView();
+    const ticketCard = await screen.findByLabelText('Event ticket');
+    await screen.findByText('Online');
+    expect(ticketCard.querySelector('[data-slot="ticket-venue"]')).toBeNull();
+    expect(within(ticketCard).queryByRole('link', { name: /Open in Maps/ })).toBeNull();
   });
 });
