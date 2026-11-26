@@ -265,9 +265,14 @@ impl GoogleOAuthSettings {
         let redirect = Url::parse(self.redirect_uri.trim()).map_err(|_| {
             "settings.google_oauth.redirect_uri must be a valid URL when enabled".to_string()
         })?;
-        if !matches!(redirect.scheme(), "http" | "https") || redirect.host_str().is_none() {
+        if !matches!(redirect.scheme(), "http" | "https")
+            || redirect.host_str().is_none()
+            || !redirect.username().is_empty()
+            || redirect.password().is_some()
+        {
             return Err(
-                "settings.google_oauth.redirect_uri must use http or https with a host".to_string(),
+                "settings.google_oauth.redirect_uri must use http or https with a host and no userinfo"
+                    .to_string(),
             );
         }
         if redirect.path() != "/api/v1/auth/oauth/google/callback"

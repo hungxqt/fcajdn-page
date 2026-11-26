@@ -4,6 +4,7 @@ use loco_rs::{
     environment::Environment,
     Error, Result,
 };
+use reqwest::Url;
 
 use super::{
     auth_session::{CookieSameSite, MIN_PRODUCTION_CSRF_SECRET_LEN},
@@ -350,11 +351,23 @@ pub fn production_google_oauth_findings(settings: &AppSettings) -> Vec<&'static 
         findings.push("GOOGLE_OAUTH_REDIRECT_URI must use https:// in production");
     } else {
         match (
-            parse_origin(redirect),
+            Url::parse(redirect),
             parse_origin(settings.frontend_url.trim()),
+            Url::parse(settings.frontend_url.trim()),
         ) {
-            (Some((rs, rh, rp)), Some((fs, fh, fp)))
-                if rs == "https" && fs == "https" && rh.eq_ignore_ascii_case(fh) && rp == fp => {}
+            (Ok(r_url), Some((fs, fh, fp)), Ok(f_url))
+                if r_url.scheme() == "https"
+                    && fs == "https"
+                    && r_url.username().is_empty()
+                    && r_url.password().is_none()
+                    && r_url.path() == "/api/v1/auth/oauth/google/callback"
+                    && r_url.query().is_none()
+                    && r_url.fragment().is_none()
+                    && r_url.host_str().is_some_and(|rh| {
+                        rh.eq_ignore_ascii_case(fh)
+                            && r_url.port_or_known_default() == Some(fp)
+                            && r_url.origin() == f_url.origin()
+                    }) => {}
             _ => {
                 findings.push("GOOGLE_OAUTH_REDIRECT_URI must match FRONTEND_URL origin");
             }
@@ -634,5 +647,66 @@ mod tests {
             .expect_err("disabled http_rate_limit must be refused in production")
             .to_string();
         assert!(err.contains("http_rate_limit.enabled"), "{err}");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn production_google_oauth_validates_callback_origin_and_secrets() {
+        let cfg = Environment::Test.load().expect("load test config");
+        let mut settings = AppSettings::from_config(&cfg).expect("test settings");
+        settings.frontend_url = GOOD_URL.to_string();
+        settings.auth.mfa_encryption_key = Secret::new(GOOD_MFA_KEY);
+        settings.auth_session = good_auth_session();
+        settings.notifications.unsubscribe_token_secret = Secret::new(GOOD_UNSUB);
+        settings.google_oauth.allow_insecure_http_endpoints = false;
+        settings.google_oauth.enabled = true;
+        settings.google_oauth.client_id =
+            Secret::new("115864552847-example.apps.googleusercontent.com");
+        settings.google_oauth.client_secret = Secret::new("prod-oauth-client-secret-0123456789");
+        settings.google_oauth.redirect_uri =
+            "https://events.example.com/api/v1/auth/oauth/google/callback".to_string();
+        // base64("oauth-prod-state-encryption-key2"), 32 bytes distinct from MFA/CSRF/UNSUB
+        settings.google_oauth.state_encryption_key =
+            Secret::new("b2F1dGgtcHJvZC1zdGF0ZS1lbmNyeXB0aW9uLWtleTI=");
+
+        assert!(
+            production_google_oauth_findings(&settings).is_empty(),
+            "valid https callback matching FRONTEND_URL origin must pass: {:?}",
+            production_google_oauth_findings(&settings)
+        );
+
+        let mut case_and_port = settings.clone();
+        case_and_port.google_oauth.redirect_uri =
+            "https://EVENTS.EXAMPLE.COM:443/api/v1/auth/oauth/google/callback".to_string();
+        assert!(production_google_oauth_findings(&case_and_port).is_empty());
+
+        for bad_redirect in [
+            "https://other.example.com/api/v1/auth/oauth/google/callback",
+            "https://events.example.com/wrong/path",
+            "https://user@events.example.com/api/v1/auth/oauth/google/callback",
+            "https://events.example.com/api/v1/auth/oauth/google/callback?extra=1",
+        ] {
+            let mut bad = settings.clone();
+            bad.google_oauth.redirect_uri = bad_redirect.to_string();
+            assert_eq!(
+                production_google_oauth_findings(&bad),
+                vec!["GOOGLE_OAUTH_REDIRECT_URI must match FRONTEND_URL origin"],
+                "expected origin/callback failure for `{bad_redirect}`"
+            );
+        }
+
+        let mut http_redirect = settings.clone();
+        http_redirect.google_oauth.redirect_uri =
+            "http://events.example.com/api/v1/auth/oauth/google/callback".to_string();
+        assert_eq!(
+            production_google_oauth_findings(&http_redirect),
+            vec!["GOOGLE_OAUTH_REDIRECT_URI must use https:// in production"]
+        );
+
+        let mut shared_key = settings;
+        shared_key.google_oauth.state_encryption_key = Secret::new(GOOD_MFA_KEY);
+        assert!(production_google_oauth_findings(&shared_key).contains(
+            &"GOOGLE_OAUTH_STATE_ENCRYPTION_KEY must be distinct from other application secrets"
+        ));
     }
 }
