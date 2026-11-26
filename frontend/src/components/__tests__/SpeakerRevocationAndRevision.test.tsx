@@ -1,3 +1,4 @@
+import { formatEventDateTime } from '../../lib/format';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -212,6 +213,8 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
     );
 
     expect(await screen.findByText('Async Rust Internals')).toBeInTheDocument();
+    const inspector = screen.getByRole('complementary', { name: /^Applicant / });
+    expect(within(inspector).getByText(formatEventDateTime(currentSub.submitted_at))).toBeInTheDocument();
     // SafeMarkdown renders heading/link safely and escapes <script>
     expect(screen.getByRole('heading', { level: 3, name: 'Mục tiêu' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'tài liệu' })).toHaveAttribute(

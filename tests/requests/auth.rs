@@ -934,6 +934,11 @@ async fn invalid_tokens_get_the_error_detail_shape() {
             .add_header("cookie", "eh_session=not-a-valid-opaque-secret")
             .await;
         assert_eq!(bad_cookie.status_code(), 401);
+        assert!(bad_cookie
+            .header("set-cookie")
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0"));
         assert_eq!(json_body(&bad_cookie.text())["error"], "unauthorized");
 
         // Valid DB session cookie works; once revoked directly it is 401.
@@ -1160,12 +1165,21 @@ async fn bootstrap_guest_reuses_cookie_correlates_attempt_and_avoids_extending_s
         let login_res = request
             .post("/api/v1/auth/login")
             .add_header("origin", crate::support::TEST_ORIGIN)
-            .add_header("cookie", format!("eh_csrf_pre={pre_cookie}"))
+            .add_header("cookie", format!("eh_csrf_pre={pre_cookie}; eh_session="))
             .add_header("x-csrf-token", csrf1)
             .add_header("x-login-attempt-id", attempt_id)
             .json(&json!({ "email": user.email, "password": TEST_PASSWORD }))
             .await;
         assert_eq!(login_res.status_code(), 200, "{}", login_res.text());
+        let session_cookies: Vec<_> = login_res
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .filter(|value| value.starts_with("eh_session="))
+            .collect();
+        assert_eq!(session_cookies.len(), 1);
+        assert!(!session_cookies[0].contains("Max-Age=0"));
         let sess = crate::support::extract_session_from_login_response(&login_res, "eh_session");
         assert!(sess.csrf_token.starts_with("a."));
 

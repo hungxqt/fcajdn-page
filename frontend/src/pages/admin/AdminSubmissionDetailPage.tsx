@@ -4,6 +4,7 @@ import { ApplicantInspectorPanel } from '../../components/admin/workbench/Applic
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { LoadingState } from '../../components/ui/Feedback';
+import { formatEventDateTime } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { getSubmissionDetailDerived } from './submission-detail/derived';
 import { SubmissionOverview } from './submission-detail/SubmissionOverview';
@@ -48,7 +49,7 @@ export function AdminSubmissionDetailPage() {
           { label: 'Event', value: submission.event.title },
           { label: 'Status', value: submission.effective_status || submission.status },
           { label: 'Tags', value: submission.tags.length ? submission.tags.join(', ') : 'No tags' },
-          { label: 'Submitted', value: submission.submitted_at, mono: true },
+          { label: 'Submitted', value: formatEventDateTime(submission.submitted_at) },
         ]}
       />
       <SubmissionOverview controller={controller} derived={derived} />

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
+import { formatEventDateTime } from '../../lib/format';
 import { AdminRegistrationDetailPage } from './AdminRegistrationDetailPage';
 import type { AdminRegistrationView } from '../../types/api';
 
@@ -44,6 +45,8 @@ describe('admin revoke of a registered attendee', () => {
     </Routes></MemoryRouter>);
 
     const button = await screen.findByRole('button', { name: 'Revoke attendance' });
+    const inspector = screen.getByRole('complementary', { name: 'Applicant Tran Minh' });
+    expect(within(inspector).getByText(formatEventDateTime(registered.applied_at))).toBeInTheDocument();
     fireEvent.click(button);
     expect(calls.some((call) => call.url.endsWith('/revoke'))).toBe(false);
     fireEvent.change(screen.getByLabelText(/Revocation note/), { target: { value: 'No longer eligible' } });

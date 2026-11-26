@@ -1296,6 +1296,30 @@ async fn cr_a15_admin_people_lookup_manual_add_and_revoke() {
             .find(|r| r["email"] == "curated-manual-add@example.com")
             .unwrap();
         assert_eq!(found["event_status"], "none");
+        execute(
+            &ctx,
+            "UPDATE users SET name = $1 WHERE id = $2",
+            vec!["Nguyễn Đặng Ánh".to_string().into(), user_id.into()],
+        )
+        .await;
+        let folded = get(
+            &request,
+            &admin_token,
+            &format!("/api/v1/admin/events/{event}/people-lookup?q=nguyen%20dang%20anh"),
+        )
+        .await;
+        assert_eq!(folded.status, 200);
+        assert_eq!(folded.body["data"][0]["email"], "curated-manual-add@example.com");
+        for query in ["%25", "%5F", "%5C"] {
+            let literal = get(
+                &request,
+                &admin_token,
+                &format!("/api/v1/admin/events/{event}/people-lookup?q=curated{query}manual"),
+            )
+            .await;
+            assert_eq!(literal.status, 200);
+            assert_eq!(literal.body["data"], json!([]));
+        }
 
         let add = reply(
             request
@@ -1355,6 +1379,14 @@ async fn cr_a15_admin_people_lookup_manual_add_and_revoke() {
         .await;
         assert_eq!(revoke.status, 200, "{}", revoke.raw);
         assert_eq!(revoke.body["status"], "revoked");
+        let current = get(
+            &request,
+            &admin_token,
+            &format!("/api/v1/admin/registrations/{registration_id}"),
+        )
+        .await;
+        assert_eq!(current.status, 200);
+        assert_eq!(revoke.body, current.body);
         let part = participation(&ctx, registration_id).await;
         assert_eq!(part.status, "revoked");
         assert_eq!(part.cancelled_by.as_deref(), Some("admin"));

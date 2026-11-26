@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AdminEventFormPage } from './AdminEventFormPage';
 import { clearCsrfToken } from '../../lib/csrf';
@@ -39,6 +39,18 @@ describe('AdminEventFormPage edit mode', () => {
     const urls = fetchSpy.mock.calls.map(([input]) => String(input));
     expect(urls.some((url) => url.endsWith('/api/v1/admin/events/edit-event'))).toBe(true);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows the shared checkbox indicator when proposals are enabled', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(event)));
+    render(<MemoryRouter initialEntries={['/admin/events/edit-event/edit']}><Routes>
+      <Route path="/admin/events/:eventId/edit" element={<AdminEventFormPage mode="edit" />} />
+    </Routes></MemoryRouter>);
+    const checkbox = await screen.findByRole('checkbox', { name: /Allow users to submit speaker proposals/ });
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+    expect(checkbox.querySelector('svg')).toBeInTheDocument();
   });
 
   it('gives the registration opening and deadline inputs distinct ids and labels', async () => {

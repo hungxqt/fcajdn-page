@@ -25,7 +25,7 @@ pub use cancel::{cancel, cancel_in_tx, cancel_with_application, cancel_with_reas
 pub use finalize::{finalize, preview as finalize_preview, FinalizePreview, FinalizeResult};
 pub(crate) use queries::apply_event_time_filter;
 pub use queries::{
-    admin_get_application, admin_list_applications, can_reject_application,
+    admin_get_application, admin_list_applications, admin_review_row, can_reject_application,
     compute_approve_block_reason, compute_review_hints, get_mine, get_mine_with_application,
     list_attendees, list_attendees_v14, list_attendees_v14_with_event, list_mine,
     list_mine_with_applications, parse_time_filter, AdminApplicationRow, AdminQueueFilter,
