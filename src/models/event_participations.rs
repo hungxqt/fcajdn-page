@@ -692,17 +692,26 @@ impl Model {
         user_id: i64,
         target_status: &str,
         now: DateTimeWithTimeZone,
-    ) -> ModelResult<u64> {
-        let res = Entity::update_many()
-            .col_expr(Column::Status, Expr::value(target_status))
-            .col_expr(Column::UpdatedAt, Expr::value(now))
+    ) -> ModelResult<Vec<i64>> {
+        let rows = Entity::find()
             .filter(Column::EventId.eq(event_id))
             .filter(Column::UserId.eq(user_id))
             .filter(Column::ParticipationType.eq(ParticipationType::CoSpeaker.as_str()))
             .filter(Column::Status.eq("approved"))
+            .all(tx)
+            .await?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<i64> = rows.into_iter().map(|r| r.id).collect();
+        Entity::update_many()
+            .col_expr(Column::Status, Expr::value(target_status))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::Id.is_in(ids.clone()))
+            .filter(Column::Status.eq("approved"))
             .exec(tx)
             .await?;
-        Ok(res.rows_affected)
+        Ok(ids)
     }
 
     /// The attendee row a viewer sees for `(event_id, user_id)`, with its applicant-visible status:
@@ -1044,6 +1053,52 @@ impl Model {
             .ok_or_else(|| AppError::Internal("updated participation missing".into()))
     }
 
+    /// Guarded `from_status -> revoked` attendee transition that records revocation cancel log
+    /// (`cancelled_at`, `cancelled_from_status`, `cancelled_by`, `cancel_reason`).
+    ///
+    /// # Errors
+    /// Returns `AppError::Internal` if zero rows matched `from_status`, or a DB error.
+    pub async fn guarded_revoke_attendee(
+        tx: &DatabaseTransaction,
+        participation_id: i64,
+        from_status: RegistrationStatus,
+        reason: &str,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Self, AppError> {
+        let now_fixed = now.fixed_offset();
+        let result = Entity::update_many()
+            .col_expr(
+                Column::Status,
+                Expr::value(RegistrationStatus::Revoked.as_str()),
+            )
+            .col_expr(Column::CancelledAt, Expr::value(Some(now_fixed)))
+            .col_expr(
+                Column::CancelledFromStatus,
+                Expr::value(Some(from_status.as_str().to_string())),
+            )
+            .col_expr(
+                Column::CancelledBy,
+                Expr::value(Some(CancelledBy::Admin.as_str().to_string())),
+            )
+            .col_expr(Column::CancelReason, Expr::value(Some(reason.to_string())))
+            .col_expr(Column::UpdatedAt, Expr::value(now_fixed))
+            .filter(Column::Id.eq(participation_id))
+            .filter(Column::Status.eq(from_status.as_str()))
+            .exec(tx)
+            .await?;
+        if result.rows_affected != 1 {
+            return Err(AppError::Internal(format!(
+                "expected 1 participation revocation ({} -> revoked) for id {participation_id}, affected {}",
+                from_status.as_str(),
+                result.rows_affected
+            )));
+        }
+        Entity::find_by_id(participation_id)
+            .one(tx)
+            .await?
+            .ok_or_else(|| AppError::Internal("revoked participation missing".into()))
+    }
+
     /// Guarded attendee status transition (`from_status -> to_status`) enforcing `WHERE status = from_status`.
     ///
     /// # Errors
@@ -1130,6 +1185,39 @@ impl Model {
             .one(tx)
             .await?
             .ok_or_else(|| AppError::Internal("updated participation missing".into()))
+    }
+
+    /// Guarded speaker transition (`from_status -> to_status`) enforcing `WHERE status = from_status`.
+    ///
+    /// # Errors
+    /// Returns `AppError::Internal` if zero rows matched `from_status`, or a DB error.
+    pub async fn guarded_transition_speaker(
+        tx: &DatabaseTransaction,
+        participation_id: i64,
+        from_status: SpeakerParticipationStatus,
+        to_status: SpeakerParticipationStatus,
+        now: DateTimeWithTimeZone,
+    ) -> Result<Self, AppError> {
+        let result = Entity::update_many()
+            .col_expr(Column::Status, Expr::value(to_status.as_str()))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::Id.eq(participation_id))
+            .filter(Column::ParticipationType.eq(ParticipationType::Speaker.as_str()))
+            .filter(Column::Status.eq(from_status.as_str()))
+            .exec(tx)
+            .await?;
+        if result.rows_affected != 1 {
+            return Err(AppError::Internal(format!(
+                "expected 1 speaker transition ({} -> {}) for id {participation_id}, affected {}",
+                from_status.as_str(),
+                to_status.as_str(),
+                result.rows_affected
+            )));
+        }
+        Entity::find_by_id(participation_id)
+            .one(tx)
+            .await?
+            .ok_or_else(|| AppError::Internal("updated speaker participation missing".into()))
     }
 
     /// Aggregate `attendee` participation counts by status for one event (`API-36`).

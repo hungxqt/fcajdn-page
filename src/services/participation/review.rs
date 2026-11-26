@@ -17,12 +17,17 @@ use crate::{
     errors::AppError,
     models::{
         _entities::users,
+        admin_audit_logs::{AuditPayload, Model as AuditModel},
         attendee_applications::Model as AttendeeAppModel,
         email_notifications::ApplicationDecision,
         event_participations::{self, ParticipationType, RegistrationStatus},
         events::{self, capacity_warnings, EventStatus},
     },
-    services::{begin_locking_tx, event_staff, outbox},
+    services::{
+        begin_locking_tx, event_staff,
+        moderation::{self, ModerationAction, ModerationDomain},
+        outbox,
+    },
     settings::{AppSettings, RegistrationSettings},
 };
 
@@ -280,7 +285,7 @@ pub async fn approve_confirmed_in_tx_with_outbox(
         event_participations::Model::guarded_approve_attendee(tx, part.id, now).await?;
     let updated_app = app
         .into_active_model()
-        .record_review(tx, admin_row.id, cleaned_note, now)
+        .record_approval(tx, admin_row.id, cleaned_note, "pending", now)
         .await?;
 
     events::Model::bump_registered_count(tx, event.id).await?;
@@ -388,11 +393,31 @@ pub async fn reject_in_tx_with_outbox(
     registration_pid: &str,
     review_note: &str,
 ) -> Result<(AttendeeReviewOutcome, Option<i64>), AppError> {
+    reject_in_tx_with_outbox_and_request_id(
+        tx,
+        admin,
+        settings,
+        registration_pid,
+        review_note,
+        None,
+    )
+    .await
+}
+
+/// [`reject_in_tx_with_outbox`] with an optional request correlation identifier for audit metadata.
+pub async fn reject_in_tx_with_outbox_and_request_id(
+    tx: &DatabaseTransaction,
+    admin: &Actor,
+    settings: &RegistrationSettings,
+    registration_pid: &str,
+    review_note: &str,
+    request_id: Option<String>,
+) -> Result<(AttendeeReviewOutcome, Option<i64>), AppError> {
     event_staff::ensure_organizer_or_admin_candidate(tx, admin).await?;
     let cleaned_note = normalize_required_review_note(review_note, settings)?;
     let pid = parse_pid(registration_pid)?;
 
-    let ctx = lock_application_for_review(tx, admin, pid).await?;
+    let mut ctx = lock_application_for_review(tx, admin, pid).await?;
 
     // Idempotent 200 if already rejected (preserve original review_note and decision metadata)
     if ctx.part.status == RegistrationStatus::Rejected.as_str() {
@@ -415,7 +440,8 @@ pub async fn reject_in_tx_with_outbox(
         ));
     }
 
-    if ctx.part.status != RegistrationStatus::Pending.as_str() {
+    let prev_status = ctx.part.registration_status_enum()?;
+    if !ModerationAction::Reject.allows_attendee_source(prev_status) {
         return Err(AppError::RegistrationNotPending {
             status: Some(ctx.part.status),
         });
@@ -423,45 +449,82 @@ pub async fn reject_in_tx_with_outbox(
 
     let app = ctx.application.ok_or_else(|| {
         AppError::Internal(format!(
-            "pending attendee participation {} missing attendee_applications row",
+            "attendee participation {} missing attendee_applications row",
             ctx.part.id
         ))
     })?;
 
-    match ctx.event.status_enum()? {
-        EventStatus::Draft => return Err(AppError::NotFound),
-        EventStatus::Cancelled => {
-            return Err(AppError::EventNotOpenForRegistration {
-                reason: "cancelled",
-            });
-        }
-        EventStatus::Completed => {
-            return Err(AppError::EventNotOpenForRegistration {
-                reason: "completed",
-            });
-        }
-        // Q57: Published events always allow reject, including after starts_at and for suspended applicants.
-        EventStatus::Published => {}
+    let now_utc = Utc::now();
+    let now = now_utc.fixed_offset();
+    let was_registered = prev_status == RegistrationStatus::Registered;
+    if was_registered {
+        moderation::ensure_post_approval_moderation_allowed(
+            tx,
+            &ctx.event,
+            ctx.part.id,
+            now_utc,
+            ModerationDomain::Attendee,
+        )
+        .await?;
+    } else {
+        moderation::ensure_event_published_for_moderation(&ctx.event, ModerationDomain::Attendee)?;
     }
 
-    let now = Utc::now().fixed_offset();
     let updated_part = event_participations::Model::guarded_transition_attendee(
         tx,
         ctx.part.id,
-        RegistrationStatus::Pending,
+        prev_status,
         RegistrationStatus::Rejected,
         None,
         now,
     )
     .await?;
 
+    let ticket_invalidated = if was_registered {
+        events::Model::drop_registered_count(tx, ctx.event.id).await?;
+        ctx.event.registered_count -= 1;
+        crate::models::event_tickets::Model::invalidate_for_participations_in_tx(
+            tx,
+            &[updated_part.id],
+            Some(ctx.admin_row.id),
+            Some(&cleaned_note),
+            now,
+        )
+        .await?
+            > 0
+    } else {
+        false
+    };
+
     let updated_app = app
         .into_active_model()
-        .record_review(tx, ctx.admin_row.id, Some(cleaned_note), now)
+        .record_decision(
+            tx,
+            ctx.admin_row.id,
+            Some(cleaned_note.clone()),
+            prev_status.as_str(),
+            now,
+        )
         .await?
         .into_active_model()
         .mark_rejection_notified(tx, now)
         .await?;
+
+    AuditModel::record_in_tx(
+        tx,
+        ctx.admin_row.id,
+        updated_part.pid,
+        AuditPayload::AttendeeRejected {
+            event_pid: ctx.event.pid,
+            registration_id: updated_part.pid,
+            applicant_user_id: ctx.applicant.pid,
+            previous_status: prev_status.as_str(),
+            reason: cleaned_note,
+            ticket_invalidated,
+            request_id,
+        },
+    )
+    .await?;
 
     let outbox_id = outbox::insert_attendee_application_reviewed(
         tx,
@@ -490,18 +553,30 @@ pub async fn reject(
     registration_pid: &str,
     review_note: &str,
 ) -> Result<AttendeeReviewOutcome, AppError> {
+    reject_with_request_id(ctx, admin, registration_pid, review_note, None).await
+}
+
+/// [`reject`] with an optional request correlation identifier for audit metadata.
+pub async fn reject_with_request_id(
+    ctx: &AppContext,
+    admin: &Actor,
+    registration_pid: &str,
+    review_note: &str,
+    request_id: Option<String>,
+) -> Result<AttendeeReviewOutcome, AppError> {
     event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
     let settings = AppSettings::get(ctx)?;
     let cleaned_note = normalize_required_review_note(review_note, &settings.registration)?;
     let _ = parse_pid(registration_pid)?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
-    let (outcome, outbox_id) = reject_in_tx_with_outbox(
+    let (outcome, outbox_id) = reject_in_tx_with_outbox_and_request_id(
         &tx,
         admin,
         &settings.registration,
         registration_pid,
         &cleaned_note,
+        request_id,
     )
     .await?;
     tx.commit().await?;
@@ -630,6 +705,33 @@ pub async fn batch_review_in_tx_with_outbox(
     review_note: Option<String>,
     confirm_over_limit: bool,
 ) -> Result<(BatchReviewOutcome, Vec<i64>), AppError> {
+    batch_review_in_tx_with_outbox_and_request_id(
+        tx,
+        admin,
+        settings,
+        event_pid,
+        decision,
+        registration_ids,
+        review_note,
+        confirm_over_limit,
+        None,
+    )
+    .await
+}
+
+/// [`batch_review_in_tx_with_outbox`] with an optional request correlation identifier for audit logs.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub async fn batch_review_in_tx_with_outbox_and_request_id(
+    tx: &DatabaseTransaction,
+    admin: &Actor,
+    settings: &RegistrationSettings,
+    event_pid: uuid::Uuid,
+    decision: BatchDecision,
+    registration_ids: &[uuid::Uuid],
+    review_note: Option<String>,
+    confirm_over_limit: bool,
+    request_id: Option<String>,
+) -> Result<(BatchReviewOutcome, Vec<i64>), AppError> {
     use std::collections::{HashMap, HashSet};
 
     use crate::{
@@ -726,12 +828,19 @@ pub async fn batch_review_in_tx_with_outbox(
     let now_utc = Utc::now();
     let now = now_utc.fixed_offset();
 
-    // (6) 409 invalid_state_transition: every item must be pending or already target_status.
+    // (6) 409 invalid_state_transition:
+    //     Approve accepts `pending` (or idempotent `registered`);
+    //     Reject accepts `pending` or `registered` (or idempotent `rejected`).
     let target_status = decision.target_status();
     let mut conflicts = Vec::new();
     for pid in registration_ids {
         let part = part_by_pid[pid];
-        if part.status != RegistrationStatus::Pending.as_str() && part.status != target_status {
+        let status_enum = part.registration_status_enum()?;
+        let actionable = match decision {
+            BatchDecision::Approve => status_enum == RegistrationStatus::Pending,
+            BatchDecision::Reject => ModerationAction::Reject.allows_attendee_source(status_enum),
+        };
+        if !actionable && part.status != target_status {
             conflicts.push(BatchStateConflict {
                 registration_id: *pid,
                 status: part.status.clone(),
@@ -747,7 +856,7 @@ pub async fn batch_review_in_tx_with_outbox(
 
     let pending_part_ids: HashSet<i64> = locked_parts
         .iter()
-        .filter(|p| p.status == RegistrationStatus::Pending.as_str())
+        .filter(|p| p.status != target_status)
         .map(|p| p.id)
         .collect();
 
@@ -816,6 +925,22 @@ pub async fn batch_review_in_tx_with_outbox(
     }
     if decision == BatchDecision::Approve && event.starts_at <= now_utc {
         return Err(AppError::EventNotOpenForRegistration { reason: "started" });
+    }
+    if decision == BatchDecision::Reject {
+        for part in &locked_parts {
+            if pending_part_ids.contains(&part.id)
+                && part.status == RegistrationStatus::Registered.as_str()
+            {
+                moderation::ensure_post_approval_moderation_allowed(
+                    tx,
+                    &event,
+                    part.id,
+                    now_utc,
+                    ModerationDomain::Attendee,
+                )
+                .await?;
+            }
+        }
     }
 
     // (8) 409 applicant_not_active (approve only; Q57 allows rejecting suspended accounts)
@@ -899,7 +1024,7 @@ pub async fn batch_review_in_tx_with_outbox(
                 })?;
                 let updated_app = app
                     .into_active_model()
-                    .record_review(tx, fresh_admin.id, normalized_note.clone(), now)
+                    .record_approval(tx, fresh_admin.id, normalized_note.clone(), "pending", now)
                     .await?;
 
                 let _ticket = event_tickets::Model::issue_in_tx(tx, &updated_part).await?;
@@ -984,15 +1109,32 @@ pub async fn batch_review_in_tx_with_outbox(
                     continue;
                 }
 
+                let prev_status = part.registration_status_enum()?;
+                let was_registered = prev_status == RegistrationStatus::Registered;
                 let updated_part = event_participations::Model::guarded_transition_attendee(
                     tx,
                     part.id,
-                    RegistrationStatus::Pending,
+                    prev_status,
                     RegistrationStatus::Rejected,
                     None,
                     now,
                 )
                 .await?;
+
+                let ticket_invalidated = if was_registered {
+                    events::Model::drop_registered_count(tx, event.id).await?;
+                    event_tickets::Model::invalidate_for_participations_in_tx(
+                        tx,
+                        &[updated_part.id],
+                        Some(fresh_admin.id),
+                        normalized_note.as_deref(),
+                        now,
+                    )
+                    .await?
+                        > 0
+                } else {
+                    false
+                };
 
                 let app = apps_by_part_id.remove(&part.id).ok_or_else(|| {
                     AppError::Internal(format!(
@@ -1002,11 +1144,39 @@ pub async fn batch_review_in_tx_with_outbox(
                 })?;
                 let updated_app = app
                     .into_active_model()
-                    .record_review(tx, fresh_admin.id, normalized_note.clone(), now)
+                    .record_decision(
+                        tx,
+                        fresh_admin.id,
+                        normalized_note.clone(),
+                        prev_status.as_str(),
+                        now,
+                    )
                     .await?
                     .into_active_model()
                     .mark_rejection_notified(tx, now)
                     .await?;
+
+                let applicant_pid = users_by_id
+                    .get(&part.user_id)
+                    .ok_or_else(|| {
+                        AppError::Internal(format!("missing user row id {}", part.user_id))
+                    })?
+                    .pid;
+                AuditModel::record_in_tx(
+                    tx,
+                    fresh_admin.id,
+                    updated_part.pid,
+                    AuditPayload::AttendeeRejected {
+                        event_pid: event.pid,
+                        registration_id: updated_part.pid,
+                        applicant_user_id: applicant_pid,
+                        previous_status: prev_status.as_str(),
+                        reason: normalized_note.clone().unwrap_or_default(),
+                        ticket_invalidated,
+                        request_id: request_id.clone(),
+                    },
+                )
+                .await?;
 
                 if let Some(outbox_id) = outbox::insert_attendee_application_reviewed(
                     tx,
@@ -1099,6 +1269,31 @@ pub async fn batch_review(
     review_note: Option<String>,
     confirm_over_limit: bool,
 ) -> Result<BatchReviewOutcome, AppError> {
+    batch_review_with_request_id(
+        ctx,
+        admin,
+        event_pid,
+        decision,
+        registration_ids,
+        review_note,
+        confirm_over_limit,
+        None,
+    )
+    .await
+}
+
+/// [`batch_review`] with an optional request correlation identifier for audit logs.
+#[allow(clippy::too_many_arguments)]
+pub async fn batch_review_with_request_id(
+    ctx: &AppContext,
+    admin: &Actor,
+    event_pid: uuid::Uuid,
+    decision: BatchDecision,
+    registration_ids: &[uuid::Uuid],
+    review_note: Option<String>,
+    confirm_over_limit: bool,
+    request_id: Option<String>,
+) -> Result<BatchReviewOutcome, AppError> {
     event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
     let settings = AppSettings::get(ctx)?;
     let _ = validate_batch_review_args(
@@ -1110,7 +1305,7 @@ pub async fn batch_review(
     )?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
-    let (outcome, outbox_ids) = batch_review_in_tx_with_outbox(
+    let (outcome, outbox_ids) = batch_review_in_tx_with_outbox_and_request_id(
         &tx,
         admin,
         &settings.registration,
@@ -1119,6 +1314,7 @@ pub async fn batch_review(
         registration_ids,
         review_note,
         confirm_over_limit,
+        request_id,
     )
     .await?;
     tx.commit().await?;

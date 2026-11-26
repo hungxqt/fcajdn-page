@@ -1,22 +1,37 @@
 use chrono::Utc;
 use loco_rs::app::AppContext;
-use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QuerySelect};
 use uuid::Uuid;
 
 use crate::{
-    authz::{AccountStatus, Actor},
+    authz::{policies, AccountStatus, Actor, Role},
     errors::AppError,
     models::{
         _entities::users,
         admin_audit_logs::{AuditPayload, Model as AuditModel},
         attendee_applications::{Model as AppModel, NewAttendeeApplicationRow, MANUAL_ADD_REASON},
+        event_participation_restrictions::{self, RestrictionSourceType},
         event_participations::{self, ParticipationType, RegistrationStatus},
+        event_tickets,
         events::{self, capacity_warnings, EventStatus},
     },
-    services::{begin_locking_tx, outbox},
+    services::{
+        begin_locking_tx,
+        moderation::{self, ModerationAction, ModerationDomain},
+        outbox,
+    },
     settings::AppSettings,
 };
+
+/// Result of an explicit admin lift of a per-event self-service restriction.
+#[derive(Debug, Clone)]
+pub struct LiftRestrictionOutcome {
+    pub restriction: event_participation_restrictions::Model,
+    pub event: events::Model,
+    pub target_user: users::Model,
+    pub actor: users::Model,
+    pub transitioned: bool,
+}
 
 pub async fn manual_add(
     ctx: &AppContext,
@@ -183,6 +198,18 @@ pub async fn revoke(
     registration_pid: &str,
     note: &str,
 ) -> Result<(), AppError> {
+    revoke_with_request_id(ctx, admin, registration_pid, note, None).await
+}
+
+/// Revoke an attendee registration (`pending` or `registered` -> `revoked`), recording a
+/// per-(event, user) self-service participation restriction and full audit metadata.
+pub async fn revoke_with_request_id(
+    ctx: &AppContext,
+    admin: &Actor,
+    registration_pid: &str,
+    note: &str,
+    request_id: Option<String>,
+) -> Result<(), AppError> {
     if admin.status != AccountStatus::Active {
         return Err(AppError::Forbidden);
     }
@@ -207,74 +234,110 @@ pub async fn revoke(
         .find(|r| r.id == pre.id && r.participation_type == "attendee")
         .cloned()
         .ok_or(AppError::NotFound)?;
-    if part.status == RegistrationStatus::Revoked.as_str() {
-        tx.commit().await?;
-        return Ok(());
-    }
-    if part.status != RegistrationStatus::Registered.as_str() {
-        return Err(AppError::RegistrationNotActive {
-            status: Some(part.status),
-        });
-    }
-    let app = AppModel::find_by_participation_id_for_update(&tx, part.id)
-        .await?
-        .ok_or_else(|| AppError::Internal("registered application missing".into()))?;
     let users_locked =
         crate::models::users::Model::find_by_ids_for_share(&tx, &[admin.id, part.user_id]).await?;
     let admin_row = users_locked
         .iter()
         .find(|u| u.id == admin.id)
         .ok_or(AppError::Unauthorized)?;
-    if admin_row.account_status()? != AccountStatus::Active
-        || admin_row.role()? != crate::authz::Role::Admin
-    {
+    let fresh_actor = Actor {
+        id: admin_row.id,
+        pid: admin_row.pid,
+        role: admin_row.role()?,
+        status: admin_row.account_status()?,
+    };
+    if fresh_actor.status != AccountStatus::Active || fresh_actor.role != Role::Admin {
         return Err(AppError::Forbidden);
     }
-    let now = Utc::now();
-    let now_fixed = now.fixed_offset();
-    let update = event_participations::Entity::update_many()
-        .col_expr(
-            event_participations::Column::Status,
-            Expr::value(RegistrationStatus::Revoked.as_str()),
-        )
-        .col_expr(
-            event_participations::Column::CancelledAt,
-            Expr::value(Some(now_fixed)),
-        )
-        .col_expr(
-            event_participations::Column::CancelledFromStatus,
-            Expr::value(Some("registered".to_string())),
-        )
-        .col_expr(
-            event_participations::Column::CancelledBy,
-            Expr::value(Some("admin".to_string())),
-        )
-        .col_expr(
-            event_participations::Column::CancelReason,
-            Expr::value(Some(note.clone())),
-        )
-        .col_expr(
-            event_participations::Column::UpdatedAt,
-            Expr::value(now_fixed),
-        )
-        .filter(event_participations::Column::Id.eq(part.id))
-        .filter(event_participations::Column::Status.eq("registered"))
-        .exec(&tx)
-        .await?;
-    if update.rows_affected != 1 {
+    if admin_row.id == part.user_id {
+        return Err(AppError::CannotReviewOwnSubmission);
+    }
+    if !policies::can_revoke_attendee_for_event(&fresh_actor, part.user_id) {
+        return Err(AppError::Forbidden);
+    }
+    let applicant_pid = users_locked
+        .iter()
+        .find(|u| u.id == part.user_id)
+        .ok_or(AppError::NotFound)?
+        .pid;
+
+    if part.status == RegistrationStatus::Revoked.as_str() {
+        tx.commit().await?;
+        return Ok(());
+    }
+    let prev_status = part.registration_status_enum()?;
+    if !ModerationAction::Revoke.allows_attendee_source(prev_status) {
         return Err(AppError::RegistrationNotActive {
             status: Some(part.status),
         });
     }
-    events::Model::drop_registered_count(&tx, event.id).await?;
+
+    let now = Utc::now();
+    let now_fixed = now.fixed_offset();
+    let was_registered = prev_status == RegistrationStatus::Registered;
+    if was_registered {
+        moderation::ensure_post_approval_moderation_allowed(
+            &tx,
+            &event,
+            part.id,
+            now,
+            ModerationDomain::Attendee,
+        )
+        .await?;
+    } else {
+        moderation::ensure_event_published_for_moderation(&event, ModerationDomain::Attendee)?;
+    }
+
+    let app = AppModel::find_by_participation_id_for_update(&tx, part.id)
+        .await?
+        .ok_or_else(|| AppError::Internal("attendee application missing".into()))?;
+
+    let updated_part =
+        event_participations::Model::guarded_revoke_attendee(&tx, part.id, prev_status, &note, now)
+            .await?;
+
+    let ticket_invalidated = if was_registered {
+        events::Model::drop_registered_count(&tx, event.id).await?;
+        event_tickets::Model::invalidate_for_participations_in_tx(
+            &tx,
+            &[updated_part.id],
+            Some(admin.id),
+            Some(&note),
+            now_fixed,
+        )
+        .await?
+            > 0
+    } else {
+        false
+    };
+
     let app = app
         .into_active_model()
-        .record_review(&tx, admin.id, Some(note), now_fixed)
+        .record_decision(
+            &tx,
+            admin.id,
+            Some(note.clone()),
+            prev_status.as_str(),
+            now_fixed,
+        )
         .await?;
     let application_id = app.id;
     app.into_active_model()
         .mark_rejection_notified(&tx, now_fixed)
         .await?;
+
+    event_participation_restrictions::Model::ensure_active_in_tx(
+        &tx,
+        event.id,
+        updated_part.user_id,
+        updated_part.id,
+        RestrictionSourceType::Attendee,
+        &note,
+        admin.id,
+        now_fixed,
+    )
+    .await?;
+
     let outbox_id = outbox::insert_attendee_registration_revoked(&tx, application_id).await?;
     AuditModel::record_in_tx(
         &tx,
@@ -282,11 +345,12 @@ pub async fn revoke(
         pid,
         AuditPayload::AttendeeRevoked {
             event_pid: event.pid,
-            applicant_user_id: users_locked
-                .iter()
-                .find(|u| u.id == part.user_id)
-                .ok_or(AppError::NotFound)?
-                .pid,
+            registration_id: pid,
+            applicant_user_id: applicant_pid,
+            previous_status: prev_status.as_str(),
+            reason: note,
+            ticket_invalidated,
+            request_id,
         },
     )
     .await?;
@@ -295,4 +359,115 @@ pub async fn revoke(
         outbox::enqueue_after_commit(ctx, id).await;
     }
     Ok(())
+}
+
+/// Explicitly lift an active per-(event, user) self-service revocation restriction (`RequireAdmin`).
+/// Preserves historical `revoked` participations while allowing future self-service applications
+/// under the event's normal rules.
+pub async fn lift_participation_restriction(
+    ctx: &AppContext,
+    admin: &Actor,
+    event_pid_raw: &str,
+    user_pid_raw: &str,
+    reason: &str,
+    request_id: Option<String>,
+) -> Result<LiftRestrictionOutcome, AppError> {
+    if !policies::can_lift_participation_restriction(admin.role, admin.status) {
+        return Err(AppError::Forbidden);
+    }
+    let event_pid = Uuid::parse_str(event_pid_raw.trim()).map_err(|_| AppError::NotFound)?;
+    let user_pid = Uuid::parse_str(user_pid_raw.trim()).map_err(|_| AppError::NotFound)?;
+    let cleaned_reason = moderation::normalize_required_note(
+        reason,
+        moderation::MODERATION_NOTE_MAX_LENGTH,
+        "reason",
+    )?;
+
+    let target_pre = users::Entity::find()
+        .filter(users::Column::Pid.eq(user_pid))
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let event = events::Model::find_by_pid_for_update(&tx, event_pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if event.status_enum()? == EventStatus::Draft {
+        return Err(AppError::NotFound);
+    }
+
+    let users_locked =
+        crate::models::users::Model::find_by_ids_for_share(&tx, &[admin.id, target_pre.id]).await?;
+    let admin_row = users_locked
+        .iter()
+        .find(|u| u.id == admin.id)
+        .cloned()
+        .ok_or(AppError::Unauthorized)?;
+    let target_user = users_locked
+        .iter()
+        .find(|u| u.id == target_pre.id)
+        .cloned()
+        .ok_or(AppError::NotFound)?;
+
+    if !policies::can_lift_participation_restriction(admin_row.role()?, admin_row.account_status()?)
+        || admin_row.id == target_user.id
+    {
+        return Err(AppError::Forbidden);
+    }
+
+    let now_fixed = Utc::now().fixed_offset();
+    if let Some(lifted) = event_participation_restrictions::Model::lift_active_in_tx(
+        &tx,
+        event.id,
+        target_user.id,
+        admin_row.id,
+        &cleaned_reason,
+        now_fixed,
+    )
+    .await?
+    {
+        AuditModel::record_in_tx(
+            &tx,
+            admin_row.id,
+            event.pid,
+            AuditPayload::ParticipationRestrictionLifted {
+                restriction_id: lifted.pid,
+                target_user_id: target_user.pid,
+                reason: cleaned_reason,
+                request_id,
+            },
+        )
+        .await?;
+        tx.commit().await?;
+        return Ok(LiftRestrictionOutcome {
+            restriction: lifted,
+            event,
+            target_user,
+            actor: admin_row,
+            transitioned: true,
+        });
+    }
+
+    if let Some(existing) = event_participation_restrictions::Model::find_latest_for_event_user(
+        &tx,
+        event.id,
+        target_user.id,
+    )
+    .await?
+    {
+        tx.commit().await?;
+        return Ok(LiftRestrictionOutcome {
+            restriction: existing,
+            event,
+            target_user,
+            actor: admin_row,
+            transitioned: false,
+        });
+    }
+
+    Err(AppError::InvalidStateTransition {
+        from: "none".to_string(),
+        to: "lifted".to_string(),
+    })
 }

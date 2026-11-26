@@ -248,20 +248,28 @@ async fn tc_mig_google_oidc_existing_and_fresh_schema_parity_and_constraints() {
             );
         }
 
-        // 7. Verify rollback `down(1)` on fresh DB cleanly removes new columns/tables without error,
-        //    and re-running `up(1)` restores identical schema!
-        Migrator::down(&fresh, Some(1))
+        // 7. Verify rollback down through `google_oidc_and_identity` on fresh DB cleanly removes
+        //    new columns/tables without error, and re-applying `up` restores identical schema!
+        let applied = Migrator::get_applied_migrations(&fresh)
             .await
-            .expect("down(1) on clean empty DB must succeed cleanly");
+            .expect("list applied migrations on fresh DB");
+        let target_pos = applied
+            .iter()
+            .position(|m| m.name().contains("google_oidc_and_identity"))
+            .expect("google_oidc_and_identity must be applied");
+        let rollbacks = u32::try_from(applied.len() - target_pos).expect("rollback count fits u32");
+        Migrator::down(&fresh, Some(rollbacks))
+            .await
+            .expect("down through google_oidc on clean empty DB must succeed cleanly");
         assert!(!query_scalar_bool(
             &fresh,
             "SELECT EXISTS (SELECT 1 FROM information_schema.tables \
              WHERE table_schema = current_schema() AND table_name = 'user_oauth_identities')"
         )
         .await);
-        Migrator::up(&fresh, Some(1))
+        Migrator::up(&fresh, Some(rollbacks))
             .await
-            .expect("re-applying up(1) must succeed cleanly");
+            .expect("re-applying up must succeed cleanly");
         assert_eq!(
             query_scalar_string(
                 &fresh,

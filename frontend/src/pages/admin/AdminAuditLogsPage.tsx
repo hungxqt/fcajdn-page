@@ -54,6 +54,18 @@ const ADMIN_AUDIT_ACTIONS: ReadonlyArray<{
   { value: "event.cancelled", label: "Event canceled" },
   { value: "event.draft_deleted", label: "Event draft deleted" },
   { value: "event.deleted", label: "Event removed" },
+  { value: "event.staff_assigned", label: "Event staff assigned" },
+  { value: "event.staff_revoked", label: "Event staff revoked" },
+  { value: "event.finalized", label: "Event finalized" },
+  { value: "attendee.manually_added", label: "Attendee manually added" },
+  { value: "attendee.rejected", label: "Registration rejected" },
+  { value: "attendee.revoked", label: "Registration revoked" },
+  { value: "speaker.rejected", label: "Speaker proposal rejected" },
+  { value: "speaker.revoked", label: "Speaker proposal revoked" },
+  {
+    value: "participation_restriction.lifted",
+    label: "Self-service restriction lifted",
+  },
   {
     value: "policy.email_ownership_updated",
     label: "Email ownership policy updated",
@@ -68,7 +80,10 @@ const AUDIT_TARGET_TYPE_LABELS: Record<string, string> = {
   user: "User",
   event: "Event",
   registration: "Registration",
+  speaker_submission: "Speaker proposal",
   policy: "System policy",
+  event_series: "Event series",
+  topic_request: "Topic request",
 };
 
 const UUID_REGEX =
@@ -86,10 +101,18 @@ function actionBadgeTone(
     case "event.cancelled":
     case "event.draft_deleted":
     case "event.deleted":
+    case "attendee.rejected":
+    case "attendee.revoked":
+    case "speaker.rejected":
+    case "speaker.revoked":
+    case "event.staff_revoked":
       return "destructive";
     case "event.published":
     case "user.verified_by_admin":
     case "user.reactivated":
+    case "participation_restriction.lifted":
+    case "attendee.manually_added":
+    case "event.staff_assigned":
       return "ink";
     default:
       return "neutral";
@@ -108,6 +131,8 @@ function targetHref(type: AdminAuditTargetType, id: string): string | null {
       return `/admin/events/${encodeURIComponent(id)}`;
     case "registration":
       return `/admin/registrations/${encodeURIComponent(id)}`;
+    case "speaker_submission":
+      return `/admin/submissions/${encodeURIComponent(id)}`;
     case "policy":
       return "/admin/settings";
     default:
@@ -121,6 +146,8 @@ function formatMetadataEntries(
   const entries: Array<{ label: string; value: string }> = [];
   for (const [key, val] of Object.entries(metadata)) {
     if (val === undefined || val === null) continue;
+    if (key === "event_id" && "event_pid" in metadata) continue;
+    if (key === "user_id" && "applicant_user_id" in metadata) continue;
     if (key === "from_role") {
       entries.push({ label: "Previous role", value: String(val) });
     } else if (key === "to_role") {
@@ -132,14 +159,34 @@ function formatMetadataEntries(
     } else if (key === "previous_status") {
       entries.push({
         label: "Previous status",
-        value: eventStatusLabel(String(val)),
+        value:
+          "new_status" in metadata ? String(val) : eventStatusLabel(String(val)),
+      });
+    } else if (key === "new_status") {
+      entries.push({ label: "New status", value: String(val) });
+    } else if (key === "decision") {
+      entries.push({ label: "Decision", value: String(val) });
+    } else if (key === "ticket_invalidated") {
+      entries.push({
+        label: "Ticket invalidated",
+        value: val ? "Yes" : "No",
       });
     } else if (key === "verification_audit_id") {
       entries.push({ label: "Verification audit ID", value: String(val) });
-    } else if (key === "event_pid") {
+    } else if (key === "event_pid" || key === "event_id") {
       entries.push({ label: "Event ID", value: String(val) });
-    } else if (key === "applicant_user_id") {
+    } else if (key === "registration_id") {
+      entries.push({ label: "Registration ID", value: String(val) });
+    } else if (key === "proposal_id") {
+      entries.push({ label: "Proposal ID", value: String(val) });
+    } else if (key === "restriction_id") {
+      entries.push({ label: "Restriction ID", value: String(val) });
+    } else if (key === "applicant_user_id" || key === "user_id") {
       entries.push({ label: "Applicant ID", value: String(val) });
+    } else if (key === "target_user_id") {
+      entries.push({ label: "User ID", value: String(val) });
+    } else if (key === "request_id") {
+      entries.push({ label: "Request ID", value: String(val) });
     } else if (key === "changes" && typeof val === "object") {
       const changeMap = val as Record<string, { from?: boolean; to?: boolean }>;
       for (const [settingKey, diff] of Object.entries(changeMap)) {
@@ -395,6 +442,7 @@ export function AdminAuditLogsPage() {
               <option value="user">User</option>
               <option value="event">Event</option>
               <option value="registration">Registration</option>
+              <option value="speaker_submission">Speaker proposal</option>
               <option value="policy">System policy</option>
             </NativeSelect>
           </AdminFilterField>

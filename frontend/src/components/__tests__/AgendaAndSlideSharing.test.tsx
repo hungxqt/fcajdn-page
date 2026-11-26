@@ -423,6 +423,22 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
       reviewed_by: { id: 'admin-other', name: 'Other Admin' },
       reviewed_at: '2026-12-05T10:00:00Z',
       review_note: null,
+      approved_by: { id: 'admin-other', name: 'Other Admin' },
+      approved_at: '2026-12-05T10:00:00Z',
+      approval_note: null,
+      reviewed_from_status: 'pending',
+      has_checked_in: false,
+      review: {
+        can_approve: false,
+        can_request_changes: false,
+        can_reject: true,
+        can_revoke: true,
+        approve_blocked_reason: 'not_pending',
+        request_changes_blocked_reason: 'not_pending',
+        reject_blocked_reason: null,
+        revoke_blocked_reason: null,
+      },
+      active_restriction: null,
       file: hasFile
         ? {
             id: 'file-active-1',

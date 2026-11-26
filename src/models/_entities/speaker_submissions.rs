@@ -42,6 +42,11 @@ pub struct Model {
     pub repo_url: Option<String>,
     pub resources_locked_by_admin: bool,
     pub topic_request_id: Option<i64>,
+    pub approved_by: Option<i64>,
+    pub approved_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub approval_note: Option<String>,
+    pub reviewed_from_status: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -11,10 +11,14 @@ use sea_orm::{
 use crate::{
     authz::{policies, AccountStatus, Actor, EventStaffRole, Role},
     errors::AppError,
+    extractors::valid_json::clean_multi_line,
     models::{
+        admin_audit_logs::{AuditPayload, Model as AuditModel},
         attendee_applications,
         email_notifications::SpeakerReviewDecision,
-        event_participations::{self, ParticipationType},
+        event_participation_restrictions::{self, RestrictionSourceType},
+        event_participations::{self, ParticipationType, SpeakerParticipationStatus},
+        event_tickets,
         events::{self, EventStatus},
         speaker_submission_files,
         speaker_submissions::{
@@ -23,7 +27,11 @@ use crate::{
         },
         users,
     },
-    services::{begin_locking_tx, event_staff, outbox},
+    services::{
+        begin_locking_tx, event_staff,
+        moderation::{self, ModerationAction, ModerationDomain},
+        outbox,
+    },
 };
 
 use super::parse_pid;
@@ -72,12 +80,18 @@ struct LockedAdminSubmission {
 }
 
 fn validate_review_note(review_note: String, msg: &'static str) -> Result<String, AppError> {
-    let trimmed = review_note.trim();
-    let note_len = trimmed.chars().count();
+    let cleaned = clean_multi_line(&review_note).map_err(|_| {
+        AppError::validation(
+            "review_note",
+            "contains_nul",
+            "The value must not contain a NUL character.",
+        )
+    })?;
+    let note_len = cleaned.chars().count();
     if !(REVIEW_NOTE_MIN_LENGTH..=REVIEW_NOTE_MAX_LENGTH).contains(&note_len) {
         return Err(AppError::validation("review_note", "invalid_length", msg));
     }
-    Ok(trimmed.to_string())
+    Ok(cleaned)
 }
 
 async fn load_admin_and_applicant(
@@ -279,6 +293,28 @@ pub async fn admin_revoke(
     ),
     AppError,
 > {
+    admin_revoke_with_request_id(ctx, admin, submission_pid, review_note, None).await
+}
+
+/// Revoke a speaker proposal (`pending`, `revision_requested`, or `approved` -> `revoked`),
+/// releasing `approved_speaker_count` & invalidating tickets only if previously approved,
+/// creating a per-(event, user) self-service restriction, and recording full audit metadata.
+pub async fn admin_revoke_with_request_id(
+    ctx: &AppContext,
+    admin: &Actor,
+    submission_pid: &str,
+    review_note: String,
+    request_id: Option<String>,
+) -> Result<
+    (
+        speaker_submissions::Model,
+        event_participations::Model,
+        events::Model,
+        users::Model,
+        Option<users::Model>,
+    ),
+    AppError,
+> {
     if admin.status == AccountStatus::Deactivated {
         return Err(AppError::AccountDeactivated);
     }
@@ -312,57 +348,107 @@ pub async fn admin_revoke(
         return Ok((sub, part, event, applicant, reviewer));
     }
 
-    if part.status != "approved" {
+    let prev_status: SpeakerParticipationStatus = part.status.parse()?;
+    if !ModerationAction::Revoke.allows_speaker_source(prev_status) {
         return Err(AppError::InvalidStateTransition {
             from: part.status,
             to: "revoked".to_string(),
         });
     }
 
-    match event.status_enum()? {
-        EventStatus::Draft => {
-            return Err(AppError::InvalidStateTransition {
-                from: part.status,
-                to: "revoked".to_string(),
-            });
-        }
-        EventStatus::Cancelled => {
-            return Err(AppError::EventNotOpenForSpeakerApplications {
-                reason: "cancelled",
-            });
-        }
-        EventStatus::Completed => {
-            return Err(AppError::EventNotOpenForSpeakerApplications {
-                reason: "completed",
-            });
-        }
-        EventStatus::Published => {}
-    }
-    if Utc::now() >= event.starts_at {
-        return Err(AppError::EventNotOpenForSpeakerApplications { reason: "started" });
+    let now_utc = Utc::now();
+    let now = now_utc.fixed_offset();
+    let was_approved = prev_status == SpeakerParticipationStatus::Approved;
+    if was_approved {
+        moderation::ensure_post_approval_moderation_allowed(
+            &tx,
+            &event,
+            part.id,
+            now_utc,
+            ModerationDomain::Speaker,
+        )
+        .await?;
+    } else {
+        moderation::ensure_event_published_for_moderation(&event, ModerationDomain::Speaker)?;
     }
 
     // 1. Update participation
-    let now = Utc::now().fixed_offset();
-    let updated_part = part
-        .into_active_model()
-        .mark_speaker_revoked(&tx, now)
-        .await?;
+    let updated_part = event_participations::Model::guarded_transition_speaker(
+        &tx,
+        part.id,
+        prev_status,
+        SpeakerParticipationStatus::Revoked,
+        now,
+    )
+    .await?;
 
-    // 2. Update submission
+    // 2. Release speaker capacity & invalidate tickets when revoking an approved speaker
+    let primary_invalidated = if was_approved {
+        events::Model::drop_approved_speaker_count(&tx, event.id).await?;
+        event.approved_speaker_count -= 1;
+        event_tickets::Model::invalidate_for_participations_in_tx(
+            &tx,
+            &[updated_part.id],
+            Some(admin.id),
+            Some(&review_note),
+            now,
+        )
+        .await?
+            > 0
+    } else {
+        false
+    };
+
+    // 3. Update submission while preserving any prior approval fields
     let updated_sub = sub
         .into_active_model()
-        .record_review(&tx, admin.id, Some(review_note), None, now)
+        .record_decision(
+            &tx,
+            admin.id,
+            Some(review_note.clone()),
+            prev_status.as_str(),
+            None,
+            now,
+        )
         .await?;
 
-    // 3. Decrement speaker counter, close co-speaker invites, and enqueue outbox row.
-    events::Model::drop_approved_speaker_count(&tx, event.id).await?;
-    event.approved_speaker_count -= 1;
-    super::co_speakers::revoke_co_speakers_for_closed_submission(
+    // 4. Close co-speaker invites & invalidate any co-speaker tickets
+    let co_invalidated = super::co_speakers::revoke_co_speakers_for_closed_submission(
         &tx,
         event.id,
         updated_sub.id,
+        Some(admin.id),
+        Some(&review_note),
         now,
+    )
+    .await?;
+
+    // 5. Create active per-(event, user) self-service restriction & audit record
+    event_participation_restrictions::Model::ensure_active_in_tx(
+        &tx,
+        event.id,
+        updated_part.user_id,
+        updated_part.id,
+        RestrictionSourceType::Speaker,
+        &review_note,
+        admin.id,
+        now,
+    )
+    .await?;
+
+    AuditModel::record_in_tx(
+        &tx,
+        admin.id,
+        updated_sub.pid,
+        AuditPayload::SpeakerRevoked {
+            event_pid: event.pid,
+            proposal_id: updated_sub.pid,
+            applicant_user_id: applicant.pid,
+            previous_status: prev_status.as_str(),
+            reason: review_note,
+            ticket_invalidated: primary_invalidated || co_invalidated > 0,
+            request_id,
+        },
     )
     .await?;
 
@@ -376,7 +462,8 @@ pub async fn admin_revoke(
     tracing::info!(
         submission_pid = %updated_sub.pid,
         admin_pid = %admin.pid,
-        "approved speaker submission revoked"
+        previous_status = prev_status.as_str(),
+        "speaker submission revoked"
     );
 
     Ok((updated_sub, updated_part, event, applicant, Some(admin_row)))
@@ -461,7 +548,14 @@ pub async fn admin_request_changes(
 
     let updated_sub = sub
         .into_active_model()
-        .record_review(&tx, admin.id, Some(review_note), Some(next_revision), now)
+        .record_decision(
+            &tx,
+            admin.id,
+            Some(review_note),
+            "pending",
+            Some(next_revision),
+            now,
+        )
         .await?;
 
     let outbox_id = outbox::insert_speaker_submission_revision_requested(
@@ -655,6 +749,7 @@ pub async fn admin_approve_with_confirmation(
     event.approved_speaker_count += 1;
 
     let now = Utc::now().fixed_offset();
+    let prev_status = part.status.clone();
     let updated_part = part
         .into_active_model()
         .mark_speaker_approved(&tx, now)
@@ -662,7 +757,7 @@ pub async fn admin_approve_with_confirmation(
 
     let updated_sub = sub
         .into_active_model()
-        .record_review(&tx, admin.id, note, None, now)
+        .record_approval(&tx, admin.id, note, &prev_status, now)
         .await?;
 
     crate::models::event_tickets::Model::issue_in_tx(&tx, &updated_part).await?;
@@ -752,15 +847,33 @@ pub async fn admin_reject(
     ),
     AppError,
 > {
+    admin_reject_with_request_id(ctx, admin, submission_pid, review_note, None).await
+}
+
+/// Reject a speaker proposal (`pending`, `revision_requested`, or `approved` -> `rejected`),
+/// releasing capacity & invalidating tickets only if previously approved while keeping future
+/// self-service re-applications eligible.
+pub async fn admin_reject_with_request_id(
+    ctx: &AppContext,
+    admin: &Actor,
+    submission_pid: &str,
+    review_note: String,
+    request_id: Option<String>,
+) -> Result<
+    (
+        speaker_submissions::Model,
+        event_participations::Model,
+        events::Model,
+        users::Model,
+        Option<users::Model>,
+    ),
+    AppError,
+> {
     event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
-    let note_len = review_note.trim().chars().count();
-    if !(REVIEW_NOTE_MIN_LENGTH..=REVIEW_NOTE_MAX_LENGTH).contains(&note_len) {
-        return Err(AppError::validation(
-            "review_note",
-            "invalid_length",
-            "The review note must be between 1 and 1,000 characters.",
-        ));
-    }
+    let review_note = validate_review_note(
+        review_note,
+        "The review note must be between 1 and 1,000 characters.",
+    )?;
 
     let pid = parse_pid(submission_pid)?;
 
@@ -777,7 +890,7 @@ pub async fn admin_reject(
 
     // Lock order:
     // 1. events FOR UPDATE
-    let event = events::Entity::find_by_id(part_pre.event_id)
+    let mut event = events::Entity::find_by_id(part_pre.event_id)
         .lock_exclusive()
         .one(&tx)
         .await?
@@ -823,43 +936,93 @@ pub async fn admin_reject(
         } else {
             None
         };
+        tx.commit().await?;
         return Ok((sub, part, event, applicant, reviewer));
     }
 
-    if !matches!(part.status.as_str(), "pending" | "revision_requested") {
+    let prev_status: SpeakerParticipationStatus = part.status.parse()?;
+    if !ModerationAction::Reject.allows_speaker_source(prev_status) {
         return Err(AppError::SubmissionNotPending {
             status: Some(part.status),
         });
     }
 
-    let event_status = event.status_enum()?;
-    if event_status == EventStatus::Cancelled {
-        return Err(AppError::EventNotOpenForSpeakerApplications {
-            reason: "cancelled",
-        });
-    }
-    if event_status == EventStatus::Completed {
-        return Err(AppError::EventNotOpenForSpeakerApplications {
-            reason: "completed",
-        });
+    let now_utc = Utc::now();
+    let now = now_utc.fixed_offset();
+    let was_approved = prev_status == SpeakerParticipationStatus::Approved;
+    if was_approved {
+        moderation::ensure_post_approval_moderation_allowed(
+            &tx,
+            &event,
+            part.id,
+            now_utc,
+            ModerationDomain::Speaker,
+        )
+        .await?;
+    } else {
+        moderation::ensure_event_published_for_moderation(&event, ModerationDomain::Speaker)?;
     }
 
-    let now = Utc::now().fixed_offset();
-    let updated_part = part
-        .into_active_model()
-        .mark_speaker_rejected(&tx, now)
-        .await?;
+    let updated_part = event_participations::Model::guarded_transition_speaker(
+        &tx,
+        part.id,
+        prev_status,
+        SpeakerParticipationStatus::Rejected,
+        now,
+    )
+    .await?;
+
+    let primary_invalidated = if was_approved {
+        events::Model::drop_approved_speaker_count(&tx, event.id).await?;
+        event.approved_speaker_count -= 1;
+        event_tickets::Model::invalidate_for_participations_in_tx(
+            &tx,
+            &[updated_part.id],
+            Some(admin.id),
+            Some(&review_note),
+            now,
+        )
+        .await?
+            > 0
+    } else {
+        false
+    };
 
     let updated_sub = sub
         .into_active_model()
-        .record_review(&tx, admin.id, Some(review_note), None, now)
+        .record_decision(
+            &tx,
+            admin.id,
+            Some(review_note.clone()),
+            prev_status.as_str(),
+            None,
+            now,
+        )
         .await?;
 
-    super::co_speakers::revoke_co_speakers_for_closed_submission(
+    let co_invalidated = super::co_speakers::revoke_co_speakers_for_closed_submission(
         &tx,
         event.id,
         updated_sub.id,
+        Some(admin.id),
+        Some(&review_note),
         now,
+    )
+    .await?;
+
+    AuditModel::record_in_tx(
+        &tx,
+        admin.id,
+        updated_sub.pid,
+        AuditPayload::SpeakerRejected {
+            event_pid: event.pid,
+            proposal_id: updated_sub.pid,
+            applicant_user_id: applicant.pid,
+            previous_status: prev_status.as_str(),
+            reason: review_note,
+            ticket_invalidated: primary_invalidated || co_invalidated > 0,
+            request_id,
+        },
     )
     .await?;
 

@@ -2038,12 +2038,12 @@ async fn tc_noti_10_apply_approve_reject_send_transactional_emails_ignoring_pref
         .await
         .unwrap();
         assert!(out_reject.transitioned);
-        // Rejections notify the applicant immediately while keeping private review note & reason out of email.
+        // Rejections notify the applicant immediately with the review note while keeping applicant reason & secret fields out.
         assert_eq!(env.smtp.messages().len(), 4);
         let msg_rej = &env.smtp.messages()[3];
         assert_eq!(msg_rej.rcpt, vec![u2.email.clone()]);
         let decoded_rej = msg_rej.decoded_text();
-        assert!(!decoded_rej.contains("PRIVATE_REJECT_NOTE_U2"), "{decoded_rej}");
+        assert!(decoded_rej.contains("PRIVATE_REJECT_NOTE_U2"), "{decoded_rej}");
         assert!(!decoded_rej.contains("PRIVATE_REASON_U2_NOT_IN_EMAIL"), "{decoded_rej}");
         assert!(!decoded_rej.contains("secret-room-10"), "{decoded_rej}");
         let rej_dedupe_count = int(

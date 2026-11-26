@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
 import { ApplyToSpeakPage } from '../../pages/me/ApplyToSpeakPage';
@@ -484,8 +484,13 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
                 review: {
                   can_approve: false,
                   can_reject: false,
+                  can_revoke: false,
                   approve_blocked_reason: 'own_application',
+                  reject_blocked_reason: 'own_application',
+                  revoke_blocked_reason: 'own_application',
                 },
+                has_checked_in: false,
+                active_restriction: null,
               },
             ],
             meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
@@ -522,8 +527,13 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
             review: {
               can_approve: false,
               can_reject: true,
+              can_revoke: true,
               approve_blocked_reason: 'started',
+              reject_blocked_reason: null,
+              revoke_blocked_reason: null,
             },
+            has_checked_in: false,
+            active_restriction: null,
           }),
           { status: 200 },
         );
@@ -558,8 +568,13 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
             review: {
               can_approve: false,
               can_reject: false,
+              can_revoke: false,
               approve_blocked_reason: 'not_pending',
+              reject_blocked_reason: 'not_moderatable',
+              revoke_blocked_reason: 'not_moderatable',
             },
+            has_checked_in: false,
+            active_restriction: null,
           }),
           { status: 200 },
         );
@@ -593,8 +608,13 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
             review: {
               can_approve: approveAttempts === 0,
               can_reject: true,
+              can_revoke: true,
               approve_blocked_reason: approveAttempts > 0 ? 'not_pending' : null,
+              reject_blocked_reason: null,
+              revoke_blocked_reason: null,
             },
+            has_checked_in: false,
+            active_restriction: null,
           }),
           { status: 200 },
         );
@@ -654,12 +674,15 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     expect(rejectBtn).toBeEnabled();
 
     fireEvent.click(rejectBtn);
-    expect(await screen.findByText(/Enter a rejection reason/i)).toBeInTheDocument();
+    const rejectDialog = await screen.findByRole('dialog');
+    const confirmRejectBtn = within(rejectDialog).getByRole('button', { name: /Confirm rejection/i });
+    fireEvent.click(confirmRejectBtn);
+    expect(await within(rejectDialog).findByText(/Enter a rejection reason/i)).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Internal review note/i), {
+    fireEvent.change(within(rejectDialog).getByLabelText(/Rejection reason/i), {
       target: { value: 'Sự kiện đã bắt đầu trước khi đơn được xử lý.' },
     });
-    fireEvent.click(rejectBtn);
+    fireEvent.click(confirmRejectBtn);
     expect(await screen.findByText(/Attendance application rejected/i)).toBeInTheDocument();
     expect(rejectPayload).toEqual({ review_note: 'Sự kiện đã bắt đầu trước khi đơn được xử lý.' });
     startedDetail.unmount();

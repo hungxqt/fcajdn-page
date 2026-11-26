@@ -648,12 +648,14 @@ async fn attendees_admin_sees_registered_list_with_emails() {
         assert_eq!(
             sorted_keys(item),
             [
+                "active_restriction",
                 "application",
                 "applied_at",
                 "attendee",
                 "check_in_method",
                 "checked_in_at",
                 "effective_status",
+                "has_checked_in",
                 "id",
                 "registered_at",
                 "review",
@@ -864,6 +866,8 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                 },
                 "speaker_participation": null,
                 "co_speaker_participation": null,
+                "self_service_restricted": false,
+                "restriction": null,
                 "can_manage": false,
                 "staff_role": null
             })
@@ -876,6 +880,8 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                 "attendee_participation": null,
                 "speaker_participation": null,
                 "co_speaker_participation": null,
+                "self_service_restricted": false,
+                "restriction": null,
                 "can_manage": false,
                 "staff_role": null
             })
@@ -888,6 +894,8 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                 "attendee_participation": null,
                 "speaker_participation": null,
                 "co_speaker_participation": null,
+                "self_service_restricted": false,
+                "restriction": null,
                 "can_manage": false,
                 "staff_role": null
             })

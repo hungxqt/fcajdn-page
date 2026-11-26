@@ -11,6 +11,7 @@ export interface ManualEmailTypeSpec {
   supportsAudience: boolean;
   optionalSubmission?: boolean;
   hasDecisionVariant?: boolean;
+  hasAfterApprovalVariant?: boolean;
   hasLocationVariant?: boolean;
   hasTopicVariant?: boolean;
   previewOnly?: boolean;
@@ -144,6 +145,7 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
     requiresEvent: true,
     supportsAudience: false,
     hasDecisionVariant: true,
+    hasAfterApprovalVariant: true,
     hasLocationVariant: true,
   },
   {
@@ -151,9 +153,10 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
     group: 'participation',
     label: 'Registration revocation notice (attendee_registration_revoked)',
     precondition:
-      'Database requirement: the event is published; the recipient had a confirmed registration revoked by an admin.',
+      'Database requirement: the event is published; the recipient had a pending or confirmed registration revoked by an admin.',
     requiresEvent: true,
     supportsAudience: false,
+    hasAfterApprovalVariant: true,
     hasLocationVariant: true,
   },
   {
@@ -178,6 +181,7 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
     supportsAudience: false,
     optionalSubmission: true,
     hasDecisionVariant: true,
+    hasAfterApprovalVariant: true,
     hasLocationVariant: true,
     hasTopicVariant: true,
   },
@@ -201,6 +205,7 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
     requiresEvent: true,
     supportsAudience: false,
     optionalSubmission: true,
+    hasAfterApprovalVariant: true,
     hasTopicVariant: true,
   },
 ];

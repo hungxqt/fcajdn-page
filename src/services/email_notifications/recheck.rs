@@ -276,14 +276,15 @@ async fn check_submission_status<C: ConnectionTrait>(
     let sub_row = db
         .query_one_raw(stmt(
             r"SELECT p.id AS participation_id, p.participation_type, p.user_id, p.event_id, p.status,
+       p.cancel_reason,
        e.status AS event_status, e.ends_at AS event_ends_at, u.status AS user_status,
        t.id AS ticket_id, t.participation_id AS ticket_participation_id, t.ticket_code AS ticket_code,
-       s.pid AS submission_pid, s.topic_title, s.review_note
+       s.pid AS submission_pid, s.topic_title, s.review_note, s.reviewed_from_status
   FROM speaker_submissions s
   JOIN event_participations p ON p.id = s.participation_id
   JOIN events e ON e.id = p.event_id
   JOIN users u ON u.id = p.user_id
-  LEFT JOIN event_tickets t ON t.participation_id = p.id
+  LEFT JOIN event_tickets t ON t.participation_id = p.id AND t.status = 'active'
  WHERE s.id = $1::bigint",
             vec![submission_id.into()],
         ))
@@ -323,6 +324,8 @@ async fn check_submission_status<C: ConnectionTrait>(
         topic_title: sub_row.try_get("", "topic_title")?,
         submission_pid: sub_row.try_get("", "submission_pid")?,
         review_note: sub_row.try_get("", "review_note")?,
+        reviewed_from_status: sub_row.try_get("", "reviewed_from_status")?,
+        cancel_reason: sub_row.try_get("", "cancel_reason")?,
         ticket_code,
     }))
 }
@@ -331,7 +334,17 @@ struct SubmissionTarget {
     pub topic_title: String,
     pub submission_pid: Uuid,
     pub review_note: Option<String>,
+    pub reviewed_from_status: Option<String>,
+    pub cancel_reason: Option<String>,
     pub ticket_code: Option<String>,
+}
+
+struct ApplicationTarget {
+    pub ticket_code: Option<String>,
+    pub review_note: Option<String>,
+    pub reviewed_from_status: Option<String>,
+    pub cancel_reason: Option<String>,
+    pub cancelled_from_status: Option<String>,
 }
 
 async fn check_application_status<C: ConnectionTrait>(
@@ -342,13 +355,14 @@ async fn check_application_status<C: ConnectionTrait>(
     row_event_id: Option<i64>,
     expected_status: &str,
     require_ticket: bool,
-) -> Result<Result<Option<String>, Prepared>, DbErr> {
+) -> Result<Result<ApplicationTarget, Prepared>, DbErr> {
     let app_row = db
         .query_one_raw(stmt(
             r"SELECT p.id AS participation_id, p.participation_type, p.user_id, p.event_id, p.status,
+       p.cancel_reason, p.cancelled_from_status,
        e.status AS event_status, e.ends_at AS event_ends_at, u.status AS user_status,
        t.id AS ticket_id, t.participation_id AS ticket_participation_id, t.ticket_code AS ticket_code,
-       a.rejection_notified_at,
+       a.rejection_notified_at, a.review_note, a.reviewed_from_status,
        EXISTS (SELECT 1 FROM event_participations live
                 WHERE live.event_id = p.event_id AND live.user_id = p.user_id
                   AND live.participation_type = 'attendee' AND live.status = 'registered') AS readmitted
@@ -356,7 +370,7 @@ async fn check_application_status<C: ConnectionTrait>(
   JOIN event_participations p ON p.id = a.participation_id
   JOIN events e ON e.id = p.event_id
   JOIN users u ON u.id = p.user_id
-  LEFT JOIN event_tickets t ON t.participation_id = p.id
+  LEFT JOIN event_tickets t ON t.participation_id = p.id AND t.status = 'active'
  WHERE a.id = $1::bigint",
             vec![application_id.into()],
         ))
@@ -392,14 +406,21 @@ async fn check_application_status<C: ConnectionTrait>(
     {
         return Ok(Err(Prepared::Skip(SKIP_APPLICATION_STATUS_CHANGED)));
     }
-    if require_ticket {
+    let ticket_code = if require_ticket {
         match resolve_approved_ticket_code(claimed_id, participation_id, "attendee", &app_row)? {
-            Ok(code) => Ok(Ok(Some(code))),
-            Err(skip_or_perm) => Ok(Err(skip_or_perm)),
+            Ok(code) => Some(code),
+            Err(skip_or_perm) => return Ok(Err(skip_or_perm)),
         }
     } else {
-        Ok(Ok(None))
-    }
+        None
+    };
+    Ok(Ok(ApplicationTarget {
+        ticket_code,
+        review_note: app_row.try_get("", "review_note")?,
+        reviewed_from_status: app_row.try_get("", "reviewed_from_status")?,
+        cancel_reason: app_row.try_get("", "cancel_reason")?,
+        cancelled_from_status: app_row.try_get("", "cancelled_from_status")?,
+    }))
 }
 
 pub async fn recheck_and_render<C: ConnectionTrait>(
@@ -577,7 +598,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                     )
                 );
 
-                let ticket_code = match check_application_status(
+                let app_target = match check_application_status(
                     db,
                     claimed.id,
                     application_id,
@@ -588,7 +609,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                 )
                 .await?
                 {
-                    Ok(code) => code,
+                    Ok(target) => target,
                     Err(skip_or_perm) => return Ok(skip_or_perm),
                 };
 
@@ -642,13 +663,18 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                             claimed.id,
                             claimed.pid,
                             &settings.mail.domain,
-                            ticket_code.as_deref(),
+                            app_target.ticket_code.as_deref(),
                         ) {
                             Ok(bundle) => bundle,
                             Err(perm) => return Ok(perm),
                         };
                         let qr_asset = inline_bundle.as_mut().and_then(PreparedInlineQr::take_qr);
                         let qr_display = inline_bundle.as_ref().map(PreparedInlineQr::display);
+                        let after_approval = matches!(decision, ApplicationDecision::Rejected)
+                            && app_target.reviewed_from_status.as_deref() == Some("registered");
+                        let review_note = matches!(decision, ApplicationDecision::Rejected)
+                            .then_some(app_target.review_note.as_deref())
+                            .flatten();
                         EventNotificationMailer::build_attendee_application_reviewed_outbound(
                             settings,
                             &AttendeeApplicationReviewedMail {
@@ -664,12 +690,21 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                                 venue_name: venue_name.as_deref(),
                                 venue_address: venue_address.as_deref(),
                                 decision,
+                                review_note,
+                                after_approval,
                                 qr: qr_display,
                             },
                             qr_asset,
                         )
                     }
                     (EmailNotificationType::AttendeeRegistrationRevoked, None) => {
+                        let after_approval = app_target.cancelled_from_status.as_deref()
+                            == Some("registered")
+                            || app_target.reviewed_from_status.as_deref() == Some("registered");
+                        let revoke_note = app_target
+                            .review_note
+                            .as_deref()
+                            .or(app_target.cancel_reason.as_deref());
                         EventNotificationMailer::build_attendee_registration_revoked(
                             settings,
                             &AttendeeRegistrationRevokedMail {
@@ -678,6 +713,8 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                                 email_pid: claimed.pid,
                                 event_pid,
                                 event_title: &event_title,
+                                revoke_note,
+                                after_approval,
                             },
                         )
                         .map(OutboundEmail::plain)
@@ -779,6 +816,10 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                                 topic_title: &target.topic_title,
                                 decision,
                                 review_note: target.review_note.as_deref(),
+                                after_approval: matches!(
+                                    decision,
+                                    SpeakerReviewDecision::Rejected
+                                ) && target.reviewed_from_status.as_deref() == Some("approved"),
                                 attendee_application_cancelled: r
                                     .try_get("", "attendee_application_cancelled")?,
                                 materials_closes_at,
@@ -790,6 +831,10 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                         )
                     }
                     (EmailNotificationType::SpeakerSubmissionRevoked, None) => {
+                        let revoke_note = target
+                            .review_note
+                            .as_deref()
+                            .or(target.cancel_reason.as_deref());
                         EventNotificationMailer::build_speaker_submission_revoked(
                             settings,
                             &SpeakerSubmissionRevokedMail {
@@ -799,6 +844,9 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                                 event_title: &event_title,
                                 topic_title: &target.topic_title,
                                 submission_pid: target.submission_pid,
+                                revoke_note,
+                                after_approval: target.reviewed_from_status.as_deref()
+                                    == Some("approved"),
                             },
                         )
                         .map(OutboundEmail::plain)

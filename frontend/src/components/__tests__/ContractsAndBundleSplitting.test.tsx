@@ -285,6 +285,18 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
       has_resources: false,
       submitted_at: '2027-01-05T00:00:00Z',
       reviewed_at: null,
+      has_checked_in: false,
+      review: {
+        can_approve: true,
+        can_request_changes: true,
+        can_reject: true,
+        can_revoke: true,
+        approve_blocked_reason: null,
+        request_changes_blocked_reason: null,
+        reject_blocked_reason: null,
+        revoke_blocked_reason: null,
+      },
+      active_restriction: null,
     };
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
@@ -332,8 +344,13 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
               review: {
                 can_approve: false,
                 can_reject: false,
+                can_revoke: false,
                 approve_blocked_reason: 'not_pending',
+                reject_blocked_reason: 'not_moderatable',
+                revoke_blocked_reason: 'not_moderatable',
               },
+              has_checked_in: false,
+              active_restriction: null,
             },
           ],
           summary: {
@@ -425,6 +442,18 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
       has_resources: false,
       submitted_at: '2027-01-01T00:00:00Z',
       reviewed_at: '2027-01-02T00:00:00Z',
+      has_checked_in: false,
+      review: {
+        can_approve: true,
+        can_request_changes: true,
+        can_reject: true,
+        can_revoke: true,
+        approve_blocked_reason: null,
+        request_changes_blocked_reason: null,
+        reject_blocked_reason: null,
+        revoke_blocked_reason: null,
+      },
+      active_restriction: null,
     };
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
@@ -494,6 +523,8 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
             viewer: {
               can_manage: false,
               staff_role: null,
+              self_service_restricted: false,
+              restriction: null,
               attendee_participation: {
                 type: 'attendee',
                 status: 'pending',

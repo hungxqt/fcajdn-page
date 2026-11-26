@@ -1,1 +1,1 @@
-[FCAJ] Your seat for {{ event.title }} has been withdrawn
+{% if after_approval %}[FCAJ] Your seat for {{ event.title }} has been withdrawn{% else %}[FCAJ] Your registration for {{ event.title }} has been revoked{% endif %}

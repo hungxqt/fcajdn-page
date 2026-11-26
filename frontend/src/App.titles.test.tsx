@@ -305,8 +305,13 @@ function installFetchMock(role: 'guest' | 'user' | 'admin') {
         review: {
           can_approve: true,
           can_reject: true,
+          can_revoke: true,
           approve_blocked_reason: null,
+          reject_blocked_reason: null,
+          revoke_blocked_reason: null,
         },
+        has_checked_in: false,
+        active_restriction: null,
       });
     }
     if (url === '/api/v1/admin/speaker-submissions/sub-admin-1') {
@@ -333,6 +338,22 @@ function installFetchMock(role: 'guest' | 'user' | 'admin') {
         reviewed_by: null,
         reviewed_at: null,
         review_note: null,
+        approved_by: null,
+        approved_at: null,
+        approval_note: null,
+        reviewed_from_status: null,
+        has_checked_in: false,
+        review: {
+          can_approve: true,
+          can_request_changes: true,
+          can_reject: true,
+          can_revoke: true,
+          approve_blocked_reason: null,
+          request_changes_blocked_reason: null,
+          reject_blocked_reason: null,
+          revoke_blocked_reason: null,
+        },
+        active_restriction: null,
         file: null,
         submitted_at: '2027-01-10T00:00:00Z',
         updated_at: '2027-01-10T00:00:00Z',

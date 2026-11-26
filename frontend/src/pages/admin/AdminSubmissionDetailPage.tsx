@@ -8,7 +8,6 @@ import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { getSubmissionDetailDerived } from './submission-detail/derived';
 import { SubmissionOverview } from './submission-detail/SubmissionOverview';
 import { SubmissionReviewPanels } from './submission-detail/SubmissionReviewPanels';
-import { SubmissionRevokeDialog } from './submission-detail/SubmissionRevokeDialog';
 import { SubmissionSchedulePanel } from './submission-detail/SubmissionSchedulePanel';
 import { useSubmissionDetailPage } from './submission-detail/useSubmissionDetailPage';
 
@@ -47,6 +46,7 @@ export function AdminSubmissionDetailPage() {
           { label: 'Topic', value: `Submission: ${submission.topic_title}` },
           { label: 'Event', value: submission.event.title },
           { label: 'Status', value: submission.effective_status || submission.status },
+          { label: 'Checked in', value: submission.has_checked_in ? 'Yes' : 'No' },
           { label: 'Tags', value: submission.tags.length ? submission.tags.join(', ') : 'No tags' },
           { label: 'Submitted', value: submission.submitted_at, mono: true },
         ]}
@@ -54,7 +54,6 @@ export function AdminSubmissionDetailPage() {
       <SubmissionOverview controller={controller} derived={derived} />
       <SubmissionSchedulePanel controller={controller} derived={derived} />
       <SubmissionReviewPanels controller={controller} derived={derived} />
-      <SubmissionRevokeDialog controller={controller} />
     </div>
   );
 }

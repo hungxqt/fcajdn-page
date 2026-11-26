@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { AdminRegistrationDetailPage } from './AdminRegistrationDetailPage';
@@ -21,7 +21,16 @@ const registered: AdminRegistrationView = {
   event: { id: 'ev-1', title: 'Cloud day', status: 'published', starts_at: '2027-01-01T00:00:00Z', capacity: 1, registered_count: 1, seats_remaining: 0 },
   applicant_attendance: { checked_in_count: 0, tracked_completed_registered_count: 0, no_show_count: 0, cancelled_after_approval: 0, admin_revoked: 0 },
   application: null,
-  review: { can_approve: false, can_reject: false, approve_blocked_reason: null },
+  has_checked_in: false,
+  review: {
+    can_approve: false,
+    can_reject: true,
+    can_revoke: true,
+    approve_blocked_reason: 'not_pending',
+    reject_blocked_reason: null,
+    revoke_blocked_reason: null,
+  },
+  active_restriction: null,
 };
 
 beforeEach(() => {
@@ -43,14 +52,18 @@ describe('admin revoke of a registered attendee', () => {
       <Route path="/admin/registrations/:registrationId" element={<AdminRegistrationDetailPage />} />
     </Routes></MemoryRouter>);
 
-    const button = await screen.findByRole('button', { name: 'Revoke attendance' });
-    fireEvent.click(button);
+    const trigger = await screen.findByRole('button', { name: 'Revoke attendance' });
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole('dialog');
+    const confirmButton = within(dialog).getByRole('button', { name: 'Confirm revocation' });
+    fireEvent.click(confirmButton);
+    expect(within(dialog).getByText(/Enter a revocation reason/i)).toBeInTheDocument();
     expect(calls.some((call) => call.url.endsWith('/revoke'))).toBe(false);
-    fireEvent.change(screen.getByLabelText(/Revocation note/), { target: { value: 'No longer eligible' } });
-    fireEvent.click(button);
+    fireEvent.change(within(dialog).getByLabelText(/Revocation reason/), { target: { value: 'No longer eligible' } });
+    fireEvent.click(confirmButton);
     await waitFor(() => expect(calls.some((call) => call.url.endsWith('/revoke') && call.method === 'POST')).toBe(true));
     expect(JSON.parse(calls.find((call) => call.url.endsWith('/revoke'))!.body!)).toEqual({ review_note: 'No longer eligible' });
-    expect(await screen.findByText(/nobody was promoted automatically/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Attendance revoked/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Revoke attendance' })).not.toBeInTheDocument();
   });
 });

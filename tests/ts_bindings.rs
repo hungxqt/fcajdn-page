@@ -46,7 +46,7 @@ use event_platform::{
         events::{
             AdminEventSummaryView, AdminEventView, EventBannerView, EventSummaryView, EventView,
             LocationView, RegistrationWindowView, SpeakerApplicationWindowView,
-            ViewerParticipationView, ViewerView,
+            ViewerParticipationView, ViewerRestrictionView, ViewerView,
         },
         feedback::{
             AdminEventFeedbackSummaryView, AdminFeedbackAttendeeBriefView, AdminFeedbackItemView,
@@ -67,14 +67,15 @@ use event_platform::{
             AdminApplicantBrief, AdminApplicationDetailView, AdminRegistrationEventBrief,
             AdminRegistrationView, AdminRegistrationsListResponse, AdminReviewHintsView,
             AttendeeBrief, AttendeeSummaryView, AttendeeView, AttendeesListResponse,
-            BatchReviewItemResultView, BatchReviewRegistrationsView, MyRegistrationApplicationView,
-            RegistrationEventBrief, RegistrationView,
+            BatchReviewItemResultView, BatchReviewRegistrationsView, LiftRestrictionResponse,
+            MyRegistrationApplicationView, ParticipationRestrictionView, RegistrationEventBrief,
+            RegistrationView,
         },
         speaker_submissions::{
             AdminSpeakerSubmissionSummaryView, AdminSpeakerSubmissionView, ApplicantView,
             DownloadUrlView, InitUploadView, PublicProgramItemView, PublicProgramSpeakerView,
-            ReviewerView, SharedSlideProgramView, SpeakerSubmissionView, SubmissionEventView,
-            SubmissionFileView, UploadTargetView,
+            ReviewerView, SharedSlideProgramView, SpeakerReviewHintsView, SpeakerSubmissionView,
+            SubmissionEventView, SubmissionFileView, UploadTargetView,
         },
         speakers::{
             PublicSpeakerProfileView, SpeakerPortfolioEventView, SpeakerPortfolioTalkView,
@@ -210,6 +211,7 @@ fn export_bindings() {
     export_type::<SpeakerApplicationWindowView>(&cfg, &mut expected_files);
     export_type::<RegistrationWindowView>(&cfg, &mut expected_files);
     export_type::<ViewerParticipationView>(&cfg, &mut expected_files);
+    export_type::<ViewerRestrictionView>(&cfg, &mut expected_files);
     export_type::<ViewerView>(&cfg, &mut expected_files);
     export_type::<EventView>(&cfg, &mut expected_files);
     export_type::<EventSummaryView>(&cfg, &mut expected_files);
@@ -257,6 +259,8 @@ fn export_bindings() {
     export_type::<AdminApplicantBrief>(&cfg, &mut expected_files);
     export_type::<AdminRegistrationEventBrief>(&cfg, &mut expected_files);
     export_type::<AdminReviewHintsView>(&cfg, &mut expected_files);
+    export_type::<ParticipationRestrictionView>(&cfg, &mut expected_files);
+    export_type::<LiftRestrictionResponse>(&cfg, &mut expected_files);
     export_type::<AdminRegistrationView>(&cfg, &mut expected_files);
 
     // views::speaker_submissions
@@ -268,6 +272,7 @@ fn export_bindings() {
     export_type::<SpeakerSubmissionView>(&cfg, &mut expected_files);
     export_type::<ApplicantView>(&cfg, &mut expected_files);
     export_type::<ReviewerView>(&cfg, &mut expected_files);
+    export_type::<SpeakerReviewHintsView>(&cfg, &mut expected_files);
     export_type::<AdminSpeakerSubmissionView>(&cfg, &mut expected_files);
     export_type::<AdminSpeakerSubmissionSummaryView>(&cfg, &mut expected_files);
     export_type::<PublicProgramSpeakerView>(&cfg, &mut expected_files);

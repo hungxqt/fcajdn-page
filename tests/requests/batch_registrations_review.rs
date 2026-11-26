@@ -395,7 +395,21 @@ async fn batch_review_idempotency_mixed_pending_target_and_atomic_conflict_rollb
         1
     );
 
-    // Atomic conflict: reject `[p3 (pending), p1 (registered)]` -> 409 invalid_state_transition,
+    // Seed a third terminal/withdrawn registration `p_cancelled` for an atomic conflict check,
+    // and first test that mixed `[p3 (pending), p1 (registered)]` batch reject SUCCEEDS cleanly,
+    // releasing p1's seat and invalidating p1's ticket!
+    let (_, _, u_cancel_tok) = user(&server, ctx, "idem-cancel@example.test").await;
+    let p_cancelled = apply_reg(&server, &u_cancel_tok, &event_pid).await;
+    let cancel_res = post(
+        &server,
+        Some(&u_cancel_tok),
+        &format!("/api/v1/me/registrations/{p_cancelled}/cancel"),
+        None,
+    )
+    .await;
+    assert_eq!(cancel_res.status, 200, "{}", cancel_res.body);
+
+    // Atomic conflict: reject `[p3 (pending), p_cancelled (cancelled)]` -> 409 invalid_state_transition,
     // `p3` remains untouched `"pending"`!
     let conflict = post(
         &server,
@@ -403,7 +417,7 @@ async fn batch_review_idempotency_mixed_pending_target_and_atomic_conflict_rollb
         &format!("/api/v1/admin/events/{event_pid}/registrations/batch-review"),
         Some(json!({
             "decision": "reject",
-            "registration_ids": [p3, p1],
+            "registration_ids": [p3, p_cancelled],
             "review_note": "Should roll back atomically"
         })),
     )
@@ -413,9 +427,39 @@ async fn batch_review_idempotency_mixed_pending_target_and_atomic_conflict_rollb
     assert_eq!(conflict.body["errors"]["to"], "rejected");
     assert_eq!(
         conflict.body["errors"]["conflicting_registrations"],
-        json!([{ "registration_id": p1, "status": "registered" }])
+        json!([{ "registration_id": p_cancelled, "status": "cancelled" }])
     );
     assert_eq!(status_of(ctx, &p3).await, "pending");
+
+    // Now test mixed `[p3 (pending), p1 (registered)]` batch reject -> 200 OK, drops capacity by 1 & invalidates p1's ticket!
+    let mixed_reject = post(
+        &server,
+        Some(&admin_tok),
+        &format!("/api/v1/admin/events/{event_pid}/registrations/batch-review"),
+        Some(json!({
+            "decision": "reject",
+            "registration_ids": [p3, p1],
+            "review_note": "Mixed pre and post approval reject"
+        })),
+    )
+    .await;
+    assert_eq!(mixed_reject.status, 200, "{}", mixed_reject.body);
+    assert_eq!(mixed_reject.body["rejected_count"], 2);
+    assert_eq!(status_of(ctx, &p3).await, "rejected");
+    assert_eq!(status_of(ctx, &p1).await, "rejected");
+    assert_eq!(event_row(ctx, &event_pid).await.registered_count, 1);
+    assert_eq!(
+        scalar(
+            ctx,
+            &format!(
+                "SELECT count(*)::bigint FROM event_tickets et \
+                 JOIN event_participations ep ON ep.id = et.participation_id \
+                 WHERE ep.pid = '{p1}' AND et.status = 'invalidated'"
+            )
+        )
+        .await,
+        1
+    );
     assert_all_clean(ctx).await;
 }
 

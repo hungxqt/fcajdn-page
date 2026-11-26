@@ -35,10 +35,16 @@ REVOKE INSERT, UPDATE, DELETE ON seaql_migrations FROM app_runtime;
 -- Wave 3 (ADR-009): shared multi-replica SMTP token bucket singleton is updated in place, never deleted.
 REVOKE DELETE ON smtp_rate_limits FROM app_runtime;
 
--- Wave 4 (Finding 26): issued admission tickets and door check-in receipts are strictly append-only.
+-- Wave 4 (Finding 26): issued admission tickets and door check-in receipts are strictly append-only,
+-- except narrow ticket invalidation metadata updated once when an approved participation is rejected/revoked.
 GRANT SELECT, INSERT ON event_tickets, event_check_ins TO app_runtime;
 REVOKE UPDATE, DELETE ON event_tickets, event_check_ins FROM app_runtime;
+GRANT UPDATE (status, invalidated_at, invalidated_by, invalidation_reason, updated_at) ON event_tickets TO app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE event_tickets_id_seq, event_check_ins_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, UPDATE ON event_participation_restrictions TO app_runtime;
+REVOKE DELETE ON event_participation_restrictions FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_participation_restrictions_id_seq TO app_runtime;
 
 -- Wave 4 (Finding 26): logical backup heartbeats are written exclusively by deploy/backup.sh and
 -- deploy/release.sh as app_owner; app_runtime holds SELECT only and cannot forge or delete runs.

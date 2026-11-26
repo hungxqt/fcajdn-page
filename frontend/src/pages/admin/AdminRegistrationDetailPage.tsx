@@ -66,6 +66,7 @@ export function AdminRegistrationDetailPage() {
         fields={[
           { label: 'Event', value: registration.event.title },
           { label: 'Status', value: registration.effective_status || registration.status },
+          { label: 'Checked in', value: registration.has_checked_in ? 'Yes' : 'No' },
           { label: 'Reason for attending', value: registration.application?.reason || 'No reason saved.' },
           { label: 'Submitted', value: registration.applied_at, mono: true },
           { label: 'Target capacity', value: `${registration.event.registered_count}/${registration.event.capacity}`, mono: true },

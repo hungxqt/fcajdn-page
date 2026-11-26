@@ -1,10 +1,14 @@
 Hi {{ recipient_name }},
 
-We're sorry to let you know that, after further review, the organizers have withdrawn your seat for {{ event.title }}.
+{% if after_approval %}We're sorry to let you know that, after further review, the organizers have withdrawn your seat for {{ event.title }}.
 
 What this means
-Your QR ticket for this event is no longer valid.
-{% if revoke_note %}
+Your QR ticket for this event is no longer valid, and self-service registration or speaker submission for this event is disabled.
+{% else %}We're sorry to let you know that, after review, the organizers have revoked your registration request for {{ event.title }}.
+
+What this means
+Your pending registration is closed, and self-service registration or speaker submission for this event is disabled.
+{% endif %}{% if revoke_note %}
 Note from the organizers
 {{ revoke_note }}
 {% endif %}

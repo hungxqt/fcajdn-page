@@ -13,6 +13,7 @@ import { Checkbox } from '../../../components/ui/Checkbox';
 import { EmptyState, LoadingState } from '../../../components/ui/Feedback';
 import { StatusBadge } from '../../../components/ui/status-badge';
 import { approveBlockedReasonLabel, formatEventDateTime, formatPendingAge } from '../../../lib/format';
+import { moderationBlockedReasonLabel } from '../../../lib/moderationHints';
 import type { AdminRegistrationView } from '../../../types/api';
 import type { AdminRegistrationsQueueModel } from './useAdminRegistrationsQueue';
 
@@ -53,7 +54,7 @@ export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
   const columns = useMemo<ColumnDef<AdminRegistrationView>[]>(() => [
     { accessorKey: 'applicant.name', header: 'Applicant', enableSorting: false, cell: ({ row }) => <div className="min-w-56"><ApplicantProfileDialog applicant={row.original.applicant} attendance={row.original.applicant_attendance} /><div className="truncate text-sm text-text-muted">{row.original.applicant.email}</div>{!row.original.review.can_approve && approveBlockedReasonLabel(row.original.review.approve_blocked_reason) ? <div className="text-xs text-text-muted">{approveBlockedReasonLabel(row.original.review.approve_blocked_reason)}</div> : null}</div> },
     { accessorKey: 'event.title', header: 'Event', enableSorting: false, cell: ({ row }) => <div className="min-w-48"><div className="font-medium text-text-strong">{row.original.event.title}</div><div className="font-mono text-xs text-text-muted tabular-nums">{row.original.event.registered_count}/{row.original.event.capacity} seats</div>{row.original.application?.answers?.length ? <div className="mt-1"><Badge tone="outline">{row.original.application.answers.length} custom {row.original.application.answers.length === 1 ? 'answer' : 'answers'}</Badge></div> : null}</div> },
-    { accessorKey: 'status', header: 'Status', enableSorting: false, cell: ({ row }) => <span className="whitespace-nowrap"><StatusBadge status={row.original.status} effectiveStatus={row.original.effective_status} /></span> },
+    { accessorKey: 'status', header: 'Status', enableSorting: false, cell: ({ row }) => <div className="ui-flex ui-flex-wrap ui-gap-1"><StatusBadge status={row.original.status} effectiveStatus={row.original.effective_status} />{row.original.has_checked_in ? <Badge tone="ink">Checked in</Badge> : null}{row.original.active_restriction?.status === 'active' ? <Badge tone="destructive">Restricted</Badge> : null}</div> },
     { accessorKey: 'applied_at', header: 'Waiting', cell: ({ row }) => <div className="whitespace-nowrap font-mono text-sm text-text-muted tabular-nums">{row.original.pending_age_seconds != null ? formatPendingAge(row.original.pending_age_seconds) : formatEventDateTime(row.original.applied_at)}</div> },
     { id: 'actions', header: 'Actions', enableSorting: false, cell: ({ row }) => <div className="ui-flex ui-flex-nowrap ui-items-center ui-gap-2 whitespace-nowrap" onClick={(event) => event.stopPropagation()}>{row.original.status === 'pending' && row.original.event.status === 'published' ? <Button size="sm" aria-label="Quick approve" title={approveBlockedReasonLabel(row.original.review.approve_blocked_reason) ?? undefined} disabled={!actionFor(row.original) || approvingId !== null} loading={approvingId === row.original.id} onClick={actionFor(row.original)}>Approve</Button> : null}<Button size="sm" variant="outline" onClick={() => navigate(`/admin/registrations/${row.original.id}`)}>Review</Button></div> },
   ], [actionFor, approvingId, navigate]);
@@ -87,7 +88,11 @@ export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
         onRowOpen={openRow}
         enableSelection={showSelection}
         selection={rowSelectionMap}
-        canSelectRow={(row) => row.status === 'pending' && row.review?.approve_blocked_reason !== 'own_application'}
+        canSelectRow={(row) =>
+          status === 'registered'
+            ? row.status === 'registered' && Boolean(row.review?.can_reject)
+            : row.status === 'pending' && row.review?.approve_blocked_reason !== 'own_application'
+        }
         getSelectionLabel={(row) => `Select application from ${row.applicant.name}`}
         onRowSelectionToggle={(row, checked) => setRowSelected(row.id, checked)}
         selectAllChecked={allVisibleSelected}
@@ -98,7 +103,19 @@ export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
         meta={result.meta}
         onPageChange={(page) => updateParam({ page: String(page) })}
         mobileCard={(item, selected) => {
-          const isOwnApplication = item.review?.approve_blocked_reason === 'own_application';
+          const isOwnApplication =
+            item.review?.approve_blocked_reason === 'own_application' ||
+            item.review?.reject_blocked_reason === 'own_application';
+          const canSelectItem =
+            status === 'registered'
+              ? item.status === 'registered' && Boolean(item.review?.can_reject)
+              : item.status === 'pending' && !isOwnApplication;
+          const blockedReason =
+            status === 'registered'
+              ? moderationBlockedReasonLabel(item.review?.reject_blocked_reason, 'attendee', 'reject')
+              : isOwnApplication
+                ? 'Own application'
+                : null;
           const isSelected = effectiveSelectedIds.includes(item.id);
           return (
             <article className={`ui-w-full rounded-md border border-solid bg-surface-base p-4 text-left shadow-card ${selected ? 'border-border-focus' : 'border-border-hairline'}`}>
@@ -109,10 +126,10 @@ export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
                       className="ui-touch-target"
                       aria-label={`Select application from ${item.applicant.name}`}
                       checked={isSelected}
-                      disabled={item.status !== 'pending' || isOwnApplication}
+                      disabled={!canSelectItem}
                       onCheckedChange={(checked) => setRowSelected(item.id, checked === true)}
                     />
-                    {isOwnApplication ? 'Own application' : 'Select for batch review'}
+                    {blockedReason ?? 'Select for batch review'}
                   </label>
                 </div>
               ) : null}

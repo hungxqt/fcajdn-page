@@ -31,6 +31,8 @@ use super::validation::{normalize_reason, not_open_reason, parse_pid};
 /// A `pending` speaker row never blocks the attendee application (the two roles are independent).
 pub(crate) async fn check_curated_attendee_conflicts(
     tx: &DatabaseTransaction,
+    event_id: i64,
+    user_id: i64,
     participations: &[event_participations::Model],
     max_applications: u64,
 ) -> Result<(), AppError> {
@@ -57,11 +59,10 @@ pub(crate) async fn check_curated_attendee_conflicts(
             registration_id: Some(p.pid),
         });
     }
-    if let Some(p) = attendee_rows().find(|p| p.status == RegistrationStatus::Revoked.as_str()) {
-        return Err(AppError::RegistrationRevoked {
-            registration_id: Some(p.pid),
-        });
-    }
+    crate::services::moderation::ensure_no_active_restriction_for_self_service(
+        tx, event_id, user_id,
+    )
+    .await?;
     if let Some(p) = attendee_rows().find(|p| p.status == RegistrationStatus::Pending.as_str()) {
         return Err(AppError::AlreadyApplied {
             registration_id: Some(p.pid),
@@ -205,8 +206,14 @@ pub async fn apply_with_answers_in_tx_with_outbox(
         event_participations::Model::find_all_for_update(tx, event.id, actor.id).await?;
 
     // 3. Exclusivity (approved speaker), duplicate, rejection and withdrawal-cap checks
-    check_curated_attendee_conflicts(tx, &participations, settings.max_applications_per_event)
-        .await?;
+    check_curated_attendee_conflicts(
+        tx,
+        event.id,
+        actor.id,
+        &participations,
+        settings.max_applications_per_event,
+    )
+    .await?;
 
     // 4. Insert NEW pending participation and 1:1 attendee_application (never reactivate)
     let now = now_utc.fixed_offset();

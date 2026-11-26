@@ -261,8 +261,8 @@ pub struct AttendeeApplicationReceivedMail<'a> {
     pub venue_address: Option<&'a str>,
 }
 
-/// Transactional "registration revoked" email: a seat an admin withdrew.
-/// Never includes the admin's note (not wired yet), `online_url`, or unsubscribe links.
+/// Transactional "registration revoked" email: a seat or pending registration revoked by an admin.
+/// Includes the sanitized admin revocation reason; never includes `online_url`, applicant `reason`, or unsubscribe links.
 #[derive(Debug)]
 pub struct AttendeeRegistrationRevokedMail<'a> {
     pub to: &'a str,
@@ -270,10 +270,12 @@ pub struct AttendeeRegistrationRevokedMail<'a> {
     pub email_pid: Uuid,
     pub event_pid: Uuid,
     pub event_title: &'a str,
+    pub revoke_note: Option<&'a str>,
+    pub after_approval: bool,
 }
 
 /// Transactional "application reviewed" email (design 10.15, FR-NOTI-11).
-/// Never includes `reason`, `review_note`, `online_url`, or unsubscribe links.
+/// Includes the admin's rejection reason when rejected (never includes applicant `reason`, approval notes, `online_url`, or unsubscribe links).
 #[derive(Debug)]
 pub struct AttendeeApplicationReviewedMail<'a> {
     pub to: &'a str,
@@ -290,6 +292,8 @@ pub struct AttendeeApplicationReviewedMail<'a> {
     pub venue_name: Option<&'a str>,
     pub venue_address: Option<&'a str>,
     pub decision: ApplicationDecision,
+    pub review_note: Option<&'a str>,
+    pub after_approval: bool,
     pub qr: Option<ApprovalQrDisplay<'a>>,
 }
 
@@ -318,6 +322,7 @@ pub struct SpeakerSubmissionReviewedMail<'a> {
     pub topic_title: &'a str,
     pub decision: SpeakerReviewDecision,
     pub review_note: Option<&'a str>,
+    pub after_approval: bool,
     pub attendee_application_cancelled: bool,
     pub materials_closes_at: Option<DateTimeWithTimeZone>,
     pub timezone: &'a str,
@@ -326,7 +331,7 @@ pub struct SpeakerSubmissionReviewedMail<'a> {
 }
 
 /// Transactional "speaker submission revoked" email (Wave 2 Finding 10, `API-98`).
-/// Never includes `review_note`, `notes_to_admin`, `online_url`, or unsubscribe links.
+/// Includes the sanitized revocation reason; never includes `notes_to_admin`, `private_notes`, `online_url`, or unsubscribe links.
 #[derive(Debug)]
 pub struct SpeakerSubmissionRevokedMail<'a> {
     pub to: &'a str,
@@ -335,6 +340,8 @@ pub struct SpeakerSubmissionRevokedMail<'a> {
     pub event_title: &'a str,
     pub topic_title: &'a str,
     pub submission_pid: Uuid,
+    pub revoke_note: Option<&'a str>,
+    pub after_approval: bool,
 }
 
 /// Transactional "speaker submission revision requested" email (Wave 2 Finding 10, `API-99`).
@@ -662,7 +669,14 @@ impl EventNotificationMailer {
                 venue_address: input.venue_address,
             })?,
         );
+        let rejection_note = (!approved)
+            .then_some(input.review_note)
+            .flatten()
+            .filter(|s| !s.trim().is_empty());
+        let after_approval = !approved && input.after_approval;
         context.insert("approved", &approved);
+        context.insert("after_approval", &after_approval);
+        context.insert("review_note", &rejection_note);
         insert_approval_qr_context(&mut context, approved, input.qr)?;
         insert_my_event_urls(&mut context, frontend, input.event_pid);
 
@@ -703,10 +717,13 @@ impl EventNotificationMailer {
         input: &AttendeeRegistrationRevokedMail<'_>,
     ) -> Result<Email, AppError> {
         let frontend = settings.frontend_url.trim_end_matches('/');
+        let revoke_note = input.revoke_note.filter(|s| !s.trim().is_empty());
         let mut context = Context::new();
         context.insert("contact_url", settings.mail.contact_url.as_str());
         context.insert("recipient_name", input.recipient_name);
         context.insert("event", &json!({ "title": input.event_title }));
+        context.insert("revoke_note", &revoke_note);
+        context.insert("after_approval", &input.after_approval);
         insert_my_event_urls(&mut context, frontend, input.event_pid);
         render_from_dir(
             settings,
@@ -771,6 +788,7 @@ impl EventNotificationMailer {
         context.insert("event", &json!({ "title": input.event_title }));
         context.insert("topic_title", input.topic_title);
         context.insert("approved", &approved);
+        context.insert("after_approval", &(!approved && input.after_approval));
         context.insert("review_note", &input.review_note);
         context.insert(
             "attendee_application_cancelled",
@@ -821,11 +839,14 @@ impl EventNotificationMailer {
         input: &SpeakerSubmissionRevokedMail<'_>,
     ) -> Result<Email, AppError> {
         let frontend = settings.frontend_url.trim_end_matches('/');
+        let revoke_note = input.revoke_note.filter(|s| !s.trim().is_empty());
         let mut context = Context::new();
         context.insert("contact_url", settings.mail.contact_url.as_str());
         context.insert("recipient_name", input.recipient_name);
         context.insert("event", &json!({ "title": input.event_title }));
         context.insert("topic_title", input.topic_title);
+        context.insert("revoke_note", &revoke_note);
+        context.insert("after_approval", &input.after_approval);
         context.insert(
             "submission_url",
             &format!("{frontend}/me/submissions/{}", input.submission_pid),
@@ -1548,6 +1569,8 @@ mod tests {
             venue_name: Some("Hall A"),
             venue_address: Some("100 Le Loi"),
             decision,
+            review_note: None,
+            after_approval: false,
             qr: None,
         }
     }
@@ -1582,6 +1605,7 @@ mod tests {
                 SpeakerReviewDecision::Rejected
             },
             review_note: note,
+            after_approval: false,
             attendee_application_cancelled: approved,
             materials_closes_at: Some(ends()),
             timezone: "Asia/Ho_Chi_Minh",
@@ -1703,6 +1727,8 @@ mod tests {
                         email_pid,
                         event_pid,
                         event_title: title,
+                        revoke_note: Some("Policy breach on event guidelines."),
+                        after_approval: true,
                     },
                 )
                 .unwrap(),
@@ -1761,6 +1787,8 @@ mod tests {
                         event_title: title,
                         topic_title: topic,
                         submission_pid,
+                        revoke_note: Some("Unable to host speaker."),
+                        after_approval: true,
                     },
                 )
                 .unwrap(),
@@ -2001,6 +2029,8 @@ mod tests {
                 email_pid: Uuid::new_v4(),
                 event_pid,
                 event_title: "Rust Night",
+                revoke_note: None,
+                after_approval: true,
             },
         )
         .unwrap();
@@ -2129,6 +2159,7 @@ mod tests {
             topic_title: "Zero-Downtime Migrations",
             decision,
             review_note: note,
+            after_approval: false,
             attendee_application_cancelled: cancelled,
             materials_closes_at: materials,
             timezone: "Asia/Ho_Chi_Minh",
@@ -2380,6 +2411,8 @@ mod tests {
                 event_title: "Rust Night",
                 topic_title: "Lock-free Queues",
                 submission_pid,
+                revoke_note: None,
+                after_approval: true,
             },
         )
         .unwrap();
@@ -2736,6 +2769,7 @@ mod tests {
                 topic_title: "Async",
                 decision: SpeakerReviewDecision::Rejected,
                 review_note: None,
+                after_approval: false,
                 attendee_application_cancelled: false,
                 materials_closes_at: None,
                 timezone: "Asia/Ho_Chi_Minh",

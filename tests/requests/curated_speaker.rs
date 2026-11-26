@@ -899,22 +899,20 @@ async fn cr_s13_speaker_proposal_apply_as_attendee_respects_revoked_vs_rejected(
         assert_eq!(blocked.code(), "registration_revoked");
         assert_eq!(blocked.body["errors"]["registration_id"], reg_r_id);
 
-        // Submitting strictly as speaker (apply_as_attendee: false) still works.
+        // Cross-role revocation: submitting strictly as speaker (apply_as_attendee: false) is also blocked!
         let speaker_only = submit(
             &request,
             &revoked_token,
             &event,
             json!({
-                "topic_title": "Speaker proposal still allowed",
+                "topic_title": "Speaker proposal also blocked by attendee revoke",
                 "apply_as_attendee": false,
             }),
         )
         .await;
-        assert_eq!(speaker_only.status, 201, "{}", speaker_only.raw);
-        assert_eq!(
-            speaker_only.body["attendee_application_result"],
-            "not_requested"
-        );
+        assert_eq!(speaker_only.status, 409, "{}", speaker_only.raw);
+        assert_eq!(speaker_only.code(), "registration_revoked");
+        assert_eq!(speaker_only.body["errors"]["registration_id"], reg_r_id);
 
         // Rejected attendee can re-apply via apply_as_attendee=true.
         let reg_j = apply(&request, &rejected_token, &event).await;

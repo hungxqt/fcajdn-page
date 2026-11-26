@@ -1,5 +1,11 @@
 import type { FormEvent } from 'react';
-import { apiFetch, requestSpeakerSubmissionChanges, revokeAdminSpeakerSubmission } from '../../../lib/api';
+import {
+  ApiError,
+  apiFetch,
+  rejectAdminSpeakerSubmission,
+  requestSpeakerSubmissionChanges,
+  revokeAdminSpeakerSubmission,
+} from '../../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../../lib/errors';
 import {
   countChars,
@@ -12,7 +18,7 @@ import {
   getAdminSubmissionFileDownloadUrl,
   updateAdminSubmissionSchedule,
 } from '../../../lib/submissionFilesApi';
-import type { AdminSpeakerSubmissionView } from '../../../types/api';
+import type { AdminSpeakerSubmissionView, LiftRestrictionResponse } from '../../../types/api';
 import { useSubmissionDetailData, type SubmissionDetailData } from './useSubmissionDetailData';
 
 export function useSubmissionDetailActions(data: SubmissionDetailData) {
@@ -20,10 +26,10 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
     submission, approveNote, changesNote, rejectNote, revokeNote, sessionStartsAt, sessionEndsAt,
     sessionRoom, displayOrderStr, eventTimezone, eventStartsAt, eventEndsAt, syncScheduleFields,
     setSubmission, setDownloadingSlide, setActionError, setDownloadUrl, setReviewing,
-    setActionSuccess, setNowMs, setChangesNoteError, setChangesNote, setRejectNoteError,
-    setRevoking, setRevokeNoteError, setRevokeOpen, setRevokeNote, setScheduleFieldErrors,
+    setActionSuccess, setNowMs, setChangesNoteError, setChangesNote, setRejectNote, setRejectNoteError,
+    setModerationModal, setRevoking, setRevokeNoteError, setRevokeOpen, setRevokeNote, setScheduleFieldErrors,
     setSavingSchedule, setSavingSlideApproval, recordingUrl, repoUrl, resourcesLocked,
-    setResourceFieldErrors, setSavingResources, syncResourceFields,
+    setResourceFieldErrors, setSavingResources, syncResourceFields, loadDetail,
   } = data;
   const handleDownloadSlide = async () => {
     if (!submission?.file) return;
@@ -101,53 +107,67 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
     }
   };
 
-  const handleReject = async () => {
+  const handleReject = async (noteOverride?: string) => {
     if (!submission) return;
-    if (rejectNote.includes('\0')) {
+    const raw = noteOverride ?? rejectNote;
+    if (raw.includes('\0')) {
       setRejectNoteError('The rejection reason contains invalid characters.');
       return;
     }
-    const note = rejectNote.trim();
+    const note = raw.trim();
     const len = countChars(note);
     if (len < 1 || len > 1000) {
       setRejectNoteError('Enter a rejection reason (1 to 1000 characters).');
       return;
     }
+    const wasApproved = submission.status === 'approved';
     setRejectNoteError(null);
     setReviewing('reject');
     setActionError(null);
     setActionSuccess(null);
     try {
-      const updated = await apiFetch<AdminSpeakerSubmissionView>(
-        `/api/v1/admin/speaker-submissions/${encodeURIComponent(submission.id)}/reject`,
-        {
-          method: 'POST',
-          body: { review_note: note },
-        },
-      );
+      const updated = await rejectAdminSpeakerSubmission(submission.id, note);
       setSubmission(updated);
       setNowMs(Date.now());
-      setActionSuccess('Speaker proposal rejected and feedback saved for the applicant.');
+      setRejectNote('');
+      setModerationModal(null);
+      setActionSuccess(
+        wasApproved
+          ? 'Approved speaker proposal rejected. The talk was removed from the agenda, the speaker ticket & QR code were invalidated, and the user was notified (re-submission remains allowed unless restricted).'
+          : 'Speaker proposal rejected and feedback sent to the applicant. They can submit a new proposal while the window stays open.',
+      );
     } catch (err) {
+      const fields = extractFieldErrors(err);
+      if (fields.review_note) {
+        setRejectNoteError(fields.review_note);
+      }
       setActionError(getFriendlyErrorMessage(err));
+      if (err instanceof ApiError && err.status === 409) {
+        setModerationModal(null);
+        await loadDetail();
+      }
     } finally {
       setReviewing(null);
     }
   };
 
-  const handleRevokeSubmission = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleRevokeSubmission = async (eOrNote: FormEvent | string) => {
+    if (typeof eOrNote !== 'string') {
+      eOrNote.preventDefault();
+    }
     if (!submission) return;
-    if (revokeNote.includes('\0')) {
+    const raw = typeof eOrNote === 'string' ? eOrNote : revokeNote;
+    if (raw.includes('\0')) {
       setRevokeNoteError('The revocation reason contains invalid characters.');
       return;
     }
-    const note = revokeNote.trim();
+    const note = raw.trim();
     const len = countChars(note);
     if (len < 1 || len > 1000) {
-      setRevokeNoteError('Enter a reason for revoking the talk (1 to 1000 characters).');
+      setRevokeNoteError('Enter a reason for revoking participation (1 to 1000 characters).');
       return;
     }
+    const wasApproved = submission.status === 'approved';
     setRevokeNoteError(null);
     setRevoking(true);
     setActionError(null);
@@ -156,10 +176,13 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
       const updated = await revokeAdminSpeakerSubmission(submission.id, note);
       setSubmission(updated);
       setNowMs(Date.now());
+      setModerationModal(null);
       setRevokeOpen(false);
       setRevokeNote('');
       setActionSuccess(
-        'Talk revoked. The topic was removed from the event agenda and the speaker ticket is no longer valid.',
+        wasApproved
+          ? 'Talk revoked. The topic was removed from the event agenda, the speaker ticket & QR code were invalidated, and self-service registration/speaker submissions for this event are now blocked.'
+          : 'Speaker proposal revoked. The user was notified and self-service registration/speaker submissions for this event are now blocked.',
       );
     } catch (err) {
       const fields = extractFieldErrors(err);
@@ -167,9 +190,25 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
         setRevokeNoteError(fields.review_note);
       }
       setActionError(getFriendlyErrorMessage(err));
+      if (err instanceof ApiError && err.status === 409) {
+        setModerationModal(null);
+        setRevokeOpen(false);
+        await loadDetail();
+      }
     } finally {
       setRevoking(false);
     }
+  };
+
+  const handleRestrictionLifted = async (result: LiftRestrictionResponse) => {
+    setActionError(null);
+    setSubmission((prev) => (prev ? { ...prev, active_restriction: result.restriction } : prev));
+    setActionSuccess(
+      result.transitioned
+        ? 'Self-service restriction lifted. The user can now apply or submit proposals again while prior revoked history remains preserved.'
+        : 'The self-service restriction was already lifted.',
+    );
+    await loadDetail();
   };
 
   const handleSaveSchedule = async (e: FormEvent) => {
@@ -322,7 +361,7 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
 
   return {
     handleDownloadSlide, handleApprove, handleRequestChanges, handleReject,
-    handleRevokeSubmission, handleSaveSchedule, handleClearScheduleSlot,
+    handleRevokeSubmission, handleRestrictionLifted, handleSaveSchedule, handleClearScheduleSlot,
     handleToggleAdminSlideApproval, handleSaveResources,
   };
 }

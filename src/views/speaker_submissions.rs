@@ -19,7 +19,7 @@ use crate::{
         events::EventStatus,
         speaker_profiles,
     },
-    views::common::rfc3339,
+    views::{common::rfc3339, registrations::ParticipationRestrictionView},
 };
 
 /// Presentation file metadata returned inside submission views and upload completion (design 8.8.1).
@@ -306,6 +306,31 @@ pub struct ReviewerView {
     pub name: String,
 }
 
+/// Moderation action capability hints exposed on admin/organizer speaker submission views.
+#[derive(Debug, Clone, Default, Serialize, TS)]
+pub struct SpeakerReviewHintsView {
+    pub can_approve: bool,
+    pub can_request_changes: bool,
+    pub can_reject: bool,
+    pub can_revoke: bool,
+    #[ts(
+        type = "'own_submission' | 'event_not_open' | 'started' | 'applicant_not_active' | 'not_pending' | null"
+    )]
+    pub approve_blocked_reason: Option<String>,
+    #[ts(
+        type = "'own_submission' | 'event_not_open' | 'started' | 'applicant_not_active' | 'not_pending' | null"
+    )]
+    pub request_changes_blocked_reason: Option<String>,
+    #[ts(
+        type = "'own_submission' | 'event_not_open' | 'started' | 'checked_in' | 'not_moderatable' | null"
+    )]
+    pub reject_blocked_reason: Option<String>,
+    #[ts(
+        type = "'own_submission' | 'event_not_open' | 'started' | 'checked_in' | 'not_moderatable' | null"
+    )]
+    pub revoke_blocked_reason: Option<String>,
+}
+
 /// Detailed admin view of a speaker submission (API-39, API-40, API-41, API-73).
 #[derive(Debug, Serialize, TS)]
 pub struct AdminSpeakerSubmissionView {
@@ -326,6 +351,14 @@ pub struct AdminSpeakerSubmissionView {
     pub reviewed_by: Option<ReviewerView>,
     pub reviewed_at: Option<String>,
     pub review_note: Option<String>,
+    pub approved_by: Option<ReviewerView>,
+    pub approved_at: Option<String>,
+    pub approval_note: Option<String>,
+    #[ts(type = "'pending' | 'revision_requested' | 'approved' | null")]
+    pub reviewed_from_status: Option<String>,
+    pub has_checked_in: bool,
+    pub review: SpeakerReviewHintsView,
+    pub active_restriction: Option<ParticipationRestrictionView>,
     pub private_notes: Option<String>,
     pub file: Option<SubmissionFileView>,
     pub session_starts_at: Option<String>,
@@ -372,6 +405,13 @@ impl AdminSpeakerSubmissionView {
             }),
             reviewed_at: sub.reviewed_at.map(rfc3339),
             review_note: sub.review_note.clone(),
+            approved_by: None,
+            approved_at: sub.approved_at.map(rfc3339),
+            approval_note: sub.approval_note.clone(),
+            reviewed_from_status: sub.reviewed_from_status.clone(),
+            has_checked_in: false,
+            review: SpeakerReviewHintsView::default(),
+            active_restriction: None,
             private_notes: sub.private_notes.clone(),
             file: None,
             session_starts_at: sub.session_starts_at.map(rfc3339),
@@ -398,6 +438,25 @@ impl AdminSpeakerSubmissionView {
             && self.admin_share_slides_approved;
         self
     }
+
+    /// Attach moderation hints, preserved approver user, check-in state, and active restriction.
+    #[must_use]
+    pub fn with_moderation_context(
+        mut self,
+        approver: Option<&users::Model>,
+        has_checked_in: bool,
+        review: SpeakerReviewHintsView,
+        active_restriction: Option<ParticipationRestrictionView>,
+    ) -> Self {
+        self.approved_by = approver.map(|u| ReviewerView {
+            id: u.pid,
+            name: u.name.clone(),
+        });
+        self.has_checked_in = has_checked_in;
+        self.review = review;
+        self.active_restriction = active_restriction;
+        self
+    }
 }
 
 /// Summary admin view of a speaker submission in queue (API-38).
@@ -414,6 +473,9 @@ pub struct AdminSpeakerSubmissionSummaryView {
     pub status: String,
     pub effective_status: String,
     pub has_file: bool,
+    pub has_checked_in: bool,
+    pub review: SpeakerReviewHintsView,
+    pub active_restriction: Option<ParticipationRestrictionView>,
     pub session_starts_at: Option<String>,
     pub session_ends_at: Option<String>,
     pub session_room: Option<String>,
@@ -445,6 +507,9 @@ impl AdminSpeakerSubmissionSummaryView {
             status: part.status.clone(),
             effective_status,
             has_file: false,
+            has_checked_in: false,
+            review: SpeakerReviewHintsView::default(),
+            active_restriction: None,
             session_starts_at: sub.session_starts_at.map(rfc3339),
             session_ends_at: sub.session_ends_at.map(rfc3339),
             session_room: sub.session_room.clone(),
@@ -461,6 +526,20 @@ impl AdminSpeakerSubmissionSummaryView {
         self.has_file = has_file;
         self.slides_shared_publicly =
             self.status == "approved" && has_file && self.both_share_flags;
+        self
+    }
+
+    /// Attach moderation hints, check-in state, and active restriction for list rendering.
+    #[must_use]
+    pub fn with_moderation_context(
+        mut self,
+        has_checked_in: bool,
+        review: SpeakerReviewHintsView,
+        active_restriction: Option<ParticipationRestrictionView>,
+    ) -> Self {
+        self.has_checked_in = has_checked_in;
+        self.review = review;
+        self.active_restriction = active_restriction;
         self
     }
 }
@@ -716,6 +795,10 @@ mod tests {
             reviewed_by: None,
             reviewed_at: None,
             review_note: None,
+            approved_by: None,
+            approved_at: None,
+            approval_note: None,
+            reviewed_from_status: None,
             session_starts_at: None,
             session_ends_at: None,
             session_room: None,
@@ -806,6 +889,10 @@ mod tests {
             reviewed_by: None,
             reviewed_at: Some(now),
             review_note: Some("Please add benchmarks".to_string()),
+            approved_by: None,
+            approved_at: None,
+            approval_note: None,
+            reviewed_from_status: None,
             session_starts_at: None,
             session_ends_at: None,
             session_room: None,

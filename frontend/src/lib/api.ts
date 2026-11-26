@@ -31,10 +31,12 @@ import type {
   AdminEventView,
   AdminIntakeQuestionsResponse,
   AdminOpsHealthView,
+  AdminRegistrationView,
   AdminSpeakerSubmissionView,
   AssignEventStaffPayload,
   AvatarUploadErrorPayload,
   AvatarUploadStatusView,
+  ApproveRegistrationParams,
   BatchReviewRegistrationsPayload,
   BatchReviewRegistrationsView,
   CertificateOwnerView,
@@ -51,6 +53,7 @@ import type {
   EmailSuppressionView,
   ErrorDetailBody,
   LiftEmailSuppressionPayload,
+  LiftRestrictionResponse,
   ListEmailSuppressionsParams,
   ListMyNotificationsParams,
   ListMyStaffEventsParams,
@@ -1176,6 +1179,58 @@ export async function downloadApiFile(
   }
 }
 
+export function approveAdminRegistration(
+  registrationId: string,
+  payload: ApproveRegistrationParams = {},
+): Promise<AdminRegistrationView> {
+  return apiFetch<AdminRegistrationView>(
+    `/api/v1/admin/registrations/${encodeURIComponent(registrationId)}/approve`,
+    {
+      method: 'POST',
+      body: payload,
+    },
+  );
+}
+
+export function rejectAdminRegistration(
+  registrationId: string,
+  reviewNote: string,
+): Promise<AdminRegistrationView> {
+  return apiFetch<AdminRegistrationView>(
+    `/api/v1/admin/registrations/${encodeURIComponent(registrationId)}/reject`,
+    {
+      method: 'POST',
+      body: { review_note: reviewNote },
+    },
+  );
+}
+
+export function revokeAdminRegistration(
+  registrationId: string,
+  reviewNote: string,
+): Promise<AdminRegistrationView> {
+  return apiFetch<AdminRegistrationView>(
+    `/api/v1/admin/registrations/${encodeURIComponent(registrationId)}/revoke`,
+    {
+      method: 'POST',
+      body: { review_note: reviewNote },
+    },
+  );
+}
+
+export function rejectAdminSpeakerSubmission(
+  submissionId: string,
+  reviewNote: string,
+): Promise<AdminSpeakerSubmissionView> {
+  return apiFetch<AdminSpeakerSubmissionView>(
+    `/api/v1/admin/speaker-submissions/${encodeURIComponent(submissionId)}/reject`,
+    {
+      method: 'POST',
+      body: { review_note: reviewNote },
+    },
+  );
+}
+
 export function revokeAdminSpeakerSubmission(
   submissionId: string,
   reviewNote: string,
@@ -1185,6 +1240,20 @@ export function revokeAdminSpeakerSubmission(
     {
       method: 'POST',
       body: { review_note: reviewNote },
+    },
+  );
+}
+
+export function liftEventParticipationRestriction(
+  eventId: string,
+  userId: string,
+  reason: string,
+): Promise<LiftRestrictionResponse> {
+  return apiFetch<LiftRestrictionResponse>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/restrictions/${encodeURIComponent(userId)}/lift`,
+    {
+      method: 'POST',
+      body: { reason },
     },
   );
 }

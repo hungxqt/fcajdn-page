@@ -24,7 +24,7 @@ use crate::{
         reject_cursor_with_explicit_page, CursorScope, PageParams, TimeIdCursor,
     },
     models::{
-        _entities::{admin_audit_logs, event_participations, events, users},
+        _entities::{admin_audit_logs, event_participations, events, speaker_submissions, users},
         admin_audit_logs::{AuditAction, AuditTargetType, EMAIL_OWNERSHIP_POLICY_TARGET_PID},
     },
     services::{fetch_cursor_page, fetch_page},
@@ -323,11 +323,13 @@ pub async fn list_with_cursor(
     let mut user_target_pids = Vec::new();
     let mut event_target_pids = Vec::new();
     let mut reg_target_pids = Vec::new();
+    let mut sub_target_pids = Vec::new();
     for row in &fetched_rows {
         match AuditTargetType::from_str(&row.target_type) {
             Ok(AuditTargetType::User) => user_target_pids.push(row.target_pid),
             Ok(AuditTargetType::Event) => event_target_pids.push(row.target_pid),
             Ok(AuditTargetType::Registration) => reg_target_pids.push(row.target_pid),
+            Ok(AuditTargetType::SpeakerSubmission) => sub_target_pids.push(row.target_pid),
             Ok(
                 AuditTargetType::Policy
                 | AuditTargetType::EventSeries
@@ -411,6 +413,49 @@ pub async fn list_with_cursor(
         }
     }
 
+    let mut sub_display_by_pid: HashMap<Uuid, String> = HashMap::new();
+    if !sub_target_pids.is_empty() {
+        sub_target_pids.sort_unstable();
+        sub_target_pids.dedup();
+        let subs = speaker_submissions::Entity::find()
+            .filter(speaker_submissions::Column::Pid.is_in(sub_target_pids))
+            .all(&tx)
+            .await?;
+        let s_part_ids: Vec<i64> = subs.iter().map(|s| s.participation_id).collect();
+        let s_parts: HashMap<i64, event_participations::Model> = if s_part_ids.is_empty() {
+            HashMap::new()
+        } else {
+            event_participations::Entity::find()
+                .filter(event_participations::Column::Id.is_in(s_part_ids))
+                .all(&tx)
+                .await?
+                .into_iter()
+                .map(|p| (p.id, p))
+                .collect()
+        };
+        let mut s_user_ids: Vec<i64> = s_parts.values().map(|p| p.user_id).collect();
+        s_user_ids.sort_unstable();
+        s_user_ids.dedup();
+        let s_users: HashMap<i64, String> = if s_user_ids.is_empty() {
+            HashMap::new()
+        } else {
+            users::Entity::find()
+                .filter(users::Column::Id.is_in(s_user_ids))
+                .all(&tx)
+                .await?
+                .into_iter()
+                .map(|u| (u.id, u.name))
+                .collect()
+        };
+        for s in subs {
+            let user_name = s_parts
+                .get(&s.participation_id)
+                .and_then(|p| s_users.get(&p.user_id))
+                .map_or("Speaker", String::as_str);
+            sub_display_by_pid.insert(s.pid, format!("{user_name} — {}", s.topic_title));
+        }
+    }
+
     tx.commit().await?;
 
     let mut rows = Vec::with_capacity(fetched_rows.len());
@@ -445,6 +490,12 @@ pub async fn list_with_cursor(
                     match reg_display_by_pid.get(&audit.target_pid) {
                         Some(label) => (label.clone(), true),
                         None => ("Registration no longer exists".to_string(), false),
+                    }
+                }
+                Ok(AuditTargetType::SpeakerSubmission) => {
+                    match sub_display_by_pid.get(&audit.target_pid) {
+                        Some(label) => (label.clone(), true),
+                        None => ("Speaker proposal no longer exists".to_string(), false),
                     }
                 }
                 Ok(AuditTargetType::Policy) => (

@@ -5,4 +5,4 @@ import type { ReviewerView } from "./ReviewerView";
 /**
  * Application details exposed to Admins in API-36 and API-50..53 (design 8.6.6, 8.12, 8.24.3).
  */
-export type AdminApplicationDetailView = { reason: string, answers: Array<ApplicationAnswerView>, reviewed_by: ReviewerView | null, reviewed_at: string | null, review_note: string | null, };
+export type AdminApplicationDetailView = { reason: string, answers: Array<ApplicationAnswerView>, reviewed_by: ReviewerView | null, reviewed_at: string | null, review_note: string | null, approved_by: ReviewerView | null, approved_at: string | null, approval_note: string | null, reviewed_from_status: 'pending' | 'registered' | null, };

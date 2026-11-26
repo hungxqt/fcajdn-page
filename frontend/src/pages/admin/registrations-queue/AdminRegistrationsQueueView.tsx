@@ -90,15 +90,17 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
             ) : null}
           </div>
           <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={mixedEvents || !singleEventSummary}
-              onClick={() => setBatchDecision('approve')}
-            >
-              <Check size={14} aria-hidden="true" />
-              Approve selected ({effectiveSelectedIds.length})
-            </Button>
+            {model.status === 'pending' ? (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={mixedEvents || !singleEventSummary}
+                onClick={() => setBatchDecision('approve')}
+              >
+                <Check size={14} aria-hidden="true" />
+                Approve selected ({effectiveSelectedIds.length})
+              </Button>
+            ) : null}
             <Button
               size="sm"
               variant="destructive"

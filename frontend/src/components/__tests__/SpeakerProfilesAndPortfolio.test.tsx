@@ -600,6 +600,22 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
           submitted_at: '2026-11-19T10:00:00Z',
           reviewed_at: null,
           review_note: null,
+          approved_by: null,
+          approved_at: null,
+          approval_note: null,
+          reviewed_from_status: null,
+          has_checked_in: false,
+          review: {
+            can_approve: true,
+            can_request_changes: true,
+            can_reject: true,
+            can_revoke: true,
+            approve_blocked_reason: null,
+            request_changes_blocked_reason: null,
+            reject_blocked_reason: null,
+            revoke_blocked_reason: null,
+          },
+          active_restriction: null,
         });
       }
       if (url.endsWith('/files')) {

@@ -40,16 +40,18 @@ pub enum AuditTargetType {
     User,
     Event,
     Registration,
+    SpeakerSubmission,
     Policy,
     EventSeries,
     TopicRequest,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 6] = [
+    pub const ALL: [&'static str; 7] = [
         "user",
         "event",
         "registration",
+        "speaker_submission",
         "policy",
         "event_series",
         "topic_request",
@@ -61,6 +63,7 @@ impl AuditTargetType {
             Self::User => "user",
             Self::Event => "event",
             Self::Registration => "registration",
+            Self::SpeakerSubmission => "speaker_submission",
             Self::Policy => "policy",
             Self::EventSeries => "event_series",
             Self::TopicRequest => "topic_request",
@@ -76,6 +79,7 @@ impl FromStr for AuditTargetType {
             "user" => Ok(Self::User),
             "event" => Ok(Self::Event),
             "registration" => Ok(Self::Registration),
+            "speaker_submission" => Ok(Self::SpeakerSubmission),
             "policy" => Ok(Self::Policy),
             "event_series" => Ok(Self::EventSeries),
             "topic_request" => Ok(Self::TopicRequest),
@@ -100,7 +104,11 @@ pub enum AuditAction {
     PolicyEmailOwnershipUpdated,
     EventFinalized,
     AttendeeManuallyAdded,
+    AttendeeRejected,
     AttendeeRevoked,
+    SpeakerRejected,
+    SpeakerRevoked,
+    ParticipationRestrictionLifted,
     EventSeriesCreated,
     EventSeriesUpdated,
     TopicRequestModerated,
@@ -109,7 +117,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 20] = [
+    pub const ALL: [&'static str; 24] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -124,7 +132,11 @@ impl AuditAction {
         "policy.email_ownership_updated",
         "event.finalized",
         "attendee.manually_added",
+        "attendee.rejected",
         "attendee.revoked",
+        "speaker.rejected",
+        "speaker.revoked",
+        "participation_restriction.lifted",
         "event_series.created",
         "event_series.updated",
         "topic_request.moderated",
@@ -149,7 +161,11 @@ impl AuditAction {
             Self::PolicyEmailOwnershipUpdated => "policy.email_ownership_updated",
             Self::EventFinalized => "event.finalized",
             Self::AttendeeManuallyAdded => "attendee.manually_added",
+            Self::AttendeeRejected => "attendee.rejected",
             Self::AttendeeRevoked => "attendee.revoked",
+            Self::SpeakerRejected => "speaker.rejected",
+            Self::SpeakerRevoked => "speaker.revoked",
+            Self::ParticipationRestrictionLifted => "participation_restriction.lifted",
             Self::EventSeriesCreated => "event_series.created",
             Self::EventSeriesUpdated => "event_series.updated",
             Self::TopicRequestModerated => "topic_request.moderated",
@@ -172,11 +188,14 @@ impl AuditAction {
             | Self::EventStaffAssigned
             | Self::EventStaffRevoked
             | Self::EventFinalized
+            | Self::ParticipationRestrictionLifted
             | Self::QaModerated
             | Self::VenueMapUpdated => AuditTargetType::Event,
-            Self::WaitlistPromoted | Self::AttendeeManuallyAdded | Self::AttendeeRevoked => {
-                AuditTargetType::Registration
-            }
+            Self::WaitlistPromoted
+            | Self::AttendeeManuallyAdded
+            | Self::AttendeeRejected
+            | Self::AttendeeRevoked => AuditTargetType::Registration,
+            Self::SpeakerRejected | Self::SpeakerRevoked => AuditTargetType::SpeakerSubmission,
             Self::PolicyEmailOwnershipUpdated => AuditTargetType::Policy,
             Self::EventSeriesCreated | Self::EventSeriesUpdated => AuditTargetType::EventSeries,
             Self::TopicRequestModerated => AuditTargetType::TopicRequest,
@@ -213,7 +232,11 @@ impl FromStr for AuditAction {
             "policy.email_ownership_updated" => Ok(Self::PolicyEmailOwnershipUpdated),
             "event.finalized" => Ok(Self::EventFinalized),
             "attendee.manually_added" => Ok(Self::AttendeeManuallyAdded),
+            "attendee.rejected" => Ok(Self::AttendeeRejected),
             "attendee.revoked" => Ok(Self::AttendeeRevoked),
+            "speaker.rejected" => Ok(Self::SpeakerRejected),
+            "speaker.revoked" => Ok(Self::SpeakerRevoked),
+            "participation_restriction.lifted" => Ok(Self::ParticipationRestrictionLifted),
             "event_series.created" => Ok(Self::EventSeriesCreated),
             "event_series.updated" => Ok(Self::EventSeriesUpdated),
             "topic_request.moderated" => Ok(Self::TopicRequestModerated),
@@ -284,9 +307,47 @@ pub enum AuditPayload {
         approved_existing_pending: bool,
         confirmed_over_limit: bool,
     },
+    AttendeeRejected {
+        event_pid: Uuid,
+        registration_id: Uuid,
+        applicant_user_id: Uuid,
+        previous_status: &'static str,
+        reason: String,
+        ticket_invalidated: bool,
+        request_id: Option<String>,
+    },
     AttendeeRevoked {
         event_pid: Uuid,
+        registration_id: Uuid,
         applicant_user_id: Uuid,
+        previous_status: &'static str,
+        reason: String,
+        ticket_invalidated: bool,
+        request_id: Option<String>,
+    },
+    SpeakerRejected {
+        event_pid: Uuid,
+        proposal_id: Uuid,
+        applicant_user_id: Uuid,
+        previous_status: &'static str,
+        reason: String,
+        ticket_invalidated: bool,
+        request_id: Option<String>,
+    },
+    SpeakerRevoked {
+        event_pid: Uuid,
+        proposal_id: Uuid,
+        applicant_user_id: Uuid,
+        previous_status: &'static str,
+        reason: String,
+        ticket_invalidated: bool,
+        request_id: Option<String>,
+    },
+    ParticipationRestrictionLifted {
+        restriction_id: Uuid,
+        target_user_id: Uuid,
+        reason: String,
+        request_id: Option<String>,
     },
     PolicyEmailOwnershipUpdated {
         reset_change: Option<(bool, bool)>,
@@ -317,6 +378,54 @@ pub enum AuditPayload {
     },
 }
 
+#[allow(clippy::too_many_arguments)]
+fn moderation_metadata(
+    event_pid: Uuid,
+    entity_key: &'static str,
+    entity_id: Uuid,
+    applicant_user_id: Uuid,
+    previous_status: &'static str,
+    new_status: &'static str,
+    decision: &'static str,
+    reason: String,
+    ticket_invalidated: bool,
+    request_id: Option<String>,
+) -> Value {
+    let mut map = Map::new();
+    map.insert("event_id".to_string(), Value::String(event_pid.to_string()));
+    map.insert(
+        "event_pid".to_string(),
+        Value::String(event_pid.to_string()),
+    );
+    map.insert(entity_key.to_string(), Value::String(entity_id.to_string()));
+    map.insert(
+        "applicant_user_id".to_string(),
+        Value::String(applicant_user_id.to_string()),
+    );
+    map.insert(
+        "user_id".to_string(),
+        Value::String(applicant_user_id.to_string()),
+    );
+    map.insert(
+        "previous_status".to_string(),
+        Value::String(previous_status.to_string()),
+    );
+    map.insert(
+        "new_status".to_string(),
+        Value::String(new_status.to_string()),
+    );
+    map.insert("decision".to_string(), Value::String(decision.to_string()));
+    map.insert("reason".to_string(), Value::String(reason));
+    map.insert(
+        "ticket_invalidated".to_string(),
+        Value::Bool(ticket_invalidated),
+    );
+    if let Some(req_id) = request_id.filter(|s| !s.trim().is_empty()) {
+        map.insert("request_id".to_string(), Value::String(req_id));
+    }
+    Value::Object(map)
+}
+
 impl AuditPayload {
     #[must_use]
     pub const fn action(&self) -> AuditAction {
@@ -335,7 +444,13 @@ impl AuditPayload {
             Self::PolicyEmailOwnershipUpdated { .. } => AuditAction::PolicyEmailOwnershipUpdated,
             Self::EventFinalized { .. } => AuditAction::EventFinalized,
             Self::AttendeeManuallyAdded { .. } => AuditAction::AttendeeManuallyAdded,
+            Self::AttendeeRejected { .. } => AuditAction::AttendeeRejected,
             Self::AttendeeRevoked { .. } => AuditAction::AttendeeRevoked,
+            Self::SpeakerRejected { .. } => AuditAction::SpeakerRejected,
+            Self::SpeakerRevoked { .. } => AuditAction::SpeakerRevoked,
+            Self::ParticipationRestrictionLifted { .. } => {
+                AuditAction::ParticipationRestrictionLifted
+            }
             Self::EventSeriesCreated { .. } => AuditAction::EventSeriesCreated,
             Self::EventSeriesUpdated { .. } => AuditAction::EventSeriesUpdated,
             Self::TopicRequestModerated { .. } => AuditAction::TopicRequestModerated,
@@ -471,13 +586,107 @@ impl AuditPayload {
                 "approved_existing_pending": approved_existing_pending,
                 "confirmed_over_limit": confirmed_over_limit,
             }),
+            Self::AttendeeRejected {
+                event_pid,
+                registration_id,
+                applicant_user_id,
+                previous_status,
+                reason,
+                ticket_invalidated,
+                request_id,
+            } => moderation_metadata(
+                event_pid,
+                "registration_id",
+                registration_id,
+                applicant_user_id,
+                previous_status,
+                "rejected",
+                "reject",
+                reason,
+                ticket_invalidated,
+                request_id,
+            ),
             Self::AttendeeRevoked {
                 event_pid,
+                registration_id,
                 applicant_user_id,
-            } => json!({
-                "event_pid": event_pid.to_string(),
-                "applicant_user_id": applicant_user_id.to_string(),
-            }),
+                previous_status,
+                reason,
+                ticket_invalidated,
+                request_id,
+            } => moderation_metadata(
+                event_pid,
+                "registration_id",
+                registration_id,
+                applicant_user_id,
+                previous_status,
+                "revoked",
+                "revoke",
+                reason,
+                ticket_invalidated,
+                request_id,
+            ),
+            Self::SpeakerRejected {
+                event_pid,
+                proposal_id,
+                applicant_user_id,
+                previous_status,
+                reason,
+                ticket_invalidated,
+                request_id,
+            } => moderation_metadata(
+                event_pid,
+                "proposal_id",
+                proposal_id,
+                applicant_user_id,
+                previous_status,
+                "rejected",
+                "reject",
+                reason,
+                ticket_invalidated,
+                request_id,
+            ),
+            Self::SpeakerRevoked {
+                event_pid,
+                proposal_id,
+                applicant_user_id,
+                previous_status,
+                reason,
+                ticket_invalidated,
+                request_id,
+            } => moderation_metadata(
+                event_pid,
+                "proposal_id",
+                proposal_id,
+                applicant_user_id,
+                previous_status,
+                "revoked",
+                "revoke",
+                reason,
+                ticket_invalidated,
+                request_id,
+            ),
+            Self::ParticipationRestrictionLifted {
+                restriction_id,
+                target_user_id,
+                reason,
+                request_id,
+            } => {
+                let mut map = Map::new();
+                map.insert(
+                    "restriction_id".to_string(),
+                    Value::String(restriction_id.to_string()),
+                );
+                map.insert(
+                    "target_user_id".to_string(),
+                    Value::String(target_user_id.to_string()),
+                );
+                map.insert("reason".to_string(), Value::String(reason));
+                if let Some(req_id) = request_id {
+                    map.insert("request_id".to_string(), Value::String(req_id));
+                }
+                Value::Object(map)
+            }
             Self::PolicyEmailOwnershipUpdated {
                 reset_change,
                 event_change,
@@ -737,9 +946,47 @@ mod tests {
                 approved_existing_pending: false,
                 confirmed_over_limit: true,
             },
+            AuditPayload::AttendeeRejected {
+                event_pid,
+                registration_id: audit_pid,
+                applicant_user_id: user_pid,
+                previous_status: "registered",
+                reason: "Seats reassigned".to_string(),
+                ticket_invalidated: true,
+                request_id: Some("req-1".to_string()),
+            },
             AuditPayload::AttendeeRevoked {
                 event_pid,
+                registration_id: audit_pid,
                 applicant_user_id: user_pid,
+                previous_status: "pending",
+                reason: "Eligibility check".to_string(),
+                ticket_invalidated: false,
+                request_id: Some("req-2".to_string()),
+            },
+            AuditPayload::SpeakerRejected {
+                event_pid,
+                proposal_id: audit_pid,
+                applicant_user_id: user_pid,
+                previous_status: "approved",
+                reason: "Schedule change".to_string(),
+                ticket_invalidated: true,
+                request_id: None,
+            },
+            AuditPayload::SpeakerRevoked {
+                event_pid,
+                proposal_id: audit_pid,
+                applicant_user_id: user_pid,
+                previous_status: "pending",
+                reason: "Code of conduct".to_string(),
+                ticket_invalidated: false,
+                request_id: None,
+            },
+            AuditPayload::ParticipationRestrictionLifted {
+                restriction_id: audit_pid,
+                target_user_id: user_pid,
+                reason: "Cleared after review".to_string(),
+                request_id: None,
             },
             AuditPayload::EventSeriesCreated {
                 slug: "rust-danang".to_string(),
@@ -791,7 +1038,12 @@ mod tests {
         assert_eq!(added.action(), AuditAction::AttendeeManuallyAdded);
         let revoked = AuditPayload::AttendeeRevoked {
             event_pid,
+            registration_id: Uuid::new_v4(),
             applicant_user_id: user_pid,
+            previous_status: "registered",
+            reason: "Policy".to_string(),
+            ticket_invalidated: true,
+            request_id: None,
         };
         assert_eq!(revoked.action(), AuditAction::AttendeeRevoked);
     }
@@ -801,7 +1053,11 @@ mod tests {
         for (raw, target) in [
             ("event.finalized", AuditTargetType::Event),
             ("attendee.manually_added", AuditTargetType::Registration),
+            ("attendee.rejected", AuditTargetType::Registration),
             ("attendee.revoked", AuditTargetType::Registration),
+            ("speaker.rejected", AuditTargetType::SpeakerSubmission),
+            ("speaker.revoked", AuditTargetType::SpeakerSubmission),
+            ("participation_restriction.lifted", AuditTargetType::Event),
             ("event_series.created", AuditTargetType::EventSeries),
             ("event_series.updated", AuditTargetType::EventSeries),
             ("topic_request.moderated", AuditTargetType::TopicRequest),
@@ -827,7 +1083,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 20);
+        assert_eq!(AuditAction::ALL.len(), 24);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

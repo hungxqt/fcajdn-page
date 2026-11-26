@@ -86,6 +86,8 @@ export function ApplyToSpeakPage() {
   }
 
   const participation = event.viewer?.speaker_participation ?? (event.viewer?.participation?.type === 'speaker' ? event.viewer.participation : null);
+  const isRestricted = Boolean(event.viewer?.self_service_restricted);
+  const restriction = event.viewer?.restriction ?? null;
   const activeSpeaker = Boolean(participation && ['pending', 'approved', 'revision_requested'].includes(participation.status));
 
   return (
@@ -97,10 +99,29 @@ export function ApplyToSpeakPage() {
           <p className="ui-mt-4 ui-m-0 break-words text-text-muted">{event.title}</p>
         </header>
 
-        {activeSpeaker && participation?.submission_id ? (
+        {isRestricted ? (
+          <Card className="ui-flex ui-flex-col ui-gap-4">
+            <Alert tone="destructive" title="Self-service applications are blocked for this event">
+              <p className="ui-m-0">
+                Your participation access for this event was revoked by an organizer. Self-service speaker proposals and attendee applications are disabled unless a Global Admin lifts the restriction.
+              </p>
+              {restriction?.reason ? (
+                <p className="ui-m-0 mt-2 text-xs">Reason: {restriction.reason}</p>
+              ) : null}
+            </Alert>
+            <Button asChild variant="outline" className="w-fit">
+              <Link to={`/events/${event.id}`}>Back to event details</Link>
+            </Button>
+          </Card>
+        ) : activeSpeaker && participation?.submission_id ? (
           <Card><Alert tone="info" title="You already have a proposal for this event">Open your current proposal to view its status or edit it.</Alert><Button asChild className="ui-mt-6 text-text-inverse"><Link to={`/me/submissions/${participation.submission_id}`}>Open proposal</Link></Button></Card>
         ) : (
           <Card className="p-6">
+            {participation?.status === 'rejected' ? (
+              <Alert tone="info" className="ui-mb-4">
+                Your previous speaker proposal for this event was rejected. Submitting now creates a new proposal while preserving your previous submission record.
+              </Alert>
+            ) : null}
             {missingProfile ? (
               <div className="ui-mb-4">
                 <ProfileIncompleteNotice

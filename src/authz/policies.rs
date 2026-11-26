@@ -520,6 +520,19 @@ pub fn can_review_attendee_application_for_event(
         )
 }
 
+/// Revoking an attendee registration (`POST /api/v1/admin/registrations/{id}/revoke`):
+/// active global `Admin`, never on self (`actor.id != applicant_id`).
+#[must_use]
+pub fn can_revoke_attendee_for_event(actor: &Actor, applicant_id: i64) -> bool {
+    actor.id != applicant_id && can_manage_events(actor.role, actor.status)
+}
+
+/// Lifting a per-event self-service revocation restriction (`RequireAdmin`): active global `Admin`.
+#[must_use]
+pub fn can_lift_participation_restriction(role: Role, status: AccountStatus) -> bool {
+    can_manage_events(role, status)
+}
+
 /// Viewing per-event intake question builder metadata (`API-132`): active global `Admin` or
 /// active email-verified event-scoped `co_organizer` (denies `check_in_staff`).
 #[must_use]

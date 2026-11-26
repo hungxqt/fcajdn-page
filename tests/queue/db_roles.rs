@@ -241,6 +241,7 @@ fn compose_and_roles_sql_enforce_least_privilege_wiring() {
         "speaker_applications",
         "speaker_profiles",
         "event_participations",
+        "event_participation_restrictions",
         "attendee_applications",
         "speaker_submissions",
         "speaker_submission_files",
@@ -783,6 +784,12 @@ async fn postgres17_role_boundaries_and_loco_queue_isolation_hold() {
             &runtime_db,
             "DELETE FROM public.event_tickets WHERE id = -1",
             "app_runtime deleting event_tickets",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "DELETE FROM public.event_participation_restrictions WHERE id = -1",
+            "app_runtime deleting event_participation_restrictions",
         )
         .await;
         assert_permission_denied(

@@ -289,9 +289,24 @@ impl Model {
             });
         }
 
+        let has_approved_by = ExistsRow::find_by_statement(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT EXISTS (SELECT 1 FROM information_schema.columns \
+              WHERE table_schema = current_schema() AND table_name = 'attendee_applications' AND column_name = 'approved_by') AS exists",
+        ))
+        .one(db)
+        .await?
+        .is_some_and(|r| r.exists);
+        let self_review_pred = if has_approved_by {
+            "a.reviewed_by = p.user_id OR a.approved_by = p.user_id"
+        } else {
+            "a.reviewed_by = p.user_id"
+        };
+
         let row = ReconcileRow::find_by_statement(Statement::from_string(
             DbBackend::Postgres,
-            "SELECT
+            format!(
+                "SELECT
                (SELECT COUNT(*) FROM event_participations p
                   LEFT JOIN attendee_applications a ON a.participation_id = p.id
                  WHERE p.participation_type = 'attendee' AND a.id IS NULL
@@ -305,7 +320,7 @@ impl Model {
                       OR (p.status = 'registered' AND a.reviewed_at IS NULL) )) AS attendee_decision_mismatch,
                (SELECT COUNT(*) FROM attendee_applications a
                   JOIN event_participations p ON p.id = a.participation_id
-                 WHERE a.reviewed_by = p.user_id) AS attendee_self_review,
+                 WHERE {self_review_pred}) AS attendee_self_review,
                (SELECT COUNT(*) FROM (
                   SELECT event_id, user_id, participation_type
                     FROM event_participations
@@ -314,7 +329,8 @@ impl Model {
                    )
                    GROUP BY event_id, user_id, participation_type
                   HAVING count(*) > 1
-                ) AS dupes) AS active_participation_duplicates",
+                ) AS dupes) AS active_participation_duplicates"
+            ),
         ))
         .one(db)
         .await?
@@ -418,23 +434,63 @@ impl ActiveModel {
         Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
     }
 
-    /// Persist admin reviewer metadata (`reviewed_by`, `reviewed_at`, `review_note`, `updated_at`)
-    /// on an `attendee_applications` row (`API-50`, `API-51`).
+    /// Persist admin approval metadata (`reviewed_*`, preserved `approved_*`, `reviewed_from_status`).
     ///
     /// # Errors
     /// A database error.
-    pub async fn record_review<C: ConnectionTrait>(
+    pub async fn record_approval<C: ConnectionTrait>(
         mut self,
         db: &C,
         reviewer_id: i64,
         review_note: Option<String>,
+        from_status: &str,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.reviewed_by = sea_orm::ActiveValue::Set(Some(reviewer_id));
+        self.reviewed_at = sea_orm::ActiveValue::Set(Some(now));
+        self.review_note = sea_orm::ActiveValue::Set(review_note.clone());
+        self.approved_by = sea_orm::ActiveValue::Set(Some(reviewer_id));
+        self.approved_at = sea_orm::ActiveValue::Set(Some(now));
+        self.approval_note = sea_orm::ActiveValue::Set(review_note);
+        self.reviewed_from_status = sea_orm::ActiveValue::Set(Some(from_status.to_string()));
+        self.updated_at = sea_orm::ActiveValue::Set(now);
+        Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
+    }
+
+    /// Persist admin rejection/revocation metadata (`reviewed_*`, `reviewed_from_status`, `updated_at`)
+    /// while leaving any previously recorded `approved_by`/`approved_at`/`approval_note` intact.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn record_decision<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        reviewer_id: i64,
+        review_note: Option<String>,
+        from_status: &str,
         now: DateTimeWithTimeZone,
     ) -> ModelResult<Model> {
         self.reviewed_by = sea_orm::ActiveValue::Set(Some(reviewer_id));
         self.reviewed_at = sea_orm::ActiveValue::Set(Some(now));
         self.review_note = sea_orm::ActiveValue::Set(review_note);
+        self.reviewed_from_status = sea_orm::ActiveValue::Set(Some(from_status.to_string()));
         self.updated_at = sea_orm::ActiveValue::Set(now);
         Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
+    }
+
+    /// Compatibility wrapper persisting reviewer metadata (`API-50`, `API-51`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn record_review<C: ConnectionTrait>(
+        self,
+        db: &C,
+        reviewer_id: i64,
+        review_note: Option<String>,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.record_decision(db, reviewer_id, review_note, "pending", now)
+            .await
     }
 }
 

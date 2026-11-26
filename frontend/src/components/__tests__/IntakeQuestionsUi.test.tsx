@@ -473,8 +473,13 @@ describe('Finding 29: Custom Intake Questions UI', () => {
             review: {
               can_approve: true,
               can_reject: true,
+              can_revoke: true,
               approve_blocked_reason: null,
+              reject_blocked_reason: null,
+              revoke_blocked_reason: null,
             },
+            has_checked_in: false,
+            active_restriction: null,
           }),
           { status: 200 },
         );

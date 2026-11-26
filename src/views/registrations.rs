@@ -11,7 +11,10 @@ use uuid::Uuid;
 use crate::{
     errors::AppError,
     models::{
-        _entities::{attendee_applications, event_participations, events, users},
+        _entities::{
+            attendee_applications, event_participation_restrictions, event_participations, events,
+            users,
+        },
         attendee_applications::applicant_visible_status,
         event_check_ins::UserAttendanceSummary,
         event_participations::{
@@ -20,7 +23,8 @@ use crate::{
         events::EventStatus,
     },
     services::registrations::{
-        AdminApplicationRow, AttendeeApplicationRow, AttendeeSummary, MyApplicationRow,
+        ActiveRestrictionRow, AdminApplicationRow, AttendeeApplicationRow, AttendeeSummary,
+        MyApplicationRow,
     },
     views::{
         admin::ApplicantAttendanceBriefView, common::rfc3339, speaker_submissions::ReviewerView,
@@ -204,6 +208,66 @@ impl RegistrationView {
     }
 }
 
+/// Admin-visible per-(event, user) self-service revocation restriction summary.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ParticipationRestrictionView {
+    pub id: Uuid,
+    #[ts(type = "'attendee' | 'speaker'")]
+    pub source_type: String,
+    #[ts(type = "'active' | 'lifted'")]
+    pub status: String,
+    pub reason: Option<String>,
+    pub created_at: String,
+    pub created_by: Option<ReviewerView>,
+    pub lifted_at: Option<String>,
+    pub lifted_by: Option<ReviewerView>,
+    pub lift_reason: Option<String>,
+}
+
+impl ParticipationRestrictionView {
+    /// Convert a stored restriction model and optional creator/lifter user rows into a view.
+    #[must_use]
+    pub fn from_models(
+        restriction: &event_participation_restrictions::Model,
+        created_by: Option<&users::Model>,
+        lifted_by: Option<&users::Model>,
+    ) -> Self {
+        Self {
+            id: restriction.pid,
+            source_type: restriction.source_participation_type.clone(),
+            status: restriction.status.clone(),
+            reason: Some(restriction.reason.clone()),
+            created_at: rfc3339(restriction.created_at),
+            created_by: created_by.map(|u| ReviewerView {
+                id: u.pid,
+                name: u.name.clone(),
+            }),
+            lifted_at: restriction.lifted_at.map(rfc3339),
+            lifted_by: lifted_by.map(|u| ReviewerView {
+                id: u.pid,
+                name: u.name.clone(),
+            }),
+            lift_reason: restriction.lift_reason.clone(),
+        }
+    }
+
+    #[must_use]
+    pub fn from_row(row: &ActiveRestrictionRow) -> Self {
+        Self::from_models(
+            &row.restriction,
+            row.created_by.as_ref(),
+            row.lifted_by.as_ref(),
+        )
+    }
+}
+
+/// Response of `POST /api/v1/admin/events/{event_id}/restrictions/{user_id}/lift`.
+#[derive(Debug, Serialize, TS)]
+pub struct LiftRestrictionResponse {
+    pub restriction: ParticipationRestrictionView,
+    pub transitioned: bool,
+}
+
 /// Application details exposed to Admins in API-36 and API-50..53 (design 8.6.6, 8.12, 8.24.3).
 #[derive(Debug, Serialize, TS)]
 pub struct AdminApplicationDetailView {
@@ -212,12 +276,18 @@ pub struct AdminApplicationDetailView {
     pub reviewed_by: Option<ReviewerView>,
     pub reviewed_at: Option<String>,
     pub review_note: Option<String>,
+    pub approved_by: Option<ReviewerView>,
+    pub approved_at: Option<String>,
+    pub approval_note: Option<String>,
+    #[ts(type = "'pending' | 'registered' | null")]
+    pub reviewed_from_status: Option<String>,
 }
 
 impl AdminApplicationDetailView {
     fn from_opt(
         application: Option<&attendee_applications::Model>,
         reviewer: Option<&users::Model>,
+        approver: Option<&users::Model>,
         answers: Vec<crate::views::intake_questions::ApplicationAnswerView>,
     ) -> Option<Self> {
         application.map(|app| Self {
@@ -229,6 +299,13 @@ impl AdminApplicationDetailView {
             }),
             reviewed_at: app.reviewed_at.map(rfc3339),
             review_note: app.review_note.clone(),
+            approved_by: approver.map(|u| ReviewerView {
+                id: u.pid,
+                name: u.name.clone(),
+            }),
+            approved_at: app.approved_at.map(rfc3339),
+            approval_note: app.approval_note.clone(),
+            reviewed_from_status: app.reviewed_from_status.clone(),
         })
     }
 }
@@ -255,9 +332,11 @@ pub struct AttendeeView {
     pub checked_in_at: Option<String>,
     #[ts(type = "'qr' | 'manual' | null")]
     pub check_in_method: Option<String>,
+    pub has_checked_in: bool,
     pub attendee: AttendeeBrief,
     pub application: Option<AdminApplicationDetailView>,
     pub review: AdminReviewHintsView,
+    pub active_restriction: Option<ParticipationRestrictionView>,
 }
 
 impl AttendeeView {
@@ -271,6 +350,7 @@ impl AttendeeView {
         let application = AdminApplicationDetailView::from_opt(
             row.application.as_ref(),
             row.reviewer.as_ref(),
+            row.approver.as_ref(),
             row.answers,
         );
         let (checked_in_at, check_in_method) = match row.check_in {
@@ -291,6 +371,7 @@ impl AttendeeView {
             registered_at,
             checked_in_at,
             check_in_method,
+            has_checked_in: row.has_checked_in,
             attendee: AttendeeBrief {
                 id: row.attendee.pid,
                 name: row.attendee.name,
@@ -301,10 +382,21 @@ impl AttendeeView {
             review: AdminReviewHintsView {
                 can_approve: row.can_approve,
                 can_reject: row.can_reject,
+                can_revoke: row.can_revoke,
                 approve_blocked_reason: row
                     .approve_blocked_reason
                     .map(|reason| reason.as_str().to_string()),
+                reject_blocked_reason: row
+                    .reject_blocked_reason
+                    .map(|reason| reason.as_str().to_string()),
+                revoke_blocked_reason: row
+                    .revoke_blocked_reason
+                    .map(|reason| reason.as_str().to_string()),
             },
+            active_restriction: row
+                .active_restriction
+                .as_ref()
+                .map(ParticipationRestrictionView::from_row),
         })
     }
 }
@@ -450,10 +542,19 @@ pub struct AdminRegistrationEventBrief {
 pub struct AdminReviewHintsView {
     pub can_approve: bool,
     pub can_reject: bool,
+    pub can_revoke: bool,
     #[ts(
         type = "'own_application' | 'event_not_open' | 'started' | 'applicant_not_active' | 'not_pending' | null"
     )]
     pub approve_blocked_reason: Option<String>,
+    #[ts(
+        type = "'own_application' | 'event_not_open' | 'started' | 'checked_in' | 'not_moderatable' | null"
+    )]
+    pub reject_blocked_reason: Option<String>,
+    #[ts(
+        type = "'admin_only' | 'own_application' | 'event_not_open' | 'started' | 'checked_in' | 'not_moderatable' | null"
+    )]
+    pub revoke_blocked_reason: Option<String>,
 }
 
 /// Admin attendee registration/application view (`API-50`, `API-51`, `API-52`, `API-53`,
@@ -469,11 +570,13 @@ pub struct AdminRegistrationView {
     pub applied_at: String,
     pub registered_at: Option<String>,
     pub cancelled_at: Option<String>,
+    pub has_checked_in: bool,
     pub applicant: AdminApplicantBrief,
     pub applicant_attendance: ApplicantAttendanceBriefView,
     pub event: AdminRegistrationEventBrief,
     pub application: Option<AdminApplicationDetailView>,
     pub review: AdminReviewHintsView,
+    pub active_restriction: Option<ParticipationRestrictionView>,
 }
 
 impl AdminRegistrationView {
@@ -502,6 +605,7 @@ impl AdminRegistrationView {
             applied_at: rfc3339(part.registered_at),
             registered_at: confirmation_timestamp(reg_status, part, application),
             cancelled_at: part.cancelled_at.map(rfc3339),
+            has_checked_in: row.has_checked_in,
             applicant: AdminApplicantBrief {
                 id: applicant.pid,
                 name: applicant.name.clone(),
@@ -528,13 +632,21 @@ impl AdminRegistrationView {
             application: AdminApplicationDetailView::from_opt(
                 application,
                 row.reviewer.as_ref(),
+                row.approver.as_ref(),
                 row.answers.clone(),
             ),
             review: AdminReviewHintsView {
                 can_approve: row.can_approve,
                 can_reject: row.can_reject,
+                can_revoke: row.can_revoke,
                 approve_blocked_reason: row.approve_blocked_reason.map(|r| r.as_str().to_string()),
+                reject_blocked_reason: row.reject_blocked_reason.map(|r| r.as_str().to_string()),
+                revoke_blocked_reason: row.revoke_blocked_reason.map(|r| r.as_str().to_string()),
             },
+            active_restriction: row
+                .active_restriction
+                .as_ref()
+                .map(ParticipationRestrictionView::from_row),
         })
     }
 }

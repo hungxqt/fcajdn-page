@@ -25,11 +25,18 @@ Next steps
 We usually send a reminder about 24 hours before the event. If you can no longer come, please cancel early so someone else can take your place.
 
 Enjoy the event!
+{% else %}{% if after_approval %}We're writing to let you know that your previously approved registration for {{ event.title }} has been rejected after review.
+
+What this means
+Your QR ticket for this event is no longer valid and cannot be used for check-in.
 {% else %}Thank you for your interest in {{ event.title }}.
 
 Unfortunately, we couldn't offer you a seat this time. Seats are limited.
-
-We hope to see you at one of our next events.
+{% endif %}{% if review_note %}
+Reason from the organizers
+{{ review_note }}
+{% endif %}
+You are welcome to submit a new application if registration for this event is still open and eligible, or join us at a future event.
 
 Your application:
 {{ registration_url }}

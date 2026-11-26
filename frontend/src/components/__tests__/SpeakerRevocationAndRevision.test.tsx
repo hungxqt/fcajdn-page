@@ -14,6 +14,10 @@ const futureIso = (hoursOffset: number) =>
 function makeAdminSub(
   overrides: Partial<AdminSpeakerSubmissionView> = {},
 ): AdminSpeakerSubmissionView {
+  const status = overrides.status ?? 'pending';
+  const eventStatus = overrides.event?.status ?? 'published';
+  const isEventPublished = eventStatus === 'published';
+  const canModerate = isEventPublished && (status === 'pending' || status === 'revision_requested' || status === 'approved');
   return {
     id: 'sub-1',
     event: {
@@ -47,6 +51,22 @@ function makeAdminSub(
     reviewed_at: null,
     review_note: null,
     private_notes: null,
+    approved_by: null,
+    approved_at: null,
+    approval_note: null,
+    reviewed_from_status: null,
+    has_checked_in: false,
+    review: {
+      can_approve: isEventPublished && (status === 'pending' || status === 'revision_requested'),
+      can_request_changes: isEventPublished && status === 'pending',
+      can_reject: canModerate,
+      can_revoke: canModerate,
+      approve_blocked_reason: null,
+      request_changes_blocked_reason: null,
+      reject_blocked_reason: null,
+      revoke_blocked_reason: null,
+    },
+    active_restriction: null,
     file: null,
     session_starts_at: null,
     session_ends_at: null,
@@ -366,12 +386,12 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
 
     const dialog = await screen.findByRole('dialog');
     const confirmBtn = within(dialog).getByRole('button', {
-      name: /Confirm revoke talk/i,
+      name: /Revoke participation/i,
     });
     fireEvent.click(confirmBtn);
-    expect(within(dialog).getByText(/Enter a reason for revoking the talk/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Enter a revocation reason/i)).toBeInTheDocument();
 
-    fireEvent.change(within(dialog).getByLabelText(/Reason for revoking talk/i), {
+    fireEvent.change(within(dialog).getByLabelText(/Revocation reason/i), {
       target: { value: 'Diễn giả bận công tác đột xuất.' },
     });
     fireEvent.click(confirmBtn);

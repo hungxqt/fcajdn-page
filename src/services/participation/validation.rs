@@ -132,41 +132,11 @@ pub(crate) fn normalize_required_review_note(
     raw: &str,
     settings: &RegistrationSettings,
 ) -> Result<String, AppError> {
-    let cleaned = clean_multi_line(raw).map_err(|_| {
-        AppError::validation(
-            "review_note",
-            "contains_nul",
-            "The value must not contain a NUL character.",
-        )
-    })?;
-    let len = cleaned.chars().count();
-    let params = json!({
-        "min": 1,
-        "max": settings.review_note_max_length,
-    });
-    if len == 0 {
-        return Err(AppError::validation_with_params(
-            "review_note",
-            "required",
-            &format!(
-                "Enter a rejection reason between 1 and {} characters.",
-                settings.review_note_max_length
-            ),
-            params,
-        ));
-    }
-    if len > settings.review_note_max_length {
-        return Err(AppError::validation_with_params(
-            "review_note",
-            "length",
-            &format!(
-                "The review note must be between 1 and {} characters.",
-                settings.review_note_max_length
-            ),
-            params,
-        ));
-    }
-    Ok(cleaned)
+    crate::services::moderation::normalize_required_note(
+        raw,
+        settings.review_note_max_length,
+        "review_note",
+    )
 }
 
 pub(super) fn validate_batch_registration_ids(

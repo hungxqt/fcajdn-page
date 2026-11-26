@@ -73,7 +73,11 @@ import type {
   AdminIntakeQuestionView,
   AdminIntakeQuestionsResponse,
   IntakeQuestionView,
+  LiftRestrictionResponse,
   ApplicationAnswerView,
+  ParticipationRestrictionView,
+  SpeakerReviewHintsView,
+  ViewerRestrictionView,
   CheckInPackResponse,
   CheckInPackEntryView,
   CheckInPackEventView,
@@ -221,7 +225,18 @@ export type BatchReviewItemOutcomeKind =
   | 'already_registered'
   | 'already_rejected';
 
-export type ApproveBlockedReason = AdminReviewHintsView['approve_blocked_reason'] | 'event_started';
+export type ApproveBlockedReason =
+  | AdminReviewHintsView['approve_blocked_reason']
+  | SpeakerReviewHintsView['approve_blocked_reason']
+  | 'event_started';
+
+export type ModerationBlockReason =
+  | ApproveBlockedReason
+  | AdminReviewHintsView['reject_blocked_reason']
+  | AdminReviewHintsView['revoke_blocked_reason']
+  | SpeakerReviewHintsView['request_changes_blocked_reason']
+  | SpeakerReviewHintsView['reject_blocked_reason']
+  | SpeakerReviewHintsView['revoke_blocked_reason'];
 
 export type AdminRegistrationApplicantView = AdminApplicantBrief;
 export type AdminRegistrationEventSummary = AdminRegistrationEventBrief;
@@ -318,16 +333,43 @@ export type AdminAuditAction =
   | 'event.cancelled'
   | 'event.draft_deleted'
   | 'event.deleted'
+  | 'event.staff_assigned'
+  | 'event.staff_revoked'
+  | 'event.finalized'
+  | 'waitlist.promoted'
+  | 'attendee.manually_added'
+  | 'attendee.rejected'
+  | 'attendee.revoked'
+  | 'speaker.rejected'
+  | 'speaker.revoked'
+  | 'participation_restriction.lifted'
   | 'policy.email_ownership_updated'
+  | 'event_series.created'
+  | 'event_series.updated'
+  | 'topic_request.moderated'
+  | 'qa.moderated'
+  | 'venue_map.updated'
   | string;
 
-export type AdminAuditTargetType = 'user' | 'event' | 'registration' | 'policy' | string;
+export type AdminAuditTargetType =
+  | 'user'
+  | 'event'
+  | 'registration'
+  | 'speaker_submission'
+  | 'policy'
+  | 'event_series'
+  | 'topic_request'
+  | string;
 
 export type AdminAnnouncementAuthorView = ReviewerView;
 
 // Re-export unused-locally type symbols explicitly so `ViewerParticipationView` and
 // `AdminUserView`/`SubmissionFileView` stay visibly cross-referenced cleanly.
-export type { AdminUserView, SubmissionFileView, ViewerParticipationView };
+export type {
+  AdminUserView,
+  SubmissionFileView,
+  ViewerParticipationView,
+};
 
 // ============================================================================
 // Request Payloads, Query Params, & Unmodeled Value Endpoints
@@ -480,8 +522,19 @@ export type AuthManualEmailType =
 
 export type ManualEmailType = AuthManualEmailType | EmailNotificationType;
 
+export interface ModerationReasonPayload {
+  review_note: string;
+}
+
+export interface LiftParticipationRestrictionPayload {
+  reason: string;
+}
+
 export interface EmailPreviewVariant {
   decision?: 'approved' | 'rejected';
+  after_approval?: boolean;
+  review_note?: string;
+  revoke_note?: string;
   location_type?: LocationType;
   topic_title?: string;
 }
@@ -576,7 +629,11 @@ export type {
   AdminIntakeQuestionView,
   AdminIntakeQuestionsResponse,
   IntakeQuestionView,
+  LiftRestrictionResponse,
   ApplicationAnswerView,
+  ParticipationRestrictionView,
+  SpeakerReviewHintsView,
+  ViewerRestrictionView,
   CheckInPackResponse,
   CheckInPackEntryView,
   CheckInPackEventView,
