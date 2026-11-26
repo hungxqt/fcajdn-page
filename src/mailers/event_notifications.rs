@@ -13,7 +13,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use chrono::DateTime;
-use include_dir::{include_dir, Dir};
+use include_dir::include_dir;
 use lettre::{
     message::{
         header::{self, ContentType, HeaderName, HeaderValue},
@@ -29,7 +29,9 @@ use loco_rs::{
 };
 use sea_orm::prelude::DateTimeWithTimeZone;
 use serde_json::json;
-use tera::{Context, Tera};
+use tera::Context;
+
+use super::EmbeddedTemplates;
 use uuid::Uuid;
 
 use crate::{
@@ -49,38 +51,49 @@ const HEADER_LIST_UNSUBSCRIBE: HeaderName = HeaderName::new_from_ascii_str("List
 const HEADER_LIST_UNSUBSCRIBE_POST: HeaderName =
     HeaderName::new_from_ascii_str("List-Unsubscribe-Post");
 
-static event_published: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_published");
-static attendee_application_received: Dir<'_> = include_dir!(
+static event_published: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_published"
+));
+static attendee_application_received: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
     "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/attendee_application_received"
-);
-static attendee_application_reviewed: Dir<'_> = include_dir!(
+));
+static attendee_application_reviewed: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
     "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/attendee_application_reviewed"
-);
-static attendee_registration_revoked: Dir<'_> = include_dir!(
+));
+static attendee_registration_revoked: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
     "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/attendee_registration_revoked"
-);
-static speaker_submission_received: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/speaker_submission_received");
-static speaker_submission_reviewed: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/speaker_submission_reviewed");
-static speaker_submission_revoked: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/speaker_submission_revoked");
-static speaker_submission_revision_requested: Dir<'_> = include_dir!(
-    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/speaker_submission_revision_requested"
-);
-static co_speaker_invited: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/co_speaker_invited");
-static event_cancelled: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_cancelled");
-static event_schedule_changed: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_schedule_changed");
-static event_reminder_24h: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_reminder_24h");
-static event_announcement: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_announcement");
-static admin_finalize_reminder: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/admin_finalize_reminder");
+));
+static speaker_submission_received: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/speaker_submission_received"
+));
+static speaker_submission_reviewed: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/speaker_submission_reviewed"
+));
+static speaker_submission_revoked: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/speaker_submission_revoked"
+));
+static speaker_submission_revision_requested: EmbeddedTemplates =
+    EmbeddedTemplates::new(include_dir!(
+        "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/speaker_submission_revision_requested"
+    ));
+static co_speaker_invited: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/co_speaker_invited"
+));
+static event_cancelled: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_cancelled"
+));
+static event_schedule_changed: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_schedule_changed"
+));
+static event_reminder_24h: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_reminder_24h"
+));
+static event_announcement: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_announcement"
+));
+static admin_finalize_reminder: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/admin_finalize_reminder"
+));
 
 pub struct EventNotificationMailer {}
 
@@ -1083,12 +1096,12 @@ impl EventNotificationMailer {
 
 fn render_from_dir(
     settings: &AppSettings,
-    dir: &Dir<'_>,
+    dir: &EmbeddedTemplates,
     context: &Context,
     to: &str,
     email_pid: Uuid,
 ) -> Result<Email, AppError> {
-    let tera = load_templates(dir)?;
+    let tera = dir.get()?;
     let render = |file: &str| -> Result<String, AppError> {
         tera.render(file, context)
             .map_err(|e| AppError::Internal(format!("render {file}: {e}")))
@@ -1391,22 +1404,6 @@ fn build_smtp_transport(
         builder = builder.hello_name(ClientId::Domain(hello_name.clone()));
     }
     Ok(builder.build())
-}
-
-fn load_templates(dir: &Dir<'_>) -> Result<Tera, AppError> {
-    let mut tera = Tera::default();
-    for file in dir.files() {
-        let name = file
-            .path()
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| AppError::Internal("invalid mail template path".to_string()))?;
-        let content = std::str::from_utf8(file.contents())
-            .map_err(|e| AppError::Internal(format!("mail template {name} is not UTF-8: {e}")))?;
-        tera.add_raw_template(name, content)
-            .map_err(|e| AppError::Internal(format!("mail template {name}: {e}")))?;
-    }
-    Ok(tera)
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@ import { AppShell } from '../layout/AppShell';
 import { RequireAuth } from '../layout/Guards';
 import { UserAvatar } from '../ui/UserAvatar';
 import { AuthProvider, useAuth } from '../../context/AuthContext';
-import { apiFetch, ApiError } from '../../lib/api';
+import { apiFetch, ApiError, uploadAvatarFile } from '../../lib/api';
 import {
   clearAvatarCache,
   clearPendingAvatarAttempt,
@@ -202,6 +202,26 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     globalThis.XMLHttpRequest = originalXhr;
     URL.createObjectURL = originalCreateObjectURL;
     URL.revokeObjectURL = originalRevokeObjectURL;
+  });
+
+  it('refreshes CSRF and retries the same avatar upload only once', async () => {
+    setCsrfToken('a.stale-token');
+    const refresh = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ csrf_token: 'a.fresh-token' })),
+    );
+    MockXMLHttpRequest.handler = ({ xhr }) => xhr.emitLoad(403, { error: 'csrf_invalid' });
+    const outcome = await uploadAvatarFile({
+      file: new File(['image'], 'avatar.png', { type: 'image/png' }),
+      avatarVersion: '2',
+      attemptId: 'same-attempt',
+    });
+
+    expect(outcome).toMatchObject({ kind: 'forbidden', error: { code: 'csrf_invalid' } });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(MockXMLHttpRequest.instances).toHaveLength(2);
+    const [first, second] = MockXMLHttpRequest.instances;
+    expect(second.headers).toEqual({ ...first.headers, 'X-CSRF-Token': 'a.fresh-token' });
+    expect((second.body as FormData).get('file')).toMatchObject({ name: 'avatar.png' });
   });
 
   it('never retries PUT/DELETE avatar, abandon, or email-ownership POSTs in apiFetch (TC-AV-15)', async () => {

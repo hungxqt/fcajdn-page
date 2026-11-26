@@ -111,6 +111,14 @@ async fn people_lookup(
         .await?
         .ok_or(AppError::NotFound)?;
     let q = query.q.unwrap_or_default();
+    let folded_name = crate::extractors::listing::fold_vn_search(&q);
+    let name_query = if folded_name.is_empty() {
+        &q
+    } else {
+        &folded_name
+    };
+    let name_pattern = crate::extractors::listing::ilike_pattern(name_query);
+    let email_pattern = crate::extractors::listing::ilike_pattern(&q.to_lowercase());
     let rows = ctx.db.query_all_raw(sea_orm::Statement::from_sql_and_values(
         sea_orm::DatabaseBackend::Postgres,
         r#"SELECT u.pid::text AS user_id, u.name, u.email,
@@ -126,9 +134,12 @@ async fn people_lookup(
                                   WHEN ep.participation_type = 'attendee' AND ep.status = 'revoked' THEN 2
                                   ELSE 3 END, ep.id DESC LIMIT 1), 'none') AS event_status
            FROM users u
-           WHERE u.status = 'active' AND ($2 = '' OR u.name ILIKE '%' || $2 || '%' OR u.email ILIKE '%' || $2 || '%')
+           WHERE u.status = 'active' AND (
+               $2 OR public.f_vn_fold(u.name) LIKE $3 ESCAPE chr(92)
+                  OR lower(u.email) LIKE $4 ESCAPE chr(92)
+           )
            ORDER BY u.name, u.id LIMIT 20"#,
-        vec![event.id.into(), q.into()],
+        vec![event.id.into(), q.is_empty().into(), name_pattern.into(), email_pattern.into()],
     )).await?;
     let data = rows.into_iter().map(|r| {
         serde_json::json!({
@@ -209,7 +220,7 @@ async fn approve(
     Path(registration_id): Path<String>,
     OptionalValidJson(params): OptionalValidJson<ApproveRegistrationParams>,
 ) -> Result<Response> {
-    registrations::approve_confirmed(
+    let outcome = registrations::approve_confirmed(
         &ctx,
         &admin.actor,
         &registration_id,
@@ -217,7 +228,7 @@ async fn approve(
         params.confirm_over_limit,
     )
     .await?;
-    let row = registrations::admin_get_application(&ctx, &admin.actor, &registration_id).await?;
+    let row = registrations::admin_review_row(&ctx, &admin.actor, outcome).await?;
     format::json(AdminRegistrationView::from_row(&row)?)
 }
 
@@ -229,8 +240,9 @@ async fn reject(
     Path(registration_id): Path<String>,
     ValidJson(params): ValidJson<RejectRegistrationParams>,
 ) -> Result<Response> {
-    registrations::reject(&ctx, &admin.actor, &registration_id, &params.review_note).await?;
-    let row = registrations::admin_get_application(&ctx, &admin.actor, &registration_id).await?;
+    let outcome =
+        registrations::reject(&ctx, &admin.actor, &registration_id, &params.review_note).await?;
+    let row = registrations::admin_review_row(&ctx, &admin.actor, outcome).await?;
     format::json(AdminRegistrationView::from_row(&row)?)
 }
 
@@ -241,14 +253,9 @@ async fn revoke(
     Path(registration_id): Path<String>,
     ValidJson(params): ValidJson<RejectRegistrationParams>,
 ) -> Result<Response> {
-    crate::services::participation::revoke(
-        &ctx,
-        &admin.actor,
-        &registration_id,
-        &params.review_note,
-    )
-    .await?;
-    let row = registrations::admin_get_application(&ctx, &admin.actor, &registration_id).await?;
+    let outcome =
+        registrations::revoke(&ctx, &admin.actor, &registration_id, &params.review_note).await?;
+    let row = registrations::admin_review_row(&ctx, &admin.actor, outcome).await?;
     format::json(AdminRegistrationView::from_row(&row)?)
 }
 

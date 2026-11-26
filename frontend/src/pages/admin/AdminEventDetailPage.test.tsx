@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { EventStatus, EventView } from '../../types/api';
 import { AdminEventDetailPage } from './AdminEventDetailPage';
@@ -83,11 +83,14 @@ describe('AdminEventDetailPage characterization suite', () => {
   it('renders stats + Check-in link, switches attendees/submissions/notifications tabs, and executes publish & delete-draft modals', async () => {
     let ev = makeEvent('draft');
     let publishCalls = 0;
+    let detailCalls = 0;
+    let summaryCalls = 0;
     let deleteCalls = 0;
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.endsWith(`/api/v1/admin/events/${ev.id}`) && (!init?.method || init.method === 'GET')) {
+        detailCalls += 1;
         return jsonResponse(ev);
       }
       if (url.endsWith(`/api/v1/admin/events/${ev.id}/publish`) && init?.method === 'POST') {
@@ -145,6 +148,7 @@ describe('AdminEventDetailPage characterization suite', () => {
         });
       }
       if (url.includes('/notification-summary')) {
+        summaryCalls += 1;
         return jsonResponse({
           event_id: ev.id,
           outbox_status: 'processed',
@@ -214,9 +218,12 @@ describe('AdminEventDetailPage characterization suite', () => {
     );
     fireEvent.click(await screen.findByRole('button', { name: /Publish/i }));
     const publishDialog = await screen.findByRole('dialog');
+    const detailCallsBeforePublish = detailCalls;
     fireEvent.click(within(publishDialog).getByRole('button', { name: 'Confirm publish' }));
     await waitFor(() => {
       expect(publishCalls).toBe(1);
+      expect(summaryCalls).toBe(1);
+      expect(detailCalls).toBe(detailCallsBeforePublish);
     });
     expect(
       await screen.findByText(/Event published and notification emails queued/i),
@@ -225,11 +232,14 @@ describe('AdminEventDetailPage characterization suite', () => {
 
   it('validates cancel reason and executes cancel-event modal on published event', async () => {
     let ev = makeEvent('published');
+    let detailCalls = 0;
+    let summaryCalls = 0;
     const cancelBodies: Record<string, unknown>[] = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.endsWith(`/api/v1/admin/events/${ev.id}`) && (!init?.method || init.method === 'GET')) {
+        detailCalls += 1;
         return jsonResponse(ev);
       }
       if (url.endsWith(`/api/v1/admin/events/${ev.id}/cancel`) && init?.method === 'POST') {
@@ -242,6 +252,7 @@ describe('AdminEventDetailPage characterization suite', () => {
         return jsonResponse({ error: 'not_found' }, 404);
       }
       if (url.includes('/notification-summary')) {
+        summaryCalls += 1;
         return jsonResponse({
           event_id: ev.id,
           outbox_status: 'processed',
@@ -271,7 +282,9 @@ describe('AdminEventDetailPage characterization suite', () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: /Cancel event/i }));
+    await waitFor(() => expect(summaryCalls).toBe(1));
+    const detailCallsBeforeCancel = detailCalls;
+    fireEvent.click(screen.getByRole('button', { name: /Cancel event/i }));
     const dialog = await screen.findByRole('dialog');
 
     fireEvent.change(within(dialog).getByLabelText(/Cancellation reason/i), {
@@ -280,9 +293,55 @@ describe('AdminEventDetailPage characterization suite', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm cancellation' }));
 
     await waitFor(() => {
+      expect(summaryCalls).toBe(2);
+      expect(detailCalls).toBe(detailCallsBeforeCancel);
       expect(cancelBodies).toEqual([{ reason: 'Địa điểm bảo trì khẩn cấp' }]);
     });
     expect(await screen.findByText('Event canceled.')).toBeInTheDocument();
+  });
+
+  it('ignores a late publish response after switching events', async () => {
+    const first = makeEvent();
+    const second = { ...first, id: 'ev-admin-2', title: 'Second workshop' };
+    let finishPublish!: (response: Response) => void;
+    let finishSecond!: (response: Response) => void;
+    const publishResponse = new Promise<Response>((resolve) => { finishPublish = resolve; });
+    const secondResponse = new Promise<Response>((resolve) => { finishSecond = resolve; });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith('/ev-admin-1/publish')) return publishResponse;
+      if (url.endsWith('/ev-admin-1')) return jsonResponse(first);
+      if (url.endsWith('/ev-admin-2')) return secondResponse;
+      if (url.includes('/notification-summary') || url.includes('/capacity')) {
+        return jsonResponse({ error: 'not_found' }, 404);
+      }
+      return jsonResponse({
+        data: [],
+        meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 },
+      });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/events/ev-admin-1']}>
+        <Link to="/admin/events/ev-admin-2">Open second event</Link>
+        <Routes>
+          <Route path="/admin/events/:eventId" element={<AdminEventDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /Publish/i }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm publish' }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/ev-admin-1/publish'))).toBe(true));
+
+    fireEvent.click(screen.getByRole('link', { name: 'Open second event' }));
+    await act(async () => finishSecond(await jsonResponse(second)));
+    expect(await screen.findByRole('heading', { name: second.title })).toBeInTheDocument();
+
+    await act(async () => finishPublish(await jsonResponse(makeEvent('published'))));
+    expect(screen.getByRole('heading', { name: second.title })).toBeInTheDocument();
+    expect(screen.queryByText(/Event published and notification emails queued/)).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/ev-admin-1/notification-summary'))).toBe(false);
   });
 
   it('allows removing a published event after confirmation and redirects to /admin/events', async () => {

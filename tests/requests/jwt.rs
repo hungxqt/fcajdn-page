@@ -717,7 +717,7 @@ fn extractor_router(ctx: &AppContext) -> TestServer {
 
 #[tokio::test]
 #[serial]
-async fn optional_user_is_a_guest_without_cookie_and_never_downgrades_invalid_session() {
+async fn optional_user_is_a_guest_without_cookie_or_with_an_invalid_session() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = boot.app_context;
     let server = extractor_router(&ctx);
@@ -739,34 +739,35 @@ async fn optional_user_is_a_guest_without_cookie_and_never_downgrades_invalid_se
     assert_eq!(body["pid"], user.pid.to_string());
     assert_eq!(body["role"], "user");
 
-    // Malformed / unknown session cookie -> 401 (never downgraded to guest).
-    for bad in ["garbage", "eh_session=", "eh_session=unknown_secret_value"] {
+    // Invalid session cookies resolve to a guest.
+    for bad in [
+        "garbage",
+        "eh_session=",
+        "eh_session=unknown_secret_value",
+        "eh_session=one; eh_session=two",
+    ] {
         let resp = server.get("/viewer").add_header("cookie", bad).await;
-        if bad == "garbage" {
-            // No `eh_session` cookie -> guest.
-            assert_eq!(resp.status_code(), 200);
-        } else {
-            assert_eq!(resp.status_code(), 401, "{bad}");
-            assert_eq!(json_body(&resp.text())["error"], "unauthorized");
-        }
+        assert_eq!(resp.status_code(), 200, "{bad}");
+        assert_eq!(json_body(&resp.text()), json!({"guest": true}));
     }
 
-    // Revoked session cookie -> 401 (no downgrade to guest).
+    // A revoked session resolves to a guest.
     session_model::revoke_by_token_hash(&ctx.db, &tokens::hash(&session.secret), "test")
         .await
         .unwrap();
     let revoked = server.get("/viewer").with_session(&session).await;
-    assert_eq!(revoked.status_code(), 401);
+    assert_eq!(revoked.status_code(), 200);
+    assert_eq!(json_body(&revoked.text()), json!({"guest": true}));
 
-    // Active session of suspended user -> 403 account_suspended (not guest).
+    // A suspended account is treated as a guest.
     let active_sess = create_session_for_user(&ctx, &user).await;
     let mut am = reload(&ctx, user.id).await.into_active_model();
     am.status = Set("suspended".to_string());
     am.status_reason = Set(Some("test".to_string()));
     am.update(&ctx.db).await.unwrap();
     let suspended = server.get("/viewer").with_session(&active_sess).await;
-    assert_eq!(suspended.status_code(), 403);
-    assert_eq!(json_body(&suspended.text())["error"], "account_suspended");
+    assert_eq!(suspended.status_code(), 200);
+    assert_eq!(json_body(&suspended.text()), json!({"guest": true}));
 }
 
 #[tokio::test]

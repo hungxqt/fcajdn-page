@@ -125,6 +125,56 @@ describe('AdminUserDetailPage characterization suite', () => {
     clearCsrfToken();
   });
 
+  it.each(['working', 'student', 'empty'] as const)('renders the %s applicant profile', async (kind) => {
+    const target = makeTargetUser();
+    if (kind !== 'empty') {
+      target.profile = {
+        ...target.profile,
+        occupation_status: kind,
+        job_title: kind === 'working' ? 'Cloud engineer' : null,
+        company_name: kind === 'working' ? 'Example Cloud' : null,
+        school_name: kind === 'student' ? 'University of Science' : null,
+        cloud_experience_band: '1_3',
+        linkedin_url: 'https://www.linkedin.com/in/example',
+        facebook_url: kind === 'working' ? 'https://www.facebook.com/example' : 'javascript:alert(1)',
+      };
+    }
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/admin/users/' + target.id)) return jsonResponse(target);
+      return jsonResponse({ error: 'not_found' }, 404);
+    });
+    render(
+      <MemoryRouter initialEntries={['/admin/users/' + target.id]}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/users/:userId" element={<AdminUserDetailPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const profile = within(await screen.findByRole('region', { name: 'Applicant profile' }));
+    if (kind === 'empty') {
+      expect(profile.getByText('No applicant profile yet')).toBeInTheDocument();
+      return;
+    }
+    expect(profile.getByText(kind === 'working' ? 'Working professional' : 'Student')).toBeInTheDocument();
+    expect(profile.getByText('1–3 years of cloud experience')).toBeInTheDocument();
+    const linkedin = profile.getByRole('link', { name: /LinkedIn/ });
+    expect(linkedin).toHaveAttribute('href', target.profile.linkedin_url);
+    expect(linkedin).toHaveAttribute('target', '_blank');
+    expect(linkedin).toHaveAttribute('rel', 'noopener noreferrer');
+    if (kind === 'working') {
+      expect(profile.getByText('Cloud engineer')).toBeInTheDocument();
+      expect(profile.getByText('Example Cloud')).toBeInTheDocument();
+      expect(profile.getByRole('link', { name: /Facebook/ })).toHaveAttribute('href', target.profile.facebook_url);
+    } else {
+      expect(profile.getByText('University of Science')).toBeInTheDocument();
+      expect(profile.queryByRole('link', { name: /Facebook/ })).not.toBeInTheDocument();
+    }
+  });
+
   it('loads user + policy, opens VerifyAccountModal with focus trap & Escape restore, and submits verify-account', async () => {
     setCsrfToken('csrf-admin');
     let currentDetail = makeTargetUser();

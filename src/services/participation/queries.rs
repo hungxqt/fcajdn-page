@@ -32,6 +32,7 @@ use crate::{
     settings::AppSettings,
 };
 
+use super::review::AttendeeReviewOutcome;
 use super::validation::{parse_optional_event_id, parse_pid};
 use crate::services::event_staff;
 
@@ -1183,6 +1184,59 @@ async fn hydrate_admin_application_rows(
         });
     }
     Ok(rows)
+}
+
+/// Hydrate fields that are not already part of a successful review transaction.
+pub async fn admin_review_row(
+    ctx: &AppContext,
+    actor: &Actor,
+    outcome: AttendeeReviewOutcome,
+) -> Result<AdminApplicationRow, AppError> {
+    let AttendeeReviewOutcome {
+        participation,
+        application,
+        event,
+        applicant,
+        reviewer,
+        ..
+    } = outcome;
+    let answers = if let Some(app) = &application {
+        crate::models::attendee_application_answers::Model::find_views_by_application_ids(
+            &ctx.db,
+            &[app.id],
+        )
+        .await?
+        .remove(&app.id)
+        .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let applicant_attendance =
+        event_check_ins::Model::batch_user_attendance_summaries(&ctx.db, &[applicant.id])
+            .await?
+            .remove(&applicant.id)
+            .unwrap_or_default();
+
+    // Every successful mutation ends in a non-pending status. The mutation already
+    // checked review access, and an admin's own registration can only be revoked.
+    let approve_blocked_reason = if actor.id == applicant.id {
+        ApproveBlockReason::OwnApplication
+    } else {
+        ApproveBlockReason::NotPending
+    };
+    Ok(AdminApplicationRow {
+        participation,
+        application,
+        answers,
+        event,
+        applicant,
+        applicant_attendance,
+        reviewer,
+        pending_age_seconds: None,
+        can_approve: false,
+        can_reject: false,
+        approve_blocked_reason: Some(approve_blocked_reason),
+    })
 }
 
 /// Get one attendee application detail for admin review (`GET /api/v1/admin/registrations/{id}`, API-53).

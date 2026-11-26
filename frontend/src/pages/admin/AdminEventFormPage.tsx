@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Card } from "../../components/ui/Card";
+import { Checkbox } from "../../components/ui/Checkbox";
 import { MarkdownEditorField } from "../../components/ui/MarkdownEditorField";
 import {
   SelectField,
@@ -826,20 +827,18 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
             Speaker settings (call for proposals)
           </h2>
 
-          <label className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
-            <input
-              type="checkbox"
-              data-slot="checkbox"
-              className="size-7 shrink-0 appearance-none rounded-xs border border-solid border-border-default bg-surface-base shadow-ring outline-none checked:border-action-primary checked:bg-action-primary focus-visible:shadow-focus"
+          <div className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
+            <Checkbox
+              id="speaker-applications-enabled"
               checked={speakerApplicationsEnabled}
-              onChange={(event) =>
-                setSpeakerApplicationsEnabled(event.target.checked)
+              onCheckedChange={(checked) =>
+                setSpeakerApplicationsEnabled(checked === true)
               }
             />
-            <span>
+            <label htmlFor="speaker-applications-enabled">
               Allow users to submit speaker proposals for this event
-            </span>
-          </label>
+            </label>
+          </div>
 
           {speakerApplicationsEnabled ? (
             <div className="grid grid-cols-1 ui-gap-6 lg:grid-cols-3">

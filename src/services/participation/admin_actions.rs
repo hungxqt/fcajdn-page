@@ -18,6 +18,8 @@ use crate::{
     settings::AppSettings,
 };
 
+use super::review::{load_reviewer_opt, AttendeeReviewOutcome};
+
 pub async fn manual_add(
     ctx: &AppContext,
     admin: &Actor,
@@ -182,7 +184,7 @@ pub async fn revoke(
     admin: &Actor,
     registration_pid: &str,
     note: &str,
-) -> Result<(), AppError> {
+) -> Result<AttendeeReviewOutcome, AppError> {
     if admin.status != AccountStatus::Active {
         return Err(AppError::Forbidden);
     }
@@ -196,7 +198,7 @@ pub async fn revoke(
     let settings = AppSettings::get(ctx)?;
     let note = super::validation::normalize_required_review_note(note, &settings.registration)?;
     let tx = begin_locking_tx(&ctx.db).await?;
-    let event = events::Entity::find_by_id(pre.event_id)
+    let mut event = events::Entity::find_by_id(pre.event_id)
         .lock_exclusive()
         .one(&tx)
         .await?
@@ -207,18 +209,13 @@ pub async fn revoke(
         .find(|r| r.id == pre.id && r.participation_type == "attendee")
         .cloned()
         .ok_or(AppError::NotFound)?;
-    if part.status == RegistrationStatus::Revoked.as_str() {
-        tx.commit().await?;
-        return Ok(());
-    }
-    if part.status != RegistrationStatus::Registered.as_str() {
+    let already_revoked = part.status == RegistrationStatus::Revoked.as_str();
+    if !already_revoked && part.status != RegistrationStatus::Registered.as_str() {
         return Err(AppError::RegistrationNotActive {
             status: Some(part.status),
         });
     }
-    let app = AppModel::find_by_participation_id_for_update(&tx, part.id)
-        .await?
-        .ok_or_else(|| AppError::Internal("registered application missing".into()))?;
+    let application = AppModel::find_by_participation_id_for_update(&tx, part.id).await?;
     let users_locked =
         crate::models::users::Model::find_by_ids_for_share(&tx, &[admin.id, part.user_id]).await?;
     let admin_row = users_locked
@@ -230,9 +227,33 @@ pub async fn revoke(
     {
         return Err(AppError::Forbidden);
     }
+    let applicant = users_locked
+        .iter()
+        .find(|u| u.id == part.user_id)
+        .cloned()
+        .ok_or(AppError::NotFound)?;
+    if already_revoked {
+        let reviewer = load_reviewer_opt(
+            &tx,
+            application.as_ref().and_then(|app| app.reviewed_by),
+            admin_row,
+        )
+        .await?;
+        tx.commit().await?;
+        return Ok(AttendeeReviewOutcome {
+            participation: part,
+            application,
+            event,
+            applicant,
+            reviewer,
+            transitioned: false,
+        });
+    }
+    let app =
+        application.ok_or_else(|| AppError::Internal("registered application missing".into()))?;
     let now = Utc::now();
     let now_fixed = now.fixed_offset();
-    let update = event_participations::Entity::update_many()
+    let participation = event_participations::Entity::update_many()
         .col_expr(
             event_participations::Column::Status,
             Expr::value(RegistrationStatus::Revoked.as_str()),
@@ -259,20 +280,21 @@ pub async fn revoke(
         )
         .filter(event_participations::Column::Id.eq(part.id))
         .filter(event_participations::Column::Status.eq("registered"))
-        .exec(&tx)
-        .await?;
-    if update.rows_affected != 1 {
-        return Err(AppError::RegistrationNotActive {
+        .exec_with_returning(&tx)
+        .await?
+        .pop()
+        .ok_or(AppError::RegistrationNotActive {
             status: Some(part.status),
-        });
-    }
+        })?;
     events::Model::drop_registered_count(&tx, event.id).await?;
+    event.registered_count -= 1;
     let app = app
         .into_active_model()
         .record_review(&tx, admin.id, Some(note), now_fixed)
         .await?;
     let application_id = app.id;
-    app.into_active_model()
+    let application = app
+        .into_active_model()
         .mark_rejection_notified(&tx, now_fixed)
         .await?;
     let outbox_id = outbox::insert_attendee_registration_revoked(&tx, application_id).await?;
@@ -282,11 +304,7 @@ pub async fn revoke(
         pid,
         AuditPayload::AttendeeRevoked {
             event_pid: event.pid,
-            applicant_user_id: users_locked
-                .iter()
-                .find(|u| u.id == part.user_id)
-                .ok_or(AppError::NotFound)?
-                .pid,
+            applicant_user_id: applicant.pid,
         },
     )
     .await?;
@@ -294,5 +312,12 @@ pub async fn revoke(
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
-    Ok(())
+    Ok(AttendeeReviewOutcome {
+        participation,
+        application: Some(application),
+        event,
+        applicant,
+        reviewer: Some(admin_row.clone()),
+        transitioned: true,
+    })
 }
