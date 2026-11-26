@@ -17,6 +17,7 @@ export function CheckInResult({
   onRetry,
   nextScanAction,
   compact = false,
+  express = false,
   focusRef,
 }: {
   outcome: CheckInSubmissionOutcome | null;
@@ -24,6 +25,7 @@ export function CheckInResult({
   onRetry: (credential: CheckInCredential) => void;
   nextScanAction?: React.ReactNode;
   compact?: boolean;
+  express?: boolean;
   focusRef?: Ref<HTMLElement>;
 }) {
   if (!outcome) return null;
@@ -42,7 +44,7 @@ export function CheckInResult({
         <aside
           ref={focusRef}
           tabIndex={-1}
-          className="glass-strong fixed inset-x-ext-16 bottom-4 z-40 rounded-md border border-solid border-border-default p-4 shadow-overlay sm:inset-x-auto sm:right-7 sm:max-w-modal"
+          className={`fixed inset-x-ext-16 bottom-4 z-40 rounded-md border border-solid p-4 shadow-overlay sm:inset-x-auto sm:right-7 sm:max-w-modal ${isNew ? 'border-status-success-border bg-status-success-surface' : 'border-status-warning-border bg-status-warning-surface'}`}
           role="status"
           aria-live="polite"
         >
@@ -89,7 +91,7 @@ export function CheckInResult({
 
   if (outcome.kind === 'uncertain') {
     return (
-      <section ref={focusRef} tabIndex={-1} className="ui-flex ui-flex-col ui-gap-4 rounded-md border border-solid border-border-focus bg-surface-muted p-6" role="alert">
+      <section ref={focusRef} tabIndex={-1} className={`ui-flex ui-flex-col ui-gap-4 rounded-md border border-solid p-6 ${express ? 'border-status-error-ring bg-status-error-surface text-status-error-text' : 'border-border-focus bg-surface-muted'}`} role="alert">
         <div className="ui-flex ui-items-start ui-gap-3">
           <AlertTriangle className="size-6 shrink-0" aria-hidden="true" />
           <div className="min-w-0 ui-flex-1">
