@@ -2,6 +2,7 @@ import { CalendarDays, Home, QrCode, UserRound } from 'lucide-react';
 import type { ComponentType } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
+import { loginPath } from '@/lib/redirect';
 
 interface BottomNavItem {
   label: string;
@@ -17,7 +18,7 @@ const items: BottomNavItem[] = [
   {
     label: 'My events',
     to: '/me',
-    guestTo: '/login?next=%2Fme',
+    guestTo: loginPath('/me'),
     icon: QrCode,
     active: (pathname) =>
       pathname === '/me' ||
@@ -28,7 +29,7 @@ const items: BottomNavItem[] = [
   {
     label: 'Profile',
     to: '/settings/notifications',
-    guestTo: '/login?next=%2Fsettings%2Fnotifications',
+    guestTo: loginPath('/settings/notifications'),
     icon: UserRound,
     active: (pathname) => pathname === '/settings/notifications',
   },

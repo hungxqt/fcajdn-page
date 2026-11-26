@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
 import { ApplyToSpeakPage } from '../../pages/me/ApplyToSpeakPage';
@@ -74,6 +74,146 @@ function mockApi(postPath: string, onPost: () => void) {
   });
 }
 
+function renderEventPage(initial = '/events/ev-1') {
+  return render(
+    <MemoryRouter initialEntries={[initial]}>
+      <Routes>
+        <Route path="/events/:eventId" element={<EventDetailPage />} />
+        <Route path="/login" element={<SettingsEcho />} />
+        <Route path="/me/events/:eventId" element={<SettingsEcho />} />
+        <Route path="/settings/notifications" element={<SettingsEcho />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+function stickyBar() {
+  return document.querySelector('[data-slot="sticky-register-bar"]') as HTMLElement;
+}
+
+function mockEvent(event: Record<string, unknown>) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    if (url.startsWith('/api/v1/events/ev-1/program')) {
+      return new Response(JSON.stringify({ data: [], meta: { page: 1, page_size: 20, total_pages: 0, total_items: 0 } }), { status: 200 });
+    }
+    if (url.startsWith('/api/v1/me/registrations')) {
+      return new Response(JSON.stringify({ data: [], meta: { page: 1, page_size: 1, total_pages: 1, total_items: 0 } }), { status: 200 });
+    }
+    if (url === '/api/v1/events/ev-1') return new Response(JSON.stringify(event), { status: 200 });
+    return new Response('{}', { status: 404 });
+  });
+}
+
+function attendee(status: string, checkedIn = false) {
+  return { type: 'attendee', status, effective_status: status, participation_id: 'p-1', registration_id: 'reg-1', submission_id: null, checked_in: checkedIn };
+}
+
+describe('mobile action bar and guest sign-in', () => {
+  beforeEach(() => {
+    setCsrfToken('csrf-test');
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    clearCsrfToken();
+  });
+
+  it('BUG-01: sends a guest from the bottom Register button to /login with next', async () => {
+    mockUseAuth.mockReturnValue({ user: null, loading: false, isAdmin: false });
+    mockEvent(buildEvent());
+    renderEventPage('/events/ev-1?tab=x');
+    await screen.findByRole('heading', { level: 1 });
+    const bar = within(stickyBar());
+    const link = bar.getByRole('link', { name: 'Register to attend' });
+    expect(link).toHaveAttribute('href', '/login?next=%2Fevents%2Fev-1%3Ftab%3Dx');
+    fireEvent.click(link);
+    expect(await screen.findByTestId('settings-echo')).toHaveTextContent('/login?next=%2Fevents%2Fev-1%3Ftab%3Dx');
+  });
+
+  it('UX-01: a registered attendee gets View ticket, no speaker proposal button', async () => {
+    mockUseAuth.mockReturnValue({ user: USER, loading: false, isAdmin: false });
+    mockEvent({ ...buildEvent(), viewer: { can_manage: false, participation: null, attendee_participation: attendee('registered') } });
+    renderEventPage();
+    await screen.findByRole('heading', { level: 1 });
+    const bar = within(stickyBar());
+    expect(bar.getByRole('link', { name: 'View ticket' })).toHaveAttribute('href', '/me/events/ev-1#ticket');
+    expect(bar.queryByRole('link', { name: /speaker proposal/i })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Cancel registration' })).toBeInTheDocument();
+  });
+
+  it('UX-01: hides Cancel registration once the event has started', async () => {
+    mockUseAuth.mockReturnValue({ user: USER, loading: false, isAdmin: false });
+    mockEvent({ ...buildEvent(), starts_at: futureIso(-1), viewer: { can_manage: false, participation: null, attendee_participation: attendee('registered') } });
+    renderEventPage();
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('button', { name: 'Cancel registration' })).toBeNull();
+    expect(within(stickyBar()).getByRole('link', { name: 'View ticket' })).toBeInTheDocument();
+  });
+
+  it('round 2: hides Cancel registration when starts_at passes while the tab stays open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      mockUseAuth.mockReturnValue({ user: USER, loading: false, isAdmin: false });
+      const startsAt = new Date(Date.now() + 5 * 60_000).toISOString();
+      mockEvent({ ...buildEvent(), starts_at: startsAt, viewer: { can_manage: false, participation: null, attendee_participation: attendee('registered') } });
+      renderEventPage();
+      expect(await screen.findByRole('button', { name: 'Cancel registration' })).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(4 * 60_000); });
+      expect(screen.getByRole('button', { name: 'Cancel registration' })).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+      expect(screen.queryByRole('button', { name: 'Cancel registration' })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('round 2: re-checks the clock when the tab becomes visible again', async () => {
+    mockUseAuth.mockReturnValue({ user: USER, loading: false, isAdmin: false });
+    const startsAt = Date.now() + 60 * 60_000;
+    mockEvent({ ...buildEvent(), starts_at: new Date(startsAt).toISOString(), viewer: { can_manage: false, participation: null, attendee_participation: attendee('registered') } });
+    renderEventPage();
+    expect(await screen.findByRole('button', { name: 'Cancel registration' })).toBeInTheDocument();
+    // A sleeping device skips timers; the wall clock jumps past starts_at and the tab is shown again.
+    const dateNow = vi.spyOn(Date, 'now').mockReturnValue(startsAt + 1_000);
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(screen.queryByRole('button', { name: 'Cancel registration' })).toBeNull();
+    dateNow.mockRestore();
+  });
+
+  it('BUG-03: hides Cancel registration after check-in', async () => {
+    mockUseAuth.mockReturnValue({ user: USER, loading: false, isAdmin: false });
+    mockEvent({ ...buildEvent(), viewer: { can_manage: false, participation: null, attendee_participation: attendee('registered', true) } });
+    renderEventPage();
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('button', { name: 'Cancel registration' })).toBeNull();
+    expect(stickyBar()).toHaveTextContent('Checked in');
+  });
+
+  it('3.1 · 3: shows missing profile items when the form opens and restores the draft after the profile detour', async () => {
+    const incompleteUser = { ...USER, profile: { complete: false, missing_fields: ['occupation_status', 'linkedin_url', 'facebook_url'] } };
+    mockUseAuth.mockReturnValue({ user: incompleteUser, loading: false, isAdmin: false });
+    mockEvent(buildEvent());
+    const view = renderEventPage();
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Register to attend' }))[0]);
+    expect(await screen.findByText(/applicant profile must be completed before registering/i)).toBeInTheDocument();
+    expect(screen.getByText('LinkedIn link')).toBeInTheDocument();
+    expect(screen.getByText('Facebook link')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Reason for attending/i), { target: { value: REASON } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update application profile' }));
+    expect(await screen.findByTestId('settings-echo')).toHaveTextContent('next=%2Fevents%2Fev-1%3Fapply%3D1');
+    view.unmount();
+
+    // Back from the profile page: the form reopens with the typed reason.
+    mockUseAuth.mockReturnValue({ user: { ...USER, profile: { complete: true, missing_fields: [] } }, loading: false, isAdmin: false });
+    renderEventPage('/events/ev-1?apply=1');
+    expect(await screen.findByLabelText(/Reason for attending/i)).toHaveValue(REASON);
+    expect(screen.queryByText(/applicant profile must be completed/i)).toBeNull();
+  });
+});
+
 describe('profile_incomplete handling', () => {
   beforeEach(() => {
     setCsrfToken('csrf-test');
@@ -128,7 +268,8 @@ describe('profile_incomplete handling', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Update application profile' }));
     const echo = await screen.findByTestId('settings-echo');
-    expect(echo).toHaveTextContent(`/settings/notifications?incomplete=1&next=${encodeURIComponent('/events/ev-1')}#profile-details`);
+    // `apply=1` reopens the form with the saved draft when the profile page sends the user back (3.1 · 3).
+    expect(echo).toHaveTextContent(`/settings/notifications?incomplete=1&next=${encodeURIComponent('/events/ev-1?apply=1')}#profile-details`);
   });
 
   it('keeps the speaker apply page in place with a notice and navigates only on button click', async () => {

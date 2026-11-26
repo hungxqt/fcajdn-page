@@ -12,6 +12,7 @@ import { startGoogleOAuth } from '../../lib/api';
 import { extractFieldErrors, getOAuthErrorMessage } from '../../lib/errors';
 import { guardImeEnterSubmit, presentAuthError } from '../../lib/formGuards';
 import { redirectToOAuthAuthorizeUrl } from '../../lib/oauthRedirect';
+import { DEFAULT_AFTER_LOGIN_PATH, readNextParam, rememberAuthReturnPath, withNextParam } from '../../lib/redirect';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail, validateName, validatePassword } from '../../lib/validation';
 
@@ -20,6 +21,8 @@ export function RegisterPage() {
   const { register, googleOAuthEnabled } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [googleSubmitting, setGoogleSubmitting] = useState(false);
+  // Read once: the `oauth_error` cleanup below rewrites the query but keeps `next`.
+  const [returnPath] = useState(() => readNextParam(searchParams));
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -63,7 +66,7 @@ export function RegisterPage() {
     try {
       const start = await startGoogleOAuth({
         intent: 'register',
-        redirect_after: '/events',
+        redirect_after: returnPath ?? DEFAULT_AFTER_LOGIN_PATH,
       });
       if (!mountedRef.current) return;
       redirectToOAuthAuthorizeUrl(start.authorize_url);
@@ -108,6 +111,8 @@ export function RegisterPage() {
         password,
         subscribe_event_announcements: subscribe,
       });
+      // The verification e-mail link cannot carry `next`; keep it for the verify page.
+      rememberAuthReturnPath(returnPath);
       if (!mountedRef.current) return;
       setRegisteredEmail(email.trim());
     } catch (err) {
@@ -139,10 +144,10 @@ export function RegisterPage() {
             Open the link in the verification email to activate your account before signing in.
           </Alert>
           <div className="mt-6 flex items-center gap-2">
-            <Link to="/login" className="btn btn-primary">
+            <Link to={withNextParam('/login', returnPath)} className="btn btn-primary">
               Go to sign in
             </Link>
-            <Link to="/verify-email" className="btn btn-secondary">
+            <Link to={withNextParam('/verify-email', returnPath)} className="btn btn-secondary">
               Resend verification email
             </Link>
           </div>
@@ -260,7 +265,7 @@ export function RegisterPage() {
           <div className="text-xs text-subtle">
             Already have an account?{' '}
             <Link
-              to="/login"
+              to={withNextParam('/login', returnPath)}
               className="ui-flex min-h-control-lg ui-items-center font-medium text-primary underline md:min-h-7"
             >
               Sign in now

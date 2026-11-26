@@ -66,7 +66,10 @@ describe('EventsDiscoveryPage', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Spots available' }));
     expect(screen.getByTestId('location')).toHaveTextContent('available=1');
     expect(screen.getByText('No matching events')).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // Format and availability are filtered on the loaded rows; only `q` goes to the API.
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const searched = new URL(String(fetchMock.mock.calls[1]?.[0]), 'http://localhost');
+    expect(searched.searchParams.get('q')).toBe('serverless');
   });
 
   it('maps legacy CFP links to the checkbox and past/cancelled links to All events', async () => {
@@ -138,20 +141,102 @@ describe('EventsDiscoveryPage', () => {
     await waitFor(() => expect(screen.getByPlaceholderText('Search by name or location…')).toHaveValue('cloud'));
   });
 
-  it('fetches pages 1 through n on a page deep link and load-more exposes all rows', async () => {
+  it('fetches pages one after another on a page deep link and load-more fetches only the next page', async () => {
+    const requested: number[] = [];
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const requestedPage = Number(new URL(String(input), 'http://localhost').searchParams.get('page'));
+      requested.push(requestedPage);
       return response([makeEvent({ id: `event-${requestedPage}`, title: `Sự kiện trang ${requestedPage}` })], requestedPage, 3);
     });
     render(<MemoryRouter initialEntries={['/events?page=2']}><Routes><Route path="/events" element={<><EventsDiscoveryPage /><LocationProbe /></>} /></Routes></MemoryRouter>);
-    expect(await screen.findByText('Sự kiện trang 1')).toBeInTheDocument();
-    expect(screen.getByText('Sự kiện trang 2')).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText('Sự kiện trang 2')).toBeInTheDocument();
+    expect(screen.getByText('Sự kiện trang 1')).toBeInTheDocument();
+    expect(requested).toEqual([1, 2]);
     fireEvent.click(screen.getByRole('button', { name: 'Load more events' }));
     expect(screen.getByTestId('location')).toHaveTextContent('page=3');
     expect(await screen.findByText('Sự kiện trang 3')).toBeInTheDocument();
     expect(screen.getByText('Sự kiện trang 1')).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+    // BUG-05: load more appends one page instead of refetching pages 1..n.
+    expect(requested).toEqual([1, 2, 3]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole('button', { name: 'Load more events' })).not.toBeInTheDocument();
+  });
+
+  it('round 2: Back to a smaller page shows only the pages in the URL, Forward shows them again without refetching', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const requestedPage = Number(new URL(String(input), 'http://localhost').searchParams.get('page'));
+      return response([makeEvent({ id: `event-${requestedPage}`, title: `Sự kiện trang ${requestedPage}` })], requestedPage, 3);
+    });
+    render(<MemoryRouter initialEntries={['/events']}><Routes><Route path="/events" element={<><EventsDiscoveryPage /><LocationProbe /></>} /></Routes></MemoryRouter>);
+    expect(await screen.findByText('Sự kiện trang 1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Load more events' }));
+    expect(await screen.findByText('Sự kiện trang 2')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Load more events' })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Load more events' }));
+    expect(await screen.findByText('Sự kiện trang 3')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    fireEvent.click(screen.getByText('Back'));
+    fireEvent.click(screen.getByText('Back'));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^$/));
+    expect(screen.getByText('Sự kiện trang 1')).toBeInTheDocument();
+    expect(screen.queryByText('Sự kiện trang 2')).not.toBeInTheDocument();
+    expect(screen.queryByText('Sự kiện trang 3')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Load more events' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Forward'));
+    fireEvent.click(screen.getByText('Forward'));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('page=3'));
+    expect(screen.getByText('Sự kiện trang 2')).toBeInTheDocument();
+    expect(screen.getByText('Sự kiện trang 3')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('caps a large ?page=N deep link and never sends parallel page requests', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      const requestedPage = Number(new URL(String(input), 'http://localhost').searchParams.get('page'));
+      await Promise.resolve();
+      inFlight -= 1;
+      return response([makeEvent({ id: `event-${requestedPage}`, title: `Trang ${requestedPage}` })], requestedPage, 500);
+    });
+    render(<MemoryRouter initialEntries={['/events?page=500']}><Routes><Route path="/events" element={<EventsDiscoveryPage />} /></Routes></MemoryRouter>);
+    expect(await screen.findByText('Trang 3')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Load more events' })).not.toBeDisabled());
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(maxInFlight).toBe(1);
+  });
+
+  it('sends the search text to the API as q instead of filtering loaded pages', async () => {
+    const queries: Array<string | null> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const q = new URL(String(input), 'http://localhost').searchParams.get('q');
+      queries.push(q);
+      // The API matches "da nang" to "Đà Nẵng" (f_vn_fold); the page must not filter the reply again.
+      return response(q ? [makeEvent({ id: 'match', title: 'Cloud Day Đà Nẵng' })] : [makeEvent({ id: 'other', title: 'Serverless Online' })], 1, q ? 1 : 4);
+    });
+    render(<MemoryRouter initialEntries={['/events']}><Routes><Route path="/events" element={<><EventsDiscoveryPage /><LocationProbe /></>} /></Routes></MemoryRouter>);
+    expect(await screen.findByText('Serverless Online')).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('Search by name or location…'), { target: { value: 'da nang' } });
+    expect(await screen.findByText('Cloud Day Đà Nẵng')).toBeInTheDocument();
+    expect(queries).toContain('da nang');
+    expect(queries[0]).toBeNull();
+    // A one-character query is too short for the API (2..100) and is not sent.
+    fireEvent.change(screen.getByPlaceholderText('Search by name or location…'), { target: { value: 'd' } });
+    await waitFor(() => expect(queries.at(-1)).toBeNull());
+  });
+
+  it('keeps Load more visible when the loaded pages have no match for the client-side filters', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const requestedPage = Number(new URL(String(input), 'http://localhost').searchParams.get('page'));
+      return response([makeEvent({ id: `p-${requestedPage}`, title: `Offline ${requestedPage}` })], requestedPage, 2);
+    });
+    render(<MemoryRouter initialEntries={['/events?location_type=online']}><Routes><Route path="/events" element={<EventsDiscoveryPage />} /></Routes></MemoryRouter>);
+    expect(await screen.findByText('No matching events')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Load more events' })).toBeInTheDocument();
   });
 
   it('hides list filters when loading the event list fails', async () => {

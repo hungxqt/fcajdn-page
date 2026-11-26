@@ -18,6 +18,7 @@ import {
 import { extractFieldErrors, getOAuthErrorMessage } from '../../lib/errors';
 import { createClientAttemptId, guardImeEnterSubmit, presentAuthError } from '../../lib/formGuards';
 import { redirectToOAuthAuthorizeUrl } from '../../lib/oauthRedirect';
+import { DEFAULT_AFTER_LOGIN_PATH, readNextParam, safeReturnPath, withNextParam } from '../../lib/redirect';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail } from '../../lib/validation';
 import {
@@ -27,68 +28,6 @@ import {
   serializeCredentialToJSON,
   type PasskeyCapabilities,
 } from '../../lib/webauthn';
-
-const ALLOWED_REDIRECT_EXACT = new Set([
-  '/',
-  '/events',
-  '/calendar',
-  '/topics',
-  '/speaker-apply',
-  '/my/events',
-  '/my/registrations',
-  '/my/submissions',
-  '/my/engagement',
-  '/me',
-  '/notifications',
-  '/settings/notifications',
-  '/privacy',
-  '/terms',
-]);
-
-const ALLOWED_REDIRECT_PREFIXES = ['/events/', '/me/', '/admin', '/my/'];
-
-function sanitizeRedirectTarget(raw: unknown): string {
-  if (typeof raw !== 'string') return '/events';
-  const trimmed = raw.trim();
-  if (
-    !trimmed.startsWith('/') ||
-    trimmed.startsWith('//') ||
-    trimmed.includes('\\') ||
-    trimmed.includes('#')
-  ) {
-    return '/events';
-  }
-  const hasControlChar = Array.from(trimmed).some((ch) => {
-    const code = ch.charCodeAt(0);
-    return code < 0x20 || code === 0x7f;
-  });
-  if (hasControlChar || trimmed.length > 256) {
-    return '/events';
-  }
-  const qIdx = trimmed.indexOf('?');
-  const pathOnly = qIdx === -1 ? trimmed : trimmed.slice(0, qIdx);
-  if (
-    !(
-      ALLOWED_REDIRECT_EXACT.has(pathOnly) ||
-      ALLOWED_REDIRECT_PREFIXES.some((prefix) => pathOnly.startsWith(prefix))
-    )
-  ) {
-    return '/events';
-  }
-  if (qIdx !== -1) {
-    const queryLower = trimmed.slice(qIdx + 1).toLowerCase();
-    for (const forbidden of [
-      'token=',
-      'code=',
-      'state=',
-      'mfa_challenge_token=',
-      'oauth_error=',
-    ]) {
-      if (queryLower.includes(forbidden)) return '/events';
-    }
-  }
-  return trimmed;
-}
 
 interface LoginErrorBanner {
   tone: 'warning' | 'destructive';
@@ -114,8 +53,10 @@ export function LoginPage() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const navState = location.state as { from?: string; accountDeactivated?: boolean } | null;
-  const nextQueryTarget = searchParams.get('next');
-  const redirectTarget = sanitizeRedirectTarget(navState?.from ?? nextQueryTarget);
+  // Guards pass `state.from`; public links, the bottom bar and the Google MFA callback
+  // (`/login?mfa=pending&next=…`) pass `?next=`. One sanitizer: `lib/redirect.ts`.
+  const returnPath = safeReturnPath(navState?.from) ?? readNextParam(searchParams);
+  const redirectTarget = returnPath ?? DEFAULT_AFTER_LOGIN_PATH;
   const showDeactivatedBanner = Boolean(navState?.accountDeactivated || deactivatedReason);
 
   const [email, setEmail] = useState('');
@@ -867,7 +808,7 @@ export function LoginPage() {
                 Forgot password?
               </Link>
               <Link
-                to="/register"
+                to={withNextParam('/register', returnPath)}
                 className="ui-flex min-h-control-lg ui-items-center text-muted underline md:min-h-7"
               >
                 Need an account? Register

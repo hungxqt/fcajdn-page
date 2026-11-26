@@ -4875,6 +4875,7 @@ Khác với bản diễn đạt trước (`404` khi không có outbox): `404` s�
 | 409 | `cancellation_window_closed` | Hủy `registered` khi `now >= starts_at` |
 | 409 | `event_not_open_for_registration` | Event đã `cancelled` hoặc `completed` (`errors.reason`) |
 | 409 | `registration_not_active` | Bản ghi `rejected` đã được báo (`errors.status`) |
+| 409 | `attendee_already_checked_in` | Người tham dự đã check-in (BUG-03); hàng giữ nguyên `registered` |
 | 503 | `service_unavailable` | Lock timeout |
 
 #### 8.7.3. `GET /api/v1/me/registrations` (API-18) và `GET /api/v1/me/registrations/{registration_id}` (API-19)
@@ -5009,6 +5010,7 @@ Không body. Chủ đơn rút đơn `pending`, `revision_requested` hoặc `appr
 | 409 | `submission_not_pending` | Đơn đã `rejected` (`errors.status = "rejected"`) |
 | 409 | `event_not_open_for_speaker_applications` | Event `cancelled` hoặc `completed` (`errors.reason`) |
 | 409 | `withdrawal_window_closed` | `now >= starts_at` |
+| 409 | `attendee_already_checked_in` | Diễn giả đã check-in (BUG-03); đơn giữ nguyên |
 | 503 | `service_unavailable` | Lock timeout |
 
 Rút đơn `approved` giảm `approved_speaker_count` (guarded) trong cùng transaction và đưa Speaker ra khỏi chương trình công khai. Tệp của đơn đã rút được lên lịch xóa sau `ended_file_retention_days` (11.18).

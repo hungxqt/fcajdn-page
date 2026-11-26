@@ -8,13 +8,15 @@ import { useRateLimitCooldown } from '../../hooks/useRateLimitCooldown';
 import { apiFetch } from '../../lib/api';
 import { extractFieldErrors } from '../../lib/errors';
 import { guardImeEnterSubmit, presentAuthError } from '../../lib/formGuards';
+import { removeQueryParamFromAddressBar } from '../../lib/redirect';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validatePassword } from '../../lib/validation';
 
 export function ResetPasswordPage() {
   useDocumentTitle('Reset password');
   const [searchParams] = useSearchParams();
-  const tokenFromUrl = searchParams.get('token')?.trim() ?? '';
+  // Read once: the token is removed from the address bar right after (BUG-12).
+  const [tokenFromUrl] = useState(() => searchParams.get('token')?.trim() ?? '');
 
   const [token, setToken] = useState(tokenFromUrl);
   const [password, setPassword] = useState('');
@@ -38,6 +40,10 @@ export function ResetPasswordPage() {
       submitGuardRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (tokenFromUrl) removeQueryParamFromAddressBar('token');
+  }, [tokenFromUrl]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();

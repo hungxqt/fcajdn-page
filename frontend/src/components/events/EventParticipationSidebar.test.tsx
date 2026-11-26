@@ -50,7 +50,7 @@ function renderSidebar(speakerParticipation: ViewerParticipationView | null, las
     <MemoryRouter>
       <EventParticipationSidebar
         event={event} user={user} locationPathWithSearch="/events/event-1" canExportIcs={false}
-        downloadingIcs={false} isPublished canAttend canSpeak={false} actionBusy={false}
+        downloadingIcs={false} canCancel canAttend canSpeak={false} actionBusy={false}
         attendee={null} speaker={speakerParticipation} lastClosedReg={lastClosedReg}
         onDownloadIcs={vi.fn()} onOpenApplyModal={vi.fn()} onCancelAttendee={vi.fn()}
       />
@@ -89,7 +89,7 @@ describe('EventParticipationSidebar speaker conversion', () => {
 });
 
 describe('EventParticipationSidebar ticket entry', () => {
-  function renderWithAttendee(status: string, canAttend = false) {
+  function renderWithAttendee(status: string, canAttend = false, canCancel = true) {
     const attendee: ViewerParticipationView = {
       type: 'attendee',
       status: status as ViewerParticipationView['status'],
@@ -103,7 +103,7 @@ describe('EventParticipationSidebar ticket entry', () => {
       <MemoryRouter>
         <EventParticipationSidebar
           event={event} user={user} locationPathWithSearch="/events/event-1" canExportIcs={false}
-          downloadingIcs={false} isPublished canAttend={canAttend} canSpeak={false} actionBusy={false}
+          downloadingIcs={false} canCancel={canCancel} canAttend={canAttend} canSpeak={false} actionBusy={false}
           attendee={attendee} speaker={null} lastClosedReg={null}
           onDownloadIcs={vi.fn()} onOpenApplyModal={vi.fn()} onCancelAttendee={vi.fn()}
         />
@@ -115,6 +115,30 @@ describe('EventParticipationSidebar ticket entry', () => {
     renderWithAttendee('registered');
     expect(screen.getByRole('link', { name: 'View ticket' }).getAttribute('href')).toBe('/me/events/event-1#ticket');
     expect(screen.queryByRole('link', { name: 'View attendee ticket' })).toBeNull();
+  });
+
+  it('hides Cancel registration when cancelling is not allowed (started or checked in)', () => {
+    const view = renderWithAttendee('registered', false, true);
+    expect(screen.getByRole('button', { name: 'Cancel registration' })).toBeTruthy();
+    view.unmount();
+    renderWithAttendee('registered', false, false);
+    expect(screen.queryByRole('button', { name: 'Cancel registration' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'View ticket' })).toBeTruthy();
+  });
+
+  it('sends a guest to /login with next set to the event page', () => {
+    render(
+      <MemoryRouter>
+        <EventParticipationSidebar
+          event={event} user={null} locationPathWithSearch="/events/event-1?tab=x" canExportIcs={false}
+          downloadingIcs={false} canCancel canAttend canSpeak={false} actionBusy={false}
+          attendee={null} speaker={null} lastClosedReg={null}
+          onDownloadIcs={vi.fn()} onOpenApplyModal={vi.fn()} onCancelAttendee={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: 'Sign in to participate' }).getAttribute('href'))
+      .toBe('/login?next=%2Fevents%2Fevent-1%3Ftab%3Dx');
   });
 
   it('shows no ticket link while the application is pending', () => {

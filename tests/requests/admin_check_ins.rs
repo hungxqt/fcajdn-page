@@ -340,12 +340,16 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
             .await;
         assert_eq!(spk_ci.status_code(), 201);
 
-        // Speaker withdraws AFTER checking in: historical attendance and role MUST remain in API-72!
+        // A checked-in speaker cannot withdraw (BUG-03); attendance and role remain in API-72.
         let wd = request
             .post(&format!("/api/v1/me/speaker-submissions/{sub_id}/withdraw"))
             .with_session(&spk_tok)
             .await;
-        assert_eq!(wd.status_code(), 200);
+        assert_eq!(wd.status_code(), 409);
+        assert_eq!(
+            json_body(&wd.text())["error"],
+            "attendee_already_checked_in"
+        );
 
         // Default GET (default page_size = 20, ordered newest first):
         let hist_resp = request

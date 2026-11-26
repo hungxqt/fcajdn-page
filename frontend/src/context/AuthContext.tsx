@@ -31,6 +31,7 @@ import {
 import { getFriendlyErrorMessage } from '../lib/errors';
 import { isAbortError } from '../lib/httpRetry';
 import { purgeLegacyAuthStorage } from '../lib/storage';
+import { clearAllRegistrationDrafts } from '../lib/registrationDraft';
 import type {
   LoginFlowOutcome,
   LoginOutcomeResponse,
@@ -160,6 +161,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const applyUserState = useCallback((nextUser: UserView | null) => {
+    // Registration drafts belong to one account: drop them when the session ends or changes owner.
+    if (userRef.current && userRef.current.id !== nextUser?.id) clearAllRegistrationDrafts();
     const prevAvatarId = userRef.current?.avatar?.id;
     const nextAvatarId = nextUser?.avatar?.id;
     if (prevAvatarId && prevAvatarId !== nextAvatarId) {
@@ -208,6 +211,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearAvatarCache();
     clearPendingAvatarAttempt();
     triggerOfflineCheckInClear();
+    clearAllRegistrationDrafts();
     updateSessionError(null);
     applyUserState(null);
   }, [applyUserState, cancelPendingMeFetch, updateSessionError]);

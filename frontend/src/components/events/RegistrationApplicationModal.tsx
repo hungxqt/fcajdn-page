@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
@@ -12,15 +12,17 @@ import {
   validateRegistrationReason,
 } from '../../lib/validation';
 import { ProfileIncompleteNotice } from './ProfileIncompleteNotice';
+import { loadRegistrationDraft, saveRegistrationDraft, type RegistrationAnswerDraft } from '../../lib/registrationDraft';
 import type { IntakeAnswerInput, IntakeQuestionView, UserView } from '../../types/api';
 
-type AnswerDraftValue = string | string[] | boolean;
+type AnswerDraftValue = RegistrationAnswerDraft;
 
 export function RegistrationApplicationModal({
   open,
   eventTitle,
   user,
   questions = [],
+  draftKey,
   isReapply = false,
   notice = null,
   missingProfileItems = null,
@@ -35,9 +37,11 @@ export function RegistrationApplicationModal({
   eventTitle: string;
   user: UserView;
   questions?: IntakeQuestionView[];
+  /** Event id: the reason and answers are kept as a draft per user and event in `sessionStorage`. */
+  draftKey?: string;
   isReapply?: boolean;
   notice?: string | null;
-  /** Set when the API reported `profile_incomplete`: shows the profile notice instead of navigating away. */
+  /** Missing profile items (from the signed-in profile or a `profile_incomplete` reply): shows the notice instead of navigating away. */
   missingProfileItems?: string[] | null;
   onUpdateProfile?: () => void;
   submitting: boolean;
@@ -46,9 +50,14 @@ export function RegistrationApplicationModal({
   onClose: () => void;
   onSubmit: (payload: { reason: string; answers: IntakeAnswerInput[] }) => Promise<void> | void;
 }) {
-  const [reason, setReason] = useState('');
+  const [initialDraft] = useState(() => (draftKey ? loadRegistrationDraft(user.id, draftKey) : null));
+  const [reason, setReason] = useState(initialDraft?.reason ?? '');
   const [reasonTouched, setReasonTouched] = useState(false);
-  const [answersById, setAnswersById] = useState<Record<string, AnswerDraftValue>>({});
+  const [answersById, setAnswersById] = useState<Record<string, AnswerDraftValue>>(initialDraft?.answers ?? {});
+
+  useEffect(() => {
+    if (draftKey) saveRegistrationDraft(user.id, draftKey, { reason, answers: answersById });
+  }, [draftKey, user.id, reason, answersById]);
   const [localError, setLocalError] = useState<string | null>(null);
   const [localAnswerErrors, setLocalAnswerErrors] = useState<Record<string, string>>({});
 
