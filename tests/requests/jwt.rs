@@ -759,15 +759,16 @@ async fn optional_user_is_a_guest_without_cookie_or_with_an_invalid_session() {
     assert_eq!(revoked.status_code(), 200);
     assert_eq!(json_body(&revoked.text()), json!({"guest": true}));
 
-    // A suspended account is treated as a guest.
+    // A valid session for a suspended account receives the account status error.
     let active_sess = create_session_for_user(&ctx, &user).await;
     let mut am = reload(&ctx, user.id).await.into_active_model();
     am.status = Set("suspended".to_string());
     am.status_reason = Set(Some("test".to_string()));
     am.update(&ctx.db).await.unwrap();
     let suspended = server.get("/viewer").with_session(&active_sess).await;
-    assert_eq!(suspended.status_code(), 200);
-    assert_eq!(json_body(&suspended.text()), json!({"guest": true}));
+    assert_eq!(suspended.status_code(), 403);
+    assert_eq!(json_body(&suspended.text())["error"], "account_suspended");
+    assert!(suspended.maybe_header(header::SET_COOKIE).is_none());
 }
 
 #[tokio::test]
