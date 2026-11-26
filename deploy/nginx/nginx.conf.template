@@ -27,6 +27,13 @@ map $upstream_http_content_type $assets_cache_control {
     ~*^text/html "no-store";
     ""           "";
 }
+# Preserve app cache policy (including BIMI), and give unversioned media without a
+# policy a one-hour lifetime. Missing files can fall back to the SPA HTML.
+map "$upstream_http_cache_control:$upstream_http_content_type" $public_media_cache_control {
+    default             "";
+    ~*^:(image|video)/  "public, max-age=3600";
+    ~*^:text/html       "no-store";
+}
 # `info` is below the error_log threshold: a rate-limited request is not logged with its request line
 # (which would carry the query string, 11.13). The access log still records every 429.
 limit_req_log_level info;
@@ -299,6 +306,13 @@ server {
         proxy_pass http://api_upstream;
     }
 
+    # Event banner downloads carry the app's visibility-specific cache policy and ETag.
+    location ~ ^/api/v1/events/[^/]+/banner/[^/]+$ {
+        limit_req zone=api burst=${PROXY_API_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        proxy_pass http://api_upstream;
+    }
+
     # Public speaker avatar binary (`API-111`): omit api-headers.conf so app's own
     # `Cache-Control: public, max-age=86400, immutable` on 200 OK (and `no-store` on errors) passes through.
     location ~ ^/api/v1/speakers/[^/]+/avatar/[^/]+$ {
@@ -336,6 +350,20 @@ server {
     # Optional opt-in MinIO bucket path proxy (rendered by 45-minio-routes.sh when
     # PROXY_MINIO_PATH_BUCKET is set; empty otherwise).
     include /etc/nginx/conf.d/minio-path.inc;
+
+    # Public assets from the current app release, with their own rate limit.
+    location ~ ^/(media|brand)/ {
+        limit_req zone=static burst=${PROXY_STATIC_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        add_header Strict-Transport-Security "max-age=15552000; includeSubDomains" always;
+        add_header Cache-Control $public_media_cache_control;
+        gzip on;
+        gzip_vary on;
+        gzip_proxied any;
+        gzip_min_length 256;
+        gzip_types image/svg+xml;
+        proxy_pass http://api_upstream;
+    }
 
     # Vite hashed bundles: dedicated rate-limit bucket, gzip (including text/javascript emitted by
     # tower-http/mime_guess), single HSTS header (matching api-headers.conf), and 2xx-only
