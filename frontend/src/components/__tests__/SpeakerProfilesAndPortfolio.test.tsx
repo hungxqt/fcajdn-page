@@ -31,6 +31,7 @@ const BASE_USER: UserView = {
   pending_email_change: null,
   avatar_version: '2',
   avatar: null,
+  has_password: true,
   mfa_enabled: false,
   mfa_enabled_at: null,
   headline: 'Principal Systems Engineer',

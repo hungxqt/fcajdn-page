@@ -46,6 +46,7 @@ impl FromStr for EventKind {
 pub enum VerificationMethod {
     EmailLink,
     AdminManual,
+    GoogleOauth,
 }
 
 impl VerificationMethod {
@@ -54,6 +55,7 @@ impl VerificationMethod {
         match self {
             Self::EmailLink => "email_link",
             Self::AdminManual => "admin_manual",
+            Self::GoogleOauth => "google_oauth",
         }
     }
 }
@@ -65,6 +67,7 @@ impl FromStr for VerificationMethod {
         match s {
             "email_link" => Ok(Self::EmailLink),
             "admin_manual" => Ok(Self::AdminManual),
+            "google_oauth" => Ok(Self::GoogleOauth),
             other => Err(AppError::Internal(format!(
                 "unknown account verification method: {other}"
             ))),
@@ -78,6 +81,7 @@ pub enum VerificationSource {
     EstablishEmailOwnership,
     EmailChange,
     AdminManual,
+    GoogleOauth,
 }
 
 impl VerificationSource {
@@ -88,6 +92,7 @@ impl VerificationSource {
             Self::EstablishEmailOwnership => "establish_email_ownership",
             Self::EmailChange => "email_change",
             Self::AdminManual => "admin_manual",
+            Self::GoogleOauth => "google_oauth",
         }
     }
 }
@@ -101,6 +106,7 @@ impl FromStr for VerificationSource {
             "establish_email_ownership" => Ok(Self::EstablishEmailOwnership),
             "email_change" => Ok(Self::EmailChange),
             "admin_manual" => Ok(Self::AdminManual),
+            "google_oauth" => Ok(Self::GoogleOauth),
             other => Err(AppError::Internal(format!(
                 "unknown account verification source: {other}"
             ))),

@@ -146,6 +146,28 @@ pub fn attach_clear_session_cookie(
     Ok(())
 }
 
+/// Clear a cookie on the response only if the client sent it on `req_headers`.
+///
+/// # Errors
+/// Returns `AppError::Internal` if header construction fails.
+pub fn attach_clear_cookie_if_present(
+    response: &mut Response,
+    req_headers: &HeaderMap,
+    cookie_name: &str,
+    settings: &AuthSessionSettings,
+) -> Result<(), AppError> {
+    if !matches!(read_cookie(req_headers, cookie_name), Ok(None)) {
+        let clear = build_clear_cookie(
+            cookie_name,
+            &settings.cookie_path,
+            settings.cookie_secure,
+            settings.cookie_same_site,
+        )?;
+        response.headers_mut().append(header::SET_COOKIE, clear);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

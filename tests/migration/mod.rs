@@ -5,6 +5,7 @@ pub mod tc_mig_auth_resilience;
 pub mod tc_mig_curated_phase1;
 pub mod tc_mig_curated_phase2;
 pub mod tc_mig_feedback;
+pub mod tc_mig_google_oidc;
 pub mod tc_mig_v110;
 pub mod tc_mig_v17;
 pub mod tc_mig_v18;

@@ -14,6 +14,7 @@ export interface BootstrapAuthResult {
   user: UserView | null;
   csrf_token: string;
   attempt_matched?: boolean;
+  google_oauth_enabled?: boolean;
   mfa_pending?: boolean;
   fromLegacyFallback?: boolean;
 }
@@ -341,6 +342,8 @@ async function fetchBootstrapInternal(
       csrf_token: data.csrf_token,
       attempt_matched:
         typeof data.attempt_matched === 'boolean' ? data.attempt_matched : undefined,
+      google_oauth_enabled:
+        typeof data.google_oauth_enabled === 'boolean' ? data.google_oauth_enabled : undefined,
       mfa_pending: typeof data.mfa_pending === 'boolean' ? data.mfa_pending : undefined,
     };
   } catch (err) {

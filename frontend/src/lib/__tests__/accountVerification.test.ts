@@ -32,6 +32,7 @@ describe('accountVerification helpers', () => {
     expect(formatVerificationMethodLabel('email_link', false)).toBe('Not verified');
     expect(formatVerificationMethodLabel('email_link', true)).toBe('Via email link');
     expect(formatVerificationMethodLabel('admin_manual', true)).toBe('Manually by admin');
+    expect(formatVerificationMethodLabel('google_oauth', true)).toBe('Via Google Sign-In');
     expect(formatVerificationMethodLabel(null, true)).toBe('Unknown (legacy data)');
     expect(formatAuditSourceLabel('verify_email')).toContain('verify_email');
     expect(formatAuditSourceLabel('establish_email_ownership')).toContain('establish_email_ownership');

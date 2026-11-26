@@ -4,6 +4,7 @@
 
 pub mod fake_smtp;
 pub mod log_capture;
+pub mod mock_oidc;
 pub mod queue_harness;
 pub mod testkit;
 
@@ -76,7 +77,7 @@ async fn insert_user(
     let now = Utc::now().fixed_offset();
     profile(users::ActiveModel {
         email: Set(email.to_string()),
-        password: Set(hash::hash_password(password).expect("hash password")),
+        password: Set(Some(hash::hash_password(password).expect("hash password"))),
         name: Set("Test User".to_string()),
         role: Set("user".to_string()),
         status: Set("active".to_string()),
@@ -99,7 +100,7 @@ pub async fn create_manual_verified_user(
     let now = Utc::now().fixed_offset();
     with_complete_profile(users::ActiveModel {
         email: Set(email.to_string()),
-        password: Set(hash::hash_password(password).expect("hash password")),
+        password: Set(Some(hash::hash_password(password).expect("hash password"))),
         name: Set("Manual User".to_string()),
         role: Set("user".to_string()),
         status: Set("active".to_string()),
@@ -122,7 +123,7 @@ pub async fn create_legacy_verified_user(
     let now = Utc::now().fixed_offset();
     with_complete_profile(users::ActiveModel {
         email: Set(email.to_string()),
-        password: Set(hash::hash_password(password).expect("hash password")),
+        password: Set(Some(hash::hash_password(password).expect("hash password"))),
         name: Set("Legacy User".to_string()),
         role: Set("user".to_string()),
         status: Set("active".to_string()),

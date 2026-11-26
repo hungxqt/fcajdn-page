@@ -1140,12 +1140,19 @@ pub fn render_sitemap_xml(frontend_url: &str, events: &[SitemapEventRow]) -> Str
     let base = base.trim().trim_end_matches('/');
     let escaped_home_loc = escape_xml(&format!("{base}/"));
     let escaped_events_loc = escape_xml(&format!("{base}/events"));
+    let escaped_privacy_loc = escape_xml(&format!("{base}/privacy"));
+    let escaped_terms_loc = escape_xml(&format!("{base}/terms"));
     let max_updated = events.iter().map(|e| e.updated_at).max();
 
-    let mut xml = String::with_capacity(320 + events.len() * 160);
+    let mut xml = String::with_capacity(512 + events.len() * 160);
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     xml.push_str("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
-    for loc in [&escaped_home_loc, &escaped_events_loc] {
+    for loc in [
+        &escaped_home_loc,
+        &escaped_events_loc,
+        &escaped_privacy_loc,
+        &escaped_terms_loc,
+    ] {
         xml.push_str("  <url>\n");
         xml.push_str(&format!("    <loc>{loc}</loc>\n"));
         if let Some(latest) = max_updated {
@@ -1426,6 +1433,8 @@ let pool = connect();
         assert!(xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"));
         assert!(xml.contains("&amp;b=&quot;2&quot;&apos;&lt;3&gt;/</loc>"));
         assert!(xml.contains("&amp;b=&quot;2&quot;&apos;&lt;3&gt;/events</loc>"));
+        assert!(xml.contains("&amp;b=&quot;2&quot;&apos;&lt;3&gt;/privacy</loc>"));
+        assert!(xml.contains("&amp;b=&quot;2&quot;&apos;&lt;3&gt;/terms</loc>"));
         assert!(xml.contains("<lastmod>2026-11-18T12:30:00Z</lastmod>"));
         assert!(!xml.contains('\u{0007}'));
     }

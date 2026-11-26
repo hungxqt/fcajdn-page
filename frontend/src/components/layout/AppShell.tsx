@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import AdminLayout from './admin/AdminLayout';
 import { MobileBottomNav } from './MobileBottomNav';
+import { SiteFooter } from './SiteFooter';
 import { SkipLink } from './SkipLink';
 import { TopNav } from './TopNav';
 
@@ -29,6 +30,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       >
         {inAdminArea ? <AdminLayout>{children}</AdminLayout> : children}
       </main>
+      <SiteFooter />
       <MobileBottomNav />
     </div>
   );

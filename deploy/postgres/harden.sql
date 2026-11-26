@@ -131,6 +131,16 @@ GRANT USAGE, SELECT ON SEQUENCE user_event_recaps_id_seq TO app_runtime;
 
 GRANT SELECT, INSERT, DELETE ON user_ui_hint_dismissals TO app_runtime;
 
+GRANT SELECT, INSERT, UPDATE ON user_oauth_identities TO app_runtime;
+REVOKE DELETE ON user_oauth_identities FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE user_oauth_identities_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON oauth_transactions TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE oauth_transactions_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON user_step_up_proofs TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE user_step_up_proofs_id_seq TO app_runtime;
+
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;
 

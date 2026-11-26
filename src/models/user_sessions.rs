@@ -24,11 +24,16 @@ pub const REASON_ACCOUNT_SUSPENDED: &str = "account_suspended";
 pub const REASON_ROLE_CHANGED: &str = "role_changed";
 pub const REASON_MFA_ENABLED: &str = "mfa_enabled";
 pub const REASON_MFA_DISABLED: &str = "mfa_disabled";
+pub const REASON_OAUTH_UNLINKED: &str = "oauth_unlinked";
+pub const REASON_PASSWORD_REMOVED: &str = "password_removed";
+pub const REASON_PASSWORD_SET: &str = "password_set";
 pub const REASON_REVOKED_BY_USER: &str = "revoked_by_user";
 
 pub const AUTH_METHOD_PASSWORD: &str = "password";
 pub const AUTH_METHOD_PASSWORD_MFA: &str = "password_mfa";
 pub const AUTH_METHOD_PASSKEY: &str = "passkey";
+pub const AUTH_METHOD_GOOGLE_OAUTH: &str = "google_oauth";
+pub const AUTH_METHOD_GOOGLE_OAUTH_MFA: &str = "google_oauth_mfa";
 
 pub const CLEANUP_BATCH_SIZE: i64 = 500;
 

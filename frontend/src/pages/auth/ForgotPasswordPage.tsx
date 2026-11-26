@@ -81,6 +81,10 @@ export function ForgotPasswordPage() {
       <Card>
         <h1 className="page-title text-2xl!">Forgot password</h1>
         <p className="page-subtitle">Enter your email to receive password reset instructions.</p>
+        <p className="mt-2 text-xs text-muted-foreground">
+          Signed up with Google and never set a password? Sign in with Google first, then add a
+          password from Account settings.
+        </p>
 
         {submitted ? (
           <>

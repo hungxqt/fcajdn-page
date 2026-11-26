@@ -30,6 +30,7 @@ export function formatVerificationMethodLabel(
   if (!verified) return 'Not verified';
   if (method === 'email_link') return 'Via email link';
   if (method === 'admin_manual') return 'Manually by admin';
+  if (method === 'google_oauth') return 'Via Google Sign-In';
   if (method == null) return 'Unknown (legacy data)';
   return method;
 }
@@ -44,6 +45,8 @@ export function formatAuditSourceLabel(source: string): string {
       return 'Verified email change (email_change)';
     case 'admin_manual':
       return 'Manual admin verification (admin_manual)';
+    case 'google_oauth':
+      return 'Verified Google identity (google_oauth)';
     default:
       return source;
   }

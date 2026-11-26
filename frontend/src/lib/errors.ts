@@ -480,6 +480,7 @@ export function getFriendlyErrorMessage(err: unknown): string {
     }
     const contextual = getContextualErrorMessage(err);
     if (contextual) return contextual;
+    if (API_ERROR_CODE_MESSAGES[err.code]) return API_ERROR_CODE_MESSAGES[err.code];
     if (ERROR_MESSAGES[err.code]) return ERROR_MESSAGES[err.code];
     return GENERIC_ERROR_MESSAGE;
   }
@@ -565,4 +566,91 @@ export function extractFieldErrors(err: unknown): Record<string, string> {
     }
   }
   return result;
+}
+
+export type StepUpAllowedMethod = 'password' | 'passkey' | 'google_oauth';
+
+const OAUTH_QUERY_ERROR_MESSAGES: Record<string, string> = {
+  cancelled: 'Google sign-in was cancelled. No changes were made to your account.',
+  invalid_state: 'Your Google sign-in session expired or is invalid. Please try again.',
+  binding_mismatch:
+    'For your security, Google sign-in must start and finish in the same browser window.',
+  session_changed:
+    'Your active session changed while authenticating with Google. Please try again.',
+  exchange_failed: 'Could not complete sign-in with Google. Please try again.',
+  provider_unavailable: 'Google Sign-In is temporarily unavailable. Please try again shortly.',
+  email_not_verified:
+    'Your Google account does not have a verified primary email address required for sign-in.',
+  token_invalid: 'Google authentication could not be verified. Please try again.',
+  link_required:
+    'An account with that email already exists. Sign in with your existing method first, then link Google in Account settings.',
+  already_linked: 'That Google account is already linked to another user.',
+  subject_mismatch:
+    'You authenticated with a different Google account than the one linked to this profile.',
+  account_suspended: 'This account has been suspended and cannot sign in.',
+  account_deactivated: 'This account has been deactivated and cannot sign in.',
+  account_locked:
+    'This account is temporarily locked after multiple failed authentication attempts. Please try again later.',
+  provider_disabled: 'Google Sign-In is currently disabled on this platform.',
+};
+
+const API_ERROR_CODE_MESSAGES: Record<string, string> = {
+  oauth_provider_disabled: 'Google Sign-In is currently disabled on this platform.',
+  oauth_state_invalid: 'Your Google sign-in request expired or was already used. Please try again.',
+  oauth_binding_mismatch:
+    'For your security, Google OAuth must complete in the same browser session where it started.',
+  oauth_token_invalid: 'Could not verify the response from Google. Please try again.',
+  oauth_email_not_verified:
+    'Your Google account email must be verified before linking or signing in.',
+  oauth_identity_already_linked:
+    'This Google account or another Google identity is already linked.',
+  oauth_account_link_required:
+    'An account with this email already exists. Sign in first, then link Google from Account settings.',
+  oauth_identity_not_linked: 'No Google account is linked to your profile.',
+  last_credential_protected:
+    'You cannot remove your only remaining sign-in method. Add another authentication method first.',
+  password_already_set:
+    'A local password is already configured. Use Change password to update it.',
+  password_not_set: 'This account does not have a local password yet.',
+  step_up_required: 'Verify your identity to continue with this security-sensitive action.',
+  step_up_invalid:
+    'Your security verification expired or is invalid for this action. Please verify again.',
+};
+
+export function getOAuthErrorMessage(code: string | null | undefined): string | null {
+  if (!code) return null;
+  return (
+    OAUTH_QUERY_ERROR_MESSAGES[code] ??
+    API_ERROR_CODE_MESSAGES[code] ??
+    'Google authentication could not be completed. Please try again.'
+  );
+}
+
+export interface StepUpRequiredDetails {
+  action: string;
+  allowedMethods: StepUpAllowedMethod[];
+  reason?: string;
+}
+
+export function parseStepUpRequiredError(err: unknown): StepUpRequiredDetails | null {
+  if (!(err instanceof ApiError) || err.code !== 'step_up_required') {
+    return null;
+  }
+  const rawErrors = err.errors ?? {};
+  const action = typeof rawErrors.action === 'string' && rawErrors.action.trim()
+    ? rawErrors.action.trim()
+    : 'sensitive_action';
+  const rawMethods = Array.isArray(rawErrors.allowed_methods) ? rawErrors.allowed_methods : [];
+  const allowedMethods = rawMethods.filter(
+    (m): m is StepUpAllowedMethod =>
+      m === 'password' || m === 'passkey' || m === 'google_oauth',
+  );
+  const reason = typeof rawErrors.reason === 'string' && rawErrors.reason.trim()
+    ? rawErrors.reason.trim()
+    : undefined;
+  return {
+    action,
+    allowedMethods: allowedMethods.length > 0 ? allowedMethods : ['password', 'passkey', 'google_oauth'],
+    reason,
+  };
 }

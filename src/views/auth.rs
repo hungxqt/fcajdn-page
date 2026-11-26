@@ -164,6 +164,8 @@ pub struct AuthBootstrapResponse {
     pub authenticated: bool,
     pub user: Option<UserView>,
     pub csrf_token: String,
+    #[serde(default)]
+    pub google_oauth_enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub attempt_matched: Option<bool>,
@@ -209,6 +211,68 @@ pub struct PasskeyRegistrationOptionsResponse {
 /// Response of `POST /api/v1/auth/passkeys/login/options` (Finding 35).
 #[derive(Debug, Serialize, Deserialize, TS)]
 pub struct PasskeyAuthenticationOptionsResponse {
+    pub challenge_id: uuid::Uuid,
+    #[ts(type = "Record<string, unknown>")]
+    pub options: serde_json::Value,
+}
+
+/// Response of `POST /api/v1/auth/oauth/google/start`, `/me/oauth/google/link/start`, and
+/// `/me/step-up/google/start`.
+#[derive(Debug, Serialize, Deserialize, TS)]
+pub struct OAuthStartResponse {
+    pub authorize_url: String,
+}
+
+/// Safe metadata describing an active linked OAuth provider identity (`GET /api/v1/me/security-methods`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LinkedOAuthIdentityView {
+    pub id: uuid::Uuid,
+    #[ts(type = "'google'")]
+    pub provider: String,
+    pub email: Option<String>,
+    pub email_verified: bool,
+    pub hosted_domain: Option<String>,
+    pub linked_at: String,
+    pub last_authenticated_at: Option<String>,
+}
+
+/// Summary of the signed-in user's authentication factors & credential removal safety (`GET /api/v1/me/security-methods`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct SecurityMethodsView {
+    pub has_password: bool,
+    pub passkey_count: usize,
+    pub mfa_enabled: bool,
+    pub google_oauth_enabled: bool,
+    pub google: Option<LinkedOAuthIdentityView>,
+    pub can_remove_password: bool,
+    pub can_unlink_google: bool,
+}
+
+/// Response of `POST /api/v1/me/step-up/verify` and `/me/step-up/passkey/finish`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StepUpProofResponse {
+    pub proof_id: uuid::Uuid,
+    #[ts(type = "'password' | 'passkey' | 'google_oauth' | 'totp' | 'recovery_code'")]
+    pub method: String,
+    pub action: String,
+    #[ts(type = "number")]
+    pub expires_in: u64,
+}
+
+/// Response of `GET /api/v1/me/step-up/status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct StepUpStatusResponse {
+    pub active: bool,
+    #[ts(type = "'password' | 'passkey' | 'google_oauth' | 'totp' | 'recovery_code' | null")]
+    pub method: Option<String>,
+    pub action: Option<String>,
+    #[ts(type = "number | null")]
+    pub expires_in: Option<i64>,
+}
+
+/// Response of `POST /api/v1/me/step-up/passkey/options`.
+#[derive(Debug, Serialize, Deserialize, TS)]
+pub struct StepUpPasskeyOptionsResponse {
     pub challenge_id: uuid::Uuid,
     #[ts(type = "Record<string, unknown>")]
     pub options: serde_json::Value,

@@ -96,7 +96,7 @@ export type EmailOwnershipPolicyKey =
   | 'require_mfa_for_admins';
 
 export type AccountVerificationStatus = 'verified' | 'unverified';
-export type AccountVerificationMethod = 'email_link' | 'admin_manual' | null;
+export type AccountVerificationMethod = 'email_link' | 'admin_manual' | 'google_oauth' | null;
 
 export type AvatarUploadStatus = 'pending' | 'active' | 'retired';
 export type AvatarRetiredReason =
@@ -139,7 +139,19 @@ export interface LoginMfaRequiredResponse {
 
 export type LoginFlowOutcome =
   | { status: 'authenticated'; user: UserView }
-  | { status: 'mfa_required'; mfaChallengeToken: string; expiresIn: number };
+  | { status: 'mfa_required'; mfaChallengeToken?: string; expiresIn: number };
+
+export type StepUpCredentialPayload = {
+  current_password?: string | null;
+  step_up_token?: string | null;
+};
+
+export type { LinkedOAuthIdentityView } from './generated/LinkedOAuthIdentityView';
+export type { OAuthStartResponse } from './generated/OAuthStartResponse';
+export type { SecurityMethodsView } from './generated/SecurityMethodsView';
+export type { StepUpPasskeyOptionsResponse } from './generated/StepUpPasskeyOptionsResponse';
+export type { StepUpProofResponse } from './generated/StepUpProofResponse';
+export type { StepUpStatusResponse } from './generated/StepUpStatusResponse';
 
 export interface FieldValidationError {
   code: string;

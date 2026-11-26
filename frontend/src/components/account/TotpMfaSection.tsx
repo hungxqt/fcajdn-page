@@ -3,7 +3,13 @@ import { QRCodeSVG } from 'qrcode.react';
 import { Copy, Download, Printer, ShieldCheck, ShieldOff } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError, disableTotpMfa, enableTotpMfa, setupTotpMfa } from '../../lib/api';
-import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import {
+  extractFieldErrors,
+  getFriendlyErrorMessage,
+  parseStepUpRequiredError,
+  type StepUpRequiredDetails,
+} from '../../lib/errors';
+import { StepUpModal } from './StepUpModal';
 import { formatEventDateTime } from '../../lib/format';
 import { setCsrfToken } from '../../lib/csrf';
 import type { TotpSetupResponse } from '../../types/api';
@@ -40,6 +46,12 @@ export function TotpMfaSection() {
   const [disableBusy, setDisableBusy] = useState(false);
   const [disableError, setDisableError] = useState<string | null>(null);
   const [disableFieldErrors, setDisableFieldErrors] = useState<Record<string, string>>({});
+  const [stepUpState, setStepUpState] = useState<{
+    details: StepUpRequiredDetails;
+    pending:
+      | { type: 'setup' }
+      | { type: 'disable'; mode: 'totp' | 'recovery'; factor: string };
+  } | null>(null);
 
   const verifyHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const recoveryHeadingRef = useRef<HTMLHeadingElement | null>(null);
@@ -68,23 +80,23 @@ export function TotpMfaSection() {
   const isMfaEnabled = Boolean(user.mfa_enabled);
   const remainingCodes = user.mfa_recovery_codes_remaining;
 
-  const handleStartSetup = async (e: FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    if (!setupPassword) {
-      setFieldErrors({ current_password: 'Enter your current password to set up 2FA.' });
-      return;
-    }
+  const executeStartSetup = async (afterStepUp = false) => {
     setFieldErrors({});
     setSetupBusy(true);
     try {
-      const res = await setupTotpMfa(setupPassword);
+      const res = await setupTotpMfa(
+        !afterStepUp && setupPassword ? { current_password: setupPassword } : {},
+      );
       setSetupData(res);
       setSetupPassword('');
       setVerifyCode('');
       setSecretCopied(false);
     } catch (err) {
+      const stepUp = parseStepUpRequiredError(err);
+      if (stepUp && !afterStepUp) {
+        setStepUpState({ details: stepUp, pending: { type: 'setup' } });
+        return;
+      }
       const mapped = extractFieldErrors(err);
       if (err instanceof ApiError && err.code === 'invalid_credentials' && !mapped.current_password) {
         mapped.current_password = getFriendlyErrorMessage(err);
@@ -94,6 +106,13 @@ export function TotpMfaSection() {
     } finally {
       setSetupBusy(false);
     }
+  };
+
+  const handleStartSetup = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    await executeStartSetup();
   };
 
   const handleConfirmEnable = async (e: FormEvent) => {
@@ -194,13 +213,51 @@ export function TotpMfaSection() {
     setDisableOpen(false);
   };
 
+  const executeDisable = async (
+    mode: 'totp' | 'recovery',
+    trimmedFactor: string,
+    afterStepUp = false,
+  ) => {
+    setDisableBusy(true);
+    try {
+      const res = await disableTotpMfa({
+        ...(!afterStepUp && disablePassword ? { current_password: disablePassword } : {}),
+        code: mode === 'totp' ? trimmedFactor : null,
+        recovery_code: mode === 'recovery' ? trimmedFactor : null,
+      });
+      if (res.csrf_token) {
+        setCsrfToken(res.csrf_token);
+      }
+      setUserDirectly(res.user);
+      setDisableOpen(false);
+      setDisablePassword('');
+      setDisableFactor('');
+      setSuccessMsg('Two-factor authentication has been disabled.');
+    } catch (err) {
+      const stepUp = parseStepUpRequiredError(err);
+      if (stepUp && !afterStepUp) {
+        setDisableOpen(false);
+        setStepUpState({
+          details: stepUp,
+          pending: { type: 'disable', mode, factor: trimmedFactor },
+        });
+        return;
+      }
+      const mapped = extractFieldErrors(err);
+      if (err instanceof ApiError && err.code === 'invalid_mfa_code') {
+        setDisableFactor('');
+      }
+      setDisableFieldErrors(mapped);
+      setDisableError(getFriendlyErrorMessage(err));
+    } finally {
+      setDisableBusy(false);
+    }
+  };
+
   const handleConfirmDisable = async (e: FormEvent) => {
     e.preventDefault();
     setDisableError(null);
     const errs: Record<string, string> = {};
-    if (!disablePassword) {
-      errs.current_password = 'Enter your current password to disable 2FA.';
-    }
     const trimmedFactor = disableFactor.trim();
     if (disableMode === 'totp') {
       if (!/^\d{6}$/.test(trimmedFactor)) {
@@ -212,31 +269,7 @@ export function TotpMfaSection() {
     setDisableFieldErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
-    setDisableBusy(true);
-    try {
-      const res = await disableTotpMfa({
-        current_password: disablePassword,
-        code: disableMode === 'totp' ? trimmedFactor : null,
-        recovery_code: disableMode === 'recovery' ? trimmedFactor : null,
-      });
-      if (res.csrf_token) {
-        setCsrfToken(res.csrf_token);
-      }
-      setUserDirectly(res.user);
-      setDisableOpen(false);
-      setDisablePassword('');
-      setDisableFactor('');
-      setSuccessMsg('Two-factor authentication has been disabled.');
-    } catch (err) {
-      const mapped = extractFieldErrors(err);
-      if (err instanceof ApiError && err.code === 'invalid_mfa_code') {
-        setDisableFactor('');
-      }
-      setDisableFieldErrors(mapped);
-      setDisableError(getFriendlyErrorMessage(err));
-    } finally {
-      setDisableBusy(false);
-    }
+    await executeDisable(disableMode, trimmedFactor);
   };
 
   return (
@@ -310,22 +343,24 @@ export function TotpMfaSection() {
           </div>
         ) : !setupData ? (
           <form className="form-stack" onSubmit={handleStartSetup} noValidate>
-            <TextInput
-              id="mfa-setup-password"
-              type="password"
-              autoComplete="current-password"
-              label="Current password"
-              required
-              placeholder="Enter current password to begin setup"
-              value={setupPassword}
-              onChange={(e) => {
-                setSetupPassword(e.target.value);
-                if (fieldErrors.current_password) {
-                  setFieldErrors((prev) => ({ ...prev, current_password: '' }));
-                }
-              }}
-              error={fieldErrors.current_password}
-            />
+            {user.has_password ? (
+              <TextInput
+                id="mfa-setup-password"
+                type="password"
+                autoComplete="current-password"
+                label="Current password"
+                required
+                placeholder="Enter current password to begin setup"
+                value={setupPassword}
+                onChange={(e) => {
+                  setSetupPassword(e.target.value);
+                  if (fieldErrors.current_password) {
+                    setFieldErrors((prev) => ({ ...prev, current_password: '' }));
+                  }
+                }}
+                error={fieldErrors.current_password}
+              />
+            ) : null}
             <div>
               <Button type="submit" loading={setupBusy}>
                 Start 2FA setup
@@ -477,24 +512,28 @@ export function TotpMfaSection() {
             tabIndex={-1}
             className="m-0 rounded-sm text-sm font-medium text-text-strong outline-hidden focus-visible:shadow-focus"
           >
-            Confirm your password and second factor
+            {user.has_password
+              ? 'Confirm your password and second factor'
+              : 'Confirm your second factor'}
           </h4>
           {disableError ? <Alert tone="destructive">{disableError}</Alert> : null}
-          <TextInput
-            id="disable-totp-password"
-            type="password"
-            autoComplete="current-password"
-            label="Current password"
-            required
-            value={disablePassword}
-            onChange={(e) => {
-              setDisablePassword(e.target.value);
-              if (disableFieldErrors.current_password) {
-                setDisableFieldErrors((prev) => ({ ...prev, current_password: '' }));
-              }
-            }}
-            error={disableFieldErrors.current_password}
-          />
+          {user.has_password ? (
+            <TextInput
+              id="disable-totp-password"
+              type="password"
+              autoComplete="current-password"
+              label="Current password"
+              required
+              value={disablePassword}
+              onChange={(e) => {
+                setDisablePassword(e.target.value);
+                if (disableFieldErrors.current_password) {
+                  setDisableFieldErrors((prev) => ({ ...prev, current_password: '' }));
+                }
+              }}
+              error={disableFieldErrors.current_password}
+            />
+          ) : null}
 
           {disableMode === 'totp' ? (
             <TextInput
@@ -563,6 +602,24 @@ export function TotpMfaSection() {
           </div>
         </form>
       </Modal>
+
+      {stepUpState ? (
+        <StepUpModal
+          open
+          action={stepUpState.details.action}
+          allowedMethods={stepUpState.details.allowedMethods}
+          onClose={() => setStepUpState(null)}
+          onVerified={async () => {
+            const active = stepUpState;
+            setStepUpState(null);
+            if (active.pending.type === 'setup') {
+              await executeStartSetup(true);
+            } else {
+              await executeDisable(active.pending.mode, active.pending.factor, true);
+            }
+          }}
+        />
+      ) : null}
     </>
   );
 }

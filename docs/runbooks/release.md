@@ -41,9 +41,12 @@ To deploy to a remote VM **without** pulling GitHub source code or compiling Rus
 ```bash
 # Option A: pass target flags directly
 ./deploy/remote-deploy.sh \
-  --host <server-ip> --user ec2-user --key ./<key>.pem \
+  --host 54.255.227.0 --user ec2-user --key ./fcaj-dn.pem \
   --remote-dir fcajdn-page --env-file deploy/.env.prod \
   --minio [--maintenance]
+
+# Interactive operator shell for env updates (`~/fcajdn-page/deploy/.env.prod`, mode 0600) or debugging:
+ssh -i fcaj-dn.pem ec2-user@54.255.227.0
 
 # Option B: store non-secret host defaults in gitignored deploy/.env.remote.local
 cp deploy/.env.remote.example deploy/.env.remote.local

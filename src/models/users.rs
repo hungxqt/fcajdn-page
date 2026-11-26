@@ -718,10 +718,15 @@ impl Model {
             .await?)
     }
 
-    /// Clear both fields of the active MFA challenge pair to satisfy `ck_users_mfa_challenge_pair`.
+    /// Clear all fields of the active MFA challenge tuple to satisfy
+    /// `ck_users_mfa_challenge_pair` and `ck_users_mfa_challenge_aux_requires_token`.
     pub fn clear_mfa_challenge(am: &mut ActiveModel) {
         am.mfa_challenge_token_hash = sea_orm::ActiveValue::Set(None);
         am.mfa_challenge_expires_at = sea_orm::ActiveValue::Set(None);
+        am.mfa_challenge_auth_method = sea_orm::ActiveValue::Set(None);
+        am.mfa_challenge_binding_hash = sea_orm::ActiveValue::Set(None);
+        am.mfa_challenge_oauth_identity_id = sea_orm::ActiveValue::Set(None);
+        am.mfa_challenge_token_version = sea_orm::ActiveValue::Set(None);
     }
 
     /// Lock every active `Admin` row plus `self_id` in ascending `id` order `FOR UPDATE` (`V52`).
@@ -782,10 +787,18 @@ impl Model {
         }
     }
 
+    /// Returns `true` when the account has a configured local password.
+    #[must_use]
+    pub const fn has_password(&self) -> bool {
+        self.password.is_some()
+    }
+
     /// Verifies whether the provided plain password matches the stored Argon2id hash.
     #[must_use]
     pub fn verify_password(&self, password: &str) -> bool {
-        hash::verify_password(password, &self.password)
+        self.password
+            .as_deref()
+            .is_some_and(|hashed| hash::verify_password(password, hashed))
     }
 
     /// # Errors

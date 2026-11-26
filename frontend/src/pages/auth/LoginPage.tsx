@@ -1,15 +1,23 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { KeyRound } from 'lucide-react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { useAuth } from '../../context/AuthContext';
 import { useRateLimitCooldown } from '../../hooks/useRateLimitCooldown';
-import { ApiError, apiFetch, beginPasskeyLogin, finishPasskeyLogin } from '../../lib/api';
-import { extractFieldErrors } from '../../lib/errors';
+import {
+  ApiError,
+  apiFetch,
+  beginPasskeyLogin,
+  cancelMfaLogin,
+  finishPasskeyLogin,
+  startGoogleOAuth,
+} from '../../lib/api';
+import { extractFieldErrors, getOAuthErrorMessage } from '../../lib/errors';
 import { createClientAttemptId, guardImeEnterSubmit, presentAuthError } from '../../lib/formGuards';
+import { redirectToOAuthAuthorizeUrl } from '../../lib/oauthRedirect';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail } from '../../lib/validation';
 import {
@@ -20,10 +28,66 @@ import {
   type PasskeyCapabilities,
 } from '../../lib/webauthn';
 
+const ALLOWED_REDIRECT_EXACT = new Set([
+  '/',
+  '/events',
+  '/calendar',
+  '/topics',
+  '/speaker-apply',
+  '/my/events',
+  '/my/registrations',
+  '/my/submissions',
+  '/my/engagement',
+  '/me',
+  '/notifications',
+  '/settings/notifications',
+  '/privacy',
+  '/terms',
+]);
+
+const ALLOWED_REDIRECT_PREFIXES = ['/events/', '/me/', '/admin', '/my/'];
+
 function sanitizeRedirectTarget(raw: unknown): string {
   if (typeof raw !== 'string') return '/events';
-  if (!raw.startsWith('/') || raw.startsWith('//')) return '/events';
-  return raw;
+  const trimmed = raw.trim();
+  if (
+    !trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes('\\') ||
+    trimmed.includes('#')
+  ) {
+    return '/events';
+  }
+  const hasControlChar = Array.from(trimmed).some((ch) => {
+    const code = ch.charCodeAt(0);
+    return code < 0x20 || code === 0x7f;
+  });
+  if (hasControlChar || trimmed.length > 256) {
+    return '/events';
+  }
+  const qIdx = trimmed.indexOf('?');
+  const pathOnly = qIdx === -1 ? trimmed : trimmed.slice(0, qIdx);
+  if (
+    !(
+      ALLOWED_REDIRECT_EXACT.has(pathOnly) ||
+      ALLOWED_REDIRECT_PREFIXES.some((prefix) => pathOnly.startsWith(prefix))
+    )
+  ) {
+    return '/events';
+  }
+  if (qIdx !== -1) {
+    const queryLower = trimmed.slice(qIdx + 1).toLowerCase();
+    for (const forbidden of [
+      'token=',
+      'code=',
+      'state=',
+      'mfa_challenge_token=',
+      'oauth_error=',
+    ]) {
+      if (queryLower.includes(forbidden)) return '/events';
+    }
+  }
+  return trimmed;
 }
 
 interface LoginErrorBanner {
@@ -41,26 +105,36 @@ export function LoginPage() {
     completePasskeyLogin,
     reconcilePasskeyLogin,
     refreshUser,
+    googleOAuthEnabled,
+    mfaPending,
     deactivatedReason,
     clearDeactivatedFlag,
   } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navState = location.state as { from?: string; accountDeactivated?: boolean } | null;
-  const redirectTarget = sanitizeRedirectTarget(navState?.from);
+  const nextQueryTarget = searchParams.get('next');
+  const redirectTarget = sanitizeRedirectTarget(navState?.from ?? nextQueryTarget);
   const showDeactivatedBanner = Boolean(navState?.accountDeactivated || deactivatedReason);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [checkingSession, setCheckingSession] = useState(false);
-  const [errorBanner, setErrorBanner] = useState<LoginErrorBanner | null>(null);
+  const [errorBanner, setErrorBanner] = useState<LoginErrorBanner | null>(() => {
+    const oauthError = searchParams.get('oauth_error');
+    const message = getOAuthErrorMessage(oauthError);
+    return message ? { tone: 'destructive', message, isUncertainOutcome: false } : null;
+  });
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [needsVerification, setNeedsVerification] = useState(false);
   const [resending, setResending] = useState(false);
   const [resendDone, setResendDone] = useState(false);
 
-  const [mfaChallenge, setMfaChallenge] = useState<{ token: string } | null>(null);
+  const [mfaChallenge, setMfaChallenge] = useState<{ token?: string; viaCookie?: boolean } | null>(() =>
+    searchParams.get('mfa') === 'pending' ? { viaCookie: true } : null,
+  );
   const [factorMode, setFactorMode] = useState<'totp' | 'recovery'>('totp');
   const [mfaCode, setMfaCode] = useState('');
   const mfaHeadingRef = useRef<HTMLHeadingElement | null>(null);
@@ -70,6 +144,12 @@ export function LoginPage() {
     platformAuthenticator: false,
   });
   const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [oauthAutoMfaDismissed, setOauthAutoMfaDismissed] = useState(false);
+  const activeMfaChallenge = useMemo(
+    () => mfaChallenge ?? (mfaPending && !oauthAutoMfaDismissed ? { viaCookie: true } : null),
+    [mfaChallenge, mfaPending, oauthAutoMfaDismissed],
+  );
   const conditionalAbortRef = useRef<AbortController | null>(null);
   const conditionalStartedRef = useRef(false);
 
@@ -98,17 +178,31 @@ export function LoginPage() {
   }, []);
 
   useEffect(() => {
-    if (mfaChallenge) {
+    const oauthError = searchParams.get('oauth_error');
+    const mfaQuery = searchParams.get('mfa');
+    if (oauthError === 'account_suspended') {
+      navigate('/account-suspended', { replace: true });
+      return;
+    }
+    if (!oauthError && mfaQuery !== 'pending') return;
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('oauth_error');
+    nextParams.delete('mfa');
+    setSearchParams(nextParams, { replace: true });
+  }, [navigate, searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (activeMfaChallenge) {
       conditionalAbortRef.current?.abort();
       conditionalAbortRef.current = null;
       conditionalStartedRef.current = false;
       mfaHeadingRef.current?.focus();
     }
-  }, [mfaChallenge]);
+  }, [activeMfaChallenge]);
 
   // Capability check runs locally without hitting backend APIs so initial guest load triggers only /bootstrap.
   useEffect(() => {
-    if (mfaChallenge) return undefined;
+    if (activeMfaChallenge) return undefined;
     let active = true;
     void (async () => {
       const capabilities = await getPasskeyCapabilities();
@@ -119,11 +213,11 @@ export function LoginPage() {
     return () => {
       active = false;
     };
-  }, [mfaChallenge]);
+  }, [activeMfaChallenge]);
 
   const startConditionalPasskey = useCallback(() => {
     if (
-      mfaChallenge ||
+      activeMfaChallenge ||
       !passkeyCap.conditionalGet ||
       conditionalStartedRef.current ||
       passkeyGuardRef.current ||
@@ -208,9 +302,9 @@ export function LoginPage() {
       }
     })();
   }, [
+    activeMfaChallenge,
     completePasskeyLogin,
     cooldown,
-    mfaChallenge,
     navigate,
     passkeyCap.conditionalGet,
     reconcilePasskeyLogin,
@@ -414,7 +508,7 @@ export function LoginPage() {
 
   const handleMfaSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!mfaChallenge || mfaGuardRef.current || cooldown.isCoolingDown) {
+    if (!activeMfaChallenge || mfaGuardRef.current || cooldown.isCoolingDown) {
       return;
     }
     setErrorBanner(null);
@@ -435,7 +529,7 @@ export function LoginPage() {
     setSubmitting(true);
     try {
       await completeMfaLogin({
-        mfaChallengeToken: mfaChallenge.token,
+        mfaChallengeToken: activeMfaChallenge.token,
         code: factorMode === 'totp' ? trimmed : undefined,
         recoveryCode: factorMode === 'recovery' ? trimmed : undefined,
       });
@@ -466,8 +560,11 @@ export function LoginPage() {
       }
       if (
         err instanceof ApiError &&
-        (err.code === 'invalid_token' || err.code === 'invalid_credentials')
+        (err.code === 'invalid_token' ||
+          err.code === 'invalid_credentials' ||
+          err.code === 'unauthorized')
       ) {
+        setOauthAutoMfaDismissed(true);
         setMfaChallenge(null);
         setMfaCode('');
       }
@@ -478,6 +575,31 @@ export function LoginPage() {
       if (mountedRef.current) {
         setSubmitting(false);
       }
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    if (submitting || passkeyBusy || googleBusy || cooldown.isCoolingDown) {
+      return;
+    }
+    conditionalAbortRef.current?.abort();
+    conditionalAbortRef.current = null;
+    setErrorBanner(null);
+    setNeedsVerification(false);
+    setResendDone(false);
+    clearDeactivatedFlag?.();
+    setGoogleBusy(true);
+    try {
+      const start = await startGoogleOAuth({
+        intent: 'login',
+        redirect_after: redirectTarget,
+      });
+      if (!mountedRef.current) return;
+      redirectToOAuthAuthorizeUrl(start.authorize_url);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setGoogleBusy(false);
+      applyPresentedError(err);
     }
   };
 
@@ -516,8 +638,8 @@ export function LoginPage() {
       ? `${errorBanner.message} You can retry in ${cooldown.remainingSeconds}s.`
       : errorBanner?.message;
 
-  const isFormBusy = submitting || passkeyBusy;
-  const submitDisabled = passkeyBusy || cooldown.isCoolingDown;
+  const isFormBusy = submitting || passkeyBusy || googleBusy;
+  const submitDisabled = passkeyBusy || googleBusy || cooldown.isCoolingDown;
 
   return (
     <div className="auth-container">
@@ -525,7 +647,7 @@ export function LoginPage() {
         <h1 className="page-title text-2xl!">Sign in</h1>
         <p className="page-subtitle">Access your FCAJ Da Nang account.</p>
 
-        {mfaChallenge ? (
+        {activeMfaChallenge ? (
           <form
             className="form-stack mt-6"
             onSubmit={handleMfaSubmit}
@@ -642,11 +764,13 @@ export function LoginPage() {
                 size="sm"
                 disabled={submitting}
                 onClick={() => {
+                  setOauthAutoMfaDismissed(true);
                   setMfaChallenge(null);
                   setMfaCode('');
                   setFieldErrors({});
                   setErrorBanner(null);
                   cooldown.clearCooldown();
+                  void cancelMfaLogin().catch(() => {});
                 }}
               >
                 Back to sign in
@@ -766,13 +890,38 @@ export function LoginPage() {
                 variant="secondary"
                 size="lg"
                 loading={passkeyBusy}
-                disabled={isFormBusy || cooldown.isCoolingDown}
+                disabled={isFormBusy || googleBusy || cooldown.isCoolingDown}
                 onClick={() => void handlePasskeySignIn()}
               >
                 <KeyRound className="size-ext-16" aria-hidden="true" />
                 Sign in with passkey
               </Button>
             ) : null}
+
+            {googleOAuthEnabled ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                loading={googleBusy}
+                disabled={isFormBusy || googleBusy || cooldown.isCoolingDown}
+                onClick={() => void handleGoogleSignIn()}
+              >
+                Continue with Google
+              </Button>
+            ) : null}
+
+            <p className="mt-1 text-center text-xs text-muted">
+              By continuing, you agree to our{' '}
+              <Link to="/terms" className="underline">
+                Terms of Service
+              </Link>{' '}
+              and{' '}
+              <Link to="/privacy" className="underline">
+                Privacy Policy
+              </Link>
+              .
+            </p>
           </form>
         )}
       </Card>

@@ -12,13 +12,14 @@ use uuid::Uuid;
 use validator::Validate;
 
 use crate::{
+    controllers::step_up::OptionalStepUpParams,
     errors::AppError,
     extractors::{
         current_user::CurrentUser,
         valid_json::{
             https_required, multi_line_nonempty_double_option, normalized_email,
             single_line_double_option, single_line_nonempty_double_option,
-            single_line_nonempty_opt, single_line_opt, ValidJson,
+            single_line_nonempty_opt, single_line_opt, OptionalValidJson, ValidJson,
         },
     },
     models::{
@@ -32,7 +33,7 @@ use crate::{
         auth_metrics::{self, RetryEndpointMetric},
         cookies, data_export, email_ownership_policies,
         http_rate_limit::{self, RateLimitScope},
-        identity, totp_mfa,
+        identity, step_up, totp_mfa,
     },
     settings::AppSettings,
     views::{
@@ -158,24 +159,21 @@ pub struct ChangePasswordParams {
     pub new_password: String,
 }
 
-/// No `Debug` derive: holds the caller's current password.
-#[derive(Deserialize, Validate)]
-pub struct EmailOwnershipRequestParams {
-    #[validate(length(min = 1, max = 128))]
-    pub current_password: String,
-}
-
 #[derive(Deserialize, Validate)]
 pub struct EmailOwnershipConfirmParams {
     #[validate(length(min = 1, max = 256))]
     pub token: String,
 }
 
-/// No `Debug` derive: holds the caller's current password.
+/// No `Debug` derive: holds the caller's optional `current_password` or `step_up_token`.
 #[derive(Deserialize, Validate)]
 pub struct EmailChangeRequestParams {
+    #[serde(default)]
     #[validate(length(min = 1, max = 128))]
-    pub current_password: String,
+    pub current_password: Option<String>,
+    #[serde(default)]
+    #[validate(length(min = 1, max = 256))]
+    pub step_up_token: Option<String>,
     #[serde(deserialize_with = "normalized_email")]
     #[validate(email(message = "The email address is invalid."), length(max = 254))]
     pub new_email: String,
@@ -187,11 +185,15 @@ pub struct EmailChangeConfirmParams {
     pub token: String,
 }
 
-/// No `Debug` derive: holds the caller's current password.
-#[derive(Deserialize, Validate)]
+/// No `Debug` derive: holds optional `current_password` / `step_up_token`.
+#[derive(Default, Deserialize, Validate)]
 pub struct DeactivateAccountParams {
+    #[serde(default)]
     #[validate(length(min = 1, max = 128))]
-    pub current_password: String,
+    pub current_password: Option<String>,
+    #[serde(default)]
+    #[validate(length(min = 1, max = 256))]
+    pub step_up_token: Option<String>,
     #[serde(default, deserialize_with = "single_line_nonempty_opt")]
     #[validate(length(
         min = 1,
@@ -199,14 +201,6 @@ pub struct DeactivateAccountParams {
         message = "The reason must not exceed 1,000 characters."
     ))]
     pub reason: Option<String>,
-}
-
-/// No `Debug` derive: holds `current_password`.
-#[derive(Deserialize, Validate)]
-#[serde(deny_unknown_fields)]
-pub struct SetupTotpParams {
-    #[validate(length(min = 1, max = 128))]
-    pub current_password: String,
 }
 
 /// No `Debug` derive: holds a TOTP code.
@@ -217,12 +211,16 @@ pub struct EnableTotpParams {
     pub code: String,
 }
 
-/// No `Debug` derive: holds `current_password` and second-factor TOTP/recovery code.
+/// No `Debug` derive: holds optional `current_password`/`step_up_token` and second-factor TOTP/recovery code.
 #[derive(Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
 pub struct DisableTotpParams {
+    #[serde(default)]
     #[validate(length(min = 1, max = 128))]
-    pub current_password: String,
+    pub current_password: Option<String>,
+    #[serde(default)]
+    #[validate(length(min = 1, max = 256))]
+    pub step_up_token: Option<String>,
     #[serde(default)]
     pub code: Option<String>,
     #[serde(default)]
@@ -337,8 +335,9 @@ async fn change_password(
 #[debug_handler]
 async fn request_email_ownership(
     State(ctx): State<AppContext>,
+    headers: HeaderMap,
     current: CurrentUser,
-    ValidJson(params): ValidJson<EmailOwnershipRequestParams>,
+    OptionalValidJson(params): OptionalValidJson<OptionalStepUpParams>,
 ) -> Result<Response> {
     if let Some(resp) =
         http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
@@ -346,18 +345,33 @@ async fn request_email_ownership(
     {
         return Ok(resp);
     }
+    let settings = AppSettings::get(&ctx)?;
+    let step_up_token =
+        step_up::extract_step_up_token(&headers, params.step_up_token.as_deref(), &settings)?;
     identity::request_email_ownership(
         &ctx,
         &current.actor,
         current.user.token_version,
-        &params.current_password,
+        current.session.id,
+        params.current_password.as_deref(),
+        step_up_token.as_deref(),
     )
     .await?;
-    Ok((
+    let mut response = (
         StatusCode::ACCEPTED,
         AxumJson(MessageResponse::new(EMAIL_OWNERSHIP_REQUEST_MESSAGE)),
     )
-        .into_response())
+        .into_response();
+    let step_up_cookie = settings
+        .google_oauth
+        .effective_step_up_cookie_name(settings.auth_session.cookie_secure);
+    cookies::attach_clear_cookie_if_present(
+        &mut response,
+        &headers,
+        step_up_cookie,
+        &settings.auth_session,
+    )?;
+    Ok(response)
 }
 
 /// `POST /api/v1/me/email-ownership/confirm` (API-59).
@@ -401,6 +415,7 @@ async fn email_ownership_policy(
 #[debug_handler]
 async fn request_email_change(
     State(ctx): State<AppContext>,
+    headers: HeaderMap,
     current: CurrentUser,
     ValidJson(params): ValidJson<EmailChangeRequestParams>,
 ) -> Result<Response> {
@@ -411,28 +426,44 @@ async fn request_email_change(
         return Ok(resp);
     }
     let settings = AppSettings::get(&ctx)?;
+    let step_up_token =
+        step_up::extract_step_up_token(&headers, params.step_up_token.as_deref(), &settings)?;
     match identity::request_email_change(
         &ctx,
         &current.actor,
         current.user.token_version,
-        &params.current_password,
+        current.session.id,
+        params.current_password.as_deref(),
+        step_up_token.as_deref(),
         &params.new_email,
     )
     .await
     {
-        Ok((user, avatar)) => Ok((
-            StatusCode::ACCEPTED,
-            [(header::CACHE_CONTROL, "no-store")],
-            AxumJson(EmailChangeRequestResponse::new(
-                EMAIL_CHANGE_REQUEST_MESSAGE,
-                UserView::with_avatar_and_ttl(
-                    &user,
-                    avatar.as_ref(),
-                    settings.auth.email_verification_ttl_hours,
-                ),
-            )),
-        )
-            .into_response()),
+        Ok((user, avatar)) => {
+            let mut response = (
+                StatusCode::ACCEPTED,
+                [(header::CACHE_CONTROL, "no-store")],
+                AxumJson(EmailChangeRequestResponse::new(
+                    EMAIL_CHANGE_REQUEST_MESSAGE,
+                    UserView::with_avatar_and_ttl(
+                        &user,
+                        avatar.as_ref(),
+                        settings.auth.email_verification_ttl_hours,
+                    ),
+                )),
+            )
+                .into_response();
+            let step_up_cookie = settings
+                .google_oauth
+                .effective_step_up_cookie_name(settings.auth_session.cookie_secure);
+            cookies::attach_clear_cookie_if_present(
+                &mut response,
+                &headers,
+                step_up_cookie,
+                &settings.auth_session,
+            )?;
+            Ok(response)
+        }
         Err(err) => map_me_err(err),
     }
 }
@@ -488,8 +519,9 @@ async fn cancel_email_change(
 #[debug_handler]
 async fn deactivate_account(
     State(ctx): State<AppContext>,
+    headers: HeaderMap,
     current: CurrentUser,
-    ValidJson(params): ValidJson<DeactivateAccountParams>,
+    OptionalValidJson(params): OptionalValidJson<DeactivateAccountParams>,
 ) -> Result<Response> {
     if let Some(resp) =
         http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
@@ -498,11 +530,15 @@ async fn deactivate_account(
         return Ok(resp);
     }
     let settings = AppSettings::get(&ctx)?;
+    let step_up_token =
+        step_up::extract_step_up_token(&headers, params.step_up_token.as_deref(), &settings)?;
     identity::deactivate_account(
         &ctx,
         &current.actor,
         current.user.token_version,
-        &params.current_password,
+        current.session.id,
+        params.current_password.as_deref(),
+        step_up_token.as_deref(),
         params.reason.as_deref(),
     )
     .await?;
@@ -512,6 +548,33 @@ async fn deactivate_account(
     )
         .into_response();
     cookies::attach_clear_session_cookie(&mut response, &settings.auth_session)?;
+    let step_up_cookie = settings
+        .google_oauth
+        .effective_step_up_cookie_name(settings.auth_session.cookie_secure);
+    let mfa_cookie = settings
+        .google_oauth
+        .effective_mfa_pending_cookie_name(settings.auth_session.cookie_secure);
+    let bind_cookie = settings
+        .google_oauth
+        .effective_bind_cookie_name(settings.auth_session.cookie_secure);
+    cookies::attach_clear_cookie_if_present(
+        &mut response,
+        &headers,
+        step_up_cookie,
+        &settings.auth_session,
+    )?;
+    cookies::attach_clear_cookie_if_present(
+        &mut response,
+        &headers,
+        mfa_cookie,
+        &settings.auth_session,
+    )?;
+    cookies::attach_clear_cookie_if_present(
+        &mut response,
+        &headers,
+        bind_cookie,
+        &settings.auth_session,
+    )?;
     Ok(response)
 }
 
@@ -519,8 +582,9 @@ async fn deactivate_account(
 #[debug_handler]
 async fn setup_totp(
     State(ctx): State<AppContext>,
+    headers: HeaderMap,
     current: CurrentUser,
-    ValidJson(params): ValidJson<SetupTotpParams>,
+    OptionalValidJson(params): OptionalValidJson<OptionalStepUpParams>,
 ) -> Result<Response> {
     if let Some(resp) =
         http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
@@ -528,16 +592,34 @@ async fn setup_totp(
     {
         return Ok(resp);
     }
+    let settings = AppSettings::get(&ctx)?;
+    let step_up_token =
+        step_up::extract_step_up_token(&headers, params.step_up_token.as_deref(), &settings)?;
     let details = totp_mfa::setup_totp(
         &ctx,
         &current.actor,
         current.user.token_version,
-        &params.current_password,
+        current.session.id,
+        params.current_password.as_deref(),
+        step_up_token.as_deref(),
     )
     .await?;
-    format::render()
-        .header("Cache-Control", "no-store")
-        .json(TotpSetupResponse::from(details))
+    let mut response = (
+        StatusCode::OK,
+        [(header::CACHE_CONTROL, "no-store")],
+        AxumJson(TotpSetupResponse::from(details)),
+    )
+        .into_response();
+    let step_up_cookie = settings
+        .google_oauth
+        .effective_step_up_cookie_name(settings.auth_session.cookie_secure);
+    cookies::attach_clear_cookie_if_present(
+        &mut response,
+        &headers,
+        step_up_cookie,
+        &settings.auth_session,
+    )?;
+    Ok(response)
 }
 
 /// `POST /api/v1/me/mfa/totp/enable` (`API-114`).
@@ -573,6 +655,7 @@ async fn enable_totp(
 #[debug_handler]
 async fn disable_totp(
     State(ctx): State<AppContext>,
+    headers: HeaderMap,
     current: CurrentUser,
     ValidJson(params): ValidJson<DisableTotpParams>,
 ) -> Result<Response> {
@@ -583,29 +666,31 @@ async fn disable_totp(
         return Ok(resp);
     }
     let settings = AppSettings::get(&ctx)?;
+    let step_up_token =
+        step_up::extract_step_up_token(&headers, params.step_up_token.as_deref(), &settings)?;
     let result = totp_mfa::disable_totp(
         &ctx,
         &current.actor,
         current.user.token_version,
-        &params.current_password,
+        current.session.id,
+        params.current_password.as_deref(),
+        step_up_token.as_deref(),
         params.code.as_deref(),
         params.recovery_code.as_deref(),
     )
     .await?;
     let body = LoginResponse::new(&result);
-    Ok(cookies::session_json_response(
+    let mut response = cookies::session_json_response(&settings.auth_session, &result, &body)?;
+    let step_up_cookie = settings
+        .google_oauth
+        .effective_step_up_cookie_name(settings.auth_session.cookie_secure);
+    cookies::attach_clear_cookie_if_present(
+        &mut response,
+        &headers,
+        step_up_cookie,
         &settings.auth_session,
-        &result,
-        &body,
-    )?)
-}
-
-/// No `Debug` derive: holds the caller's current password.
-#[derive(Deserialize, Validate)]
-#[serde(deny_unknown_fields)]
-pub struct DataExportParams {
-    #[validate(length(min = 1, max = 128))]
-    pub current_password: String,
+    )?;
+    Ok(response)
 }
 
 /// `GET /api/v1/me/sessions` (`Finding 35`).
@@ -639,12 +724,13 @@ async fn revoke_session(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// `POST /api/v1/me/data-export` (`Finding 38`): password-gated personal data download.
+/// `POST /api/v1/me/data-export` (`Finding 38`): step-up-gated personal data download.
 #[debug_handler]
 async fn export_personal_data(
     State(ctx): State<AppContext>,
+    headers: HeaderMap,
     current: CurrentUser,
-    ValidJson(params): ValidJson<DataExportParams>,
+    OptionalValidJson(params): OptionalValidJson<OptionalStepUpParams>,
 ) -> Result<Response> {
     if let Some(resp) =
         http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
@@ -652,14 +738,19 @@ async fn export_personal_data(
     {
         return Ok(resp);
     }
+    let settings = AppSettings::get(&ctx)?;
+    let step_up_token =
+        step_up::extract_step_up_token(&headers, params.step_up_token.as_deref(), &settings)?;
     let snapshot = data_export::export_personal_data(
         &ctx,
         &current.actor,
+        current.user.token_version,
         current.session.id,
-        &params.current_password,
+        params.current_password.as_deref(),
+        step_up_token.as_deref(),
     )
     .await?;
-    Ok((
+    let mut response = (
         StatusCode::OK,
         [
             (header::CACHE_CONTROL, "no-store"),
@@ -670,7 +761,17 @@ async fn export_personal_data(
         ],
         AxumJson(snapshot),
     )
-        .into_response())
+        .into_response();
+    let step_up_cookie = settings
+        .google_oauth
+        .effective_step_up_cookie_name(settings.auth_session.cookie_secure);
+    cookies::attach_clear_cookie_if_present(
+        &mut response,
+        &headers,
+        step_up_cookie,
+        &settings.auth_session,
+    )?;
+    Ok(response)
 }
 
 pub fn routes() -> Routes {

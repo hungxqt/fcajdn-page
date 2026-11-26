@@ -227,6 +227,7 @@ async fn api62_api63_api64_defaults_authz_and_cache_control() {
                 "email_ownership",
                 "email_verified",
                 "github_url",
+                "has_password",
                 "headline",
                 "id",
                 "linkedin_url",
@@ -424,7 +425,7 @@ async fn api63_validation_noop_audits_all_combinations_and_secret_hygiene() {
                 assert!(a["created_at"].as_str().unwrap().ends_with('Z'));
                 // Hygiene: never leak credential/secret fields.
                 let dumped = a.to_string();
-                assert!(!dumped.contains(&admin.password));
+                assert!(!dumped.contains(admin.password.as_deref().expect("admin password hash")));
                 assert!(!dumped.contains(&admin.api_key));
                 assert!(!dumped.contains(TEST_PASSWORD));
             }

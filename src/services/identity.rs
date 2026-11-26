@@ -23,8 +23,12 @@ use uuid::Uuid;
 use crate::{
     authz::{policies, AccountStatus, Actor, Role},
     errors::{db_sqlstate, AppError},
+    mailers::auth::SecurityAlertKind,
     models::{
-        _entities::{event_participations, events, user_avatars as user_avatars_entity, users},
+        _entities::{
+            event_participations, events, user_avatars as user_avatars_entity, user_step_up_proofs,
+            users,
+        },
         account_verification_audits::{
             self, AuditWithActor, EventKind, NewAudit, VerificationMethod, VerificationSource,
             REASON_MAX_LENGTH,
@@ -34,15 +38,22 @@ use crate::{
         events::EventStatus,
         notification_preferences::{Model as NotificationPreference, NotificationType},
         user_avatars::{self, AvatarRetiredReason, AvatarStatus},
-        user_recovery_codes, user_sessions,
+        user_oauth_identities, user_passkeys, user_recovery_codes, user_sessions,
         user_totp_credentials::{self, TotpStatus},
         users::{
             profile_violations_error, Model, ProfilePatch, RegisterParams, VerificationPurpose,
         },
     },
-    services::{begin_locking_tx, csrf, email_ownership_policies, participation, tokens},
+    services::{
+        begin_locking_tx, csrf, email_ownership_policies, participation,
+        step_up::{self, StepUpAction},
+        tokens,
+    },
     settings::AppSettings,
-    workers::auth_email::{enqueue_auth_email, AuthEmailArgs, AuthEmailKind},
+    workers::{
+        auth_email::{enqueue_auth_email, AuthEmailArgs, AuthEmailKind},
+        security_alert,
+    },
 };
 
 /// SQLSTATE `unique_violation`.
@@ -87,10 +98,10 @@ pub(crate) fn now() -> chrono::DateTime<chrono::FixedOffset> {
     Utc::now().fixed_offset()
 }
 
-pub(crate) async fn db_now(
-    tx: &DatabaseTransaction,
+pub(crate) async fn db_now<C: ConnectionTrait>(
+    conn: &C,
 ) -> Result<chrono::DateTime<chrono::FixedOffset>, AppError> {
-    let row = tx
+    let row = conn
         .query_one_raw(Statement::from_string(DbBackend::Postgres, "SELECT now()"))
         .await?
         .ok_or_else(|| AppError::Internal("SELECT now() returned no row".to_string()))?;
@@ -270,6 +281,60 @@ async fn dummy_verify(password: String) -> Result<(), AppError> {
         .map(|_| ())
 }
 
+/// Verify an already-authenticated user's local password outside any transaction (`SEC-02`),
+/// short-circuiting on `locked_until > now()` and returning `PasswordNotSet` on passwordless accounts.
+pub(crate) async fn verify_unlocked_actor_password(
+    ctx: &AppContext,
+    actor: &Actor,
+    actor_tv: i32,
+    current_password: &str,
+) -> Result<Model, AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
+        return Err(AppError::Unauthorized);
+    };
+    if user.token_version != actor_tv {
+        return Err(AppError::Unauthorized);
+    }
+    ensure_active_status(user.account_status()?)?;
+    if user.locked_until.is_some_and(|until| until > now()) {
+        return Err(AppError::InvalidCredentials);
+    }
+    let Some(ref pw_hash) = user.password else {
+        return Err(AppError::PasswordNotSet);
+    };
+    if !verify_blocking(current_password.to_string(), pw_hash.clone()).await? {
+        record_failed_login(
+            ctx,
+            user.id,
+            settings.auth.login_max_failed_attempts,
+            settings.auth.login_lockout_minutes,
+        )
+        .await?;
+        return Err(AppError::InvalidCredentials);
+    }
+    Ok(user)
+}
+
+/// Verify an optional `current_password` outside any DB transaction before entering a
+/// step-up-protected transaction.
+///
+/// # Errors
+/// `Unauthorized`, `AccountSuspended`/`AccountDeactivated`, `PasswordNotSet`, `InvalidCredentials`.
+pub async fn preverify_password_for_step_up(
+    ctx: &AppContext,
+    actor: &Actor,
+    actor_tv: i32,
+    current_password: Option<&str>,
+) -> Result<Option<Model>, AppError> {
+    let Some(pw) = current_password.filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    verify_unlocked_actor_password(ctx, actor, actor_tv, pw)
+        .await
+        .map(Some)
+}
+
 // ---------------------------------------------------------------------------------------------
 // enqueue after commit
 // ---------------------------------------------------------------------------------------------
@@ -348,7 +413,7 @@ pub async fn register_in_tx(
         let user_id = existing.id;
         let mut am = existing.into_active_model();
         am.pid = Set(Uuid::new_v4());
-        am.password = Set(password_hash);
+        am.password = Set(Some(password_hash));
         am.name = Set(p.name.clone());
         am.token_version = Set(next_tv);
         am.email_verification_token = Set(None);
@@ -381,7 +446,7 @@ pub async fn register_in_tx(
 
     let insert = users::ActiveModel {
         email: Set(p.email.clone()),
-        password: Set(password_hash),
+        password: Set(Some(password_hash)),
         name: Set(p.name.clone()),
         role: Set("user".to_string()),
         status: Set("active".to_string()),
@@ -513,10 +578,11 @@ pub async fn request_password_reset_in_tx(
     let Some(user) = user else {
         return Ok(None);
     };
-    // v1.6 (design 7.15): reset emails require an active, account-verified user, and proven mailbox
-    // ownership when `require_email_ownership_for_password_reset` is enabled.
+    // v1.6 (design 7.15): reset emails require an active, account-verified user with a local password,
+    // and proven mailbox ownership when `require_email_ownership_for_password_reset` is enabled.
     if user.account_status()? != AccountStatus::Active
         || user.email_verified_at.is_none()
+        || user.password.is_none()
         || (policy.require_email_ownership_for_password_reset
             && user.email_ownership_verified_at.is_none())
         || !cooldown_elapsed(
@@ -788,29 +854,6 @@ pub async fn renew_current_session(
     })
 }
 
-/// Verify an active actor's current password outside a transaction (used by self-service data export).
-///
-/// # Errors
-/// `Unauthorized`, `AccountSuspended`/`AccountDeactivated`, or `InvalidCredentials`.
-pub async fn verify_current_password(
-    ctx: &AppContext,
-    actor: &Actor,
-    current_password: &str,
-) -> Result<Model, AppError> {
-    let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
-        return Err(AppError::Unauthorized);
-    };
-    ensure_active_status(user.account_status()?)?;
-    if user.locked_until.is_some_and(|until| until > now()) {
-        dummy_verify(current_password.to_string()).await?;
-        return Err(AppError::InvalidCredentials);
-    }
-    if !verify_blocking(current_password.to_string(), user.password.clone()).await? {
-        return Err(AppError::InvalidCredentials);
-    }
-    Ok(user)
-}
-
 /// One atomic statement: increments the counter and, on reaching the limit, locks the account
 /// and resets the counter. Concurrent wrong passwords cannot lose updates.
 pub(crate) async fn record_failed_login(
@@ -899,7 +942,12 @@ pub async fn login_with_device_and_attempt(
         return Err(AppError::InvalidCredentials);
     }
 
-    if !verify_blocking(password.to_string(), user.password.clone()).await? {
+    let Some(ref pw_hash) = user.password else {
+        dummy_verify(password.to_string()).await?;
+        return Err(AppError::InvalidCredentials);
+    };
+
+    if !verify_blocking(password.to_string(), pw_hash.clone()).await? {
         record_failed_login(
             ctx,
             user.id,
@@ -1015,6 +1063,7 @@ pub async fn reset_password(
     };
     if candidate.account_status()? != AccountStatus::Active
         || candidate.email_verified_at.is_none()
+        || candidate.password.is_none()
         || (policy.require_email_ownership_for_password_reset
             && candidate.email_ownership_verified_at.is_none())
         || candidate
@@ -1034,11 +1083,12 @@ pub async fn reset_password(
     let policy = email_ownership_policies::load_effective_policy(&tx).await?;
     let active = user.account_status()? == AccountStatus::Active;
     let verified = user.email_verified_at.is_some();
+    let has_password = user.password.is_some();
     let ownership = !policy.require_email_ownership_for_password_reset
         || user.email_ownership_verified_at.is_some();
     let current = user.reset_token.as_deref() == Some(token_hash.as_str());
     let fresh = user.reset_sent_at.is_some_and(|sent| sent + ttl >= now());
-    if !active || !verified || !ownership || !current || !fresh {
+    if !active || !verified || !has_password || !ownership || !current || !fresh {
         return Err(AppError::InvalidToken);
     }
 
@@ -1048,7 +1098,7 @@ pub async fn reset_password(
     let email_change_generation =
         checked_next_i32(user.email_change_generation, "email_change_generation")?;
     let mut am = user.into_active_model();
-    am.password = Set(password_hash);
+    am.password = Set(Some(password_hash));
     am.reset_token = Set(None);
     am.reset_sent_at = Set(None);
     am.token_version = Set(token_version);
@@ -1077,13 +1127,17 @@ pub async fn change_password(
     let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
         return Err(AppError::Unauthorized);
     };
+    ensure_active_status(user.account_status()?)?;
 
     // A wrong current password counts as a failed login (SEC-02): same atomic counter and lock
     // as `login`, taken outside any row lock. A locked account answers without running Argon2.
     if user.locked_until.is_some_and(|until| until > now()) {
         return Err(AppError::InvalidCredentials);
     }
-    if !verify_blocking(current.to_string(), user.password.clone()).await? {
+    let Some(ref current_hash) = user.password else {
+        return Err(AppError::PasswordNotSet);
+    };
+    if !verify_blocking(current.to_string(), current_hash.clone()).await? {
         let settings = AppSettings::get(ctx)?;
         record_failed_login(
             ctx,
@@ -1094,7 +1148,7 @@ pub async fn change_password(
         .await?;
         return Err(AppError::InvalidCredentials);
     }
-    if verify_blocking(new.to_string(), user.password.clone()).await? {
+    if verify_blocking(new.to_string(), current_hash.clone()).await? {
         return Err(AppError::validation(
             "new_password",
             "same_as_current",
@@ -1120,7 +1174,7 @@ pub async fn change_password(
     let email_change_generation =
         checked_next_i32(locked.email_change_generation, "email_change_generation")?;
     let mut am = locked.into_active_model();
-    am.password = Set(password_hash);
+    am.password = Set(Some(password_hash));
     am.token_version = Set(token_version);
     am.password_reset_generation = Set(generation);
     am.reset_token = Set(None);
@@ -1132,6 +1186,207 @@ pub async fn change_password(
         .await?;
     let result = issue_session_in_conn(&tx, ctx, updated).await?;
     tx.commit().await?;
+
+    Ok(result)
+}
+
+/// Set an initial local password for a passwordless user (`POST /api/v1/me/password/set`),
+/// authorized by unified step-up (`Passkey` or fresh `GoogleOauth`).
+///
+/// # Errors
+/// `Unauthorized`, `AccountSuspended`/`AccountDeactivated`, `PasswordAlreadySet`,
+/// `StepUpRequired`/`StepUpInvalid`, or DB/hashing failures.
+#[allow(clippy::too_many_arguments)]
+pub async fn set_initial_password(
+    ctx: &AppContext,
+    actor: &Actor,
+    actor_tv: i32,
+    session_id: i64,
+    current_session_auth_method: &str,
+    device_label: Option<&str>,
+    new_password: &str,
+    step_up_token: Option<&str>,
+) -> Result<LoginResult, AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let Some(preflight) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
+        return Err(AppError::Unauthorized);
+    };
+    if preflight.token_version != actor_tv {
+        return Err(AppError::Unauthorized);
+    }
+    ensure_active_status(preflight.account_status()?)?;
+    if preflight.locked_until.is_some_and(|until| until > now()) {
+        return Err(AppError::InvalidCredentials);
+    }
+    if preflight.password.is_some() {
+        return Err(AppError::PasswordAlreadySet);
+    }
+
+    // Hash outside the locking transaction.
+    let password_hash = hash_blocking(new_password.to_string()).await?;
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let Some(locked) = Model::find_by_id_for_update(&tx, actor.id).await? else {
+        return Err(AppError::Unauthorized);
+    };
+    if locked.token_version != actor_tv {
+        return Err(AppError::Unauthorized);
+    }
+    ensure_active_status(locked.account_status()?)?;
+    let tx_now = db_now(&tx).await?;
+    if locked.locked_until.is_some_and(|until| until > tx_now) {
+        return Err(AppError::InvalidCredentials);
+    }
+    if locked.password.is_some() {
+        return Err(AppError::PasswordAlreadySet);
+    }
+
+    step_up::authorize_in_tx(
+        &tx,
+        &settings,
+        &locked,
+        session_id,
+        StepUpAction::PasswordSet,
+        Some("password"),
+        step_up_token,
+        None,
+    )
+    .await?;
+
+    let token_version = checked_next_i32(locked.token_version, "token_version")?;
+    let generation = checked_next_i32(
+        locked.password_reset_generation,
+        "password_reset_generation",
+    )?;
+    let email_change_generation =
+        checked_next_i32(locked.email_change_generation, "email_change_generation")?;
+    let mut am = locked.into_active_model();
+    am.password = Set(Some(password_hash));
+    am.token_version = Set(token_version);
+    am.password_reset_generation = Set(generation);
+    am.reset_token = Set(None);
+    am.reset_sent_at = Set(None);
+    am.updated_at = Set(tx_now);
+    Model::clear_email_change_challenge(&mut am, email_change_generation);
+    Model::clear_mfa_challenge(&mut am);
+    let updated = am.update(&tx).await?;
+    user_sessions::revoke_all_for_user(&tx, updated.id, user_sessions::REASON_PASSWORD_SET).await?;
+    let preserved_method = match current_session_auth_method {
+        user_sessions::AUTH_METHOD_GOOGLE_OAUTH
+        | user_sessions::AUTH_METHOD_GOOGLE_OAUTH_MFA
+        | user_sessions::AUTH_METHOD_PASSKEY
+        | user_sessions::AUTH_METHOD_PASSWORD
+        | user_sessions::AUTH_METHOD_PASSWORD_MFA => current_session_auth_method,
+        _ => user_sessions::AUTH_METHOD_PASSWORD,
+    };
+    let result =
+        issue_session_in_conn_with_meta(&tx, ctx, updated, preserved_method, device_label).await?;
+    tx.commit().await?;
+
+    let _ =
+        security_alert::enqueue_security_alert(ctx, actor.id, SecurityAlertKind::PasswordSet).await;
+
+    Ok(result)
+}
+
+/// Remove the local password (`DELETE /api/v1/me/password`), atomically preserving at least
+/// one other usable sign-in method (active passkey or active linked Google account).
+///
+/// # Errors
+/// `Unauthorized`, `AccountSuspended`/`AccountDeactivated`, `PasswordNotSet`,
+/// `LastCredentialProtected`, `StepUpRequired`/`StepUpInvalid`, or DB errors.
+pub async fn remove_local_password(
+    ctx: &AppContext,
+    actor: &Actor,
+    actor_tv: i32,
+    session_id: i64,
+    current_session_auth_method: &str,
+    current_password: Option<&str>,
+    step_up_token: Option<&str>,
+) -> Result<LoginResult, AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let preverified =
+        preverify_password_for_step_up(ctx, actor, actor_tv, current_password).await?;
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let Some(locked) = Model::find_by_id_for_update(&tx, actor.id).await? else {
+        return Err(AppError::Unauthorized);
+    };
+    if locked.token_version != actor_tv {
+        return Err(AppError::Unauthorized);
+    }
+    ensure_active_status(locked.account_status()?)?;
+    let tx_now = db_now(&tx).await?;
+    if locked.locked_until.is_some_and(|until| until > tx_now) {
+        return Err(AppError::InvalidCredentials);
+    }
+    if locked.password.is_none() {
+        return Err(AppError::PasswordNotSet);
+    }
+
+    step_up::authorize_in_tx(
+        &tx,
+        &settings,
+        &locked,
+        session_id,
+        StepUpAction::PasswordRemove,
+        Some("password"),
+        step_up_token,
+        preverified.as_ref(),
+    )
+    .await?;
+
+    let active_passkeys = user_passkeys::Model::count_active_for_user(&tx, locked.id).await?;
+    let has_active_google = user_oauth_identities::Model::find_active_for_user_provider(
+        &tx,
+        locked.id,
+        user_oauth_identities::PROVIDER_GOOGLE,
+    )
+    .await?
+    .is_some();
+    if active_passkeys == 0 && !has_active_google {
+        return Err(AppError::LastCredentialProtected);
+    }
+
+    let replacement_auth_method = if current_session_auth_method
+        == user_sessions::AUTH_METHOD_GOOGLE_OAUTH
+        || current_session_auth_method == user_sessions::AUTH_METHOD_GOOGLE_OAUTH_MFA
+        || current_session_auth_method == user_sessions::AUTH_METHOD_PASSKEY
+    {
+        current_session_auth_method
+    } else if active_passkeys > 0 {
+        user_sessions::AUTH_METHOD_PASSKEY
+    } else {
+        user_sessions::AUTH_METHOD_GOOGLE_OAUTH
+    };
+
+    let token_version = checked_next_i32(locked.token_version, "token_version")?;
+    let generation = checked_next_i32(
+        locked.password_reset_generation,
+        "password_reset_generation",
+    )?;
+    let email_change_generation =
+        checked_next_i32(locked.email_change_generation, "email_change_generation")?;
+    let mut am = locked.into_active_model();
+    am.password = Set(None);
+    am.token_version = Set(token_version);
+    am.password_reset_generation = Set(generation);
+    am.reset_token = Set(None);
+    am.reset_sent_at = Set(None);
+    am.reset_requested_at = Set(None);
+    am.updated_at = Set(tx_now);
+    Model::clear_email_change_challenge(&mut am, email_change_generation);
+    Model::clear_mfa_challenge(&mut am);
+    let updated = am.update(&tx).await?;
+    user_sessions::revoke_all_for_user(&tx, updated.id, user_sessions::REASON_PASSWORD_REMOVED)
+        .await?;
+    let result =
+        issue_session_in_conn_with_meta(&tx, ctx, updated, replacement_auth_method, None).await?;
+    tx.commit().await?;
+
+    let _ =
+        security_alert::enqueue_security_alert(ctx, actor.id, SecurityAlertKind::PasswordRemoved)
+            .await;
 
     Ok(result)
 }
@@ -1478,9 +1733,19 @@ pub async fn request_email_ownership(
     ctx: &AppContext,
     actor: &Actor,
     actor_tv: i32,
-    current_password: &str,
+    session_id: i64,
+    current_password: Option<&str>,
+    step_up_token: Option<&str>,
 ) -> Result<(), AppError> {
-    let args = request_email_ownership_in_tx(ctx, actor, actor_tv, current_password).await?;
+    let args = request_email_ownership_in_tx(
+        ctx,
+        actor,
+        actor_tv,
+        session_id,
+        current_password,
+        step_up_token,
+    )
+    .await?;
     enqueue_after_commit(ctx, args).await;
     Ok(())
 }
@@ -1493,33 +1758,13 @@ pub async fn request_email_ownership_in_tx(
     ctx: &AppContext,
     actor: &Actor,
     actor_tv: i32,
-    current_password: &str,
+    session_id: i64,
+    current_password: Option<&str>,
+    step_up_token: Option<&str>,
 ) -> Result<Option<AuthEmailArgs>, AppError> {
     let settings = AppSettings::get(ctx)?;
-    let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
-        return Err(AppError::Unauthorized);
-    };
-    if user.token_version != actor_tv {
-        return Err(AppError::Unauthorized);
-    }
-    ensure_active_status(user.account_status()?)?;
-    if user.email_verified_at.is_none() {
-        return Err(AppError::EmailNotVerified);
-    }
-    if user.locked_until.is_some_and(|until| until > now()) {
-        dummy_verify(current_password.to_string()).await?;
-        return Err(AppError::InvalidCredentials);
-    }
-    if !verify_blocking(current_password.to_string(), user.password.clone()).await? {
-        record_failed_login(
-            ctx,
-            user.id,
-            settings.auth.login_max_failed_attempts,
-            settings.auth.login_lockout_minutes,
-        )
-        .await?;
-        return Err(AppError::InvalidCredentials);
-    }
+    let preverified =
+        preverify_password_for_step_up(ctx, actor, actor_tv, current_password).await?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
     let Some(locked) = Model::find_by_id_for_update(&tx, actor.id).await? else {
@@ -1532,9 +1777,21 @@ pub async fn request_email_ownership_in_tx(
     if locked.email_verified_at.is_none() {
         return Err(AppError::EmailNotVerified);
     }
-    if locked.locked_until.is_some_and(|until| until > now()) || locked.password != user.password {
+    let tx_now = db_now(&tx).await?;
+    if locked.locked_until.is_some_and(|until| until > tx_now) {
         return Err(AppError::InvalidCredentials);
     }
+    step_up::authorize_in_tx(
+        &tx,
+        &settings,
+        &locked,
+        session_id,
+        StepUpAction::EmailOwnershipRequest,
+        None,
+        step_up_token,
+        preverified.as_ref(),
+    )
+    .await?;
     if locked.email_ownership_verified_at.is_some()
         || !cooldown_elapsed(
             locked.email_verification_requested_at,
@@ -1652,65 +1909,18 @@ pub async fn confirm_email_ownership(
 // verified email change (API-92..94) and self-service account deactivation (API-95)
 // ---------------------------------------------------------------------------------------------
 
-async fn verify_actor_password_for_sensitive_action(
-    ctx: &AppContext,
-    actor: &Actor,
-    actor_tv: i32,
-    current_password: &str,
-    require_verified: bool,
-) -> Result<Model, AppError> {
-    let settings = AppSettings::get(ctx)?;
-    let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
-        return Err(AppError::Unauthorized);
-    };
-    if user.token_version != actor_tv {
-        return Err(AppError::Unauthorized);
-    }
-    ensure_active_status(user.account_status()?)?;
-    if require_verified && user.email_verified_at.is_none() {
-        return Err(AppError::EmailNotVerified);
-    }
-    if user.locked_until.is_some_and(|until| until > now()) {
-        dummy_verify(current_password.to_string()).await?;
-        return Err(AppError::InvalidCredentials);
-    }
-    if !verify_blocking(current_password.to_string(), user.password.clone()).await? {
-        record_failed_login(
-            ctx,
-            user.id,
-            settings.auth.login_max_failed_attempts,
-            settings.auth.login_lockout_minutes,
-        )
-        .await?;
-        return Err(AppError::InvalidCredentials);
-    }
-    Ok(user)
-}
-
-/// Request changing the authenticated user's email address (`POST /api/v1/me/email-change`, API-92).
-///
-/// Requires an active, verified caller and valid `current_password` (verified via `SEC-02`
-/// outside any DB transaction). Enqueues both a confirmation link to `new_email` and a token-free
-/// security notice to the current `user.email` after commit.
 pub async fn request_email_change(
     ctx: &AppContext,
     actor: &Actor,
     actor_tv: i32,
-    current_password: &str,
+    session_id: i64,
+    current_password: Option<&str>,
+    step_up_token: Option<&str>,
     new_email: &str,
 ) -> Result<(Model, Option<user_avatars::Model>), AppError> {
     let settings = AppSettings::get(ctx)?;
-    let user =
-        verify_actor_password_for_sensitive_action(ctx, actor, actor_tv, current_password, true)
-            .await?;
-
-    if new_email == user.email {
-        return Err(AppError::validation(
-            "new_email",
-            "same_as_current",
-            "The new email address must differ from your current email address.",
-        ));
-    }
+    let preverified =
+        preverify_password_for_step_up(ctx, actor, actor_tv, current_password).await?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
     let tx_now = db_now(&tx).await?;
@@ -1724,7 +1934,7 @@ pub async fn request_email_change(
     if locked.email_verified_at.is_none() {
         return Err(AppError::EmailNotVerified);
     }
-    if locked.locked_until.is_some_and(|until| until > tx_now) || locked.password != user.password {
+    if locked.locked_until.is_some_and(|until| until > tx_now) {
         return Err(AppError::InvalidCredentials);
     }
     if new_email == locked.email {
@@ -1734,6 +1944,18 @@ pub async fn request_email_change(
             "The new email address must differ from your current email address.",
         ));
     }
+
+    step_up::authorize_in_tx(
+        &tx,
+        &settings,
+        &locked,
+        session_id,
+        StepUpAction::EmailChangeRequest,
+        Some(new_email),
+        step_up_token,
+        preverified.as_ref(),
+    )
+    .await?;
 
     if let Some(requested_at) = locked.email_change_requested_at {
         let cooldown_until =
@@ -1954,14 +2176,15 @@ pub async fn deactivate_account(
     ctx: &AppContext,
     actor: &Actor,
     actor_tv: i32,
-    current_password: &str,
+    session_id: i64,
+    current_password: Option<&str>,
+    step_up_token: Option<&str>,
     reason: Option<&str>,
 ) -> Result<(), AppError> {
     let settings = AppSettings::get(ctx)?;
     let normalized_reason = normalize_audit_reason(reason)?;
-    let user =
-        verify_actor_password_for_sensitive_action(ctx, actor, actor_tv, current_password, false)
-            .await?;
+    let preverified =
+        preverify_password_for_step_up(ctx, actor, actor_tv, current_password).await?;
 
     let mut candidate_event_ids: Vec<i64> = event_participations::Entity::find()
         .filter(event_participations::Column::UserId.eq(actor.id))
@@ -2030,11 +2253,20 @@ pub async fn deactivate_account(
             return Err(AppError::Unauthorized);
         }
         ensure_active_status(locked_self.account_status()?)?;
-        if locked_self.locked_until.is_some_and(|until| until > tx_now)
-            || locked_self.password != user.password
-        {
+        if locked_self.locked_until.is_some_and(|until| until > tx_now) {
             return Err(AppError::InvalidCredentials);
         }
+        step_up::authorize_in_tx(
+            &tx,
+            &settings,
+            &locked_self,
+            session_id,
+            StepUpAction::AccountDeactivate,
+            Some("account"),
+            step_up_token,
+            preverified.as_ref(),
+        )
+        .await?;
 
         // Self-race guard: retry once if the user concurrently joined another upcoming event in a
         // separate request before `users` was locked.
@@ -2175,6 +2407,11 @@ pub async fn deactivate_account(
         )
         .await?;
         crate::models::user_passkeys::Model::revoke_all_for_user(&tx, actor.id).await?;
+        user_oauth_identities::Model::revoke_all_for_user_in_tx(&tx, actor.id, tx_now).await?;
+        user_step_up_proofs::Entity::delete_many()
+            .filter(user_step_up_proofs::Column::UserId.eq(actor.id))
+            .exec(&tx)
+            .await?;
         crate::models::_entities::user_calendar_feeds::Entity::delete_many()
             .filter(crate::models::_entities::user_calendar_feeds::Column::UserId.eq(actor.id))
             .exec(&tx)

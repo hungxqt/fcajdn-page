@@ -13,8 +13,8 @@ use chrono::{Duration, Utc};
 use loco_rs::prelude::*;
 use rand::{rngs::OsRng, TryRngCore};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, DatabaseTransaction, EntityTrait,
-    IntoActiveModel, QueryFilter,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, DbBackend,
+    EntityTrait, IntoActiveModel, QueryFilter, Statement,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -24,11 +24,15 @@ use crate::{
     errors::AppError,
     models::{
         _entities::{user_passkeys, users, webauthn_challenges},
-        user_passkeys as passkey_model, user_sessions, users as user_model,
+        user_oauth_identities, user_passkeys as passkey_model, user_sessions, users as user_model,
     },
     services::{
         begin_locking_tx,
-        identity::{db_now, issue_session_in_conn_with_meta_and_attempt, LoginResult},
+        identity::{
+            db_now, ensure_active_status, issue_session_in_conn_with_meta_and_attempt,
+            preverify_password_for_step_up, LoginResult,
+        },
+        step_up::{self, StepUpAction},
     },
     settings::{normalize_origin, AppSettings},
 };
@@ -617,47 +621,78 @@ fn normalize_nickname(raw: Option<&str>, fallback: Option<&str>) -> Result<Strin
     Ok(candidate.to_string())
 }
 
-async fn consume_challenge_in_tx(
-    tx: &DatabaseTransaction,
+async fn burn_challenge_atomic<C: ConnectionTrait>(
+    db: &C,
     challenge_id: Uuid,
     kind: &str,
     expected_user_id: Option<i64>,
 ) -> Result<webauthn_challenges::Model, AppError> {
-    let tx_now = db_now(tx).await?;
-    let Some(row) = webauthn_challenges::Entity::find()
-        .filter(webauthn_challenges::Column::ChallengeId.eq(challenge_id))
-        .lock_exclusive()
-        .one(tx)
+    let stmt = Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE webauthn_challenges \
+         SET consumed_at = now() \
+         WHERE challenge_id = $1 \
+           AND kind = $2 \
+           AND ($3::bigint IS NULL OR user_id = $3::bigint) \
+           AND consumed_at IS NULL \
+           AND expires_at > now() \
+         RETURNING id, challenge_id, user_id, kind, user_verification, \
+                   challenge_bytes, expires_at, consumed_at, created_at",
+        [challenge_id.into(), kind.into(), expected_user_id.into()],
+    );
+    webauthn_challenges::Entity::find()
+        .from_raw_sql(stmt)
+        .one(db)
         .await?
-    else {
-        return Err(AppError::WebAuthnChallengeInvalid);
-    };
-    if row.kind != kind || row.consumed_at.is_some() || row.expires_at <= tx_now {
-        return Err(AppError::WebAuthnChallengeInvalid);
-    }
-    if let Some(uid) = expected_user_id {
-        if row.user_id != Some(uid) {
-            return Err(AppError::WebAuthnChallengeInvalid);
-        }
-    }
-    let mut am = row.into_active_model();
-    am.consumed_at = Set(Some(tx_now));
-    Ok(am.update(tx).await?)
+        .ok_or(AppError::WebAuthnChallengeInvalid)
 }
 
-/// Begin WebAuthn passkey registration for the authenticated active user.
+/// Begin WebAuthn passkey registration for the authenticated active user after unified step-up.
 ///
 /// # Errors
-/// `AccountSuspended`/`AccountDeactivated`/`PasskeyLimitReached` or database failures.
+/// `Unauthorized`, `AccountSuspended`/`AccountDeactivated`/`PasskeyLimitReached`,
+/// `StepUpRequired`/`StepUpInvalid`, or database failures.
 pub async fn begin_registration(
     ctx: &AppContext,
-    user: &users::Model,
+    actor: &crate::authz::Actor,
+    actor_tv: i32,
+    session_id: i64,
+    current_password: Option<&str>,
+    step_up_token: Option<&str>,
 ) -> Result<RegistrationChallengeResult, AppError> {
-    if user.account_status()? != AccountStatus::Active {
-        return Err(AppError::Forbidden);
-    }
     let settings = AppSettings::get(ctx)?;
-    let existing = passkey_model::Model::list_active_for_user(&ctx.db, user.id).await?;
+    let preverified =
+        preverify_password_for_step_up(ctx, actor, actor_tv, current_password).await?;
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let Some(locked) = user_model::Model::find_by_id_for_update(&tx, actor.id).await? else {
+        return Err(AppError::Unauthorized);
+    };
+    if locked.token_version != actor_tv {
+        return Err(AppError::Unauthorized);
+    }
+    ensure_active_status(locked.account_status()?)?;
+    if locked.email_verified_at.is_none() {
+        return Err(AppError::EmailNotVerified);
+    }
+    let tx_now = db_now(&tx).await?;
+    if locked.locked_until.is_some_and(|until| until > tx_now) {
+        return Err(AppError::InvalidCredentials);
+    }
+
+    step_up::authorize_in_tx(
+        &tx,
+        &settings,
+        &locked,
+        session_id,
+        StepUpAction::PasskeyRegister,
+        None,
+        step_up_token,
+        preverified.as_ref(),
+    )
+    .await?;
+
+    let existing = passkey_model::Model::list_active_for_user(&tx, locked.id).await?;
     if existing.len() >= passkey_model::MAX_PASSKEYS_PER_USER {
         return Err(AppError::PasskeyLimitReached {
             limit: passkey_model::MAX_PASSKEYS_PER_USER,
@@ -665,22 +700,23 @@ pub async fn begin_registration(
     }
     let challenge_bytes = generate_challenge()?;
     let challenge_id = Uuid::new_v4();
-    let now = Utc::now().fixed_offset();
-    let expires_at = now + Duration::seconds(settings.auth_session.webauthn_challenge_ttl_seconds);
+    let expires_at =
+        tx_now + Duration::seconds(settings.auth_session.webauthn_challenge_ttl_seconds);
 
     webauthn_challenges::ActiveModel {
         challenge_id: Set(challenge_id),
-        user_id: Set(Some(user.id)),
+        user_id: Set(Some(locked.id)),
         kind: Set("registration".to_string()),
         user_verification: Set("preferred".to_string()),
         challenge_bytes: Set(challenge_bytes.to_vec()),
         expires_at: Set(expires_at),
         consumed_at: Set(None),
-        created_at: Set(now),
+        created_at: Set(tx_now),
         ..Default::default()
     }
-    .insert(&ctx.db)
+    .insert(&tx)
     .await?;
+    tx.commit().await?;
 
     let exclude_credentials = existing
         .into_iter()
@@ -703,9 +739,9 @@ pub async fn begin_registration(
                 name: settings.auth_session.webauthn_rp_name.clone(),
             },
             user: UserEntityJson {
-                id: URL_SAFE_NO_PAD.encode(user.pid.as_bytes()),
-                name: user.email.clone(),
-                display_name: user.name.clone(),
+                id: URL_SAFE_NO_PAD.encode(locked.pid.as_bytes()),
+                name: locked.email,
+                display_name: locked.name,
             },
             challenge: URL_SAFE_NO_PAD.encode(challenge_bytes),
             pub_key_cred_params: vec![
@@ -754,6 +790,9 @@ pub async fn finish_registration(
 
     let mut cbor_pos = 0usize;
     let att_val = decode_cbor_item(&attestation_bytes, &mut cbor_pos, 0)?;
+    if cbor_pos != attestation_bytes.len() {
+        return Err(AppError::InvalidWebAuthnResponse);
+    }
     let CborValue::Map(att_entries) = att_val else {
         return Err(AppError::InvalidWebAuthnResponse);
     };
@@ -782,9 +821,9 @@ pub async fn finish_registration(
     let backup_eligible = parsed.flags & 0x08 != 0;
     let backup_state = parsed.flags & 0x10 != 0;
 
-    let tx = begin_locking_tx(&ctx.db).await?;
+    // Burn challenge atomically before verification so failed attempts can never replay it.
     let challenge =
-        consume_challenge_in_tx(&tx, challenge_id, "registration", Some(user.id)).await?;
+        burn_challenge_atomic(&ctx.db, challenge_id, "registration", Some(user.id)).await?;
     if challenge.user_verification == "required" && (parsed.flags & 0x04 == 0) {
         return Err(AppError::InvalidWebAuthnResponse);
     }
@@ -795,7 +834,18 @@ pub async fn finish_registration(
         &allowed_origins,
     )?;
 
-    let active_keys = passkey_model::Model::list_active_for_user(&tx, user.id).await?;
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let Some(locked_user) = user_model::Model::find_by_id_for_update(&tx, user.id).await? else {
+        return Err(AppError::Unauthorized);
+    };
+    if locked_user.token_version != user.token_version {
+        return Err(AppError::Unauthorized);
+    }
+    ensure_active_status(locked_user.account_status()?)?;
+    if locked_user.email_verified_at.is_none() {
+        return Err(AppError::EmailNotVerified);
+    }
+    let active_keys = passkey_model::Model::list_active_for_user(&tx, locked_user.id).await?;
     if active_keys.len() >= passkey_model::MAX_PASSKEYS_PER_USER {
         return Err(AppError::PasskeyLimitReached {
             limit: passkey_model::MAX_PASSKEYS_PER_USER,
@@ -841,6 +891,163 @@ pub async fn finish_registration(
 
     tx.commit().await?;
     Ok(saved)
+}
+
+/// Begin a User-Verified (`UV = required`) passkey assertion ceremony scoped exclusively to `user`.
+///
+/// # Errors
+/// `AccountSuspended`/`AccountDeactivated`, `PasskeyNotFound`, or database/RNG failures.
+pub async fn begin_step_up_authentication(
+    ctx: &AppContext,
+    user: &users::Model,
+) -> Result<AuthenticationChallengeResult, AppError> {
+    ensure_active_status(user.account_status()?)?;
+    let settings = AppSettings::get(ctx)?;
+    let active_keys = passkey_model::Model::list_active_for_user(&ctx.db, user.id).await?;
+    if active_keys.is_empty() {
+        return Err(AppError::PasskeyNotFound);
+    }
+
+    let challenge_bytes = generate_challenge()?;
+    let challenge_id = Uuid::new_v4();
+    let now = Utc::now().fixed_offset();
+    let expires_at = now + Duration::seconds(settings.auth_session.webauthn_challenge_ttl_seconds);
+
+    webauthn_challenges::ActiveModel {
+        challenge_id: Set(challenge_id),
+        user_id: Set(Some(user.id)),
+        kind: Set("step_up".to_string()),
+        user_verification: Set("required".to_string()),
+        challenge_bytes: Set(challenge_bytes.to_vec()),
+        expires_at: Set(expires_at),
+        consumed_at: Set(None),
+        created_at: Set(now),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await?;
+
+    let allow_credentials = active_keys
+        .into_iter()
+        .map(|k| {
+            let transports =
+                serde_json::from_value::<Vec<String>>(k.transports).unwrap_or_default();
+            DescriptorJson {
+                kind: "public-key",
+                id: k.credential_id_b64url,
+                transports,
+            }
+        })
+        .collect();
+
+    Ok(AuthenticationChallengeResult {
+        challenge_id,
+        options: RequestOptionsJson {
+            challenge: URL_SAFE_NO_PAD.encode(challenge_bytes),
+            rp_id: settings.auth_session.effective_webauthn_rp_id(&settings),
+            timeout: 60_000,
+            user_verification: "required",
+            allow_credentials,
+        },
+    })
+}
+
+/// Verify an explicit WebAuthn passkey step-up assertion requiring strict `UV = 1` and exact
+/// ownership by `actor_id`, consuming the challenge and returning the locked user model.
+///
+/// # Errors
+/// `Unauthorized`, `InvalidWebAuthnResponse`, `WebAuthnChallengeInvalid`, `PasskeyNotFound`,
+/// `InvalidCredentials`, `AccountSuspended`/`AccountDeactivated`, `EmailNotVerified`.
+pub async fn verify_user_step_up_assertion(
+    ctx: &AppContext,
+    actor_id: i64,
+    actor_tv: i32,
+    challenge_id: Uuid,
+    credential: &AuthenticationCredentialPayload,
+) -> Result<users::Model, AppError> {
+    if credential.kind != "public-key" || credential.id != credential.raw_id {
+        return Err(AppError::InvalidWebAuthnResponse);
+    }
+    let cred_id_bytes = decode_b64url(&credential.id)?;
+    let client_data_bytes = decode_b64url(&credential.response.client_data_json)?;
+    let auth_data = decode_b64url(&credential.response.authenticator_data)?;
+    let signature = decode_b64url(&credential.response.signature)?;
+    let user_handle_bytes = match credential.response.user_handle.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => Some(decode_b64url(raw)?),
+        _ => None,
+    };
+
+    let settings = AppSettings::get(ctx)?;
+    let rp_id = settings.auth_session.effective_webauthn_rp_id(&settings);
+    let allowed_origins = settings
+        .auth_session
+        .effective_webauthn_origins(&settings, &ctx.config);
+    let parsed_auth = parse_auth_data(&auth_data, &rp_id, false)?;
+    let challenge = burn_challenge_atomic(&ctx.db, challenge_id, "step_up", Some(actor_id)).await?;
+    if challenge.user_verification != "required" {
+        return Err(AppError::WebAuthnChallengeInvalid);
+    }
+    if parsed_auth.flags & 0x04 == 0 {
+        return Err(AppError::InvalidWebAuthnResponse);
+    }
+    verify_client_data(
+        &client_data_bytes,
+        "webauthn.get",
+        &challenge.challenge_bytes,
+        &allowed_origins,
+    )?;
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let tx_now = db_now(&tx).await?;
+    let Some(user) = user_model::Model::find_by_id_for_update(&tx, actor_id).await? else {
+        return Err(AppError::Unauthorized);
+    };
+    let Some(passkey) = user_passkeys::Entity::find()
+        .filter(user_passkeys::Column::CredentialId.eq(cred_id_bytes))
+        .filter(user_passkeys::Column::UserId.eq(actor_id))
+        .filter(user_passkeys::Column::RevokedAt.is_null())
+        .lock_exclusive()
+        .one(&tx)
+        .await?
+    else {
+        return Err(AppError::PasskeyNotFound);
+    };
+    if user.token_version != actor_tv {
+        return Err(AppError::Unauthorized);
+    }
+    if let Some(uh) = user_handle_bytes {
+        if uh.as_slice() != user.pid.as_bytes() {
+            return Err(AppError::InvalidCredentials);
+        }
+    }
+    ensure_active_status(user.account_status()?)?;
+    if user.email_verified_at.is_none() {
+        return Err(AppError::EmailNotVerified);
+    }
+
+    verify_signature(
+        &passkey.public_key_cose,
+        &auth_data,
+        &client_data_bytes,
+        &signature,
+    )?;
+
+    let new_sign_count = i64::from(parsed_auth.sign_count);
+    if (passkey.sign_count > 0 || new_sign_count > 0) && new_sign_count <= passkey.sign_count {
+        return Err(AppError::InvalidCredentials);
+    }
+
+    let backup_eligible = parsed_auth.flags & 0x08 != 0;
+    let backup_state = parsed_auth.flags & 0x10 != 0;
+    let mut pk_am = passkey.into_active_model();
+    pk_am.sign_count = Set(new_sign_count.max(0));
+    pk_am.backup_eligible = Set(backup_eligible);
+    pk_am.backup_state = Set(backup_state);
+    pk_am.last_used_at = Set(Some(tx_now));
+    pk_am.updated_at = Set(tx_now);
+    pk_am.update(&tx).await?;
+    tx.commit().await?;
+    Ok(user)
 }
 
 /// Begin WebAuthn authentication ceremony (discoverable / Conditional UI compatible).
@@ -932,9 +1139,7 @@ pub async fn finish_authentication_with_attempt(
         .effective_webauthn_origins(&settings, &ctx.config);
     let parsed_auth = parse_auth_data(&auth_data, &rp_id, false)?;
 
-    let tx = begin_locking_tx(&ctx.db).await?;
-    let tx_now = db_now(&tx).await?;
-    let challenge = consume_challenge_in_tx(&tx, challenge_id, "authentication", None).await?;
+    let challenge = burn_challenge_atomic(&ctx.db, challenge_id, "authentication", None).await?;
     if challenge.user_verification == "required" && (parsed_auth.flags & 0x04 == 0) {
         return Err(AppError::InvalidWebAuthnResponse);
     }
@@ -945,18 +1150,29 @@ pub async fn finish_authentication_with_attempt(
         &allowed_origins,
     )?;
 
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let tx_now = db_now(&tx).await?;
+    let Some(passkey_ro) = user_passkeys::Entity::find()
+        .filter(user_passkeys::Column::CredentialId.eq(cred_id_bytes.clone()))
+        .filter(user_passkeys::Column::RevokedAt.is_null())
+        .one(&tx)
+        .await?
+    else {
+        return Err(AppError::PasskeyNotFound);
+    };
+
+    let Some(user) = user_model::Model::find_by_id_for_update(&tx, passkey_ro.user_id).await?
+    else {
+        return Err(AppError::PasskeyNotFound);
+    };
     let Some(passkey) = user_passkeys::Entity::find()
-        .filter(user_passkeys::Column::CredentialId.eq(cred_id_bytes))
+        .filter(user_passkeys::Column::Id.eq(passkey_ro.id))
+        .filter(user_passkeys::Column::UserId.eq(user.id))
         .filter(user_passkeys::Column::RevokedAt.is_null())
         .lock_exclusive()
         .one(&tx)
         .await?
     else {
-        tx.commit().await?;
-        return Err(AppError::PasskeyNotFound);
-    };
-
-    let Some(user) = user_model::Model::find_by_id_for_update(&tx, passkey.user_id).await? else {
         return Err(AppError::PasskeyNotFound);
     };
     if let Some(uh) = user_handle_bytes {
@@ -996,6 +1212,7 @@ pub async fn finish_authentication_with_attempt(
     pk_am.update(&tx).await?;
 
     let mut u_am = user.into_active_model();
+    u_am.failed_login_attempts = Set(0);
     u_am.last_login_at = Set(Some(tx_now));
     let updated_user = u_am.update(&tx).await?;
 
@@ -1048,15 +1265,47 @@ pub async fn rename_passkey(
 
 pub async fn revoke_passkey(
     ctx: &AppContext,
-    user_id: i64,
+    actor: &crate::authz::Actor,
+    actor_tv: i32,
+    session_id: i64,
     passkey_pid: Uuid,
+    current_password: Option<&str>,
+    step_up_token: Option<&str>,
 ) -> Result<(), AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let preverified =
+        preverify_password_for_step_up(ctx, actor, actor_tv, current_password).await?;
+
     let tx = begin_locking_tx(&ctx.db).await?;
+    let Some(locked) = user_model::Model::find_by_id_for_update(&tx, actor.id).await? else {
+        return Err(AppError::Unauthorized);
+    };
+    if locked.token_version != actor_tv {
+        return Err(AppError::Unauthorized);
+    }
+    ensure_active_status(locked.account_status()?)?;
     let tx_now = db_now(&tx).await?;
+    if locked.locked_until.is_some_and(|until| until > tx_now) {
+        return Err(AppError::InvalidCredentials);
+    }
+
+    let target_scope = passkey_pid.to_string();
+    step_up::authorize_in_tx(
+        &tx,
+        &settings,
+        &locked,
+        session_id,
+        StepUpAction::PasskeyDelete,
+        Some(&target_scope),
+        step_up_token,
+        preverified.as_ref(),
+    )
+    .await?;
+
     let Some(existing) = user_passkeys::Entity::find()
         .filter(
             Condition::all()
-                .add(user_passkeys::Column::UserId.eq(user_id))
+                .add(user_passkeys::Column::UserId.eq(actor.id))
                 .add(user_passkeys::Column::Pid.eq(passkey_pid))
                 .add(user_passkeys::Column::RevokedAt.is_null()),
         )
@@ -1066,6 +1315,20 @@ pub async fn revoke_passkey(
     else {
         return Err(AppError::PasskeyNotFound);
     };
+
+    // Atomic last-usable-credential guard under `users FOR UPDATE`.
+    let active_passkeys = passkey_model::Model::count_active_for_user(&tx, actor.id).await?;
+    let has_active_google = user_oauth_identities::Model::find_active_for_user_provider(
+        &tx,
+        actor.id,
+        user_oauth_identities::PROVIDER_GOOGLE,
+    )
+    .await?
+    .is_some();
+    if locked.password.is_none() && !has_active_google && active_passkeys <= 1 {
+        return Err(AppError::LastCredentialProtected);
+    }
+
     let mut am = existing.into_active_model();
     am.revoked_at = Set(Some(tx_now));
     am.updated_at = Set(tx_now);

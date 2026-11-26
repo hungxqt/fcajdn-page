@@ -83,6 +83,10 @@ pub async fn purge<C: ConnectionTrait>(
         })?;
     let _webauthn_purged =
         crate::models::webauthn_challenges::Model::purge_stale(db, http_rl_batch).await?;
+    let _oauth_tx_purged =
+        crate::models::oauth_transactions::Model::purge_stale(db, http_rl_batch).await?;
+    let _step_up_purged =
+        crate::models::user_step_up_proofs::Model::purge_stale(db, http_rl_batch).await?;
     Ok(PurgeReport {
         outbox_events: outbox,
         email_notifications: emails,

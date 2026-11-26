@@ -19,13 +19,15 @@ use chrono::{DateTime, Duration, FixedOffset, Utc};
 use loco_rs::app::AppContext;
 use rand::{rngs::OsRng, TryRngCore};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, DatabaseTransaction, EntityTrait, IntoActiveModel,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseTransaction, EntityTrait,
+    IntoActiveModel, QueryFilter,
 };
 
 use crate::{
     authz::{AccountStatus, Actor, Role},
     errors::AppError,
     models::{
+        _entities::user_oauth_identities,
         user_recovery_codes, user_sessions,
         user_totp_credentials::{self, TotpStatus},
         users,
@@ -33,9 +35,11 @@ use crate::{
     services::{
         begin_locking_tx, email_ownership_policies,
         identity::{
-            checked_next_i32, db_now, ensure_active_status, issue_session_in_conn, now,
-            record_failed_login, verify_blocking, LoginResult,
+            checked_next_i32, db_now, ensure_active_status, issue_session_in_conn,
+            issue_session_in_conn_with_meta_and_attempt, now, preverify_password_for_step_up,
+            LoginResult,
         },
+        step_up::{self, StepUpAction, StepUpMethod},
         tokens,
     },
     settings::{AppSettings, AuthSettings, MFA_KEY_BYTES},
@@ -584,38 +588,6 @@ pub fn validate_mfa_factor_pair(
     }
 }
 
-/// Verify an already-authenticated user's `current_password` while short-circuiting on
-/// `locked_until > now()` WITHOUT invoking Argon2 (`SEC-02`).
-async fn verify_unlocked_actor_password(
-    ctx: &AppContext,
-    actor: &Actor,
-    actor_tv: i32,
-    current_password: &str,
-) -> Result<(users::Model, std::sync::Arc<AppSettings>), AppError> {
-    let settings = AppSettings::get(ctx)?;
-    let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
-        return Err(AppError::Unauthorized);
-    };
-    if user.token_version != actor_tv {
-        return Err(AppError::Unauthorized);
-    }
-    ensure_active_status(user.account_status()?)?;
-    if user.locked_until.is_some_and(|until| until > now()) {
-        return Err(AppError::InvalidCredentials);
-    }
-    if !verify_blocking(current_password.to_string(), user.password.clone()).await? {
-        record_failed_login(
-            ctx,
-            user.id,
-            settings.auth.login_max_failed_attempts,
-            settings.auth.login_lockout_minutes,
-        )
-        .await?;
-        return Err(AppError::InvalidCredentials);
-    }
-    Ok((user, settings))
-}
-
 /// Persist an MFA verification failure on the locked `users` row (`failed_login_attempts` increment,
 /// or `locked_until` lockout + `mfa_challenge` wipe) and commit before returning `Err`.
 async fn record_failed_mfa_in_tx(
@@ -717,31 +689,47 @@ async fn verify_second_factor_in_tx(
     Ok(Err(()))
 }
 
-/// `API-113` (`POST /api/v1/me/mfa/totp/setup`): verify current password, generate & encrypt a new
+/// `API-113` (`POST /api/v1/me/mfa/totp/setup`): verify unified step-up, generate & encrypt a new
 /// pending TOTP secret bound to `actor.id`, and return provisioning URI + Base32 key.
 ///
 /// # Errors
 /// `Unauthorized`, `AccountSuspended`/`AccountDeactivated`, `InvalidCredentials`,
-/// `MfaAlreadyEnabled`, or internal/DB errors.
+/// `MfaAlreadyEnabled`, `StepUpRequired`/`StepUpInvalid`, or internal/DB errors.
 pub async fn setup_totp(
     ctx: &AppContext,
     actor: &Actor,
     actor_tv: i32,
-    current_password: &str,
+    session_id: i64,
+    current_password: Option<&str>,
+    step_up_token: Option<&str>,
 ) -> Result<TotpSetupDetails, AppError> {
-    let (verified_user, settings) =
-        verify_unlocked_actor_password(ctx, actor, actor_tv, current_password).await?;
+    let settings = AppSettings::get(ctx)?;
+    let preverified =
+        preverify_password_for_step_up(ctx, actor, actor_tv, current_password).await?;
+
+    let user_ro = match preverified {
+        Some(ref verified) => verified.clone(),
+        None => {
+            let Some(u) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
+                return Err(AppError::Unauthorized);
+            };
+            if u.token_version != actor_tv {
+                return Err(AppError::Unauthorized);
+            }
+            ensure_active_status(u.account_status()?)?;
+            if u.locked_until.is_some_and(|until| until > now()) {
+                return Err(AppError::InvalidCredentials);
+            }
+            u
+        }
+    };
 
     let key = MfaEncryptionKey::from_settings(&settings.auth)?;
     let secret = TotpSecret::generate()?;
     let secret_base32 = secret.to_base32();
     let manual_entry_key = format_manual_entry_key(&secret_base32);
-    let otpauth_uri = build_otpauth_uri(
-        &settings.auth.mfa_issuer,
-        &verified_user.email,
-        &secret_base32,
-    );
-    let (ct, nonce) = encrypt_secret(&key, verified_user.id, &secret)?;
+    let otpauth_uri = build_otpauth_uri(&settings.auth.mfa_issuer, &user_ro.email, &secret_base32);
+    let (ct, nonce) = encrypt_secret(&key, user_ro.id, &secret)?;
     drop(secret);
     drop(key);
 
@@ -757,10 +745,21 @@ pub async fn setup_totp(
     if locked
         .locked_until
         .is_some_and(|until| until > tx_now_offset)
-        || locked.password != verified_user.password
     {
         return Err(AppError::InvalidCredentials);
     }
+
+    step_up::authorize_in_tx(
+        &tx,
+        &settings,
+        &locked,
+        session_id,
+        StepUpAction::TotpSetup,
+        None,
+        step_up_token,
+        preverified.as_ref(),
+    )
+    .await?;
 
     let existing = user_totp_credentials::Model::find_for_user_for_update(&tx, locked.id).await?;
     if existing
@@ -788,7 +787,7 @@ pub async fn setup_totp(
         secret_base32,
         manual_entry_key,
         issuer: settings.auth.mfa_issuer.clone(),
-        account_name: verified_user.email,
+        account_name: user_ro.email,
         algorithm: "SHA1",
         digits: TOTP_DIGITS,
         period: TOTP_PERIOD_SECONDS,
@@ -943,6 +942,7 @@ pub async fn login_mfa_with_device(
     login_mfa_with_device_and_attempt(
         ctx,
         mfa_challenge_token,
+        None,
         code,
         recovery_code,
         replaced_session_hash,
@@ -952,9 +952,68 @@ pub async fn login_mfa_with_device(
     .await
 }
 
+/// Inspect a raw `eh_mfa_pending` (`{challenge}.{binding}`) cookie to confirm whether the pending
+/// Google OAuth MFA challenge is active, unconsumed, non-expired, and browser-bound.
+///
+/// # Errors
+/// Database read failures.
+pub async fn inspect_pending_mfa_cookie<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    raw_cookie: &str,
+) -> Result<bool, AppError> {
+    let Some((raw_challenge, raw_binding)) = raw_cookie.trim().split_once('.') else {
+        return Ok(false);
+    };
+    if raw_challenge.is_empty()
+        || raw_binding.is_empty()
+        || raw_challenge.len() > 256
+        || raw_binding.len() > 256
+    {
+        return Ok(false);
+    }
+    let challenge_hash = tokens::hash(raw_challenge);
+    let Some(user) = users::Model::find_by_mfa_challenge_hash(db, &challenge_hash).await? else {
+        return Ok(false);
+    };
+    let current_now = now();
+    if user.locked_until.is_some_and(|until| until > current_now)
+        || ensure_active_status(user.account_status()?).is_err()
+        || user.email_verified_at.is_none()
+        || user.mfa_enabled_at.is_none()
+        || user
+            .mfa_challenge_expires_at
+            .is_none_or(|exp| exp < current_now)
+        || user
+            .mfa_challenge_token_version
+            .is_some_and(|tv| tv != user.token_version)
+    {
+        return Ok(false);
+    }
+    let Some(expected_binding) = user.mfa_challenge_binding_hash.as_deref() else {
+        return Ok(false);
+    };
+    let supplied_binding = tokens::hash(raw_binding);
+    if verify_slices_are_equal(expected_binding.as_bytes(), supplied_binding.as_bytes()).is_err() {
+        return Ok(false);
+    }
+    if let Some(identity_id) = user.mfa_challenge_oauth_identity_id {
+        let active_link = user_oauth_identities::Entity::find_by_id(identity_id)
+            .filter(user_oauth_identities::Column::UserId.eq(user.id))
+            .filter(user_oauth_identities::Column::RevokedAt.is_null())
+            .one(db)
+            .await?;
+        if active_link.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn login_mfa_with_device_and_attempt(
     ctx: &AppContext,
     mfa_challenge_token: &str,
+    mfa_binding_secret: Option<&str>,
     code: Option<&str>,
     recovery_code: Option<&str>,
     replaced_session_hash: Option<&str>,
@@ -1003,6 +1062,41 @@ pub async fn login_mfa_with_device_and_attempt(
         clear_challenge_and_commit(tx, locked, tx_now_offset).await?;
         return Err(AppError::InvalidToken);
     }
+    if locked
+        .mfa_challenge_token_version
+        .is_some_and(|tv| tv != locked.token_version)
+    {
+        clear_challenge_and_commit(tx, locked, tx_now_offset).await?;
+        return Err(AppError::InvalidToken);
+    }
+    let is_google_mfa = locked.mfa_challenge_auth_method.as_deref()
+        == Some(user_sessions::AUTH_METHOD_GOOGLE_OAUTH);
+    if is_google_mfa || locked.mfa_challenge_binding_hash.is_some() {
+        let Some(expected_binding_hash) = locked.mfa_challenge_binding_hash.as_deref() else {
+            clear_challenge_and_commit(tx, locked, tx_now_offset).await?;
+            return Err(AppError::InvalidToken);
+        };
+        let Some(raw_binding) = mfa_binding_secret.filter(|s| !s.trim().is_empty()) else {
+            return Err(AppError::OAuthBrowserBindingMismatch);
+        };
+        let supplied_hash = tokens::hash(raw_binding.trim());
+        if verify_slices_are_equal(expected_binding_hash.as_bytes(), supplied_hash.as_bytes())
+            .is_err()
+        {
+            return Err(AppError::OAuthBrowserBindingMismatch);
+        }
+        if let Some(identity_id) = locked.mfa_challenge_oauth_identity_id {
+            let active_link = user_oauth_identities::Entity::find_by_id(identity_id)
+                .filter(user_oauth_identities::Column::UserId.eq(locked.id))
+                .filter(user_oauth_identities::Column::RevokedAt.is_null())
+                .one(&tx)
+                .await?;
+            if active_link.is_none() {
+                clear_challenge_and_commit(tx, locked, tx_now_offset).await?;
+                return Err(AppError::InvalidToken);
+            }
+        }
+    }
 
     let cred = user_totp_credentials::Model::find_for_user_for_update(&tx, locked.id).await?;
     let Some(cred) = cred.filter(|c| c.parsed_status() == Some(TotpStatus::Active)) else {
@@ -1050,11 +1144,16 @@ pub async fn login_mfa_with_device_and_attempt(
         user_sessions::revoke_by_token_hash(&tx, old_hash, user_sessions::REASON_LOGIN_REPLACED)
             .await?;
     }
-    let session = crate::services::identity::issue_session_in_conn_with_meta_and_attempt(
+    let session_auth_method = if is_google_mfa {
+        user_sessions::AUTH_METHOD_GOOGLE_OAUTH_MFA
+    } else {
+        user_sessions::AUTH_METHOD_PASSWORD_MFA
+    };
+    let session = issue_session_in_conn_with_meta_and_attempt(
         &tx,
         ctx,
         updated_user,
-        user_sessions::AUTH_METHOD_PASSWORD_MFA,
+        session_auth_method,
         device_label,
         login_attempt_hash,
     )
@@ -1067,25 +1166,30 @@ pub async fn login_mfa_with_device_and_attempt(
     })
 }
 
-/// `API-115` (`POST /api/v1/me/mfa/totp/disable`): require `current_password` plus a TOTP code
+/// `API-115` (`POST /api/v1/me/mfa/totp/disable`): require unified step-up plus a TOTP code
 /// (`> last_used_step`) or recovery code, enforce `V52` `last_mfa_admin_protected`, wipe
 /// ciphertext/nonce in place, revoke unused recovery codes, bump `token_version + 1`, and issue
 /// a fresh session.
 ///
 /// # Errors
 /// `ValidationFailed`, `Unauthorized`, `AccountSuspended`/`AccountDeactivated`,
-/// `InvalidCredentials`, `MfaNotEnabled`, `LastMfaAdminProtected`, or `InvalidMfaCode`.
+/// `InvalidCredentials`, `MfaNotEnabled`, `LastMfaAdminProtected`, `InvalidMfaCode`, or
+/// `StepUpRequired`/`StepUpInvalid`.
+#[allow(clippy::too_many_arguments)]
 pub async fn disable_totp(
     ctx: &AppContext,
     actor: &Actor,
     actor_tv: i32,
-    current_password: &str,
+    session_id: i64,
+    current_password: Option<&str>,
+    step_up_token: Option<&str>,
     code: Option<&str>,
     recovery_code: Option<&str>,
 ) -> Result<LoginResult, AppError> {
     validate_mfa_factor_pair(code, recovery_code)?;
-    let (verified_user, settings) =
-        verify_unlocked_actor_password(ctx, actor, actor_tv, current_password).await?;
+    let settings = AppSettings::get(ctx)?;
+    let preverified =
+        preverify_password_for_step_up(ctx, actor, actor_tv, current_password).await?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
     let locked_users = users::Model::lock_active_admins_and_self_for_update(&tx, actor.id).await?;
@@ -1101,10 +1205,21 @@ pub async fn disable_totp(
     if locked
         .locked_until
         .is_some_and(|until| until > tx_now_offset)
-        || locked.password != verified_user.password
     {
         return Err(AppError::InvalidCredentials);
     }
+
+    let step_up_method = step_up::authorize_in_tx(
+        &tx,
+        &settings,
+        &locked,
+        session_id,
+        StepUpAction::TotpDisable,
+        None,
+        step_up_token,
+        preverified.as_ref(),
+    )
+    .await?;
 
     let cred = user_totp_credentials::Model::find_for_user_for_update(&tx, locked.id).await?;
     let Some(cred) = cred.filter(|c| c.parsed_status() == Some(TotpStatus::Active)) else {
@@ -1173,7 +1288,20 @@ pub async fn disable_totp(
     let updated_user = am.update(&tx).await?;
     user_sessions::revoke_all_for_user(&tx, updated_user.id, user_sessions::REASON_MFA_DISABLED)
         .await?;
-    let session = issue_session_in_conn(&tx, ctx, updated_user).await?;
+    let auth_method = match step_up_method {
+        StepUpMethod::GoogleOauth => user_sessions::AUTH_METHOD_GOOGLE_OAUTH,
+        StepUpMethod::Passkey => user_sessions::AUTH_METHOD_PASSKEY,
+        StepUpMethod::Password => user_sessions::AUTH_METHOD_PASSWORD,
+    };
+    let session = issue_session_in_conn_with_meta_and_attempt(
+        &tx,
+        ctx,
+        updated_user,
+        auth_method,
+        None,
+        None,
+    )
+    .await?;
     tx.commit().await?;
 
     Ok(session)

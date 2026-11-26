@@ -2,6 +2,7 @@
 
 use axum::{
     http::{header, HeaderMap, StatusCode},
+    response::IntoResponse,
     Json as AxumJson,
 };
 use loco_rs::{controller::middleware::remote_ip::RemoteIP, prelude::*};
@@ -10,13 +11,17 @@ use uuid::Uuid;
 use validator::Validate;
 
 use crate::{
+    controllers::step_up::OptionalStepUpParams,
     errors::AppError,
-    extractors::{current_user::CurrentUser, valid_json::ValidJson},
+    extractors::{
+        current_user::CurrentUser,
+        valid_json::{OptionalValidJson, ValidJson},
+    },
     models::user_passkeys,
     services::{
         cookies,
         http_rate_limit::{self, RateLimitScope},
-        identity, tokens,
+        identity, step_up, tokens,
         webauthn::{self, AuthenticationCredentialPayload, RegistrationCredentialPayload},
     },
     settings::AppSettings,
@@ -72,22 +77,51 @@ async fn list_my_passkeys(State(ctx): State<AppContext>, current: CurrentUser) -
 
 /// `POST /api/v1/me/passkeys/register/options`
 #[debug_handler]
-async fn register_options(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Response> {
+async fn register_options(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    current: CurrentUser,
+    OptionalValidJson(params): OptionalValidJson<OptionalStepUpParams>,
+) -> Result<Response> {
     if let Some(resp) =
         http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
             .await?
     {
         return Ok(resp);
     }
-    let res = webauthn::begin_registration(&ctx, &current.user).await?;
+    let settings = AppSettings::get(&ctx)?;
+    let step_up_token =
+        step_up::extract_step_up_token(&headers, params.step_up_token.as_deref(), &settings)?;
+    let res = webauthn::begin_registration(
+        &ctx,
+        &current.actor,
+        current.user.token_version,
+        current.session.id,
+        params.current_password.as_deref(),
+        step_up_token.as_deref(),
+    )
+    .await?;
     let options = serde_json::to_value(res.options)
         .map_err(|e| AppError::Internal(format!("serialize passkey options: {e}")))?;
-    format::render()
-        .header("Cache-Control", "no-store")
-        .json(PasskeyRegistrationOptionsResponse {
+    let mut response = (
+        StatusCode::OK,
+        [(header::CACHE_CONTROL, "no-store")],
+        AxumJson(PasskeyRegistrationOptionsResponse {
             challenge_id: res.challenge_id,
             options,
-        })
+        }),
+    )
+        .into_response();
+    let step_up_cookie = settings
+        .google_oauth
+        .effective_step_up_cookie_name(settings.auth_session.cookie_secure);
+    cookies::attach_clear_cookie_if_present(
+        &mut response,
+        &headers,
+        step_up_cookie,
+        &settings.auth_session,
+    )?;
+    Ok(response)
 }
 
 /// `POST /api/v1/me/passkeys/register/finish`
@@ -138,11 +172,45 @@ async fn rename_passkey(
 #[debug_handler]
 async fn delete_passkey(
     State(ctx): State<AppContext>,
+    headers: HeaderMap,
     current: CurrentUser,
     Path(passkey_id): Path<Uuid>,
+    OptionalValidJson(params): OptionalValidJson<OptionalStepUpParams>,
 ) -> Result<Response> {
-    webauthn::revoke_passkey(&ctx, current.actor.id, passkey_id).await?;
-    Ok(StatusCode::NO_CONTENT.into_response())
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::SensitiveAccount)
+            .await?
+    {
+        return Ok(resp);
+    }
+    let settings = AppSettings::get(&ctx)?;
+    let step_up_token =
+        step_up::extract_step_up_token(&headers, params.step_up_token.as_deref(), &settings)?;
+    webauthn::revoke_passkey(
+        &ctx,
+        &current.actor,
+        current.user.token_version,
+        current.session.id,
+        passkey_id,
+        params.current_password.as_deref(),
+        step_up_token.as_deref(),
+    )
+    .await?;
+    let mut response = (
+        StatusCode::NO_CONTENT,
+        [(header::CACHE_CONTROL, "no-store")],
+    )
+        .into_response();
+    let step_up_cookie = settings
+        .google_oauth
+        .effective_step_up_cookie_name(settings.auth_session.cookie_secure);
+    cookies::attach_clear_cookie_if_present(
+        &mut response,
+        &headers,
+        step_up_cookie,
+        &settings.auth_session,
+    )?;
+    Ok(response)
 }
 
 /// `POST /api/v1/auth/passkeys/login/options`
@@ -197,11 +265,17 @@ async fn login_finish(
     )
     .await?;
     let body = LoginResponse::new(&res);
-    Ok(cookies::session_json_response(
+    let mut response = cookies::session_json_response(&settings.auth_session, &res, &body)?;
+    let mfa_cookie_name = settings
+        .google_oauth
+        .effective_mfa_pending_cookie_name(settings.auth_session.cookie_secure);
+    cookies::attach_clear_cookie_if_present(
+        &mut response,
+        &headers,
+        mfa_cookie_name,
         &settings.auth_session,
-        &res,
-        &body,
-    )?)
+    )?;
+    Ok(response)
 }
 
 pub fn me_routes() -> Routes {

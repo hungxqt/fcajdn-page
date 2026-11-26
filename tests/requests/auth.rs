@@ -75,8 +75,9 @@ async fn register_creates_an_unverified_user_and_returns_202() {
             user.email_verification_token.as_deref().map(str::len),
             Some(64)
         );
-        assert!(user.password.starts_with("$argon2id$"));
-        assert_ne!(user.password, TEST_PASSWORD);
+        let pw_hash = user.password.as_deref().expect("password hash");
+        assert!(pw_hash.starts_with("$argon2id$"));
+        assert_ne!(pw_hash, TEST_PASSWORD);
         assert!(user.api_key.starts_with("lo-"));
     })
     .await;
@@ -516,6 +517,7 @@ async fn login_returns_csrf_cookie_and_public_user_view() {
             .unwrap()
             .ends_with('Z'));
         assert_eq!(view["email_ownership"]["status"], "proven");
+        assert_eq!(view["has_password"], true);
         assert!(view["email_ownership"]["verified_at"]
             .as_str()
             .unwrap()
@@ -535,6 +537,7 @@ async fn login_returns_csrf_cookie_and_public_user_view() {
                 "email_ownership",
                 "email_verified",
                 "github_url",
+                "has_password",
                 "headline",
                 "id",
                 "linkedin_url",

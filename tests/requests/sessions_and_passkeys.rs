@@ -143,10 +143,20 @@ async fn passkey_register_authenticate_rename_and_revoke_flow() {
         let user = create_user(&ctx, "passkey@example.com", TEST_PASSWORD, true).await;
         let session = login(&request, "passkey@example.com", TEST_PASSWORD).await;
 
-        // 1. Begin passkey registration
+        // 1. Un-stepped passkey registration fails closed with 403 step_up_required, then
+        // succeeds when current_password step-up is supplied.
+        let denied_opts = request
+            .post("/api/v1/me/passkeys/register/options")
+            .with_session(&session)
+            .json(&json!({}))
+            .await;
+        assert_eq!(denied_opts.status_code(), 403);
+        assert_eq!(json_body(&denied_opts.text())["error"], "step_up_required");
+
         let opts_res = request
             .post("/api/v1/me/passkeys/register/options")
             .with_session(&session)
+            .json(&json!({ "current_password": TEST_PASSWORD }))
             .await;
         assert_eq!(opts_res.status_code(), 200);
         let opts_body = json_body(&opts_res.text());
@@ -259,10 +269,18 @@ async fn passkey_register_authenticate_rename_and_revoke_flow() {
         let auth_fin_body = json_body(&auth_fin.text());
         assert_eq!(auth_fin_body["user"]["email"], "passkey@example.com");
 
-        // 5. Revoke passkey cleanly
+        // 5. Revoking passkey without step-up fails closed with 403 step_up_required, then succeeds with password
+        let denied_del = request
+            .delete(&format!("/api/v1/me/passkeys/{passkey_pid}"))
+            .with_session(&session)
+            .await;
+        assert_eq!(denied_del.status_code(), 403);
+        assert_eq!(json_body(&denied_del.text())["error"], "step_up_required");
+
         let del_res = request
             .delete(&format!("/api/v1/me/passkeys/{passkey_pid}"))
             .with_session(&session)
+            .json(&json!({ "current_password": TEST_PASSWORD }))
             .await;
         assert_eq!(del_res.status_code(), 204);
 
@@ -301,11 +319,11 @@ async fn passkey_login_endpoints_enforce_csrf_and_bootstrap_attempt_correlation(
             assert_eq!(json_body(&rejected.text())["error"], "csrf_invalid");
         }
 
-        // 2. Enroll passkey, then sign in with X-Login-Attempt-Id and verify /bootstrap returns attempt_matched: true.
+        // 2. Enroll passkey with step-up, then sign in with X-Login-Attempt-Id and verify /bootstrap returns attempt_matched: true.
         let reg_opts = request
             .post("/api/v1/me/passkeys/register/options")
             .with_session(&session)
-            .json(&json!({}))
+            .json(&json!({ "current_password": TEST_PASSWORD }))
             .await;
         assert_eq!(reg_opts.status_code(), 200);
         let reg_opts_body = json_body(&reg_opts.text());

@@ -22,11 +22,13 @@ pub mod live_interaction;
 pub mod me;
 pub mod metrics;
 pub mod notification_preferences;
+pub mod oauth;
 pub mod passkeys;
 pub mod recaps;
 pub mod registrations;
 pub mod series;
 pub mod speaker_submissions;
+pub mod step_up;
 
 pub mod tickets;
 pub mod topic_bank;

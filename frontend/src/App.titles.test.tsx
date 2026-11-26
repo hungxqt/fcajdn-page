@@ -101,6 +101,7 @@ function installFetchMock(role: 'guest' | 'user' | 'admin') {
         role,
         status: 'active',
         email_verified: true,
+        has_password: true,
         created_at: '2026-01-01T00:00:00Z',
       });
     }
@@ -349,6 +350,7 @@ function installFetchMock(role: 'guest' | 'user' | 'admin') {
         last_login_at: '2026-11-10T03:00:00Z',
         email_verified: true,
         email_verified_at: '2026-06-01T00:00:00Z',
+        has_password: true,
         verification: { status: 'verified', method: 'email', verified_at: '2026-06-01T00:00:00Z' },
         email_ownership: { status: 'proven', verified_at: '2026-06-01T00:00:00Z' },
         created_at: '2026-06-01T00:00:00Z',
@@ -478,6 +480,8 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     ['/forgot-password', 'Forgot password — FCAJ Da Nang'],
     ['/reset-password?token=secret-reset-token-123', 'Reset password — FCAJ Da Nang'],
     ['/unsubscribe?token=secret-unsub-token-456', 'Unsubscribe from notifications — FCAJ Da Nang'],
+    ['/privacy', 'Privacy Policy — FCAJ Da Nang'],
+    ['/terms', 'Terms of Service — FCAJ Da Nang'],
     ['/account-suspended', 'Account suspended — FCAJ Da Nang'],
     ['/definitely-not-a-route', 'Page not found — FCAJ Da Nang'],
   ];

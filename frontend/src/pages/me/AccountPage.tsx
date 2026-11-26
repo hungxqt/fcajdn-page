@@ -9,6 +9,7 @@ import { AvatarEditor } from '../../components/account/AvatarEditor';
 import { DeactivateAccountSection } from '../../components/account/DeactivateAccountSection';
 import { EmailChangeSection } from '../../components/account/EmailChangeSection';
 import { EmailOwnershipSection } from '../../components/account/EmailOwnershipSection';
+import { SecurityMethodsSection } from '../../components/account/SecurityMethodsSection';
 import { SpeakerProfileCard } from '../../components/account/SpeakerProfileCard';
 import { TotpMfaSection } from '../../components/account/TotpMfaSection';
 import { Card } from '../../components/ui/Card';
@@ -406,8 +407,10 @@ export function AccountPage() {
 
       <section id="security" aria-labelledby="security-title" className="account-group">
         <h2 id="security-title" className="account-group-title">Security</h2>
+      <SecurityMethodsSection />
       <TotpMfaSection />
       <MyAccountSecurityExtensions />
+      {user.has_password ? (
       <Card>
         <h3 className="section-title">Change password</h3>
         <form className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleChangePassword} noValidate>
@@ -444,6 +447,7 @@ export function AccountPage() {
           </div>
         </form>
       </Card>
+      ) : null}
 
       <Card>
         <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 ui-flex-wrap">

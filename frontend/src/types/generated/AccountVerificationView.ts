@@ -3,4 +3,4 @@
 /**
  * Account verification gate status & method (design 7.14, 8.13).
  */
-export type AccountVerificationView = { status: 'verified' | 'unverified', method: 'email_link' | 'admin_manual' | null, verified_at: string | null, };
+export type AccountVerificationView = { status: 'verified' | 'unverified', method: 'email_link' | 'admin_manual' | 'google_oauth' | null, verified_at: string | null, };

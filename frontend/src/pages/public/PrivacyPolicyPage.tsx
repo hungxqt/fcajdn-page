@@ -1,0 +1,180 @@
+import { Link } from 'react-router-dom';
+import { Card } from '../../components/ui/Card';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
+
+const EFFECTIVE_DATE = 'November 25, 2026';
+
+export function PrivacyPolicyPage() {
+  useDocumentTitle('Privacy Policy');
+
+  return (
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
+      <header className="flex flex-col gap-2">
+        <p className="m-0 text-xs font-medium uppercase tracking-wider text-text-muted">
+          FCAJ Da Nang · Community Event Platform
+        </p>
+        <h1 className="page-title m-0 text-3xl!">Privacy Policy</h1>
+        <p className="m-0 text-sm text-text-muted">
+          Effective date: <time dateTime="2026-11-25">{EFFECTIVE_DATE}</time>
+        </p>
+      </header>
+
+      <Card>
+        <div className="flex flex-col gap-6 text-sm leading-relaxed text-text-default">
+          <section className="flex flex-col gap-2">
+            <h2 className="section-title m-0">1. Overview &amp; Controller</h2>
+            <p className="m-0 text-text-muted">
+              This Privacy Policy explains how <strong>FCAJ Da Nang</strong> (AWS First Cloud AI Journey Da Nang)
+              collects, uses, stores, and protects information when you browse community events, create an
+              account, sign in with email or Google Sign-In, register for events, submit speaker proposals,
+              or manage notifications on this website.
+            </p>
+          </section>
+
+          <section className="flex flex-col gap-2">
+            <h2 className="section-title m-0">2. Information We Collect</h2>
+            <ul className="m-0 flex list-disc flex-col gap-1.5 pl-6 text-text-muted">
+              <li>
+                <strong>Account &amp; Profile Details:</strong> Full name, email address, verification and
+                email-ownership timestamps, role, account status, profile avatar image (when uploaded), and
+                optional applicant/speaker profile details such as occupation band, cloud experience level,
+                job title, headline, speaker bio, GitHub/LinkedIn/website URLs.
+              </li>
+              <li>
+                <strong>Authentication Credentials &amp; Security Records:</strong> Argon2id password hashes (only
+                when a local password is configured), WebAuthn passkey public keys and metadata, AES-256-GCM
+                encrypted TOTP authenticator secrets and hashed single-use recovery codes, server-side
+                HttpOnly session hashes, device family summaries derived from User-Agent, and step-up
+                re-authentication audit proof records.
+              </li>
+              <li>
+                <strong>Event Participation &amp; Community Activity:</strong> Event registrations, intake answers,
+                attendance check-in records, certificates, event feedback, Q&amp;A questions/upvotes,
+                topic requests/votes, speaker slide uploads, badges, personal event recaps, and email
+                notification opt-in preferences.
+              </li>
+              <li>
+                <strong>Anti-Abuse Rate-Limit Counters:</strong> Client IP addresses (canonicalized for IPv4 or /64
+                IPv6 prefixes) and lookup emails are blinded with domain-separated HMAC-SHA256 digests rather
+                than stored in plaintext inside HTTP rate-limit buckets.
+              </li>
+            </ul>
+          </section>
+
+          <section className="flex flex-col gap-2">
+            <h2 className="section-title m-0">3. Google Sign-In (OAuth 2.0 / OpenID Connect)</h2>
+            <p className="m-0 text-text-muted">
+              If Google Sign-In is enabled and you choose to authenticate or link your account with Google:
+            </p>
+            <ul className="m-0 flex list-disc flex-col gap-1.5 pl-6 text-text-muted">
+              <li>
+                <strong>Minimum Scopes Requested:</strong> We request only <code className="font-mono">openid</code>,{' '}
+                <code className="font-mono">email</code>, and <code className="font-mono">profile</code>. We do not
+                request offline access, refresh tokens, Gmail contents, Contacts, Drive, Calendar, or other
+                Google API scopes.
+              </li>
+              <li>
+                <strong>Data Stored From Google ID Tokens:</strong> We verify Google’s signed ID token
+                server-side and retain your canonical issuer (<code className="font-mono">iss</code>), immutable
+                Google account subject identifier (<code className="font-mono">sub</code>), email address,
+                verified-email flag, display name, and optional Workspace hosted domain (<code className="font-mono">hd</code>).
+              </li>
+              <li>
+                <strong>Zero External Token Storage:</strong> We do not persist Google access tokens, refresh tokens,
+                or raw ID tokens, and we never use Google tokens as session credentials. All application sessions
+                remain first-party PostgreSQL-backed HttpOnly cookies.
+              </li>
+              <li>
+                <strong>No Automatic Unverified Takeover:</strong> Signing in with Google never silently merges into
+                an existing verified password or passkey account without explicit authenticated linking and
+                step-up verification inside account settings.
+              </li>
+            </ul>
+          </section>
+
+          <section className="flex flex-col gap-2">
+            <h2 className="section-title m-0">4. How We Use Information</h2>
+            <ul className="m-0 flex list-disc flex-col gap-1.5 pl-6 text-text-muted">
+              <li>Authenticate you securely, enforce two-factor/passkey protections, and prevent unauthorized access.</li>
+              <li>Process event registrations, speaker evaluations, QR ticket check-ins, and verifiable attendance certificates.</li>
+              <li>Deliver strictly transactional verification, security-alert, and opt-in event notification emails.</li>
+              <li>Operate platform reliability, spam protection, rate limiting, and administrative auditability.</li>
+            </ul>
+          </section>
+
+          <section className="flex flex-col gap-2">
+            <h2 className="section-title m-0">5. Cookies &amp; Local Storage</h2>
+            <p className="m-0 text-text-muted">
+              We use strictly necessary first-party, host-only <code className="font-mono">HttpOnly</code>{' '}
+              cookies with <code className="font-mono">SameSite=Lax</code> to maintain sessions, bind CSRF
+              protections, protect pending Google OAuth and 2FA flows, and track short-lived single-use step-up
+              proofs. Authentication credentials and session tokens are never stored in{' '}
+              <code className="font-mono">localStorage</code> or <code className="font-mono">sessionStorage</code>.
+            </p>
+          </section>
+
+          <section className="flex flex-col gap-2">
+            <h2 className="section-title m-0">6. Sharing, Retention &amp; Your Controls</h2>
+            <ul className="m-0 flex list-disc flex-col gap-1.5 pl-6 text-text-muted">
+              <li>
+                <strong>No Sale of Personal Data:</strong> We never sell or rent personal data. Public pages display
+                only public event schedules and explicitly opted-in/approved speaker profiles.
+              </li>
+              <li>
+                <strong>Self-Service Export &amp; Unlinking:</strong> Signed-in members can export a complete
+                machine-readable JSON copy of their personal data, unlink Google Sign-In, manage passkeys,
+                configure a password, or change email preferences from{' '}
+                <Link to="/settings/notifications" className="text-primary underline">
+                  Account Settings
+                </Link>
+                .
+              </li>
+              <li>
+                <strong>Account Closure:</strong> You may permanently deactivate your account from{' '}
+                <Link to="/settings/notifications#deactivate-account" className="text-primary underline">
+                  Account Settings
+                </Link>
+                . Deactivation immediately revokes all sessions, passkeys, 2FA secrets, OAuth links, calendar
+                feeds, active upcoming participations, and uploaded avatars while preserving required community
+                audit integrity and certificate verification records as described in our{' '}
+                <Link to="/terms" className="text-primary underline">
+                  Terms of Service
+                </Link>
+                .
+              </li>
+              <li>
+                <strong>Unsubscribe:</strong> Every event announcement email includes a one-click{' '}
+                <Link to="/unsubscribe" className="text-primary underline">
+                  unsubscribe link
+                </Link>
+                .
+              </li>
+            </ul>
+          </section>
+
+          <section className="flex flex-col gap-2">
+            <h2 className="section-title m-0">7. Security Measures</h2>
+            <p className="m-0 text-text-muted">
+              All external connections are expected to run over TLS in production, sensitive secrets are encrypted
+              at rest, database state changes follow atomic locking and least-privilege database roles, and strict
+              Content Security Policy headers disallow third-party tracking scripts.
+            </p>
+          </section>
+
+          <section className="flex flex-col gap-2">
+            <h2 className="section-title m-0">8. Contact &amp; Updates</h2>
+            <p className="m-0 text-text-muted">
+              For privacy questions, data-access inquiries, or security concerns regarding FCAJ Da Nang community
+              operations, contact the event organizers through our official community channels listed on the{' '}
+              <Link to="/events" className="text-primary underline">
+                Events portal
+              </Link>
+              . We may update this policy as security controls or community services evolve and will revise the
+              effective date above when changes take effect.
+            </p>
+          </section>
+        </div>
+      </Card>
+    </div>
+  );
+}

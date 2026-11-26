@@ -249,8 +249,9 @@ async fn can_find_by_email_and_pid() {
 async fn password_is_stored_hashed_and_verifies() {
     let boot = boot_test::<App>().await.unwrap();
     let user = create_user(&boot.app_context, "pw@example.com", TEST_PASSWORD, true).await;
-    assert_ne!(user.password, TEST_PASSWORD);
-    assert!(user.password.starts_with("$argon2id$"));
+    let pw_hash = user.password.as_deref().expect("password hash");
+    assert_ne!(pw_hash, TEST_PASSWORD);
+    assert!(pw_hash.starts_with("$argon2id$"));
     assert!(user.verify_password(TEST_PASSWORD));
     assert!(!user.verify_password("wrong password value"));
 }

@@ -19,6 +19,35 @@ static email_change_confirm: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/email_change_confirm");
 static email_change_notice: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/email_change_notice");
+static security_google_linked: Dir<'_> =
+    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/security_google_linked");
+static security_google_unlinked: Dir<'_> =
+    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/security_google_unlinked");
+static security_password_set: Dir<'_> =
+    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/security_password_set");
+static security_password_removed: Dir<'_> =
+    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/security_password_removed");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecurityAlertKind {
+    GoogleLinked,
+    GoogleUnlinked,
+    PasswordSet,
+    PasswordRemoved,
+}
+
+impl SecurityAlertKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::GoogleLinked => "google_linked",
+            Self::GoogleUnlinked => "google_unlinked",
+            Self::PasswordSet => "password_set",
+            Self::PasswordRemoved => "password_removed",
+        }
+    }
+}
 
 #[allow(clippy::module_name_repetitions)]
 pub struct AuthMailer {}
@@ -113,6 +142,45 @@ impl AuthMailer {
             ..Default::default()
         })
     }
+
+    /// Render an out-of-band credential/identity security alert email (no secrets or links with tokens).
+    ///
+    /// # Errors
+    /// `AppError::Internal` when template rendering fails.
+    pub fn build_security_alert(
+        settings: &AppSettings,
+        kind: SecurityAlertKind,
+        to: &str,
+        name: &str,
+    ) -> Result<Email, AppError> {
+        let dir = match kind {
+            SecurityAlertKind::GoogleLinked => &security_google_linked,
+            SecurityAlertKind::GoogleUnlinked => &security_google_unlinked,
+            SecurityAlertKind::PasswordSet => &security_password_set,
+            SecurityAlertKind::PasswordRemoved => &security_password_removed,
+        };
+        let base_url = settings.frontend_url.trim_end_matches('/');
+        let security_url = format!("{base_url}/settings/notifications");
+        let mut context = Context::new();
+        context.insert("name", name);
+        context.insert("contact_url", settings.mail.contact_url.as_str());
+        context.insert("link", security_url.as_str());
+
+        let tera = load_templates(dir)?;
+        let render = |file: &str| -> Result<String, AppError> {
+            tera.render(file, &context)
+                .map_err(|e| AppError::Internal(format!("render {file}: {e}")))
+        };
+
+        Ok(Email {
+            from: Some(settings.mail.from.clone()),
+            to: to.to_string(),
+            subject: render("subject.t")?.trim().to_string(),
+            text: render("text.t")?,
+            html: render("html.t")?,
+            ..Default::default()
+        })
+    }
 }
 
 fn load_templates(dir: &Dir<'_>) -> Result<Tera, AppError> {
@@ -188,6 +256,8 @@ mod tests {
             http_rate_limit: Default::default(),
             calendar_feeds: Default::default(),
             live_interaction: Default::default(),
+            google_oauth: Default::default(),
+            step_up: Default::default(),
         }
     }
 

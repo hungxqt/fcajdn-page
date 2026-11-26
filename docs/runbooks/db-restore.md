@@ -187,3 +187,15 @@ Rollback of the curated-registration release is **restore from backup**. Both cu
 5. **Object storage.** The Phase 1 wipe does not delete banner or slide objects; they are listed in the migration log (`event_data_wipe` target, `orphaned-objects.log`). After restoring a pre-cutover dump those objects are referenced again, so do not delete the orphaned keys until the release is accepted. After restoring a post-cutover dump, the orphan list is still valid and the objects can be removed (or left to a bucket lifecycle rule).
 6. **Verify after a post-cutover restore** with `deploy/monitoring/queries.sql`: Query 6 (counter drift = 0), Query 9 (attendee application invariants = 0), Query 16 (Phase 2 contraction, both counts `0`), Query 18 (`premature_tickets_on_unconfirmed_rows = 0`), and `api task check_registration_counters`. Query 16 returns non-zero on a database restored from a pre-Phase-2 backup until the forward migration has run; that is expected.
 7. `users` and `admin_audit_logs` survive the Phase 1 wipe, so a recovery after the cutover must keep them; never purge `admin_audit_logs`.
+
+## 9. Google OAuth, Step-Up Proofs & Secret Rotation Runbook
+
+### 9.1 Backup & Restore Characteristics (`m20262101_000001_google_oidc_and_identity`)
+- `user_oauth_identities` is durable identity state (`ON DELETE RESTRICT` to `users`), preserved in all logical `pg_dump` backups and PITR snapshots.
+- `oauth_transactions` (`pkce_verifier_ciphertext`, `pkce_verifier_nonce`) and `user_step_up_proofs` are short-lived ephemeral security artifacts (`600s` / `300s` TTL) pruned periodically by `session_cleanup` and `purge_history`.
+- **Important:** Do NOT run application traffic until `GOOGLE_OAUTH_STATE_ENCRYPTION_KEY` matches the active environment. Because `oauth_transactions` expire within 10 minutes, a key mismatch only aborts in-flight redirects from before restart cleanly (`invalid_state`).
+- Verify restored DB integrity after migration with `deploy/monitoring/queries.sql` Queries 19–21 (`users` credential & nullable password checks, `user_oauth_identities`, expired transaction backlog).
+
+### 9.2 Secret Rotation Procedures
+- **`GOOGLE_OAUTH_STATE_ENCRYPTION_KEY`:** Rotating during low traffic (or brief drain) immediately invalidates in-flight `<10m` OAuth login/link redirects cleanly with `?oauth_error=invalid_state` without affecting existing sessions or `user_oauth_identities`. Generate 32 random bytes (`openssl rand -base64 32`), update `deploy/.env.prod`, and recreate `api`.
+- **`GOOGLE_OAUTH_CLIENT_SECRET`:** Create a secondary client secret in Google Cloud Console first, update `GOOGLE_OAUTH_CLIENT_SECRET` in `deploy/.env.prod`, roll `api`, confirm `Continue with Google` succeeds, then revoke the old secret in Google Cloud Console.

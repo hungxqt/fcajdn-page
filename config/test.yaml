@@ -242,9 +242,37 @@ settings:
     live_reactions:
       per_minute: 10000
       burst: 10000
+    oauth_start_ip:
+      per_minute: 10000
+      burst: 10000
+    oauth_callback_ip:
+      per_minute: 10000
+      burst: 10000
+    step_up_ip:
+      per_minute: 10000
+      burst: 10000
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:
     qa_max_per_event_user: 20
     presence_ttl_seconds: 90
     venue_map_max_zones: 40
+  google_oauth:
+    enabled: <%= get_env(name="GOOGLE_OAUTH_ENABLED", default="false") %>
+    client_id: <%= get_env(name="GOOGLE_OAUTH_CLIENT_ID", default="test-google-client-id") %>
+    client_secret: <%= get_env(name="GOOGLE_OAUTH_CLIENT_SECRET", default="test-only-google-oauth-client-secret-01234") %>
+    redirect_uri: <%= get_env(name="GOOGLE_OAUTH_REDIRECT_URI", default="http://localhost:3000/api/v1/auth/oauth/google/callback") %>
+    state_encryption_key: <%= get_env(name="GOOGLE_OAUTH_STATE_ENCRYPTION_KEY", default="MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=") %>
+    issuer_url: <%= get_env(name="GOOGLE_OAUTH_ISSUER_URL", default="https://accounts.google.com") %>
+    discovery_url: <%= get_env(name="GOOGLE_OAUTH_DISCOVERY_URL", default="https://accounts.google.com/.well-known/openid-configuration") %>
+    allowed_scopes: ["openid", "email", "profile"]
+    transaction_ttl_seconds: 600
+    jwks_cache_ttl_seconds: 3600
+    http_timeout_seconds: 5
+    clock_skew_seconds: 60
+    step_up_max_age_seconds: 300
+    allow_insecure_http_endpoints: true
+  step_up:
+    proof_ttl_seconds: 300
+    challenge_ttl_seconds: 300
+    require_step_up_for_sensitive_actions: true

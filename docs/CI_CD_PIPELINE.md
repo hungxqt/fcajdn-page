@@ -173,6 +173,16 @@ ECR and nothing is rebuilt. Schema rollbacks still follow `docs/runbooks/release
 **Infra image changes** (`deploy/nginx`, `deploy/postgres`): `deploy/remote-deploy.sh --with-infra`
 from a workstation (manual path, unchanged).
 
+**Direct operator SSH access (`fcaj-dn` host, env updates & live inspection):**
+```bash
+ssh -i fcaj-dn.pem ec2-user@54.255.227.0
+```
+- `fcaj-dn.pem` stays local only (`*.pem` is excluded by `.gitignore`, never committed).
+- Production Compose directory on the host: `~/fcajdn-page`
+- Production environment file on the host: `~/fcajdn-page/deploy/.env.prod` (keep permissions `0600`, use strict `KEY=VALUE` lines with no spaces around `=`, and copy a timestamped `0600` backup to `~/fcajdn-page/deploy/backups/` before editing).
+- Live stack check over SSH: `cd ~/fcajdn-page && docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'`
+- This same host/key pair is used by manual [`deploy/remote-deploy.sh`](../deploy/remote-deploy.sh) (via flags or git-ignored `deploy/.env.remote.local`) and remote backups ([`deploy/backup-app.ps1`](../deploy/backup-app.ps1), [`deploy/backup-app.sh`](../deploy/backup-app.sh)).
+
 **Debugging a failed deploy**: the job log has the full host stdout/stderr. The raw output is also in
 `s3://fcaj-dn-cicd-493499579600/ssm-output/<command-id>/` and in Systems Manager → Run Command history.
 

@@ -214,13 +214,26 @@ async fn api58_and_api59_reject_wrong_password_wrong_user_stale_tv_expired_and_u
         assert_eq!(bob_bad_pw.status_code(), 401);
         assert_eq!(reload(&ctx, bob.id).await.failed_login_attempts, 1);
 
-        // Missing or empty body / fields -> 400.
+        // Empty credential/proof fields -> 400; missing step-up credentials -> 403 step_up_required.
+        let empty_pw = request
+            .post("/api/v1/me/email-ownership/requests")
+            .with_session(&alice_tok)
+            .json(&json!({"current_password": ""}))
+            .await;
+        assert_eq!(empty_pw.status_code(), 400);
+        let empty_step_up = request
+            .post("/api/v1/me/email-ownership/requests")
+            .with_session(&alice_tok)
+            .json(&json!({"step_up_token": ""}))
+            .await;
+        assert_eq!(empty_step_up.status_code(), 400);
         let missing = request
             .post("/api/v1/me/email-ownership/requests")
             .with_session(&alice_tok)
             .json(&json!({}))
             .await;
-        assert_eq!(missing.status_code(), 400);
+        assert_eq!(missing.status_code(), 403);
+        assert_eq!(json_body(&missing.text())["error"], "step_up_required");
         let empty_confirm = request
             .post("/api/v1/me/email-ownership/confirm")
             .with_session(&alice_tok)

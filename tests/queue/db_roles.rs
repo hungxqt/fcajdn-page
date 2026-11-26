@@ -561,6 +561,9 @@ async fn postgres17_role_boundaries_and_loco_queue_isolation_hold() {
         exec_sql(&runtime_db, "SELECT count(*) FROM public.email_delivery_events;").await?;
         exec_sql(&runtime_db, "SELECT count(*) FROM public.event_certificates;").await?;
         exec_sql(&runtime_db, "SELECT count(*) FROM public.http_rate_limits;").await?;
+        exec_sql(&runtime_db, "SELECT count(*) FROM public.user_oauth_identities;").await?;
+        exec_sql(&runtime_db, "SELECT count(*) FROM public.oauth_transactions;").await?;
+        exec_sql(&runtime_db, "SELECT count(*) FROM public.user_step_up_proofs;").await?;
         exec_sql(&runtime_db, "SELECT count(*) FROM public.event_intake_questions;").await?;
         exec_sql(&runtime_db, "SELECT count(*) FROM public.attendee_application_answers;").await?;
         exec_sql(
@@ -581,6 +584,16 @@ async fn postgres17_role_boundaries_and_loco_queue_isolation_hold() {
         exec_sql(
             &runtime_db,
             "DELETE FROM public.http_rate_limits WHERE bucket_key = 'nonexistent'",
+        )
+        .await?;
+        exec_sql(
+            &runtime_db,
+            "DELETE FROM public.oauth_transactions WHERE state_hash = 'nonexistent'",
+        )
+        .await?;
+        exec_sql(
+            &runtime_db,
+            "DELETE FROM public.user_step_up_proofs WHERE proof_token_hash = 'nonexistent'",
         )
         .await?;
 

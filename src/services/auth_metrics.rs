@@ -119,11 +119,14 @@ pub enum AuthRateLimitScopeMetric {
     AuthResendVerificationEmail = 7,
     AuthForgotPasswordEmail = 8,
     SensitiveAccount = 9,
-    Other = 10,
+    OauthStartIp = 10,
+    OauthCallbackIp = 11,
+    StepUpIp = 12,
+    Other = 13,
 }
 
 impl AuthRateLimitScopeMetric {
-    pub const ALL: [(&'static str, usize); 11] = [
+    pub const ALL: [(&'static str, usize); 14] = [
         ("auth_init_ip", Self::AuthInitIp as usize),
         ("auth_ip", Self::AuthIp as usize),
         ("auth_register_ip", Self::AuthRegisterIp as usize),
@@ -143,6 +146,9 @@ impl AuthRateLimitScopeMetric {
             Self::AuthForgotPasswordEmail as usize,
         ),
         ("sensitive_account", Self::SensitiveAccount as usize),
+        ("oauth_start_ip", Self::OauthStartIp as usize),
+        ("oauth_callback_ip", Self::OauthCallbackIp as usize),
+        ("step_up_ip", Self::StepUpIp as usize),
         ("other", Self::Other as usize),
     ];
 
@@ -159,6 +165,9 @@ impl AuthRateLimitScopeMetric {
             "auth_resend_verification_email" => Self::AuthResendVerificationEmail,
             "auth_forgot_password_email" => Self::AuthForgotPasswordEmail,
             "sensitive_account" => Self::SensitiveAccount,
+            "oauth_start_ip" => Self::OauthStartIp,
+            "oauth_callback_ip" => Self::OauthCallbackIp,
+            "step_up_ip" => Self::StepUpIp,
             _ => Self::Other,
         }
     }
@@ -177,7 +186,7 @@ static LOGIN_MICROS_SUM: AtomicU64 = AtomicU64::new(0);
 static CSRF_INIT_FAILURES: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 static AUTH_RETRIES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static SESSION_RECOVERIES: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
-static AUTH_RATE_LIMITED: [AtomicU64; 11] = [const { AtomicU64::new(0) }; 11];
+static AUTH_RATE_LIMITED: [AtomicU64; 14] = [const { AtomicU64::new(0) }; 14];
 
 fn record_histogram(
     buckets: &[AtomicU64; HISTOGRAM_BUCKETS],
@@ -231,7 +240,7 @@ pub struct AuthMetricsSnapshot {
     pub csrf_failures: [u64; 8],
     pub retry_counts: [u64; 3],
     pub session_recoveries: [u64; 4],
-    pub rate_limited: [u64; 11],
+    pub rate_limited: [u64; 14],
 }
 
 pub fn record_bootstrap(elapsed: Duration, outcome: BootstrapMetricOutcome) {

@@ -32,7 +32,7 @@ use crate::{
     tasks,
     workers::{
         auth_email::AuthEmailWorker, outbox_dispatch::OutboxDispatchWorker,
-        send_email_notification::SendEmailNotificationWorker,
+        security_alert::SecurityAlertWorker, send_email_notification::SendEmailNotificationWorker,
     },
 };
 
@@ -148,6 +148,8 @@ impl Hooks for App {
             .add_route(controllers::admin_settings::routes())
             .add_route(controllers::admin_users::routes())
             .add_route(controllers::auth::routes())
+            .add_route(controllers::oauth::routes())
+            .add_route(controllers::step_up::routes())
             .add_route(controllers::passkeys::auth_routes())
             .add_route(controllers::me::routes())
             .add_route(controllers::passkeys::me_routes())
@@ -188,6 +190,7 @@ impl Hooks for App {
         queue
             .register(SendEmailNotificationWorker::build(ctx))
             .await?;
+        queue.register(SecurityAlertWorker::build(ctx)).await?;
         Ok(())
     }
 
@@ -359,6 +362,24 @@ impl Hooks for App {
             &ctx.db,
             "user_passkeys",
             crate::models::_entities::user_passkeys::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "user_step_up_proofs",
+            crate::models::_entities::user_step_up_proofs::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "oauth_transactions",
+            crate::models::_entities::oauth_transactions::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "user_oauth_identities",
+            crate::models::_entities::user_oauth_identities::Entity,
         )
         .await?;
         truncate_table(&ctx.db, email_suppressions::Entity).await?;

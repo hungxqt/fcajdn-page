@@ -95,10 +95,12 @@ interface AuthContextValue {
   suspendedReason: string | null;
   deactivatedReason?: string | null;
   adminMfaEnrollmentRequired?: boolean;
+  googleOAuthEnabled?: boolean;
+  mfaPending?: boolean;
   isAdmin: boolean;
   login: (email: string, password: string) => Promise<LoginFlowOutcome>;
   completeMfaLogin: (params: {
-    mfaChallengeToken: string;
+    mfaChallengeToken?: string;
     code?: string;
     recoveryCode?: string;
   }) => Promise<UserView>;
@@ -128,6 +130,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [suspendedReason, setSuspendedReason] = useState<string | null>(null);
   const [deactivatedReason, setDeactivatedReason] = useState<string | null>(null);
   const [adminMfaEnrollmentRequired, setAdminMfaEnrollmentRequired] = useState(false);
+  const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState(false);
+  const [mfaPendingFromBootstrap, setMfaPendingFromBootstrap] = useState(false);
 
   const userRef = useRef<UserView | null>(null);
   const sessionErrorRef = useRef<string | null>(null);
@@ -166,6 +170,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(nextUser);
     if (!nextUser || nextUser.role !== 'admin' || nextUser.mfa_enabled) {
       setAdminMfaEnrollmentRequired(false);
+    }
+    if (nextUser) {
+      setMfaPendingFromBootstrap(false);
     }
     setStatus(nextUser ? 'authenticated' : 'unauthenticated');
     setAuthPhase(nextUser ? 'authenticated' : 'guest');
@@ -243,6 +250,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (controller.signal.aborted || stateEpochRef.current !== requestEpoch) {
           return null;
         }
+        if (typeof boot.google_oauth_enabled === 'boolean') {
+          setGoogleOAuthEnabled(boot.google_oauth_enabled);
+        }
         if (!boot.authenticated || !boot.user) {
           purgeLegacyAuthStorage();
           clearAvatarCache();
@@ -250,6 +260,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           triggerOfflineCheckInClear();
           updateSessionError(null);
           applyUserState(null);
+          if (boot.mfa_pending) {
+            setMfaPendingFromBootstrap(true);
+            setAuthPhase('verifying_mfa');
+          } else {
+            setMfaPendingFromBootstrap(false);
+          }
           return null;
         }
         const me = boot.user;
@@ -557,7 +573,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const completeMfaLogin = useCallback(
     async (params: {
-      mfaChallengeToken: string;
+      mfaChallengeToken?: string;
       code?: string;
       recoveryCode?: string;
     }): Promise<UserView> => {
@@ -566,13 +582,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuthPhase('verifying_mfa');
       const attemptId = createMemoryAttemptId();
       try {
+        const body: Record<string, string | null> = {
+          code: params.code ?? null,
+          recovery_code: params.recoveryCode ?? null,
+        };
+        if (params.mfaChallengeToken) {
+          body.mfa_challenge_token = params.mfaChallengeToken;
+        }
         const data = await apiFetch<LoginResponse>('/api/v1/auth/login/mfa', {
           method: 'POST',
-          body: {
-            mfa_challenge_token: params.mfaChallengeToken,
-            code: params.code ?? null,
-            recovery_code: params.recoveryCode ?? null,
-          },
+          body,
           headers: { 'X-Login-Attempt-Id': attemptId },
           timeoutMs: LOGIN_OPERATION_TIMEOUT_MS,
           skipAuthRedirect: true,
@@ -671,6 +690,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       suspendedReason,
       deactivatedReason,
       adminMfaEnrollmentRequired,
+      googleOAuthEnabled,
+      mfaPending: mfaPendingFromBootstrap || authPhase === 'verifying_mfa',
       isAdmin: user?.role === 'admin',
       login,
       completeMfaLogin,
@@ -692,6 +713,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       suspendedReason,
       deactivatedReason,
       adminMfaEnrollmentRequired,
+      googleOAuthEnabled,
+      mfaPendingFromBootstrap,
       login,
       completeMfaLogin,
       completePasskeyLogin,

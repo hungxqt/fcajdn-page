@@ -6,6 +6,7 @@ import { Badge, Card } from '../ui/Card';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { LoadingState } from '../ui/Feedback';
 import { TextInput } from '../ui/FormFields';
+import { useAuth } from '../../context/AuthContext';
 import {
   beginPasskeyRegistration,
   deletePasskey,
@@ -17,8 +18,13 @@ import {
   renewCurrentSession,
   revokeMySession,
 } from '../../lib/api';
-import { getFriendlyErrorMessage } from '../../lib/errors';
+import {
+  getFriendlyErrorMessage,
+  parseStepUpRequiredError,
+  type StepUpRequiredDetails,
+} from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
+import { StepUpModal } from '../account/StepUpModal';
 import {
   getPasskeyCapabilities,
   parseCreationOptions,
@@ -32,6 +38,14 @@ import type {
 } from '../../types/api';
 
 export function MyAccountSecurityExtensions() {
+  const { user } = useAuth();
+  const [stepUpState, setStepUpState] = useState<{
+    details: StepUpRequiredDetails;
+    pending:
+      | { type: 'register_passkey' }
+      | { type: 'delete_passkey'; passkey: PasskeyView }
+      | { type: 'data_export' };
+  } | null>(null);
   const [sessions, setSessions] = useState<ActiveSessionView[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
@@ -150,13 +164,12 @@ export function MyAccountSecurityExtensions() {
     }
   };
 
-  const handleRegisterPasskey = async () => {
-    if (passkeyBusy) return;
+  const executeRegisterPasskey = async (afterStepUp = false) => {
     setPasskeyBusy(true);
     setPasskeyError(null);
     setPasskeyMsg(null);
     try {
-      const begin = await beginPasskeyRegistration();
+      const begin = await beginPasskeyRegistration({});
       const publicKey = parseCreationOptions(begin.options);
       let credential: PublicKeyCredential | null = null;
       try {
@@ -192,10 +205,20 @@ export function MyAccountSecurityExtensions() {
         setPasskeyError(getFriendlyErrorMessage(serverErr));
       }
     } catch (err) {
+      const stepUp = parseStepUpRequiredError(err);
+      if (stepUp && !afterStepUp) {
+        setStepUpState({ details: stepUp, pending: { type: 'register_passkey' } });
+        return;
+      }
       setPasskeyError(getFriendlyErrorMessage(err));
     } finally {
       setPasskeyBusy(false);
     }
+  };
+
+  const handleRegisterPasskey = async () => {
+    if (passkeyBusy) return;
+    await executeRegisterPasskey();
   };
 
   const handleSaveRename = async (e: FormEvent, passkeyId: string) => {
@@ -216,13 +239,12 @@ export function MyAccountSecurityExtensions() {
     }
   };
 
-  const handleConfirmDeletePasskey = async () => {
-    if (!confirmDeletePasskey) return;
+  const executeDeletePasskey = async (target: PasskeyView, afterStepUp = false) => {
     setPasskeyBusy(true);
     setPasskeyError(null);
     try {
-      await deletePasskey(confirmDeletePasskey.id);
-      const remaining = passkeys.filter((p) => p.id !== confirmDeletePasskey.id);
+      await deletePasskey(target.id, {});
+      const remaining = passkeys.filter((p) => p.id !== target.id);
       setConfirmDeletePasskey(null);
       setPasskeys(remaining);
       setPasskeyMsg('Passkey removed.');
@@ -232,20 +254,35 @@ export function MyAccountSecurityExtensions() {
         remaining.map((p) => p.credential_id),
       );
     } catch (err) {
+      const stepUp = parseStepUpRequiredError(err);
+      if (stepUp && !afterStepUp) {
+        setConfirmDeletePasskey(null);
+        setStepUpState({
+          details: stepUp,
+          pending: { type: 'delete_passkey', passkey: target },
+        });
+        return;
+      }
+      setConfirmDeletePasskey(null);
       setPasskeyError(getFriendlyErrorMessage(err));
     } finally {
       setPasskeyBusy(false);
     }
   };
 
-  const handleDataExport = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!exportPassword || exportBusy) return;
+  const handleConfirmDeletePasskey = async () => {
+    if (!confirmDeletePasskey) return;
+    await executeDeletePasskey(confirmDeletePasskey);
+  };
+
+  const executeDataExport = async (afterStepUp = false) => {
     setExportBusy(true);
     setExportError(null);
     setExportSuccess(null);
     try {
-      const snapshot = await exportMyPersonalData(exportPassword);
+      const snapshot = await exportMyPersonalData(
+        !afterStepUp && exportPassword ? { current_password: exportPassword } : {},
+      );
       setExportPassword('');
       const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
       const blobUrl = URL.createObjectURL(blob);
@@ -262,10 +299,21 @@ export function MyAccountSecurityExtensions() {
       }
       setExportSuccess('Your personal data archive download has started.');
     } catch (err) {
+      const stepUp = parseStepUpRequiredError(err);
+      if (stepUp && !afterStepUp) {
+        setStepUpState({ details: stepUp, pending: { type: 'data_export' } });
+        return;
+      }
       setExportError(getFriendlyErrorMessage(err));
     } finally {
       setExportBusy(false);
     }
+  };
+
+  const handleDataExport = async (e: FormEvent) => {
+    e.preventDefault();
+    if (exportBusy) return;
+    await executeDataExport();
   };
 
   return (
@@ -443,18 +491,24 @@ export function MyAccountSecurityExtensions() {
         {exportError ? <Alert tone="destructive" className="mt-3">{exportError}</Alert> : null}
         {exportSuccess ? <Alert tone="success" className="mt-3">{exportSuccess}</Alert> : null}
         <form className="mt-4 ui-flex ui-flex-wrap ui-items-end ui-gap-3" onSubmit={handleDataExport} noValidate>
-          <div className="flex-1 min-w-48">
-            <TextInput
-              id="data-export-password"
-              type="password"
-              autoComplete="current-password"
-              label="Confirm current password"
-              required
-              value={exportPassword}
-              onChange={(e) => setExportPassword(e.target.value)}
-            />
-          </div>
-          <Button type="submit" variant="outline" loading={exportBusy} disabled={!exportPassword}>
+          {user?.has_password !== false ? (
+            <div className="flex-1 min-w-48">
+              <TextInput
+                id="data-export-password"
+                type="password"
+                autoComplete="current-password"
+                label="Confirm current password (or leave blank to verify via passkey / Google)"
+                value={exportPassword}
+                onChange={(e) => setExportPassword(e.target.value)}
+              />
+            </div>
+          ) : null}
+          <Button
+            type="submit"
+            variant="outline"
+            loading={exportBusy}
+            disabled={exportBusy}
+          >
             <Download className="size-ext-16" aria-hidden="true" />
             Download JSON export
           </Button>
@@ -482,6 +536,29 @@ export function MyAccountSecurityExtensions() {
         onConfirm={() => void handleConfirmDeletePasskey()}
         onCancel={() => setConfirmDeletePasskey(null)}
       />
+
+      {stepUpState ? (
+        <StepUpModal
+          open
+          action={stepUpState.details.action}
+          allowedMethods={stepUpState.details.allowedMethods}
+          resourceScope={
+            stepUpState.pending.type === 'delete_passkey' ? stepUpState.pending.passkey.id : null
+          }
+          onClose={() => setStepUpState(null)}
+          onVerified={async () => {
+            const active = stepUpState;
+            setStepUpState(null);
+            if (active.pending.type === 'register_passkey') {
+              await executeRegisterPasskey(true);
+            } else if (active.pending.type === 'delete_passkey') {
+              await executeDeletePasskey(active.pending.passkey, true);
+            } else if (active.pending.type === 'data_export') {
+              await executeDataExport(true);
+            }
+          }}
+        />
+      ) : null}
     </div>
   );
 }

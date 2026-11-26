@@ -14,7 +14,7 @@ pub struct Model {
     pub pid: Uuid,
     #[sea_orm(unique)]
     pub email: String,
-    pub password: String,
+    pub password: Option<String>,
     #[sea_orm(unique)]
     pub api_key: String,
     pub name: String,
@@ -66,6 +66,10 @@ pub struct Model {
     pub mfa_enabled_at: Option<DateTimeWithTimeZone>,
     pub mfa_challenge_token_hash: Option<String>,
     pub mfa_challenge_expires_at: Option<DateTimeWithTimeZone>,
+    pub mfa_challenge_auth_method: Option<String>,
+    pub mfa_challenge_binding_hash: Option<String>,
+    pub mfa_challenge_oauth_identity_id: Option<i64>,
+    pub mfa_challenge_token_version: Option<i32>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -124,12 +128,16 @@ pub enum Relation {
     UserEventRecaps,
     #[sea_orm(has_many = "super::user_notifications::Entity")]
     UserNotifications,
+    #[sea_orm(has_many = "super::user_oauth_identities::Entity")]
+    UserOauthIdentities,
     #[sea_orm(has_many = "super::user_passkeys::Entity")]
     UserPasskeys,
     #[sea_orm(has_many = "super::user_recovery_codes::Entity")]
     UserRecoveryCodes,
     #[sea_orm(has_many = "super::user_sessions::Entity")]
     UserSessions,
+    #[sea_orm(has_many = "super::user_step_up_proofs::Entity")]
+    UserStepUpProofs,
     #[sea_orm(has_one = "super::user_totp_credentials::Entity")]
     UserTotpCredentials,
     #[sea_orm(has_many = "super::user_ui_hint_dismissals::Entity")]
@@ -308,6 +316,12 @@ impl Related<super::user_notifications::Entity> for Entity {
     }
 }
 
+impl Related<super::user_oauth_identities::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::UserOauthIdentities.def()
+    }
+}
+
 impl Related<super::user_passkeys::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::UserPasskeys.def()
@@ -323,6 +337,12 @@ impl Related<super::user_recovery_codes::Entity> for Entity {
 impl Related<super::user_sessions::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::UserSessions.def()
+    }
+}
+
+impl Related<super::user_step_up_proofs::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::UserStepUpProofs.def()
     }
 }
 

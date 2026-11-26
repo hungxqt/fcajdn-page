@@ -118,6 +118,18 @@ const fn default_live_reactions() -> BucketRule {
     BucketRule::new(60, 20)
 }
 
+const fn default_oauth_start_ip() -> BucketRule {
+    BucketRule::new(30, 10)
+}
+
+const fn default_oauth_callback_ip() -> BucketRule {
+    BucketRule::new(60, 20)
+}
+
+const fn default_step_up_ip() -> BucketRule {
+    BucketRule::new(20, 8)
+}
+
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -158,6 +170,12 @@ pub struct HttpRateLimitSettings {
     pub check_in_invalid: BucketRule,
     #[serde(default = "default_live_reactions")]
     pub live_reactions: BucketRule,
+    #[serde(default = "default_oauth_start_ip")]
+    pub oauth_start_ip: BucketRule,
+    #[serde(default = "default_oauth_callback_ip")]
+    pub oauth_callback_ip: BucketRule,
+    #[serde(default = "default_step_up_ip")]
+    pub step_up_ip: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -181,6 +199,9 @@ impl Default for HttpRateLimitSettings {
             feedback: default_feedback(),
             check_in_invalid: default_check_in_invalid(),
             live_reactions: default_live_reactions(),
+            oauth_start_ip: default_oauth_start_ip(),
+            oauth_callback_ip: default_oauth_callback_ip(),
+            step_up_ip: default_step_up_ip(),
         }
     }
 }
@@ -216,6 +237,9 @@ impl HttpRateLimitSettings {
         self.feedback.validate("feedback")?;
         self.check_in_invalid.validate("check_in_invalid")?;
         self.live_reactions.validate("live_reactions")?;
+        self.oauth_start_ip.validate("oauth_start_ip")?;
+        self.oauth_callback_ip.validate("oauth_callback_ip")?;
+        self.step_up_ip.validate("step_up_ip")?;
         Ok(())
     }
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
 import { Button } from '../../components/ui/Button';
@@ -8,14 +8,18 @@ import { Label } from '../../components/ui/Label';
 import { Alert } from '../../components/ui/Alert';
 import { useAuth } from '../../context/AuthContext';
 import { useRateLimitCooldown } from '../../hooks/useRateLimitCooldown';
-import { extractFieldErrors } from '../../lib/errors';
+import { startGoogleOAuth } from '../../lib/api';
+import { extractFieldErrors, getOAuthErrorMessage } from '../../lib/errors';
 import { guardImeEnterSubmit, presentAuthError } from '../../lib/formGuards';
+import { redirectToOAuthAuthorizeUrl } from '../../lib/oauthRedirect';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail, validateName, validatePassword } from '../../lib/validation';
 
 export function RegisterPage() {
   useDocumentTitle('Sign up');
-  const { register } = useAuth();
+  const { register, googleOAuthEnabled } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -25,7 +29,11 @@ export function RegisterPage() {
   const [errorBanner, setErrorBanner] = useState<{
     tone: 'warning' | 'destructive';
     message: string;
-  } | null>(null);
+  } | null>(() => {
+    const oauthError = searchParams.get('oauth_error');
+    const message = getOAuthErrorMessage(oauthError);
+    return message ? { tone: 'destructive', message } : null;
+  });
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [registeredEmail, setRegisteredEmail] = useState<string | null>(null);
 
@@ -40,6 +48,38 @@ export function RegisterPage() {
       submitGuardRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!searchParams.has('oauth_error')) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('oauth_error');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  const handleGoogleSignUp = async () => {
+    if (submitting || googleSubmitting || cooldown.isCoolingDown) return;
+    setErrorBanner(null);
+    setGoogleSubmitting(true);
+    try {
+      const start = await startGoogleOAuth({
+        intent: 'register',
+        redirect_after: '/events',
+      });
+      if (!mountedRef.current) return;
+      redirectToOAuthAuthorizeUrl(start.authorize_url);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setGoogleSubmitting(false);
+      const presented = presentAuthError(err);
+      if (presented.retryAfterSeconds !== null) {
+        cooldown.startCooldown(presented.retryAfterSeconds);
+      }
+      setErrorBanner({
+        tone: presented.tone,
+        message: presented.message,
+      });
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -186,11 +226,36 @@ export function RegisterPage() {
             type="submit"
             size="lg"
             loading={submitting}
-            disabled={cooldown.isCoolingDown}
+            disabled={googleSubmitting || cooldown.isCoolingDown}
             className="mt-2"
           >
             {cooldown.isCoolingDown ? `Wait ${cooldown.remainingSeconds}s` : 'Register'}
           </Button>
+
+          {googleOAuthEnabled ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              loading={googleSubmitting}
+              disabled={submitting || googleSubmitting || cooldown.isCoolingDown}
+              onClick={() => void handleGoogleSignUp()}
+            >
+              Sign up with Google
+            </Button>
+          ) : null}
+
+          <p className="text-xs text-muted">
+            By creating an account, you agree to our{' '}
+            <Link to="/terms" className="underline">
+              Terms of Service
+            </Link>{' '}
+            and{' '}
+            <Link to="/privacy" className="underline">
+              Privacy Policy
+            </Link>
+            .
+          </p>
 
           <div className="text-xs text-subtle">
             Already have an account?{' '}
