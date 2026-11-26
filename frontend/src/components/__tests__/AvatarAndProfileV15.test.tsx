@@ -949,6 +949,43 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     expect(document.body.textContent).not.toMatch(/Asia\/Ho_Chi_Minh|\bUTC\b|GMT\+7|\bICT\b/);
   });
 
+  it('points every Back to account link at the account page and its email ownership card (BUG-09)', async () => {
+    setCsrfToken('csrf-own-links');
+    const user = makeUser({ email_ownership: { status: 'unproven', verified_at: null } });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') return new Response(JSON.stringify(user), { status: 200 });
+      if (url === '/api/v1/me/notification-preferences') return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      return new Response('{}', { status: 404 });
+    });
+
+    // No token: the link goes to the email ownership card of the account page.
+    const noToken = render(
+      <MemoryRouter initialEntries={['/me/email-ownership']}>
+        <AuthProvider>
+          <EmailOwnershipConfirmPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('link', { name: 'Back to account' })).toHaveAttribute(
+      'href',
+      '/settings/notifications#email-ownership',
+    );
+    noToken.unmount();
+
+    // The anchor exists on the page the router serves at /settings/notifications.
+    render(
+      <MemoryRouter initialEntries={['/settings/notifications#email-ownership']}>
+        <AuthProvider>
+          <AccountPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/Email ownership not verified/i)).toBeInTheDocument();
+    expect(document.getElementById('email-ownership')).not.toBeNull();
+    expect(document.getElementById('email-change')).not.toBeNull();
+  });
+
   it('redirects unauthenticated /me/email-ownership?token=... visitors to /login preserving target', async () => {
     clearCsrfToken();
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(

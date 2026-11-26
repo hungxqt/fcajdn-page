@@ -8,14 +8,28 @@ import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/Feedback';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/shadcn/tabs';
 import { MAX_PAGES, useMyEvents } from '../../hooks/useMyEvents';
-import { splitMyEvents, type MyEvent } from '../../lib/myEvents';
+import { pinTodayEvents, splitMyEvents, type MyEvent } from '../../lib/myEvents';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
 type MyEventsTab = 'upcoming' | 'past';
 
-function EventList({ entries, past, label }: { entries: MyEvent[]; past: boolean; label: string }) {
+function EventList({
+  entries,
+  past,
+  label,
+  today = [],
+}: {
+  entries: MyEvent[];
+  past: boolean;
+  label: string;
+  /** Events of today with an approved ticket, pinned above the rest. */
+  today?: MyEvent[];
+}) {
   return (
     <ul aria-label={label} className="ui-m-0 ui-flex ui-flex-col ui-gap-3 p-0">
+      {today.map((entry) => (
+        <EventParticipationCard key={entry.eventId} entry={entry} past={false} today />
+      ))}
       {entries.map((entry) => (
         <EventParticipationCard key={entry.eventId} entry={entry} past={past} />
       ))}
@@ -30,6 +44,7 @@ export function MyEventsPage() {
   const tab: MyEventsTab = searchParams.get('tab') === 'past' ? 'past' : 'upcoming';
   const { entries, loading, error, truncated, loadedAt, reload } = useMyEvents();
   const { upcoming, past } = useMemo(() => splitMyEvents(entries, loadedAt), [entries, loadedAt]);
+  const pinned = useMemo(() => pinTodayEvents(upcoming, loadedAt), [upcoming, loadedAt]);
 
   const selectTab = (next: string) => {
     const params = new URLSearchParams(searchParams);
@@ -101,7 +116,7 @@ export function MyEventsPage() {
                     }
                   />
                 ) : (
-                  <EventList entries={upcoming} past={false} label="Upcoming events" />
+                  <EventList entries={pinned.later} today={pinned.today} past={false} label="Upcoming events" />
                 )}
               </TabsContent>
               <TabsContent value="past">

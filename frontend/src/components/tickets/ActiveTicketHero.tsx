@@ -1,12 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, CalendarDays, Check, Copy, Download, ExternalLink } from 'lucide-react';
+import { ArrowRight, CalendarDays, Check, Copy, Download, ExternalLink, MapPin, Maximize2 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { Link } from 'react-router-dom';
 import { Button } from '../ui/Button';
+import { Dialog, DialogContent, DialogTitle } from '../ui/shadcn/dialog';
 import { StatusBadge } from '../ui/status-badge';
 import { formatDateRange, formatEventDateTime } from '../../lib/format';
 import { formatTicketId, ticketBlockedReasonLabel } from '../../lib/tickets';
 import { eventDateKey, formatEventCardDate, formatEventTime } from '../../lib/eventFormat';
-import type { TicketView } from '../../types/api';
+import {
+  TICKET_IMAGE_PADDING_X,
+  TICKET_IMAGE_TITLE_MAX_WIDTH,
+  ticketImageLayout,
+  wrapTicketTitle,
+} from '../../lib/ticketImage';
+import { mapsSearchUrl, ticketVenue } from '../../lib/ticketVenue';
+import type { LocationView, TicketView } from '../../types/api';
 import { QRCodePanel } from './QRCodePanel';
 
 /** "Friday, Nov 27, 2026" in Vietnam time. */
@@ -15,54 +24,49 @@ function longDate(value: string): string {
   return [date.weekday, [date.monthDay, date.year].filter(Boolean).join(', ')].filter(Boolean).join(', ');
 }
 
-function drawWrappedText(
-  context: CanvasRenderingContext2D,
-  text: string,
-  x: number,
-  y: number,
-  maxWidth: number,
-  lineHeight: number,
-) {
-  const words = text.split(/\s+/);
-  let line = '';
-  let lineY = y;
-  for (const word of words) {
-    const candidate = line ? `${line} ${word}` : word;
-    if (context.measureText(candidate).width > maxWidth && line) {
-      context.fillText(line, x, lineY);
-      line = word;
-      lineY += lineHeight;
-    } else {
-      line = candidate;
-    }
-  }
-  if (line) context.fillText(line, x, lineY);
-  return lineY;
-}
-
 export function ActiveTicketHero({
   ticket,
   compact = false,
   headingLevel = 'h1',
   embedded = false,
+  location = null,
 }: {
   ticket: TicketView;
   compact?: boolean;
   headingLevel?: 'h1' | 'h2';
   /** Inside the event view the page already shows the event title and link, so the ticket omits them. */
   embedded?: boolean;
+  /** Event location; the ticket shows the venue with map and copy actions unless the event is online. */
+  location?: LocationView | null;
 }) {
   const qrRef = useRef<SVGSVGElement>(null);
   const resetTimer = useRef<number | null>(null);
+  const addressTimer = useRef<number | null>(null);
   const [copyState, setCopyState] = useState<'idle' | 'done' | 'error'>('idle');
+  const [addressCopyState, setAddressCopyState] = useState<'idle' | 'done' | 'error'>('idle');
   const [downloadState, setDownloadState] = useState<'idle' | 'loading' | 'error'>('idle');
+  const [qrEnlarged, setQrEnlarged] = useState(false);
+  const venue = ticketVenue(location);
   const ticketCode = formatTicketId(ticket.ticket_id).replaceAll('-', ' ');
   const Heading = headingLevel;
   const eligible = ticket.admission_status === 'eligible';
 
   useEffect(() => () => {
     if (resetTimer.current !== null) window.clearTimeout(resetTimer.current);
+    if (addressTimer.current !== null) window.clearTimeout(addressTimer.current);
   }, []);
+
+  const copyAddress = async () => {
+    if (!venue) return;
+    try {
+      await navigator.clipboard.writeText(venue.query);
+      setAddressCopyState('done');
+      if (addressTimer.current !== null) window.clearTimeout(addressTimer.current);
+      addressTimer.current = window.setTimeout(() => setAddressCopyState('idle'), 3000);
+    } catch {
+      setAddressCopyState('error');
+    }
+  };
 
   const copyCode = async () => {
     try {
@@ -80,21 +84,27 @@ export function ActiveTicketHero({
     try {
       await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
       const canvas = document.createElement('canvas');
-      canvas.width = 720;
-      canvas.height = 960;
       const context = canvas.getContext('2d');
       if (!context) throw new Error('Canvas unavailable');
+
+      // The height follows the number of title lines, so a long title never pushes the QR or the code off the image.
+      context.font = '600 34px Geist, sans-serif';
+      const titleLines = wrapTicketTitle(ticket.event.title, TICKET_IMAGE_TITLE_MAX_WIDTH, (value) => context.measureText(value).width);
+      const layout = ticketImageLayout(titleLines.length);
+      canvas.width = layout.width;
+      canvas.height = layout.height;
 
       const rootStyles = getComputedStyle(document.documentElement);
       context.fillStyle = rootStyles.getPropertyValue('--color-surface-base').trim();
       context.fillRect(0, 0, canvas.width, canvas.height);
       context.fillStyle = rootStyles.getPropertyValue('--color-action-primary').trim();
+      // Resizing the canvas resets the context state, so the title font is set again.
       context.font = '600 34px Geist, sans-serif';
-      const titleBottom = drawWrappedText(context, ticket.event.title, 64, 78, 592, 44);
+      titleLines.forEach((line, index) => context.fillText(line, TICKET_IMAGE_PADDING_X, layout.titleBaselines[index]));
       context.font = '500 22px Geist, sans-serif';
-      context.fillText(ticket.participant.name, 64, titleBottom + 54);
+      context.fillText(ticket.participant.name, TICKET_IMAGE_PADDING_X, layout.nameBaseline);
       context.font = '20px "Geist Mono", monospace';
-      context.fillText(formatDateRange(ticket.event.starts_at, ticket.event.ends_at), 64, titleBottom + 94);
+      context.fillText(formatDateRange(ticket.event.starts_at, ticket.event.ends_at), TICKET_IMAGE_PADDING_X, layout.dateBaseline);
       const qrMarkup = new XMLSerializer().serializeToString(qrRef.current);
       const qrUrl = URL.createObjectURL(new Blob([qrMarkup], { type: 'image/svg+xml' }));
       const qrImage = new Image();
@@ -104,15 +114,15 @@ export function ActiveTicketHero({
           qrImage.onerror = () => reject(new Error('QR image unavailable'));
           qrImage.src = qrUrl;
         });
-        context.drawImage(qrImage, 156, titleBottom + 140, 408, 408);
+        context.drawImage(qrImage, layout.qrLeft, layout.qrTop, layout.qrSize, layout.qrSize);
       } finally {
         URL.revokeObjectURL(qrUrl);
       }
       context.font = '600 25px "Geist Mono", monospace';
       context.textAlign = 'center';
-      context.fillText(ticketCode, 360, titleBottom + 604);
+      context.fillText(ticketCode, layout.width / 2, layout.codeBaseline);
       context.font = '18px Geist, sans-serif';
-      context.fillText('FCAJ ticket · save on your device for offline use', 360, titleBottom + 650);
+      context.fillText('FCAJ ticket · save on your device for offline use', layout.width / 2, layout.footerBaseline);
 
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
       if (!blob) throw new Error('PNG unavailable');
@@ -165,6 +175,12 @@ export function ActiveTicketHero({
             )}
             <span className="text-center text-xs text-text-subtle">Show the QR code to the organizer</span>
             {eligible ? (
+              <Button variant="outline" className="w-full min-h-ext-48" onClick={() => setQrEnlarged(true)}>
+                <Maximize2 className="size-ext-16" aria-hidden="true" />
+                Enlarge QR code
+              </Button>
+            ) : null}
+            {eligible ? (
               <Button className="w-full min-h-ext-48 md:hidden" loading={downloadState === 'loading'} onClick={() => void downloadTicket()}>
                 <Download className="size-ext-16" aria-hidden="true" />
                 {downloadState === 'loading' ? 'Creating image…' : 'Download ticket'}
@@ -207,6 +223,34 @@ export function ActiveTicketHero({
               </div>
             </dl>
 
+            {venue ? (
+              <div className="ui-flex ui-flex-col ui-gap-3" data-slot="ticket-venue">
+                <div className="ui-flex ui-items-start ui-gap-2">
+                  <MapPin className="mt-0.5 size-ext-16 shrink-0 text-text-muted" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Venue</div>
+                    {venue.name ? <div className="ui-mt-1 break-words text-sm font-medium text-text-strong">{venue.name}</div> : null}
+                    {venue.address ? <div className="ui-mt-1 break-words text-sm text-text-default">{venue.address}</div> : null}
+                  </div>
+                </div>
+                <div className="ui-flex ui-flex-wrap ui-gap-3">
+                  <Button asChild variant="outline" size="sm" className="min-h-ext-48">
+                    <a href={mapsSearchUrl(venue.query)} target="_blank" rel="noopener noreferrer">
+                      <ExternalLink className="size-ext-16" aria-hidden="true" />
+                      Open in Maps
+                    </a>
+                  </Button>
+                  <Button variant="outline" size="sm" className="min-h-ext-48" onClick={() => void copyAddress()}>
+                    {addressCopyState === 'done' ? <Check className="size-ext-16" aria-hidden="true" /> : <Copy className="size-ext-16" aria-hidden="true" />}
+                    {addressCopyState === 'done' ? 'Address copied' : 'Copy address'}
+                  </Button>
+                </div>
+                <div role="status" aria-live="polite" className="text-xs text-text-muted empty:hidden">
+                  {addressCopyState === 'done' ? 'Address copied.' : addressCopyState === 'error' ? 'Could not copy automatically. Select the address and copy it manually.' : ''}
+                </div>
+              </div>
+            ) : null}
+
             <div className="rounded-md bg-surface-muted p-4">
               <div className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-muted">Ticket code</div>
               <div className="ui-mt-2 ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
@@ -239,6 +283,28 @@ export function ActiveTicketHero({
           </div>
         </div>
       </div>
+      {eligible ? (
+        <Dialog open={qrEnlarged} onOpenChange={setQrEnlarged}>
+          <DialogContent
+            size="full"
+            aria-describedby={undefined}
+            className="h-dvh w-full max-h-none content-center justify-items-center rounded-none border-0 bg-white text-black sm:p-ext-16"
+          >
+            <DialogTitle className="text-center text-black">{ticket.participant.name}</DialogTitle>
+            <QRCodeSVG
+              value={ticket.qr_payload}
+              level="M"
+              marginSize={4}
+              bgColor="#ffffff"
+              fgColor="#000000"
+              role="img"
+              aria-label={`Enlarged ticket QR code ${ticket.ticket_id}`}
+              className="block aspect-square h-auto w-full max-w-[min(92vw,72dvh)]"
+            />
+            <code className="text-center font-mono text-lg font-semibold [letter-spacing:var(--typography-caption-letter-spacing)] text-black">{ticketCode}</code>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </article>
   );
 }

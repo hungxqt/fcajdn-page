@@ -215,4 +215,73 @@ describe('MyEventsPage', () => {
     expect(time.textContent).toMatch(/^Time \d{2}:\d{2} [AP]M.\d{2}:\d{2} [AP]M.*GMT\+7$/);
     expect(date.contains(time)).toBe(false);
   });
+
+  describe('3.1·6: today pin', () => {
+    /** An event of today (Vietnam time) that starts `startOffsetH` from now and has not ended. */
+    function todayWindow(id: string, startOffsetH: number, durationH = 1) {
+      return eventWindow(id, startOffsetH, durationH);
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('pins a today event with an approved ticket first, labels it Today and links straight to the QR', async () => {
+      // 10:00 in Vietnam: the event 13:00–14:00 today and the one tomorrow stay on their own days.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-11-27T03:00:00Z'));
+      const todayEv = todayWindow('today-ev', 3);
+      const soonPending = todayWindow('soon-pending', 1);
+      const tomorrow = eventWindow('tomorrow-ev', 24);
+      mockMyEventsApi({
+        registrations: [
+          registration('r-tomorrow', tomorrow, { status: 'registered', effective_status: 'registered' }),
+          registration('r-soon', soonPending),
+          registration('r-today', todayEv, { status: 'registered', effective_status: 'registered' }),
+        ],
+      });
+      renderPage();
+      const cards = await screen.findAllByRole('article');
+      expect(cards.map((card) => within(card).getByRole('heading', { level: 3 }).textContent)).toEqual([
+        'Event today-ev',
+        'Event soon-pending',
+        'Event tomorrow-ev',
+      ]);
+      expect(cards[0]).toHaveAttribute('data-today', 'true');
+      expect(within(cards[0]).getByText('Today')).toBeInTheDocument();
+      expect(within(cards[0]).getByRole('link', { name: /Open QR ticket/ })).toHaveAttribute('href', '/me/events/today-ev#ticket');
+      // A pending application of today is not pinned and gets no QR button.
+      expect(cards[1]).not.toHaveAttribute('data-today');
+      expect(within(cards[1]).queryByRole('link', { name: /Open QR ticket/ })).toBeNull();
+      expect(within(cards[2]).queryByText('Today')).toBeNull();
+    });
+
+    it('pins the ticket of an approved speaker too', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-11-27T03:00:00Z'));
+      const todayEv = todayWindow('talk-ev', 2);
+      mockMyEventsApi({ submissions: [submission('s-talk', todayEv, { status: 'approved', effective_status: 'approved' })] });
+      renderPage();
+      const card = (await screen.findAllByRole('article'))[0];
+      expect(within(card).getByText('Today')).toBeInTheDocument();
+      expect(within(card).getByRole('link', { name: /Open QR ticket/ })).toHaveAttribute('href', '/me/events/talk-ev#ticket');
+    });
+
+    it('uses the Vietnam calendar day: 23:30 UTC is already the next day in Asia/Ho_Chi_Minh', async () => {
+      // 2026-11-26 23:30 UTC = 2026-11-27 06:30 in Vietnam. An event at 09:00 Vietnam on the 27th is today.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-11-26T23:30:00Z'));
+      const morning = {
+        id: 'morning-ev',
+        title: 'Event morning-ev',
+        status: 'published' as const,
+        starts_at: '2026-11-27T02:00:00Z',
+        ends_at: '2026-11-27T04:00:00Z',
+      };
+      mockMyEventsApi({ registrations: [registration('r-m', morning, { status: 'registered', effective_status: 'registered' })] });
+      renderPage();
+      const card = (await screen.findAllByRole('article'))[0];
+      expect(within(card).getByText('Today')).toBeInTheDocument();
+    });
+  });
 });

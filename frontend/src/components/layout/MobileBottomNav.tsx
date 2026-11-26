@@ -24,7 +24,8 @@ const items: BottomNavItem[] = [
       pathname === '/me' ||
       pathname.startsWith('/me/participations') ||
       pathname === '/me/registrations' ||
-      pathname.startsWith('/me/submissions/'),
+      pathname.startsWith('/me/submissions/') ||
+      /^\/me\/events\/[^/]+$/.test(pathname),
   },
   {
     label: 'Profile',
@@ -43,7 +44,7 @@ const visibleExactPaths = new Set([
 ]);
 
 function shouldShowMobileBottomNav(pathname: string) {
-  return visibleExactPaths.has(pathname) || /^\/me\/submissions\/[^/]+$/.test(pathname);
+  return visibleExactPaths.has(pathname) || /^\/me\/(?:submissions|events)\/[^/]+$/.test(pathname);
 }
 
 export function MobileBottomNav() {

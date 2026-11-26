@@ -1,3 +1,4 @@
+import { eventDateKey } from './eventFormat';
 import { submissionStatusLabel } from './format';
 import type {
   EventStatus,
@@ -232,6 +233,31 @@ export function splitMyEvents(entries: MyEvent[], nowMs: number = Date.now()): M
     .filter((entry) => isPastEvent(entry, nowMs))
     .sort((a, b) => eventStartMs(b.event) - eventStartMs(a.event) || a.event.title.localeCompare(b.event.title));
   return { upcoming, past };
+}
+
+/** The member has an approved place with a QR ticket: a registered attendee or an approved speaker. */
+export function hasApprovedTicket(entry: MyEvent): boolean {
+  return entry.attendee?.kind === 'registered' || entry.speaker?.status === 'approved';
+}
+
+/**
+ * Event that takes place today (calendar day in Vietnam time, `Asia/Ho_Chi_Minh`) and has not ended,
+ * for which the member holds an approved ticket.
+ */
+export function isTodayTicketEvent(entry: MyEvent, nowMs: number): boolean {
+  if (!hasApprovedTicket(entry) || isPastEvent(entry, nowMs)) return false;
+  const today = eventDateKey(new Date(nowMs).toISOString());
+  const startDay = eventDateKey(entry.event.starts_at);
+  const endDay = eventDateKey(entry.event.ends_at ?? entry.event.starts_at);
+  return startDay <= today && today <= endDay;
+}
+
+/** Upcoming list with today's ticket events pinned first; the order inside both groups is kept. */
+export function pinTodayEvents(upcoming: MyEvent[], nowMs: number): { today: MyEvent[]; later: MyEvent[] } {
+  const today: MyEvent[] = [];
+  const later: MyEvent[] = [];
+  for (const entry of upcoming) (isTodayTicketEvent(entry, nowMs) ? today : later).push(entry);
+  return { today, later };
 }
 
 export function findMyEvent(entries: MyEvent[], eventId: string): MyEvent | null {

@@ -71,7 +71,21 @@ describe('Phase 3 application shell', () => {
     );
   });
 
-  it.each(['/events/event-1', '/events/event-1/apply', '/admin/events', '/me/events/event-1', '/me/participations/p-1/ticket'])(
+  it('keeps the bottom navigation and its content padding on the event view /me/events/:id (UX-11)', () => {
+    renderShell('/me/events/event-1');
+    expect(screen.getByRole('navigation', { name: 'Quick navigation' })).toBeInTheDocument();
+    expect(document.getElementById('main-content')).toHaveClass('shell-main-with-bottom-nav');
+  });
+
+  it('Vòng 2 #3: marks My events as the current page on /me/events/:id', () => {
+    renderShell('/me/events/event-1');
+    const quickNav = screen.getByRole('navigation', { name: 'Quick navigation' });
+    expect(within(quickNav).getByRole('link', { name: 'My events' })).toHaveAttribute('aria-current', 'page');
+    expect(within(quickNav).getByRole('link', { name: 'Home' })).not.toHaveAttribute('aria-current');
+    expect(within(quickNav).getByRole('link', { name: 'Profile' })).not.toHaveAttribute('aria-current');
+  });
+
+  it.each(['/events/event-1', '/events/event-1/apply', '/admin/events', '/me/events/event-1/extra', '/me/participations/p-1/ticket'])(
     'hides the bottom navigation on %s',
     (pathname) => {
       renderShell(pathname);
