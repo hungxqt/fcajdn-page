@@ -89,7 +89,9 @@ export function EventParticipationView() {
   const speaker = entry?.speaker ?? null;
   const registration = attendee?.registration ?? null;
 
-  const [detail, setDetail] = useState<EventView | null>(null);
+  const [loadedDetail, setLoadedDetail] = useState<{ eventId: string; view: EventView } | null>(null);
+  // Only the response for the current URL counts; a failed reload must not show the previous event.
+  const detail = loadedDetail?.eventId === eventId ? loadedDetail.view : null;
   const participationId = ticketParticipationId(entry);
   const ticket = useParticipationTicket(participationId);
   const clockMs = useNow(30_000);
@@ -103,7 +105,7 @@ export function EventParticipationView() {
     if (!eventId) return undefined;
     const controller = new AbortController();
     apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`, { signal: controller.signal })
-      .then(setDetail)
+      .then((view) => setLoadedDetail({ eventId, view }))
       .catch(() => undefined);
     return () => controller.abort();
   }, [eventId]);
