@@ -104,3 +104,12 @@ Production execution of this release is manual (maintenance window, verified bac
 - [ ] All curated-registration stop conditions in `docs/improvements/curated-registration/implementation-plan.md` (task 11.D) were checked.
 
 This cutover is forward-only. Do not use an application rollback against the new schema; restore the verified pre-cutover database backup together with the matching previous application release if recovery is required.
+
+## 14. Google OAuth 2.0 / OIDC & Unified Step-Up Authentication
+- [ ] **Google Cloud Console OAuth Client Setup** **(operator action)**: Created Web Application OAuth client with authorized JavaScript origin `https://<domain>` and exact authorized redirect URI `https://<domain>/api/v1/auth/oauth/google/callback`; verified OAuth Consent Screen lists public website links to `https://<domain>/privacy` and `https://<domain>/terms`.
+- [ ] **Production Secrets & Configuration (`deploy/.env.prod`)**:
+  - Set `GOOGLE_OAUTH_ENABLED=true` ONLY after credentials and consent screen are ready (defaults `false` / fail-closed).
+  - Populated `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, exact `https://` `GOOGLE_OAUTH_REDIRECT_URI`, and a unique 32-byte base64 random `GOOGLE_OAUTH_STATE_ENCRYPTION_KEY` (`openssl rand -base64 32`; never reuse placeholder keys or `MFA_ENCRYPTION_KEY`).
+  - Confirmed `settings.google_oauth.allow_insecure_http_endpoints: false` in `config/production.yaml` and verified Nginx `location = /api/v1/auth/oauth/google/start`, `/callback`, `/api/v1/me/oauth/google/*`, and `/api/v1/me/step-up/*` route through edge rate limits (`zone=auth` / `zone=auth_init`) with `no-store`.
+- [ ] **Cookie, Legal Routes & CSP Verification**: Verified `__Host-eh_oauth_bind`, `__Host-eh_mfa_pending`, and `__Host-eh_step_up` carry `HttpOnly; Secure; SameSite=Lax; Path=/`, confirmed `GET /privacy` & `GET /terms` return `200` unauthenticated with strict CSP, and confirmed `/sitemap.xml` lists `/privacy` and `/terms`.
+- [ ] **Monitoring & Database Invariants**: Executed `deploy/monitoring/queries.sql` Queries **19–21** (`users.password` emptiness/credential invariants, `user_oauth_identities` / `oauth_transactions` / `user_step_up_proofs` integrity) and confirmed `0` anomalous rows.

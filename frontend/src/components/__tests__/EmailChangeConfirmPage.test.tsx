@@ -24,6 +24,7 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
     verification: { status: 'verified', method: 'email_link', verified_at: '2026-11-01T00:00:00Z' },
     avatar_version: '0',
     avatar: null,
+    has_password: true,
     mfa_enabled: false,
     mfa_enabled_at: null,
     headline: null,

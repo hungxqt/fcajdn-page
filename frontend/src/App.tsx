@@ -60,6 +60,14 @@ const UnsubscribePage = lazyNamed(
   () => import('./pages/public/UnsubscribePage'),
   'UnsubscribePage',
 );
+const PrivacyPolicyPage = lazyNamed(
+  () => import('./pages/public/PrivacyPolicyPage'),
+  'PrivacyPolicyPage',
+);
+const TermsOfServicePage = lazyNamed(
+  () => import('./pages/public/TermsOfServicePage'),
+  'TermsOfServicePage',
+);
 const LoginPage = lazyNamed(() => import('./pages/auth/LoginPage'), 'LoginPage');
 const RegisterPage = lazyNamed(() => import('./pages/auth/RegisterPage'), 'RegisterPage');
 const VerifyEmailPage = lazyNamed(
@@ -240,6 +248,10 @@ const pageRoutes: RouteObject[] = [
       { path: '/speakers/:speakerId', element: <SpeakerPortfolioPage /> },
       { path: '/certificates/:certificateCode', element: <CertificateVerifyPage /> },
       { path: '/unsubscribe', element: <UnsubscribePage /> },
+      { path: '/privacy', element: <PrivacyPolicyPage /> },
+      { path: '/privacy-policy', element: <Navigate replace to="/privacy" /> },
+      { path: '/terms', element: <TermsOfServicePage /> },
+      { path: '/terms-of-service', element: <Navigate replace to="/terms" /> },
 
       { path: '/login', element: <GuestOnly><LoginPage /></GuestOnly> },
       { path: '/register', element: <GuestOnly><RegisterPage /></GuestOnly> },

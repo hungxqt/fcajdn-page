@@ -77,7 +77,7 @@ mailer:
     port: <%= get_env(name="MAILER_PORT", default="1025") %>
     secure: <% if get_env(name="MAILER_TLS", default="none") != "none" %>true<% else %>false<% endif %>
     tls: <%= get_env(name="MAILER_TLS", default="none") %>
-    <% if get_env(name="MAILER_USER", default="") != "" %>
+    <% if get_env(name="MAILER_TLS", default="none") != "none" and get_env(name="MAILER_USER", default="") != "" %>
     auth:
       user: "<%= get_env(name="MAILER_USER", default="") %>"
       password: "<%= get_env(name="MAILER_PASSWORD", default="") %>"
@@ -336,9 +336,38 @@ settings:
     live_reactions:
       per_minute: 60
       burst: 20
+    oauth_start_ip:
+      per_minute: 30
+      burst: 10
+    oauth_callback_ip:
+      per_minute: 60
+      burst: 20
+    step_up_ip:
+      per_minute: 20
+      burst: 8
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:
     qa_max_per_event_user: 20
     presence_ttl_seconds: 90
     venue_map_max_zones: 40
+  google_oauth:
+    enabled: <% if get_env(name="GOOGLE_OAUTH_ENABLED", default="false") == "true" %>true<% else %>false<% endif %>
+    client_id: "<%= get_env(name="GOOGLE_OAUTH_CLIENT_ID", default="") %>"
+    client_secret: "<%= get_env(name="GOOGLE_OAUTH_CLIENT_SECRET", default="") %>"
+    redirect_uri: "<%= get_env(name="GOOGLE_OAUTH_REDIRECT_URI", default="http://localhost:3000/api/v1/auth/oauth/google/callback") %>"
+    # Fake, dev-only 32-byte AES-256-GCM key (base64). Never use in production.
+    state_encryption_key: "<%= get_env(name="GOOGLE_OAUTH_STATE_ENCRYPTION_KEY", default="MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=") %>"
+    issuer_url: "<%= get_env(name="GOOGLE_OAUTH_ISSUER_URL", default="https://accounts.google.com") %>"
+    discovery_url: "<%= get_env(name="GOOGLE_OAUTH_DISCOVERY_URL", default="https://accounts.google.com/.well-known/openid-configuration") %>"
+    allowed_scopes: ["openid", "email", "profile"]
+    transaction_ttl_seconds: 600
+    jwks_cache_ttl_seconds: 3600
+    http_timeout_seconds: 8
+    clock_skew_seconds: 60
+    step_up_max_age_seconds: 300
+    allow_insecure_http_endpoints: <% if get_env(name="GOOGLE_OAUTH_ALLOW_INSECURE_HTTP", default="false") == "true" %>true<% else %>false<% endif %>
+  step_up:
+    proof_ttl_seconds: 300
+    challenge_ttl_seconds: 300
+    require_step_up_for_sensitive_actions: true

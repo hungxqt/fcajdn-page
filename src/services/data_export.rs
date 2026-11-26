@@ -12,16 +12,22 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::{
-    authz::Actor,
+    authz::{AccountStatus, Actor},
     errors::AppError,
     models::{
         _entities::{notification_preferences, user_avatars, user_passkeys, user_sessions},
+        user_oauth_identities,
         user_passkeys::Model as PasskeyModel,
         users::Model as UserModel,
     },
-    services::identity::verify_current_password,
+    services::{
+        begin_locking_tx,
+        identity::{db_now, ensure_active_status, preverify_password_for_step_up},
+        step_up::{self, StepUpAction},
+    },
     settings::AppSettings,
     views::{
+        auth::LinkedOAuthIdentityView,
         common::rfc3339,
         users::{ActiveSessionView, PasskeyView, UserView},
     },
@@ -67,6 +73,7 @@ pub struct PersonalDataExportView {
     pub notification_preferences: Vec<ExportNotificationPreferenceView>,
     pub active_sessions: Vec<ActiveSessionView>,
     pub passkeys: Vec<PasskeyView>,
+    pub linked_oauth_identities: Vec<LinkedOAuthIdentityView>,
 }
 
 async fn query_json_rows(
@@ -90,18 +97,50 @@ async fn query_json_rows(
     Ok(out)
 }
 
-/// Export all non-secret personal data belonging to `actor` after verifying `current_password`.
+/// Export all non-secret personal data belonging to `actor` after unified step-up verification.
 ///
 /// # Errors
-/// `Unauthorized`, `AccountSuspended`/`AccountDeactivated`, `InvalidCredentials`, or DB errors.
+/// `Unauthorized`, `AccountSuspended`/`AccountDeactivated`, `InvalidCredentials`,
+/// `StepUpRequired`/`StepUpInvalid`, or DB errors.
 pub async fn export_personal_data(
     ctx: &AppContext,
     actor: &Actor,
+    actor_tv: i32,
     current_session_id: i64,
-    current_password: &str,
+    current_password: Option<&str>,
+    step_up_token: Option<&str>,
 ) -> Result<PersonalDataExportView, AppError> {
-    let user: UserModel = verify_current_password(ctx, actor, current_password).await?;
     let settings = AppSettings::get(ctx)?;
+    let preverified =
+        preverify_password_for_step_up(ctx, actor, actor_tv, current_password).await?;
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let Some(user) = UserModel::find_by_id_for_update(&tx, actor.id).await? else {
+        return Err(AppError::Unauthorized);
+    };
+    if user.token_version != actor_tv {
+        return Err(AppError::Unauthorized);
+    }
+    if user.account_status()? != AccountStatus::Active {
+        ensure_active_status(user.account_status()?)?;
+    }
+    let tx_now = db_now(&tx).await?;
+    if user.locked_until.is_some_and(|until| until > tx_now) {
+        return Err(AppError::InvalidCredentials);
+    }
+    step_up::authorize_in_tx(
+        &tx,
+        &settings,
+        &user,
+        current_session_id,
+        StepUpAction::DataExport,
+        Some("data_export"),
+        step_up_token,
+        preverified.as_ref(),
+    )
+    .await?;
+    tx.commit().await?;
+
     let avatar = user_avatars::Entity::find()
         .filter(user_avatars::Column::UserId.eq(user.id))
         .filter(user_avatars::Column::Status.eq("active"))
@@ -370,6 +409,21 @@ pub async fn export_personal_data(
         .collect();
     let _ = user_passkeys::Entity;
 
+    let linked_oauth_identities: Vec<LinkedOAuthIdentityView> =
+        user_oauth_identities::Model::list_active_for_user(&ctx.db, user.id)
+            .await?
+            .into_iter()
+            .map(|id| LinkedOAuthIdentityView {
+                id: id.pid,
+                provider: id.provider,
+                email: id.provider_email,
+                email_verified: id.provider_email_verified,
+                hosted_domain: id.hosted_domain,
+                linked_at: rfc3339(id.created_at),
+                last_authenticated_at: id.last_authenticated_at.map(rfc3339),
+            })
+            .collect();
+
     Ok(PersonalDataExportView {
         exported_at: rfc3339(Utc::now().fixed_offset()),
         schema_version: "wave5.v1".to_string(),
@@ -392,5 +446,6 @@ pub async fn export_personal_data(
         notification_preferences: pref_views,
         active_sessions,
         passkeys,
+        linked_oauth_identities,
     })
 }

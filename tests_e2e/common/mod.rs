@@ -157,7 +157,7 @@ pub async fn create_user(ctx: &AppContext, role: &str) -> (UserModel, TestSessio
     let active_user = UserActiveModel {
         email: Set(email),
         name: Set(name),
-        password: Set(TEST_PASSWORD_HASH.to_string()),
+        password: Set(Some(TEST_PASSWORD_HASH.to_string())),
         role: Set(role.to_string()),
         status: Set("active".to_string()),
         email_verified_at: Set(Some(now)),

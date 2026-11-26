@@ -56,6 +56,7 @@ pub enum StaleReason {
     NotVerified,
     OwnershipAlreadyProven,
     OwnershipUnproven,
+    NoPasswordConfigured,
     PurposeMismatch,
     NoPendingEmailChange,
     TokenVersionMismatch,
@@ -74,6 +75,7 @@ impl StaleReason {
             Self::NotVerified => "not_verified",
             Self::OwnershipAlreadyProven => "ownership_already_proven",
             Self::OwnershipUnproven => "ownership_unproven",
+            Self::NoPasswordConfigured => "no_password_configured",
             Self::PurposeMismatch => "purpose_mismatch",
             Self::NoPendingEmailChange => "no_pending_email_change",
             Self::TokenVersionMismatch => "token_version_mismatch",
@@ -132,6 +134,8 @@ async fn evaluate_staleness<C: ConnectionTrait>(
             let policy = email_ownership_policies::load_effective_policy(db).await?;
             if user.email_verified_at.is_none() {
                 Some(StaleReason::NotVerified)
+            } else if user.password.is_none() {
+                Some(StaleReason::NoPasswordConfigured)
             } else if policy.require_email_ownership_for_password_reset
                 && user.email_ownership_verified_at.is_none()
             {

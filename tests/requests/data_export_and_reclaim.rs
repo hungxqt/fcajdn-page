@@ -109,7 +109,10 @@ async fn sec18_reclaims_stale_unverified_account_after_ttl() {
         assert_ne!(reclaimed.pid, initial_pid);
         assert_eq!(reclaimed.name, "Rightful Owner");
         assert_eq!(reclaimed.email_verification_generation, 2);
-        assert!(loco_rs::hash::verify_password(new_pw, &reclaimed.password));
+        assert!(loco_rs::hash::verify_password(
+            new_pw,
+            reclaimed.password.as_deref().expect("reclaimed password"),
+        ));
     })
     .await;
 }

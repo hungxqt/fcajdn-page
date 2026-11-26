@@ -2,12 +2,18 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError, deactivateMyAccount } from '../../lib/api';
-import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import {
+  extractFieldErrors,
+  getFriendlyErrorMessage,
+  parseStepUpRequiredError,
+  type StepUpRequiredDetails,
+} from '../../lib/errors';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { TextInput, TextareaField } from '../ui/FormFields';
 import { Modal } from '../ui/Modal';
+import { StepUpModal } from './StepUpModal';
 
 export function DeactivateAccountSection() {
   const { user, logout } = useAuth();
@@ -19,6 +25,7 @@ export function DeactivateAccountSection() {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [stepUpDetails, setStepUpDetails] = useState<StepUpRequiredDetails | null>(null);
 
   if (!user) return null;
 
@@ -35,29 +42,24 @@ export function DeactivateAccountSection() {
     setModalOpen(false);
   };
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-
-    const errs: Record<string, string> = {};
-    if (!currentPassword) {
-      errs.current_password = 'Enter your current password to confirm account deactivation.';
-    }
-    if (reason.trim().length > 500) {
-      errs.reason = 'Reason must be no more than 500 characters.';
-    }
-    setFieldErrors(errs);
-    if (Object.keys(errs).length > 0) return;
-
+  const executeDeactivate = async (afterStepUp = false) => {
     setSubmitting(true);
     try {
-      await deactivateMyAccount(currentPassword, reason);
+      await deactivateMyAccount({
+        ...(currentPassword ? { current_password: currentPassword } : {}),
+        reason,
+      });
       await logout({ localOnly: true });
       navigate('/login', {
         replace: true,
         state: { accountDeactivated: true },
       });
     } catch (err) {
+      const stepUp = parseStepUpRequiredError(err);
+      if (stepUp && !afterStepUp) {
+        setStepUpDetails(stepUp);
+        return;
+      }
       const mappedFields = extractFieldErrors(err);
       if (
         err instanceof ApiError &&
@@ -71,6 +73,20 @@ export function DeactivateAccountSection() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    const errs: Record<string, string> = {};
+    if (reason.trim().length > 500) {
+      errs.reason = 'Reason must be no more than 500 characters.';
+    }
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    await executeDeactivate();
   };
 
   return (
@@ -103,16 +119,18 @@ export function DeactivateAccountSection() {
 
           {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
 
-          <TextInput
-            id="deactivate-current-password"
-            type="password"
-            autoComplete="current-password"
-            label="Current password"
-            required
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            error={fieldErrors.current_password}
-          />
+          {user.has_password ? (
+            <TextInput
+              id="deactivate-current-password"
+              type="password"
+              autoComplete="current-password"
+              label="Current password"
+              required
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              error={fieldErrors.current_password}
+            />
+          ) : null}
 
           <TextareaField
             id="deactivate-reason"
@@ -141,6 +159,19 @@ export function DeactivateAccountSection() {
           </div>
         </form>
       </Modal>
+
+      {stepUpDetails ? (
+        <StepUpModal
+          open
+          action={stepUpDetails.action}
+          allowedMethods={stepUpDetails.allowedMethods}
+          onClose={() => setStepUpDetails(null)}
+          onVerified={async () => {
+            setStepUpDetails(null);
+            await executeDeactivate(true);
+          }}
+        />
+      ) : null}
     </>
   );
 }

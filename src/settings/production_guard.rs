@@ -12,7 +12,9 @@ use super::{
     notifications::MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN,
     storage_assets::{parse_endpoint_host_port, parse_origin},
     wipe_bytes, AppSettings, AuthSessionSettings, DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER,
-    MFA_KEY_BYTES, MIN_PRODUCTION_WEBHOOK_SECRET_LEN, TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER,
+    GOOGLE_DISCOVERY_URL, GOOGLE_ISSUER_URL, MFA_KEY_BYTES, MIN_PRODUCTION_WEBHOOK_SECRET_LEN,
+    TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER, TEST_OAUTH_CLIENT_SECRET_PLACEHOLDER,
+    TEST_OAUTH_STATE_KEY_PLACEHOLDER,
 };
 
 /// What is wrong with production secrets, cookie security, and URLs (empty means all fine).
@@ -254,6 +256,7 @@ pub fn enforce_production(
     if !rl_key_secret.is_empty() && rl_key_secret.len() < MIN_PRODUCTION_RATE_LIMIT_KEY_SECRET_LEN {
         findings.push("RATE_LIMIT_KEY_SECRET is shorter than 32 bytes");
     }
+    findings.extend(production_google_oauth_findings(settings));
     if findings.is_empty() {
         return Ok(());
     }
@@ -261,6 +264,120 @@ pub fn enforce_production(
         "refusing to boot in production with weak settings: {}",
         findings.join("; ")
     )))
+}
+
+/// Validate Google OAuth / OIDC settings for production safety (never echoes secrets).
+#[must_use]
+pub fn production_google_oauth_findings(settings: &AppSettings) -> Vec<&'static str> {
+    let mut findings = Vec::new();
+    let oauth = &settings.google_oauth;
+    if oauth.allow_insecure_http_endpoints {
+        findings.push("google_oauth.allow_insecure_http_endpoints must be false in production");
+    }
+    if oauth.jwks_url.is_some() || oauth.auth_endpoint.is_some() || oauth.token_endpoint.is_some() {
+        findings.push("google_oauth test endpoint overrides must not be set in production");
+    }
+    if oauth.issuer_url.trim() != GOOGLE_ISSUER_URL {
+        findings
+            .push("google_oauth.issuer_url must equal https://accounts.google.com in production");
+    }
+    if oauth.discovery_url.trim() != GOOGLE_DISCOVERY_URL {
+        findings.push("google_oauth.discovery_url must equal Google production discovery URL");
+    }
+    if !oauth.enabled {
+        return findings;
+    }
+    if oauth.client_id.expose().trim().is_empty()
+        || oauth.client_id.expose().trim().starts_with("test-")
+    {
+        findings.push("GOOGLE_OAUTH_CLIENT_ID is missing or uses a test placeholder");
+    }
+    let secret = oauth.client_secret.expose().trim();
+    if secret.len() < 16 || secret == TEST_OAUTH_CLIENT_SECRET_PLACEHOLDER {
+        findings.push("GOOGLE_OAUTH_CLIENT_SECRET is missing, short, or uses a test placeholder");
+    }
+    let key = oauth.state_encryption_key.expose().trim();
+    if key.is_empty() || key == TEST_OAUTH_STATE_KEY_PLACEHOLDER {
+        findings.push("GOOGLE_OAUTH_STATE_ENCRYPTION_KEY is missing or uses a test placeholder");
+    } else if let Ok(mut bytes) = BASE64_STANDARD_DECODE_OR_ERR(key) {
+        if bytes.len() != 32 {
+            findings.push("GOOGLE_OAUTH_STATE_ENCRYPTION_KEY does not decode to 32 bytes");
+        }
+        let mfa_raw = settings.auth.mfa_encryption_key.expose().trim();
+        let csrf_raw = settings.auth_session.csrf_secret.expose().trim();
+        let unsub_raw = settings
+            .notifications
+            .unsubscribe_token_secret
+            .expose()
+            .trim();
+        let test_placeholder_bytes =
+            BASE64_STANDARD_DECODE_OR_ERR(TEST_OAUTH_STATE_KEY_PLACEHOLDER).ok();
+        let mfa_bytes = BASE64_STANDARD_DECODE_OR_ERR(mfa_raw).ok();
+        let csrf_bytes = BASE64_STANDARD_DECODE_OR_ERR(csrf_raw).ok();
+        let unsub_bytes = BASE64_STANDARD_DECODE_OR_ERR(unsub_raw).ok();
+
+        if test_placeholder_bytes.as_deref() == Some(bytes.as_slice()) {
+            findings.push("GOOGLE_OAUTH_STATE_ENCRYPTION_KEY uses a test placeholder");
+        }
+        if key == mfa_raw
+            || key == csrf_raw
+            || key == unsub_raw
+            || mfa_bytes.as_deref() == Some(bytes.as_slice())
+            || csrf_raw.as_bytes() == bytes.as_slice()
+            || csrf_bytes.as_deref() == Some(bytes.as_slice())
+            || unsub_raw.as_bytes() == bytes.as_slice()
+            || unsub_bytes.as_deref() == Some(bytes.as_slice())
+        {
+            findings.push(
+                "GOOGLE_OAUTH_STATE_ENCRYPTION_KEY must be distinct from other application secrets",
+            );
+        }
+        if let Some(mut v) = mfa_bytes {
+            wipe_bytes(&mut v);
+        }
+        if let Some(mut v) = csrf_bytes {
+            wipe_bytes(&mut v);
+        }
+        if let Some(mut v) = unsub_bytes {
+            wipe_bytes(&mut v);
+        }
+        wipe_bytes(&mut bytes);
+    } else {
+        findings.push("GOOGLE_OAUTH_STATE_ENCRYPTION_KEY is not valid base64");
+    }
+    let redirect = oauth.redirect_uri.trim();
+    if !redirect.starts_with("https://") {
+        findings.push("GOOGLE_OAUTH_REDIRECT_URI must use https:// in production");
+    } else {
+        match (
+            parse_origin(redirect),
+            parse_origin(settings.frontend_url.trim()),
+        ) {
+            (Some((rs, rh, rp)), Some((fs, fh, fp)))
+                if rs == "https" && fs == "https" && rh.eq_ignore_ascii_case(fh) && rp == fp => {}
+            _ => {
+                findings.push("GOOGLE_OAUTH_REDIRECT_URI must match FRONTEND_URL origin");
+            }
+        }
+    }
+    if !oauth
+        .effective_bind_cookie_name(settings.auth_session.cookie_secure)
+        .starts_with("__Host-")
+        || !oauth
+            .effective_mfa_pending_cookie_name(settings.auth_session.cookie_secure)
+            .starts_with("__Host-")
+        || !oauth
+            .effective_step_up_cookie_name(settings.auth_session.cookie_secure)
+            .starts_with("__Host-")
+    {
+        findings.push("google_oauth cookies must use '__Host-' prefix in production");
+    }
+    findings
+}
+
+#[allow(non_snake_case)]
+fn BASE64_STANDARD_DECODE_OR_ERR(raw: &str) -> std::result::Result<Vec<u8>, base64::DecodeError> {
+    STANDARD.decode(raw)
 }
 
 #[cfg(test)]
@@ -468,6 +585,7 @@ mod tests {
         strong.auth.mfa_encryption_key = Secret::new(GOOD_MFA_KEY);
         strong.auth_session = good_auth_session();
         strong.submission_files.storage_public_origin = "https://storage.example.com".to_string();
+        strong.google_oauth.allow_insecure_http_endpoints = false;
         cfg.server.middlewares.cors = None;
         assert!(enforce_production(&Environment::Production, &cfg, &strong).is_ok());
 

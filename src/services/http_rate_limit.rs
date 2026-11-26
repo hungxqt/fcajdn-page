@@ -52,6 +52,9 @@ pub enum RateLimitScope {
     LiveReaction,
     CalendarFeedIp,
     CalendarFeedRotate,
+    OauthStartIp,
+    OauthCallbackIp,
+    StepUpIp,
 }
 
 impl RateLimitScope {
@@ -77,6 +80,9 @@ impl RateLimitScope {
             Self::LiveReaction => "live_reaction",
             Self::CalendarFeedIp => "calendar_feed_ip",
             Self::CalendarFeedRotate => "calendar_feed_rotate",
+            Self::OauthStartIp => "oauth_start_ip",
+            Self::OauthCallbackIp => "oauth_callback_ip",
+            Self::StepUpIp => "step_up_ip",
         }
     }
 
@@ -101,6 +107,9 @@ impl RateLimitScope {
             Self::LiveReaction => settings.live_reactions,
             Self::CalendarFeedIp => settings.certificate_verify,
             Self::CalendarFeedRotate => settings.sensitive_account,
+            Self::OauthStartIp => settings.oauth_start_ip,
+            Self::OauthCallbackIp => settings.oauth_callback_ip,
+            Self::StepUpIp => settings.step_up_ip,
         }
     }
 }

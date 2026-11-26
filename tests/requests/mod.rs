@@ -44,6 +44,7 @@ pub mod admin_user_attendance;
 pub mod batch_registrations_review;
 pub mod event_calendar_ics;
 pub mod feedback;
+pub mod google_oidc;
 pub mod lifecycle_emails;
 pub mod program_agenda_and_slides;
 

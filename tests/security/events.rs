@@ -459,8 +459,10 @@ fn assert_clean(value: &Value, forbidden_text: &[&str], path: &str) {
         Value::Object(map) => {
             for (key, v) in map {
                 let lower = key.to_lowercase();
-                for part in SECRET_KEY_PARTS {
-                    assert!(!lower.contains(part), "{path}.{key}: secret-looking key");
+                if !(lower == "has_password" && v.is_boolean()) {
+                    for part in SECRET_KEY_PARTS {
+                        assert!(!lower.contains(part), "{path}.{key}: secret-looking key");
+                    }
                 }
                 if lower == "id" || lower.ends_with("_id") || lower.ends_with("_by") {
                     assert!(
@@ -498,8 +500,11 @@ async fn views_carry_no_secrets_and_no_numeric_ids() {
         let forbidden: Vec<&str> = vec![
             "boss@example.test",
             "plain@example.test",
-            boss.password.as_str(),
-            plain_user.password.as_str(),
+            boss.password.as_deref().expect("boss password hash"),
+            plain_user
+                .password
+                .as_deref()
+                .expect("plain_user password hash"),
         ];
 
         // EventView for guest, plain user and admin; the draft for admin.
@@ -563,7 +568,13 @@ async fn views_carry_no_secrets_and_no_numeric_ids() {
         assert!(body["registration_count"].is_number());
         assert_clean(
             &body,
-            &["boss@example.test", plain_user.password.as_str()],
+            &[
+                "boss@example.test",
+                plain_user
+                    .password
+                    .as_deref()
+                    .expect("plain_user password hash"),
+            ],
             "detail",
         );
     })

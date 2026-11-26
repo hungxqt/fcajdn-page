@@ -1475,6 +1475,8 @@ mod tests {
             http_rate_limit: Default::default(),
             calendar_feeds: Default::default(),
             live_interaction: Default::default(),
+            google_oauth: Default::default(),
+            step_up: Default::default(),
         }
     }
 

@@ -72,11 +72,12 @@ pub struct LoginParams {
 }
 
 /// No `Debug` derive: holds an MFA login challenge token and second-factor secret.
-#[derive(Deserialize, Validate)]
+#[derive(Default, Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
 pub struct LoginMfaParams {
+    #[serde(default)]
     #[validate(length(min = 1, max = 256))]
-    pub mfa_challenge_token: String,
+    pub mfa_challenge_token: Option<String>,
     #[serde(default)]
     pub code: Option<String>,
     #[serde(default)]
@@ -260,11 +261,22 @@ async fn bootstrap(
                                     authenticated: true,
                                     user: Some(view),
                                     csrf_token,
+                                    google_oauth_enabled: settings.google_oauth.enabled,
                                     attempt_matched,
                                     mfa_pending: None,
                                 })
                                 .into_response();
                                 attach_no_store_vary_cookie(response.headers_mut());
+                                let mfa_cookie_name =
+                                    settings.google_oauth.effective_mfa_pending_cookie_name(
+                                        settings.auth_session.cookie_secure,
+                                    );
+                                cookies::attach_clear_cookie_if_present(
+                                    &mut response,
+                                    &headers,
+                                    mfa_cookie_name,
+                                    &settings.auth_session,
+                                )?;
                                 return Ok(response);
                             }
                             Err(err) => {
@@ -310,18 +322,55 @@ async fn bootstrap(
         auth_metrics::record_session_recovery(SessionRecoveryOutcome::Unauthenticated);
         false
     });
+    let mfa_cookie_name = settings
+        .google_oauth
+        .effective_mfa_pending_cookie_name(settings.auth_session.cookie_secure);
+    let mut clear_stale_mfa = false;
+    let mfa_pending = match cookies::read_cookie(&headers, mfa_cookie_name) {
+        Ok(Some(raw_mfa)) if !raw_mfa.trim().is_empty() => {
+            match totp_mfa::inspect_pending_mfa_cookie(&ctx.db, &raw_mfa).await {
+                Ok(true) => Some(true),
+                Ok(false) => {
+                    clear_stale_mfa = true;
+                    None
+                }
+                Err(err) => {
+                    auth_metrics::record_bootstrap(
+                        started.elapsed(),
+                        BootstrapMetricOutcome::Error,
+                    );
+                    return Err(err.into());
+                }
+            }
+        }
+        Ok(Some(_)) | Err(CookieReadError::Duplicate) => {
+            clear_stale_mfa = true;
+            None
+        }
+        Ok(None) => None,
+    };
     auth_metrics::record_bootstrap(started.elapsed(), BootstrapMetricOutcome::Guest);
 
     let mut response = AxumJson(AuthBootstrapResponse {
         authenticated: false,
         user: None,
         csrf_token,
+        google_oauth_enabled: settings.google_oauth.enabled,
         attempt_matched,
-        mfa_pending: None,
+        mfa_pending,
     })
     .into_response();
     if should_clear_stale_session {
         cookies::attach_clear_session_cookie(&mut response, &settings.auth_session)?;
+    }
+    if clear_stale_mfa {
+        let clear_mfa = cookies::build_clear_cookie(
+            mfa_cookie_name,
+            &settings.auth_session.cookie_path,
+            settings.auth_session.cookie_secure,
+            settings.auth_session.cookie_same_site,
+        )?;
+        response.headers_mut().append(header::SET_COOKIE, clear_mfa);
     }
     let res_headers = response.headers_mut();
     attach_no_store_vary_cookie(res_headers);
@@ -440,21 +489,37 @@ async fn login(
             return Err(err.into());
         }
     };
+    let mfa_cookie_name = settings
+        .google_oauth
+        .effective_mfa_pending_cookie_name(settings.auth_session.cookie_secure);
     match outcome {
         LoginOutcome::Authenticated(res) => {
             auth_metrics::record_login(started.elapsed(), LoginMetricOutcome::Authenticated);
             let body = LoginOutcomeResponse::Authenticated(Box::new(LoginResponse::new(&res)));
-            Ok(cookies::session_json_response(
+            let mut response = cookies::session_json_response(&settings.auth_session, &res, &body)?;
+            cookies::attach_clear_cookie_if_present(
+                &mut response,
+                &headers,
+                mfa_cookie_name,
                 &settings.auth_session,
-                &res,
-                &body,
-            )?)
+            )?;
+            Ok(response)
         }
         mfa @ LoginOutcome::MfaRequired { .. } => {
             auth_metrics::record_login(started.elapsed(), LoginMetricOutcome::MfaRequired);
-            format::render()
-                .header("Cache-Control", "no-store")
-                .json(LoginOutcomeResponse::new(&mfa))
+            let mut response = (
+                StatusCode::OK,
+                [(header::CACHE_CONTROL, "no-store")],
+                AxumJson(LoginOutcomeResponse::new(&mfa)),
+            )
+                .into_response();
+            cookies::attach_clear_cookie_if_present(
+                &mut response,
+                &headers,
+                mfa_cookie_name,
+                &settings.auth_session,
+            )?;
+            Ok(response)
         }
     }
 }
@@ -471,6 +536,46 @@ async fn login_mfa(
         return Ok(resp);
     }
     let settings = AppSettings::get(&ctx)?;
+    let mfa_cookie_name = settings
+        .google_oauth
+        .effective_mfa_pending_cookie_name(settings.auth_session.cookie_secure);
+    let (effective_challenge, binding_secret, had_mfa_cookie) =
+        match cookies::read_cookie(&headers, mfa_cookie_name) {
+            Ok(Some(raw)) => {
+                let Some((ch, bd)) = raw.trim().split_once('.') else {
+                    return Err(AppError::OAuthBrowserBindingMismatch.into());
+                };
+                if ch.is_empty() || bd.is_empty() {
+                    return Err(AppError::OAuthBrowserBindingMismatch.into());
+                }
+                if let Some(body_ch) = params.mfa_challenge_token.as_deref() {
+                    if body_ch != ch {
+                        return Err(AppError::InvalidToken.into());
+                    }
+                }
+                (ch.to_string(), Some(bd.to_string()), true)
+            }
+            Ok(None) => {
+                let Some(body_ch) = params
+                    .mfa_challenge_token
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    return Err(AppError::validation(
+                        "mfa_challenge_token",
+                        "invalid_mfa_challenge_token",
+                        "Phiên xác thực không hợp lệ.",
+                    )
+                    .into());
+                };
+                (body_ch.to_string(), None, false)
+            }
+            Err(CookieReadError::Duplicate) => {
+                return Err(AppError::OAuthBrowserBindingMismatch.into());
+            }
+        };
+
     let replaced_hash = cookies::read_cookie(&headers, &settings.auth_session.cookie_name)
         .ok()
         .flatten()
@@ -485,7 +590,8 @@ async fn login_mfa(
 
     let result = totp_mfa::login_mfa_with_device_and_attempt(
         &ctx,
-        &params.mfa_challenge_token,
+        &effective_challenge,
+        binding_secret.as_deref(),
         params.code.as_deref(),
         params.recovery_code.as_deref(),
         replaced_hash.as_deref(),
@@ -495,11 +601,18 @@ async fn login_mfa(
     .await?;
     let body = LoginResponse::new(&result.session)
         .with_mfa_recovery_codes_remaining(result.recovery_codes_remaining);
-    Ok(cookies::session_json_response(
-        &settings.auth_session,
-        &result.session,
-        &body,
-    )?)
+    let mut response =
+        cookies::session_json_response(&settings.auth_session, &result.session, &body)?;
+    if had_mfa_cookie {
+        let clear_mfa = cookies::build_clear_cookie(
+            mfa_cookie_name,
+            &settings.auth_session.cookie_path,
+            settings.auth_session.cookie_secure,
+            settings.auth_session.cookie_same_site,
+        )?;
+        response.headers_mut().append(header::SET_COOKIE, clear_mfa);
+    }
+    Ok(response)
 }
 
 /// `POST /api/v1/auth/forgot-password` (#5). Always `202`.
@@ -552,16 +665,62 @@ async fn logout(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Res
 
     let mut response = StatusCode::NO_CONTENT.into_response();
     cookies::attach_clear_session_cookie(&mut response, &settings.auth_session)?;
+    let secure = settings.auth_session.cookie_secure;
+    cookies::attach_clear_cookie_if_present(
+        &mut response,
+        &headers,
+        settings.google_oauth.effective_step_up_cookie_name(secure),
+        &settings.auth_session,
+    )?;
+    cookies::attach_clear_cookie_if_present(
+        &mut response,
+        &headers,
+        settings.google_oauth.effective_bind_cookie_name(secure),
+        &settings.auth_session,
+    )?;
+    cookies::attach_clear_cookie_if_present(
+        &mut response,
+        &headers,
+        settings
+            .google_oauth
+            .effective_mfa_pending_cookie_name(secure),
+        &settings.auth_session,
+    )?;
     Ok(response)
 }
 
 /// `POST /api/v1/auth/logout-all` (#7).
 #[debug_handler]
-async fn logout_all(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Response> {
+async fn logout_all(
+    State(ctx): State<AppContext>,
+    headers: HeaderMap,
+    current: CurrentUser,
+) -> Result<Response> {
     let settings = AppSettings::get(&ctx)?;
     identity::logout_all(&ctx, &current.actor).await?;
     let mut response = StatusCode::NO_CONTENT.into_response();
     cookies::attach_clear_session_cookie(&mut response, &settings.auth_session)?;
+    let secure = settings.auth_session.cookie_secure;
+    cookies::attach_clear_cookie_if_present(
+        &mut response,
+        &headers,
+        settings.google_oauth.effective_step_up_cookie_name(secure),
+        &settings.auth_session,
+    )?;
+    cookies::attach_clear_cookie_if_present(
+        &mut response,
+        &headers,
+        settings.google_oauth.effective_bind_cookie_name(secure),
+        &settings.auth_session,
+    )?;
+    cookies::attach_clear_cookie_if_present(
+        &mut response,
+        &headers,
+        settings
+            .google_oauth
+            .effective_mfa_pending_cookie_name(secure),
+        &settings.auth_session,
+    )?;
     Ok(response)
 }
 
@@ -606,6 +765,35 @@ async fn renew(
     Ok(response)
 }
 
+/// `POST /api/v1/auth/login/mfa/cancel`: clear any browser `eh_mfa_pending` cookie cleanly
+/// when the user cancels out of an in-progress Google OIDC MFA challenge (`HIGH-2`).
+#[debug_handler]
+async fn cancel_mfa_login(
+    State(ctx): State<AppContext>,
+    ip: RemoteIP,
+    headers: HeaderMap,
+) -> Result<Response> {
+    if let Some(resp) = http_rate_limit::check_ip_scope(&ctx, ip, RateLimitScope::AuthIp).await? {
+        return Ok(resp);
+    }
+    let settings = AppSettings::get(&ctx)?;
+    let mfa_cookie_name = settings
+        .google_oauth
+        .effective_mfa_pending_cookie_name(settings.auth_session.cookie_secure);
+    let mut response = (
+        StatusCode::NO_CONTENT,
+        [(header::CACHE_CONTROL, "no-store")],
+    )
+        .into_response();
+    cookies::attach_clear_cookie_if_present(
+        &mut response,
+        &headers,
+        mfa_cookie_name,
+        &settings.auth_session,
+    )?;
+    Ok(response)
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/auth")
@@ -616,6 +804,7 @@ pub fn routes() -> Routes {
         .add("/resend-verification", post(resend_verification))
         .add("/login", post(login))
         .add("/login/mfa", post(login_mfa))
+        .add("/login/mfa/cancel", post(cancel_mfa_login))
         .add("/renew", post(renew))
         .add("/logout", post(logout))
         .add("/forgot-password", post(forgot_password))

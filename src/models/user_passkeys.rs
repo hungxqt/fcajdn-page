@@ -43,6 +43,22 @@ impl Model {
             .await
     }
 
+    /// Count active (non-revoked) passkeys for `user_id`.
+    ///
+    /// # Errors
+    /// Propagates database errors.
+    pub async fn count_active_for_user<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+    ) -> Result<usize, DbErr> {
+        let count = Entity::find()
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::RevokedAt.is_null())
+            .count(db)
+            .await?;
+        Ok(usize::try_from(count).unwrap_or(usize::MAX))
+    }
+
     /// Find an active passkey by raw WebAuthn credential ID bytes.
     ///
     /// # Errors

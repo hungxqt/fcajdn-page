@@ -56,6 +56,10 @@ base64 = { version = "0.22" }
 hex = { version = "0.4" }
 # AES-256-GCM & HMAC-SHA1 for TOTP MFA (already compiled in Cargo.lock via rustls).
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc"] }
+# OAuth 2.0 + PKCE + server-side OIDC ID token verification (JWKS via aws-lc-rs, avoiding rsa 0.9 RUSTSEC-2023-0071).
+oauth2 = { version = "5.0.0", default-features = false, features = ["reqwest"] }
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs", "use_pem"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls"] }
 chrono-tz = "0.10.4"
 # QR code matrix encoder for approval check-in emails (pure Rust, PNG encoded via `image`).
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
@@ -86,7 +90,6 @@ insta = { version = "1.34", features = ["filters"] }
 # Fake SMTP server and Mailpit API client for the mail tests.
 tokio = { version = "1.45", features = ["net", "io-util", "time", "macros", "sync", "rt-multi-thread"] }
 mailparse = { version = "0.16" }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 axum-test = "17.3"
 rqrr = { version = "0.11", default-features = false, features = ["img"] }
 

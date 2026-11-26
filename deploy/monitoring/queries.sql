@@ -266,14 +266,16 @@ SELECT
                 OR a.method <> u.account_verification_method
                 OR a.verified_at <> u.email_verified_at
                 OR (a.method = 'email_link' AND (a.source <> 'verify_email' OR a.actor_user_id IS NOT NULL))
-                OR (a.method = 'admin_manual' AND (a.source <> 'admin_manual' OR a.actor_user_id IS NULL OR a.actor_user_id = a.target_user_id))))
+                OR (a.method = 'admin_manual' AND (a.source <> 'admin_manual' OR a.actor_user_id IS NULL OR a.actor_user_id = a.target_user_id))
+                OR (a.method = 'google_oauth' AND (a.source <> 'google_oauth' OR a.actor_user_id IS NOT NULL))))
        OR (a.event_kind = 'ownership_established'
            AND (u.email_ownership_verified_at IS NULL
-                OR a.method <> 'email_link'
+                OR a.method NOT IN ('email_link', 'google_oauth')
                 OR a.verified_at <> u.email_ownership_verified_at
                 OR (a.source = 'verify_email' AND (a.actor_user_id IS NOT NULL OR u.account_verification_method IS DISTINCT FROM 'email_link' OR u.email_ownership_verified_at IS DISTINCT FROM u.email_verified_at))
-                OR (a.source = 'establish_email_ownership' AND (a.actor_user_id IS NULL OR a.actor_user_id <> a.target_user_id))
-                OR a.source NOT IN ('verify_email', 'establish_email_ownership')))) AS audit_parity_mismatch,
+                OR (a.source = 'establish_email_ownership' AND (a.actor_user_id IS NULL OR a.actor_user_id <> a.target_user_id OR a.method <> 'email_link'))
+                OR (a.source = 'google_oauth' AND (a.method <> 'google_oauth' OR (a.actor_user_id IS NOT NULL AND a.actor_user_id <> a.target_user_id)))
+                OR a.source NOT IN ('verify_email', 'establish_email_ownership', 'google_oauth')))) AS audit_parity_mismatch,
   (SELECT COUNT(*) FROM users
     WHERE (
       email_verified_at IS NOT NULL
@@ -304,6 +306,7 @@ SELECT
   COUNT(*) FILTER (WHERE email_verified_at IS NOT NULL AND account_verification_method IS NULL) AS verified_legacy_unknown_method,
   COUNT(*) FILTER (WHERE account_verification_method = 'admin_manual') AS verified_admin_manual,
   COUNT(*) FILTER (WHERE account_verification_method = 'email_link') AS verified_email_link,
+  COUNT(*) FILTER (WHERE account_verification_method = 'google_oauth') AS verified_google_oauth,
   COUNT(*) FILTER (WHERE email_verified_at IS NOT NULL AND email_ownership_verified_at IS NULL) AS verified_without_ownership_proof,
   policy.require_email_ownership_for_password_reset,
   policy.require_email_ownership_for_event_emails

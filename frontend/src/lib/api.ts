@@ -190,7 +190,9 @@ function isNonRetryableMutation(method: string, path: string): boolean {
   if (
     cleanPath === '/api/v1/me/email-change' ||
     cleanPath === '/api/v1/me/email-change/confirm' ||
-    cleanPath === '/api/v1/me/deactivate'
+    cleanPath === '/api/v1/me/deactivate' ||
+    cleanPath === '/api/v1/me/password' ||
+    cleanPath === '/api/v1/me/oauth/google'
   ) {
     return true;
   }
@@ -211,11 +213,15 @@ function isNonRetryableMutation(method: string, path: string): boolean {
     (cleanPath === '/api/v1/auth/login' ||
       cleanPath === '/api/v1/auth/login/mfa' ||
       cleanPath === '/api/v1/auth/passkeys/login/finish' ||
+      cleanPath === '/api/v1/auth/oauth/google/start' ||
       cleanPath === '/api/v1/auth/register' ||
       cleanPath === '/api/v1/auth/resend-verification' ||
       cleanPath === '/api/v1/auth/forgot-password' ||
       cleanPath === '/api/v1/auth/reset-password' ||
       cleanPath === '/api/v1/auth/verify-email' ||
+      cleanPath === '/api/v1/me/password/set' ||
+      cleanPath === '/api/v1/me/oauth/google/link/start' ||
+      cleanPath.startsWith('/api/v1/me/step-up/') ||
       cleanPath.startsWith('/api/v1/me/mfa/') ||
       /^\/api\/v1\/admin\/events\/[^/]+\/announcements$/.test(cleanPath))
   ) {
@@ -230,6 +236,8 @@ const SESSION_PROMOTING_PATHS = new Set([
   '/api/v1/auth/passkeys/login/finish',
   '/api/v1/auth/renew',
   '/api/v1/me/password',
+  '/api/v1/me/password/set',
+  '/api/v1/me/oauth/google',
   '/api/v1/me/mfa/totp/enable',
   '/api/v1/me/mfa/totp/disable',
   '/api/v1/me/email-change/confirm',
@@ -466,12 +474,20 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
       cleanPath === '/api/v1/auth/login/mfa' ||
       cleanPath === '/api/v1/auth/passkeys/login/finish';
 
+    const isCredentialChallengeError =
+      code === 'invalid_credentials' ||
+      code === 'invalid_mfa_code' ||
+      code === 'step_up_invalid' ||
+      code === 'webauthn_challenge_invalid' ||
+      code === 'invalid_webauthn_response' ||
+      code === 'oauth_token_invalid' ||
+      code === 'oauth_state_invalid';
+
     if (
       res.status === 401 &&
       !options.skipAuthRedirect &&
       !isPreAuthLoginAttempt &&
-      code !== 'invalid_credentials' &&
-      code !== 'invalid_mfa_code'
+      !isCredentialChallengeError
     ) {
       clearCsrfToken();
       purgeLegacyAuthStorage();
@@ -802,10 +818,14 @@ export function abandonAvatarUpload(
   );
 }
 
-export function requestEmailOwnershipVerification(currentPassword: string): Promise<MessageResponse> {
+export function requestEmailOwnershipVerification(
+  payload: StepUpCredentialPayload | string = {},
+): Promise<MessageResponse> {
+  const body = typeof payload === 'string' ? { current_password: payload } : payload;
   return apiFetch<MessageResponse>('/api/v1/me/email-ownership/requests', {
     method: 'POST',
-    body: { current_password: currentPassword },
+    body,
+    retryOnTransient: false,
   });
 }
 
@@ -971,16 +991,19 @@ export async function fetchDraftBannerBlobUrl(
 // ============================================================================
 
 export function requestEmailChange(
-  currentPassword: string,
-  newEmail: string,
+  payloadOrPassword:
+    | (StepUpCredentialPayload & { new_email: string })
+    | string,
+  legacyNewEmail?: string,
 ): Promise<EmailChangeRequestResponse> {
+  const body =
+    typeof payloadOrPassword === 'string'
+      ? { current_password: payloadOrPassword, new_email: legacyNewEmail ?? '' }
+      : payloadOrPassword;
   return apiFetch<EmailChangeRequestResponse>('/api/v1/me/email-change', {
     method: 'POST',
     skipAuthRedirect: true,
-    body: {
-      current_password: currentPassword,
-      new_email: newEmail,
-    },
+    body,
   });
 }
 
@@ -998,17 +1021,25 @@ export function cancelEmailChange(): Promise<UserView> {
 }
 
 export function deactivateMyAccount(
-  currentPassword: string,
-  reason?: string | null,
+  payloadOrPassword:
+    | (StepUpCredentialPayload & { reason?: string | null })
+    | string,
+  legacyReason?: string | null,
 ): Promise<MessageResponse> {
-  const trimmedReason = reason?.trim() ?? '';
+  const rawPayload =
+    typeof payloadOrPassword === 'string'
+      ? { current_password: payloadOrPassword, reason: legacyReason }
+      : payloadOrPassword;
+  const trimmedReason = rawPayload.reason?.trim() ?? '';
+  const body: Record<string, unknown> = {
+    ...(rawPayload.current_password != null ? { current_password: rawPayload.current_password } : {}),
+    ...(rawPayload.step_up_token != null ? { step_up_token: rawPayload.step_up_token } : {}),
+    ...(trimmedReason ? { reason: trimmedReason } : {}),
+  };
   return apiFetch<MessageResponse>('/api/v1/me/deactivate', {
     method: 'POST',
     skipAuthRedirect: true,
-    body: {
-      current_password: currentPassword,
-      ...(trimmedReason ? { reason: trimmedReason } : {}),
-    },
+    body,
   });
 }
 
@@ -1258,10 +1289,13 @@ export function resendAdminEmailNotification(
 // Wave 3 Finding 19: TOTP MFA
 // ============================================================================
 
-export function setupTotpMfa(currentPassword: string): Promise<TotpSetupResponse> {
+export function setupTotpMfa(
+  payload: StepUpCredentialPayload | string = {},
+): Promise<TotpSetupResponse> {
+  const body = typeof payload === 'string' ? { current_password: payload } : payload;
   return apiFetch<TotpSetupResponse>('/api/v1/me/mfa/totp/setup', {
     method: 'POST',
-    body: { current_password: currentPassword },
+    body,
   });
 }
 
@@ -1273,7 +1307,8 @@ export function enableTotpMfa(code: string): Promise<TotpEnableResponse> {
 }
 
 export function disableTotpMfa(payload: {
-  current_password: string;
+  current_password?: string | null;
+  step_up_token?: string | null;
   code?: string | null;
   recovery_code?: string | null;
 }): Promise<LoginResponse> {
@@ -1644,9 +1679,12 @@ export function listMyPasskeys(signal?: AbortSignal): Promise<PasskeysListRespon
   });
 }
 
-export function beginPasskeyRegistration(): Promise<PasskeyRegistrationOptionsResponse> {
+export function beginPasskeyRegistration(
+  payload: StepUpCredentialPayload = {},
+): Promise<PasskeyRegistrationOptionsResponse> {
   return apiFetch<PasskeyRegistrationOptionsResponse>('/api/v1/me/passkeys/register/options', {
     method: 'POST',
+    body: payload,
     retryOnTransient: false,
   });
 }
@@ -1668,9 +1706,13 @@ export function renamePasskey(passkeyId: string, nickname: string): Promise<Pass
   });
 }
 
-export function deletePasskey(passkeyId: string): Promise<void> {
+export function deletePasskey(
+  passkeyId: string,
+  payload: StepUpCredentialPayload = {},
+): Promise<void> {
   return apiFetch<void>(`/api/v1/me/passkeys/${encodeURIComponent(passkeyId)}`, {
     method: 'DELETE',
+    body: payload,
     retryOnTransient: false,
   });
 }
@@ -1700,10 +1742,13 @@ export function finishPasskeyLogin(
   });
 }
 
-export function exportMyPersonalData(currentPassword: string): Promise<PersonalDataExportView> {
+export function exportMyPersonalData(
+  payload: StepUpCredentialPayload | string = {},
+): Promise<PersonalDataExportView> {
+  const body = typeof payload === 'string' ? { current_password: payload } : payload;
   return apiFetch<PersonalDataExportView>('/api/v1/me/data-export', {
     method: 'POST',
-    body: { current_password: currentPassword },
+    body,
     retryOnTransient: false,
   });
 }
@@ -2114,6 +2159,147 @@ export function getMyUiHints(signal?: AbortSignal): Promise<UiHintsResponse> {
 export function dismissMyUiHint(key: string): Promise<UiHintsResponse> {
   return apiFetch<UiHintsResponse>(`/api/v1/me/ui-hints/${encodeURIComponent(key)}/dismiss`, {
     method: 'POST',
+    retryOnTransient: false,
+  });
+}
+
+export interface StepUpCredentialPayload {
+  current_password?: string | null;
+  step_up_token?: string | null;
+}
+
+export function startGoogleOAuth(payload?: {
+  intent?: 'login' | 'register';
+  redirect_after?: string | null;
+}): Promise<{ authorize_url: string }> {
+  return apiFetch<{ authorize_url: string }>('/api/v1/auth/oauth/google/start', {
+    method: 'POST',
+    body: payload ?? {},
+    skipAuthRedirect: true,
+    retryOnTransient: false,
+  });
+}
+
+export function getMySecurityMethods(
+  signal?: AbortSignal,
+): Promise<import('../types/generated/SecurityMethodsView').SecurityMethodsView> {
+  return apiFetch<import('../types/generated/SecurityMethodsView').SecurityMethodsView>(
+    '/api/v1/me/security-methods',
+    { method: 'GET', signal },
+  );
+}
+
+export function getStepUpStatus(
+  signal?: AbortSignal,
+): Promise<import('../types/generated/StepUpStatusResponse').StepUpStatusResponse> {
+  return apiFetch<import('../types/generated/StepUpStatusResponse').StepUpStatusResponse>(
+    '/api/v1/me/step-up/status',
+    { method: 'GET', signal },
+  );
+}
+
+export function verifyPasswordStepUp(payload: {
+  action: string;
+  resource_scope?: string | null;
+  current_password: string;
+}): Promise<import('../types/generated/StepUpProofResponse').StepUpProofResponse> {
+  return apiFetch<import('../types/generated/StepUpProofResponse').StepUpProofResponse>(
+    '/api/v1/me/step-up/verify',
+    {
+      method: 'POST',
+      body: payload,
+      retryOnTransient: false,
+    },
+  );
+}
+
+export function beginPasskeyStepUp(payload?: {
+  action?: string | null;
+  resource_scope?: string | null;
+}): Promise<import('../types/generated/StepUpPasskeyOptionsResponse').StepUpPasskeyOptionsResponse> {
+  return apiFetch<
+    import('../types/generated/StepUpPasskeyOptionsResponse').StepUpPasskeyOptionsResponse
+  >('/api/v1/me/step-up/passkey/options', {
+    method: 'POST',
+    body: payload ?? {},
+    retryOnTransient: false,
+  });
+}
+
+export function finishPasskeyStepUp(payload: {
+  action: string;
+  resource_scope?: string | null;
+  challenge_id: string;
+  credential: unknown;
+}): Promise<import('../types/generated/StepUpProofResponse').StepUpProofResponse> {
+  return apiFetch<import('../types/generated/StepUpProofResponse').StepUpProofResponse>(
+    '/api/v1/me/step-up/passkey/finish',
+    {
+      method: 'POST',
+      body: payload,
+      retryOnTransient: false,
+    },
+  );
+}
+
+export function startGoogleStepUp(payload: {
+  action: string;
+  resource_scope?: string | null;
+  redirect_after?: string | null;
+}): Promise<{ authorize_url: string }> {
+  return apiFetch<{ authorize_url: string }>('/api/v1/me/step-up/google/start', {
+    method: 'POST',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function startGoogleLink(
+  payload?: StepUpCredentialPayload & { redirect_after?: string | null },
+): Promise<{ authorize_url: string }> {
+  return apiFetch<{ authorize_url: string }>('/api/v1/me/oauth/google/link/start', {
+    method: 'POST',
+    body: payload ?? {},
+    retryOnTransient: false,
+  });
+}
+
+export function unlinkGoogleOAuth(
+  payload?: StepUpCredentialPayload,
+): Promise<import('../types/api').LoginResponse> {
+  return apiFetch<import('../types/api').LoginResponse>('/api/v1/me/oauth/google', {
+    method: 'DELETE',
+    body: payload ?? {},
+    retryOnTransient: false,
+  });
+}
+
+export function setInitialPassword(payload: {
+  new_password: string;
+  step_up_token?: string | null;
+}): Promise<import('../types/api').LoginResponse> {
+  return apiFetch<import('../types/api').LoginResponse>('/api/v1/me/password/set', {
+    method: 'POST',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function removeLocalPassword(
+  payload?: StepUpCredentialPayload,
+): Promise<import('../types/api').LoginResponse> {
+  return apiFetch<import('../types/api').LoginResponse>('/api/v1/me/password', {
+    method: 'DELETE',
+    body: payload ?? {},
+    retryOnTransient: false,
+  });
+}
+
+export async function cancelMfaLogin(): Promise<void> {
+  await apiFetch<void>('/api/v1/auth/login/mfa/cancel', {
+    method: 'POST',
+    body: {},
+    skipAuthRedirect: true,
     retryOnTransient: false,
   });
 }

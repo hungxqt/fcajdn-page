@@ -1,13 +1,19 @@
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError, cancelEmailChange, requestEmailChange } from '../../lib/api';
-import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import {
+  extractFieldErrors,
+  getFriendlyErrorMessage,
+  parseStepUpRequiredError,
+  type StepUpRequiredDetails,
+} from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import { validateEmail } from '../../lib/validation';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { TextInput } from '../ui/FormFields';
+import { StepUpModal } from './StepUpModal';
 
 export function EmailChangeSection() {
   const { user, setUserDirectly } = useAuth();
@@ -19,34 +25,22 @@ export function EmailChangeSection() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [stepUpState, setStepUpState] = useState<{
+    details: StepUpRequiredDetails;
+    newEmail: string;
+  } | null>(null);
 
   if (!user) return null;
 
   const pending = user.pending_email_change ?? null;
 
-  const handleRequestChange = async (e: FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setSuccessMsg(null);
-
-    const trimmedEmail = newEmail.trim();
-    const errs: Record<string, string> = {};
-    const emailErr = validateEmail(trimmedEmail);
-    if (emailErr) {
-      errs.new_email = emailErr;
-    } else if (trimmedEmail.toLowerCase() === user.email.toLowerCase()) {
-      errs.new_email = 'New email must be different from your current email address.';
-    }
-    if (!currentPassword) {
-      errs.current_password = 'Enter your current password.';
-    }
-
-    setFieldErrors(errs);
-    if (Object.keys(errs).length > 0) return;
-
+  const executeRequestChange = async (trimmedEmail: string, afterStepUp = false) => {
     setSubmitting(true);
     try {
-      const res = await requestEmailChange(currentPassword, trimmedEmail);
+      const res = await requestEmailChange({
+        ...(currentPassword ? { current_password: currentPassword } : {}),
+        new_email: trimmedEmail,
+      });
       setUserDirectly(res.user);
       setNewEmail('');
       setCurrentPassword('');
@@ -56,6 +50,11 @@ export function EmailChangeSection() {
           `A verification link has been sent to ${res.user.pending_email_change?.pending_email ?? trimmedEmail}. Open the link in the email to complete the address change.`,
       );
     } catch (err) {
+      const stepUp = parseStepUpRequiredError(err);
+      if (stepUp && !afterStepUp) {
+        setStepUpState({ details: stepUp, newEmail: trimmedEmail });
+        return;
+      }
       const mappedFields = extractFieldErrors(err);
       if (err instanceof ApiError) {
         if (
@@ -75,6 +74,26 @@ export function EmailChangeSection() {
     }
   };
 
+  const handleRequestChange = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    const trimmedEmail = newEmail.trim();
+    const errs: Record<string, string> = {};
+    const emailErr = validateEmail(trimmedEmail);
+    if (emailErr) {
+      errs.new_email = emailErr;
+    } else if (trimmedEmail.toLowerCase() === user.email.toLowerCase()) {
+      errs.new_email = 'New email must be different from your current email address.';
+    }
+
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    await executeRequestChange(trimmedEmail);
+  };
+
   const handleCancelPending = async () => {
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -91,6 +110,7 @@ export function EmailChangeSection() {
   };
 
   return (
+    <>
     <Card id="email-change">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
@@ -148,16 +168,18 @@ export function EmailChangeSection() {
           error={fieldErrors.new_email}
         />
 
-        <TextInput
-          id="email-change-current-password"
-          type="password"
-          autoComplete="current-password"
-          label="Current password"
-          required
-          value={currentPassword}
-          onChange={(e) => setCurrentPassword(e.target.value)}
-          error={fieldErrors.current_password}
-        />
+        {user.has_password ? (
+          <TextInput
+            id="email-change-current-password"
+            type="password"
+            autoComplete="current-password"
+            label="Current password"
+            required
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            error={fieldErrors.current_password}
+          />
+        ) : null}
 
         <div className="flex justify-end">
           <Button type="submit" loading={submitting} disabled={cancelling}>
@@ -166,5 +188,20 @@ export function EmailChangeSection() {
         </div>
       </form>
     </Card>
+    {stepUpState ? (
+      <StepUpModal
+        open
+        action={stepUpState.details.action}
+        allowedMethods={stepUpState.details.allowedMethods}
+        resourceScope={stepUpState.newEmail}
+        onClose={() => setStepUpState(null)}
+        onVerified={async () => {
+          const email = stepUpState.newEmail;
+          setStepUpState(null);
+          await executeRequestChange(email, true);
+        }}
+      />
+    ) : null}
+    </>
   );
 }

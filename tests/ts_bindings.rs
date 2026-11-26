@@ -22,10 +22,11 @@ use event_platform::{
             AdminAnnouncementView, AnnouncementDeliveryView, ParticipantAnnouncementView,
         },
         auth::{
-            AuthBootstrapResponse, CsrfTokenResponse, LoginOutcomeResponse, LoginResponse,
-            MessageResponse, PasskeyAuthenticationOptionsResponse,
-            PasskeyRegistrationOptionsResponse, SessionRenewResponse, TotpEnableResponse,
-            TotpSetupResponse,
+            AuthBootstrapResponse, CsrfTokenResponse, LinkedOAuthIdentityView,
+            LoginOutcomeResponse, LoginResponse, MessageResponse, OAuthStartResponse,
+            PasskeyAuthenticationOptionsResponse, PasskeyRegistrationOptionsResponse,
+            SecurityMethodsView, SessionRenewResponse, StepUpPasskeyOptionsResponse,
+            StepUpProofResponse, StepUpStatusResponse, TotpEnableResponse, TotpSetupResponse,
         },
         certificates::{CertificateOwnerView, CertificatePublicView},
         check_ins::{
@@ -146,6 +147,12 @@ fn export_bindings() {
     export_type::<SessionRenewResponse>(&cfg, &mut expected_files);
     export_type::<TotpSetupResponse>(&cfg, &mut expected_files);
     export_type::<TotpEnableResponse>(&cfg, &mut expected_files);
+    export_type::<OAuthStartResponse>(&cfg, &mut expected_files);
+    export_type::<LinkedOAuthIdentityView>(&cfg, &mut expected_files);
+    export_type::<SecurityMethodsView>(&cfg, &mut expected_files);
+    export_type::<StepUpProofResponse>(&cfg, &mut expected_files);
+    export_type::<StepUpStatusResponse>(&cfg, &mut expected_files);
+    export_type::<StepUpPasskeyOptionsResponse>(&cfg, &mut expected_files);
     export_type::<MessageResponse>(&cfg, &mut expected_files);
 
     // views::users & data_export

@@ -5,6 +5,7 @@ mod auth_session;
 mod http_rate_limit;
 mod metrics;
 mod notifications;
+mod oauth;
 mod participation;
 mod production_guard;
 mod storage_assets;
@@ -32,6 +33,12 @@ pub use metrics::{
 pub use notifications::{
     AdminManualEmailSettings, FeedbackSettings, NotificationSettings,
     MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN, MIN_UNSUBSCRIBE_SECRET_LEN,
+};
+pub use oauth::{
+    is_google_authoritative_email_ownership, validate_safe_redirect_path, GoogleOAuthSettings,
+    StepUpSettings, DEFAULT_MFA_PENDING_COOKIE_NAME, DEFAULT_OAUTH_BIND_COOKIE_NAME,
+    DEFAULT_STEP_UP_COOKIE_NAME, GOOGLE_DISCOVERY_URL, GOOGLE_ISSUER_URL,
+    TEST_OAUTH_CLIENT_SECRET_PLACEHOLDER, TEST_OAUTH_STATE_KEY_PLACEHOLDER,
 };
 pub use participation::{
     ParticipationSettings, RegistrationSettings, MAX_APPLICATIONS_PER_EVENT_LIMIT,
@@ -86,6 +93,10 @@ pub struct AppSettings {
     pub calendar_feeds: CalendarFeedSettings,
     #[serde(default)]
     pub live_interaction: LiveInteractionSettings,
+    #[serde(default)]
+    pub google_oauth: GoogleOAuthSettings,
+    #[serde(default)]
+    pub step_up: StepUpSettings,
 }
 
 const fn default_calendar_cache_ttl_seconds() -> u64 {
@@ -590,6 +601,14 @@ impl AppSettings {
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
             .live_interaction
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .google_oauth
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .step_up
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         Ok(settings)

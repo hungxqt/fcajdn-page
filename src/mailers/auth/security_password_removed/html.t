@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Local password removed</title></head>
+<body style="margin:0;padding:0;background-color:#ffffff;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#ffffff;"><tr><td align="left" style="padding:24px 16px;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;width:100%;"><tr><td align="left" style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">
+<p style="margin:0 0 20px 0;">Hi {{ name | escape_html }},</p>
+<p style="margin:0 0 20px 0;">The <strong>local password</strong> was just removed from your FCAJ Da Nang account and active sessions were signed out.</p>
+<p style="margin:0 0 20px 0;">If you did not perform this action, review your linked sign-in methods immediately.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 20px 0;"><tr><td align="center" bgcolor="#1a73e8" style="background-color:#1a73e8;border-radius:6px;height:44px;"><a href="{{ link | escape_html }}" style="display:inline-block;padding:12px 24px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;">Review account security</a></td></tr></table>
+<p style="margin:0 0 20px 0;">Need help? Contact us in the <a href="{{ contact_url | escape_html }}" style="color:#1a73e8;text-decoration:underline;">FCAJ Da Nang Facebook group</a>.</p>
+<p style="margin:0;">FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang</p>
+</td></tr></table></td></tr></table></body></html>

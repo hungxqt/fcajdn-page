@@ -8,4 +8,4 @@ import type { UserView } from "./UserView";
  * identifiers or authentication secrets; `attempt_matched` is only included when the caller
  * provides `X-Login-Attempt-Id` during ambiguous login recovery.
  */
-export type AuthBootstrapResponse = { authenticated: boolean, user: UserView | null, csrf_token: string, attempt_matched?: boolean, mfa_pending?: boolean, };
+export type AuthBootstrapResponse = { authenticated: boolean, user: UserView | null, csrf_token: string, google_oauth_enabled: boolean, attempt_matched?: boolean, mfa_pending?: boolean, };

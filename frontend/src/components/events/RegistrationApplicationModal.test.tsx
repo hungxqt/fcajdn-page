@@ -17,6 +17,7 @@ const attendeeUser: UserView = {
   avatar_version: '0',
   avatar: null,
   pending_email_change: null,
+  has_password: true,
   mfa_enabled: false,
   mfa_enabled_at: null,
   headline: null,

@@ -219,4 +219,18 @@ describe('Phase 3 application shell', () => {
     expect(seriesLink).toHaveAttribute('data-slot', 'topnav-link');
     expect(topicBankLink).not.toHaveAttribute('aria-current');
   });
+
+  it('renders public Privacy Policy and Terms of Service links in the footer', () => {
+    renderShell('/events');
+
+    const footer = screen.getByRole('contentinfo');
+    expect(within(footer).getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute(
+      'href',
+      '/privacy',
+    );
+    expect(within(footer).getByRole('link', { name: 'Terms of Service' })).toHaveAttribute(
+      'href',
+      '/terms',
+    );
+  });
 });

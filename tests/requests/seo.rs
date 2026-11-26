@@ -466,6 +466,8 @@ async fn robots_txt_and_sitemap_xml_enforce_directives_xml_escaping_and_draft_ex
         assert!(xml.starts_with(r#"<?xml version="1.0" encoding="UTF-8"?>"#));
         assert!(xml.contains("</loc>") && xml.contains("/</loc>"));
         assert!(xml.contains("/events</loc>"));
+        assert!(xml.contains("/privacy</loc>"));
+        assert!(xml.contains("/terms</loc>"));
         assert!(xml.contains(&format!("/events/{pub_pid}</loc>")));
         assert!(xml.contains(&format!("/events/{comp_pid}</loc>")));
         assert!(xml.contains(&format!("/events/{canc_pid}</loc>")));

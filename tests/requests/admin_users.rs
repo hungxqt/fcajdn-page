@@ -309,7 +309,7 @@ async fn list_and_detail_never_expose_secrets() {
         for value in [&body, &detail] {
             let text = value.to_string();
             for secret in [
-                row.password.as_str(),
+                row.password.as_deref().expect("password hash"),
                 row.api_key.as_str(),
                 "secret-reset-token",
                 "secret-verify-token",

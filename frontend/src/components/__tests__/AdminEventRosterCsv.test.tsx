@@ -72,6 +72,7 @@ function makeDeactivatedUser(): AdminUserDetailView {
     pending_email_change: null,
     avatar_version: '0',
     avatar: null,
+    has_password: true,
     mfa_enabled: false,
     mfa_enabled_at: null,
     headline: null,

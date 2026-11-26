@@ -24,12 +24,13 @@ use crate::{
     settings::{normalize_origin, AppSettings},
 };
 
-const PRE_AUTH_CSRF_PATHS: [&str; 10] = [
+const PRE_AUTH_CSRF_PATHS: [&str; 11] = [
     "/api/v1/auth/register",
     "/api/v1/auth/verify-email",
     "/api/v1/auth/resend-verification",
     "/api/v1/auth/login",
     "/api/v1/auth/login/mfa",
+    "/api/v1/auth/oauth/google/start",
     "/api/v1/auth/passkeys/login/options",
     "/api/v1/auth/passkeys/login/finish",
     "/api/v1/auth/forgot-password",
@@ -151,7 +152,7 @@ async fn handle_cors(State(ctx): State<Arc<AppContext>>, req: Request, next: Nex
             r.headers_mut().insert(
                 header::ACCESS_CONTROL_ALLOW_HEADERS,
                 HeaderValue::from_static(
-                    "Content-Type, X-CSRF-Token, X-Login-Attempt-Id, X-Auth-Attempt, If-Match, If-None-Match, Upload-Attempt-ID",
+                    "Content-Type, X-CSRF-Token, X-Step-Up-Token, X-Login-Attempt-Id, X-Auth-Attempt, If-Match, If-None-Match, Upload-Attempt-ID",
                 ),
             );
             r.headers_mut().insert(

@@ -86,7 +86,7 @@ impl EmailOwnershipConfirmResponse {
 pub struct AccountVerificationView {
     #[ts(type = "'verified' | 'unverified'")]
     pub status: String,
-    #[ts(type = "'email_link' | 'admin_manual' | null")]
+    #[ts(type = "'email_link' | 'admin_manual' | 'google_oauth' | null")]
     pub method: Option<String>,
     pub verified_at: Option<String>,
 }
@@ -247,6 +247,7 @@ pub struct UserView {
     /// Decimal string representation of `users.avatar_version` to avoid JS precision loss.
     pub avatar_version: String,
     pub avatar: Option<AvatarView>,
+    pub has_password: bool,
     pub mfa_enabled: bool,
     pub mfa_enabled_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -302,6 +303,7 @@ impl UserView {
             ),
             avatar_version: user.avatar_version.to_string(),
             avatar: avatar.and_then(|a| AvatarView::from_model(user.pid, a)),
+            has_password: user.has_password(),
             mfa_enabled: user.mfa_enabled_at.is_some(),
             mfa_enabled_at: user.mfa_enabled_at.map(rfc3339),
             mfa_recovery_codes_remaining: None,

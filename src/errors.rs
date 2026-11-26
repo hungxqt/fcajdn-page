@@ -295,6 +295,36 @@ pub enum AppError {
     QuestionLimitReached { limit: usize },
     /// 409 `topic_request_not_editable` (`Finding 37`).
     TopicRequestNotEditable,
+    /// 404 `oauth_provider_disabled`: Google OAuth is disabled via configuration feature flag.
+    OAuthProviderDisabled,
+    /// 400 `oauth_state_invalid`: Missing, expired, malformed, or already-used OAuth transaction.
+    OAuthStateInvalid,
+    /// 403 `oauth_binding_mismatch`: Browser-binding cookie missing/mismatched on OAuth callback.
+    OAuthBrowserBindingMismatch,
+    /// 401 `oauth_token_invalid`: OAuth token exchange or OIDC ID token verification failed.
+    OAuthTokenInvalid,
+    /// 403 `oauth_email_not_verified`: Provider did not assert a verified email address.
+    OAuthEmailNotVerified,
+    /// 409 `oauth_identity_already_linked`: Provider account or local provider slot already linked.
+    OAuthIdentityAlreadyLinked,
+    /// 409 `oauth_account_link_required`: Account with email already exists; explicit linking required.
+    OAuthAccountLinkRequired,
+    /// 404 `oauth_identity_not_linked`: No active linked identity for that provider.
+    OAuthIdentityNotLinked,
+    /// 409 `last_credential_protected`: Cannot remove the last usable login credential.
+    LastCredentialProtected,
+    /// 409 `password_already_set`: Account already has a local password; use change-password instead.
+    PasswordAlreadySet,
+    /// 409 `password_not_set`: Account has no local password configured.
+    PasswordNotSet,
+    /// 403 `step_up_required`: Caller must complete a step-up verification challenge first.
+    StepUpRequired {
+        action: &'static str,
+        allowed_methods: Vec<&'static str>,
+        reason: &'static str,
+    },
+    /// 401 `step_up_invalid`: Step-up proof is missing, expired, already consumed, or mismatched.
+    StepUpInvalid,
     /// 429 `rate_limited` (`API-92`). Carries `errors.retry_after_seconds`.
     RateLimited { retry_after_seconds: u64 },
     /// 429 `too_many_requests` (`API-104`, `API-105`). Carries `errors.retry_after_seconds`.
@@ -324,12 +354,15 @@ impl AppError {
             Self::InvalidRequest(_)
             | Self::ValidationFailed(_)
             | Self::InvalidToken
-            | Self::InvalidWebAuthnResponse => StatusCode::BAD_REQUEST,
+            | Self::InvalidWebAuthnResponse
+            | Self::OAuthStateInvalid => StatusCode::BAD_REQUEST,
             Self::Unauthorized
             | Self::InvalidCredentials
             | Self::InvalidMfaCode
             | Self::InvalidWebhookSignature
-            | Self::WebAuthnChallengeInvalid => StatusCode::UNAUTHORIZED,
+            | Self::WebAuthnChallengeInvalid
+            | Self::OAuthTokenInvalid
+            | Self::StepUpInvalid => StatusCode::UNAUTHORIZED,
             Self::EmailNotVerified
             | Self::AccountSuspended
             | Self::AccountDeactivated
@@ -338,6 +371,9 @@ impl AppError {
             | Self::Forbidden
             | Self::CsrfInvalid
             | Self::CsrfOriginRejected
+            | Self::OAuthBrowserBindingMismatch
+            | Self::OAuthEmailNotVerified
+            | Self::StepUpRequired { .. }
             | Self::CannotReviewOwnSubmission
             | Self::CannotCheckInOwnTicket
             | Self::AttendanceNotVerified
@@ -358,7 +394,9 @@ impl AppError {
             | Self::PasskeyNotFound
             | Self::SessionNotFound
             | Self::VenueMapNotFound
-            | Self::RecapNotFound => StatusCode::NOT_FOUND,
+            | Self::RecapNotFound
+            | Self::OAuthProviderDisabled
+            | Self::OAuthIdentityNotLinked => StatusCode::NOT_FOUND,
             Self::AvatarVersionConflict => StatusCode::PRECONDITION_FAILED,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -446,7 +484,12 @@ impl AppError {
             | Self::SessionCannotRenew
             | Self::CannotRevokeCurrentSession
             | Self::QuestionLimitReached { .. }
-            | Self::TopicRequestNotEditable => StatusCode::CONFLICT,
+            | Self::TopicRequestNotEditable
+            | Self::OAuthIdentityAlreadyLinked
+            | Self::OAuthAccountLinkRequired
+            | Self::LastCredentialProtected
+            | Self::PasswordAlreadySet
+            | Self::PasswordNotSet => StatusCode::CONFLICT,
             Self::RateLimited { .. }
             | Self::TooManyRequests { .. }
             | Self::AnnouncementRateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
@@ -590,6 +633,19 @@ impl AppError {
             Self::CannotRevokeCurrentSession => "cannot_revoke_current_session",
             Self::QuestionLimitReached { .. } => "question_limit_reached",
             Self::TopicRequestNotEditable => "topic_request_not_editable",
+            Self::OAuthProviderDisabled => "oauth_provider_disabled",
+            Self::OAuthStateInvalid => "oauth_state_invalid",
+            Self::OAuthBrowserBindingMismatch => "oauth_binding_mismatch",
+            Self::OAuthTokenInvalid => "oauth_token_invalid",
+            Self::OAuthEmailNotVerified => "oauth_email_not_verified",
+            Self::OAuthIdentityAlreadyLinked => "oauth_identity_already_linked",
+            Self::OAuthAccountLinkRequired => "oauth_account_link_required",
+            Self::OAuthIdentityNotLinked => "oauth_identity_not_linked",
+            Self::LastCredentialProtected => "last_credential_protected",
+            Self::PasswordAlreadySet => "password_already_set",
+            Self::PasswordNotSet => "password_not_set",
+            Self::StepUpRequired { .. } => "step_up_required",
+            Self::StepUpInvalid => "step_up_invalid",
             Self::RateLimited { .. } => "rate_limited",
             Self::TooManyRequests { .. } => "too_many_requests",
             Self::AnnouncementRateLimited { .. } => "announcement_rate_limited",
@@ -892,6 +948,15 @@ impl From<AppError> for loco_rs::Error {
                     })),
                     AppError::InvalidIntakeQuestions { question_ids } => Some(json!({
                         "question_ids": question_ids,
+                    })),
+                    AppError::StepUpRequired {
+                        action,
+                        allowed_methods,
+                        reason,
+                    } => Some(json!({
+                        "action": action,
+                        "allowed_methods": allowed_methods,
+                        "reason": reason,
                     })),
                     _ => None,
                 };
@@ -1386,6 +1451,24 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "credential",
             "already_registered",
             "This passkey is already registered.",
+        )
+    }),
+    ("23505", "uq_user_oauth_identities_active_subject", || {
+        AppError::OAuthIdentityAlreadyLinked
+    }),
+    (
+        "23505",
+        "uq_user_oauth_identities_active_user_provider",
+        || AppError::OAuthIdentityAlreadyLinked,
+    ),
+    ("23505", "uq_user_step_up_proofs_token_hash", || {
+        AppError::StepUpInvalid
+    }),
+    ("23514", "ck_users_password_nonempty", || {
+        AppError::validation(
+            "password",
+            "length",
+            "The password must be between 12 and 128 characters.",
         )
     }),
     ("23514", "ck_user_passkeys_nickname", || {
@@ -2181,6 +2264,7 @@ mod tests {
                 | "ck_event_questions_body"
                 | "uq_user_passkeys_cred_id"
                 | "uq_user_passkeys_cred_b64url"
+                | "ck_users_password_nonempty"
                 | "ck_user_passkeys_nickname"
                 | "ck_community_topic_requests_title"
                 | "ck_community_topic_requests_description"
@@ -2189,6 +2273,7 @@ mod tests {
                 | "ck_event_venue_maps_dims"
                 | "ck_event_presence_surface"
                 | "ck_ui_hint_key" => StatusCode::BAD_REQUEST,
+                "uq_user_step_up_proofs_token_hash" => StatusCode::UNAUTHORIZED,
                 _ => StatusCode::CONFLICT,
             };
             assert_eq!(build().status(), expected_status, "{name}");

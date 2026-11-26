@@ -2,13 +2,19 @@ import { useState, type FormEvent } from 'react';
 import { CheckCircle2, MailQuestion } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { requestEmailOwnershipVerification } from '../../lib/api';
-import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import {
+  extractFieldErrors,
+  getFriendlyErrorMessage,
+  parseStepUpRequiredError,
+  type StepUpRequiredDetails,
+} from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import type { EmailOwnershipPolicyView } from '../../types/api';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
 import { TextInput } from '../ui/FormFields';
+import { StepUpModal } from './StepUpModal';
 
 export interface EmailOwnershipSectionProps {
   policy?: EmailOwnershipPolicyView | null;
@@ -45,32 +51,31 @@ export function EmailOwnershipSection({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [stepUpDetails, setStepUpDetails] = useState<StepUpRequiredDetails | null>(null);
 
   if (!user) return null;
 
   const ownership = user.email_ownership ?? { status: 'unproven' as const, verified_at: null };
   const isProven = ownership.status === 'proven';
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setSuccessMsg(null);
-    setErrorMsg(null);
-
-    if (!currentPassword) {
-      setFieldErrors({ current_password: 'Enter your current password.' });
-      return;
-    }
-
+  const executeRequestOwnership = async (afterStepUp = false) => {
     setFieldErrors({});
     setSubmitting(true);
     try {
-      const res = await requestEmailOwnershipVerification(currentPassword);
+      const res = await requestEmailOwnershipVerification(
+        currentPassword ? { current_password: currentPassword } : {},
+      );
       setCurrentPassword('');
       setSuccessMsg(
         res.message ||
           'If the request is valid, email ownership verification instructions will be sent to your registered email address.',
       );
     } catch (err) {
+      const stepUp = parseStepUpRequiredError(err);
+      if (stepUp && !afterStepUp) {
+        setStepUpDetails(stepUp);
+        return;
+      }
       setFieldErrors(extractFieldErrors(err));
       setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
@@ -78,7 +83,16 @@ export function EmailOwnershipSection({
     }
   };
 
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setSuccessMsg(null);
+    setErrorMsg(null);
+
+    await executeRequestOwnership();
+  };
+
   return (
+    <>
     <Card id="email-ownership">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
@@ -175,17 +189,19 @@ export function EmailOwnershipSection({
             {successMsg ? <Alert tone="success">{successMsg}</Alert> : null}
             {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
 
-            <TextInput
-              id="ownership-current-password"
-              type="password"
-              autoComplete="current-password"
-              label="Current password to verify this request"
-              required
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              error={fieldErrors.current_password}
-              hint="The verification link will be sent to the account's current email address."
-            />
+            {user.has_password ? (
+              <TextInput
+                id="ownership-current-password"
+                type="password"
+                autoComplete="current-password"
+                label="Current password to verify this request"
+                required
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                error={fieldErrors.current_password}
+                hint="The verification link will be sent to the account's current email address."
+              />
+            ) : null}
 
             <div className="flex justify-end">
               <Button type="submit" loading={submitting}>
@@ -196,5 +212,18 @@ export function EmailOwnershipSection({
         </div>
       )}
     </Card>
+    {stepUpDetails ? (
+      <StepUpModal
+        open
+        action={stepUpDetails.action}
+        allowedMethods={stepUpDetails.allowedMethods}
+        onClose={() => setStepUpDetails(null)}
+        onVerified={async () => {
+          setStepUpDetails(null);
+          await executeRequestOwnership(true);
+        }}
+      />
+    ) : null}
+    </>
   );
 }

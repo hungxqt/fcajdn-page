@@ -74,6 +74,11 @@ async fn tc_mig_auth_attempt_correlation_checks_and_round_trip() {
         assert_eq!(db_sqlstate(&err).as_deref(), Some("23514"));
 
         let before = session_schema_sigs(&db).await;
+        // `m20262101_000001_google_oidc_and_identity` stacks atop `m20261124_235900`, so roll back
+        // both migrations step-by-step to exercise `m20261124_235900::down` cleanly.
+        Migrator::down(&db, Some(1))
+            .await
+            .expect("down(1) rolling back google_oidc_and_identity must succeed");
         Migrator::down(&db, Some(1))
             .await
             .expect("down(1) for auth correlation migration must succeed");
@@ -88,9 +93,9 @@ async fn tc_mig_auth_attempt_correlation_checks_and_round_trip() {
             "down(1) must drop login_attempt_hash cleanly"
         );
 
-        Migrator::up(&db, Some(1))
+        Migrator::up(&db, None)
             .await
-            .expect("re-applying up(1) must succeed");
+            .expect("re-applying full chain must succeed");
         assert_eq!(before, session_schema_sigs(&db).await);
 
         let fresh = create_fresh_db(&admin_url, MIGRATION_PARITY_DB).await;
