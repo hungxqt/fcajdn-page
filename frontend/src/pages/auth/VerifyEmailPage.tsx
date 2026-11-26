@@ -8,13 +8,24 @@ import { useRateLimitCooldown } from '../../hooks/useRateLimitCooldown';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { guardImeEnterSubmit, presentAuthError } from '../../lib/formGuards';
+import {
+  clearRememberedAuthReturnPath,
+  peekRememberedAuthReturnPath,
+  readNextParam,
+  removeQueryParamFromAddressBar,
+  withNextParam,
+} from '../../lib/redirect';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail } from '../../lib/validation';
 
 export function VerifyEmailPage() {
   useDocumentTitle('Email verification');
   const [searchParams] = useSearchParams();
-  const token = searchParams.get('token')?.trim() ?? '';
+  // Read once: the token is removed from the address bar right after (BUG-12).
+  const [token] = useState(() => searchParams.get('token')?.trim() ?? '');
+  // `next` from the sign-up page, or the path remembered at sign-up for the e-mail link.
+  const [returnPath] = useState(() => readNextParam(searchParams) ?? peekRememberedAuthReturnPath());
+  const signInPath = withNextParam('/login', returnPath);
 
   const [status, setStatus] = useState<'idle' | 'verifying' | 'verified' | 'error'>(
     token ? 'verifying' : 'idle',
@@ -41,6 +52,10 @@ export function VerifyEmailPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (token) removeQueryParamFromAddressBar('token');
+  }, [token]);
+
   // React StrictMode runs effects twice in development; the single-use token must only be submitted once.
   const verification = useRef<{ token: string; promise: Promise<void> } | null>(null);
   useEffect(() => {
@@ -58,6 +73,7 @@ export function VerifyEmailPage() {
     let active = true;
     verification.current.promise.then(
       () => {
+        clearRememberedAuthReturnPath();
         if (active) setStatus('verified');
       },
       (err: unknown) => {
@@ -134,7 +150,7 @@ export function VerifyEmailPage() {
               Your email has been verified. You can now sign in.
             </Alert>
             <div className="mt-6">
-              <Link to="/login" className="btn btn-primary">
+              <Link to={signInPath} className="btn btn-primary">
                 Sign in now
               </Link>
             </div>

@@ -4,13 +4,15 @@ import { Card } from '../../components/ui/Card';
 import { Alert } from '../../components/ui/Alert';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
+import { removeQueryParamFromAddressBar } from '../../lib/redirect';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { UnsubscribeResponse } from '../../types/api';
 
 export function UnsubscribePage() {
   useDocumentTitle('Unsubscribe from notifications');
   const [searchParams] = useSearchParams();
-  const token = searchParams.get('token')?.trim() ?? '';
+  // Read once: the token is removed from the address bar right after (BUG-12).
+  const [token] = useState(() => searchParams.get('token')?.trim() ?? '');
 
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>(
     token ? 'loading' : 'error',
@@ -22,6 +24,7 @@ export function UnsubscribePage() {
 
   useEffect(() => {
     if (!token) return;
+    removeQueryParamFromAddressBar('token');
     let active = true;
     apiFetch<UnsubscribeResponse>('/api/v1/notification-preferences/unsubscribe', {
       method: 'POST',

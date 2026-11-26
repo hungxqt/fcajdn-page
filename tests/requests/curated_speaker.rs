@@ -489,6 +489,110 @@ async fn cr_s7_approve_speaker_with_checked_in_attendee_is_409_and_changes_nothi
     .await;
 }
 
+async fn check_in(request: &TestServer, token: &TestSession, event: &str, code: &str) -> Reply {
+    post_admin(
+        request,
+        token,
+        &format!("/api/v1/admin/events/{event}/check-ins"),
+        json!({"method": "manual", "ticket_id": code}),
+    )
+    .await
+}
+
+/// BUG-03: once checked in, the attendee cannot cancel (`API-20`) and the approved speaker cannot
+/// withdraw (`API-25`); both get `409 attendee_already_checked_in` and nothing changes.
+#[tokio::test]
+#[serial]
+async fn bug03_checked_in_attendee_and_speaker_cannot_cancel_or_withdraw() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (admin_id, admin_token) = admin(&request, &ctx, "bug03-admin@example.com").await;
+        let (_, att_token) = user(&request, &ctx, "bug03-att@example.com").await;
+        let (_, spk_token) = user(&request, &ctx, "bug03-spk@example.com").await;
+        let event = event_of(
+            &ctx,
+            admin_id,
+            &[
+                ("starts_at", "now() + interval '30 minutes'"),
+                ("ends_at", "now() + interval '150 minutes'"),
+                ("capacity", "5"),
+            ],
+        )
+        .await;
+
+        // Attendee: approve, check in, then try to cancel.
+        let attendee = apply(&request, &att_token, &event).await;
+        let attendee_id = attendee.body["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            approve_attendee(&request, &admin_token, &attendee_id)
+                .await
+                .status,
+            200
+        );
+        let att_code = ticket(&request, &att_token, &attendee_id).await.body["ticket_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            check_in(&request, &admin_token, &event, &att_code)
+                .await
+                .status,
+            201
+        );
+        let cancelled = reply(
+            request
+                .post(&format!("/api/v1/me/registrations/{attendee_id}/cancel"))
+                .with_session(&att_token)
+                .json(&json!({}))
+                .await,
+        )
+        .await;
+        assert_eq!(cancelled.status, 409, "{}", cancelled.raw);
+        assert_eq!(cancelled.code(), "attendee_already_checked_in");
+        assert_eq!(part(&ctx, &attendee_id).await.status, "registered");
+        assert_eq!(registered_count(&ctx, &event).await, 1);
+
+        // Speaker: approve, check in, then try to withdraw.
+        let sub = submit(
+            &request,
+            &spk_token,
+            &event,
+            json!({"topic_title": "Checked in speaker"}),
+        )
+        .await;
+        assert_eq!(sub.status, 201, "{}", sub.raw);
+        let sub_id = sub.body["id"].as_str().unwrap().to_string();
+        let spk_part = sub.body["participation_id"].as_str().unwrap().to_string();
+        assert_eq!(
+            approve_speaker(&request, &admin_token, &sub_id, json!({}))
+                .await
+                .status,
+            200
+        );
+        let spk_code = ticket(&request, &spk_token, &spk_part).await.body["ticket_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            check_in(&request, &admin_token, &event, &spk_code)
+                .await
+                .status,
+            201
+        );
+        let withdrawn = reply(
+            request
+                .post(&format!("/api/v1/me/speaker-submissions/{sub_id}/withdraw"))
+                .with_session(&spk_token)
+                .await,
+        )
+        .await;
+        assert_eq!(withdrawn.status, 409, "{}", withdrawn.raw);
+        assert_eq!(withdrawn.code(), "attendee_already_checked_in");
+        assert_eq!(part(&ctx, &spk_part).await.status, "approved");
+        assert_eq!(approved_speakers(&ctx, &event).await, 1);
+    })
+    .await;
+}
+
 /// CR-S8: revoking an approved speaker does not bring the cancelled attendee row back.
 #[tokio::test]
 #[serial]

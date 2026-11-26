@@ -1,8 +1,10 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CalendarDays, CalendarPlus, List, RotateCcw, Search } from 'lucide-react';
 import { apiFetch, buildPublicCalendarFeedUrl } from '@/lib/api';
 import { eventDateKey } from '@/lib/eventFormat';
+import { normalizeCalendarSearchQuery } from '@/lib/eventCalendar';
+import { hasMinSearchTermLength, replaceControlCharsWithSpace } from '@/lib/search';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 import type { EventSeriesSummaryView, EventSummaryView, ListResponse, LocationType } from '@/types/api';
 import { Input } from '@/components/ui/Input';
@@ -22,6 +24,25 @@ type MonthFilter = string;
 const MONTHS_AHEAD = 6;
 const MONTHS_BACK = 12;
 const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+const LIST_PAGE_SIZE = 100;
+/** A `?page=N` deep link loads at most this many pages at once; Load more then adds one page per click. */
+const MAX_DEEP_LINK_PAGES = 3;
+/** Wait for typing to pause before asking the API (each change would otherwise be one request). */
+const SEARCH_DEBOUNCE_MS = 300;
+
+interface LoadedList {
+  key: string;
+  /** Rows of each loaded page in order: `pages[0]` is page 1. Kept so Back/Forward need no refetch. */
+  pages: EventSummaryView[][];
+  meta: ListResponse<EventSummaryView>['meta'] | null;
+  loadedPages: number;
+}
+
+/** The `q` sent to the API: no control characters, at most 100 code points, empty when too short. */
+function apiSearchQuery(raw: string): string {
+  const normalized = normalizeCalendarSearchQuery(replaceControlCharsWithSpace(raw));
+  return hasMinSearchTermLength(normalized) ? normalized : '';
+}
 
 const locationOptions: Array<{ value: '' | LocationType; label: string }> = [
   { value: '', label: 'All formats' },
@@ -75,7 +96,7 @@ export function EventsDiscoveryPage() {
   const view: DiscoveryView = searchParams.get('view') === 'calendar' ? 'calendar' : 'list';
   useDocumentTitle(view === 'calendar' ? 'Event calendar' : 'Browse events');
   const month = parseMonth(searchParams);
-  const page = Math.max(1, Number(searchParams.get('page') || '1') || 1);
+  const page = Math.max(1, Math.floor(Number(searchParams.get('page') || '1')) || 1);
   const search = searchParams.get('q') || '';
   const locationFilter = (['in_person', 'online', 'hybrid'] as const).includes(searchParams.get('location_type') as LocationType)
     ? searchParams.get('location_type') as LocationType
@@ -85,37 +106,68 @@ export function EventsDiscoveryPage() {
   const seriesFilter = searchParams.get('series') || '';
   const tagFilter = searchParams.get('tag') || '';
 
-  const [events, setEvents] = useState<EventSummaryView[]>([]);
-  const [meta, setMeta] = useState<ListResponse<EventSummaryView>['meta'] | null>(null);
+  const [list, setList] = useState<LoadedList | null>(null);
+  const listRef = useRef<LoadedList | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
   const [feedCopied, setFeedCopied] = useState(false);
+  const searchQuery = apiSearchQuery(search);
+  const [apiQuery, setApiQuery] = useState(searchQuery);
 
   useEffect(() => {
-    if (view === 'calendar') return;
+    if (searchQuery === apiQuery) return undefined;
+    const timer = window.setTimeout(() => setApiQuery(searchQuery), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [apiQuery, searchQuery]);
+
+  // BUG-05: the API does the (diacritic-insensitive) search; pages are fetched one after another
+  // and appended, so Load more costs one request and a `?page=N` link at most MAX_DEEP_LINK_PAGES.
+  useEffect(() => {
+    if (view === 'calendar') return undefined;
+    const key = `${apiQuery}\u0000${retry}`;
+    const current = listRef.current?.key === key ? listRef.current : null;
+    const start = current?.loadedPages ?? 0;
+    const target = Math.min(page, Math.max(start + 1, MAX_DEEP_LINK_PAGES));
+    if (current && (start >= target || (current.meta && current.meta.page >= current.meta.total_pages))) {
+      // Nothing to fetch (for example back from the calendar); make sure no spinner is left over.
+      let active = true;
+      Promise.resolve().then(() => { if (active) setLoading(false); });
+      return () => { active = false; };
+    }
     const controller = new AbortController();
     Promise.resolve()
-      .then(() => {
-        if (controller.signal.aborted) return null;
+      .then(async () => {
+        if (controller.signal.aborted) return;
         setLoading(true);
         setError(false);
-        return Promise.all(Array.from({ length: page }, (_, index) =>
-          apiFetch<ListResponse<EventSummaryView>>('/api/v1/events', {
+        let state: LoadedList = current ?? { key, pages: [], meta: null, loadedPages: 0 };
+        if (!current) {
+          listRef.current = state;
+          setList(state);
+        }
+        for (let next = start + 1; next <= target; next += 1) {
+          const response = await apiFetch<ListResponse<EventSummaryView>>('/api/v1/events', {
             query: {
               status: 'all',
-              page: index + 1,
-              page_size: 100,
+              page: next,
+              page_size: LIST_PAGE_SIZE,
               sort: '-starts_at',
+              q: apiQuery || undefined,
             },
             signal: controller.signal,
-          }),
-        ));
-      })
-      .then((responses) => {
-        if (!responses || controller.signal.aborted) return;
-        setEvents(responses.flatMap((response) => response.data));
-        setMeta(responses.at(-1)?.meta ?? null);
+          });
+          if (controller.signal.aborted) return;
+          state = {
+            key,
+            pages: [...state.pages, response.data],
+            meta: response.meta,
+            loadedPages: next,
+          };
+          listRef.current = state;
+          setList(state);
+          if (response.meta.page >= response.meta.total_pages) break;
+        }
       })
       .catch((reason: unknown) => {
         if (!(reason instanceof DOMException && reason.name === 'AbortError')) setError(true);
@@ -124,7 +176,28 @@ export function EventsDiscoveryPage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [page, retry, view]);
+  }, [apiQuery, page, retry, view]);
+
+  // Show only up to the page in the URL, so Back to a smaller `page` shows fewer rows (cached pages
+  // beyond it come back on Forward without a new request).
+  const shownPages = Math.min(page, list?.loadedPages ?? 0);
+  const events = useMemo(() => {
+    const seen = new Set<string>();
+    const rows: EventSummaryView[] = [];
+    for (const pageRows of list?.pages.slice(0, shownPages) ?? []) {
+      for (const item of pageRows) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          rows.push(item);
+        }
+      }
+    }
+    return rows;
+  }, [list, shownPages]);
+  const meta = list?.meta ?? null;
+  const loadedPages = shownPages;
+  const hasMorePages = Boolean(meta && shownPages < meta.total_pages);
+  const searchPending = searchQuery !== apiQuery;
 
   const seriesOptions = useMemo(() => {
     const bySlug = new Map<string, EventSeriesSummaryView>();
@@ -136,36 +209,22 @@ export function EventsDiscoveryPage() {
     return Array.from(bySlug.values()).sort((a, b) => a.title.localeCompare(b.title));
   }, [events]);
 
-  const visibleEvents = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase('en-US');
-    return events.filter((event) => {
-      if (month && !eventDateKey(event.starts_at).startsWith(month)) return false;
-      if (cfpOnly && !event.speaker_application_window.is_open) return false;
-      if (locationFilter && event.location.type !== locationFilter) return false;
-      if (availableOnly && !event.registration_window?.is_open) return false;
-      if (seriesFilter && event.series?.id !== seriesFilter && event.series?.slug !== seriesFilter) {
-        return false;
-      }
-      if (
-        tagFilter &&
-        !(event.topic_tags ?? []).some((t) => t.toLocaleLowerCase('en-US') === tagFilter.toLocaleLowerCase('en-US'))
-      ) {
-        return false;
-      }
-      if (!query) return true;
-      const searchable = [
-        event.title,
-        event.location.venue_name,
-        event.location.venue_address,
-        event.series?.title,
-        ...(event.topic_tags ?? []),
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLocaleLowerCase('en-US');
-      return searchable.includes(query);
-    });
-  }, [availableOnly, cfpOnly, events, locationFilter, month, search, seriesFilter, tagFilter]);
+  const visibleEvents = useMemo(() => events.filter((event) => {
+    if (month && !eventDateKey(event.starts_at).startsWith(month)) return false;
+    if (cfpOnly && !event.speaker_application_window.is_open) return false;
+    if (locationFilter && event.location.type !== locationFilter) return false;
+    if (availableOnly && !event.registration_window?.is_open) return false;
+    if (seriesFilter && event.series?.id !== seriesFilter && event.series?.slug !== seriesFilter) {
+      return false;
+    }
+    if (
+      tagFilter &&
+      !(event.topic_tags ?? []).some((t) => t.toLocaleLowerCase('en-US') === tagFilter.toLocaleLowerCase('en-US'))
+    ) {
+      return false;
+    }
+    return true;
+  }), [availableOnly, cfpOnly, events, locationFilter, month, seriesFilter, tagFilter]);
 
   const updateParams = (
     updates: Record<string, string | null>,
@@ -353,31 +412,37 @@ export function EventsDiscoveryPage() {
                 <RotateCcw className="size-ext-16" aria-hidden="true" /> Reload
               </Button>
             </div>
-          ) : loading && events.length === 0 ? (
+          ) : (loading || searchPending) && events.length === 0 ? (
             <ListSkeleton />
-          ) : visibleEvents.length === 0 ? (
-            <div role="status" aria-live="polite" className="rounded-md border border-solid border-border-hairline bg-surface-base p-5 shadow-card">
-              <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
-                {hasFilters ? 'No matching events' : 'No events yet'}
-              </h2>
-              <p className="ui-m-0 ui-mt-2 ui-mb-ext-16 text-sm text-text-muted">
-                {hasFilters ? 'Clear the filters to see all events' : 'New meetings will appear here'}
-              </p>
-              {hasFilters ? <Button variant="outline" onClick={clearFilters}>Clear filters</Button> : null}
-            </div>
           ) : (
             <>
-              <p role="status" aria-live="polite" className="ui-m-0 ui-mb-ext-16 text-xs text-text-muted">
-                Showing {visibleEvents.length.toLocaleString('en-US')} events
-              </p>
-              <DateGroupedEventList
-                events={visibleEvents}
-                headingLevel={2}
-                sortDirection="upcoming-first"
-              />
-              {meta && meta.page < meta.total_pages ? (
+              {visibleEvents.length === 0 ? (
+                <div role="status" aria-live="polite" className="rounded-md border border-solid border-border-hairline bg-surface-base p-5 shadow-card">
+                  <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
+                    {hasFilters ? 'No matching events' : 'No events yet'}
+                  </h2>
+                  <p className="ui-m-0 ui-mt-2 ui-mb-ext-16 text-sm text-text-muted">
+                    {hasMorePages
+                      ? 'No matches among the events loaded so far. Load more to keep looking.'
+                      : hasFilters ? 'Clear the filters to see all events' : 'New meetings will appear here'}
+                  </p>
+                  {hasFilters ? <Button variant="outline" onClick={clearFilters}>Clear filters</Button> : null}
+                </div>
+              ) : (
+                <>
+                  <p role="status" aria-live="polite" className="ui-m-0 ui-mb-ext-16 text-xs text-text-muted">
+                    Showing {visibleEvents.length.toLocaleString('en-US')} events
+                  </p>
+                  <DateGroupedEventList
+                    events={visibleEvents}
+                    headingLevel={2}
+                    sortDirection="upcoming-first"
+                  />
+                </>
+              )}
+              {hasMorePages ? (
                 <div className="grid place-items-center pt-7">
-                  <Button loading={loading} onClick={() => updateParams({ page: String(page + 1) })}>Load more events</Button>
+                  <Button loading={loading} onClick={() => updateParams({ page: String(loadedPages + 1) })}>Load more events</Button>
                 </div>
               ) : null}
             </>

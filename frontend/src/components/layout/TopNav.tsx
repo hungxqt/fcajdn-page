@@ -2,6 +2,7 @@ import { Award, LogOut, Menu, QrCode, Shield, Ticket, UserRound } from 'lucide-r
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { cn } from '@/lib/utils';
+import { authReturnPathFor, withNextParam } from '@/lib/redirect';
 import { Button, buttonVariants } from '@/components/ui/Button';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import {
@@ -46,6 +47,10 @@ export function TopNav() {
   const location = useLocation();
   const navigate = useNavigate();
   const inAdminArea = isAdmin && location.pathname.startsWith('/admin');
+  // Guests come back to the page they were on after signing in or creating an account.
+  const guestReturnPath = authReturnPathFor(location.pathname, location.search);
+  const signInTo = withNextParam('/login', guestReturnPath);
+  const registerTo = withNextParam('/register', guestReturnPath);
 
   const handleLogout = () => {
     void logout().finally(() => {
@@ -163,13 +168,13 @@ export function TopNav() {
           ) : (
             <>
               <Link
-                to="/login"
+                to={signInTo}
                 data-slot="topnav-link"
                 className="ui-inline-flex h-control-sm ui-items-center ui-justify-center rounded-md px-3 ui-text-sm font-medium text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
               >
                 Sign in
               </Link>
-              <Link to="/register" data-slot="button" className={buttonVariants({ variant: 'primary', size: 'sm' })}>
+              <Link to={registerTo} data-slot="button" className={buttonVariants({ variant: 'primary', size: 'sm' })}>
                 Create account
               </Link>
             </>
@@ -277,12 +282,12 @@ export function TopNav() {
                 ) : (
                   <div className="mt-4 flex flex-col gap-2 border-0 border-t border-solid border-border-hairline pt-4">
                     <SheetClose asChild>
-                      <Link to="/login" data-slot="button" className={cn(buttonVariants({ variant: 'secondary' }), 'w-full')}>
+                      <Link to={signInTo} data-slot="button" className={cn(buttonVariants({ variant: 'secondary' }), 'w-full')}>
                         Sign in
                       </Link>
                     </SheetClose>
                     <SheetClose asChild>
-                      <Link to="/register" data-slot="button" className={cn(buttonVariants({ variant: 'primary' }), 'w-full')}>
+                      <Link to={registerTo} data-slot="button" className={cn(buttonVariants({ variant: 'primary' }), 'w-full')}>
                         Create account
                       </Link>
                     </SheetClose>

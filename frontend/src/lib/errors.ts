@@ -35,6 +35,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   registration_window_closed: 'The registration deadline has passed.',
   cancellation_window_closed: 'The cancellation deadline for this event has passed.',
   withdrawal_window_closed: 'Applications cannot be withdrawn after the event starts.',
+  attendee_already_checked_in: 'You have already checked in, so this participation can no longer be canceled.',
   already_registered: 'You are already registered for this event.',
   already_applied: 'Your registration application is already pending review.',
   registration_revoked: 'Your registration for this event was revoked by an organizer and cannot be re-submitted.',

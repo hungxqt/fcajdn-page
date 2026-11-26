@@ -17,9 +17,14 @@ const MISSING_FIELD_LABELS: Record<string, string> = {
   job_title: 'Job title',
 };
 
+/** Human-readable names of profile field codes (`missing_fields` of the API or of `user.profile`). */
+export function missingProfileLabels(fields: readonly string[]): string[] {
+  return fields.map((field) => MISSING_FIELD_LABELS[field] ?? field);
+}
+
 /** Human-readable names of the profile items listed in `errors.missing_fields` of a `profile_incomplete` error. */
 export function missingProfileItems(error: ApiError): string[] {
   const raw = error.errors?.missing_fields;
   if (!Array.isArray(raw)) return [];
-  return raw.filter((field): field is string => typeof field === 'string').map((field) => MISSING_FIELD_LABELS[field] ?? field);
+  return missingProfileLabels(raw.filter((field): field is string => typeof field === 'string'));
 }

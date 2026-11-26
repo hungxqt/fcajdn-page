@@ -10,7 +10,6 @@ import { EventBannerImage } from '../../components/events/EventBannerImage';
 import { EventLiveInteractionSection } from '../../components/events/EventLiveInteractionSection';
 import { EventVenueMapSection } from '../../components/events/EventVenueMapSection';
 import { EventParticipationSidebar } from '../../components/events/EventParticipationSidebar';
-import { ParticipationModal } from '../../components/events/ParticipationModal';
 import { ProgramTab } from '../../components/events/ProgramTab';
 import { RegistrationApplicationModal } from '../../components/events/RegistrationApplicationModal';
 import { SpeakerCard } from '../../components/events/SpeakerCard';
@@ -21,10 +20,22 @@ import { useAuth } from '../../context/AuthContext';
 import { ApiError, apiFetch, listEventAnnouncements } from '../../lib/api';
 import { downloadEventIcs } from '../../lib/calendarIcs';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
-import { isProfileIncompleteError, missingProfileItems, profileRedirectPath } from '../../lib/profile';
+import { isProfileIncompleteError, missingProfileItems, missingProfileLabels, profileRedirectPath } from '../../lib/profile';
+import { loginPath } from '../../lib/redirect';
+import { clearRegistrationDraft } from '../../lib/registrationDraft';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { RESOURCE_URL_MAX_LENGTH, toSafeHttpsHref } from '../../lib/validation';
 import type { AgendaItemView, EventView, IntakeAnswerInput, ListResponse, ParticipantAnnouncementView, PublicProgramItemView, RegistrationView } from '../../types/api';
+
+/** Upper bound of one `setTimeout` (2^31 - 1 ms). */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+/** The event page with `apply=1`, so coming back from the profile page reopens the registration form. */
+function resumeApplyPath(pathname: string, search: string): string {
+  const params = new URLSearchParams(search);
+  params.set('apply', '1');
+  return `${pathname}?${params.toString()}`;
+}
 
 export function EventDetailPage() {
   const { eventId } = useParams<{ eventId: string }>();
@@ -45,7 +56,6 @@ export function EventDetailPage() {
   const [downloadingIcs, setDownloadingIcs] = useState(false);
   const downloadingIcsRef = useRef(false);
   const icsAbortRef = useRef<AbortController | null>(null);
-  const [participationModalOpen, setParticipationModalOpen] = useState(false);
   const [applyModalOpen, setApplyModalOpen] = useState(false);
   const [applyFormError, setApplyFormError] = useState<string | null>(null);
   const [applyFieldErrors, setApplyFieldErrors] = useState<Record<string, string>>({});
@@ -123,6 +133,29 @@ export function EventDetailPage() {
 
   useEffect(() => () => icsAbortRef.current?.abort(), []);
 
+  // `nowMs` decides cancel, registration and feedback state. Re-read the clock once when the next
+  // time boundary passes (one timer, no polling) and whenever the tab becomes visible again.
+  const nextBoundaryMs = event
+    ? [event.registration_closes_at, event.starts_at, event.ends_at]
+      .map((iso) => (iso ? new Date(iso).getTime() : Number.NaN))
+      .filter((ms) => Number.isFinite(ms) && ms > nowMs)
+      .sort((a, b) => a - b)[0] ?? null
+    : null;
+  useEffect(() => {
+    if (nextBoundaryMs === null) return undefined;
+    // Browsers cap timeouts at ~24.8 days; a longer wait re-arms from the refreshed clock.
+    const delay = Math.min(Math.max(0, nextBoundaryMs - Date.now()) + 50, MAX_TIMER_DELAY_MS);
+    const timer = window.setTimeout(() => setNowMs(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [nextBoundaryMs]);
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'hidden') setNowMs(Date.now());
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
+
   const loadEvent = useCallback(async () => {
     if (!eventId) return;
     const requestId = ++loadReqIdRef.current;
@@ -188,10 +221,32 @@ export function EventDetailPage() {
     finally { downloadingIcsRef.current = false; setDownloadingIcs(false); if (icsAbortRef.current === controller) icsAbortRef.current = null; }
   };
 
-  const openApplyModal = () => {
-    setParticipationModalOpen(false); setApplyFormError(null); setApplyMissingProfile(null);
+  const openApplyModal = useCallback(() => {
+    // 3.1 · 3: show what the profile is missing as soon as the form opens, not after submitting.
+    const profile = user?.profile;
+    const missing = profile && !profile.complete && profile.missing_fields.length > 0
+      ? missingProfileLabels(profile.missing_fields)
+      : null;
+    setApplyFormError(null); setApplyMissingProfile(missing);
     setApplyFieldErrors({}); setActionError(null); setActionSuccess(null); setApplyModalOpen(true);
-  };
+  }, [user]);
+
+  // Back from the profile page (`?apply=1`): reopen the form with the saved draft, once.
+  const resumeApply = new URLSearchParams(location.search).get('apply') === '1';
+  const resumeReady = Boolean(resumeApply && event && user);
+  useEffect(() => {
+    if (!resumeReady) return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      const params = new URLSearchParams(location.search);
+      params.delete('apply');
+      const query = params.toString();
+      navigate({ pathname: location.pathname, search: query ? `?${query}` : '', hash: location.hash }, { replace: true });
+      openApplyModal();
+    });
+    return () => { active = false; };
+  }, [resumeReady, location.pathname, location.search, location.hash, navigate, openApplyModal]);
 
   const handleApplyAttendee = async ({
     reason,
@@ -207,6 +262,7 @@ export function EventDetailPage() {
         method: 'POST',
         body: answers.length > 0 ? { reason, answers } : { reason },
       });
+      if (user) clearRegistrationDraft(user.id, event.id);
       setApplyModalOpen(false);
       setActionSuccess('Application submitted for admin review.');
       await loadEvent();
@@ -277,6 +333,14 @@ export function EventDetailPage() {
     safeEventRecordingHref || event.recap_markdown?.trim() || resourceTalks.length > 0,
   );
 
+  const eventPath = `${location.pathname}${location.search}`;
+  const eventStarted = new Date(event.starts_at).getTime() <= nowMs;
+  const attendeeCheckedIn = Boolean(attendeeParticipation?.checked_in);
+  // Cancel is offered only on a published event, before it starts, and before check-in (UX-01, BUG-03).
+  const canCancelAttendee = isPublished && !eventStarted && !attendeeCheckedIn;
+  const speakerApproved = speakerParticipation?.status === 'approved';
+  const ticketPath = `/me/events/${encodeURIComponent(event.id)}#ticket`;
+
   const mobileStatus = attendeeParticipation?.status === 'pending'
     ? 'Attendee application pending'
     : attendeeParticipation?.status === 'revoked'
@@ -286,13 +350,25 @@ export function EventDetailPage() {
         : speakerParticipation
           ? `Speaker proposal: ${speakerParticipation.status}`
           : attendeeParticipation?.status === 'registered'
-            ? 'Attendee approved'
-            : 'Choose a role';
-  const mobileAction = canAttend && speakerParticipation?.status !== 'approved'
-    ? <Button size="lg" onClick={openApplyModal}>{attendeeParticipation?.status === 'rejected' ? 'Apply again' : 'Register to attend'}</Button>
-    : canSpeak
-      ? <Button asChild size="lg"><Link to={`/events/${event.id}/apply`}>Submit a speaker proposal</Link></Button>
-      : <Button size="lg" disabled aria-disabled="true">{mobileStatus}</Button>;
+            ? attendeeCheckedIn ? 'Checked in' : 'Attendee approved'
+            : !user && canAttend
+              ? 'Sign in to register'
+              : 'Choose a role';
+  // One primary action, in the order a guest or participant needs it (UX-01):
+  // ticket, then register (guests sign in first, BUG-01), then speaker proposal (signed-in, not yet a speaker).
+  const mobileAction = hasConfirmedAttendee
+    ? <Button asChild size="lg"><Link to={ticketPath}>View ticket</Link></Button>
+    : speakerApproved && speakerParticipation?.submission_id
+      ? <Button asChild size="lg"><Link to={`/me/submissions/${encodeURIComponent(speakerParticipation.submission_id)}`}>View speaker ticket</Link></Button>
+      : canAttend && !speakerApproved
+        ? user
+          ? <Button size="lg" onClick={openApplyModal}>{attendeeParticipation?.status === 'rejected' ? 'Apply again' : 'Register to attend'}</Button>
+          : <Button asChild size="lg"><Link to={loginPath(eventPath)}>Register to attend</Link></Button>
+        : canSpeak && user && !attendeeParticipation
+          ? <Button asChild size="lg"><Link to={`/events/${event.id}/apply`}>Submit a speaker proposal</Link></Button>
+          : !user && canSpeak
+            ? <Button asChild size="lg"><Link to={loginPath(eventPath)}>Sign in to participate</Link></Button>
+            : <Button size="lg" disabled aria-disabled="true">{mobileStatus}</Button>;
 
   return (
     <div
@@ -333,8 +409,8 @@ export function EventDetailPage() {
 
       <div className="col-span-4 md:col-span-3 md:col-start-6 md:row-span-6 md:row-start-1 lg:col-span-5 lg:col-start-8">
         <EventParticipationSidebar
-          event={event} user={user} locationPathWithSearch={`${location.pathname}${location.search}`}
-          canExportIcs={canExportIcs} downloadingIcs={downloadingIcs} isPublished={isPublished}
+          event={event} user={user} locationPathWithSearch={eventPath}
+          canExportIcs={canExportIcs} downloadingIcs={downloadingIcs} canCancel={canCancelAttendee}
           canAttend={canAttend} canSpeak={canSpeak} actionBusy={actionBusy}
           attendee={attendeeParticipation} speaker={speakerParticipation} lastClosedReg={lastClosedReg}
           onDownloadIcs={handleDownloadIcs} onOpenApplyModal={openApplyModal}
@@ -462,8 +538,7 @@ export function EventDetailPage() {
       </div>
 
       <StickyRegisterBar status={mobileStatus}>{mobileAction}</StickyRegisterBar>
-      <ParticipationModal open={participationModalOpen} eventTitle={event.title} canAttend={canAttend} canSpeak={canSpeak} registering={actionBusy} onClose={() => setParticipationModalOpen(false)} onRegisterAttendee={openApplyModal} onGoApplySpeaker={() => { setParticipationModalOpen(false); navigate(`/events/${event.id}/apply`); }} />
-      {applyModalOpen && user ? <RegistrationApplicationModal open={applyModalOpen} eventTitle={event.title} user={user} questions={event.intake_questions ?? []} isReapply={Boolean(attendeeParticipation?.status === 'rejected' || lastClosedReg?.status === 'cancelled' || lastClosedReg?.status === 'rejected')} submitting={actionBusy} formError={applyFormError} fieldErrors={applyFieldErrors} missingProfileItems={applyMissingProfile} onUpdateProfile={() => navigate(profileRedirectPath(`${location.pathname}${location.search}`))} onClose={() => setApplyModalOpen(false)} onSubmit={handleApplyAttendee} /> : null}
+      {applyModalOpen && user ? <RegistrationApplicationModal key={user.id} open={applyModalOpen} eventTitle={event.title} user={user} questions={event.intake_questions ?? []} draftKey={event.id} isReapply={Boolean(attendeeParticipation?.status === 'rejected' || lastClosedReg?.status === 'cancelled' || lastClosedReg?.status === 'rejected')} submitting={actionBusy} formError={applyFormError} fieldErrors={applyFieldErrors} missingProfileItems={applyMissingProfile} onUpdateProfile={() => navigate(profileRedirectPath(resumeApplyPath(location.pathname, location.search)))} onClose={() => setApplyModalOpen(false)} onSubmit={handleApplyAttendee} /> : null}
       <CancelParticipationModal open={cancelConfirmOpen} eventTitle={event.title} busy={actionBusy} mode={attendeeParticipation?.status === 'registered' ? 'registered' : 'pending'} onClose={() => setCancelConfirmOpen(false)} onConfirm={handleCancelRegistration} />
     </div>
   );

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { EventSummaryView, ListResponse } from '../../types/api';
 import { HomePage } from './HomePage';
@@ -53,6 +53,23 @@ describe('HomePage', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const upcomingUrl = new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost');
     expect(upcomingUrl.searchParams.get('page_size')).toBe('4');
+  });
+
+  it('UX-06: the featured card uses the event cover and falls back to the default artwork', async () => {
+    const withBanner = { ...event(), banner: { id: 'b1', url: '/api/v1/events/event-1/banner/b1', content_type: 'image/webp', width: 1280, height: 720, size_bytes: 1000, updated_at: '2026-11-01T00:00:00Z' } };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify(list([withBanner], 1)), { status: 200 }));
+    const view = render(<MemoryRouter><HomePage /></MemoryRouter>);
+    await screen.findByRole('heading', { level: 3, name: 'Cloud Day Đà Nẵng' });
+    const img = view.container.querySelector('[data-slot="featured-meeting-media"] img') as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe('/api/v1/events/event-1/banner/b1');
+    fireEvent.error(img);
+    expect(view.container.querySelector('[data-slot="featured-meeting-media"] img')?.getAttribute('src')).toBe('/media/featured-event.png');
+    view.unmount();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify(list([event()], 1)), { status: 200 }));
+    const plain = render(<MemoryRouter><HomePage /></MemoryRouter>);
+    await screen.findByRole('heading', { level: 3, name: 'Cloud Day Đà Nẵng' });
+    expect(plain.container.querySelector('[data-slot="featured-meeting-media"] img')?.getAttribute('src')).toBe('/media/featured-event.png');
   });
 
   it('uses the specified empty and error copy', async () => {

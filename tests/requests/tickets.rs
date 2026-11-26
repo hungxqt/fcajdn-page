@@ -291,12 +291,30 @@ async fn owner_ticket_live_ineligible_reasons_and_historical_checked_in_at() {
             .unwrap()
             .to_string();
 
-        // Cancel reg1 -> reg1's ticket stays viewable by owner with `ineligible` / `participation_ineligible` AND `checked_in_at`!
+        // A checked-in attendee cannot cancel (BUG-03): `409 attendee_already_checked_in`.
         let cancel_resp = request
             .post(&format!("/api/v1/me/registrations/{reg1_id}/cancel"))
             .with_session(&u_token)
             .await;
-        assert_eq!(cancel_resp.status_code(), 200);
+        assert_eq!(cancel_resp.status_code(), 409);
+        assert_eq!(
+            json_body(&cancel_resp.text())["error"],
+            "attendee_already_checked_in"
+        );
+        // Legacy rows cancelled before that rule: reg1's ticket stays viewable by owner with
+        // `ineligible` / `participation_ineligible` AND `checked_in_at`!
+        execute(
+            &ctx,
+            "UPDATE event_participations SET status = 'cancelled', cancelled_at = now(), cancelled_from_status = 'registered', cancelled_by = 'user' WHERE pid = $1::uuid",
+            vec![reg1_id.clone().into()],
+        )
+        .await;
+        execute(
+            &ctx,
+            "UPDATE events SET registered_count = registered_count - 1 WHERE id = $1",
+            vec![ev.id.into()],
+        )
+        .await;
 
         let t1_after_cancel = json_body(
             &request
