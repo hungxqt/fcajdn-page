@@ -88,6 +88,30 @@ describe('apiFetch HttpOnly cookie, CSRF & resilient transport handling', () => 
     expect(window.localStorage.getItem('eventhub_access_token')).toBeNull();
   });
 
+  it.each([200, 422])('honors caller cancellation during a %s response body', async (status) => {
+    const caller = new AbortController();
+    const response = new Response(null, { status });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(response);
+    let bodyStarted!: () => void;
+    const readingBody = new Promise<void>((resolve) => { bodyStarted = resolve; });
+    vi.spyOn(response, 'text').mockImplementation(() => {
+      const signal = fetchMock.mock.calls[0][1]?.signal;
+      bodyStarted();
+      if (!signal) throw new Error('Expected a request abort signal');
+      return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+    });
+
+    const pending = apiFetch('/api/v1/events', { signal: caller.signal, retryOnTransient: false });
+    const settled = pending.catch((error: unknown) => error);
+    await readingBody;
+    caller.abort();
+
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(await settled).toMatchObject({ name: 'AbortError' });
+  });
+
   it('fetches CSRF token once for mutations and attaches X-CSRF-Token header', async () => {
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')

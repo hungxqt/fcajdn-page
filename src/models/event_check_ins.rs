@@ -5,7 +5,7 @@
 //! or `speaker_submissions` `FOR UPDATE`) -> `users FOR SHARE` (participant + admin, sorted by
 //! ascending `id` and deduplicated when identical) -> leaf `event_check_ins` insert.
 
-use std::{collections::HashMap, str::FromStr};
+use std::collections::HashMap;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use loco_rs::{controller::views::pagination::PagerMeta, model::query::PageResponse};
@@ -17,6 +17,7 @@ use sea_orm::{
 pub use super::_entities::event_check_ins::{self, ActiveModel, Column, Entity, Model};
 use super::{
     _entities::{event_participations, speaker_submissions},
+    admin_audit_logs::{AuditPayload, Model as AuditModel},
     attendee_applications::Model as AttendeeAppModel,
     event_participations::ParticipationType,
     event_tickets::{
@@ -30,8 +31,13 @@ use super::{
 use crate::{
     authz::{AccountStatus, Actor, Role},
     errors::AppError,
-    extractors::listing::{reject_cursor_with_explicit_page, CursorScope, TimeIdCursor},
-    services::{begin_locking_tx, fetch_cursor_page, participation::sorted_unique_pair},
+    extractors::listing::{
+        parse_vn_search_patterns, reject_cursor_with_explicit_page, CursorScope, TimeIdCursor,
+    },
+    services::{
+        begin_locking_tx, email_notifications::mask_email, fetch_cursor_page,
+        participation::sorted_unique_pair,
+    },
     views::common::{CursorPageMeta, ListMeta},
 };
 
@@ -40,11 +46,39 @@ pub type EventCheckIns = Entity;
 /// Default page size for `GET /api/v1/admin/events/{event_id}/check-ins` (API-72).
 pub const CHECK_IN_DEFAULT_PAGE_SIZE: u64 = 20;
 
-/// Provenance recorded on an attendance row (`qr` or `manual`).
+#[derive(FromQueryResult)]
+pub struct CheckInGuestRow {
+    pub id: Uuid,
+    pub name: String,
+    pub email: String,
+    pub participation_type: String,
+    pub status: String,
+    pub checked_in_at: Option<DateTimeWithTimeZone>,
+    user_id: i64,
+    user_status: String,
+    ticket_active: bool,
+}
+
+enum AdmissionTarget<'a> {
+    TicketCode(&'a str),
+    Participation(Uuid),
+}
+
+impl AdmissionTarget<'_> {
+    const fn missing(&self) -> AppError {
+        match self {
+            Self::TicketCode(_) => AppError::TicketNotFound,
+            Self::Participation(_) => AppError::NotFound,
+        }
+    }
+}
+
+/// Provenance recorded on an attendance row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckInMethod {
     Qr,
     Manual,
+    ManualSearch,
 }
 
 impl CheckInMethod {
@@ -53,20 +87,17 @@ impl CheckInMethod {
         match self {
             Self::Qr => "qr",
             Self::Manual => "manual",
+            Self::ManualSearch => "manual_search",
         }
     }
-}
 
-impl FromStr for CheckInMethod {
-    type Err = AppError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "qr" => Ok(Self::Qr),
-            "manual" => Ok(Self::Manual),
-            other => Err(AppError::Internal(format!(
-                "unknown check_in method in database: {other}"
-            ))),
+    /// Read stored provenance without failing history or duplicate receipts for an unfamiliar method.
+    #[must_use]
+    pub fn from_stored(method: &str) -> Self {
+        match method {
+            "qr" => Self::Qr,
+            "manual_search" => Self::ManualSearch,
+            _ => Self::Manual,
         }
     }
 }
@@ -127,6 +158,15 @@ pub struct CheckInSummary {
     pub checked_in_total: i64,
     pub checked_in_attendees: i64,
     pub checked_in_speakers: i64,
+}
+
+/// Gate progress within the current roster, grouped by guest and speaker roles.
+#[derive(Debug, FromQueryResult)]
+pub struct CheckInProgress {
+    pub checked_in_attendees: i64,
+    pub confirmed_attendees: i64,
+    pub checked_in_speakers: i64,
+    pub approved_speakers: i64,
 }
 
 /// Default page size for `GET /api/v1/admin/users/{id}/attendance` (API-77).
@@ -563,9 +603,58 @@ impl Model {
             actor,
             actor_token_version,
             event_pid,
-            ticket_code,
+            AdmissionTarget::TicketCode(ticket_code),
             method,
             now,
+            false,
+        )
+        .await
+    }
+
+    /// Authorize the caller and check for a participation in this event without taking row locks.
+    ///
+    /// # Errors
+    /// Propagates authorization or database errors.
+    pub async fn precheck_participation_exists_unlocked(
+        db: &DatabaseConnection,
+        actor: &Actor,
+        actor_token_version: i32,
+        event_pid: Uuid,
+        participation_pid: Uuid,
+    ) -> Result<bool, AppError> {
+        let event =
+            Self::authorize_event_check_in_caller(db, actor, actor_token_version, event_pid)
+                .await?;
+        let participation = event_participations::Entity::find()
+            .select_only()
+            .column(event_participations::Column::Id)
+            .filter(event_participations::Column::Pid.eq(participation_pid))
+            .filter(event_participations::Column::EventId.eq(event.id))
+            .into_tuple::<i64>()
+            .one(db)
+            .await?;
+        Ok(participation.is_some())
+    }
+
+    /// Admit an event guest identified by participation PID through the same transaction as ticket check-in.
+    ///
+    /// # Errors
+    /// Returns an authorization, eligibility, window, or database error when admission fails.
+    pub async fn admit_participation_for_view(
+        db: &DatabaseConnection,
+        actor: &Actor,
+        actor_token_version: i32,
+        event_pid: Uuid,
+        participation_pid: Uuid,
+    ) -> Result<AdmitReceipt, AppError> {
+        Self::admit_single_at(
+            db,
+            actor,
+            actor_token_version,
+            event_pid,
+            AdmissionTarget::Participation(participation_pid),
+            CheckInMethod::ManualSearch,
+            Utc::now(),
             false,
         )
         .await
@@ -577,7 +666,7 @@ impl Model {
         actor: &Actor,
         actor_token_version: i32,
         event_pid: Uuid,
-        ticket_code: &str,
+        target: AdmissionTarget<'_>,
         method: CheckInMethod,
         now: DateTime<Utc>,
         allow_completed_during_sync: bool,
@@ -598,7 +687,9 @@ impl Model {
         {
             return Err(AppError::Forbidden);
         }
-        ensure_canonical_ticket_code(ticket_code)?;
+        if let AdmissionTarget::TicketCode(code) = target {
+            ensure_canonical_ticket_code(code)?;
+        }
 
         // 2. Begin locking transaction (`SET LOCAL lock_timeout = '3s'`).
         let tx = begin_locking_tx(db).await?;
@@ -611,21 +702,31 @@ impl Model {
             return Err(AppError::NotFound);
         }
 
-        let target_opt = event_tickets::Entity::find()
-            .filter(event_tickets::Column::TicketCode.eq(ticket_code))
-            .find_also_related(event_participations::Entity)
-            .one(&tx)
-            .await?
-            .and_then(|(t, p)| {
-                p.filter(|part| part.event_id == event.id)
-                    .map(|part| (t, part))
-            });
+        let target_opt = match target {
+            AdmissionTarget::TicketCode(code) => event_tickets::Entity::find()
+                .filter(event_tickets::Column::TicketCode.eq(code))
+                .find_also_related(event_participations::Entity)
+                .one(&tx)
+                .await?
+                .and_then(|(ticket, part)| {
+                    part.filter(|part| part.event_id == event.id)
+                        .map(|part| (part, Some(ticket)))
+                }),
+            AdmissionTarget::Participation(pid) => {
+                event_participations::Entity::find()
+                    .filter(event_participations::Column::Pid.eq(pid))
+                    .filter(event_participations::Column::EventId.eq(event.id))
+                    .find_also_related(event_tickets::Entity)
+                    .one(&tx)
+                    .await?
+            }
+        };
 
         // 4. Canonical lock order:
         //    participation FOR UPDATE -> detail row FOR UPDATE -> event_staff_assignments FOR SHARE -> users FOR SHARE.
-        //    Authorize non-Admin caller on `event.id` BEFORE returning `TicketNotFound` so unassigned callers
+        //    Authorize non-Admin caller on `event.id` before returning a missing target so unassigned callers
         //    always get `403 forbidden`, eliminating cross-event ticket-existence oracle leaks.
-        let Some((ticket, part_pre)) = target_opt else {
+        let Some((part_pre, ticket)) = target_opt else {
             let locked_staff = if actor.role != Role::Admin {
                 crate::models::event_staff_assignments::Model::find_active_for_share(
                     &tx, event.id, actor.id,
@@ -663,7 +764,7 @@ impl Model {
             ) {
                 return Err(AppError::Forbidden);
             }
-            return Err(AppError::TicketNotFound);
+            return Err(target.missing());
         };
 
         let part = event_participations::Entity::find_by_id(part_pre.id)
@@ -671,7 +772,7 @@ impl Model {
             .one(&tx)
             .await?
             .filter(|p| p.event_id == event.id)
-            .ok_or(AppError::TicketNotFound)?;
+            .ok_or_else(|| target.missing())?;
 
         match part.participation_type.as_str() {
             "attendee" => {
@@ -741,7 +842,9 @@ impl Model {
             .iter()
             .find(|u| u.id == part.user_id)
             .cloned()
-            .ok_or(AppError::TicketNotFound)?;
+            .ok_or_else(|| target.missing())?;
+
+        let ticket = ticket.ok_or(AppError::ParticipationIneligible)?;
 
         // 5. Validate live participant/participation/ticket/event eligibility and `[starts_at - 2h, ends_at)` window.
         match TicketModel::evaluate_live_eligibility_with_ticket(
@@ -836,6 +939,18 @@ impl Model {
                 .one(&tx)
                 .await?
                 .ok_or_else(|| AppError::Internal("inserted event_check_ins row missing".into()))?;
+            if method == CheckInMethod::ManualSearch {
+                AuditModel::record_in_tx(
+                    &tx,
+                    admin_row.id,
+                    event.pid,
+                    AuditPayload::CheckInRecorded {
+                        check_in_id: created.pid,
+                        participation_id: part.pid,
+                    },
+                )
+                .await?;
+            }
             tx.commit().await?;
             return Ok(AdmitReceipt {
                 outcome: CheckInOutcome::CheckedIn(created),
@@ -920,6 +1035,47 @@ impl Model {
         ),
         AppError,
     > {
+        Self::find_event_for_check_in_read(db, actor, event_pid).await?;
+        Self::list_for_event_with_cursor(db, event_pid, role_filter, page, page_size, cursor).await
+    }
+
+    /// Return check-in progress for an event the actor is authorized to operate.
+    ///
+    /// # Errors
+    /// `Forbidden` for actors outside the event's check-in scope, `NotFound` for
+    /// missing or hidden events, or database errors.
+    pub async fn progress_for_event<C: ConnectionTrait>(
+        db: &C,
+        actor: &Actor,
+        event_pid: Uuid,
+    ) -> Result<CheckInProgress, AppError> {
+        let event = Self::find_event_for_check_in_read(db, actor, event_pid).await?;
+        let progress = CheckInProgress::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r"SELECT
+                  COUNT(ci.id) FILTER (WHERE ep.participation_type = 'attendee') AS checked_in_attendees,
+                  COUNT(*) FILTER (WHERE ep.participation_type = 'attendee') AS confirmed_attendees,
+                  COUNT(ci.id) FILTER (WHERE ep.participation_type IN ('speaker', 'co_speaker')) AS checked_in_speakers,
+                  COUNT(*) FILTER (WHERE ep.participation_type IN ('speaker', 'co_speaker')) AS approved_speakers
+                FROM event_participations ep
+                LEFT JOIN event_tickets t ON t.participation_id = ep.id
+                LEFT JOIN event_check_ins ci ON ci.ticket_id = t.id AND ci.event_id = ep.event_id
+                WHERE ep.event_id = $1 AND (
+                    (ep.participation_type = 'attendee' AND ep.status = 'registered')
+                    OR (ep.participation_type IN ('speaker', 'co_speaker') AND ep.status = 'approved')
+                )",
+            [event.id.into()],
+        ))
+        .one(db)
+        .await?;
+        progress.ok_or_else(|| AppError::Internal("Check-in progress query returned no row".into()))
+    }
+
+    async fn find_event_for_check_in_read<C: ConnectionTrait>(
+        db: &C,
+        actor: &Actor,
+        event_pid: Uuid,
+    ) -> Result<events::Model, AppError> {
         if actor.status != AccountStatus::Active {
             return Err(AppError::Forbidden);
         }
@@ -955,7 +1111,7 @@ impl Model {
                 return Err(AppError::Forbidden);
             }
         }
-        Self::list_for_event_with_cursor(db, event_pid, role_filter, page, page_size, cursor).await
+        Ok(event)
     }
 
     /// Attendance history + whole-event summary supporting optional keyset `cursor` (`API-72`).
@@ -1486,7 +1642,7 @@ SELECT tu.user_id,
         })
     }
 
-    async fn authorize_event_pack_or_sync_caller(
+    async fn authorize_event_check_in_caller(
         db: &DatabaseConnection,
         actor: &Actor,
         actor_token_version: i32,
@@ -1560,6 +1716,68 @@ SELECT tu.user_id,
         Ok(event)
     }
 
+    /// Search an assigned event for matching name or email, returning up to 20 participations.
+    ///
+    /// # Errors
+    /// Returns an authorization, query validation, or database error when lookup fails.
+    pub async fn search_guests(
+        db: &DatabaseConnection,
+        actor: &Actor,
+        actor_token_version: i32,
+        event_pid: Uuid,
+        q: &str,
+    ) -> Result<Vec<(CheckInGuestRow, bool)>, AppError> {
+        let event =
+            Self::authorize_event_check_in_caller(db, actor, actor_token_version, event_pid)
+                .await?;
+        let (folded, raw) = parse_vn_search_patterns(q)?;
+        let is_admin = actor.role == Role::Admin;
+        let rows = CheckInGuestRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r"SELECT p.pid AS id, u.name, u.email, p.participation_type, p.status, c.checked_in_at,
+                     p.user_id, u.status AS user_status,
+                     COALESCE(t.status = 'active' AND t.invalidated_at IS NULL, FALSE) AS ticket_active
+              FROM event_participations p
+              JOIN users u ON u.id = p.user_id
+              LEFT JOIN event_tickets t ON t.participation_id = p.id
+              LEFT JOIN event_check_ins c ON c.event_id = p.event_id AND c.user_id = p.user_id
+              WHERE p.event_id = $1
+                AND (public.f_vn_fold(u.name) LIKE $2 ESCAPE chr(92)
+                     OR ($4 AND (lower(u.email) LIKE $3 ESCAPE chr(92)
+                                 OR public.f_vn_fold(u.email) LIKE $2 ESCAPE chr(92)))
+                     OR (NOT $4 AND lower(u.email) = lower($5)))
+              ORDER BY u.name, u.id, p.id DESC
+              LIMIT 20",
+            [event.id.into(), folded.into(), raw.into(), is_admin.into(), q.trim().into()],
+        ))
+        .all(db)
+        .await?;
+
+        let now = Utc::now();
+        let (opens_at, closes_at) = check_in_window_bounds(&event);
+        let window_open = now >= opens_at && now < closes_at;
+        rows.into_iter()
+            .map(|mut row| {
+                let eligible = window_open
+                    && row.ticket_active
+                    && row.checked_in_at.is_none()
+                    && (is_admin || actor.id != row.user_id)
+                    && TicketModel::evaluate_live_eligibility_parts(
+                        &row.participation_type,
+                        &row.status,
+                        &event.status,
+                        event.ends_at,
+                        &row.user_status,
+                        now,
+                    )? == TicketEligibility::Eligible;
+                if !is_admin {
+                    row.email = mask_email(&row.email);
+                }
+                Ok((row, eligible))
+            })
+            .collect()
+    }
+
     /// Build the PII-minimized offline check-in verification pack (`API-134`).
     ///
     /// # Errors
@@ -1585,7 +1803,7 @@ SELECT tu.user_id,
         now: DateTime<Utc>,
     ) -> Result<CheckInPackData, AppError> {
         let event =
-            Self::authorize_event_pack_or_sync_caller(db, actor, actor_token_version, event_pid)
+            Self::authorize_event_check_in_caller(db, actor, actor_token_version, event_pid)
                 .await?;
 
         match event.status_enum()? {
@@ -1697,7 +1915,7 @@ SELECT tu.user_id,
         }
 
         let event =
-            Self::authorize_event_pack_or_sync_caller(db, actor, actor_token_version, event_pid)
+            Self::authorize_event_check_in_caller(db, actor, actor_token_version, event_pid)
                 .await?;
         match event.status_enum()? {
             EventStatus::Published | EventStatus::Completed => {}
@@ -1822,7 +2040,7 @@ SELECT tu.user_id,
                             actor,
                             actor_token_version,
                             event_pid,
-                            &ticket_code,
+                            AdmissionTarget::TicketCode(&ticket_code),
                             method,
                             scanned_at,
                             true,
@@ -1904,3 +2122,22 @@ fn sync_conflict_reason(err: &AppError) -> Option<&'static str> {
 }
 
 impl Entity {}
+
+#[cfg(test)]
+mod tests {
+    use super::CheckInMethod;
+
+    #[test]
+    fn reads_known_and_unfamiliar_stored_check_in_methods() {
+        assert_eq!(CheckInMethod::from_stored("qr"), CheckInMethod::Qr);
+        assert_eq!(CheckInMethod::from_stored("manual"), CheckInMethod::Manual);
+        assert_eq!(
+            CheckInMethod::from_stored("manual_search"),
+            CheckInMethod::ManualSearch
+        );
+        assert_eq!(
+            CheckInMethod::from_stored("future_method"),
+            CheckInMethod::Manual
+        );
+    }
+}

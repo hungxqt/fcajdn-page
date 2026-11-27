@@ -62,6 +62,9 @@ mod m20261124_081737_add_wave5_engagement_and_hard_delete;
 mod m20261124_235900_add_auth_attempt_correlation;
 mod m20262101_000001_google_oidc_and_identity;
 mod m20262102_000001_unified_reject_and_revoke_lifecycle;
+mod m20262103_000001_add_guest_search_check_ins;
+mod m20262103_000002_validate_guest_search_check_ins;
+
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -127,6 +130,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261124_235900_add_auth_attempt_correlation::Migration),
             Box::new(m20262101_000001_google_oidc_and_identity::Migration),
             Box::new(m20262102_000001_unified_reject_and_revoke_lifecycle::Migration),
+            Box::new(m20262103_000001_add_guest_search_check_ins::Migration),
+            Box::new(m20262103_000002_validate_guest_search_check_ins::Migration),
             // inject-above (do not remove this comment)
         ]
     }

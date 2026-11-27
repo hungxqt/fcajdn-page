@@ -113,6 +113,7 @@ export function useAdminCheckIn() {
     'all',
   );
   const [historyPage, setHistoryPage] = useState(1);
+  const [progressRevision, setProgressRevision] = useState(0);
   const [history, setHistory] = useState<CheckInHistoryResponse | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -342,6 +343,13 @@ export function useAdminCheckIn() {
     [],
   );
 
+  // A confirmed receipt refreshes both views if its event is still selected.
+  const refreshAfterOnlineReceipt = useCallback((eventId: string) => {
+    if (mountedRef.current && selectedEventIdRef.current === eventId) {
+      setProgressRevision((revision) => revision + 1);
+    }
+  }, []);
+
   const refreshOfflineState = useCallback(async (targetEventId: string) => {
     if (!targetEventId) {
       setOfflinePackSummary(null);
@@ -382,6 +390,7 @@ export function useAdminCheckIn() {
           })),
         });
         if (mountedRef.current && navigator.onLine) setApiUnavailable(false);
+        refreshAfterOnlineReceipt(targetEventId);
         const nextSummary = await writeOffline(() => applyOfflineSyncOutcome(targetEventId, batch.length, report));
         if (!mountedRef.current || selectedEventIdRef.current !== targetEventId) return report;
         const remainingOutbox = await loadOfflineOutbox(targetEventId);
@@ -389,7 +398,6 @@ export function useAdminCheckIn() {
         setOfflineOutbox(remainingOutbox);
         setOfflinePackSummary(nextSummary);
         setLastSyncReport(report);
-        void fetchHistory(targetEventId, historyPage, historyRoleFilter);
         return report;
       } catch (err) {
         if (mountedRef.current && selectedEventIdRef.current === targetEventId) {
@@ -403,7 +411,7 @@ export function useAdminCheckIn() {
         }
       }
     },
-    [fetchHistory, historyPage, historyRoleFilter, writeOffline],
+    [refreshAfterOnlineReceipt, writeOffline],
   );
 
   const downloadPack = useCallback(async () => {
@@ -455,7 +463,7 @@ export function useAdminCheckIn() {
     };
   }, [syncPendingNow]);
 
-  // Reset per-event view filters and reload history + offline state when selected event changes
+  // Reset view state and reload the offline pack when the event or history filters change.
   useEffect(() => {
     let cancelled = false;
     queueMicrotask(() => {
@@ -472,13 +480,21 @@ export function useAdminCheckIn() {
         return;
       }
       void refreshOfflineState(selectedEventId);
-      void fetchHistory(selectedEventId, historyPage, historyRoleFilter);
+    });
+    return () => { cancelled = true; };
+  }, [historyPage, historyRoleFilter, refreshOfflineState, selectedEventId]);
+
+  useEffect(() => {
+    if (!selectedEventId) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void fetchHistory(selectedEventId, historyPage, historyRoleFilter);
     });
     return () => {
       cancelled = true;
       historyAbortRef.current?.abort();
     };
-  }, [fetchHistory, historyPage, historyRoleFilter, refreshOfflineState, selectedEventId]);
+  }, [fetchHistory, historyPage, historyRoleFilter, progressRevision, selectedEventId]);
 
   const handleSelectEvent = (eventId: string) => {
     autoSelectPendingRef.current = false;
@@ -524,7 +540,7 @@ export function useAdminCheckIn() {
         if (offline) {
           void refreshOfflineState(eventId);
         } else {
-          void fetchHistory(eventId, historyPage, historyRoleFilter);
+          refreshAfterOnlineReceipt(eventId);
         }
         return true;
       };
@@ -573,8 +589,8 @@ export function useAdminCheckIn() {
       }
     },
     [
-      authUser?.id, authUser?.name, browserOffline, fetchHistory, historyPage, historyRoleFilter,
-      offlinePackEventId, playFeedback, refreshOfflineState, writeOffline,
+      authUser?.id, authUser?.name, browserOffline, offlinePackEventId, playFeedback,
+      refreshAfterOnlineReceipt, refreshOfflineState, writeOffline,
     ],
   );
 
@@ -583,6 +599,30 @@ export function useAdminCheckIn() {
     if (!eventId || inFlightRef.current) return 'busy';
     inFlightRef.current = true;
     return sendCredential(eventId, credential);
+  };
+
+  const submitGuest = async (eventId: string, participationId: string) => {
+    if (inFlightRef.current || browserOffline || apiUnavailable || selectedEventIdRef.current !== eventId) return;
+    inFlightRef.current = true;
+    setSubmitting(true);
+    primeAudio();
+    try {
+      const response = await apiFetch<CheckInResponse>(
+        `/api/v1/admin/events/${encodeURIComponent(eventId)}/check-in/participations/${encodeURIComponent(participationId)}`,
+        { method: 'POST', retryOnTransient: false },
+      );
+      if (!mountedRef.current || selectedEventIdRef.current !== eventId) return;
+      playFeedback(response.result);
+      refreshAfterOnlineReceipt(eventId);
+      return response;
+    } catch (err) {
+      if (!mountedRef.current || selectedEventIdRef.current !== eventId) return;
+      playFeedback('error');
+      throw err;
+    } finally {
+      inFlightRef.current = false;
+      if (mountedRef.current) setSubmitting(false);
+    }
   };
 
   const retryCredential = async (eventId: string, credential: CheckInCredential) => {
@@ -657,9 +697,9 @@ export function useAdminCheckIn() {
     setStatusFilter, setEventsPage, eventsResult, eventsLoading, eventsError,
     selectedEvent, selectedEventLoading, selectedEventError, manualInput, setManualInput,
     manualFieldError, setManualFieldError, submitting, historyRoleFilter, setHistoryRoleFilter, historyPage,
-    setHistoryPage, history, historyLoading, historyError, manualInputRef, handleSelectEvent,
-    submitCredential, retryCredential, handleManualSubmit, availability, windowBounds, currentOutcome,
-    describedByIds, fetchHistory, scanMode, setScanMode, feedbackEnabled, setFeedbackEnabled,
+    setHistoryPage, history, historyLoading, historyError, progressRevision, manualInputRef, handleSelectEvent,
+    submitCredential, submitGuest, retryCredential, handleManualSubmit, availability, windowBounds, currentOutcome,
+    describedByIds, fetchHistory, refreshAfterOnlineReceipt, scanMode, setScanMode, feedbackEnabled, setFeedbackEnabled,
     manualOpen, setManualOpen, scannerRestartToken, prepareNextScan, sessionLog,
     primeAudio, playFeedback,
     isGlobalAdmin, browserOffline, isOffline: browserOffline || apiUnavailable, offlinePackSummary, offlineOutbox, downloadingPack, packError,

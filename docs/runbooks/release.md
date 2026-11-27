@@ -163,6 +163,17 @@ For v1.5 post-cutover incidents, **first disable the affected mutation toggle (`
 
 A code-only rollback is **not** possible once the curated migrations have been applied: the previous (waitlist-era) image expects the dropped tables and columns. After the curated cutover, fix forward, or restore the pre-cutover backup together with the previous image (section 3.2).
 
+#### Code-only rollback to an API before guest-search check-in
+
+1. Stop and drain guest-search writes on every API instance before changing the data. Keep those writes stopped until every API instance runs the older image.
+2. As `app_owner`, convert existing guest-search provenance to the ticket-code method supported by the older API.
+
+   ```sql
+   UPDATE event_check_ins SET method = 'manual' WHERE method = 'manual_search';
+   ```
+
+3. Confirm zero `manual_search` rows, then start the older image. Open the affected event's check-in history and rescan a converted guest's ticket. The history should still show the existing check-in and the scan should return `200 already_checked_in` with the original check-in ID.
+
 ### 3.2 Failed Maintenance Migration / Schema Rollback
 1. Keep `api` and `worker` stopped (`docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.local stop api worker`).
 2. Restore the pre-migration `.dump` created in step 2.2(4) (verify `.sha256` first!) following [`docs/runbooks/db-restore.md`](./db-restore.md) (`deploy/restore.sh`).

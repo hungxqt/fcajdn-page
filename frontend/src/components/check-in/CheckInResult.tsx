@@ -11,6 +11,12 @@ export type CheckInSubmissionOutcome =
   | { kind: 'uncertain'; message: string; credential: CheckInCredential }
   | { kind: 'error'; message: string; credential: CheckInCredential };
 
+const RECEIPT_METHOD_LABEL = {
+  qr: 'Scanned QR code',
+  manual: 'Entered ticket code',
+  manual_search: 'Guest search',
+};
+
 export function CheckInResult({
   outcome,
   submitting,
@@ -81,7 +87,7 @@ export function CheckInResult({
         </div>
         <dl className="ui-m-0 grid gap-x-4 gap-y-2 ui-text-sm text-text-muted sm:grid-cols-2">
           <div><dt className="ui-font-medium text-text-default">Ticket code</dt><dd className="ui-m-0 font-mono tabular-nums text-text-strong">{formatTicketId(response.ticket_id)}</dd></div>
-          <div><dt className="ui-font-medium text-text-default">Method</dt><dd className="ui-m-0">{response.check_in.method === 'qr' ? 'Scanned QR code' : 'Entered ticket code'} · {response.check_in.checked_in_by.name}</dd></div>
+          <div><dt className="ui-font-medium text-text-default">Method</dt><dd className="ui-m-0">{RECEIPT_METHOD_LABEL[response.check_in.method]} · {response.check_in.checked_in_by.name}</dd></div>
         </dl>
         <p className="ui-m-0 ui-text-sm text-text-muted">Match the name and role with the person at the entrance.</p>
         {nextScanAction ? <div className="ui-flex ui-flex-wrap ui-gap-3">{nextScanAction}</div> : null}

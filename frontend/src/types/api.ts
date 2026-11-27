@@ -349,6 +349,7 @@ export type AdminAuditAction =
   | 'topic_request.moderated'
   | 'qa.moderated'
   | 'venue_map.updated'
+  | 'check_in.recorded'
   | string;
 
 export type AdminAuditTargetType =

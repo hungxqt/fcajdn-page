@@ -3,7 +3,10 @@
 
 use event_platform::{
     app::App,
-    models::{_entities::event_check_ins, event_tickets::Model as TicketModel},
+    models::{
+        _entities::{admin_audit_logs, event_check_ins, event_participations},
+        event_tickets::Model as TicketModel,
+    },
 };
 use loco_rs::testing::prelude::*;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -11,8 +14,8 @@ use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    create_admin, create_user, execute, insert_event, login, row, TestRequestSessionExt,
-    TEST_PASSWORD,
+    create_admin, create_user, execute, insert_event, login, registration_insert_sql, row,
+    TestRequestSessionExt, TEST_PASSWORD,
 };
 
 const UNKNOWN: &str = "00000000-0000-4000-8000-000000000000";
@@ -879,6 +882,488 @@ async fn api135_sync_handles_mixed_outcomes_self_guard_post_end_grace_and_clampi
             .await;
         assert_eq!(expired_sync.status_code(), 409, "{}", expired_sync.text());
         assert_eq!(json_body(&expired_sync.text())["error"], "check_in_window_closed");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn admin_check_in_guest_search_scopes_and_admits() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "search-admin@example.test").await;
+        let staff = create_user(&ctx, "search-staff@example.test", TEST_PASSWORD, true).await;
+        let attendee = create_user(&ctx, "search_guest@example.test", TEST_PASSWORD, true).await;
+        let pending = create_user(&ctx, "search-pending@example.test", TEST_PASSWORD, true).await;
+        let invalidated = create_user(&ctx, "search-invalidated@example.test", TEST_PASSWORD, true).await;
+        let invalidated_token = login(&request, &invalidated.email, TEST_PASSWORD).await;
+        let revoked = create_user(&ctx, "search-revoked@example.test", TEST_PASSWORD, true).await;
+        let admin_token = login(&request, &admin.email, TEST_PASSWORD).await;
+        let staff_token = login(&request, &staff.email, TEST_PASSWORD).await;
+        let attendee_token = login(&request, &attendee.email, TEST_PASSWORD).await;
+        let event_id = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[
+                ("starts_at", "now() + interval '30 minutes'"),
+                ("ends_at", "now() + interval '150 minutes'"),
+                ("capacity", "20"),
+            ],
+        ).await;
+        let other_event_id = insert_event(&ctx, admin.id, "published", &[]).await;
+        let event = row(&ctx, &event_id).await;
+        let base = format!("/api/v1/admin/events/{event_id}/check-in");
+        let search = format!("{base}/guests");
+
+        assert_eq!(request.get(&format!("{search}?q=guest")).await.status_code(), 401);
+        assert_eq!(request.get(&format!("{search}?q=guest")).with_session(&staff_token).await.status_code(), 403);
+        assert_eq!(request.post(&format!("{base}/participations/{UNKNOWN}")).with_csrf_origin().await.status_code(), 401);
+        assert_eq!(request.post(&format!("{base}/participations/{UNKNOWN}")).with_session(&staff_token).await.status_code(), 403);
+        let assignment = request.post(&format!("/api/v1/admin/events/{event_id}/staff"))
+            .with_session(&admin_token)
+            .json(&json!({ "email": staff.email, "staff_role": "check_in_staff" }))
+            .await;
+        assert_eq!(assignment.status_code(), 201, "{}", assignment.text());
+
+        execute(&ctx, "UPDATE users SET name = $1 WHERE id = $2",
+            vec![r"Đặng 100%_\Khách".into(), attendee.id.into()]).await;
+        for (user, name) in [(&pending, "Dang 100XXKhach"), (&revoked, "Đặng Revoked")] {
+            execute(&ctx, "UPDATE users SET name = $1 WHERE id = $2", vec![name.into(), user.id.into()]).await;
+        }
+
+        let mut participations = Vec::new();
+        for token in [&attendee_token, &login(&request, &pending.email, TEST_PASSWORD).await,
+                      &login(&request, &revoked.email, TEST_PASSWORD).await, &staff_token, &invalidated_token] {
+            let registration = request.post(&format!("/api/v1/events/{event_id}/registrations"))
+                .with_session(token).json(&json!({ "reason": "Guest lookup at the check-in desk." })).await;
+            assert_eq!(registration.status_code(), 201, "{}", registration.text());
+            participations.push(json_body(&registration.text())["id"].as_str().unwrap().to_owned());
+        }
+        let [attendee_id, pending_id, revoked_id, staff_id, invalidated_id] = participations.as_slice() else { unreachable!() };
+        for pid in [attendee_id, revoked_id, staff_id, invalidated_id] {
+            let approval = request.post(&format!("/api/v1/admin/registrations/{pid}/approve")).with_session(&admin_token).await;
+            assert_eq!(approval.status_code(), 200, "{}", approval.text());
+        }
+        let revocation = request.post(&format!("/api/v1/admin/registrations/{revoked_id}/revoke"))
+            .with_session(&admin_token).json(&json!({ "review_note": "Registration revoked before the event." })).await;
+        assert_eq!(revocation.status_code(), 200, "{}", revocation.text());
+
+        let response = request.get(&format!("{search}?q=dang")).with_session(&admin_token).await;
+        assert_eq!(response.status_code(), 200, "{}", response.text());
+        assert_eq!(cache_control(&response).as_deref(), Some("no-store"));
+        let body = json_body(&response.text());
+        let guests = body["data"].as_array().unwrap();
+        let find = |id: &str| guests.iter().find(|guest| guest["id"] == id).unwrap();
+        assert_eq!(guests.len(), 3);
+        assert_eq!(find(attendee_id)["email"], attendee.email);
+        assert_eq!(find(attendee_id)["type"], "attendee");
+        assert_eq!(find(attendee_id)["status"], "registered");
+        assert_eq!(find(attendee_id)["eligible"], true);
+        assert_eq!(find(pending_id)["status"], "pending");
+        assert_eq!(find(pending_id)["eligible"], false);
+        assert_eq!(find(revoked_id)["status"], "revoked");
+        assert_eq!(find(revoked_id)["eligible"], false);
+        assert!(find(attendee_id).get("ticket_id").is_none());
+
+        let staff_name_match = request.get(&format!("{search}?q=dang")).with_session(&staff_token).await;
+        assert_eq!(json_body(&staff_name_match.text())["data"].as_array().unwrap().len(), 3);
+
+        for q in ["guest%40example", "search_guest", "example.test"] {
+            let staff_match = request.get(&format!("{search}?q={q}")).with_session(&staff_token).await;
+            assert_eq!(staff_match.status_code(), 200, "{}", staff_match.text());
+            assert_eq!(json_body(&staff_match.text())["data"], json!([]), "{q}");
+            let admin_match = request.get(&format!("{search}?q={q}")).with_session(&admin_token).await;
+            assert_eq!(admin_match.status_code(), 200, "{}", admin_match.text());
+            assert!(json_body(&admin_match.text())["data"].as_array().unwrap().iter()
+                .any(|guest| guest["id"] == attendee_id.as_str()), "{q}");
+        }
+
+        for q in ["100%25", "%25_", "_%5C", "SEARCH_GUEST%40EXAMPLE.TEST"] {
+            let response = request.get(&format!("{search}?q={q}")).with_session(&staff_token).await;
+            assert_eq!(response.status_code(), 200, "{}", response.text());
+            let body = json_body(&response.text());
+            let matches = body["data"].as_array().unwrap();
+            assert_eq!(matches.len(), 1, "{q}: {body}");
+            assert_eq!(matches[0]["id"], attendee_id.as_str());
+            assert_eq!(matches[0]["email"], "s***@example.test");
+        }
+        assert_eq!(request.get(&format!("{search}?q=d")).with_session(&admin_token).await.status_code(), 400);
+        assert_eq!(request.get(&format!("/api/v1/admin/events/{other_event_id}/check-in/guests?q=dang")).with_session(&staff_token).await.status_code(), 403);
+        assert_eq!(request.post(&format!("/api/v1/admin/events/{other_event_id}/check-in/participations/{attendee_id}")).with_session(&admin_token).await.status_code(), 404);
+
+        let own = request.get(&format!("{search}?q=search-staff%40example.test")).with_session(&staff_token).await;
+        assert_eq!(json_body(&own.text())["data"][0]["eligible"], false);
+        let own_attempt = request.post(&format!("{base}/participations/{staff_id}")).with_session(&staff_token).await;
+        assert_eq!(json_body(&own_attempt.text())["error"], "cannot_check_in_own_ticket");
+
+        execute(&ctx,
+            "UPDATE event_tickets SET status = 'invalidated', invalidated_at = now()
+             WHERE participation_id = (SELECT id FROM event_participations WHERE pid = $1)",
+            vec![uuid::Uuid::parse_str(invalidated_id).unwrap().into()]).await;
+        let invalid = request.get(&format!("{search}?q=search-invalidated%40example.test"))
+            .with_session(&staff_token).await;
+        assert_eq!(invalid.status_code(), 200, "{}", invalid.text());
+        let invalid_guest = &json_body(&invalid.text())["data"][0];
+        assert_eq!(invalid_guest["id"], invalidated_id.as_str());
+        assert_eq!(invalid_guest["status"], "registered");
+        assert_eq!(invalid_guest["eligible"], false);
+
+        for pid in [pending_id, revoked_id, invalidated_id] {
+            let rejected = request.post(&format!("{base}/participations/{pid}")).with_session(&admin_token).await;
+            assert_eq!(rejected.status_code(), 409, "{}", rejected.text());
+            assert_eq!(json_body(&rejected.text())["error"], "participation_ineligible");
+        }
+
+        let admit = format!("{base}/participations/{attendee_id}");
+        execute(&ctx, "UPDATE events SET starts_at = now() + interval '3 hours', ends_at = now() + interval '4 hours' WHERE id = $1",
+            vec![event.id.into()]).await;
+        let early = request.get(&format!("{search}?q=search_guest")).with_session(&admin_token).await;
+        assert_eq!(json_body(&early.text())["data"][0]["eligible"], false);
+        let closed = request.post(&admit).with_session(&admin_token).await;
+        assert_eq!(closed.status_code(), 409, "{}", closed.text());
+        assert_eq!(json_body(&closed.text())["errors"]["reason"], "not_open");
+
+        execute(&ctx, "UPDATE events SET starts_at = now() + interval '30 minutes', ends_at = now() + interval '150 minutes' WHERE id = $1",
+            vec![event.id.into()]).await;
+        let approved = request.post(&admit).with_session(&staff_token).await;
+        assert_eq!(approved.status_code(), 201, "{}", approved.text());
+        assert_eq!(cache_control(&approved).as_deref(), Some("no-store"));
+        let first = json_body(&approved.text());
+        assert_eq!(first["result"], "checked_in");
+        assert_eq!(first["check_in"]["method"], "manual_search");
+        assert_eq!(first["check_in"]["checked_in_by"]["id"], staff.pid.to_string());
+        let repeated = request.post(&admit).with_session(&admin_token).await;
+        assert_eq!(repeated.status_code(), 200, "{}", repeated.text());
+        assert_eq!(json_body(&repeated.text())["result"], "already_checked_in");
+        assert_eq!(json_body(&repeated.text())["check_in"], first["check_in"]);
+        let duplicate_ticket = request.post(&format!("/api/v1/admin/events/{event_id}/check-ins"))
+            .with_session(&admin_token).json(&json!({ "method": "manual", "ticket_id": first["ticket_id"] })).await;
+        assert_eq!(duplicate_ticket.status_code(), 200, "{}", duplicate_ticket.text());
+        assert_eq!(json_body(&duplicate_ticket.text())["check_in"], first["check_in"]);
+        let response = request.get(&format!("{search}?q=search_guest%40example.test")).with_session(&staff_token).await;
+        let body = json_body(&response.text());
+        assert_eq!(body["data"][0]["checked_in_at"], first["check_in"]["checked_in_at"]);
+        assert_eq!(body["data"][0]["eligible"], false);
+
+        let audit = admin_audit_logs::Entity::find()
+            .filter(admin_audit_logs::Column::Action.eq("check_in.recorded"))
+            .all(&ctx.db).await.unwrap();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(audit[0].actor_user_id, staff.id);
+        assert_eq!(audit[0].target_pid.to_string(), event_id);
+        assert_eq!(audit[0].metadata, json!({
+            "check_in_id": first["check_in"]["id"],
+            "participation_id": attendee_id,
+            "method": "manual_search",
+        }));
+
+        // Rehearse the code-only rollback conversion and verify history and duplicate scans.
+        execute(&ctx, "UPDATE event_check_ins SET method = 'manual' WHERE method = 'manual_search'", vec![]).await;
+        let history = request.get(&format!("/api/v1/admin/events/{event_id}/check-ins"))
+            .with_session(&admin_token).await;
+        assert_eq!(history.status_code(), 200, "{}", history.text());
+        assert_eq!(json_body(&history.text())["data"][0]["id"], first["check_in"]["id"]);
+        assert_eq!(json_body(&history.text())["data"][0]["method"], "manual");
+        let duplicate_scan = request.post(&format!("/api/v1/admin/events/{event_id}/check-ins"))
+            .with_session(&admin_token)
+            .json(&json!({ "method": "qr", "qr_payload": format!("EH1:{}", first["ticket_id"].as_str().unwrap()) })).await;
+        assert_eq!(duplicate_scan.status_code(), 200, "{}", duplicate_scan.text());
+        assert_eq!(json_body(&duplicate_scan.text())["check_in"]["id"], first["check_in"]["id"]);
+        assert_eq!(json_body(&duplicate_scan.text())["check_in"]["method"], "manual");
+    }).await;
+}
+
+#[tokio::test]
+#[serial]
+async fn admin_check_in_guest_search_admits_speaker_and_is_idempotent_across_desks() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "guest-race-admin@example.test").await;
+        let qr_admin = create_admin(&ctx, "guest-race-qr@example.test").await;
+        let speaker =
+            create_user(&ctx, "guest-race-speaker@example.test", TEST_PASSWORD, true).await;
+        let attendee = create_user(
+            &ctx,
+            "guest-race-attendee@example.test",
+            TEST_PASSWORD,
+            true,
+        )
+        .await;
+        let search_desk = login(&request, &admin.email, TEST_PASSWORD).await;
+        let qr_desk = login(&request, &qr_admin.email, TEST_PASSWORD).await;
+        let speaker_token = login(&request, &speaker.email, TEST_PASSWORD).await;
+        let attendee_token = login(&request, &attendee.email, TEST_PASSWORD).await;
+        let event_id = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[
+                ("starts_at", "now() + interval '30 minutes'"),
+                ("ends_at", "now() + interval '150 minutes'"),
+            ],
+        )
+        .await;
+        let base = format!("/api/v1/admin/events/{event_id}");
+
+        let submission = request
+            .post(&format!("/api/v1/events/{event_id}/speaker-submissions"))
+            .with_session(&speaker_token)
+            .json(&json!({ "topic_title": "Speaker guest check-in" }))
+            .await;
+        assert_eq!(submission.status_code(), 201, "{}", submission.text());
+        let submission = json_body(&submission.text());
+        let sub_id = submission["id"].as_str().unwrap();
+        let speaker_pid = submission["participation_id"].as_str().unwrap();
+        let approved = request
+            .post(&format!(
+                "/api/v1/admin/speaker-submissions/{sub_id}/approve"
+            ))
+            .with_session(&search_desk)
+            .await;
+        assert_eq!(approved.status_code(), 200, "{}", approved.text());
+        let speakers = request
+            .get(&format!("{base}/check-in/guests"))
+            .add_query_param("q", &speaker.email)
+            .with_session(&search_desk)
+            .await;
+        assert_eq!(speakers.status_code(), 200, "{}", speakers.text());
+        let body = json_body(&speakers.text());
+        assert_eq!(body["data"][0]["id"], speaker_pid);
+        assert_eq!(body["data"][0]["type"], "speaker");
+        assert_eq!(body["data"][0]["eligible"], true);
+
+        let speaker_admission = request
+            .post(&format!("{base}/check-in/participations/{speaker_pid}"))
+            .with_session(&search_desk)
+            .await;
+        assert_eq!(
+            speaker_admission.status_code(),
+            201,
+            "{}",
+            speaker_admission.text()
+        );
+        let receipt = json_body(&speaker_admission.text());
+        assert_eq!(receipt["participant"]["type"], "speaker");
+        assert_eq!(receipt["check_in"]["method"], "manual_search");
+
+        let registration = request
+            .post(&format!("/api/v1/events/{event_id}/registrations"))
+            .with_session(&attendee_token)
+            .json(&json!({ "reason": "Check in from two separate desks." }))
+            .await;
+        assert_eq!(registration.status_code(), 201, "{}", registration.text());
+        let registration = json_body(&registration.text());
+        let attendee_pid = registration["id"].as_str().unwrap();
+        let approved = request
+            .post(&format!(
+                "/api/v1/admin/registrations/{attendee_pid}/approve"
+            ))
+            .with_session(&search_desk)
+            .await;
+        assert_eq!(approved.status_code(), 200, "{}", approved.text());
+        let ticket = request
+            .get(&format!("/api/v1/me/participations/{attendee_pid}/ticket"))
+            .with_session(&attendee_token)
+            .await;
+        assert_eq!(ticket.status_code(), 200, "{}", ticket.text());
+        let ticket = json_body(&ticket.text());
+        let ticket_code = ticket["ticket_id"].as_str().unwrap();
+        let search_path = format!("{base}/check-in/participations/{attendee_pid}");
+        let scan_path = format!("{base}/check-ins");
+        let (searched, scanned) = tokio::join!(
+            async { request.post(&search_path).with_session(&search_desk).await },
+            async {
+                request
+                    .post(&scan_path)
+                    .with_session(&qr_desk)
+                    .json(&json!({ "method": "qr", "qr_payload": format!("EH1:{ticket_code}") }))
+                    .await
+            },
+        );
+        let mut statuses = [
+            searched.status_code().as_u16(),
+            scanned.status_code().as_u16(),
+        ];
+        statuses.sort_unstable();
+        assert_eq!(
+            statuses,
+            [200, 201],
+            "search: {}; QR: {}",
+            searched.text(),
+            scanned.text()
+        );
+        let search_won = searched.status_code() == 201;
+        let searched = json_body(&searched.text());
+        let scanned = json_body(&scanned.text());
+        assert_eq!(searched["check_in"], scanned["check_in"]);
+        assert_eq!(
+            searched["result"],
+            if search_won {
+                "checked_in"
+            } else {
+                "already_checked_in"
+            }
+        );
+        assert_eq!(
+            scanned["result"],
+            if search_won {
+                "already_checked_in"
+            } else {
+                "checked_in"
+            }
+        );
+        assert_eq!(
+            searched["check_in"]["method"],
+            if search_won { "manual_search" } else { "qr" }
+        );
+        assert_eq!(
+            searched["check_in"]["checked_in_by"]["id"],
+            if search_won {
+                admin.pid.to_string()
+            } else {
+                qr_admin.pid.to_string()
+            }
+        );
+
+        let part = event_participations::Entity::find()
+            .filter(
+                event_participations::Column::Pid.eq(uuid::Uuid::parse_str(attendee_pid).unwrap()),
+            )
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        let attendance = event_check_ins::Entity::find()
+            .filter(event_check_ins::Column::EventId.eq(part.event_id))
+            .filter(event_check_ins::Column::UserId.eq(attendee.id))
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(attendance.len(), 1);
+        assert_eq!(attendance[0].pid.to_string(), searched["check_in"]["id"]);
+        let audit_rows = admin_audit_logs::Entity::find()
+            .filter(admin_audit_logs::Column::Action.eq("check_in.recorded"))
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(
+            audit_rows
+                .iter()
+                .filter(|audit| audit.metadata["participation_id"] == attendee_pid)
+                .count(),
+            usize::from(search_won)
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn check_in_progress_counts_confirmed_roles_and_enforces_event_scope() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "progress-admin@example.test").await;
+        let admin_token = login(&request, &admin.email, TEST_PASSWORD).await;
+        let gate = create_user(&ctx, "progress-gate@example.test", TEST_PASSWORD, true).await;
+        let gate_token = login(&request, &gate.email, TEST_PASSWORD).await;
+        let outsider = create_user(&ctx, "progress-outsider@example.test", TEST_PASSWORD, true).await;
+        let outsider_token = login(&request, &outsider.email, TEST_PASSWORD).await;
+        let event_pid = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[("capacity", "120"), ("registered_count", "99"), ("approved_speaker_count", "9")],
+        )
+        .await;
+        let event = row(&ctx, &event_pid).await;
+        let other_pid = insert_event(&ctx, admin.id, "published", &[]).await;
+        let draft_pid = insert_event(&ctx, admin.id, "draft", &[]).await;
+        for (pid, email, role) in [
+            (&event_pid, &gate.email, "check_in_staff"),
+            (&other_pid, &outsider.email, "co_organizer"),
+        ] {
+            let assigned = request
+                .post(&format!("/api/v1/admin/events/{pid}/staff"))
+                .with_session(&admin_token)
+                .json(&json!({ "email": email, "staff_role": role }))
+                .await;
+            assert_eq!(assigned.status_code(), 201, "{}", assigned.text());
+        }
+
+        for (index, (role, status, checked_in)) in [
+            ("attendee", "registered", true),
+            ("attendee", "registered", false),
+            ("attendee", "pending", false),
+            ("speaker", "approved", false),
+            ("speaker", "pending", false),
+            ("co_speaker", "approved", true),
+            ("co_speaker", "revoked", true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let user = create_user(
+                &ctx,
+                &format!("progress-participant-{index}@example.test"),
+                TEST_PASSWORD,
+                true,
+            )
+            .await;
+            let sql = registration_insert_sql(
+                event.id,
+                user.id,
+                &[
+                    ("participation_type", &format!("'{role}'")),
+                    ("status", &format!("'{status}'")),
+                ],
+            );
+            execute(&ctx, &sql, vec![]).await;
+            if checked_in {
+                execute(
+                    &ctx,
+                    r"WITH ticket AS (
+                        INSERT INTO event_tickets (pid, participation_id, ticket_code)
+                        SELECT gen_random_uuid(), id, lpad(upper(to_hex(id)), 20, '0')
+                        FROM event_participations WHERE event_id = $1 AND user_id = $2
+                        RETURNING id
+                    )
+                    INSERT INTO event_check_ins (pid, ticket_id, event_id, user_id, checked_in_by, method)
+                    SELECT gen_random_uuid(), id, $1, $2, $3, 'manual' FROM ticket",
+                    vec![event.id.into(), user.id.into(), admin.id.into()],
+                )
+                .await;
+            }
+        }
+
+        let url = format!("/api/v1/admin/events/{event_pid}/check-ins/progress");
+        assert_eq!(request.get(&url).await.status_code(), 401);
+        assert_eq!(
+            request.get(&url).with_session(&outsider_token).await.status_code(),
+            403
+        );
+        for token in [&admin_token, &gate_token] {
+            let response = request.get(&url).with_session(token).await;
+            assert_eq!(response.status_code(), 200, "{}", response.text());
+            assert_eq!(cache_control(&response).as_deref(), Some("no-store"));
+            assert_eq!(
+                json_body(&response.text()),
+                json!({
+                    "checked_in_attendees": 1,
+                    "confirmed_attendees": 2,
+                    "checked_in_speakers": 1,
+                    "approved_speakers": 2,
+                })
+            );
+        }
+        let draft_url = format!("/api/v1/admin/events/{draft_pid}/check-ins/progress");
+        assert_eq!(request.get(&draft_url).with_session(&gate_token).await.status_code(), 404);
+        let draft = request.get(&draft_url).with_session(&admin_token).await;
+        assert_eq!(draft.status_code(), 200, "{}", draft.text());
+        assert_eq!(
+            json_body(&draft.text()),
+            json!({
+                "checked_in_attendees": 0, "confirmed_attendees": 0,
+                "checked_in_speakers": 0, "approved_speakers": 0,
+            })
+        );
     })
     .await;
 }

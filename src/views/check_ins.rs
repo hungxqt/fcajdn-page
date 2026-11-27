@@ -9,13 +9,74 @@ use crate::{
     errors::AppError,
     models::{
         event_check_ins::{
-            AdmitReceipt, CheckInHistoryRow, CheckInMethod, CheckInPackData, CheckInPackEntry,
-            CheckInSummary, SyncBatchOutcome, SyncCheckInItemResult, SyncOutcomeKind,
+            AdmitReceipt, CheckInGuestRow, CheckInHistoryRow, CheckInMethod, CheckInPackData,
+            CheckInPackEntry, CheckInProgress, CheckInSummary, SyncBatchOutcome,
+            SyncCheckInItemResult, SyncOutcomeKind,
         },
         event_participations::ParticipationType,
     },
     views::common::{rfc3339, ListMeta},
 };
+
+#[derive(Serialize, TS)]
+pub struct CheckInGuestView {
+    pub id: Uuid,
+    pub name: String,
+    pub email: String,
+    #[serde(rename = "type")]
+    #[ts(type = "'attendee' | 'speaker' | 'co_speaker'")]
+    pub participation_type: String,
+    pub status: String,
+    pub checked_in_at: Option<String>,
+    pub eligible: bool,
+}
+
+#[derive(Serialize, TS)]
+pub struct CheckInGuestsResponse {
+    pub data: Vec<CheckInGuestView>,
+}
+
+impl CheckInGuestsResponse {
+    pub fn from_rows(rows: Vec<(CheckInGuestRow, bool)>) -> Self {
+        Self {
+            data: rows
+                .into_iter()
+                .map(|(row, eligible)| CheckInGuestView {
+                    id: row.id,
+                    name: row.name,
+                    email: row.email,
+                    participation_type: row.participation_type,
+                    status: row.status,
+                    checked_in_at: row.checked_in_at.map(rfc3339),
+                    eligible,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Serialize, TS)]
+pub struct CheckInProgressView {
+    #[ts(type = "number")]
+    pub checked_in_attendees: i64,
+    #[ts(type = "number")]
+    pub confirmed_attendees: i64,
+    #[ts(type = "number")]
+    pub checked_in_speakers: i64,
+    #[ts(type = "number")]
+    pub approved_speakers: i64,
+}
+
+impl From<CheckInProgress> for CheckInProgressView {
+    fn from(progress: CheckInProgress) -> Self {
+        Self {
+            checked_in_attendees: progress.checked_in_attendees,
+            confirmed_attendees: progress.confirmed_attendees,
+            checked_in_speakers: progress.checked_in_speakers,
+            approved_speakers: progress.approved_speakers,
+        }
+    }
+}
 
 #[derive(Serialize, TS)]
 pub struct CheckInParticipantView {
@@ -35,7 +96,7 @@ pub struct CheckInActorView {
 pub struct CheckInReceiptView {
     pub id: Uuid,
     pub checked_in_at: String,
-    #[ts(type = "'qr' | 'manual'")]
+    #[ts(type = "'qr' | 'manual' | 'manual_search'")]
     pub method: &'static str,
     pub checked_in_by: CheckInActorView,
 }
@@ -57,11 +118,11 @@ impl CheckInResponseView {
     /// while `check_in` always describes the original persisted admission receipt.
     ///
     /// # Errors
-    /// Returns `AppError::Internal` if stored role or check-in method enums are corrupt.
+    /// Returns `AppError::Internal` if the stored participation role is invalid.
     pub fn from_receipt(receipt: &AdmitReceipt) -> Result<Self, AppError> {
         let role: ParticipationType = receipt.presented_participation.participation_type.parse()?;
         let model = receipt.outcome.model();
-        let method: CheckInMethod = model.method.parse()?;
+        let method = CheckInMethod::from_stored(&model.method);
 
         Ok(Self {
             result: receipt.outcome.result_str(),
@@ -89,19 +150,17 @@ pub struct CheckInHistoryItemView {
     pub ticket_id: String,
     pub participant: CheckInParticipantView,
     pub checked_in_at: String,
-    #[ts(type = "'qr' | 'manual'")]
+    #[ts(type = "'qr' | 'manual' | 'manual_search'")]
     pub method: &'static str,
     pub checked_in_by: CheckInActorView,
 }
 
 impl CheckInHistoryItemView {
     /// Convert a joined attendance history row into its allowlisted DTO (never exposing email).
-    ///
-    /// # Errors
-    /// Returns `AppError::Internal` if stored check-in `method` is corrupt.
-    pub fn from_row(row: CheckInHistoryRow) -> Result<Self, AppError> {
-        let method: CheckInMethod = row.check_in.method.parse()?;
-        Ok(Self {
+    #[must_use]
+    pub fn from_row(row: CheckInHistoryRow) -> Self {
+        let method = CheckInMethod::from_stored(&row.check_in.method);
+        Self {
             id: row.check_in.pid,
             ticket_id: row.ticket_code,
             participant: CheckInParticipantView {
@@ -114,7 +173,7 @@ impl CheckInHistoryItemView {
                 id: row.checked_in_by_pid,
                 name: row.checked_in_by_name,
             },
-        })
+        }
     }
 }
 
@@ -150,36 +209,31 @@ pub struct CheckInHistoryResponse {
 
 impl CheckInHistoryResponse {
     /// Assemble offset paginated history items and whole-event summary.
-    ///
-    /// # Errors
-    /// Propagates corrupt enum errors from [`CheckInHistoryItemView::from_row`].
+    #[must_use]
     pub fn from_page_and_summary(
         page: PageResponse<CheckInHistoryRow>,
         summary: CheckInSummary,
-    ) -> Result<Self, AppError> {
+    ) -> Self {
         Self::from_cursor_and_summary(page.page, ListMeta::from(page.meta), None, summary)
     }
 
     /// Assemble offset or keyset cursor history items with optional `next_cursor` and summary.
-    ///
-    /// # Errors
-    /// Propagates corrupt enum errors from [`CheckInHistoryItemView::from_row`].
+    #[must_use]
     pub fn from_cursor_and_summary(
         rows: Vec<CheckInHistoryRow>,
         meta: ListMeta,
         next_cursor: Option<String>,
         summary: CheckInSummary,
-    ) -> Result<Self, AppError> {
-        let data = rows
-            .into_iter()
-            .map(CheckInHistoryItemView::from_row)
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self {
-            data,
+    ) -> Self {
+        Self {
+            data: rows
+                .into_iter()
+                .map(CheckInHistoryItemView::from_row)
+                .collect(),
             meta,
             next_cursor,
             summary: CheckInSummaryView::from(summary),
-        })
+        }
     }
 }
 

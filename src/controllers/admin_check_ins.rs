@@ -1,6 +1,9 @@
 //! Admin event check-in admission and attendance history endpoints (`API-71`, `API-72`, plan §3):
 //! - `POST /api/v1/admin/events/{event_id}/check-ins`
 //! - `GET /api/v1/admin/events/{event_id}/check-ins`
+//! - `GET /api/v1/admin/events/{event_id}/check-in/guests`
+//! - `POST /api/v1/admin/events/{event_id}/check-in/participations/{participation_id}`
+//! - `GET /api/v1/admin/events/{event_id}/check-ins/progress`
 
 use std::time::Instant;
 
@@ -20,7 +23,8 @@ use crate::{
     },
     models::{
         event_check_ins::{
-            CheckInMethod, Model as CheckInModel, SyncCheckInItemInput, CHECK_IN_DEFAULT_PAGE_SIZE,
+            AdmitReceipt, CheckInMethod, Model as CheckInModel, SyncCheckInItemInput,
+            CHECK_IN_DEFAULT_PAGE_SIZE,
         },
         event_participations::ParticipationType,
         event_tickets::{normalize_ticket_id, parse_ticket_qr, MAX_CHECK_IN_SYNC_BATCH},
@@ -28,7 +32,8 @@ use crate::{
     services::http_rate_limit,
     views::{
         check_ins::{
-            CheckInHistoryResponse, CheckInPackResponse, CheckInResponseView, SyncCheckInsResponse,
+            CheckInGuestsResponse, CheckInHistoryResponse, CheckInPackResponse,
+            CheckInProgressView, CheckInResponseView, SyncCheckInsResponse,
         },
         tickets::with_no_store,
     },
@@ -183,9 +188,13 @@ async fn create(
     )
     .await?;
 
+    render_receipt(event_pid, started, &receipt)
+}
+
+fn render_receipt(event_pid: Uuid, started: Instant, receipt: &AdmitReceipt) -> Result<Response> {
     let status = if receipt.outcome.is_new() { 201 } else { 200 };
     let result_code = receipt.outcome.result_str();
-    let view = CheckInResponseView::from_receipt(&receipt)?;
+    let view = CheckInResponseView::from_receipt(receipt)?;
 
     tracing::info!(
         event_id = %event_pid,
@@ -195,6 +204,89 @@ async fn create(
     );
 
     format::render().status(status).json(view)
+}
+
+#[derive(Deserialize, Validate)]
+struct CheckInGuestQuery {
+    q: String,
+}
+
+#[debug_handler]
+async fn search_guests(
+    State(ctx): State<AppContext>,
+    StaffOrAdmin(admin): StaffOrAdmin,
+    Path(event_id): Path<String>,
+    ValidQuery(query): ValidQuery<CheckInGuestQuery>,
+) -> Result<Response> {
+    let event_pid = parse_event_pid(&event_id)?;
+    let guests = CheckInModel::search_guests(
+        &ctx.db,
+        &admin.actor,
+        admin.user.token_version,
+        event_pid,
+        &query.q,
+    )
+    .await?;
+    format::json(CheckInGuestsResponse::from_rows(guests))
+}
+
+#[debug_handler]
+async fn admit_participation(
+    State(ctx): State<AppContext>,
+    StaffOrAdmin(admin): StaffOrAdmin,
+    Path((event_id, participation_id)): Path<(String, String)>,
+) -> Result<Response> {
+    let started = Instant::now();
+    let event_pid = parse_event_pid(&event_id)?;
+    if let Some(resp) =
+        http_rate_limit::peek_check_in_invalid_gate(&ctx, event_pid, admin.actor.id).await?
+    {
+        return Ok(resp);
+    }
+
+    let participation_pid = match Uuid::parse_str(&participation_id) {
+        Ok(pid) => pid,
+        Err(_) => {
+            if let Some(resp) =
+                http_rate_limit::record_check_in_invalid(&ctx, event_pid, admin.actor.id).await?
+            {
+                return Ok(resp);
+            }
+            return Err(AppError::validation(
+                "participation_id",
+                "invalid_participation_id",
+                "The participation_id value is invalid.",
+            )
+            .into());
+        }
+    };
+
+    let exists = CheckInModel::precheck_participation_exists_unlocked(
+        &ctx.db,
+        &admin.actor,
+        admin.user.token_version,
+        event_pid,
+        participation_pid,
+    )
+    .await?;
+    if !exists {
+        if let Some(resp) =
+            http_rate_limit::record_check_in_invalid(&ctx, event_pid, admin.actor.id).await?
+        {
+            return Ok(resp);
+        }
+        return Err(AppError::NotFound.into());
+    }
+
+    let receipt = CheckInModel::admit_participation_for_view(
+        &ctx.db,
+        &admin.actor,
+        admin.user.token_version,
+        event_pid,
+        participation_pid,
+    )
+    .await?;
+    render_receipt(event_pid, started, &receipt)
 }
 
 /// `GET /api/v1/admin/events/{event_id}/check-ins` (`API-72`).
@@ -222,7 +314,19 @@ async fn index(
         meta,
         next_cursor,
         summary,
-    )?)
+    ))
+}
+
+/// `GET /api/v1/admin/events/{event_id}/check-ins/progress`.
+#[debug_handler]
+async fn progress(
+    State(ctx): State<AppContext>,
+    StaffOrAdmin(admin): StaffOrAdmin,
+    Path(event_id): Path<String>,
+) -> Result<Response> {
+    let event_pid = parse_event_pid(&event_id)?;
+    let progress = CheckInModel::progress_for_event(&ctx.db, &admin.actor, event_pid).await?;
+    format::json(CheckInProgressView::from(progress))
 }
 
 #[derive(Deserialize)]
@@ -345,8 +449,20 @@ pub fn routes() -> Routes {
                 .layer(axum::middleware::map_response(with_no_store)),
         )
         .add(
+            "/{event_id}/check-in/guests",
+            get(search_guests).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}/check-in/participations/{participation_id}",
+            post(admit_participation).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
             "/{event_id}/check-in-pack",
             get(check_in_pack).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}/check-ins/progress",
+            get(progress).layer(axum::middleware::map_response(with_no_store)),
         )
         .add(
             "/{event_id}/check-ins/sync",

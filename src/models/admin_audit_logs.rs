@@ -114,10 +114,11 @@ pub enum AuditAction {
     TopicRequestModerated,
     QaModerated,
     VenueMapUpdated,
+    CheckInRecorded,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 24] = [
+    pub const ALL: [&'static str; 25] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -142,6 +143,7 @@ impl AuditAction {
         "topic_request.moderated",
         "qa.moderated",
         "venue_map.updated",
+        "check_in.recorded",
     ];
 
     #[must_use]
@@ -171,6 +173,7 @@ impl AuditAction {
             Self::TopicRequestModerated => "topic_request.moderated",
             Self::QaModerated => "qa.moderated",
             Self::VenueMapUpdated => "venue_map.updated",
+            Self::CheckInRecorded => "check_in.recorded",
         }
     }
 
@@ -190,7 +193,8 @@ impl AuditAction {
             | Self::EventFinalized
             | Self::ParticipationRestrictionLifted
             | Self::QaModerated
-            | Self::VenueMapUpdated => AuditTargetType::Event,
+            | Self::VenueMapUpdated
+            | Self::CheckInRecorded => AuditTargetType::Event,
             Self::WaitlistPromoted
             | Self::AttendeeManuallyAdded
             | Self::AttendeeRejected
@@ -242,6 +246,7 @@ impl FromStr for AuditAction {
             "topic_request.moderated" => Ok(Self::TopicRequestModerated),
             "qa.moderated" => Ok(Self::QaModerated),
             "venue_map.updated" => Ok(Self::VenueMapUpdated),
+            "check_in.recorded" => Ok(Self::CheckInRecorded),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -372,6 +377,10 @@ pub enum AuditPayload {
         question_pid: Uuid,
         operation: &'static str,
     },
+    CheckInRecorded {
+        check_in_id: Uuid,
+        participation_id: Uuid,
+    },
     VenueMapUpdated {
         title: String,
         zone_count: usize,
@@ -456,6 +465,7 @@ impl AuditPayload {
             Self::TopicRequestModerated { .. } => AuditAction::TopicRequestModerated,
             Self::QaModerated { .. } => AuditAction::QaModerated,
             Self::VenueMapUpdated { .. } => AuditAction::VenueMapUpdated,
+            Self::CheckInRecorded { .. } => AuditAction::CheckInRecorded,
         }
     }
 
@@ -749,6 +759,14 @@ impl AuditPayload {
                 "question_pid": question_pid.to_string(),
                 "operation": operation,
             }),
+            Self::CheckInRecorded {
+                check_in_id,
+                participation_id,
+            } => json!({
+                "check_in_id": check_in_id,
+                "participation_id": participation_id,
+                "method": super::event_check_ins::CheckInMethod::ManualSearch.as_str(),
+            }),
             Self::VenueMapUpdated { title, zone_count } => json!({
                 "title": title,
                 "zone_count": zone_count,
@@ -1006,6 +1024,10 @@ mod tests {
                 question_pid: audit_pid,
                 operation: "pin",
             },
+            AuditPayload::CheckInRecorded {
+                check_in_id: audit_pid,
+                participation_id: user_pid,
+            },
             AuditPayload::VenueMapUpdated {
                 title: "Main Hall".to_string(),
                 zone_count: 4,
@@ -1083,7 +1105,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 24);
+        assert_eq!(AuditAction::ALL.len(), 25);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

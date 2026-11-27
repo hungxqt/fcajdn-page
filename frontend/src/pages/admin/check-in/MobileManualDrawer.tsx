@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import {
   Drawer,
   DrawerContent,
@@ -9,7 +9,7 @@ import {
 import { ManualEntryForm } from './ManualEntryForm';
 import type { AdminCheckInModel } from './useAdminCheckIn';
 
-export default function MobileManualDrawer({ model, triggerRef }: { model: AdminCheckInModel; triggerRef: RefObject<HTMLButtonElement | null> }) {
+export default function MobileManualDrawer({ model, triggerRef, children }: { model: AdminCheckInModel; triggerRef: RefObject<HTMLButtonElement | null>; children: ReactNode }) {
   const handleOpenChange = (open: boolean) => {
     model.setManualOpen(open);
     if (!open) window.setTimeout(() => triggerRef.current?.focus(), 0);
@@ -18,10 +18,13 @@ export default function MobileManualDrawer({ model, triggerRef }: { model: Admin
     <Drawer open={model.manualOpen} onOpenChange={handleOpenChange}>
       <DrawerContent>
         <DrawerHeader>
-          <DrawerTitle>Enter ticket code manually</DrawerTitle>
-          <DrawerDescription>Use when the camera is unavailable or the QR code is damaged.</DrawerDescription>
+          <DrawerTitle>Manual check-in</DrawerTitle>
+          <DrawerDescription>Enter a ticket code or find the guest by name or email.</DrawerDescription>
         </DrawerHeader>
-        <div className="ui-mt-4"><ManualEntryForm model={model} autoFocus /></div>
+        <div className="ui-mt-4 ui-flex ui-flex-col ui-gap-4">
+          <ManualEntryForm model={model} autoFocus />
+          {children}
+        </div>
       </DrawerContent>
     </Drawer>
   );

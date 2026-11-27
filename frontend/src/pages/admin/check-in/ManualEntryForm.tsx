@@ -77,8 +77,8 @@ export function ManualEntryForm({ model, autoFocus = false }: { model: AdminChec
         />
       </label>
       <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-        <Button type="button" variant="outline" disabled={availability.hardBlocked} onClick={() => void pasteTicketCode()}>Paste</Button>
-        <Button type="button" variant="outline" disabled={availability.hardBlocked || !manualInput} onClick={() => { updateInput(''); manualInputRef.current?.focus(); }}>Clear</Button>
+        <Button type="button" variant="outline" className="min-h-control-lg" disabled={availability.hardBlocked} onClick={() => void pasteTicketCode()}>Paste</Button>
+        <Button type="button" variant="outline" className="min-h-control-lg" disabled={availability.hardBlocked || !manualInput} onClick={() => { updateInput(''); manualInputRef.current?.focus(); }}>Clear</Button>
         <span className="ml-auto font-mono ui-text-sm tabular-nums text-text-muted">{compactTicketCode(manualInput).length}/20</span>
       </div>
       {pasteError ? <p className="ui-m-0 ui-text-sm text-status-error-text" role="status">Clipboard unavailable. Paste into the ticket code field.</p> : null}

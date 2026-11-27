@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Keyboard } from 'lucide-react';
 import { Button } from '../../../components/ui/Button';
 import { ManualEntryForm } from './ManualEntryForm';
@@ -6,7 +6,7 @@ import type { AdminCheckInModel } from './useAdminCheckIn';
 
 const MobileManualDrawer = lazy(() => import('./MobileManualDrawer'));
 
-export function ManualEntryPanel({ model }: { model: AdminCheckInModel }) {
+export function ManualEntryPanel({ model, children }: { model: AdminCheckInModel; children: ReactNode }) {
   const [desktop, setDesktop] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
   const mobileTriggerRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
@@ -26,6 +26,7 @@ export function ManualEntryPanel({ model }: { model: AdminCheckInModel }) {
           <p className="ui-m-0 ui-mt-2 ui-text-sm text-text-muted">Use when the camera is unavailable or the QR code is damaged.</p>
         </div>
         <ManualEntryForm model={model} />
+        {children}
       </aside>
     );
   }
@@ -33,11 +34,11 @@ export function ManualEntryPanel({ model }: { model: AdminCheckInModel }) {
   return (
     <>
       <Button ref={mobileTriggerRef} variant="outline" size="lg" className="w-full" onClick={() => model.setManualOpen(true)}>
-        <Keyboard className="size-ext-16" aria-hidden="true" /> Enter ticket code manually
+        <Keyboard className="size-ext-16" aria-hidden="true" /> Enter ticket code or find guest
       </Button>
       {model.manualOpen ? (
-        <Suspense fallback={<span className="sr-only" role="status">Opening ticket code form</span>}>
-          <MobileManualDrawer model={model} triggerRef={mobileTriggerRef} />
+        <Suspense fallback={<span className="sr-only" role="status">Opening manual check-in</span>}>
+          <MobileManualDrawer model={model} triggerRef={mobileTriggerRef}>{children}</MobileManualDrawer>
         </Suspense>
       ) : null}
     </>
