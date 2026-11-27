@@ -216,11 +216,9 @@ test.describe('Public Privacy/Terms pages & Google OIDC browser integration', ()
       expect(storageCounts.session).toBe(0);
 
       // Account settings shows passwordless status + linked Google account, allowing password setup and step-up unlink.
-      await page.goto('/settings/notifications');
+      await page.goto('/settings/notifications#security');
       await expect(page.getByText('Passwordless account')).toBeVisible();
-      await expect(
-        page.getByRole('complementary', { name: 'Account summary' }).getByText(email),
-      ).toBeVisible();
+      await expect(page.getByText(email, { exact: true })).toBeVisible();
 
       await page.locator('#set-initial-password').fill('E2eGoogleStrongPass123!');
       await page.locator('#set-initial-password-confirm').fill('E2eGoogleStrongPass123!');
@@ -247,7 +245,7 @@ test.describe('Public Privacy/Terms pages & Google OIDC browser integration', ()
       await page.getByRole('button', { name: 'Confirm password' }).click();
 
       await expect(page.getByText(/Google Sign-In has been unlinked/i)).toBeVisible();
-      await assertCleanPage(page, '/settings/notifications-after-google-unlink');
+      await assertCleanPage(page, '/me/profile/security-after-google-unlink');
     } finally {
       await mockIdp.close();
       await ctx.close();

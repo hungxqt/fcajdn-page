@@ -1,10 +1,8 @@
 import { Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
-import { ApplicantInspectorPanel } from '../../components/admin/workbench/ApplicantInspectorPanel';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { LoadingState } from '../../components/ui/Feedback';
-import { formatEventDateTime } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { getSubmissionDetailDerived } from './submission-detail/derived';
 import { SubmissionOverview } from './submission-detail/SubmissionOverview';
@@ -39,19 +37,6 @@ export function AdminSubmissionDetailPage() {
           Back to queue
         </Link>
       </Button>
-      <ApplicantInspectorPanel
-        title={submission.applicant.name}
-        subtitle={submission.applicant.email}
-        warning={submission.review_note ?? undefined}
-        fields={[
-          { label: 'Topic', value: `Submission: ${submission.topic_title}` },
-          { label: 'Event', value: submission.event.title },
-          { label: 'Status', value: submission.effective_status || submission.status },
-          { label: 'Checked in', value: submission.has_checked_in ? 'Yes' : 'No' },
-          { label: 'Tags', value: submission.tags.length ? submission.tags.join(', ') : 'No tags' },
-          { label: 'Submitted', value: formatEventDateTime(submission.submitted_at) },
-        ]}
-      />
       <SubmissionOverview controller={controller} derived={derived} />
       <SubmissionSchedulePanel controller={controller} derived={derived} />
       <SubmissionReviewPanels controller={controller} derived={derived} />

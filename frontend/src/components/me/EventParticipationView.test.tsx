@@ -12,6 +12,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   clearCsrfToken();
   vi.restoreAllMocks();
 });
@@ -60,6 +61,47 @@ describe('EventParticipationView', () => {
     expect(screen.queryByRole('img', { name: /Ticket QR code/ })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Your ticket' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Cancel registration' })).toBeNull();
+    expect(calls.some((call) => call.path.endsWith('/ticket'))).toBe(false);
+  });
+
+  it.each(['timer', 'return to tab'])('expires an open pending application at event start (%s)', async (update) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const startingSoon = eventWindow('ev1', 1 / 60);
+    const { calls } = mockMyEventsApi({ registrations: [registration('reg-clock', startingSoon)] });
+    await act(async () => { renderView(); });
+
+    const section = within(screen.getByRole('region', { name: 'Registration' }));
+    expect(section.getByText('Pending review')).toBeInTheDocument();
+    expect(section.getByRole('button', { name: 'Withdraw' })).toBeInTheDocument();
+    const requestCount = calls.length;
+
+    if (update === 'timer') {
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    } else {
+      vi.setSystemTime(Date.parse(startingSoon.starts_at));
+      fireEvent(document, new Event('visibilitychange'));
+    }
+
+    expect(section.getByText('Application expired')).toBeInTheDocument();
+    expect(section.queryByText('Pending review')).not.toBeInTheDocument();
+    expect(section.getByText('The event started before your application was reviewed.')).toBeInTheDocument();
+    expect(section.queryByRole('button', { name: 'Withdraw' })).not.toBeInTheDocument();
+    expect(calls).toHaveLength(requestCount);
+  });
+
+  it.each(['application_expired', 'event_completed'])('shows expired applications without ticket or withdrawal (%s)', async (effectiveStatus) => {
+    const expiredEvent = effectiveStatus === 'event_completed'
+      ? { ...eventWindow('ev1', -48), status: 'completed' as const }
+      : eventWindow('ev1', -1);
+    const { calls } = mockMyEventsApi({
+      registrations: [registration('reg1', ev, { event: expiredEvent, effective_status: effectiveStatus })],
+    });
+    renderView();
+    const registrationSection = within(await screen.findByRole('region', { name: 'Registration' }));
+    expect(registrationSection.getByText('Application expired')).toBeInTheDocument();
+    expect(registrationSection.getByText('The event started before your application was reviewed.')).toBeInTheDocument();
+    expect(registrationSection.queryByRole('button', { name: /withdraw|cancel registration/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Your ticket' })).not.toBeInTheDocument();
     expect(calls.some((call) => call.path.endsWith('/ticket'))).toBe(false);
   });
 
@@ -116,7 +158,9 @@ describe('EventParticipationView', () => {
     renderView();
     await user.click(await screen.findByRole('button', { name: 'Cancel registration' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(/Are you sure you want to cancel your registration/)).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('Your ticket will be void.');
+    expect(dialog).toHaveTextContent('Organizers may review pending applications when seats free up.');
+    expect(dialog).toHaveTextContent('You can apply again while registration is open if you have attempts left.');
     await user.click(within(dialog).getByRole('button', { name: 'Cancel registration' }));
     await waitFor(() => expect(calls).toContainEqual({ method: 'POST', path: '/api/v1/me/registrations/reg1/cancel' }));
     expect(await screen.findByText('Registration canceled.')).toBeInTheDocument();
@@ -126,11 +170,16 @@ describe('EventParticipationView', () => {
 
   it('withdraws a pending application after confirmation', async () => {
     const user = userEvent.setup();
-    const { calls } = mockMyEventsApi({ registrations: [registration('reg1', ev)] });
+    const { calls } = mockMyEventsApi({
+      registrations: [registration('reg1', ev)],
+      events: { ev1: { registration_window: { opens_at: null, closes_at: null, is_open: false } } },
+    });
     renderView();
     await user.click(await screen.findByRole('button', { name: 'Withdraw' }));
-    const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Withdraw' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Withdraw application' });
+    expect(dialog).toHaveTextContent('Withdrawing stops review of your application.');
+    expect(dialog).toHaveTextContent('The application window is closed.');
+    await user.click(within(dialog).getByRole('button', { name: 'Withdraw application' }));
     await waitFor(() => expect(calls).toContainEqual({ method: 'POST', path: '/api/v1/me/registrations/reg1/cancel' }));
     expect(await screen.findByText('Registration application withdrawn.')).toBeInTheDocument();
   });

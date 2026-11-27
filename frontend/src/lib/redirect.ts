@@ -1,6 +1,136 @@
 /** Where sign-in goes when no safe return path was given. */
 export const DEFAULT_AFTER_LOGIN_PATH = '/events';
 
+export const ACCOUNT_PATHS = {
+  profile: '/me/profile',
+  notifications: '/me/profile/notifications',
+  security: '/me/profile/security',
+} as const;
+
+export const LEGACY_ACCOUNT_PATH = '/settings/notifications';
+
+const ACCOUNT_SECTIONS = {
+  'profile-details': ACCOUNT_PATHS.profile,
+  'profile-photo': ACCOUNT_PATHS.profile,
+  'profile-name': ACCOUNT_PATHS.profile,
+  'applicant-profile': ACCOUNT_PATHS.profile,
+  'profile-linkedin': ACCOUNT_PATHS.profile,
+  'speaker-profile': ACCOUNT_PATHS.profile,
+  'speaker-linkedin-url': ACCOUNT_PATHS.profile,
+  'email-settings': ACCOUNT_PATHS.notifications,
+  'email-change': ACCOUNT_PATHS.notifications,
+  'email-ownership': ACCOUNT_PATHS.notifications,
+  notifications: ACCOUNT_PATHS.notifications,
+  security: ACCOUNT_PATHS.security,
+  'security-methods': ACCOUNT_PATHS.security,
+  'mfa-security': ACCOUNT_PATHS.security,
+  'deactivate-account': ACCOUNT_PATHS.security,
+  'profile-details-title': ACCOUNT_PATHS.profile,
+  'avatar-file-hint': ACCOUNT_PATHS.profile,
+  'avatar-file-input': ACCOUNT_PATHS.profile,
+  'avatar-editor-error': ACCOUNT_PATHS.profile,
+  'profile-occupation': ACCOUNT_PATHS.profile,
+  'profile-school': ACCOUNT_PATHS.profile,
+  'profile-job-title': ACCOUNT_PATHS.profile,
+  'profile-company': ACCOUNT_PATHS.profile,
+  'profile-experience': ACCOUNT_PATHS.profile,
+  'profile-facebook': ACCOUNT_PATHS.profile,
+  'speaker-profile-heading': ACCOUNT_PATHS.profile,
+  'speaker-headline': ACCOUNT_PATHS.profile,
+  'speaker-default-bio': ACCOUNT_PATHS.profile,
+  'speaker-github-url': ACCOUNT_PATHS.profile,
+  'speaker-website-url': ACCOUNT_PATHS.profile,
+  'email-settings-title': ACCOUNT_PATHS.notifications,
+  'notifications-title': ACCOUNT_PATHS.notifications,
+  'email-change-new-email': ACCOUNT_PATHS.notifications,
+  'email-change-current-password': ACCOUNT_PATHS.notifications,
+  'ownership-current-password': ACCOUNT_PATHS.notifications,
+  'scoped-sub-tag-input': ACCOUNT_PATHS.notifications,
+  'security-title': ACCOUNT_PATHS.security,
+  'active-sessions': ACCOUNT_PATHS.security,
+  'set-initial-password': ACCOUNT_PATHS.security,
+  'set-initial-password-confirm': ACCOUNT_PATHS.security,
+  'change-password': ACCOUNT_PATHS.security,
+  'current-password': ACCOUNT_PATHS.security,
+  'new-password': ACCOUNT_PATHS.security,
+  'confirm-new-password': ACCOUNT_PATHS.security,
+  'mfa-setup-password': ACCOUNT_PATHS.security,
+  'enable-totp-code': ACCOUNT_PATHS.security,
+  'disable-totp-password': ACCOUNT_PATHS.security,
+  'disable-totp-code': ACCOUNT_PATHS.security,
+  'disable-recovery-code': ACCOUNT_PATHS.security,
+  'passkey-nickname-input': ACCOUNT_PATHS.security,
+  'data-export-password': ACCOUNT_PATHS.security,
+  'deactivate-current-password': ACCOUNT_PATHS.security,
+  'deactivate-reason': ACCOUNT_PATHS.security,
+  'step-up-password-form': ACCOUNT_PATHS.security,
+  'step-up-current-password': ACCOUNT_PATHS.security,
+} as const;
+
+function accountSectionPath(section: string): string | undefined {
+  if (Object.hasOwn(ACCOUNT_SECTIONS, section)) {
+    return ACCOUNT_SECTIONS[section as keyof typeof ACCOUNT_SECTIONS];
+  }
+  return undefined;
+}
+
+export function isAccountPath(pathname: string): boolean {
+  const path = pathname.toLowerCase().replace(/\/+$/, '');
+  return path === LEGACY_ACCOUNT_PATH || Object.values(ACCOUNT_PATHS).some((entry) => entry === path);
+}
+
+const STEP_UP_SECTIONS: Readonly<Record<string, string>> = {
+  email_change_request: 'email-change',
+  email_ownership_request: 'email-ownership',
+  oauth_link: 'security-methods',
+  oauth_unlink: 'security-methods',
+  password_set: 'security-methods',
+  password_change: 'security-methods',
+  password_remove: 'security-methods',
+  totp_setup: 'mfa-security',
+  totp_disable: 'mfa-security',
+  account_deactivate: 'deactivate-account',
+  passkey_register: 'passkey-nickname-input',
+  passkey_delete: 'passkey-nickname-input',
+  data_export: 'data-export-password',
+};
+
+export function resolveAccountLocation(pathname: string, search: string, hash: string) {
+  const path = pathname.toLowerCase().replace(/\/+$/, '');
+  const params = new URLSearchParams(search);
+  const encodedSection = params.get('account_section');
+  let section = hash.slice(1) || encodedSection || '';
+  if (section === 'speaker-linkedin-url') section = 'profile-linkedin';
+  if (params.get('incomplete') === '1' && (!section || section === 'profile-details')) {
+    section = 'applicant-profile';
+  }
+  const legacy = path === LEGACY_ACCOUNT_PATH;
+  if (!section && legacy && (params.get('step_up') === 'ready' || params.has('oauth_error'))) {
+    const action = params.get('action') ?? '';
+    if (Object.hasOwn(STEP_UP_SECTIONS, action)) section = STEP_UP_SECTIONS[action];
+  }
+  if (section === 'profile-details-title') section = 'profile-details';
+  if (section === 'security-title') section = 'security';
+  const oauthReturn = ['oauth_status', 'oauth_error', 'step_up'].some((key) => params.has(key));
+  const targetPath = accountSectionPath(section)
+    ?? (legacy ? (oauthReturn ? ACCOUNT_PATHS.security : ACCOUNT_PATHS.notifications) : path);
+
+  if (encodedSection !== null) params.delete('account_section');
+  return {
+    pathname: targetPath,
+    search: encodedSection === null ? search : params.toString() ? '?' + params.toString() : '',
+    hash: accountSectionPath(section) ? '#' + section : hash,
+  };
+}
+
+export function accountAuthReturnPath(pathname: string, search: string, hash: string): string {
+  const section = hash.slice(1);
+  if (!isAccountPath(pathname) || !accountSectionPath(section)) return pathname + search;
+  const params = new URLSearchParams(search);
+  params.set('account_section', section);
+  return pathname + '?' + params.toString();
+}
+
 /** Pages of the sign-in flow: a guest there keeps the `next` it already carries. */
 const AUTH_FLOW_PATHS = new Set([
   '/login',
@@ -32,7 +162,7 @@ const ALLOWED_RETURN_EXACT = new Set([
   '/my/engagement',
   '/me',
   '/notifications',
-  '/settings/notifications',
+  LEGACY_ACCOUNT_PATH,
   '/privacy',
   '/terms',
 ]);

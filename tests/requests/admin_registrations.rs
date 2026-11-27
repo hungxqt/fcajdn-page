@@ -937,6 +937,83 @@ async fn tc_app_26_admin_queue_and_detail_filters_block_reasons_and_404() {
             "not_pending"
         );
 
+        for status in ["'rejected'", "'revoked'", "'cancelled'"] {
+            let mut fields = vec![
+                ("status", status),
+                ("registered_at", "now() - interval '1 day'"),
+            ];
+            if status != "'rejected'" {
+                fields.push(("cancelled_at", "now()"));
+            }
+            if status == "'revoked'" {
+                fields.extend([
+                    ("cancelled_from_status", "'registered'"),
+                    ("cancelled_by", "'admin'"),
+                    ("cancel_reason", "'Test revocation'"),
+                ]);
+            }
+            execute(
+                &ctx,
+                &registration_insert_sql(ev_open.id, sp_id, &fields),
+                vec![],
+            )
+            .await;
+        }
+
+        // "All" includes every attendee status and excludes the speaker participation.
+        let all = get(&request, Some(&admin1_token), BASE, &[("status", "all")]).await;
+        assert_eq!(all.status, 200, "{}", all.body);
+        let mut statuses: Vec<&str> = all.body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["status"].as_str().unwrap())
+            .collect();
+        statuses.sort_unstable();
+        assert_eq!(
+            statuses,
+            [
+                "cancelled",
+                "pending",
+                "pending",
+                "pending",
+                "registered",
+                "registered",
+                "rejected",
+                "revoked",
+            ]
+        );
+
+        let all_page = get(
+            &request,
+            Some(&admin1_token),
+            BASE,
+            &[
+                ("status", "all"),
+                ("event_id", &e_open),
+                ("sort", "-applied_at"),
+                ("page", "2"),
+                ("page_size", "1"),
+            ],
+        )
+        .await;
+        assert_eq!(all_page.status, 200, "{}", all_page.body);
+        assert_eq!(all_page.body["meta"]["total_items"], 6);
+        assert_eq!(all_page.body["data"][0]["id"], p_own);
+
+        let all_stale = get(
+            &request,
+            Some(&admin1_token),
+            BASE,
+            &[("status", "all"), ("stale_hours", "48")],
+        )
+        .await;
+        assert_eq!(all_stale.status, 400);
+        assert_eq!(
+            all_stale.body["errors"]["status"][0]["code"],
+            "requires_pending_status"
+        );
+
         // Applicant suspended -> `applicant_not_active` block hint.
         execute(
             &ctx,

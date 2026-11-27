@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, KeyRound, Lock, ShieldCheck, Unlink } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -16,6 +16,7 @@ import {
   parseStepUpRequiredError,
   type StepUpRequiredDetails,
 } from '../../lib/errors';
+import { ACCOUNT_PATHS } from '../../lib/redirect';
 import { formatEventDateTime } from '../../lib/format';
 import { guardImeEnterSubmit } from '../../lib/formGuards';
 import { redirectToOAuthAuthorizeUrl } from '../../lib/oauthRedirect';
@@ -24,8 +25,10 @@ import type { SecurityMethodsView } from '../../types/api';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
+import { LoadingState } from '../ui/Feedback';
 import { TextInput } from '../ui/FormFields';
 import { StepUpModal } from './StepUpModal';
+import { focusAccountSection, isPasswordSectionFragment } from './accountFocus';
 
 type PendingAction =
   | { type: 'link_google' }
@@ -33,9 +36,11 @@ type PendingAction =
   | { type: 'set_password'; newPassword: string }
   | { type: 'remove_password' };
 
-export function SecurityMethodsSection() {
+export function SecurityMethodsSection({ changePassword }: { changePassword?: ReactNode } = {}) {
   const { user, setUserDirectly } = useAuth();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
+  const { pathname, hash } = useLocation();
+  const navigate = useNavigate();
   const [methods, setMethods] = useState<SecurityMethodsView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -82,6 +87,7 @@ export function SecurityMethodsSection() {
   } | null>(null);
 
   const mountedRef = useRef(true);
+  const focusedPasswordFragment = useRef('');
 
   useEffect(() => {
     mountedRef.current = true;
@@ -128,6 +134,18 @@ export function SecurityMethodsSection() {
   }, [user?.id, user?.has_password, user?.mfa_enabled]);
 
   useEffect(() => {
+    if (pathname !== ACCOUNT_PATHS.security || !isPasswordSectionFragment(hash)) {
+      focusedPasswordFragment.current = '';
+      return;
+    }
+    if (loading || focusedPasswordFragment.current === hash) return;
+
+    focusedPasswordFragment.current = hash;
+    const card = document.getElementById('security-methods');
+    if (!focusAccountSection(hash, card)) focusAccountSection('#security-methods', card);
+  }, [hash, loading, pathname]);
+
+  useEffect(() => {
     if (
       !searchParams.has('oauth_status') &&
       !searchParams.has('oauth_error') &&
@@ -140,15 +158,16 @@ export function SecurityMethodsSection() {
     cleaned.delete('oauth_error');
     cleaned.delete('step_up');
     cleaned.delete('action');
-    setSearchParams(cleaned, { replace: true });
-  }, [searchParams, setSearchParams]);
+    const search = cleaned.toString();
+    void navigate({ pathname, search: search ? '?' + search : '', hash }, { replace: true });
+  }, [hash, navigate, pathname, searchParams]);
 
   const executeAction = async (pending: PendingAction, afterStepUp = false) => {
     if (pending.type === 'link_google') {
       setBusyAction('link_google');
       try {
         const res = await startGoogleLink({
-          redirect_after: '/settings/notifications',
+          redirect_after: ACCOUNT_PATHS.security,
         });
         if (!mountedRef.current) return;
         redirectToOAuthAuthorizeUrl(res.authorize_url);
@@ -271,7 +290,7 @@ export function SecurityMethodsSection() {
     await executeAction(active.pending, true);
   };
 
-  const hasPassword = methods?.has_password ?? user?.has_password ?? false;
+  const hasPassword = methods?.has_password;
   const google = methods?.google ?? null;
 
   return (
@@ -284,7 +303,7 @@ export function SecurityMethodsSection() {
               Sign-in methods &amp; connected accounts
             </h2>
           </div>
-          {!hasPassword ? <Badge tone="neutral">Passwordless account</Badge> : null}
+          {methods && !loading && hasPassword === false ? <Badge tone="neutral">Passwordless account</Badge> : null}
         </div>
 
         <p className="ui-m-0 ui-mb-4 text-sm text-text-muted">
@@ -299,24 +318,27 @@ export function SecurityMethodsSection() {
           </Alert>
         ) : null}
 
-        {loadError ? (
-          <Alert tone="warning" className="ui-mb-4">
+        {loading ? (
+          <LoadingState label="Loading sign-in methods..." />
+        ) : loadError ? (
+          <Alert
+            tone="destructive"
+            title="Couldn't load sign-in methods"
+            action={<Button size="sm" variant="secondary" onClick={() => void loadMethods()}>Try again</Button>}
+          >
             {loadError}
           </Alert>
-        ) : null}
-
-        <div className="ui-flex-col ui-gap-4">
+        ) : methods ? (
+          <div className="ui-flex-col ui-gap-4">
           <div className="rounded-md border border-solid border-border-hairline p-4 ui-flex ui-flex-col ui-gap-3">
             <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
               <div className="ui-flex-col ui-gap-1">
                 <span className="font-medium text-text-strong">Google Sign-In</span>
-                {loading ? (
-                  <span className="text-xs text-text-muted">Checking linked accounts…</span>
-                ) : google ? (
+                {google ? (
                   <div className="text-sm text-text-muted ui-flex-col ui-gap-0-5">
                     <span>
                       Linked to{' '}
-                      <strong className="text-text-strong">{google.email ?? 'Google user'}</strong>
+                      <strong className="wrap-anywhere text-text-strong">{google.email ?? 'Google user'}</strong>
                       {google.hosted_domain ? ` (${google.hosted_domain})` : ''}
                     </span>
                     <span className="text-xs">
@@ -337,7 +359,7 @@ export function SecurityMethodsSection() {
                 )}
               </div>
 
-              {!loading && google ? (
+              {google ? (
                 <div className="ui-flex ui-items-center ui-gap-2">
                   <Badge tone="ink">
                     <CheckCircle2 size={12} aria-hidden="true" />
@@ -385,7 +407,7 @@ export function SecurityMethodsSection() {
                 </div>
               ) : null}
 
-              {!loading && !google && methods?.google_oauth_enabled ? (
+              {!google && methods?.google_oauth_enabled ? (
                 <Button
                   type="button"
                   size="sm"
@@ -426,7 +448,7 @@ export function SecurityMethodsSection() {
                 <p className="ui-m-0 text-xs text-text-muted">
                   {methods?.can_remove_password
                     ? 'You can update your password below or remove it to use Google Sign-In or passkeys only.'
-                    : 'Your local password cannot be removed unless you link Google Sign-In or register a passkey first.'}
+                    : 'Link Google Sign-In or register a passkey before removing your local password.'}
                 </p>
                 {methods?.can_remove_password ? (
                   confirmRemovePassword ? (
@@ -469,6 +491,7 @@ export function SecurityMethodsSection() {
                     </div>
                   )
                 ) : null}
+                {changePassword}
               </>
             ) : (
               <form
@@ -521,7 +544,8 @@ export function SecurityMethodsSection() {
               </form>
             )}
           </div>
-        </div>
+          </div>
+        ) : null}
       </Card>
 
       {stepUpState ? (

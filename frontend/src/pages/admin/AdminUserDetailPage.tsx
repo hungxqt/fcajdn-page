@@ -564,11 +564,11 @@ export function AdminUserDetailPage() {
         </Alert>
       ) : null}
 
-      <Card role="region" aria-labelledby="applicant-profile-heading">
-        <h2 id="applicant-profile-heading" className="ui-m-0 text-lg font-semibold text-text-strong">
-          Applicant profile
-        </h2>
-        {profile && (profileRows.length > 0 || profile.linkedin_url || profile.facebook_url) ? (
+      {profile && (profileRows.length > 0 || profile.linkedin_url || profile.facebook_url) ? (
+        <Card role="region" aria-labelledby="applicant-profile-heading">
+          <h2 id="applicant-profile-heading" className="ui-m-0 text-lg font-semibold text-text-strong">
+            Applicant profile
+          </h2>
           <div className="ui-flex-col ui-gap-3 pt-3">
             {profileRows.length > 0 ? (
               <dl className="ui-m-0 grid grid-cols-1 ui-gap-3 text-sm sm:grid-cols-2">
@@ -582,10 +582,10 @@ export function AdminUserDetailPage() {
             ) : null}
             <ApplicantProfileLinks applicant={profile} />
           </div>
-        ) : (
-          <p className="ui-m-0 pt-3 text-sm text-text-muted">No applicant profile yet</p>
-        )}
-      </Card>
+        </Card>
+      ) : (
+        <p className="ui-m-0 text-sm text-text-muted">No applicant profile yet</p>
+      )}
 
       <UserVerificationSection
         detail={detail}

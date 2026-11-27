@@ -438,11 +438,11 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     });
 
     render(
-      <MemoryRouter initialEntries={['/settings/notifications']}>
+      <MemoryRouter initialEntries={['/me/profile']}>
         <AuthProvider>
           <AppShell>
             <Routes>
-              <Route path="/settings/notifications" element={<AccountPage />} />
+              <Route path="/me/profile" element={<AccountPage />} />
             </Routes>
           </AppShell>
         </AuthProvider>
@@ -574,7 +574,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     };
 
     render(
-      <MemoryRouter initialEntries={['/settings/notifications']}>
+      <MemoryRouter initialEntries={['/me/profile']}>
         <AuthProvider>
           <AccountPage />
         </AuthProvider>
@@ -647,7 +647,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     });
 
     render(
-      <MemoryRouter initialEntries={['/settings/notifications']}>
+      <MemoryRouter initialEntries={['/me/profile']}>
         <AuthProvider>
           <AccountPage />
         </AuthProvider>
@@ -743,7 +743,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     });
 
     render(
-      <MemoryRouter initialEntries={['/settings/notifications']}>
+      <MemoryRouter initialEntries={['/me/profile']}>
         <AuthProvider>
           <AccountPage />
         </AuthProvider>
@@ -909,7 +909,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     });
 
     const accountView = render(
-      <MemoryRouter initialEntries={['/settings/notifications']}>
+      <MemoryRouter initialEntries={['/me/profile/notifications']}>
         <AuthProvider>
           <AccountPage />
         </AuthProvider>
@@ -924,7 +924,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
 
     // 401 invalid_credentials shows error AND keeps user signed in!
     expect(await screen.findByText(/email or password is incorrect/i)).toBeInTheDocument();
-    expect(screen.getByText('Nguyễn Lan')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Email & notifications' })).toBeInTheDocument();
 
     fireEvent.change(pwInput, { target: { value: 'correct-password-123' } });
     fireEvent.click(screen.getByRole('button', { name: /Send email ownership verification link/i }));
@@ -993,9 +993,9 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     );
     noToken.unmount();
 
-    // The anchor exists on the page the router serves at /settings/notifications.
+    // The legacy anchor is on the Email & notifications page.
     render(
-      <MemoryRouter initialEntries={['/settings/notifications#email-ownership']}>
+      <MemoryRouter initialEntries={['/me/profile/notifications#email-ownership']}>
         <AuthProvider>
           <AccountPage />
         </AuthProvider>

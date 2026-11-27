@@ -626,7 +626,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
       });
 
       render(
-        <MemoryRouter initialEntries={['/settings/notifications']}>
+        <MemoryRouter initialEntries={['/me/profile/notifications']}>
           <AuthProvider>
             <AccountPage />
           </AuthProvider>
@@ -682,7 +682,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
     });
 
     render(
-      <MemoryRouter initialEntries={['/settings/notifications']}>
+      <MemoryRouter initialEntries={['/me/profile/notifications']}>
         <AuthProvider>
           <AccountPage />
         </AuthProvider>

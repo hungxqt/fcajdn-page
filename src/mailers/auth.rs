@@ -174,7 +174,7 @@ impl AuthMailer {
             SecurityAlertKind::PasswordRemoved => &security_password_removed,
         };
         let base_url = settings.frontend_url.trim_end_matches('/');
-        let security_url = format!("{base_url}/settings/notifications");
+        let security_url = format!("{base_url}/me/profile/security#security-methods");
         let mut context = Context::new();
         context.insert("name", name);
         context.insert("contact_url", settings.mail.contact_url.as_str());
@@ -360,9 +360,9 @@ mod tests {
     }
 
     #[test]
-    fn security_alerts_render_all_four_kinds() {
+    fn security_alerts_render_all_four_kinds_with_account_return_link() {
         let settings = settings();
-        let security_url = "https://app.example.test/settings/notifications";
+        let security_url = "https://app.example.test/me/profile/security#security-methods";
         for (kind, subject) in [
             (
                 SecurityAlertKind::GoogleLinked,
@@ -386,7 +386,10 @@ mod tests {
                     .unwrap();
             assert_eq!(email.subject, subject);
             assert!(email.text.contains(security_url), "{kind:?}");
-            assert!(email.html.contains(security_url), "{kind:?}");
+            assert!(
+                email.html.contains(&format!("href=\"{security_url}\"")),
+                "{kind:?}"
+            );
         }
     }
 

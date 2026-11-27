@@ -2,7 +2,7 @@ import { CalendarDays, Home, QrCode, UserRound } from 'lucide-react';
 import type { ComponentType } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
-import { loginPath } from '@/lib/redirect';
+import { ACCOUNT_PATHS, isAccountPath, loginPath } from '@/lib/redirect';
 
 interface BottomNavItem {
   label: string;
@@ -29,10 +29,10 @@ const items: BottomNavItem[] = [
   },
   {
     label: 'Profile',
-    to: '/settings/notifications',
-    guestTo: loginPath('/settings/notifications'),
+    to: ACCOUNT_PATHS.profile,
+    guestTo: loginPath(ACCOUNT_PATHS.profile),
     icon: UserRound,
-    active: (pathname) => pathname === '/settings/notifications',
+    active: isAccountPath,
   },
 ];
 
@@ -40,11 +40,10 @@ const visibleExactPaths = new Set([
   '/',
   '/events',
   '/me',
-  '/settings/notifications',
 ]);
 
 function shouldShowMobileBottomNav(pathname: string) {
-  return visibleExactPaths.has(pathname) || /^\/me\/(?:submissions|events)\/[^/]+$/.test(pathname);
+  return visibleExactPaths.has(pathname) || isAccountPath(pathname) || /^\/me\/(?:submissions|events)\/[^/]+$/.test(pathname);
 }
 
 export function MobileBottomNav() {

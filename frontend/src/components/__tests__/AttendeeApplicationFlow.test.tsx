@@ -223,14 +223,15 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /Submit registration/i }));
 
-    expect(
-      await screen.findByText(/Application submitted for admin review/i),
-    ).toBeInTheDocument();
+    const confirmation = await screen.findByRole('region', { name: 'Application submitted' });
+    expect(confirmation).toHaveTextContent('Pending review');
+    expect(within(confirmation).getByRole('link', { name: 'View my application' })).toHaveAttribute('href', '/me/events/ev-1');
     expect(screen.getAllByText(/^Pending review$/i).length).toBeGreaterThan(0);
     expect(screen.queryByText(/Online attendance link/i)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Withdraw application/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /Confirm withdrawal/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Withdraw application' }));
+    const withdrawal = await screen.findByRole('dialog', { name: 'Withdraw application' });
+    fireEvent.click(within(withdrawal).getByRole('button', { name: 'Withdraw application' }));
 
     await waitFor(() => {
       expect(screen.getByText(/Registration application withdrawn/i)).toBeInTheDocument();
@@ -366,7 +367,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     expect(pendingView.container.querySelector('script')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Cancel registration' })).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: /^Withdraw$/i }));
-    expect(await screen.findByText(/Confirm withdrawal/i)).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'Withdraw application' })).toHaveTextContent('Withdrawing stops review of your application.');
     pendingView.unmount();
 
     // Legacy confirmed row (no application): Cancel registration, never Withdraw.
@@ -836,8 +837,9 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
         </Routes>
       </MemoryRouter>,
     );
-    fireEvent.click(await screen.findByRole('button', { name: /Withdraw application/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /Confirm withdrawal/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Withdraw application' }));
+    const withdrawal = await screen.findByRole('dialog', { name: 'Withdraw application' });
+    fireEvent.click(within(withdrawal).getByRole('button', { name: 'Withdraw application' }));
 
     expect(await screen.findByText(/Registration canceled/i)).toBeInTheDocument();
   });

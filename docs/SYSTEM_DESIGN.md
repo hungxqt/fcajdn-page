@@ -4955,19 +4955,25 @@ Khác với bản diễn đạt trước (`404` khi không có outbox): `404` s�
 | `estimated_duration_minutes` | Tùy chọn, số nguyên 5–480 |
 | `notes_to_admin` | Tùy chọn, ≤ 2000 (riêng tư) |
 | `apply_as_attendee` | Tùy chọn, boolean, mặc định `false`: nộp kèm một đơn Attendee độc lập (hàng Attendee `pending`, kiểm tra cửa sổ đăng ký tham dự, `registration_closed` nếu đã đóng) |
-| `attendee_reason` | Lý do Attendee khi `apply_as_attendee = true` (cùng chuẩn độ dài với `reason` của `API-17`); bỏ trống thì dùng lý do mặc định |
+| `attendee_reason` | Bắt buộc khi `apply_as_attendee = true` và yêu cầu sẽ tạo đơn Attendee mới. Dùng cùng quy tắc cắt khoảng trắng và giới hạn độ dài với `reason` của `API-17`. Thiếu hoặc chỉ có khoảng trắng trả `422`. |
+| `attendee_answers` | Mảng `{question_id, value}`, dùng cùng bộ câu hỏi đang hoạt động, quy tắc kiểu dữ liệu và quy tắc bắt buộc với `answers` của `API-17`. Có thể bỏ qua khi không có câu bắt buộc. |
 | **`speaker_share_slides`** **(v1.9)** | Tùy chọn, boolean, mặc định `false` (đồng ý chia sẻ tệp slide cho người tham dự đã xác nhận từ `event.starts_at` sau khi được Admin phê duyệt tệp; trên `API-24` không gửi = giữ nguyên giá trị đang lưu; sau khi duyệt đơn vẫn đổi được qua `API-74`) |
 
 Hồ sơ người dùng phải đầy đủ (`409 profile_incomplete`, `errors.missing_fields`). Hàng Speaker và hàng Attendee là hai hàng độc lập (chỉ mục duy nhất đang hoạt động theo từng loại: `uq_ep_active_attendee_per_event_user`, `uq_ep_active_speaker_per_event_user`). **[Đề xuất v1.9 — Wave 1 Feature 1]** `API-21` chèn thêm dòng outbox giao dịch `speaker_submission.received` (`speaker_submission_received:<sub.id>`) ở bước lá trước commit rồi enqueue `OutboxDispatchWorker`.
 
-Response `201`, `Location: /api/v1/me/speaker-submissions/{id}`, `SpeakerSubmissionView` với `status: "pending"`, `file: null`, `attendee_application_result`. Hàng Attendee chỉ được tạo (`pending`, 0 sức chứa) khi `apply_as_attendee = true`.
+Response `201`, `Location: /api/v1/me/speaker-submissions/{id}`, `SpeakerSubmissionView` với `status: "pending"`, `file: null`, `attendee_application_result`. Giá trị `created` nghĩa là đã tạo đơn Attendee mới (`pending`, không chiếm sức chứa) cùng đề xuất. Khi đã có đơn Attendee `pending` hoặc `registered`, API trả `already_exists` và giữ đơn cũ. Khi `apply_as_attendee = false`, API trả `not_requested`. Cả hai trường hợp sau bỏ qua `attendee_reason` và `attendee_answers`.
+
+Khi tạo kèm đơn Attendee, máy chủ kiểm tra lý do và câu trả lời trước khi ghi đơn. Mọi ghi dữ liệu cho cả hai vai trò thuộc cùng một giao dịch. Phản hồi lỗi xác thực không tạo đề xuất diễn giả, đơn tham dự hoặc thông báo xác nhận. Ứng dụng khách cần tải lại giao diện để nhập lý do và trả lời câu hỏi hiện tại trước khi gửi lại. Phát hành giao diện có các trường mới trước hoặc cùng lúc với máy chủ bắt buộc chúng.
 
 | Status | `error` | `errors` | Khi nào |
 |---|---|---|---|
-| 400 | `invalid_request` / `validation_failed` | `errors.topic_title`, `errors.attendee_reason` | Thiếu trường bắt buộc; nội dung vi phạm độ dài |
+| 400 | `invalid_request` / `validation_failed` | `errors.topic_title` | Dữ liệu đề xuất không hợp lệ hoặc body sai kiểu |
+| 422 | `validation_failed` | `errors.attendee_reason` hoặc `errors["attendee_answers.<question_id>"]` | Lý do hoặc câu trả lời không hợp lệ khi tạo đơn Attendee. Lý do bị thiếu hoặc chỉ có khoảng trắng có `errors.attendee_reason[0].code = "required"` và `description` hướng dẫn tải lại trang để nhập lý do rồi gửi lại. |
+| 422 | `invalid_intake_questions` | `errors.question_ids` | Câu trả lời chứa ID câu hỏi không thuộc bộ câu hỏi đang hoạt động. Tải lại câu hỏi và gửi câu trả lời đã cập nhật. |
 | 404 | `not_found` | | Event không tồn tại hoặc `draft` |
 | 409 | `event_not_open_for_speaker_applications` | `{"reason": "cancelled" \| "completed" \| "disabled" \| "closed"}` | Event không nhận đơn trình bày |
-| 409 | `event_not_open_for_registration` | `{"reason": "registration_closed"}` | `apply_as_attendee = true` nhưng cửa sổ đăng ký tham dự đã đóng hoặc event đã chốt kết quả |
+| 409 | `event_not_open_for_registration` | `{"reason": "registration_closed"}` | Yêu cầu tạo đơn Attendee mới ngoài cửa sổ đăng ký hoặc sau khi event đã chốt kết quả |
+| 409 | `application_limit_reached` | `errors.limit` | Người dùng đã hết lượt tạo đơn Attendee mới cho event |
 | 409 | `profile_incomplete` | `{"missing_fields": [...]}` | Hồ sơ chưa đủ trường bắt buộc |
 | 409 | `participation_conflict` | `{"participation_type": "speaker", "submission_id": "<uuid>"}` | Đã có hàng Speaker hoạt động ở event này (`pending`, `revision_requested` hoặc `approved`); hàng Attendee không gây xung đột |
 | 503 | `service_unavailable` | | Lock timeout, kèm `Retry-After: 1` |
@@ -6538,7 +6544,7 @@ sequenceDiagram
 
     U->>FE: Chọn Trình bày, điền form chủ đề, có thể chọn tệp và tùy chọn đăng ký thêm tham dự (apply_as_attendee)
     FE->>C: POST /api/v1/events/{event_id}/speaker-submissions
-    C->>C: CurrentUser + ValidJson (độ dài, tags, thời lượng, apply_as_attendee, attendee_reason)
+    C->>C: CurrentUser + ValidJson (cấu trúc body và các trường đề xuất)
     alt Dữ liệu không hợp lệ
         C-->>FE: 400 invalid_request hoặc validation_failed
     end
@@ -6568,10 +6574,17 @@ sequenceDiagram
             S->>DB: ROLLBACK
             C-->>FE: 409 participation_conflict
         else Không có
+            opt apply_as_attendee = true và chưa có đơn Attendee pending hoặc registered
+                S->>DB: Kiểm tra cửa nhận đơn, số lượt đã dùng và bộ câu hỏi đang hoạt động
+                S->>S: Xác thực attendee_reason và attendee_answers
+                break Dữ liệu Attendee không hợp lệ
+                    S->>DB: ROLLBACK
+                    C-->>FE: 422 validation_failed hoặc invalid_intake_questions
+                end
+            end
             S->>DB: INSERT event_participations (speaker, pending)
             S->>DB: INSERT speaker_submissions (topic và các trường tùy chọn)
-            opt apply_as_attendee = true và chưa có bản ghi Attendee
-                S->>DB: Kiểm tra cửa nhận đơn Attendee (nếu đóng: 409 event_not_open_for_registration, registration_closed)
+            opt Đã xác thực đơn Attendee mới
                 S->>DB: INSERT event_participations (attendee, pending) và attendee_applications, outbox attendee_application.received
             end
             S->>DB: INSERT outbox_events (speaker_submission.received)
@@ -6587,7 +6600,7 @@ sequenceDiagram
 
 | Khía cạnh | Xử lý |
 |---|---|
-| Xử lý lỗi | Validation `400` ở extractor. `404` → `409 event_not_open_for_speaker_applications` (`reason`: `cancelled`, `completed`, `disabled`, `closed`) → `409 profile_incomplete` (kèm `missing_fields`) → `409 participation_conflict` (chỉ khi đã có đơn Speaker hoạt động; đơn Attendee không cản). `503` khi lock timeout. `23505 uq_ep_active_speaker_per_event_user` chỉ là lưới an toàn → `participation_conflict`. Lỗi giữa các `INSERT` làm rollback tất cả: không có bản ghi tham gia thiếu `speaker_submissions` (quan hệ 1:1 tạo trong một transaction) |
+| Xử lý lỗi | Validation `400` ở extractor. `404` → `409 event_not_open_for_speaker_applications` (`reason`: `cancelled`, `completed`, `disabled`, `closed`) → `409 profile_incomplete` (kèm `missing_fields`) → `409 participation_conflict` (chỉ khi đã có đơn Speaker hoạt động; đơn Attendee không cản). `422` khi lý do hoặc câu trả lời của đơn Attendee mới không qua xác thực. `503` khi lock timeout. `23505 uq_ep_active_speaker_per_event_user` chỉ là lưới an toàn → `participation_conflict`. Lỗi giữa các `INSERT` làm rollback tất cả: không có bản ghi tham gia thiếu `speaker_submissions` (quan hệ 1:1 tạo trong một transaction) |
 | Idempotency | Không có `Idempotency-Key`. Bấm hai lần hoặc retry sau timeout: request thứ hai nhận `409 participation_conflict` kèm `submission_id` của đơn đã tạo; SPA điều hướng tới đơn đó, nên không có đơn thứ hai |
 | Đồng thời | `events FOR UPDATE` rồi `event_participations ... FOR UPDATE` tuần tự hóa nộp đơn với đăng ký Attendee, rút đơn, duyệt (R8). Cùng user nộp đơn từ hai thiết bị: một đơn. Admin đổi `speaker_applications_enabled` hoặc hạn đồng thời: xác định theo thứ tự giành khóa `events` |
 | Phân quyền | `CurrentUser` (active); `can_apply_as_speaker`. Mọi user active kể cả Admin nộp được; Admin **không** duyệt được đơn của mình (9.7). Tên Speaker lấy từ `users.name`, không nhận từ body. Body không có trường `status`, `participation_type`, `reviewed_*` |

@@ -40,7 +40,7 @@ export function AvatarEditor() {
   if (!user) return null;
 
   return (
-    <Card>
+    <Card id="profile-photo">
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
           <h2 className="section-title mb-0-5!">
@@ -70,7 +70,8 @@ export function AvatarEditor() {
         onRetryUpload={() => void handleSaveUpload()}
       />
 
-      <div className="mt-4 flex items-start gap-5 flex-wrap">
+      <div className="mt-4 flex flex-col gap-4">
+        <div className="flex flex-wrap items-center gap-4">
         <UserAvatar
           avatar={user.avatar ?? null}
           name={user.name}
@@ -79,7 +80,19 @@ export function AvatarEditor() {
           previewUrl={localPreviewUrl}
         />
 
-        <div className="ui-flex-1 min-w-0 ui-flex-col ui-gap-3">
+          <Button
+            type="button"
+            variant="secondary"
+            className="account-touch-target"
+            disabled={isBusy || blockedByReconciliation}
+            aria-describedby={describedByIds.join(' ')}
+            onClick={() => inputRef.current?.click()}
+          >
+            Change photo
+          </Button>
+        </div>
+
+        <div className="min-w-0 ui-flex-col ui-gap-3">
           {user.avatar && !selectedFile ? (
             <div className="text-xs text-subtle tabular-nums">
               Current photo: WebP · {user.avatar.width}×{user.avatar.height} px ·{' '}
@@ -88,7 +101,8 @@ export function AvatarEditor() {
             </div>
           ) : null}
 
-          <div className="flex flex-col gap-1">
+          {/* The native picker is visually hidden; "Change photo" opens it and the label keeps its accessible name. */}
+          <div className="sr-only">
             <Label htmlFor="avatar-file-input">
               {user.avatar ? 'Replace photo' : 'Choose photo'}
             </Label>
@@ -96,6 +110,7 @@ export function AvatarEditor() {
               ref={inputRef}
               id="avatar-file-input"
               type="file"
+              tabIndex={-1}
               accept="image/jpeg,image/png,image/webp"
               disabled={isBusy || blockedByReconciliation}
               aria-describedby={describedByIds.join(' ')}

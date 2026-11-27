@@ -154,11 +154,12 @@ describe('AdminUserDetailPage characterization suite', () => {
       </MemoryRouter>,
     );
 
-    const profile = within(await screen.findByRole('region', { name: 'Applicant profile' }));
     if (kind === 'empty') {
-      expect(profile.getByText('No applicant profile yet')).toBeInTheDocument();
+      expect(await screen.findByText('No applicant profile yet')).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Applicant profile' })).toBeNull();
       return;
     }
+    const profile = within(await screen.findByRole('region', { name: 'Applicant profile' }));
     expect(profile.getByText(kind === 'working' ? 'Working professional' : 'Student')).toBeInTheDocument();
     expect(profile.getByText('1–3 years of cloud experience')).toBeInTheDocument();
     const linkedin = profile.getByRole('link', { name: /LinkedIn/ });
@@ -240,10 +241,20 @@ describe('AdminUserDetailPage characterization suite', () => {
     );
 
     expect(await screen.findByRole('heading', { name: 'Nguyễn Minh Quân' })).toBeInTheDocument();
-    expect(
-      await screen.findByText(/password reset by email currently requires email ownership verification/i),
-    ).toBeInTheDocument();
+    const policySummary = await screen.findByText(
+      /password reset by email currently requires email ownership verification/i,
+    );
+    expect(policySummary.tagName).toBe('P');
+    expect(policySummary).toHaveTextContent('Manual verification allows sign-in only.');
     expect(container.querySelector('[style]')).toBeNull();
+    const ownershipLog = screen.getByText('Email ownership log');
+    const disclosure = ownershipLog.closest('details');
+    expect(disclosure).toBeInTheDocument();
+    expect(disclosure).not.toHaveAttribute('open');
+    expect(screen.getByText('Account verification log').closest('details')).toBeNull();
+    fireEvent.click(ownershipLog);
+    expect(disclosure).toHaveAttribute('open');
+    expect(within(disclosure!).getByText('No email ownership evidence has been recorded.')).toBeInTheDocument();
 
     const triggerBtn = screen.getAllByRole('button', { name: /Verify account/i })[0];
     triggerBtn.focus();

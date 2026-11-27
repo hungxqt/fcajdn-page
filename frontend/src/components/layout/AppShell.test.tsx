@@ -67,7 +67,7 @@ describe('Phase 3 application shell', () => {
     );
     expect(screen.getByRole('link', { name: 'Profile' })).toHaveAttribute(
       'href',
-      '/login?next=%2Fsettings%2Fnotifications',
+      '/login?next=%2Fme%2Fprofile',
     );
   });
 
@@ -126,7 +126,7 @@ describe('Phase 3 application shell', () => {
     renderShell();
     await user.click(await screen.findByRole('button', { name: 'Open navigation menu' }));
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(within(dialog).getByRole('link', { name: 'Profile' })).toHaveAttribute('href', '/settings/notifications'));
+    await waitFor(() => expect(within(dialog).getByRole('link', { name: 'Profile' })).toHaveAttribute('href', '/me/profile'));
     expect(within(dialog).getByRole('link', { name: 'Events' })).toHaveAttribute('href', '/events');
     expect(within(dialog).getByRole('link', { name: 'My events' })).toHaveAttribute('href', '/me');
     expect(within(dialog).getByRole('button', { name: 'Sign out' })).toBeInTheDocument();

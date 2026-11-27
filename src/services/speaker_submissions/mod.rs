@@ -21,6 +21,7 @@ pub use admin_review::{
     admin_request_changes, admin_revoke, admin_revoke_with_request_id, admin_update_private_notes,
     admin_update_schedule_and_sharing, AdminScheduleAndSharingPatch,
 };
+pub(crate) use proposals::submit_proposal_with_attendee_answers;
 pub use proposals::{
     edit_pending_proposal, resubmit_proposal, submit_proposal, update_owner_resources,
     update_owner_slide_sharing, withdraw_proposal, NewProposalInput, SpeakerResourcesPatch,

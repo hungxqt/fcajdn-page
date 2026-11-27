@@ -43,9 +43,16 @@ export function SubmissionReviewPanels({
   } = d;
   if (!submission) return null;
 
+  const rejectBlock = submission.review?.reject_blocked_reason;
+  const revokeBlock = submission.review?.revoke_blocked_reason;
+  const eventStarted = rejectBlock === 'started' && revokeBlock === 'started';
+  const eventEnded = submission.event.status === 'completed' &&
+    rejectBlock === 'event_not_open' && revokeBlock === 'event_not_open';
+  const timeLocked = !canReject && !canRevoke && (eventStarted || eventEnded);
+
   return (
     <>
-      {submission.status !== 'pending' ? (
+      {submission.status !== 'pending' || submission.review_note ? (
         <Card className="ui-flex ui-flex-col ui-gap-3">
           <h2 className="section-title">Moderation &amp; review outcome</h2>
           <div className="text-sm text-muted">
@@ -244,7 +251,11 @@ export function SubmissionReviewPanels({
         </div>
       ) : null}
 
-      {isPostApproval ? (
+      {isPostApproval && timeLocked ? (
+        <p className="ui-m-0 text-sm text-text-muted">
+          {eventEnded ? 'The event has ended.' : 'The event has started.'} Reject and revoke are locked.
+        </p>
+      ) : isPostApproval ? (
         <div className="grid-2">
           <Card className="ui-flex ui-flex-col ui-justify-between ui-gap-4">
             <div>

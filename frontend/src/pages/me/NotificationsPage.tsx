@@ -16,6 +16,7 @@ import {
 } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
+import { ACCOUNT_PATHS } from '../../lib/redirect';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { UserNotificationListResponse, UserNotificationView } from '../../types/api';
 
@@ -167,7 +168,7 @@ export function NotificationsPage() {
             </Toggle>
           </div>
           <Button asChild size="sm" variant="secondary">
-            <Link to="/settings/notifications#notifications">Email preferences</Link>
+            <Link to={ACCOUNT_PATHS.notifications + '#notifications'}>Email preferences</Link>
           </Button>
         </div>
 

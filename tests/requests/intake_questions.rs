@@ -427,14 +427,67 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
             3
         );
 
-        // Speaker submits proposal opting in as attendee (`API-21`).
-        let spk_sub = request
-            .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
+        let submit_path = format!("/api/v1/events/{ev_pid}/speaker-submissions");
+        let attendee_reason = "Would love to join as an attendee and learn from the talks.";
+        let missing_reason = request
+            .post(&submit_path)
+            .with_session(&spk_tok)
+            .json(&json!({
+                "topic_title": "Async Rust Pitfalls",
+                "apply_as_attendee": true
+            }))
+            .await;
+        assert_eq!(missing_reason.status_code(), 422, "{}", missing_reason.text());
+        let rejection = missing_reason.json::<Value>();
+        assert_eq!(rejection["error"], "validation_failed");
+        assert_eq!(rejection["errors"]["attendee_reason"][0]["code"], "required");
+        let description = rejection["description"].as_str().unwrap();
+        assert!(
+            description.contains("Reload") && description.contains("attendance reason"),
+            "{description}"
+        );
+
+        let proposals = request
+            .get(&format!("/api/v1/me/speaker-submissions?event_id={ev_pid}"))
+            .with_session(&spk_tok)
+            .await;
+        assert_eq!(proposals.status_code(), 200, "{}", proposals.text());
+        assert_eq!(proposals.json::<Value>()["data"], json!([]));
+        let viewer = request
+            .get(&format!("/api/v1/events/{ev_pid}"))
+            .with_session(&spk_tok)
+            .await
+            .json::<Value>();
+        assert!(viewer["viewer"]["speaker_participation"].is_null());
+        assert!(viewer["viewer"]["attendee_participation"].is_null());
+
+        let missing_question = request
+            .post(&submit_path)
             .with_session(&spk_tok)
             .json(&json!({
                 "topic_title": "Async Rust Pitfalls",
                 "apply_as_attendee": true,
-                "attendee_reason": "Would love to still join as an attendee if speaker slot is full."
+                "attendee_reason": attendee_reason,
+                "attendee_answers": [{ "question_id": q_bool_id, "value": true }]
+            }))
+            .await;
+        assert_eq!(missing_question.status_code(), 422, "{}", missing_question.text());
+        assert_eq!(
+            missing_question.json::<Value>()["errors"][format!("attendee_answers.{q_multi_id}")][0]["code"],
+            "required"
+        );
+
+        let spk_sub = request
+            .post(&submit_path)
+            .with_session(&spk_tok)
+            .json(&json!({
+                "topic_title": "Async Rust Pitfalls",
+                "apply_as_attendee": true,
+                "attendee_reason": attendee_reason,
+                "attendee_answers": [
+                    { "question_id": q_multi_id, "value": ["SQL", "Rust", "SQL"] },
+                    { "question_id": q_bool_id, "value": true }
+                ]
             }))
             .await;
         assert_eq!(spk_sub.status_code(), 201, "{}", spk_sub.text());
@@ -443,6 +496,44 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
             spk_sub.json::<Value>()["attendee_application_result"],
             "created"
         );
+
+        let event = request
+            .get(&format!("/api/v1/events/{ev_pid}"))
+            .with_session(&spk_tok)
+            .await
+            .json::<Value>();
+        let reg_pid = event["viewer"]["attendee_participation"]["registration_id"]
+            .as_str()
+            .unwrap();
+        let application = request
+            .get(&format!("/api/v1/admin/registrations/{reg_pid}"))
+            .with_session(&admin_tok)
+            .await;
+        assert_eq!(application.status_code(), 200, "{}", application.text());
+        let body = application.json::<Value>();
+        assert_eq!(body["application"]["reason"], attendee_reason);
+        let stored = body["application"]["answers"].as_array().unwrap();
+        assert_eq!(stored.len(), 2);
+        assert_eq!(stored[0]["value"], json!(["Rust", "SQL"]));
+        assert_eq!(stored[1]["value"], true);
+
+        // Existing attendee applications are kept even if current answers are omitted.
+        let existing = request
+            .post(&submit_path)
+            .with_session(&wl_tok)
+            .json(&json!({
+                "topic_title": "Existing attendee talk",
+                "apply_as_attendee": true
+            }))
+            .await;
+        assert_eq!(existing.status_code(), 201, "{}", existing.text());
+        assert_eq!(existing.json::<Value>()["attendee_application_result"], "already_exists");
+        let event = request
+            .get(&format!("/api/v1/events/{ev_pid}"))
+            .with_session(&wl_tok)
+            .await
+            .json::<Value>();
+        assert_eq!(event["viewer"]["attendee_participation"]["registration_id"], wl_reg_pid);
 
         // Verify OWASP formula escaping on BOTH dynamic intake header (`=SUM(A1)`) and answer (`+cmd|...`)
         // before admin archives `q_text_id`.

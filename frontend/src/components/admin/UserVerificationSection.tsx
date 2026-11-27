@@ -6,7 +6,6 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
-import { Alert } from "../ui/Alert";
 import { Button } from "../ui/Button";
 import { Badge, Card } from "../ui/Card";
 import {
@@ -173,65 +172,41 @@ export function UserVerificationSection({
             </span>
           </div>
 
-          <Alert tone="info">
-            <div>
-              Manual account verification only allows sign-in and{" "}
-              <strong>does not prove email ownership</strong>.{" "}
-              {policySettings ? (
-                <>
-                  Current configuration:{" "}
-                  {policySettings.require_email_ownership_for_password_reset
-                    ? "password reset by email currently requires email ownership verification, so manual verification does not unlock this feature; "
-                    : "password reset by email currently does not require email ownership verification, so a manually verified account can still reset its password by email; "}
-                  {policySettings.require_email_ownership_for_event_emails
-                    ? "event notification emails currently require email ownership verification."
-                    : "event notification emails currently do not require email ownership verification."}{" "}
-                  Adjust in{" "}
-                  <Link
-                    to="/admin/settings"
-                    className="py-1 align-middle font-medium underline underline-offset-4"
-                  >
-                    Settings
-                  </Link>
-                  .
-                </>
-              ) : policyError ? (
-                <>
-                  Could not load the current global policy ({policyError});
-                  unlocking password reset by email and receiving event notification
-                  emails depends on the configuration in{" "}
-                  <Link
-                    to="/admin/settings"
-                    className="py-1 align-middle font-medium underline underline-offset-4"
-                  >
-                    Settings
-                  </Link>
-                  .
-                </>
-              ) : (
-                <>
-                  Unlocking password reset by email and receiving event notification
-                  emails depends on the global configuration in{" "}
-                  <Link
-                    to="/admin/settings"
-                    className="py-1 align-middle font-medium underline underline-offset-4"
-                  >
-                    Settings
-                  </Link>
-                  .
-                </>
-              )}
-            </div>
-          </Alert>
+          <p className="ui-m-0 text-sm text-text-muted">
+            Manual verification allows sign-in only.{" "}
+            {policySettings ? (
+              <>
+                {policySettings.require_email_ownership_for_password_reset
+                  ? "Password reset by email currently requires email ownership verification."
+                  : "Password reset by email currently does not require email ownership verification."}{" "}
+                {policySettings.require_email_ownership_for_event_emails
+                  ? "Event notification emails currently require email ownership verification."
+                  : "Event notification emails currently do not require email ownership verification."}{" "}
+              </>
+            ) : policyError ? (
+              <span title={policyError}>Could not load the email ownership policy. </span>
+            ) : null}
+            See{" "}
+            <Link
+              to="/admin/settings"
+              className="py-1 align-middle font-medium underline underline-offset-4"
+            >
+              Settings
+            </Link>
+            .
+          </p>
 
-          <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
-          <div className="text-xs font-semibold text-subtle uppercase">
-            Email ownership log
-          </div>
-          <AuditDetails
-            audit={detail.ownership_audit}
-            emptyFallback="No email ownership evidence has been recorded."
-          />
+          <details className="border-t border-solid border-border-hairline pt-2">
+            <summary className="min-h-7 cursor-pointer text-sm font-medium text-text-default outline-none focus-visible:shadow-focus">
+              Email ownership log
+            </summary>
+            <div className="pt-2">
+              <AuditDetails
+                audit={detail.ownership_audit}
+                emptyFallback="No email ownership evidence has been recorded."
+              />
+            </div>
+          </details>
         </div>
       </Card>
     </div>

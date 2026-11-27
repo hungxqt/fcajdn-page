@@ -15,14 +15,14 @@ import { Card } from '../ui/Card';
 import { TextInput } from '../ui/FormFields';
 import { StepUpModal } from './StepUpModal';
 
-export function EmailChangeSection() {
+export function EmailChangeSection({ stepUpError = null }: { stepUpError?: string | null } = {}) {
   const { user, setUserDirectly } = useAuth();
 
   const [newEmail, setNewEmail] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState(stepUpError);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [stepUpState, setStepUpState] = useState<{

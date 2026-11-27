@@ -35,15 +35,15 @@ function ProfileLink({ href, label, icon }: { href: string | null | undefined; l
 }
 
 /** Applicant name that opens a dialog with the full applicant profile, keeping the review table compact. */
-export function ApplicantProfileDialog({ applicant, attendance }: { applicant: AdminRegistrationApplicantView; attendance?: AdminRegistrationView['applicant_attendance'] }) {
+export function ApplicantProfileDialog({ applicant, attendance, compact }: { applicant: AdminRegistrationApplicantView; attendance?: AdminRegistrationView['applicant_attendance']; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <button
         type="button"
-        className="m-0 cursor-pointer appearance-none border-0 bg-transparent p-0 text-left text-base font-semibold text-text-strong underline decoration-dotted underline-offset-4 hover:decoration-solid focus-visible:shadow-focus"
+        className={`m-0 cursor-pointer appearance-none border-0 bg-transparent p-0 text-left font-semibold text-text-strong underline decoration-dotted underline-offset-4 hover:decoration-solid focus-visible:shadow-focus ${compact ? 'block max-w-full truncate text-sm' : 'text-base'}`}
         aria-haspopup="dialog"
-        title="View applicant profile"
+        title={compact ? applicant.name : 'View applicant profile'}
         onClick={(event) => {
           event.stopPropagation();
           setOpen(true);

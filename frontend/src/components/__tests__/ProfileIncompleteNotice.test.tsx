@@ -81,7 +81,7 @@ function renderEventPage(initial = '/events/ev-1') {
         <Route path="/events/:eventId" element={<EventDetailPage />} />
         <Route path="/login" element={<SettingsEcho />} />
         <Route path="/me/events/:eventId" element={<SettingsEcho />} />
-        <Route path="/settings/notifications" element={<SettingsEcho />} />
+        <Route path="/me/profile" element={<SettingsEcho />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -249,7 +249,7 @@ describe('profile_incomplete handling', () => {
       <MemoryRouter initialEntries={['/events/ev-1']}>
         <Routes>
           <Route path="/events/:eventId" element={<EventDetailPage />} />
-          <Route path="/settings/notifications" element={<SettingsEcho />} />
+          <Route path="/me/profile" element={<SettingsEcho />} />
         </Routes>
       </MemoryRouter>,
     );
@@ -269,7 +269,7 @@ describe('profile_incomplete handling', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Update application profile' }));
     const echo = await screen.findByTestId('settings-echo');
     // `apply=1` reopens the form with the saved draft when the profile page sends the user back (3.1 · 3).
-    expect(echo).toHaveTextContent(`/settings/notifications?incomplete=1&next=${encodeURIComponent('/events/ev-1?apply=1')}#profile-details`);
+    expect(echo).toHaveTextContent(`/me/profile?incomplete=1&next=${encodeURIComponent('/events/ev-1?apply=1')}#applicant-profile`);
   });
 
   it('keeps the speaker apply page in place with a notice and navigates only on button click', async () => {
@@ -279,7 +279,7 @@ describe('profile_incomplete handling', () => {
       <MemoryRouter initialEntries={['/events/ev-1/apply']}>
         <Routes>
           <Route path="/events/:eventId/apply" element={<ApplyToSpeakPage />} />
-          <Route path="/settings/notifications" element={<SettingsEcho />} />
+          <Route path="/me/profile" element={<SettingsEcho />} />
         </Routes>
       </MemoryRouter>,
     );
@@ -298,6 +298,6 @@ describe('profile_incomplete handling', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Update application profile' }));
     const echo = await screen.findByTestId('settings-echo');
-    await waitFor(() => expect(echo).toHaveTextContent(`next=${encodeURIComponent('/events/ev-1/apply')}#profile-details`));
+    await waitFor(() => expect(echo).toHaveTextContent(`next=${encodeURIComponent('/events/ev-1/apply')}#applicant-profile`));
   });
 });

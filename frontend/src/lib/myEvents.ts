@@ -70,16 +70,44 @@ const ATTENDEE_LABELS: Record<AttendeeKind, string> = {
   event_canceled: 'Event canceled',
 };
 
+const ATTENDEE_DESCRIPTIONS: Record<AttendeeKind, string> = {
+  pending: 'Your application is waiting for an organizer decision. It does not reserve a seat or provide a ticket.',
+  registered: 'Your application was approved. Your ticket is above.',
+  not_selected: 'Your application was not selected. You can apply again while registration is open.',
+  revoked: 'Your registration was revoked by an organizer. You cannot apply again for this event.',
+  canceled: 'This registration was canceled.',
+  expired: 'The event started before your application was reviewed.',
+  event_canceled: 'This event was canceled.',
+};
+
+export const ATTENDEE_TONE_KEY = {
+  pending: 'pending',
+  registered: 'registered',
+  not_selected: 'rejected',
+  revoked: 'revoked',
+  canceled: 'cancelled',
+  expired: 'application_expired',
+  event_canceled: 'event_cancelled',
+} as const;
+
+export function attendeeDescription(kind: AttendeeKind): string {
+  return ATTENDEE_DESCRIPTIONS[kind];
+}
+
 export function isConvertedRegistration(registration: RegistrationView): boolean {
   return registration.closed_reason === 'converted_to_speaker';
 }
 
-/** Attendee chip derived from the applicant-visible status only. */
-export function attendeeKind(registration: RegistrationView): AttendeeKind {
+/** Shared presentation for the applicant-visible status. The event page also tracks the start on its clock. */
+export function attendeeKind(
+  registration: { status: string; effective_status: string },
+  eventStarted = false,
+): AttendeeKind {
   const effective = registration.effective_status || registration.status;
   if (effective === 'event_cancelled') return 'event_canceled';
   if (effective === 'application_expired') return 'expired';
-  switch (registration.status) {
+  if (effective === 'event_completed') return registration.status === 'registered' ? 'registered' : 'expired';
+  switch (effective) {
     case 'registered':
       return 'registered';
     case 'revoked':
@@ -89,7 +117,7 @@ export function attendeeKind(registration: RegistrationView): AttendeeKind {
     case 'cancelled':
       return 'canceled';
     default:
-      return 'pending';
+      return eventStarted ? 'expired' : 'pending';
   }
 }
 

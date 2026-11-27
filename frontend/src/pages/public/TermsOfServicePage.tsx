@@ -60,8 +60,8 @@ export function TermsOfServicePage() {
                 Approved tickets are personal and non-transferable unless organizers explicitly allow otherwise.
               </li>
               <li>
-                If you cannot attend a confirmed event, cancel promptly so community seats can be offered to
-                waitlisted or pending applicants.
+                If you cannot attend a confirmed event, cancel promptly.
+                Organizers may review pending applications when seats free up.
               </li>
               <li>
                 Attendance certificates are issued based on verified organizer check-in records and remain

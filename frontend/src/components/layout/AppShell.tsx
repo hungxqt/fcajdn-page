@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
+import { isAccountPath } from '@/lib/redirect';
 import { useAuth } from '@/context/AuthContext';
 import AdminLayout from './admin/AdminLayout';
 import { MobileBottomNav } from './MobileBottomNav';
@@ -16,8 +17,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       '/',
       '/events',
       '/me',
-      '/settings/notifications',
-    ]).has(pathname) || /^\/me\/(?:submissions|events)\/[^/]+$/.test(pathname);
+    ]).has(pathname) || isAccountPath(pathname) || /^\/me\/(?:submissions|events)\/[^/]+$/.test(pathname);
 
   return (
     <div className="flex min-h-screen min-w-0 flex-col overflow-x-clip bg-surface-base text-text-default">

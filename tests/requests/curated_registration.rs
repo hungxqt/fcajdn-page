@@ -1461,7 +1461,7 @@ async fn cr_a15_admin_people_lookup_manual_add_and_revoke() {
     .await;
 }
 
-/// Task 8: API-218 is Admin-only and returns the reliability counters for each user.
+/// API-218 is Admin-only and includes people without issues on request.
 #[tokio::test]
 #[serial]
 async fn api_218_participation_tracking_is_admin_only() {
@@ -1478,11 +1478,20 @@ async fn api_218_participation_tracking_is_admin_only() {
         .await;
         assert_eq!(denied.status, 403, "{}", denied.raw);
 
-        let response = reply(
-            request
-                .get("/api/v1/admin/participation-tracking")
-                .with_session(&admin_token)
-                .await,
+        let response = get(
+            &request,
+            &admin_token,
+            "/api/v1/admin/participation-tracking",
+        )
+        .await;
+        assert_eq!(response.status, 200, "{}", response.raw);
+        assert_eq!(response.body["data"], json!([]));
+        assert_eq!(response.body["meta"]["total_items"], 0);
+
+        let response = get(
+            &request,
+            &admin_token,
+            "/api/v1/admin/participation-tracking?include_without_issues=true&search=tracking-member",
         )
         .await;
         assert_eq!(response.status, 200, "{}", response.raw);
@@ -1496,6 +1505,98 @@ async fn api_218_participation_tracking_is_admin_only() {
         assert_eq!(item["admin_revoked"], 0);
         assert_eq!(item["no_shows"], 0);
         assert_eq!(item["last_events"], json!([]));
+        assert_eq!(item["problem_events"], json!([]));
+        assert_eq!(response.body["meta"]["total_items"], 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn api_218_participation_tracking_pages_filtered_revokes() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (admin_id, token) = admin(&request, &ctx, "tracking-admin@example.com").await;
+        let (one, _) = user(&request, &ctx, "tracking-one@example.com").await;
+        let (two, _) = user(&request, &ctx, "tracking-two@example.com").await;
+        let (clean, _) = user(&request, &ctx, "tracking-clean@example.com").await;
+        let event = row(&ctx, &published(&ctx, &[]).await).await;
+        let other = row(&ctx, &published(&ctx, &[]).await).await;
+        let revoke = [
+            ("status", "'revoked'"),
+            ("cancelled_at", "now()"),
+            ("cancelled_from_status", "'registered'"),
+            ("cancelled_by", "'admin'"),
+            ("cancel_reason", "'Removed by organizer'"),
+        ];
+        for (id, user, fields) in [
+            (event.id, one, revoke.as_slice()),
+            (event.id, two, revoke.as_slice()),
+            (other.id, two, revoke.as_slice()),
+            (event.id, clean, &[("status", "'pending'")]),
+        ] {
+            execute(&ctx, &registration_insert_sql(id, user, fields), vec![]).await;
+        }
+
+        let path = "/api/v1/admin/participation-tracking?search=tracking-&page_size=1";
+        let first = get(&request, &token, &format!("{path}&sort=-admin_revoked")).await;
+        assert_eq!(first.status, 200, "{}", first.raw);
+        assert_eq!(
+            first.body["meta"],
+            json!({
+                "page": 1, "page_size": 1, "total_pages": 2, "total_items": 2,
+            })
+        );
+        assert_eq!(first.body["data"].as_array().unwrap().len(), 1);
+        let leader = &first.body["data"][0];
+        assert_eq!(leader["email"], "tracking-two@example.com");
+        assert_eq!(leader["admin_revoked"], 2);
+        assert_eq!(leader["problem_events"].as_array().unwrap().len(), 2);
+        assert_eq!(leader["problem_events"][0]["outcome"], "revoked");
+
+        let second = get(
+            &request,
+            &token,
+            &format!("{path}&sort=-admin_revoked&page=2"),
+        )
+        .await;
+        assert_eq!(second.body["data"][0]["email"], "tracking-one@example.com");
+        assert_eq!(second.body["meta"]["page"], 2);
+        let empty = get(
+            &request,
+            &token,
+            &format!("{path}&sort=-admin_revoked&page=3"),
+        )
+        .await;
+        assert_eq!(empty.body["data"], json!([]));
+        assert_eq!(empty.body["meta"]["total_items"], 2);
+
+        let ascending = get(&request, &token, &format!("{path}&sort=admin_revoked")).await;
+        assert_eq!(
+            ascending.body["data"][0]["email"],
+            "tracking-one@example.com"
+        );
+        let everyone = get(
+            &request,
+            &token,
+            &format!("{path}&sort=admin_revoked&include_without_issues=true"),
+        )
+        .await;
+        assert_eq!(everyone.body["meta"]["total_items"], 4);
+        assert_eq!(
+            everyone.body["data"][0]["email"],
+            "tracking-admin@example.com"
+        );
+        assert_eq!(
+            everyone.body["data"][0]["id"],
+            json!(
+                event_platform::models::_entities::users::Entity::find_by_id(admin_id)
+                    .one(&ctx.db)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .pid
+            )
+        );
     })
     .await;
 }

@@ -20,20 +20,23 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
     singleEventSummary,
     mixedEvents,
     selectedEventIds,
+    canBatchApprove,
+    canBatchReject,
     batchDecision,
     setBatchDecision,
     clearSelection,
     handleBatchSuccess,
     load,
+    selectedEvent,
   } = model;
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex min-w-0 flex-col gap-4">
       <div className="page-header">
         <div>
           <h1 className="page-title">Attendee review queue</h1>
           <p className="page-subtitle">
-            Review attendee applications and select participants manually. Pending applications do not hold a seat, and capacity warnings never prevent approval.
+            Review applications and choose who attends.
           </p>
         </div>
       </div>
@@ -64,6 +67,14 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
       {selectionNotice ? <Alert tone="info">{selectionNotice}</Alert> : null}
 
       <QueueFilters model={model} />
+      {selectedEvent ? (
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h2 className="truncate text-base font-semibold" title={selectedEvent.title}>{selectedEvent.title}</h2>
+          <span className="shrink-0 text-sm text-text-muted tabular-nums">
+            {selectedEvent.registered_count}/{selectedEvent.capacity} seats
+          </span>
+        </div>
+      ) : null}
       <QueueTable model={model} />
 
       {showSelection && effectiveSelectedIds.length > 0 ? (
@@ -90,11 +101,11 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
             ) : null}
           </div>
           <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-            {model.status === 'pending' ? (
+            {model.status === 'pending' || model.status === 'all' ? (
               <Button
                 size="sm"
                 variant="primary"
-                disabled={mixedEvents || !singleEventSummary}
+                disabled={!canBatchApprove}
                 onClick={() => setBatchDecision('approve')}
               >
                 <Check size={14} aria-hidden="true" />
@@ -104,7 +115,7 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
             <Button
               size="sm"
               variant="destructive"
-              disabled={mixedEvents || !singleEventSummary}
+              disabled={!canBatchReject}
               onClick={() => setBatchDecision('reject')}
             >
               <X size={14} aria-hidden="true" />

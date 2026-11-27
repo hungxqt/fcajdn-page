@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import { profileRedirectPath } from '../../lib/profile';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
@@ -44,17 +44,54 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
   };
 }
 
+function completeUser() {
+  const user = makeUser();
+  return makeUser({ profile: {
+    ...user.profile,
+    occupation_status: 'student',
+    school_name: 'Danang University',
+    cloud_experience_band: 'lt_1',
+    linkedin_url: 'https://www.linkedin.com/in/old',
+    facebook_url: 'https://www.facebook.com/lan',
+    complete: true,
+  } });
+}
+
+function attemptUnload() {
+  return window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+}
+
 const SLOW = { timeout: 15000 };
 let patchBody: Record<string, unknown> | null = null;
 
-function mockApi(initial: UserView) {
+function mockApi(initial: UserView, { publicProfile = false, rejectLinkedIn = false } = {}) {
+  let current = initial;
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : input.toString();
     if (url === '/api/v1/me' && init?.method === 'PATCH') {
-      patchBody = JSON.parse(String(init.body));
-      return new Response(JSON.stringify({ ...initial, profile: patchBody }), { status: 200 });
+      const patch = JSON.parse(String(init.body));
+      patchBody = patch;
+      if (rejectLinkedIn && patch.linkedin_url) {
+        return Response.json({
+          error: 'validation_failed',
+          errors: { linkedin_url: [{ code: 'https_required', message: '', params: {} }] },
+        }, { status: 422 });
+      }
+      const profile = { ...current.profile };
+      for (const field of Object.keys(current.profile) as (keyof UserView['profile'])[]) {
+        if (Object.hasOwn(patch, field)) Object.assign(profile, { [field]: patch[field] });
+      }
+      if (patch.linkedin_url) profile.linkedin_url = patch.linkedin_url.replace(/\/$/, '');
+      current = {
+        ...current,
+        ...patch,
+        profile,
+        linkedin_url: profile.linkedin_url,
+      };
+      return Response.json(current);
     }
-    if (url === '/api/v1/me') return new Response(JSON.stringify(initial), { status: 200 });
+    if (url === '/api/v1/me') return Response.json(current);
+    if (publicProfile && url === '/api/v1/speakers/' + current.id) return Response.json({ id: current.id });
     if (url.startsWith('/api/v1/me/registrations')) return new Response(JSON.stringify({ data: [], page: 1, page_size: 100, total: 0, total_pages: 0 }), { status: 200 });
     if (url === '/api/v1/me/notification-preferences') return new Response(JSON.stringify({ data: [] }), { status: 200 });
     return new Response('{}', { status: 404 });
@@ -87,12 +124,14 @@ describe('applicant profile lives in the account settings page', () => {
 
   it('shows the required fields with Facebook and LinkedIn icons inside Profile details', async () => {
     mockApi(makeUser());
-    renderAt('/settings/notifications');
+    renderAt('/me/profile');
     await screen.findByRole('heading', { name: 'Applicant profile' }, SLOW);
     const profile = within(document.getElementById('applicant-profile') as HTMLElement);
     const linkedin = profile.getByLabelText(/LinkedIn URL/i);
     const facebook = profile.getByLabelText(/Facebook URL/i);
     expect(linkedin).toBeRequired();
+    expect(linkedin).toHaveAccessibleDescription(/approved talk at a published or completed event/);
+    expect(screen.queryByRole('link', { name: 'View my public profile' })).not.toBeInTheDocument();
     expect(facebook).toBeRequired();
     expect(linkedin.closest('[data-slot="field"]')?.querySelector('svg')).not.toBeNull();
     expect(facebook.closest('[data-slot="field"]')?.querySelector('svg')).not.toBeNull();
@@ -103,7 +142,7 @@ describe('applicant profile lives in the account settings page', () => {
 
   it('rejects non-https links and saves a complete profile from the same page', async () => {
     mockApi(makeUser());
-    renderAt('/settings/notifications');
+    renderAt('/me/profile');
     await screen.findByRole('heading', { name: 'Applicant profile' }, SLOW);
     const profile = within(document.getElementById('applicant-profile') as HTMLElement);
     fireEvent.change(profile.getByLabelText(/Current status/i), { target: { value: 'student' } });
@@ -114,8 +153,10 @@ describe('applicant profile lives in the account settings page', () => {
     fireEvent.click(profile.getByRole('button', { name: /save applicant profile/i }));
     expect(await profile.findByText(/valid HTTPS link/i)).toBeInTheDocument();
     expect(patchBody).toBeNull();
+    expect(profile.getByLabelText(/LinkedIn URL/i)).toHaveFocus();
 
     fireEvent.change(profile.getByLabelText(/LinkedIn URL/i), { target: { value: 'https://www.linkedin.com/in/lan' } });
+    expect(profile.queryByText(/valid HTTPS link/i)).not.toBeInTheDocument();
     fireEvent.click(profile.getByRole('button', { name: /save applicant profile/i }));
     await waitFor(() => expect(patchBody).not.toBeNull());
     expect(patchBody).toMatchObject({
@@ -128,10 +169,98 @@ describe('applicant profile lives in the account settings page', () => {
     expect(await profile.findByText(/Profile saved/i)).toBeInTheDocument();
   });
 
-  it('shows the incomplete-profile notice and sends applicants to the account page', async () => {
-    expect(profileRedirectPath('/events/e1')).toBe('/settings/notifications?incomplete=1&next=%2Fevents%2Fe1#profile-details');
+  it('links to the public speaker page when its API confirms that it exists', async () => {
+    mockApi(completeUser(), { publicProfile: true });
+    renderAt('/me/profile');
+
+    expect(await screen.findByRole('link', { name: 'View my public profile' }))
+      .toHaveAttribute('href', '/speakers/user-1');
+  });
+
+  it('shares the normalized LinkedIn URL while keeping an unsaved bio and saving only speaker fields', async () => {
+    mockApi(completeUser());
+    renderAt('/me/profile');
+    const linkedin = await screen.findByLabelText(/^LinkedIn URL/);
+    const bio = screen.getByLabelText('Default speaker bio');
+    expect(screen.getAllByLabelText(/^LinkedIn URL/)).toHaveLength(1);
+    expect(attemptUnload()).toBe(true);
+    fireEvent.change(linkedin, { target: { value: 'https://www.linkedin.com/in/new/' } });
+    fireEvent.change(bio, { target: { value: 'This bio is still a draft.' } });
+    expect(attemptUnload()).toBe(false);
+    fireEvent.click(screen.getByRole('link', { name: 'Edit LinkedIn URL' }));
+    expect(linkedin).toHaveFocus();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save applicant profile' }));
+    expect(await screen.findByText('Profile saved.')).toBeInTheDocument();
+    expect(linkedin).toHaveValue('https://www.linkedin.com/in/new');
+    expect(screen.getByText('https://www.linkedin.com/in/new')).toBeInTheDocument();
+    expect(bio).toHaveValue('This bio is still a draft.');
+    expect(attemptUnload()).toBe(false);
+    expect(patchBody).not.toHaveProperty('default_speaker_bio');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save speaker profile' }));
+    expect(await screen.findByText('Speaker profile updated.')).toBeInTheDocument();
+    expect(patchBody).toHaveProperty('default_speaker_bio', 'This bio is still a draft.');
+    expect(patchBody).not.toHaveProperty('linkedin_url');
+    expect(linkedin).toHaveValue('https://www.linkedin.com/in/new');
+    await waitFor(() => expect(attemptUnload()).toBe(true));
+    fireEvent.change(bio, { target: { value: 'This bio is still a draft.  ' } });
+    expect(attemptUnload()).toBe(true);
+  });
+
+  it('focuses an API-invalid applicant field and clears its error when corrected', async () => {
+    mockApi(completeUser(), { rejectLinkedIn: true });
+    renderAt('/me/profile');
+    const linkedin = await screen.findByLabelText(/^LinkedIn URL/);
+    fireEvent.click(screen.getByRole('button', { name: 'Save applicant profile' }));
+    await waitFor(() => expect(linkedin).toHaveAccessibleDescription(/Links must use https:\/\/\./));
+    expect(linkedin).toHaveFocus();
+    fireEvent.change(linkedin, { target: { value: 'http://insecure.example' } });
+    expect(linkedin).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(linkedin, { target: { value: 'https://www.linkedin.com/in/new' } });
+    expect(linkedin).not.toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('opens and focuses the photo picker and offers focused shortcuts to the profile forms', async () => {
     mockApi(makeUser());
-    renderAt('/settings/notifications?incomplete=1&next=%2Fevents%2Fe1');
+    renderAt('/me/profile');
+    const changePhoto = await screen.findByRole('button', { name: 'Change photo' });
+    const input = screen.getByLabelText('Choose photo');
+    const openPicker = vi.spyOn(input, 'click');
+    // The native picker is visually hidden but stays labelled; the button is the only visible control.
+    expect(input).toHaveAttribute('type', 'file');
+    expect(input).toHaveAttribute('tabindex', '-1');
+    expect(input.parentElement).toHaveClass('sr-only');
+    expect(changePhoto).toHaveAccessibleDescription(/JPEG, PNG, or WebP/);
+    fireEvent.click(changePhoto);
+    expect(openPicker).toHaveBeenCalledOnce();
+    const headings = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
+    expect(headings).toEqual(['Profile photo', 'Display name', 'Applicant profile', 'Default speaker profile']);
+    const shortcuts = within(screen.getByRole('navigation', { name: 'On this page' }));
+    fireEvent.click(shortcuts.getByRole('link', { name: 'Speaker profile' }));
+    expect(screen.getByRole('heading', { name: 'Default speaker profile' })).toHaveFocus();
+    fireEvent.click(shortcuts.getByRole('link', { name: 'Applicant profile' }));
+    expect(screen.getByRole('heading', { name: 'Applicant profile' })).toHaveFocus();
+  });
+
+  it('returns to the application after saving the required changes', async () => {
+    mockApi(completeUser());
+    const router = createMemoryRouter([
+      { path: '/me/profile', element: <AuthProvider><AccountPage /></AuthProvider> },
+      { path: '/events/e1', element: <h1>Application resumed</h1> },
+    ], { initialEntries: [profileRedirectPath('/events/e1?apply=1')] });
+    render(<RouterProvider router={router} />);
+    const linkedin = await screen.findByLabelText(/^LinkedIn URL/);
+    fireEvent.change(linkedin, { target: { value: 'https://www.linkedin.com/in/new/' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save applicant profile' }));
+    expect(await screen.findByRole('heading', { name: 'Application resumed' })).toBeInTheDocument();
+    expect(router.state.location).toMatchObject({ pathname: '/events/e1', search: '?apply=1' });
+  });
+
+  it('shows the incomplete-profile notice and sends applicants to the account page', async () => {
+    expect(profileRedirectPath('/events/e1')).toBe('/me/profile?incomplete=1&next=%2Fevents%2Fe1#applicant-profile');
+    mockApi(makeUser());
+    renderAt('/me/profile?incomplete=1&next=%2Fevents%2Fe1');
     await screen.findByRole('heading', { name: 'Applicant profile' }, SLOW);
     const profile = within(document.getElementById('applicant-profile') as HTMLElement);
     expect(profile.getByLabelText(/LinkedIn URL/i)).toBeInTheDocument();
