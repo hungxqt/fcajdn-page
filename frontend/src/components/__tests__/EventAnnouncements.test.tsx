@@ -371,6 +371,8 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
               attendee_participation: viewerParticipation,
               speaker_participation: null,
               co_speaker_participation: null,
+              self_service_restricted: false,
+              restriction: null,
               can_manage: false,
               staff_role: null,
             },

@@ -1,4 +1,5 @@
-import { computeEffectiveRegistrationStatus, formatPendingAge, approveBlockedReasonLabel } from '../../../lib/format';
+import { computeEffectiveRegistrationStatus, formatPendingAge } from '../../../lib/format';
+import { moderationBlockedReasonLabel } from '../../../lib/moderationHints';
 import { countChars } from '../../../lib/validation';
 import type { AdminRegistrationView } from '../../../types/api';
 import type { RegistrationDetailController } from './useRegistrationDetailPage';
@@ -13,16 +14,46 @@ export function getRegistrationDetailDerived(c: RegistrationDetailController, re
   );
   const startTime = new Date(registration.event.starts_at).getTime();
   const isPastOrInactiveEvent = registration.event.status !== 'published' || startTime <= c.nowMs;
+  const isPostApproval = registration.status === 'registered';
+  const isModeratableStatus = registration.status === 'pending' || registration.status === 'registered';
+  const blockedApproveLabel = moderationBlockedReasonLabel(
+    registration.review.approve_blocked_reason,
+    'attendee',
+    'approve',
+  );
+  const blockedRejectLabel = moderationBlockedReasonLabel(
+    registration.review.reject_blocked_reason,
+    'attendee',
+    'reject',
+  );
+  const blockedRevokeLabel = moderationBlockedReasonLabel(
+    registration.review.revoke_blocked_reason,
+    'attendee',
+    'revoke',
+  );
+  const hasPriorApproval = Boolean(
+    registration.application?.approved_by ||
+      registration.application?.approved_at ||
+      registration.application?.approval_note ||
+      registration.application?.reviewed_from_status === 'registered',
+  );
+
   return {
     effectiveStatus,
     isPastOrInactiveEvent,
+    isPostApproval,
+    isModeratableStatus,
     livePendingAge: !isPastOrInactiveEvent && registration.status === 'pending'
       ? formatPendingAge(registration.pending_age_seconds)
       : null,
-    blockedLabel: approveBlockedReasonLabel(registration.review.approve_blocked_reason),
+    blockedLabel: blockedApproveLabel,
+    blockedApproveLabel,
+    blockedRejectLabel,
+    blockedRevokeLabel,
     approveCharCount: countChars(c.approveNote.trim()),
     rejectCharCount: countChars(c.rejectNote.trim()),
-    canRevoke: registration.status === 'registered' && registration.event.status === 'published',
+    hasPriorApproval,
+    isGlobalAdmin: c.user?.role === 'admin',
     canReviewPendingPublished: registration.status === 'pending' && registration.event.status === 'published',
   };
 }

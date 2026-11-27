@@ -74,14 +74,19 @@ async fn tc_mig_auth_attempt_correlation_checks_and_round_trip() {
         assert_eq!(db_sqlstate(&err).as_deref(), Some("23514"));
 
         let before = session_schema_sigs(&db).await;
-        // `m20262101_000001_google_oidc_and_identity` stacks atop `m20261124_235900`, so roll back
-        // both migrations step-by-step to exercise `m20261124_235900::down` cleanly.
-        Migrator::down(&db, Some(1))
+        // Roll back dynamically down through `m20261124_235900_add_auth_attempt_correlation`
+        // regardless of how many newer migrations stack on top of it.
+        let applied = Migrator::get_applied_migrations(&db)
             .await
-            .expect("down(1) rolling back google_oidc_and_identity must succeed");
-        Migrator::down(&db, Some(1))
+            .expect("list applied migrations");
+        let target_pos = applied
+            .iter()
+            .position(|m| m.name().contains("add_auth_attempt_correlation"))
+            .expect("auth_attempt_correlation migration must be applied");
+        let rollbacks = u32::try_from(applied.len() - target_pos).expect("rollback count fits u32");
+        Migrator::down(&db, Some(rollbacks))
             .await
-            .expect("down(1) for auth correlation migration must succeed");
+            .expect("down through auth correlation migration must succeed");
         assert!(
             !query_scalar_bool(
                 &db,

@@ -51,7 +51,8 @@ export function AdminEventSubmissionsTab({
   const actions = (sub: AdminSpeakerSubmissionSummaryView, mobile = false) => {
     const resolvedStatus = sub.event?.status ?? event.status;
     const canReview =
-      sub.status === "pending" && resolvedStatus === "published";
+      (sub.status === "pending" || sub.status === "revision_requested") &&
+      resolvedStatus === "published";
     const canSchedule =
       sub.status === "approved" && resolvedStatus === "published";
     return (

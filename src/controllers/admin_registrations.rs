@@ -1,10 +1,14 @@
 //! Admin attendee application review endpoints (API-50 to API-53, design 8.12, 8.24.3).
 //! All endpoints require `RequireAdmin` and emit `Cache-Control: no-store`.
 
-use loco_rs::prelude::{
-    debug_handler, format, get, post, AppContext, Path, Response, Result, Routes, State,
+use axum::Extension;
+use loco_rs::{
+    controller::middleware::request_id::LocoRequestId,
+    prelude::{
+        debug_handler, format, get, post, AppContext, Path, Response, Result, Routes, State,
+    },
 };
-use sea_orm::ConnectionTrait;
+use sea_orm::{ConnectionTrait, EntityTrait};
 use serde::Deserialize;
 use validator::Validate;
 
@@ -19,10 +23,16 @@ use crate::{
         },
     },
     models::event_participations::Model as ParticipationModel,
-    services::registrations::{self, AdminQueueFilter},
+    services::{
+        moderation::extract_request_id,
+        registrations::{self, AdminQueueFilter},
+    },
     settings::AppSettings,
     views::{
-        registrations::{AdminRegistrationView, AdminRegistrationsListResponse},
+        registrations::{
+            AdminRegistrationView, AdminRegistrationsListResponse, LiftRestrictionResponse,
+            ParticipationRestrictionView,
+        },
         tickets::with_no_store,
     },
 };
@@ -98,6 +108,60 @@ async fn manual_add(
     format::json(serde_json::json!({ "registration_id": registration_id }))
 }
 
+#[derive(Debug, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct LiftRestrictionParams {
+    #[serde(deserialize_with = "multi_line")]
+    pub reason: String,
+}
+
+#[debug_handler]
+async fn lift_restriction(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    maybe_req_id: Option<Extension<LocoRequestId>>,
+    Path((event_id, user_id)): Path<(String, String)>,
+    ValidJson(params): ValidJson<LiftRestrictionParams>,
+) -> Result<Response> {
+    let request_id = extract_request_id(maybe_req_id);
+    let outcome = crate::services::participation::lift_participation_restriction(
+        &ctx,
+        &admin.actor,
+        &event_id,
+        &user_id,
+        &params.reason,
+        request_id,
+    )
+    .await?;
+    let r = &outcome.restriction;
+    let created_by = match r.created_by {
+        Some(id) if id == outcome.actor.id => Some(outcome.actor.clone()),
+        Some(id) => {
+            crate::models::_entities::users::Entity::find_by_id(id)
+                .one(&ctx.db)
+                .await?
+        }
+        None => None,
+    };
+    let lifted_by = match r.lifted_by {
+        Some(id) if id == outcome.actor.id => Some(outcome.actor.clone()),
+        Some(id) => {
+            crate::models::_entities::users::Entity::find_by_id(id)
+                .one(&ctx.db)
+                .await?
+        }
+        None => None,
+    };
+    format::json(LiftRestrictionResponse {
+        restriction: ParticipationRestrictionView::from_models(
+            r,
+            created_by.as_ref(),
+            lifted_by.as_ref(),
+        ),
+        transitioned: outcome.transitioned,
+    })
+}
+
 /// `GET /api/v1/admin/events/{id}/people-lookup` (API-215).
 #[debug_handler]
 async fn people_lookup(
@@ -124,6 +188,11 @@ async fn people_lookup(
         r#"SELECT u.pid::text AS user_id, u.name, u.email,
                   u.occupation_status, u.school_name, u.cloud_experience_band,
                   u.job_title, u.company_name, u.linkedin_url, u.facebook_url,
+                  EXISTS (
+                      SELECT 1
+                      FROM event_participation_restrictions epr
+                      WHERE epr.event_id = $1 AND epr.user_id = u.id AND epr.status = 'active'
+                  ) AS has_active_restriction,
                   COALESCE((SELECT CASE
                     WHEN ep.participation_type = 'speaker' THEN 'speaker_' || ep.status
                     ELSE ep.status END
@@ -153,6 +222,7 @@ async fn people_lookup(
             "company_name": r.try_get::<Option<String>>("", "company_name").ok().flatten(),
             "linkedin_url": r.try_get::<Option<String>>("", "linkedin_url").ok().flatten(),
             "facebook_url": r.try_get::<Option<String>>("", "facebook_url").ok().flatten(),
+            "has_active_restriction": r.try_get::<bool>("", "has_active_restriction").unwrap_or(false),
             "event_status": r.try_get::<String>("", "event_status").unwrap_or_else(|_| "none".to_string()),
         })
     }).collect::<Vec<_>>();
@@ -237,11 +307,19 @@ async fn approve(
 async fn reject(
     State(ctx): State<AppContext>,
     StaffOrAdmin(admin): StaffOrAdmin,
+    maybe_req_id: Option<Extension<LocoRequestId>>,
     Path(registration_id): Path<String>,
     ValidJson(params): ValidJson<RejectRegistrationParams>,
 ) -> Result<Response> {
-    let outcome =
-        registrations::reject(&ctx, &admin.actor, &registration_id, &params.review_note).await?;
+    let request_id = extract_request_id(maybe_req_id);
+    let outcome = crate::services::participation::reject_with_request_id(
+        &ctx,
+        &admin.actor,
+        &registration_id,
+        &params.review_note,
+        request_id,
+    )
+    .await?;
     let row = registrations::admin_review_row(&ctx, &admin.actor, outcome).await?;
     format::json(AdminRegistrationView::from_row(&row)?)
 }
@@ -250,11 +328,19 @@ async fn reject(
 async fn revoke(
     State(ctx): State<AppContext>,
     RequireAdmin(admin): RequireAdmin,
+    maybe_req_id: Option<Extension<LocoRequestId>>,
     Path(registration_id): Path<String>,
     ValidJson(params): ValidJson<RejectRegistrationParams>,
 ) -> Result<Response> {
-    let outcome =
-        registrations::revoke(&ctx, &admin.actor, &registration_id, &params.review_note).await?;
+    let request_id = extract_request_id(maybe_req_id);
+    let outcome = crate::services::participation::revoke_with_request_id(
+        &ctx,
+        &admin.actor,
+        &registration_id,
+        &params.review_note,
+        request_id,
+    )
+    .await?;
     let row = registrations::admin_review_row(&ctx, &admin.actor, outcome).await?;
     format::json(AdminRegistrationView::from_row(&row)?)
 }
@@ -294,5 +380,9 @@ pub fn people_lookup_routes() -> Routes {
         .add(
             "/{event_id}/attendees",
             post(manual_add).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}/restrictions/{user_id}/lift",
+            post(lift_restriction).layer(axum::middleware::map_response(with_no_store)),
         )
 }

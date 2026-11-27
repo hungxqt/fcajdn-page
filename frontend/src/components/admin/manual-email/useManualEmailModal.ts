@@ -76,6 +76,7 @@ export function useManualEmailModal({
   );
   const [previewEvent, setPreviewEvent] = useState<ManualEmailEventSeed | null>(initialEvent);
   const [variantDecision, setVariantDecision] = useState<'approved' | 'rejected'>('approved');
+  const [variantAfterApproval, setVariantAfterApproval] = useState(false);
   const [variantLocationType, setVariantLocationType] = useState<LocationType>('hybrid');
   const [variantTopicTitle, setVariantTopicTitle] = useState(
     'Kiến trúc Rust bất đồng bộ với Tokio',
@@ -195,6 +196,9 @@ export function useManualEmailModal({
     if (previewSpec.hasDecisionVariant) {
       variant.decision = variantDecision;
     }
+    if (previewSpec.hasAfterApprovalVariant) {
+      variant.after_approval = variantAfterApproval;
+    }
     if (previewSpec.hasLocationVariant) {
       variant.location_type = variantLocationType;
     }
@@ -265,7 +269,7 @@ export function useManualEmailModal({
     opEventError, setOpEventError, dispatching, dispatchError, setDispatchError, dispatchSuccess,
     operationalConfirmOpen, pendingOperationalPayload, closeOperationalConfirm, confirmOperationalSend,
     previewEmailType, setPreviewEmailType, previewRecipientName, setPreviewRecipientName, previewEvent,
-    setPreviewEvent, variantDecision, setVariantDecision,
+    setPreviewEvent, variantDecision, setVariantDecision, variantAfterApproval, setVariantAfterApproval,
     variantLocationType, setVariantLocationType, variantTopicTitle, setVariantTopicTitle,
     previewTab, setPreviewTab, previewResult,
     previewLoading, previewError, setPreviewError, testToEmail, setTestToEmail, testEmailError,

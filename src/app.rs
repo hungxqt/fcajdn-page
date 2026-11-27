@@ -21,11 +21,11 @@ use crate::{
         attendee_applications, backup_runs, email_delivery_events, email_notifications,
         email_ownership_policies, email_ownership_policy_audits, email_suppressions,
         event_agenda_items, event_announcements, event_banners, event_certificates,
-        event_check_ins, event_feedbacks, event_intake_questions, event_participations,
-        event_staff_assignments, event_tickets, events, http_rate_limits, notification_preferences,
-        outbox_events, speaker_applications, speaker_profiles, speaker_session_feedbacks,
-        speaker_submission_files, speaker_submissions, user_avatars, user_notifications,
-        user_recovery_codes, user_sessions, user_totp_credentials, users,
+        event_check_ins, event_feedbacks, event_intake_questions, event_participation_restrictions,
+        event_participations, event_staff_assignments, event_tickets, events, http_rate_limits,
+        notification_preferences, outbox_events, speaker_applications, speaker_profiles,
+        speaker_session_feedbacks, speaker_submission_files, speaker_submissions, user_avatars,
+        user_notifications, user_recovery_codes, user_sessions, user_totp_credentials, users,
     },
     services::{ops::QueueMonitorPool, rate_limiter::RateLimiter},
     settings::AppSettings,
@@ -329,6 +329,12 @@ impl Hooks for App {
         truncate_table(&ctx.db, notification_preferences::Entity).await?;
         truncate_table(&ctx.db, event_staff_assignments::Entity).await?;
         truncate_table(&ctx.db, event_intake_questions::Entity).await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_participation_restrictions",
+            event_participation_restrictions::Entity,
+        )
+        .await?;
         truncate_table(&ctx.db, event_participations::Entity).await?;
         truncate_table(&ctx.db, event_banners::Entity).await?;
         truncate_table(&ctx.db, events::Entity).await?;

@@ -17,6 +17,11 @@ pub struct Model {
     pub issued_at: DateTimeWithTimeZone,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+    pub status: String,
+    pub invalidated_at: Option<DateTimeWithTimeZone>,
+    pub invalidated_by: Option<i64>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub invalidation_reason: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

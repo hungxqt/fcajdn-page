@@ -74,11 +74,47 @@ describe('EventParticipationSidebar speaker conversion', () => {
     expect(screen.queryByText(/You are speaking at this event/)).toBeNull();
   });
 
-  it('offers the apply flow again once the speaker role is revoked', () => {
+  it('blocks cross-role attendee apply when speaker participation is restricted, and offers apply again when not restricted', () => {
     renderSidebar(speaker('revoked'), closedReg('converted_to_speaker'));
+    expect(screen.queryByRole('button', { name: 'Register to attend' })).toBeNull();
+    expect(screen.getByText(/participation access for this event was revoked/i)).toBeTruthy();
+
+    // When explicit restriction is false (e.g. legacy speaker revoke or lifted restriction), apply flow is restored.
+    render(
+      <MemoryRouter>
+        <EventParticipationSidebar
+          event={{
+            ...event,
+            viewer: {
+              participation: null,
+              attendee_participation: null,
+              speaker_participation: speaker('revoked'),
+              co_speaker_participation: null,
+              self_service_restricted: false,
+              restriction: null,
+              can_manage: false,
+              staff_role: null,
+            },
+          }}
+          user={user}
+          locationPathWithSearch="/events/event-1"
+          canExportIcs={false}
+          downloadingIcs={false}
+          canCancel
+          canAttend
+          canSpeak={false}
+          actionBusy={false}
+          attendee={null}
+          speaker={speaker('revoked')}
+          lastClosedReg={closedReg('converted_to_speaker')}
+          isRestricted={false}
+          onDownloadIcs={vi.fn()}
+          onOpenApplyModal={vi.fn()}
+          onCancelAttendee={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
     expect(screen.getByRole('button', { name: 'Register to attend' })).toBeTruthy();
-    expect(screen.queryByText(/You are speaking at this event/)).toBeNull();
-    expect(screen.queryByText(/previous application was withdrawn/)).toBeNull();
   });
 
   it('keeps the withdrawn alert and Apply again for a user withdrawal', () => {

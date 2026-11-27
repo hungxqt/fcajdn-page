@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
@@ -186,6 +186,22 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
             reviewed_by: null,
             reviewed_at: null,
             review_note: null,
+            approved_by: null,
+            approved_at: null,
+            approval_note: null,
+            reviewed_from_status: null,
+            has_checked_in: false,
+            review: {
+              can_approve: true,
+              can_request_changes: true,
+              can_reject: true,
+              can_revoke: true,
+              approve_blocked_reason: null,
+              request_changes_blocked_reason: null,
+              reject_blocked_reason: null,
+              revoke_blocked_reason: null,
+            },
+            active_restriction: null,
             file: {
               id: 'file-7',
               status: 'active',
@@ -239,6 +255,22 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
             reviewed_by: { id: 'admin-1', name: 'Admin Reviewer' },
             reviewed_at: '2026-11-15T10:05:00Z',
             review_note: 'Topic overlaps with keynote',
+            approved_by: null,
+            approved_at: null,
+            approval_note: null,
+            reviewed_from_status: 'pending',
+            has_checked_in: false,
+            review: {
+              can_approve: false,
+              can_request_changes: false,
+              can_reject: false,
+              can_revoke: false,
+              approve_blocked_reason: 'not_pending',
+              request_changes_blocked_reason: 'not_pending',
+              reject_blocked_reason: 'not_moderatable',
+              revoke_blocked_reason: 'not_moderatable',
+            },
+            active_restriction: null,
             file: null,
             submitted_at: '2026-11-14T09:00:00Z',
             updated_at: '2026-11-15T10:05:00Z',
@@ -266,10 +298,6 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
       expect(screen.getByText('Loco Framework Patterns')).toBeInTheDocument();
     });
 
-    // Reject without note should fail validation without POSTing.
-    fireEvent.click(screen.getByRole('button', { name: /Reject proposal/i }));
-    expect(screen.getByText(/Enter a rejection reason/i)).toBeInTheDocument();
-
     // Admin slide download URL call.
     fireEvent.click(screen.getByRole('button', { name: /Download slides/i }));
     await waitFor(() => {
@@ -280,11 +308,18 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
       );
     });
 
+    // Reject without note should fail validation without POSTing.
+    fireEvent.click(screen.getByRole('button', { name: /Reject proposal/i }));
+    const dialog = await screen.findByRole('dialog');
+    const confirmRejectBtn = within(dialog).getByRole('button', { name: /Reject proposal/i });
+    fireEvent.click(confirmRejectBtn);
+    expect(await within(dialog).findByText(/Enter a rejection reason/i)).toBeInTheDocument();
+
     // Fill reject note and submit.
-    fireEvent.change(screen.getByLabelText(/Rejection reason/i), {
+    fireEvent.change(within(dialog).getByLabelText(/Rejection reason/i), {
       target: { value: 'Topic overlaps with keynote' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Reject proposal/i }));
+    fireEvent.click(confirmRejectBtn);
 
     await waitFor(() => {
       expect(screen.getByText(/Review outcome/i)).toBeInTheDocument();

@@ -90,6 +90,7 @@ export function PreviewEmailPanel({
       ) : null}
 
       {c.previewSpec.hasDecisionVariant ||
+        c.previewSpec.hasAfterApprovalVariant ||
         c.previewSpec.hasLocationVariant ||
         c.previewSpec.hasTopicVariant ? (
         <Card compact>
@@ -108,6 +109,17 @@ export function PreviewEmailPanel({
                   <option value="approved">Approved (approved)</option>
                   <option value="rejected">Rejected (rejected)</option>
                 </SelectField>
+              ) : null}
+
+              {c.previewSpec.hasAfterApprovalVariant ? (
+                <label className="ui-flex ui-items-center ui-gap-2 text-sm text-text-default self-end pb-2">
+                  <input
+                    type="checkbox"
+                    checked={c.variantAfterApproval}
+                    onChange={(e) => c.setVariantAfterApproval(e.target.checked)}
+                  />
+                  <span>After prior approval</span>
+                </label>
               ) : null}
 
               {c.previewSpec.hasLocationVariant ? (

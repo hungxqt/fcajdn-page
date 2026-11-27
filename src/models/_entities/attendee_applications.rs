@@ -23,6 +23,11 @@ pub struct Model {
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
     pub rejection_notified_at: Option<DateTimeWithTimeZone>,
+    pub approved_by: Option<i64>,
+    pub approved_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub approval_note: Option<String>,
+    pub reviewed_from_status: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

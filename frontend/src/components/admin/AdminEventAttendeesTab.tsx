@@ -32,6 +32,7 @@ import {
   registrationStatusBadgeTone,
   registrationStatusLabel,
 } from "../../lib/format";
+import { moderationBlockedReasonLabel } from "../../lib/moderationHints";
 import type {
   AttendeeListResponse,
   BatchReviewDecision,
@@ -89,17 +90,18 @@ export function AdminEventAttendeesTab({
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
   const [batchSuccessMsg, setBatchSuccessMsg] = useState<string | null>(null);
 
-  const showSelection = attendeeStatus === "pending";
+  const showSelection = attendeeStatus === "pending" || attendeeStatus === "registered";
   const selectableRows = useMemo(
     () =>
       showSelection
-        ? (attendees?.data ?? []).filter(
-            (row) =>
-              row.status === "pending" &&
-              row.review?.approve_blocked_reason !== "own_application",
+        ? (attendees?.data ?? []).filter((row) =>
+            attendeeStatus === "registered"
+              ? row.status === "registered" && Boolean(row.review?.can_reject)
+              : row.status === "pending" &&
+                row.review?.approve_blocked_reason !== "own_application",
           )
         : [],
-    [attendees?.data, showSelection],
+    [attendees?.data, attendeeStatus, showSelection],
   );
   const selectableById = useMemo(
     () => new Map(selectableRows.map((row) => [row.id, row])),
@@ -328,7 +330,19 @@ export function AdminEventAttendeesTab({
                 const status = effective(row);
                 const reason = row.application?.reason?.trim();
                 const isOwnApplication =
-                  row.review?.approve_blocked_reason === "own_application";
+                  row.review?.approve_blocked_reason === "own_application" ||
+                  row.review?.reject_blocked_reason === "own_application";
+                const isRowSelectable = selectableById.has(row.id);
+                const blockedBatchLabel =
+                  attendeeStatus === "registered"
+                    ? moderationBlockedReasonLabel(
+                        row.review?.reject_blocked_reason,
+                        "attendee",
+                        "reject",
+                      )
+                    : isOwnApplication
+                      ? "Cannot batch-review own application"
+                      : null;
                 const isSelected = effectiveSelectedIds.includes(row.id);
                 return (
                   <AdminMobileCard
@@ -336,9 +350,15 @@ export function AdminEventAttendeesTab({
                     title={row.attendee.name}
                     subtitle={row.attendee.email ?? "—"}
                     status={
-                      <Badge tone={registrationStatusBadgeTone(status)}>
-                        {registrationStatusLabel(status, row.status)}
-                      </Badge>
+                      <div className="ui-flex ui-flex-wrap ui-gap-1">
+                        <Badge tone={registrationStatusBadgeTone(status)}>
+                          {registrationStatusLabel(status, row.status)}
+                        </Badge>
+                        {row.has_checked_in ? <Badge tone="ink">Checked in</Badge> : null}
+                        {row.active_restriction?.status === "active" ? (
+                          <Badge tone="destructive">Restricted</Badge>
+                        ) : null}
+                      </div>
                     }
                     summary={
                       row.checked_in_at
@@ -356,14 +376,12 @@ export function AdminEventAttendeesTab({
                               className="ui-touch-target"
                               aria-label={`Select application from ${row.attendee.name}`}
                               checked={isSelected}
-                              disabled={row.status !== "pending" || isOwnApplication}
+                              disabled={!isRowSelectable}
                               onCheckedChange={(checked) =>
                                 setRowSelected(row.id, checked === true)
                               }
                             />
-                            {isOwnApplication
-                              ? "Cannot batch-review own application"
-                              : "Select for batch review"}
+                            {blockedBatchLabel ?? "Select for batch review"}
                           </label>
                         ) : null}
                         <div>
@@ -426,7 +444,19 @@ export function AdminEventAttendeesTab({
                     const status = effective(row);
                     const reason = row.application?.reason?.trim();
                     const isOwnApplication =
-                      row.review?.approve_blocked_reason === "own_application";
+                      row.review?.approve_blocked_reason === "own_application" ||
+                      row.review?.reject_blocked_reason === "own_application";
+                    const isRowSelectable = selectableById.has(row.id);
+                    const blockedBatchLabel =
+                      attendeeStatus === "registered"
+                        ? moderationBlockedReasonLabel(
+                            row.review?.reject_blocked_reason,
+                            "attendee",
+                            "reject",
+                          )
+                        : isOwnApplication
+                          ? "You cannot approve or reject your own application"
+                          : undefined;
                     const isSelected = effectiveSelectedIds.includes(row.id);
                     return (
                       <TableRow key={row.id}>
@@ -436,12 +466,8 @@ export function AdminEventAttendeesTab({
                               className="ui-touch-target"
                               aria-label={`Select application from ${row.attendee.name}`}
                               checked={isSelected}
-                              disabled={row.status !== "pending" || isOwnApplication}
-                              title={
-                                isOwnApplication
-                                  ? "You cannot approve or reject your own application"
-                                  : undefined
-                              }
+                              disabled={!isRowSelectable}
+                              title={blockedBatchLabel ?? undefined}
                               onCheckedChange={(checked) =>
                                 setRowSelected(row.id, checked === true)
                               }
@@ -455,9 +481,15 @@ export function AdminEventAttendeesTab({
                           {row.attendee.email ?? "—"}
                         </TableCell>
                         <TableCell>
-                          <Badge tone={registrationStatusBadgeTone(status)}>
-                            {registrationStatusLabel(status, row.status)}
-                          </Badge>
+                          <div className="ui-flex ui-flex-wrap ui-gap-1">
+                            <Badge tone={registrationStatusBadgeTone(status)}>
+                              {registrationStatusLabel(status, row.status)}
+                            </Badge>
+                            {row.has_checked_in ? <Badge tone="ink">Checked in</Badge> : null}
+                            {row.active_restriction?.status === "active" ? (
+                              <Badge tone="destructive">Restricted</Badge>
+                            ) : null}
+                          </div>
                         </TableCell>
                         <TableCell className="whitespace-normal">
                           {row.checked_in_at
@@ -509,14 +541,16 @@ export function AdminEventAttendeesTab({
                 {effectiveSelectedIds.length === 1 ? "application" : "applications"}
               </div>
               <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => setBatchDecision("approve")}
-                >
-                  <Check size={14} aria-hidden="true" />
-                  Approve selected ({effectiveSelectedIds.length})
-                </Button>
+                {attendeeStatus === "pending" ? (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => setBatchDecision("approve")}
+                  >
+                    <Check size={14} aria-hidden="true" />
+                    Approve selected ({effectiveSelectedIds.length})
+                  </Button>
+                ) : null}
                 <Button
                   size="sm"
                   variant="destructive"

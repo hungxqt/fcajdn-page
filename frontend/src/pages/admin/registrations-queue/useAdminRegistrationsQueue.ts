@@ -190,18 +190,19 @@ export function useAdminRegistrationsQueue() {
     : undefined;
 
   const stalePendingCount = result?.stale_pending_count ?? 0;
-  const showSelection = status === 'pending';
+  const showSelection = status === 'pending' || status === 'registered';
 
   const selectableRows = useMemo(
     () =>
       showSelection
-        ? (result?.data ?? []).filter(
-            (item) =>
-              item.status === 'pending' &&
-              item.review?.approve_blocked_reason !== 'own_application',
+        ? (result?.data ?? []).filter((item) =>
+            status === 'registered'
+              ? item.status === 'registered' && Boolean(item.review?.can_reject)
+              : item.status === 'pending' &&
+                item.review?.approve_blocked_reason !== 'own_application',
           )
         : [],
-    [result?.data, showSelection],
+    [result?.data, status, showSelection],
   );
 
   const selectableById = useMemo(

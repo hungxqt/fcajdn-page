@@ -1,10 +1,14 @@
 Hi {{ recipient_name }},
 
-We're sorry to let you know that the organizers have withdrawn your talk "{{ topic_title }}" at {{ event.title }}.
+{% if after_approval %}We're sorry to let you know that the organizers have withdrawn your talk "{{ topic_title }}" at {{ event.title }}.
 
 What this means
-Your speaker status and the QR ticket that came with it are no longer valid.
+Your speaker status and the QR ticket that came with it are no longer valid, and self-service registration or proposal submission for this event is disabled.
+{% else %}We're sorry to let you know that the organizers have revoked your talk proposal "{{ topic_title }}" for {{ event.title }}.
 
+What this means
+Your proposal is closed, and self-service registration or proposal submission for this event is disabled.
+{% endif %}
 Next steps
 {% if revoke_note %}Note from the organizers
 {{ revoke_note }}

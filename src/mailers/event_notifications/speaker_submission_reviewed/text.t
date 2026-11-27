@@ -23,12 +23,16 @@ View your ticket online:
 {% endif %}
 Open your proposal:
 {{ submission_url }}
+{% else %}{% if after_approval %}We're writing to let you know that the previous approval for your talk "{{ topic_title }}" at {{ event.title }} has been rejected after review.
+
+What this means
+Your speaker slot and the QR check-in ticket issued for it are no longer valid.
 {% else %}Thank you for proposing "{{ topic_title }}" for {{ event.title }}. We're sorry, but we couldn't include your talk this time.
-{% if review_note %}
+{% endif %}{% if review_note %}
 Feedback from the organizers
 {{ review_note }}
 {% endif %}
-We would love to see you propose again for a future event.
+You are welcome to submit a new proposal if speaker submissions remain open and eligible, or propose again for a future event.
 
 View your proposal:
 {{ submission_url }}

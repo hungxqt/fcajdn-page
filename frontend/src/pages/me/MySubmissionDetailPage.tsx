@@ -473,8 +473,8 @@ export function MySubmissionDetailPage() {
                 'The organizers revoked this talk from the event agenda.'}
             </div>
             <div className="text-xs mt-1">
-              The talk is no longer on the public agenda, and its speaker ticket is no longer
-              valid for check-in.
+              The talk is no longer on the public agenda, its speaker ticket is no longer
+              valid for check-in, and self-service applications for this event are blocked unless lifted by an organizer.
             </div>
             {submission.reviewed_at ? (
               <div className="text-xs text-subtle mt-1">
@@ -492,7 +492,12 @@ export function MySubmissionDetailPage() {
             }
             className="mt-4"
           >
-            {submission.review_note}
+            <div>{submission.review_note}</div>
+            {submission.status === 'rejected' ? (
+              <div className="text-xs mt-1">
+                If speaker proposals are still open, you may submit a new proposal from the event page (unless restricted).
+              </div>
+            ) : null}
             {submission.reviewed_at ? (
               <div className="text-xs text-subtle mt-1">
                 Reviewed {formatEventDateTime(submission.reviewed_at)}

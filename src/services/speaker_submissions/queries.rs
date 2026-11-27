@@ -1,8 +1,12 @@
 //! Owner and admin read queries for speaker submissions and active presentation files
 //! (API-22, API-23, API-38, API-39).
 
-use std::{collections::HashMap, str::FromStr};
+use std::{
+    collections::{HashMap, HashSet},
+    str::FromStr,
+};
 
+use chrono::{DateTime, Utc};
 use loco_rs::{app::AppContext, model::query::PageResponse};
 use sea_orm::{
     ColumnTrait, EntityTrait, JoinType, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
@@ -10,7 +14,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::{
-    authz::{policies, Actor, EventStaffRole},
+    authz::{policies, AccountStatus, Actor, EventStaffRole, Role},
     errors::AppError,
     extractors::listing::{invalid_sort, PageParams},
     models::{
@@ -20,14 +24,17 @@ use crate::{
             speaker_submissions::{self, Relation as SubmissionRelation},
             users,
         },
+        event_check_ins,
         event_participations::{ParticipationType, SpeakerParticipationStatus},
-        events as events_model, speaker_profiles, speaker_submission_files,
+        events::{self as events_model, EventStatus},
+        speaker_profiles, speaker_submission_files,
         speaker_submissions as speaker_submissions_model,
     },
     services::{
         event_staff, fetch_page,
-        participation::{self, TimeFilter},
+        participation::{self, ActiveRestrictionRow, TimeFilter},
     },
+    views::speaker_submissions::SpeakerReviewHintsView,
 };
 
 use super::parse_pid;
@@ -435,4 +442,208 @@ pub async fn load_active_files_map(
         speaker_submission_files::Model::find_active_map_for_submissions(&ctx.db, submission_ids)
             .await?,
     )
+}
+
+/// Compute advisory capability hints for a speaker proposal matching server enforcement rules.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn compute_speaker_review_hints(
+    admin: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+    applicant: &users::Model,
+    part: &event_participations::Model,
+    event: &events::Model,
+    has_checked_in: bool,
+    now: DateTime<Utc>,
+) -> SpeakerReviewHintsView {
+    let can_review = policies::can_review_submission_for_event(
+        admin,
+        actor_email_verified,
+        staff_role,
+        applicant.id,
+    );
+    let event_open = event.status == EventStatus::Published.as_str();
+    let not_started = event.starts_at > now;
+    let applicant_active = applicant.account_status().ok() == Some(AccountStatus::Active);
+
+    let approve_blocked = if !can_review {
+        Some("own_submission")
+    } else if !matches!(part.status.as_str(), "pending" | "revision_requested") {
+        Some("not_pending")
+    } else if !event_open {
+        Some("event_not_open")
+    } else if !not_started {
+        Some("started")
+    } else if !applicant_active {
+        Some("applicant_not_active")
+    } else {
+        None
+    };
+
+    let request_changes_blocked = if !can_review {
+        Some("own_submission")
+    } else if part.status != "pending" {
+        Some("not_pending")
+    } else if !event_open {
+        Some("event_not_open")
+    } else if !not_started {
+        Some("started")
+    } else if !applicant_active {
+        Some("applicant_not_active")
+    } else {
+        None
+    };
+
+    let moderate_blocked = if !can_review {
+        Some("own_submission")
+    } else if !matches!(
+        part.status.as_str(),
+        "pending" | "revision_requested" | "approved"
+    ) {
+        Some("not_moderatable")
+    } else if !event_open {
+        Some("event_not_open")
+    } else if part.status == "approved" && !not_started {
+        Some("started")
+    } else if part.status == "approved" && has_checked_in {
+        Some("checked_in")
+    } else {
+        None
+    };
+
+    SpeakerReviewHintsView {
+        can_approve: approve_blocked.is_none(),
+        can_request_changes: request_changes_blocked.is_none(),
+        can_reject: moderate_blocked.is_none(),
+        can_revoke: moderate_blocked.is_none(),
+        approve_blocked_reason: approve_blocked.map(str::to_string),
+        request_changes_blocked_reason: request_changes_blocked.map(str::to_string),
+        reject_blocked_reason: moderate_blocked.map(str::to_string),
+        revoke_blocked_reason: moderate_blocked.map(str::to_string),
+    }
+}
+
+/// Extra moderation state loaded in bulk for admin speaker submission lists (`API-38`).
+#[derive(Debug)]
+pub struct SubmissionSummaryExtras {
+    pub checked_in_part_ids: HashSet<i64>,
+    pub restrictions_by_pair: HashMap<(i64, i64), ActiveRestrictionRow>,
+    pub staff_roles_by_event: HashMap<i64, EventStaffRole>,
+}
+
+/// Extra moderation state loaded for one detailed admin speaker submission response.
+#[derive(Debug)]
+pub struct SubmissionDetailExtras {
+    pub approver: Option<users::Model>,
+    pub has_checked_in: bool,
+    pub review: SpeakerReviewHintsView,
+    pub active_restriction: Option<ActiveRestrictionRow>,
+}
+
+/// Batch-load check-ins, restrictions, and event staff roles for a page of admin submissions.
+pub async fn load_submission_summary_extras(
+    ctx: &AppContext,
+    actor: &Actor,
+    items: &[(
+        speaker_submissions::Model,
+        event_participations::Model,
+        events::Model,
+        users::Model,
+        Option<speaker_profiles::Model>,
+    )],
+) -> Result<SubmissionSummaryExtras, AppError> {
+    if items.is_empty() {
+        return Ok(SubmissionSummaryExtras {
+            checked_in_part_ids: HashSet::new(),
+            restrictions_by_pair: HashMap::new(),
+            staff_roles_by_event: HashMap::new(),
+        });
+    }
+    let part_ids: Vec<i64> = items.iter().map(|(_, p, _, _, _)| p.id).collect();
+    let pairs: Vec<(i64, i64)> = items
+        .iter()
+        .map(|(_, p, _, _, _)| (p.event_id, p.user_id))
+        .collect();
+    let checked_in_part_ids =
+        event_check_ins::Model::checked_in_participation_ids(&ctx.db, &part_ids).await?;
+    let restrictions_by_pair = participation::load_active_restriction_rows(ctx, &pairs).await?;
+
+    let mut staff_roles_by_event = HashMap::new();
+    if actor.role != Role::Admin {
+        let mut event_ids: Vec<i64> = items.iter().map(|(_, p, _, _, _)| p.event_id).collect();
+        event_ids.sort_unstable();
+        event_ids.dedup();
+        for event_id in event_ids {
+            if let Some(role) =
+                crate::models::event_staff_assignments::Model::verify_active_eligible_role(
+                    &ctx.db,
+                    event_id,
+                    actor.id,
+                    EventStaffRole::CoOrganizer,
+                )
+                .await?
+            {
+                staff_roles_by_event.insert(event_id, role);
+            }
+        }
+    }
+
+    Ok(SubmissionSummaryExtras {
+        checked_in_part_ids,
+        restrictions_by_pair,
+        staff_roles_by_event,
+    })
+}
+
+/// Load preserved approver, check-in status, review hints, and active restriction for one submission.
+pub async fn load_submission_detail_extras(
+    ctx: &AppContext,
+    actor: &Actor,
+    sub: &speaker_submissions::Model,
+    part: &event_participations::Model,
+    event: &events::Model,
+    applicant: &users::Model,
+) -> Result<SubmissionDetailExtras, AppError> {
+    let approver = if let Some(app_by) = sub.approved_by {
+        users::Entity::find_by_id(app_by).one(&ctx.db).await?
+    } else {
+        None
+    };
+    let checked_in_set =
+        event_check_ins::Model::checked_in_participation_ids(&ctx.db, &[part.id]).await?;
+    let has_checked_in = checked_in_set.contains(&part.id);
+    let mut restrictions =
+        participation::load_active_restriction_rows(ctx, &[(event.id, applicant.id)]).await?;
+    let active_restriction = restrictions.remove(&(event.id, applicant.id));
+
+    let (actor_email_verified, staff_role) = if actor.role == Role::Admin {
+        (true, None)
+    } else {
+        let role = crate::models::event_staff_assignments::Model::verify_active_eligible_role(
+            &ctx.db,
+            event.id,
+            actor.id,
+            EventStaffRole::CoOrganizer,
+        )
+        .await?;
+        (role.is_some(), role)
+    };
+    let review = compute_speaker_review_hints(
+        actor,
+        actor_email_verified,
+        staff_role,
+        applicant,
+        part,
+        event,
+        has_checked_in,
+        Utc::now(),
+    );
+
+    Ok(SubmissionDetailExtras {
+        approver,
+        has_checked_in,
+        review,
+        active_restriction,
+    })
 }

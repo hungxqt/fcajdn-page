@@ -347,16 +347,18 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
                 .status_code(),
             403
         );
+        // Pending speaker proposals CAN now be rejected or revoked directly (before approval);
+        // verify non-reviewer still hits 403 on revoke too.
         assert_eq!(
             request
                 .post(&format!(
                     "/api/v1/admin/speaker-submissions/{sub_a_pid}/revoke"
                 ))
-                .with_session(&admin_tok)
-                .json(&json!({ "review_note": "Cannot revoke pending" }))
+                .with_session(&spk_a_tok)
+                .json(&json!({ "review_note": "Self-revoke blocked" }))
                 .await
                 .status_code(),
-            409
+            403
         );
 
         // 1. API-99 Request changes on pending proposal -> revision_requested, revision_count=1, notification sent.

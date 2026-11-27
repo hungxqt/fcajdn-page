@@ -1,28 +1,42 @@
 //! Admin speaker proposal review endpoints (API-38 to API-41, design 8.9).
 //! All endpoints require `RequireAdmin`.
 
-use chrono::{DateTime, FixedOffset};
-use loco_rs::prelude::{
-    debug_handler, format, get, patch, post, AppContext, Path, Response, Result, Routes, State,
+use axum::Extension;
+use chrono::{DateTime, FixedOffset, Utc};
+use loco_rs::{
+    controller::middleware::request_id::LocoRequestId,
+    prelude::{
+        debug_handler, format, get, patch, post, AppContext, Path, Response, Result, Routes, State,
+    },
 };
 use serde::Deserialize;
 use validator::Validate;
 
 use crate::{
+    authz::{Actor, Role},
     extractors::{
         current_user::{RequireAdmin, StaffOrAdmin},
         listing::PageParams,
         valid_json::{
-            double_option, multi_line, present, single_line, single_line_double_option,
-            single_line_opt, OptionalValidJson, ValidJson, ValidQuery,
+            double_option, multi_line, present, single_line_double_option, single_line_opt,
+            OptionalValidJson, ValidJson, ValidQuery,
         },
     },
+    models::{
+        _entities::{
+            event_participations, events, speaker_profiles, speaker_submission_files,
+            speaker_submissions as sub_entities, users,
+        },
+        speaker_profiles as speaker_profiles_model,
+    },
     services::{
+        moderation::extract_request_id,
         speaker_submissions::{self, AdminScheduleAndSharingPatch, AdminSubmissionsFilter},
         submission_files,
     },
     views::{
         common::{rfc3339, ListResponse},
+        registrations::ParticipationRestrictionView,
         speaker_submissions::{
             AdminSpeakerSubmissionSummaryView, AdminSpeakerSubmissionView, DownloadUrlView,
         },
@@ -65,6 +79,49 @@ pub struct PrivateNotesParams {
     pub private_notes: Option<String>,
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn build_admin_submission_view(
+    ctx: &AppContext,
+    actor: &Actor,
+    sub: &sub_entities::Model,
+    part: &event_participations::Model,
+    event: &events::Model,
+    applicant: &users::Model,
+    reviewer: Option<&users::Model>,
+    profile_opt: Option<Option<speaker_profiles::Model>>,
+    active_file_opt: Option<Option<speaker_submission_files::Model>>,
+) -> Result<AdminSpeakerSubmissionView> {
+    let loaded_profile = match profile_opt {
+        Some(p) => p,
+        None => speaker_profiles_model::Model::find_by_user_id(&ctx.db, applicant.id).await?,
+    };
+    let loaded_file = match active_file_opt {
+        Some(f) => f,
+        None => speaker_submissions::load_active_file(ctx, sub.id).await?,
+    };
+    let extras =
+        speaker_submissions::load_submission_detail_extras(ctx, actor, sub, part, event, applicant)
+            .await?;
+    Ok(AdminSpeakerSubmissionView::new(
+        sub,
+        part,
+        event,
+        applicant,
+        loaded_profile.as_ref(),
+        reviewer,
+    )
+    .with_file(loaded_file.as_ref())
+    .with_moderation_context(
+        extras.approver.as_ref(),
+        extras.has_checked_in,
+        extras.review,
+        extras
+            .active_restriction
+            .as_ref()
+            .map(ParticipationRestrictionView::from_row),
+    ))
+}
+
 #[debug_handler]
 async fn update_private_notes(
     State(ctx): State<AppContext>,
@@ -79,25 +136,25 @@ async fn update_private_notes(
         params.private_notes,
     )
     .await?;
-    let profile =
-        crate::models::speaker_profiles::Model::find_by_user_id(&ctx.db, applicant.id).await?;
-    let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
     format::json(
-        AdminSpeakerSubmissionView::new(
+        build_admin_submission_view(
+            &ctx,
+            &admin.actor,
             &sub,
             &part,
             &event,
             &applicant,
-            profile.as_ref(),
             reviewer.as_ref(),
+            None,
+            None,
         )
-        .with_file(active_file.as_ref()),
+        .await?,
     )
 }
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct AdminRejectParams {
-    #[serde(deserialize_with = "single_line")]
+    #[serde(deserialize_with = "multi_line")]
     #[validate(length(
         min = 1,
         max = 1000,
@@ -177,11 +234,33 @@ async fn index(
 
     let sub_ids: Vec<i64> = page.page.iter().map(|(s, _, _, _, _)| s.id).collect();
     let files_map = speaker_submissions::load_active_files_map(&ctx, &sub_ids).await?;
+    let extras =
+        speaker_submissions::load_submission_summary_extras(&ctx, &admin.actor, &page.page).await?;
+    let actor_is_admin = admin.actor.role == Role::Admin;
+    let now = Utc::now();
     format::json(ListResponse::from_page(
         page,
         |(sub, part, event, user, profile)| {
+            let staff_role = extras.staff_roles_by_event.get(&event.id).copied();
+            let actor_email_verified = actor_is_admin || staff_role.is_some();
+            let has_checked_in = extras.checked_in_part_ids.contains(&part.id);
+            let review = speaker_submissions::compute_speaker_review_hints(
+                &admin.actor,
+                actor_email_verified,
+                staff_role,
+                &user,
+                &part,
+                &event,
+                has_checked_in,
+                now,
+            );
+            let active_restriction = extras
+                .restrictions_by_pair
+                .get(&(event.id, user.id))
+                .map(ParticipationRestrictionView::from_row);
             AdminSpeakerSubmissionSummaryView::new(&sub, &part, &event, &user, profile.as_ref())
                 .with_has_file(files_map.contains_key(&sub.id))
+                .with_moderation_context(has_checked_in, review, active_restriction)
         },
     ))
 }
@@ -195,17 +274,19 @@ async fn show(
 ) -> Result<Response> {
     let (sub, part, event, applicant, profile, reviewer) =
         speaker_submissions::admin_get(&ctx, &admin.actor, &id).await?;
-    let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
     format::json(
-        AdminSpeakerSubmissionView::new(
+        build_admin_submission_view(
+            &ctx,
+            &admin.actor,
             &sub,
             &part,
             &event,
             &applicant,
-            profile.as_ref(),
             reviewer.as_ref(),
+            Some(profile),
+            None,
         )
-        .with_file(active_file.as_ref()),
+        .await?,
     )
 }
 
@@ -227,20 +308,19 @@ async fn approve(
         )
         .await?;
 
-    let profile =
-        crate::models::speaker_profiles::Model::find_by_user_id(&ctx.db, applicant.id).await?;
-    let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
-
     format::json(
-        AdminSpeakerSubmissionView::new(
+        build_admin_submission_view(
+            &ctx,
+            &admin.actor,
             &sub,
             &part,
             &event,
             &applicant,
-            profile.as_ref(),
             reviewer.as_ref(),
+            None,
+            None,
         )
-        .with_file(active_file.as_ref()),
+        .await?,
     )
 }
 
@@ -249,26 +329,34 @@ async fn approve(
 async fn reject(
     State(ctx): State<AppContext>,
     StaffOrAdmin(admin): StaffOrAdmin,
+    maybe_req_id: Option<Extension<LocoRequestId>>,
     Path(id): Path<String>,
     ValidJson(params): ValidJson<AdminRejectParams>,
 ) -> Result<Response> {
+    let request_id = extract_request_id(maybe_req_id);
     let (sub, part, event, applicant, reviewer) =
-        speaker_submissions::admin_reject(&ctx, &admin.actor, &id, params.review_note).await?;
-
-    let profile =
-        crate::models::speaker_profiles::Model::find_by_user_id(&ctx.db, applicant.id).await?;
-    let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
+        speaker_submissions::admin_reject_with_request_id(
+            &ctx,
+            &admin.actor,
+            &id,
+            params.review_note,
+            request_id,
+        )
+        .await?;
 
     format::json(
-        AdminSpeakerSubmissionView::new(
+        build_admin_submission_view(
+            &ctx,
+            &admin.actor,
             &sub,
             &part,
             &event,
             &applicant,
-            profile.as_ref(),
             reviewer.as_ref(),
+            None,
+            None,
         )
-        .with_file(active_file.as_ref()),
+        .await?,
     )
 }
 
@@ -277,26 +365,34 @@ async fn reject(
 async fn revoke(
     State(ctx): State<AppContext>,
     StaffOrAdmin(admin): StaffOrAdmin,
+    maybe_req_id: Option<Extension<LocoRequestId>>,
     Path(id): Path<String>,
     ValidJson(params): ValidJson<AdminRevokeParams>,
 ) -> Result<Response> {
+    let request_id = extract_request_id(maybe_req_id);
     let (sub, part, event, applicant, reviewer) =
-        speaker_submissions::admin_revoke(&ctx, &admin.actor, &id, params.review_note).await?;
-
-    let profile =
-        crate::models::speaker_profiles::Model::find_by_user_id(&ctx.db, applicant.id).await?;
-    let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
+        speaker_submissions::admin_revoke_with_request_id(
+            &ctx,
+            &admin.actor,
+            &id,
+            params.review_note,
+            request_id,
+        )
+        .await?;
 
     format::render().header("Cache-Control", "no-store").json(
-        AdminSpeakerSubmissionView::new(
+        build_admin_submission_view(
+            &ctx,
+            &admin.actor,
             &sub,
             &part,
             &event,
             &applicant,
-            profile.as_ref(),
             reviewer.as_ref(),
+            None,
+            None,
         )
-        .with_file(active_file.as_ref()),
+        .await?,
     )
 }
 
@@ -312,20 +408,19 @@ async fn request_changes(
         speaker_submissions::admin_request_changes(&ctx, &admin.actor, &id, params.review_note)
             .await?;
 
-    let profile =
-        crate::models::speaker_profiles::Model::find_by_user_id(&ctx.db, applicant.id).await?;
-    let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
-
     format::render().header("Cache-Control", "no-store").json(
-        AdminSpeakerSubmissionView::new(
+        build_admin_submission_view(
+            &ctx,
+            &admin.actor,
             &sub,
             &part,
             &event,
             &applicant,
-            profile.as_ref(),
             reviewer.as_ref(),
+            None,
+            None,
         )
-        .with_file(active_file.as_ref()),
+        .await?,
     )
 }
 
@@ -376,19 +471,19 @@ async fn update_schedule(
         )
         .await?;
 
-    let profile =
-        crate::models::speaker_profiles::Model::find_by_user_id(&ctx.db, applicant.id).await?;
-
     format::json(
-        AdminSpeakerSubmissionView::new(
+        build_admin_submission_view(
+            &ctx,
+            &admin.actor,
             &sub,
             &part,
             &event,
             &applicant,
-            profile.as_ref(),
             reviewer.as_ref(),
+            None,
+            Some(active_file),
         )
-        .with_file(active_file.as_ref()),
+        .await?,
     )
 }
 

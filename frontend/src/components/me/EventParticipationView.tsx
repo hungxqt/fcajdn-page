@@ -247,7 +247,9 @@ export function EventParticipationView() {
   const ticketKnown = ticket.state.status !== 'loading' && ticket.state.status !== 'idle';
   const canCancel =
     attendee?.kind === 'registered' && registration?.status === 'registered' && published && cancelWindowOpen && ticketKnown && !checkedIn;
+  const isRestricted = Boolean(detail?.viewer?.self_service_restricted);
   const canReapply =
+    !isRestricted &&
     (attendee?.kind === 'canceled' || attendee?.kind === 'not_selected') &&
     published &&
     Number.isFinite(startsMs) &&
@@ -365,6 +367,11 @@ export function EventParticipationView() {
 
       {success ? <Alert tone="success">{success}</Alert> : null}
       {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
+      {isRestricted && attendee?.kind !== 'revoked' ? (
+        <Alert tone="destructive">
+          Your access for this event was revoked by an organizer. Self-service registration, speaker proposals, and co-speaker invitations for this event are blocked unless lifted by an admin.
+        </Alert>
+      ) : null}
 
       {atGate ? null : ticketSection}
 

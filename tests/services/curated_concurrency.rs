@@ -249,8 +249,11 @@ async fn speaker_approve_vs_attendee_cancel() {
     .expect("deadlock: the scenario did not finish");
 }
 
-/// Speaker approve vs speaker reject by two admins: exactly one decision wins, and the attendee
-/// row is cancelled if and only if the proposal was approved.
+/// Speaker approve vs speaker reject by two admins:
+/// - if `reject` locks first (`pending -> rejected`), `approve` gets `submission_not_pending` and
+///   the attendee row stays `registered`;
+/// - if `approve` locks first (`pending -> approved`, cancelling the attendee row), `reject`
+///   subsequently executes post-approval rejection (`approved -> rejected`), releasing the speaker slot.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
 async fn speaker_approve_vs_speaker_reject() {
@@ -258,7 +261,7 @@ async fn speaker_approve_vs_speaker_reject() {
         let w = world().await;
         let admins = w.admins("cs-c-adm-", 2).await;
         let users = w.users("cs-c-usr-", ROUNDS as usize).await;
-        let (mut approved, mut rejected) = (0, 0);
+        let (mut approved_then_rejected, mut rejected_first) = (0, 0);
         for user in &users {
             let f = fixture(&w, user, true, &[]).await;
             let (ctx, a1, sub) = (w.ctx.clone(), admins[1].clone(), f.submission.clone());
@@ -272,7 +275,7 @@ async fn speaker_approve_vs_speaker_reject() {
             )
             .await;
             assert_codes(&[&approve], &["ok", "submission_not_pending"], "approve");
-            assert_codes(&[&reject], &["ok", "submission_not_pending"], "reject");
+            assert_codes(&[&reject], &["ok"], "reject");
             let status = scalar(
                 &w.ctx,
                 &format!(
@@ -282,20 +285,23 @@ async fn speaker_approve_vs_speaker_reject() {
                 ),
             )
             .await;
-            if status == 1 {
-                approved += 1;
-                assert_eq!(code(&approve), "ok");
-                assert_transferred(&w, &f).await;
+            assert_eq!(status, 0, "speaker ends rejected under either serialization");
+            if code(&approve) == "ok" {
+                approved_then_rejected += 1;
+                assert_eq!(w.status_of(&f.attendee).await, "cancelled");
+                let ev = w.event_row(&f.event_pid).await;
+                assert_eq!((ev.registered_count, ev.approved_speaker_count), (0, 0));
             } else {
-                rejected += 1;
-                assert_eq!(code(&reject), "ok");
+                rejected_first += 1;
                 assert_eq!(w.status_of(&f.attendee).await, "registered");
                 let ev = w.event_row(&f.event_pid).await;
                 assert_eq!((ev.registered_count, ev.approved_speaker_count), (1, 0));
-                w.assert_invariant().await;
             }
+            w.assert_invariant().await;
         }
-        eprintln!("speaker approve vs reject: approved={approved}, rejected={rejected}");
+        eprintln!(
+            "speaker approve vs reject: approved_then_rejected={approved_then_rejected}, rejected_first={rejected_first}"
+        );
     })
     .await
     .expect("deadlock: the scenario did not finish");

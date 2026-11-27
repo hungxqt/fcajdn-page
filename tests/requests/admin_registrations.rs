@@ -175,6 +175,7 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
         assert_eq!(
             sorted_keys(&r1.body),
             [
+                "active_restriction",
                 "applicant",
                 "applicant_attendance",
                 "application",
@@ -182,6 +183,7 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
                 "cancelled_at",
                 "effective_status",
                 "event",
+                "has_checked_in",
                 "id",
                 "pending_age_seconds",
                 "registered_at",
@@ -231,15 +233,26 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
             sorted_keys(&r1.body["application"]),
             [
                 "answers",
+                "approval_note",
+                "approved_at",
+                "approved_by",
                 "reason",
                 "review_note",
                 "reviewed_at",
-                "reviewed_by"
+                "reviewed_by",
+                "reviewed_from_status"
             ]
         );
         assert_eq!(
             sorted_keys(&r1.body["review"]),
-            ["approve_blocked_reason", "can_approve", "can_reject"]
+            [
+                "approve_blocked_reason",
+                "can_approve",
+                "can_reject",
+                "can_revoke",
+                "reject_blocked_reason",
+                "revoke_blocked_reason"
+            ]
         );
         assert_eq!(r1.body["status"], "registered");
         assert_eq!(r1.body["effective_status"], "registered");
@@ -252,7 +265,8 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
         assert_eq!(r1.body["event"]["registered_count"], 1);
         assert_eq!(r1.body["event"]["seats_remaining"], 9);
         assert_eq!(r1.body["review"]["can_approve"], false);
-        assert_eq!(r1.body["review"]["can_reject"], false);
+        assert_eq!(r1.body["review"]["can_reject"], true);
+        assert_eq!(r1.body["review"]["can_revoke"], true);
         assert_eq!(r1.body["review"]["approve_blocked_reason"], "not_pending");
 
         let detail = get(&request, Some(&owner_token), &format!("{BASE}/{reg1}"), &[]).await;
@@ -478,7 +492,8 @@ async fn tc_app_06_reject_transitions_pending_without_changing_capacity() {
         assert_eq!(app_rejected.body["error"], "registration_not_pending");
         assert_eq!(app_rejected.body["errors"]["status"], "rejected");
 
-        // Rejecting an approved application fails with 409 registration_not_pending.
+        // Post-approval rejection of a registered application succeeds (200), releases the seat,
+        // and preserves prior approval history; rejecting an already-rejected one is idempotent.
         assert_eq!(
             approve(&request, Some(&admin1_token), &reg_approved, None)
                 .await
@@ -489,12 +504,16 @@ async fn tc_app_06_reject_transitions_pending_without_changing_capacity() {
             &request,
             Some(&admin2_token),
             &reg_approved,
-            &json!({ "review_note": "Too late" }),
+            &json!({ "review_note": "Post-approval capacity cut" }),
         )
         .await;
-        assert_eq!(rej_approved.status, 409);
-        assert_eq!(rej_approved.body["error"], "registration_not_pending");
-        assert_eq!(rej_approved.body["errors"]["status"], "registered");
+        assert_eq!(rej_approved.status, 200, "{}", rej_approved.body);
+        assert_eq!(rej_approved.body["status"], "rejected");
+        assert_eq!(row(&ctx, &event).await.registered_count, 1);
+        assert_eq!(
+            rej_approved.body["application"]["reviewed_from_status"],
+            "registered"
+        );
         assert_invariant(&ctx).await;
     })
     .await;

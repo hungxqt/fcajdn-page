@@ -223,6 +223,8 @@ async fn admin_creates_a_draft() {
                 "attendee_participation": null,
                 "speaker_participation": null,
                 "co_speaker_participation": null,
+                "self_service_restricted": false,
+                "restriction": null,
                 "can_manage": true,
                 "staff_role": null
             })

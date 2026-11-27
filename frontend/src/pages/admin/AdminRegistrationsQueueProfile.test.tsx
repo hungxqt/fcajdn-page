@@ -31,7 +31,9 @@ const item: AdminRegistrationView = {
   },
   applicant_attendance: { checked_in_count: 0, tracked_completed_registered_count: 0, no_show_count: 0, cancelled_after_approval: 0, admin_revoked: 0 },
   application: null,
-  review: { can_approve: true, can_reject: true, approve_blocked_reason: null },
+  has_checked_in: false,
+  review: { can_approve: true, can_reject: true, can_revoke: true, approve_blocked_reason: null, reject_blocked_reason: null, revoke_blocked_reason: null },
+  active_restriction: null,
 };
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });

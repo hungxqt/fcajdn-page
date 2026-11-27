@@ -38,6 +38,8 @@ const attendee = (status: ViewerParticipationView['status']): EventView['viewer'
   participation: null,
   can_manage: false,
   staff_role: null,
+  self_service_restricted: false,
+  restriction: null,
   speaker_participation: null,
   co_speaker_participation: null,
   attendee_participation: {
@@ -74,6 +76,8 @@ describe('HomePage featured card for a signed-in member', () => {
       attendee_participation: null,
       speaker_participation: null,
       co_speaker_participation: null,
+      self_service_restricted: false,
+      restriction: null,
       can_manage: false,
       staff_role: null,
     });
@@ -87,6 +91,8 @@ describe('HomePage featured card for a signed-in member', () => {
       attendee_participation: null,
       speaker_participation: null,
       co_speaker_participation: null,
+      self_service_restricted: false,
+      restriction: null,
       can_manage: false,
       staff_role: null,
     });

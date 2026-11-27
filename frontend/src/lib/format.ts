@@ -1,4 +1,5 @@
 import { replaceControlCharsWithSpace } from './search';
+import { moderationBlockedReasonLabel } from './moderationHints';
 import type {
   ApproveBlockedReason,
   EmailNotificationType,
@@ -275,14 +276,7 @@ export function speakerApplicationStatusLabel(status: string): string {
 }
 
 export function approveBlockedReasonLabel(reason: ApproveBlockedReason): string | null {
-  switch (reason) {
-    case 'own_application': return 'You cannot approve your own application.';
-    case 'event_not_open': return 'The event is no longer published.';
-    case 'started': return 'The event has started, so this application cannot be approved.';
-    case 'applicant_not_active': return 'The applicant account is suspended.';
-    case 'not_pending': return 'The application is no longer pending review.';
-    default: return null;
-  }
+  return moderationBlockedReasonLabel(reason, 'attendee', 'approve');
 }
 
 /** Formats a pending or wait duration. */

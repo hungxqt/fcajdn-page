@@ -1519,6 +1519,83 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
     ("23514", "ck_ui_hint_key", || {
         AppError::validation("hint_key", "invalid", "Invalid UI hint key format.")
     }),
+    ("23505", "uq_event_participation_restrictions_pid", || {
+        AppError::Internal("duplicate event_participation_restrictions pid".into())
+    }),
+    (
+        "23505",
+        "uq_event_participation_restrictions_active",
+        || AppError::RegistrationRevoked {
+            registration_id: None,
+        },
+    ),
+    ("23514", "ck_epr_source_type", || {
+        AppError::Internal(
+            "event_participation_restrictions source_participation_type invariant violated".into(),
+        )
+    }),
+    ("23514", "ck_epr_status", || {
+        AppError::Internal("event_participation_restrictions status invariant violated".into())
+    }),
+    ("23514", "ck_epr_reason", || {
+        AppError::validation(
+            "reason",
+            "length",
+            "Lý do hạn chế tham gia phải từ 1 đến 1.000 ký tự.",
+        )
+    }),
+    ("23514", "ck_epr_lift_reason", || {
+        AppError::validation(
+            "reason",
+            "length",
+            "Lý do gỡ hạn chế tham gia phải từ 1 đến 1.000 ký tự.",
+        )
+    }),
+    ("23514", "ck_epr_lift_pair", || {
+        AppError::Internal("event_participation_restrictions lift pair invariant violated".into())
+    }),
+    ("23514", "ck_event_tickets_status", || {
+        AppError::Internal("event_tickets status invariant violated".into())
+    }),
+    ("23514", "ck_event_tickets_invalidation_pair", || {
+        AppError::Internal("event_tickets invalidation pair invariant violated".into())
+    }),
+    ("23514", "ck_event_tickets_invalidation_reason", || {
+        AppError::validation(
+            "review_note",
+            "length",
+            "Lý do vô hiệu hóa vé tối đa 1.000 ký tự.",
+        )
+    }),
+    ("23514", "ck_event_tickets_no_reactivation", || {
+        AppError::Internal("invalidated event ticket cannot be reactivated".into())
+    }),
+    ("23514", "ck_attendee_applications_approved_pair", || {
+        AppError::Internal("attendee_applications approved pair invariant violated".into())
+    }),
+    ("23514", "ck_attendee_applications_approval_note", || {
+        AppError::Internal("attendee_applications approval_note length invariant violated".into())
+    }),
+    (
+        "23514",
+        "ck_attendee_applications_reviewed_from_status",
+        || {
+            AppError::Internal(
+                "attendee_applications reviewed_from_status invariant violated".into(),
+            )
+        },
+    ),
+    ("23514", "ck_speaker_submissions_approved_pair", || {
+        AppError::Internal("speaker_submissions approved pair invariant violated".into())
+    }),
+    ("23514", "ck_speaker_submissions_approval_note", || {
+        AppError::Internal("speaker_submissions approval_note length invariant violated".into())
+    }),
+    (
+        "23514",
+        "ck_speaker_submissions_reviewed_from_status",
+        || AppError::Internal("speaker_submissions reviewed_from_status invariant violated".into()),
+    ),
 ];
 
 /// Pool exhaustion, closed or unreachable database: temporary from the client's point of view.
@@ -2217,7 +2294,22 @@ mod tests {
                 | "ck_event_intake_questions_status"
                 | "ck_event_intake_questions_event_status_pair"
                 | "uq_attendee_application_answers_app_question"
-                | "uq_event_series_pid" => StatusCode::INTERNAL_SERVER_ERROR,
+                | "uq_event_series_pid"
+                | "uq_event_participation_restrictions_pid"
+                | "ck_epr_source_type"
+                | "ck_epr_status"
+                | "ck_epr_lift_pair"
+                | "ck_event_tickets_status"
+                | "ck_event_tickets_invalidation_pair"
+                | "ck_event_tickets_no_reactivation"
+                | "ck_attendee_applications_approved_pair"
+                | "ck_attendee_applications_approval_note"
+                | "ck_attendee_applications_reviewed_from_status"
+                | "ck_speaker_submissions_approved_pair"
+                | "ck_speaker_submissions_approval_note"
+                | "ck_speaker_submissions_reviewed_from_status" => {
+                    StatusCode::INTERNAL_SERVER_ERROR
+                }
                 "ck_attendee_applications_reason"
                 | "ck_attendee_applications_note"
                 | "ck_account_verification_audits_reason"
@@ -2272,7 +2364,10 @@ mod tests {
                 | "ck_event_venue_maps_title"
                 | "ck_event_venue_maps_dims"
                 | "ck_event_presence_surface"
-                | "ck_ui_hint_key" => StatusCode::BAD_REQUEST,
+                | "ck_ui_hint_key"
+                | "ck_epr_reason"
+                | "ck_epr_lift_reason"
+                | "ck_event_tickets_invalidation_reason" => StatusCode::BAD_REQUEST,
                 "uq_user_step_up_proofs_token_hash" => StatusCode::UNAUTHORIZED,
                 _ => StatusCode::CONFLICT,
             };

@@ -107,6 +107,8 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
       attendee_participation: null,
       speaker_participation: null,
       co_speaker_participation: null,
+      self_service_restricted: false,
+      restriction: null,
       can_manage: false,
       staff_role: null,
     },
@@ -240,6 +242,8 @@ describe('EventDetailPage characterization suite', () => {
           viewer: {
             can_manage: false,
             staff_role: null,
+            self_service_restricted: false,
+            restriction: null,
             participation: null,
             attendee_participation: {
               type: 'attendee',
@@ -265,7 +269,7 @@ describe('EventDetailPage characterization suite', () => {
       }
       if (url === '/api/v1/me/registrations/reg-1/cancel' && method === 'POST') {
         currentEvent = makeEvent({
-          viewer: { participation: null, attendee_participation: null, speaker_participation: null, co_speaker_participation: null, can_manage: false, staff_role: null },
+          viewer: { participation: null, attendee_participation: null, speaker_participation: null, co_speaker_participation: null, self_service_restricted: false, restriction: null, can_manage: false, staff_role: null },
         });
         return new Response(
           JSON.stringify({ id: 'reg-1', status: 'cancelled', registered_at: null }),

@@ -743,8 +743,14 @@ impl Model {
             .cloned()
             .ok_or(AppError::TicketNotFound)?;
 
-        // 5. Validate live participant/participation/event eligibility and `[starts_at - 2h, ends_at)` window.
-        match TicketModel::evaluate_live_eligibility(&part, &event, &participant, now)? {
+        // 5. Validate live participant/participation/ticket/event eligibility and `[starts_at - 2h, ends_at)` window.
+        match TicketModel::evaluate_live_eligibility_with_ticket(
+            &ticket,
+            &part,
+            &event,
+            &participant,
+            now,
+        )? {
             TicketEligibility::Eligible => {}
             TicketEligibility::Ineligible(TicketBlockedReason::ParticipantSuspended) => {
                 return Err(AppError::ParticipantSuspended);
@@ -1140,6 +1146,50 @@ impl Model {
         }
 
         Ok((rows, meta, next_cursor, summary))
+    }
+
+    /// Return `true` when `participation_id` has an existing check-in record inside `tx`.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn has_checked_in_for_participation_in_tx(
+        tx: &DatabaseTransaction,
+        participation_id: i64,
+    ) -> Result<bool, AppError> {
+        let count = Entity::find()
+            .join(
+                JoinType::InnerJoin,
+                event_check_ins::Relation::EventTickets.def(),
+            )
+            .filter(event_tickets::Column::ParticipationId.eq(participation_id))
+            .count(tx)
+            .await?;
+        Ok(count > 0)
+    }
+
+    /// Return the subset of `participation_ids` that already have a check-in record.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn checked_in_participation_ids<C: ConnectionTrait>(
+        db: &C,
+        participation_ids: &[i64],
+    ) -> Result<std::collections::HashSet<i64>, AppError> {
+        if participation_ids.is_empty() {
+            return Ok(std::collections::HashSet::new());
+        }
+        let rows: Vec<i64> = Entity::find()
+            .join(
+                JoinType::InnerJoin,
+                event_check_ins::Relation::EventTickets.def(),
+            )
+            .select_only()
+            .column(event_tickets::Column::ParticipationId)
+            .filter(event_tickets::Column::ParticipationId.is_in(participation_ids.iter().copied()))
+            .into_tuple::<i64>()
+            .all(db)
+            .await?;
+        Ok(rows.into_iter().collect())
     }
 
     /// Batch-compute cutover-safe and unscanned-event-safe attendance summaries for `user_ids` in a
@@ -1571,6 +1621,8 @@ SELECT tu.user_id,
                        ON ci.event_id = ep.event_id AND ci.user_id = ep.user_id
                WHERE ep.event_id = $1
                  AND u.status = 'active'
+                 AND t.status = 'active'
+                 AND t.invalidated_at IS NULL
                  AND (
                    (ep.participation_type = 'attendee' AND ep.status = 'registered')
                    OR (ep.participation_type IN ('speaker', 'co_speaker') AND ep.status = 'approved')

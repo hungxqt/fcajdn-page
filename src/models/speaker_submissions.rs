@@ -316,6 +316,56 @@ impl ActiveModel {
     ///
     /// # Errors
     /// A database error.
+    /// Record admin approval metadata (`reviewed_*`, `reviewed_from_status`, and preserved `approved_*`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn record_approval<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        reviewer_id: i64,
+        review_note: Option<String>,
+        from_status: &str,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.reviewed_by = sea_orm::ActiveValue::Set(Some(reviewer_id));
+        self.reviewed_at = sea_orm::ActiveValue::Set(Some(now));
+        if let Some(note) = &review_note {
+            self.review_note = sea_orm::ActiveValue::Set(Some(note.clone()));
+            self.approval_note = sea_orm::ActiveValue::Set(Some(note.clone()));
+        }
+        self.approved_by = sea_orm::ActiveValue::Set(Some(reviewer_id));
+        self.approved_at = sea_orm::ActiveValue::Set(Some(now));
+        self.reviewed_from_status = sea_orm::ActiveValue::Set(Some(from_status.to_string()));
+        self.touch_updated_at(db, now).await
+    }
+
+    /// Record admin reject / revoke / request-changes metadata while preserving any prior
+    /// approval metadata (`approved_by`, `approved_at`, `approval_note`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn record_decision<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        reviewer_id: i64,
+        review_note: Option<String>,
+        from_status: &str,
+        next_revision_count: Option<i32>,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.reviewed_by = sea_orm::ActiveValue::Set(Some(reviewer_id));
+        self.reviewed_at = sea_orm::ActiveValue::Set(Some(now));
+        if let Some(note) = review_note {
+            self.review_note = sea_orm::ActiveValue::Set(Some(note));
+        }
+        self.reviewed_from_status = sea_orm::ActiveValue::Set(Some(from_status.to_string()));
+        if let Some(rev) = next_revision_count {
+            self.revision_count = sea_orm::ActiveValue::Set(rev);
+        }
+        self.touch_updated_at(db, now).await
+    }
+
     pub async fn record_review<C: ConnectionTrait>(
         mut self,
         db: &C,

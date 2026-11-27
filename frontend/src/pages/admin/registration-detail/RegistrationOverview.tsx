@@ -28,6 +28,8 @@ export function RegistrationOverview({ controller: c, derived: d }: {
             <Badge tone={registrationStatusBadgeTone(d.effectiveStatus)}>{registrationStatusLabel(d.effectiveStatus, registration.status)}</Badge>
             <Badge tone="outline">Event: {eventStatusLabel(registration.event.status)}</Badge>
             {registration.status === 'pending' ? <Badge tone="neutral">Awaiting manual review</Badge> : null}
+            {registration.has_checked_in ? <Badge tone="ink">Checked in</Badge> : null}
+            {registration.active_restriction?.status === 'active' ? <Badge tone="destructive">Self-service restricted</Badge> : null}
           </div>
           <h1 className="page-title page-title-sm">Attendance application: {registration.event.title}</h1>
           <div className="flex flex-wrap gap-4 text-xs text-muted tabular-nums">
@@ -49,6 +51,11 @@ export function RegistrationOverview({ controller: c, derived: d }: {
       ) : null}
       {registration.review.approve_blocked_reason === 'applicant_not_active' ? (
         <Alert tone="warning" title="Applicant account is suspended">Applications from inactive accounts cannot be approved.</Alert>
+      ) : null}
+      {registration.has_checked_in && d.isModeratableStatus ? (
+        <Alert tone="info" title="Participant has already checked in">
+          Because attendance check-in is already recorded, Reject and Revoke actions are locked.
+        </Alert>
       ) : null}
       {aboveTarget ? (
         <Alert tone="warning" title="Attendance is above target capacity">

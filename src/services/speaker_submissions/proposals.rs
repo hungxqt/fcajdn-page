@@ -143,6 +143,10 @@ pub async fn submit_proposal(
             submission_id: sub.map(|s| s.pid),
         });
     }
+    crate::services::moderation::ensure_no_active_restriction_for_self_service(
+        &tx, event.id, actor.id,
+    )
+    .await?;
 
     let attendee_rows = || {
         locked_rows
@@ -167,13 +171,6 @@ pub async fn submit_proposal(
         {
             return Err(AppError::EventNotOpenForRegistration {
                 reason: "registration_closed",
-            });
-        }
-        if let Some(revoked) =
-            attendee_rows().find(|p| p.status == RegistrationStatus::Revoked.as_str())
-        {
-            return Err(AppError::RegistrationRevoked {
-                registration_id: Some(revoked.pid),
             });
         }
         let prior_attempts = attendee_rows()
@@ -377,6 +374,12 @@ pub async fn edit_pending_proposal(
             });
         }
     };
+    crate::services::moderation::ensure_no_active_restriction_for_self_service(
+        &tx,
+        event.id,
+        part.user_id,
+    )
+    .await?;
 
     let event_status = event.status_enum()?;
     match event_status {
@@ -535,13 +538,25 @@ pub async fn withdraw_proposal(
     }
 
     let now = Utc::now().fixed_offset();
+    if part.status == "approved" {
+        crate::models::event_tickets::Model::invalidate_for_participations_in_tx(
+            &tx,
+            &[part.id],
+            None,
+            None,
+            now,
+        )
+        .await?;
+    }
     let updated_part = part
         .into_active_model()
         .mark_speaker_withdrawn(&tx, now)
         .await?;
 
-    super::co_speakers::revoke_co_speakers_for_closed_submission(&tx, event.id, sub.id, now)
-        .await?;
+    super::co_speakers::revoke_co_speakers_for_closed_submission(
+        &tx, event.id, sub.id, None, None, now,
+    )
+    .await?;
 
     tx.commit().await?;
 
@@ -633,6 +648,12 @@ pub async fn resubmit_proposal(
     if Utc::now() >= event.starts_at {
         return Err(AppError::EventNotOpenForSpeakerApplications { reason: "started" });
     }
+    crate::services::moderation::ensure_no_active_restriction_for_self_service(
+        &tx,
+        event.id,
+        part.user_id,
+    )
+    .await?;
 
     if part.status == "pending" && sub.revision_count > 0 {
         tx.commit().await?;

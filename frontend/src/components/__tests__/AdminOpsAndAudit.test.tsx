@@ -347,7 +347,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     expect(screen.getByText('Published')).toBeInTheDocument();
 
     const actions = within(screen.getByLabelText('Filter by action')).getAllByRole('option');
-    expect(actions).toHaveLength(21);
+    expect(actions).toHaveLength(25);
     expect(actions).toContainEqual(expect.objectContaining({ value: 'venue_map.updated', textContent: 'Venue map updated' }));
 
     // Sync filters with URL

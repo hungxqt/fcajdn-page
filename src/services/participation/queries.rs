@@ -16,11 +16,12 @@ use crate::{
     errors::AppError,
     extractors::listing::{invalid_sort, parse_vn_search_patterns, PageParams},
     models::{
-        _entities::users,
+        _entities::{event_participation_restrictions, users},
         attendee_applications::{
             applicant_visible_status_condition, pending_age_and_stalled, Model as AttendeeAppModel,
         },
         event_check_ins::{self, UserAttendanceSummary},
+        event_participation_restrictions as restriction_model,
         event_participations::{
             self, attendee_application_relation, ParticipationType, RegistrationStatus,
             Relation as ParticipationRelation,
@@ -438,6 +439,57 @@ pub struct AttendeeSummary {
 }
 
 /// One attendee/application row for `list_attendees_v14` (API-36).
+/// Hydrated active restriction row plus resolved creator/lifter actors.
+#[derive(Debug, Clone)]
+pub struct ActiveRestrictionRow {
+    pub restriction: event_participation_restrictions::Model,
+    pub created_by: Option<users::Model>,
+    pub lifted_by: Option<users::Model>,
+}
+
+/// Batch-load active self-service participation restrictions along with their creator/lifter user rows.
+pub(crate) async fn load_active_restriction_rows(
+    ctx: &AppContext,
+    pairs: &[(i64, i64)],
+) -> Result<HashMap<(i64, i64), ActiveRestrictionRow>, AppError> {
+    let raw = restriction_model::Model::active_map_for_pairs(&ctx.db, pairs).await?;
+    if raw.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut actor_ids: Vec<i64> = raw
+        .values()
+        .flat_map(|r| [r.created_by, r.lifted_by].into_iter().flatten())
+        .collect();
+    actor_ids.sort_unstable();
+    actor_ids.dedup();
+    let actor_map: HashMap<i64, users::Model> = if actor_ids.is_empty() {
+        HashMap::new()
+    } else {
+        users::Entity::find()
+            .filter(users::Column::Id.is_in(actor_ids))
+            .all(&ctx.db)
+            .await?
+            .into_iter()
+            .map(|u| (u.id, u))
+            .collect()
+    };
+    Ok(raw
+        .into_iter()
+        .map(|(k, r)| {
+            let created_by = r.created_by.and_then(|id| actor_map.get(&id).cloned());
+            let lifted_by = r.lifted_by.and_then(|id| actor_map.get(&id).cloned());
+            (
+                k,
+                ActiveRestrictionRow {
+                    restriction: r,
+                    created_by,
+                    lifted_by,
+                },
+            )
+        })
+        .collect())
+}
+
 #[derive(Debug, Clone)]
 pub struct AttendeeApplicationRow {
     pub participation: event_participations::Model,
@@ -446,11 +498,17 @@ pub struct AttendeeApplicationRow {
     pub attendee: users::Model,
     pub email: Option<String>,
     pub reviewer: Option<users::Model>,
+    pub approver: Option<users::Model>,
     /// Recorded check-in for this registered attendee (`API-36`, v1.8).
     pub check_in: Option<event_check_ins::Model>,
+    pub has_checked_in: bool,
     pub can_approve: bool,
     pub can_reject: bool,
+    pub can_revoke: bool,
     pub approve_blocked_reason: Option<ApproveBlockReason>,
+    pub reject_blocked_reason: Option<ModerationBlockReason>,
+    pub revoke_blocked_reason: Option<ModerationBlockReason>,
+    pub active_restriction: Option<ActiveRestrictionRow>,
 }
 
 /// Legacy single attendee item for compatibility until R3 updates `controllers/admin_events.rs`.
@@ -471,6 +529,7 @@ async fn batch_load_users_and_apps(
 
     let mut user_ids: Vec<i64> = parts.iter().map(|r| r.user_id).collect();
     user_ids.extend(apps.values().filter_map(|a| a.reviewed_by));
+    user_ids.extend(apps.values().filter_map(|a| a.approved_by));
     user_ids.sort_unstable();
     user_ids.dedup();
 
@@ -582,6 +641,15 @@ pub async fn list_attendees_v14_with_event(
         &registered_user_ids,
     )
     .await?;
+    let part_ids: Vec<i64> = fetched.page.iter().map(|p| p.id).collect();
+    let checked_in_part_ids =
+        event_check_ins::Model::checked_in_participation_ids(&ctx.db, &part_ids).await?;
+    let event_user_pairs: Vec<(i64, i64)> = fetched
+        .page
+        .iter()
+        .map(|p| (p.event_id, p.user_id))
+        .collect();
+    let restrictions_by_pair = load_active_restriction_rows(ctx, &event_user_pairs).await?;
     let show_email = policies::can_view_event_attendees(actor, actor_email_verified, staff_role);
     let now = Utc::now();
 
@@ -600,10 +668,15 @@ pub async fn list_attendees_v14_with_event(
             .as_ref()
             .and_then(|a| a.reviewed_by)
             .and_then(|id| users_by_id.get(&id).cloned());
+        let approver = application
+            .as_ref()
+            .and_then(|a| a.approved_by)
+            .and_then(|id| users_by_id.get(&id).cloned());
         let email = show_email.then(|| attendee.email.clone());
         let check_in = (part.status == RegistrationStatus::Registered.as_str())
             .then(|| check_ins_by_user.get(&part.user_id).cloned())
             .flatten();
+        let has_checked_in = checked_in_part_ids.contains(&part.id) || check_in.is_some();
         let (can_approve, approve_blocked_reason) = compute_review_hints_for_event(
             actor,
             actor_email_verified,
@@ -613,14 +686,20 @@ pub async fn list_attendees_v14_with_event(
             &event,
             now,
         );
-        let can_reject = can_reject_application_for_event(
-            actor,
-            actor_email_verified,
-            staff_role,
-            attendee.id,
-            &part,
-            &event,
-        );
+        let (can_reject, reject_blocked_reason, can_revoke, revoke_blocked_reason) =
+            compute_attendee_moderation_hints_for_event(
+                actor,
+                actor_email_verified,
+                staff_role,
+                attendee.id,
+                &part,
+                &event,
+                has_checked_in,
+                now,
+            );
+        let active_restriction = restrictions_by_pair
+            .get(&(part.event_id, part.user_id))
+            .cloned();
         rows.push(AttendeeApplicationRow {
             participation: part,
             application,
@@ -628,10 +707,16 @@ pub async fn list_attendees_v14_with_event(
             attendee,
             email,
             reviewer,
+            approver,
             check_in,
+            has_checked_in,
             can_approve,
             can_reject,
+            can_revoke,
             approve_blocked_reason,
+            reject_blocked_reason,
+            revoke_blocked_reason,
+            active_restriction,
         });
     }
 
@@ -934,7 +1019,99 @@ pub fn compute_approve_block_reason(
     compute_review_hints(admin, applicant, part, event, now).1
 }
 
-/// Advisory `can_reject` matching API-51 rules (published events remain rejectable after `starts_at`).
+/// Advisory block reason for Reject / Revoke moderation actions in admin & organizer UIs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModerationBlockReason {
+    AdminOnly,
+    OwnApplication,
+    EventNotOpen,
+    Started,
+    CheckedIn,
+    NotModeratable,
+}
+
+impl ModerationBlockReason {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AdminOnly => "admin_only",
+            Self::OwnApplication => "own_application",
+            Self::EventNotOpen => "event_not_open",
+            Self::Started => "started",
+            Self::CheckedIn => "checked_in",
+            Self::NotModeratable => "not_moderatable",
+        }
+    }
+}
+
+/// Compute advisory `(can_reject, reject_blocked_reason, can_revoke, revoke_blocked_reason)` for
+/// an attendee participation matching backend enforcement precedence.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn compute_attendee_moderation_hints_for_event(
+    admin: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+    applicant_id: i64,
+    part: &event_participations::Model,
+    event: &events::Model,
+    has_checked_in: bool,
+    now: DateTime<Utc>,
+) -> (
+    bool,
+    Option<ModerationBlockReason>,
+    bool,
+    Option<ModerationBlockReason>,
+) {
+    let common_state_block = || -> Option<ModerationBlockReason> {
+        let is_pending = part.status == RegistrationStatus::Pending.as_str();
+        let is_registered = part.status == RegistrationStatus::Registered.as_str();
+        if !is_pending && !is_registered {
+            return Some(ModerationBlockReason::NotModeratable);
+        }
+        if event.status != EventStatus::Published.as_str() {
+            return Some(ModerationBlockReason::EventNotOpen);
+        }
+        if is_registered {
+            if event.starts_at <= now {
+                return Some(ModerationBlockReason::Started);
+            }
+            if has_checked_in {
+                return Some(ModerationBlockReason::CheckedIn);
+            }
+        }
+        None
+    };
+
+    let reject_block = if !policies::can_review_attendee_application_for_event(
+        admin,
+        actor_email_verified,
+        staff_role,
+        applicant_id,
+    ) {
+        Some(ModerationBlockReason::OwnApplication)
+    } else {
+        common_state_block()
+    };
+
+    let revoke_block = if admin.role != Role::Admin {
+        Some(ModerationBlockReason::AdminOnly)
+    } else if !policies::can_revoke_attendee_for_event(admin, applicant_id) {
+        Some(ModerationBlockReason::OwnApplication)
+    } else {
+        common_state_block()
+    };
+
+    (
+        reject_block.is_none(),
+        reject_block,
+        revoke_block.is_none(),
+        revoke_block,
+    )
+}
+
+/// Advisory `can_reject` matching API-51 rules (published events remain rejectable while pending,
+/// and registered rows remain rejectable prior to `starts_at` if not checked in).
 #[must_use]
 pub fn can_reject_application(
     admin: &Actor,
@@ -962,13 +1139,17 @@ pub fn can_reject_application_for_event(
     part: &event_participations::Model,
     event: &events::Model,
 ) -> bool {
-    policies::can_review_attendee_application_for_event(
+    compute_attendee_moderation_hints_for_event(
         admin,
         actor_email_verified,
         staff_role,
         applicant_id,
-    ) && part.status == RegistrationStatus::Pending.as_str()
-        && event.status == EventStatus::Published.as_str()
+        part,
+        event,
+        false,
+        Utc::now(),
+    )
+    .0
 }
 
 /// One row for `AdminRegistrationView` (`GET /api/v1/admin/registrations` and `/{id}`, API-50..53, 67, 69).
@@ -981,10 +1162,16 @@ pub struct AdminApplicationRow {
     pub applicant: users::Model,
     pub applicant_attendance: UserAttendanceSummary,
     pub reviewer: Option<users::Model>,
+    pub approver: Option<users::Model>,
+    pub has_checked_in: bool,
     pub pending_age_seconds: Option<i64>,
     pub can_approve: bool,
     pub can_reject: bool,
+    pub can_revoke: bool,
     pub approve_blocked_reason: Option<ApproveBlockReason>,
+    pub reject_blocked_reason: Option<ModerationBlockReason>,
+    pub revoke_blocked_reason: Option<ModerationBlockReason>,
+    pub active_restriction: Option<ActiveRestrictionRow>,
 }
 
 /// List attendee applications across events for admin review (`GET /api/v1/admin/registrations`, API-52).
@@ -1110,6 +1297,11 @@ async fn hydrate_admin_application_rows(
     let applicant_ids: Vec<i64> = parts.iter().map(|p| p.user_id).collect();
     let attendance_by_user =
         event_check_ins::Model::batch_user_attendance_summaries(&ctx.db, &applicant_ids).await?;
+    let part_ids: Vec<i64> = parts.iter().map(|p| p.id).collect();
+    let checked_in_part_ids =
+        event_check_ins::Model::checked_in_participation_ids(&ctx.db, &part_ids).await?;
+    let event_user_pairs: Vec<(i64, i64)> = parts.iter().map(|p| (p.event_id, p.user_id)).collect();
+    let restrictions_by_pair = load_active_restriction_rows(ctx, &event_user_pairs).await?;
 
     let now = Utc::now();
 
@@ -1138,6 +1330,10 @@ async fn hydrate_admin_application_rows(
             .as_ref()
             .and_then(|a| a.reviewed_by)
             .and_then(|id| users_by_id.get(&id).cloned());
+        let approver = application
+            .as_ref()
+            .and_then(|a| a.approved_by)
+            .and_then(|id| users_by_id.get(&id).cloned());
 
         let (_, pending_age_seconds, _) = pending_age_and_stalled(
             &part.status,
@@ -1150,6 +1346,7 @@ async fn hydrate_admin_application_rows(
             settings.participation.pending_review_threshold_hours,
         );
 
+        let has_checked_in = checked_in_part_ids.contains(&part.id);
         let actor_email_verified = actor.role == Role::Admin || staff_role.is_some();
         let (can_approve, approve_blocked_reason) = compute_review_hints_for_event(
             actor,
@@ -1160,14 +1357,20 @@ async fn hydrate_admin_application_rows(
             &event,
             now,
         );
-        let can_reject = can_reject_application_for_event(
-            actor,
-            actor_email_verified,
-            staff_role,
-            applicant.id,
-            &part,
-            &event,
-        );
+        let (can_reject, reject_blocked_reason, can_revoke, revoke_blocked_reason) =
+            compute_attendee_moderation_hints_for_event(
+                actor,
+                actor_email_verified,
+                staff_role,
+                applicant.id,
+                &part,
+                &event,
+                has_checked_in,
+                now,
+            );
+        let active_restriction = restrictions_by_pair
+            .get(&(part.event_id, part.user_id))
+            .cloned();
 
         rows.push(AdminApplicationRow {
             participation: part,
@@ -1177,10 +1380,16 @@ async fn hydrate_admin_application_rows(
             applicant,
             applicant_attendance,
             reviewer,
+            approver,
+            has_checked_in,
             pending_age_seconds,
             can_approve,
             can_reject,
+            can_revoke,
             approve_blocked_reason,
+            reject_blocked_reason,
+            revoke_blocked_reason,
+            active_restriction,
         });
     }
     Ok(rows)
@@ -1224,6 +1433,35 @@ pub async fn admin_review_row(
     } else {
         ApproveBlockReason::NotPending
     };
+    let staff_role = if actor.role == Role::Admin {
+        None
+    } else {
+        Some(EventStaffRole::CoOrganizer)
+    };
+    let actor_email_verified = actor.role == Role::Admin || staff_role.is_some();
+    let approver = match application.as_ref().and_then(|a| a.approved_by) {
+        Some(id) if reviewer.as_ref().is_some_and(|r| r.id == id) => reviewer.clone(),
+        Some(id) => users::Entity::find_by_id(id).one(&ctx.db).await?,
+        None => None,
+    };
+    let has_checked_in =
+        event_check_ins::Model::checked_in_participation_ids(&ctx.db, &[participation.id])
+            .await?
+            .contains(&participation.id);
+    let active_restriction = load_active_restriction_rows(ctx, &[(event.id, applicant.id)])
+        .await?
+        .remove(&(event.id, applicant.id));
+    let (can_reject, reject_blocked_reason, can_revoke, revoke_blocked_reason) =
+        compute_attendee_moderation_hints_for_event(
+            actor,
+            actor_email_verified,
+            staff_role,
+            applicant.id,
+            &participation,
+            &event,
+            has_checked_in,
+            Utc::now(),
+        );
     Ok(AdminApplicationRow {
         participation,
         application,
@@ -1232,10 +1470,16 @@ pub async fn admin_review_row(
         applicant,
         applicant_attendance,
         reviewer,
+        approver,
+        has_checked_in,
         pending_age_seconds: None,
         can_approve: false,
-        can_reject: false,
+        can_reject,
+        can_revoke,
         approve_blocked_reason: Some(approve_blocked_reason),
+        reject_blocked_reason,
+        revoke_blocked_reason,
+        active_restriction,
     })
 }
 

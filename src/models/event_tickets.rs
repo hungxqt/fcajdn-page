@@ -196,6 +196,12 @@ impl ActiveModelBehavior for ActiveModel {
 }
 
 impl Model {
+    /// True only when this ticket row is still active (`status == 'active'` and not invalidated).
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.status == "active" && self.invalidated_at.is_none()
+    }
+
     /// True only when the participation row currently grants an admission slot
     /// (`attendee/registered` or `speaker/approved`). Unknown/future statuses fail closed.
     #[must_use]
@@ -284,6 +290,76 @@ impl Model {
         )
     }
 
+    /// Evaluate live eligibility including the ticket row's durable `status`/`invalidated_at` state.
+    ///
+    /// Invalidated tickets NEVER become eligible again, even if checked independently.
+    ///
+    /// # Errors
+    /// Returns `AppError::Internal` if stored `users.status` or `events.status` holds a corrupt value.
+    pub fn evaluate_live_eligibility_with_ticket(
+        ticket: &Self,
+        participation: &event_participations::Model,
+        event: &events::Model,
+        participant: &users::Model,
+        now: DateTime<Utc>,
+    ) -> Result<TicketEligibility, AppError> {
+        if !ticket.is_active() {
+            let parsed_account: AccountStatus = participant.status.parse()?;
+            if parsed_account != AccountStatus::Active {
+                return Ok(TicketEligibility::Ineligible(
+                    TicketBlockedReason::ParticipantSuspended,
+                ));
+            }
+            return Ok(TicketEligibility::Ineligible(
+                TicketBlockedReason::ParticipationIneligible,
+            ));
+        }
+        Self::evaluate_live_eligibility(participation, event, participant, now)
+    }
+
+    /// Permanently invalidate any `active` ticket(s) bound to `participation_ids` inside `tx`
+    /// while preserving ticket issuance history (`ticket_code`, `issued_at`).
+    ///
+    /// Never overwrites an already-invalidated ticket and never deletes ticket rows.
+    ///
+    /// # Errors
+    /// Returns a database error if updating fails.
+    pub async fn invalidate_for_participations_in_tx(
+        tx: &DatabaseTransaction,
+        participation_ids: &[i64],
+        invalidated_by: Option<i64>,
+        invalidation_reason: Option<&str>,
+        now: DateTimeWithTimeZone,
+    ) -> Result<u64, AppError> {
+        if participation_ids.is_empty() {
+            return Ok(0);
+        }
+        let cleaned_reason = invalidation_reason
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        let res = tx
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                r"UPDATE event_tickets
+                     SET status = 'invalidated',
+                         invalidated_at = $1,
+                         invalidated_by = $2,
+                         invalidation_reason = $3,
+                         updated_at = $1
+                   WHERE participation_id = ANY($4::bigint[])
+                     AND status = 'active'",
+                [
+                    now.into(),
+                    invalidated_by.into(),
+                    cleaned_reason.into(),
+                    participation_ids.to_vec().into(),
+                ],
+            ))
+            .await?;
+        Ok(res.rows_affected())
+    }
+
     /// Issue or return the existing durable ticket for an eligible participation inside `tx`.
     ///
     /// # Errors
@@ -319,6 +395,9 @@ impl Model {
         }
 
         if let Some(existing) = Self::find_by_participation_id(tx, participation.id).await? {
+            if !existing.is_active() {
+                return Err(AppError::ParticipationIneligible);
+            }
             return Ok(existing);
         }
 

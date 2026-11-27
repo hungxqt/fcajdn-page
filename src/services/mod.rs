@@ -28,6 +28,7 @@ pub mod icalendar;
 pub mod identity;
 pub mod live_interaction;
 pub mod metrics;
+pub mod moderation;
 pub mod notification_preferences;
 pub mod oidc;
 pub mod ops;

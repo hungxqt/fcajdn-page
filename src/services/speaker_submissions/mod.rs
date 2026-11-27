@@ -17,9 +17,9 @@ mod proposals;
 mod queries;
 
 pub use admin_review::{
-    admin_approve, admin_approve_with_confirmation, admin_reject, admin_request_changes,
-    admin_revoke, admin_update_private_notes, admin_update_schedule_and_sharing,
-    AdminScheduleAndSharingPatch,
+    admin_approve, admin_approve_with_confirmation, admin_reject, admin_reject_with_request_id,
+    admin_request_changes, admin_revoke, admin_revoke_with_request_id, admin_update_private_notes,
+    admin_update_schedule_and_sharing, AdminScheduleAndSharingPatch,
 };
 pub use proposals::{
     edit_pending_proposal, resubmit_proposal, submit_proposal, update_owner_resources,
@@ -27,8 +27,10 @@ pub use proposals::{
     UpdateProposalInput,
 };
 pub use queries::{
-    admin_get, admin_list, get_mine, list_mine, load_active_file, load_active_files_map,
-    AdminSubmissionsFilter, MySubmissionsFilter, MySubmissionsSort,
+    admin_get, admin_list, compute_speaker_review_hints, get_mine, list_mine, load_active_file,
+    load_active_files_map, load_submission_detail_extras, load_submission_summary_extras,
+    AdminSubmissionsFilter, MySubmissionsFilter, MySubmissionsSort, SubmissionDetailExtras,
+    SubmissionSummaryExtras,
 };
 
 pub(super) fn parse_pid(raw: &str) -> Result<Uuid, AppError> {

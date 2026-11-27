@@ -3,12 +3,18 @@
 
 use std::str::FromStr;
 
-use axum::http::{header, StatusCode};
-use axum::response::IntoResponse;
+use axum::{
+    http::{header, StatusCode},
+    response::IntoResponse,
+    Extension,
+};
 use chrono::{DateTime, FixedOffset, Utc};
-use loco_rs::prelude::{
-    debug_handler, delete, format, get, patch, post, put, AppContext, Path, Response, Result,
-    Routes, State,
+use loco_rs::{
+    controller::middleware::request_id::LocoRequestId,
+    prelude::{
+        debug_handler, delete, format, get, patch, post, put, AppContext, Path, Response, Result,
+        Routes, State,
+    },
 };
 use serde::Deserialize;
 use validator::{Validate, ValidationError};
@@ -749,7 +755,8 @@ async fn update_recap(
 #[debug_handler]
 async fn batch_review_registrations(
     State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
+    StaffOrAdmin(admin): StaffOrAdmin,
+    maybe_req_id: Option<Extension<LocoRequestId>>,
     Path(event_id): Path<String>,
     ValidJson(params): ValidJson<BatchReviewRegistrationsParams>,
 ) -> Result<Response> {
@@ -766,7 +773,8 @@ async fn batch_review_registrations(
         })?;
         parsed_ids.push(parsed);
     }
-    let outcome = registrations::batch_review(
+    let request_id = crate::services::moderation::extract_request_id(maybe_req_id);
+    let outcome = crate::services::participation::batch_review_with_request_id(
         &ctx,
         &admin.actor,
         event_pid,
@@ -774,6 +782,7 @@ async fn batch_review_registrations(
         &parsed_ids,
         params.review_note,
         params.confirm_over_limit,
+        request_id,
     )
     .await?;
     Ok((

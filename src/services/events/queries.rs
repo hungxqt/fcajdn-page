@@ -259,10 +259,21 @@ async fn viewer_participations_of<C: ConnectionTrait>(
         }),
         None => None,
     };
+    let restriction =
+        crate::models::event_participation_restrictions::Model::find_active_for_event_user(
+            db, event.id, user_id,
+        )
+        .await?
+        .map(|r| crate::views::events::ViewerRestrictionView {
+            source_type: r.source_participation_type,
+            reason: Some(r.reason),
+            created_at: crate::views::common::rfc3339(r.created_at),
+        });
     Ok(ViewerParticipations {
         attendee,
         speaker,
         co_speaker,
+        restriction,
     })
 }
 

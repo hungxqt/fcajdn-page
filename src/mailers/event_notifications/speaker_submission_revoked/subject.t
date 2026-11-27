@@ -1,1 +1,1 @@
-[FCAJ] Your speaker slot at {{ event.title }} has been withdrawn
+{% if after_approval %}[FCAJ] Your speaker slot at {{ event.title }} has been withdrawn{% else %}[FCAJ] Your talk proposal for {{ event.title }} has been revoked{% endif %}

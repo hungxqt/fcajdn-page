@@ -453,6 +453,19 @@ fn build_preview_email(
                     demo_qr_png_base64 = state.preview_base64.clone();
                     inline_qr = state.inline_qr.clone();
                 }
+                let after_approval = matches!(decision, ApplicationDecision::Rejected)
+                    && variant_obj
+                        .and_then(|v| v.get("after_approval"))
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                let review_note = if matches!(decision, ApplicationDecision::Rejected) {
+                    variant_obj
+                        .and_then(|v| v.get("review_note"))
+                        .and_then(|v| v.as_str())
+                        .or(Some("Sample feedback from the organizing team."))
+                } else {
+                    None
+                };
                 EventNotificationMailer::build_attendee_application_reviewed(
                     settings,
                     &AttendeeApplicationReviewedMail {
@@ -468,6 +481,8 @@ fn build_preview_email(
                         venue_name,
                         venue_address,
                         decision,
+                        review_note,
+                        after_approval,
                         qr: demo_qr.as_ref().map(DemoQrState::display),
                     },
                 )
@@ -503,6 +518,19 @@ fn build_preview_email(
                     demo_qr_png_base64 = state.preview_base64.clone();
                     inline_qr = state.inline_qr.clone();
                 }
+                let after_approval = matches!(decision, SpeakerReviewDecision::Rejected)
+                    && variant_obj
+                        .and_then(|v| v.get("after_approval"))
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                let review_note = if matches!(decision, SpeakerReviewDecision::Rejected) {
+                    variant_obj
+                        .and_then(|v| v.get("review_note"))
+                        .and_then(|v| v.as_str())
+                        .or(Some("Sample feedback from the organizing team."))
+                } else {
+                    None
+                };
                 EventNotificationMailer::build_speaker_submission_reviewed(
                     settings,
                     &SpeakerSubmissionReviewedMail {
@@ -513,7 +541,8 @@ fn build_preview_email(
                         event_title,
                         topic_title,
                         decision,
-                        review_note: None,
+                        review_note,
+                        after_approval,
                         attendee_application_cancelled: false,
                         materials_closes_at,
                         timezone,
@@ -523,6 +552,14 @@ fn build_preview_email(
                 )
             }
             EmailNotificationType::SpeakerSubmissionRevoked => {
+                let after_approval = variant_obj
+                    .and_then(|v| v.get("after_approval"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let revoke_note = variant_obj
+                    .and_then(|v| v.get("revoke_note"))
+                    .and_then(|v| v.as_str())
+                    .or(Some("Sample reason from the organizing team."));
                 EventNotificationMailer::build_speaker_submission_revoked(
                     settings,
                     &SpeakerSubmissionRevokedMail {
@@ -532,6 +569,8 @@ fn build_preview_email(
                         event_title,
                         topic_title,
                         submission_pid: sample_submission_pid,
+                        revoke_note,
+                        after_approval,
                     },
                 )
             }
@@ -562,6 +601,14 @@ fn build_preview_email(
                 )
             }
             EmailNotificationType::AttendeeRegistrationRevoked => {
+                let after_approval = variant_obj
+                    .and_then(|v| v.get("after_approval"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let revoke_note = variant_obj
+                    .and_then(|v| v.get("revoke_note"))
+                    .and_then(|v| v.as_str())
+                    .or(Some("Sample reason from the organizing team."));
                 EventNotificationMailer::build_attendee_registration_revoked(
                     settings,
                     &AttendeeRegistrationRevokedMail {
@@ -570,6 +617,8 @@ fn build_preview_email(
                         email_pid: sample_email_pid,
                         event_pid,
                         event_title,
+                        revoke_note,
+                        after_approval,
                     },
                 )
             }
@@ -1391,7 +1440,10 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
             let (part, app) = find_latest_attendee_with_app(db, event.id, user.id).await?;
             if part.status != "revoked"
                 || part.cancelled_by.as_deref() != Some("admin")
-                || part.cancelled_from_status.as_deref() != Some("registered")
+                || !matches!(
+                    part.cancelled_from_status.as_deref(),
+                    Some("pending" | "registered")
+                )
             {
                 return Err(AppError::ParticipationStatusMismatch);
             }
@@ -1844,7 +1896,10 @@ async fn validate_existing_row_eligibility(
                 (EmailNotificationType::AttendeeRegistrationRevoked, None) => {
                     if part.status != "revoked"
                         || part.cancelled_by.as_deref() != Some("admin")
-                        || part.cancelled_from_status.as_deref() != Some("registered")
+                        || !matches!(
+                            part.cancelled_from_status.as_deref(),
+                            Some("pending" | "registered")
+                        )
                     {
                         return Err(AppError::ParticipationStatusMismatch);
                     }

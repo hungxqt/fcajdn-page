@@ -123,12 +123,22 @@ pub struct ViewerParticipationView {
     pub submission_id: Option<Uuid>,
 }
 
+/// Active per-event self-service restriction surfaced on `ViewerView`.
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct ViewerRestrictionView {
+    #[ts(type = "'attendee' | 'speaker'")]
+    pub source_type: String,
+    pub reason: Option<String>,
+    pub created_at: String,
+}
+
 /// The viewer's attendee, speaker, and co-speaker participations for one event (`INV-03`).
 #[derive(Debug, Clone, Default)]
 pub struct ViewerParticipations {
     pub attendee: Option<ViewerParticipationView>,
     pub speaker: Option<ViewerParticipationView>,
     pub co_speaker: Option<ViewerParticipationView>,
+    pub restriction: Option<ViewerRestrictionView>,
 }
 
 impl ViewerParticipations {
@@ -161,6 +171,8 @@ pub struct ViewerView {
     pub attendee_participation: Option<ViewerParticipationView>,
     pub speaker_participation: Option<ViewerParticipationView>,
     pub co_speaker_participation: Option<ViewerParticipationView>,
+    pub self_service_restricted: bool,
+    pub restriction: Option<ViewerRestrictionView>,
     pub can_manage: bool,
     /// Wave 4 (`Finding 23`, `API-15`): scoped per-event role held by a non-Admin caller (`null` otherwise).
     pub staff_role: Option<EventStaffRole>,
@@ -230,6 +242,8 @@ impl EventView {
                 attendee_participation: viewer_participations.attendee.clone(),
                 speaker_participation: viewer_participations.speaker.clone(),
                 co_speaker_participation: viewer_participations.co_speaker.clone(),
+                self_service_restricted: viewer_participations.restriction.is_some(),
+                restriction: viewer_participations.restriction.clone(),
                 can_manage: viewer_is_admin,
                 staff_role: None,
             })

@@ -53,10 +53,16 @@ export function SubmissionOverview({
       </Alert>
     ) : null}
 
-    {isSelfSubmission && isEventPublished && isPendingOrRevision ? (
+    {isSelfSubmission && isEventPublished && d.isModeratableStatus ? (
       <Alert tone="warning" title="Self-review is not allowed">
-        You authored this proposal, so you cannot approve, request changes to, or reject it.
-        Ask another admin to review it.
+        You authored this proposal, so you cannot approve, request changes to, reject, or revoke it.
+        Ask another admin to handle moderation.
+      </Alert>
+    ) : null}
+
+    {submission.has_checked_in && d.isModeratableStatus ? (
+      <Alert tone="info" title="Speaker has already checked in">
+        Because this speaker has checked in at the event, Reject and Revoke actions are locked.
       </Alert>
     ) : null}
 
@@ -67,6 +73,10 @@ export function SubmissionOverview({
             <Badge tone={submissionStatusBadgeTone(effective)}>
               {submissionStatusLabel(effective)}
             </Badge>
+            {submission.has_checked_in ? <Badge tone="ink">Checked in</Badge> : null}
+            {submission.active_restriction?.status === 'active' ? (
+              <Badge tone="destructive">Self-service restricted</Badge>
+            ) : null}
             {submission.estimated_duration_minutes ? (
               <Badge tone="outline" className="tabular-nums">
                 <Clock size={12} aria-hidden="true" />

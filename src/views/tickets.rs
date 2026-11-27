@@ -76,7 +76,8 @@ impl TicketView {
     /// Returns `AppError::Internal` if stored participation/event/account status enums are corrupt.
     pub fn from_bundle(bundle: &OwnTicketBundle, owner: &users::Model) -> Result<Self, AppError> {
         let role: ParticipationType = bundle.participation.participation_type.parse()?;
-        let eligibility = TicketModel::evaluate_live_eligibility(
+        let eligibility = TicketModel::evaluate_live_eligibility_with_ticket(
+            &bundle.ticket,
             &bundle.participation,
             &bundle.event,
             owner,

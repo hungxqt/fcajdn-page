@@ -1217,7 +1217,7 @@ async fn tc_app_01_02_03_apply_validation_and_no_seat_hold() {
 async fn tc_app_04_05_06_20_approve_reject_idempotency_and_self_review() {
     let w = world().await;
     let admins = w.admins("adm-", 2).await;
-    let users = w.users("u04-", 3).await;
+    let users = w.users("u04-", 4).await;
 
     // Event whose registration_closes_at is in the past, starts_at in the future (Q54).
     let (pid, id) = w
@@ -1231,6 +1231,9 @@ async fn tc_app_04_05_06_20_approve_reject_idempotency_and_self_review() {
         .await
         .unwrap();
     let (p_u1, _, _) = registrations::apply(&w.ctx, &users[1], &pid, VALID_REASON)
+        .await
+        .unwrap();
+    let (p_u3, _, _) = registrations::apply(&w.ctx, &users[3], &pid, VALID_REASON)
         .await
         .unwrap();
     let (p_adm0, _, _) = registrations::apply(&w.ctx, &admins[0], &pid, VALID_REASON)
@@ -1285,13 +1288,38 @@ async fn tc_app_04_05_06_20_approve_reject_idempotency_and_self_review() {
     assert_eq!(app2.reviewed_at, app1.reviewed_at);
     assert!(app2.review_note.is_none());
 
-    // Rejecting an already-registered application -> 409 registration_not_pending { status: "registered" }.
-    let rev_err = registrations::reject(&w.ctx, &admins[0], &p_u0.pid.to_string(), "too late")
+    // Post-approval reject on a registered application succeeds, releases seat, and blocks direct revoke/approve.
+    let u3_app =
+        registrations::approve_confirmed(&w.ctx, &admins[0], &p_u3.pid.to_string(), None, true)
+            .await
+            .unwrap();
+    assert_eq!(u3_app.event.registered_count, 2);
+    let u3_rej = registrations::reject(&w.ctx, &admins[1], &p_u3.pid.to_string(), "too late")
         .await
-        .expect_err("reject on registered must fail");
+        .unwrap();
+    assert!(u3_rej.transitioned);
+    assert_eq!(u3_rej.participation.status, "rejected");
+    assert_eq!(u3_rej.event.registered_count, 1);
+    assert_eq!(
+        u3_rej.application.unwrap().reviewed_from_status.as_deref(),
+        Some("registered")
+    );
+    let rev_err = registrations::revoke(&w.ctx, &admins[0], &p_u3.pid.to_string(), "no switch")
+        .await
+        .expect_err("direct revoke after reject must fail");
+    assert!(
+        matches!(
+            rev_err,
+            AppError::RegistrationNotActive { status: Some(ref s) } if s == "rejected"
+        ),
+        "unexpected revoke error after reject: {rev_err:?}"
+    );
+    let rej_to_app_err = registrations::approve(&w.ctx, &admins[0], &p_u3.pid.to_string(), None)
+        .await
+        .expect_err("approve on rejected must fail");
     assert!(matches!(
-        rev_err,
-        AppError::RegistrationNotPending { status: Some(ref s) } if s == "registered"
+        rej_to_app_err,
+        AppError::RegistrationNotPending { status: Some(ref s) } if s == "rejected"
     ));
 
     // Self-review check BEFORE status/idempotency (design 7.10, Q59):
@@ -1502,7 +1530,7 @@ async fn tc_app_11_concurrent_approve_vs_reject() {
     let admins = w.admins("adm11-", 2).await;
     let applicant = w.users("u11-", 1).await;
     let mut overlap = Overlap::default();
-    let (mut approved, mut rejected) = (0, 0);
+    let (mut approved_then_rejected, mut rejected) = (0, 0);
 
     for round in 0..ROUNDS {
         let (_, id, reg_pids) = w.event_with_pending(10, &[], &applicant, &[]).await;
@@ -1514,12 +1542,21 @@ async fn tc_app_11_concurrent_approve_vs_reject() {
         )
         .await;
         overlap.record(overlapped);
-        assert_codes_in(&outs, &["ok", "registration_not_pending"], "TC-APP-11");
+        assert_codes_in(
+            &outs[0..1],
+            &["ok", "registration_not_pending"],
+            "TC-APP-11",
+        );
+        assert_eq!(
+            code(&outs[1]),
+            "ok",
+            "TC-APP-11 reject must succeed from pending or registered"
+        );
 
         match (code(&outs[0]), code(&outs[1])) {
-            ("ok", "registration_not_pending") => {
-                approved += 1;
-                assert_eq!(w.counts(id).await, (1, 1, 1));
+            ("ok", "ok") => {
+                approved_then_rejected += 1;
+                assert_eq!(w.counts(id).await, (0, 0, 1));
             }
             ("registration_not_pending", "ok") => {
                 rejected += 1;
@@ -1532,7 +1569,7 @@ async fn tc_app_11_concurrent_approve_vs_reject() {
     overlap.finish(
         "TC-APP-11",
         ROUNDS,
-        &format!("approved {approved}, rejected {rejected}"),
+        &format!("approved_then_rejected {approved_then_rejected}, rejected {rejected}"),
     );
 }
 

@@ -419,7 +419,7 @@ pub async fn revoke(
         )
         .await?
     {
-        crate::models::event_participations::Model::close_co_speaker_in_tx(
+        let closed = crate::models::event_participations::Model::close_co_speaker_in_tx(
             &tx,
             event.id,
             invite_pre.user_id,
@@ -427,6 +427,12 @@ pub async fn revoke(
             now,
         )
         .await?;
+        if !closed.is_empty() {
+            crate::models::event_tickets::Model::invalidate_for_participations_in_tx(
+                &tx, &closed, None, None, now,
+            )
+            .await?;
+        }
     }
 
     tx.commit().await?;
@@ -530,6 +536,10 @@ pub async fn accept(
             to: STATUS_ACCEPTED.to_string(),
         });
     }
+    crate::services::moderation::ensure_no_active_restriction_for_self_service(
+        &tx, event.id, actor.id,
+    )
+    .await?;
 
     if invite.status == STATUS_ACCEPTED {
         if primary_part.status == "approved" {
@@ -640,7 +650,7 @@ pub async fn decline(
         && !co_model::Model::has_other_accepted_approved_for_event(&tx, event.id, actor.id, sub_id)
             .await?
     {
-        crate::models::event_participations::Model::close_co_speaker_in_tx(
+        let closed = crate::models::event_participations::Model::close_co_speaker_in_tx(
             &tx,
             event.id,
             actor.id,
@@ -648,6 +658,12 @@ pub async fn decline(
             now,
         )
         .await?;
+        if !closed.is_empty() {
+            crate::models::event_tickets::Model::invalidate_for_participations_in_tx(
+                &tx, &closed, None, None, now,
+            )
+            .await?;
+        }
     }
 
     tx.commit().await?;
@@ -698,15 +714,18 @@ pub async fn revoke_co_speakers_for_closed_submission(
     tx: &sea_orm::DatabaseTransaction,
     event_id: i64,
     submission_id: i64,
+    actor_user_id: Option<i64>,
+    invalidation_reason: Option<&str>,
     now: chrono::DateTime<chrono::FixedOffset>,
-) -> Result<(), AppError> {
+) -> Result<u64, AppError> {
     let affected_users =
         co_model::Model::revoke_all_for_submission_in_tx(tx, submission_id, now).await?;
+    let mut closed_participation_ids = Vec::new();
     for uid in affected_users {
         if !co_model::Model::has_other_accepted_approved_for_event(tx, event_id, uid, submission_id)
             .await?
         {
-            crate::models::event_participations::Model::close_co_speaker_in_tx(
+            let closed = crate::models::event_participations::Model::close_co_speaker_in_tx(
                 tx,
                 event_id,
                 uid,
@@ -714,7 +733,18 @@ pub async fn revoke_co_speakers_for_closed_submission(
                 now,
             )
             .await?;
+            closed_participation_ids.extend(closed);
         }
     }
-    Ok(())
+    if closed_participation_ids.is_empty() {
+        return Ok(0);
+    }
+    crate::models::event_tickets::Model::invalidate_for_participations_in_tx(
+        tx,
+        &closed_participation_ids,
+        actor_user_id,
+        invalidation_reason,
+        now,
+    )
+    .await
 }

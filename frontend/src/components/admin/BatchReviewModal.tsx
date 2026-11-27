@@ -181,8 +181,8 @@ function BatchReviewModalInner({
         ) : null}
 
         {!isApprove ? (
-          <Alert tone="info">
-            Rejecting pending applications records an internal decision and does not email applicants until the event is finalized.
+          <Alert tone="warning">
+            Rejecting sends the decision reason to each selected applicant by email. If any selected registrations were already approved, their seats are freed and their tickets &amp; QR codes are invalidated immediately. Rejected users may still apply again later unless restricted.
           </Alert>
         ) : null}
 
@@ -195,17 +195,24 @@ function BatchReviewModalInner({
           autoFocus={!isApprove}
           disabled={submitting}
           value={reviewNote}
+          aria-invalid={noteError ? 'true' : 'false'}
           onChange={(e) => {
-            setReviewNote(e.target.value);
-            if (noteError) {
+            const next = e.target.value;
+            setReviewNote(next);
+            if (noteError && (isApprove || (countChars(next.trim()) > 0 && countChars(next.trim()) <= REVIEW_NOTE_MAX && !next.includes('\0')))) {
               setNoteError(null);
+            }
+          }}
+          onBlur={() => {
+            if (!isApprove && reviewNote.length > 0 && countChars(reviewNote.trim()) === 0) {
+              setNoteError('Enter a rejection reason (1 to 1,000 characters).');
             }
           }}
           error={noteError ?? undefined}
           hint={
             isApprove
               ? 'Optional note applied to every approved registration in this batch.'
-              : 'Required (1 to 1,000 characters). Applied to every rejected registration in this batch.'
+              : 'Required (1 to 1,000 characters). Applied and emailed to every rejected registration in this batch.'
           }
         />
       </form>

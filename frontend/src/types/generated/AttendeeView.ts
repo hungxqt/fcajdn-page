@@ -2,8 +2,9 @@
 import type { AdminApplicationDetailView } from "./AdminApplicationDetailView";
 import type { AdminReviewHintsView } from "./AdminReviewHintsView";
 import type { AttendeeBrief } from "./AttendeeBrief";
+import type { ParticipationRestrictionView } from "./ParticipationRestrictionView";
 
 /**
  * An item of `GET /api/v1/admin/events/{id}/registrations` (API-36, design 8.6.6, 8.24.2).
  */
-export type AttendeeView = { id: string, status: 'pending' | 'registered' | 'rejected' | 'cancelled' | 'revoked', effective_status: string, applied_at: string, registered_at: string | null, checked_in_at: string | null, check_in_method: 'qr' | 'manual' | null, attendee: AttendeeBrief, application: AdminApplicationDetailView | null, review: AdminReviewHintsView, };
+export type AttendeeView = { id: string, status: 'pending' | 'registered' | 'rejected' | 'cancelled' | 'revoked', effective_status: string, applied_at: string, registered_at: string | null, checked_in_at: string | null, check_in_method: 'qr' | 'manual' | null, has_checked_in: boolean, attendee: AttendeeBrief, application: AdminApplicationDetailView | null, review: AdminReviewHintsView, active_restriction: ParticipationRestrictionView | null, };

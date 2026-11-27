@@ -276,7 +276,7 @@ export function EventDetailPage() {
         // Reload latest active questions while preserving user inputs inside the open modal.
         setApplyFormError(getFriendlyErrorMessage(error));
         void loadEvent();
-      } else if (error instanceof ApiError && ['participation_conflict', 'already_registered', 'already_applied', 'event_full', 'application_limit_reached', 'event_not_open_for_registration'].includes(error.code)) {
+      } else if (error instanceof ApiError && ['participation_conflict', 'already_registered', 'already_applied', 'event_full', 'application_limit_reached', 'event_not_open_for_registration', 'registration_revoked'].includes(error.code)) {
         setApplyModalOpen(false); setActionError(getFriendlyErrorMessage(error)); await loadEvent();
       } else setApplyFormError(getFriendlyErrorMessage(error));
     } finally { setActionBusy(false); }
@@ -312,8 +312,16 @@ export function EventDetailPage() {
   const registrationOpen = event.registration_window?.is_open ?? (isPublished && new Date(event.registration_closes_at ?? event.starts_at).getTime() > nowMs);
   const attendeeParticipation = event.viewer?.attendee_participation ?? (event.viewer?.participation?.type === 'attendee' ? event.viewer.participation : null);
   const speakerParticipation = event.viewer?.speaker_participation ?? (event.viewer?.participation?.type === 'speaker' ? event.viewer.participation : null);
-  const canAttend = isPublished && registrationOpen && (!attendeeParticipation || attendeeParticipation.status === 'rejected');
-  const canSpeak = isPublished && event.speaker_application_window.is_open && !event.viewer?.speaker_participation && event.viewer?.participation?.type !== 'speaker';
+  const isRestricted = Boolean(event.viewer?.self_service_restricted);
+  const hasLiveAttendee = Boolean(
+    attendeeParticipation && ['pending', 'registered'].includes(attendeeParticipation.status),
+  );
+  const hasActiveSpeaker = Boolean(
+    speakerParticipation &&
+      ['pending', 'revision_requested', 'approved'].includes(speakerParticipation.status),
+  );
+  const canAttend = isPublished && registrationOpen && !isRestricted && !hasLiveAttendee;
+  const canSpeak = isPublished && event.speaker_application_window.is_open && !isRestricted && !hasActiveSpeaker;
   const hasConfirmedAttendee = attendeeParticipation?.status === 'registered';
   const eventEnded = event.status === 'completed' || new Date(event.ends_at).getTime() <= nowMs;
   const canAccessFeedback = Boolean(user) && hasConfirmedAttendee && ['published', 'completed'].includes(event.status) && eventEnded;
@@ -341,34 +349,38 @@ export function EventDetailPage() {
   const speakerApproved = speakerParticipation?.status === 'approved';
   const ticketPath = `/me/events/${encodeURIComponent(event.id)}#ticket`;
 
-  const mobileStatus = attendeeParticipation?.status === 'pending'
-    ? 'Attendee application pending'
-    : attendeeParticipation?.status === 'revoked'
-      ? 'Registration revoked'
-      : attendeeParticipation?.status === 'rejected'
-        ? 'Application not selected'
-        : speakerParticipation
-          ? `Speaker proposal: ${speakerParticipation.status}`
-          : attendeeParticipation?.status === 'registered'
-            ? attendeeCheckedIn ? 'Checked in' : 'Attendee approved'
-            : !user && canAttend
-              ? 'Sign in to register'
-              : 'Choose a role';
+  const mobileStatus = isRestricted
+    ? 'Access revoked'
+    : attendeeParticipation?.status === 'pending'
+      ? 'Attendee application pending'
+      : attendeeParticipation?.status === 'revoked'
+        ? 'Registration revoked'
+        : attendeeParticipation?.status === 'rejected'
+          ? 'Application not selected'
+          : speakerParticipation
+            ? `Speaker proposal: ${speakerParticipation.status}`
+            : attendeeParticipation?.status === 'registered'
+              ? attendeeCheckedIn ? 'Checked in' : 'Attendee approved'
+              : !user && canAttend
+                ? 'Sign in to register'
+                : 'Choose a role';
   // One primary action, in the order a guest or participant needs it (UX-01):
-  // ticket, then register (guests sign in first, BUG-01), then speaker proposal (signed-in, not yet a speaker).
+  // ticket, then restriction block, then register (guests sign in first, BUG-01), then speaker proposal.
   const mobileAction = hasConfirmedAttendee
     ? <Button asChild size="lg"><Link to={ticketPath}>View ticket</Link></Button>
     : speakerApproved && speakerParticipation?.submission_id
       ? <Button asChild size="lg"><Link to={`/me/submissions/${encodeURIComponent(speakerParticipation.submission_id)}`}>View speaker ticket</Link></Button>
-      : canAttend && !speakerApproved
-        ? user
-          ? <Button size="lg" onClick={openApplyModal}>{attendeeParticipation?.status === 'rejected' ? 'Apply again' : 'Register to attend'}</Button>
-          : <Button asChild size="lg"><Link to={loginPath(eventPath)}>Register to attend</Link></Button>
-        : canSpeak && user && !attendeeParticipation
-          ? <Button asChild size="lg"><Link to={`/events/${event.id}/apply`}>Submit a speaker proposal</Link></Button>
-          : !user && canSpeak
-            ? <Button asChild size="lg"><Link to={loginPath(eventPath)}>Sign in to participate</Link></Button>
-            : <Button size="lg" disabled aria-disabled="true">{mobileStatus}</Button>;
+      : isRestricted
+        ? <Button size="lg" disabled aria-disabled="true">Access revoked</Button>
+        : canAttend && !speakerApproved
+          ? user
+            ? <Button size="lg" onClick={openApplyModal}>{attendeeParticipation?.status === 'rejected' ? 'Apply again' : 'Register to attend'}</Button>
+            : <Button asChild size="lg"><Link to={loginPath(eventPath)}>Register to attend</Link></Button>
+          : canSpeak && user && !attendeeParticipation
+            ? <Button asChild size="lg"><Link to={`/events/${event.id}/apply`}>Submit a speaker proposal</Link></Button>
+            : !user && canSpeak
+              ? <Button asChild size="lg"><Link to={loginPath(eventPath)}>Sign in to participate</Link></Button>
+              : <Button size="lg" disabled aria-disabled="true">{mobileStatus}</Button>;
 
   return (
     <div
@@ -413,6 +425,7 @@ export function EventDetailPage() {
           canExportIcs={canExportIcs} downloadingIcs={downloadingIcs} canCancel={canCancelAttendee}
           canAttend={canAttend} canSpeak={canSpeak} actionBusy={actionBusy}
           attendee={attendeeParticipation} speaker={speakerParticipation} lastClosedReg={lastClosedReg}
+          isRestricted={isRestricted} viewerRestriction={event.viewer?.restriction ?? null}
           onDownloadIcs={handleDownloadIcs} onOpenApplyModal={openApplyModal}
           onCancelAttendee={() => setCancelConfirmOpen(true)}
         />

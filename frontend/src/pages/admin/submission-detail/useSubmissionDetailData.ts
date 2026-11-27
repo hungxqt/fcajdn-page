@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { useAuth } from '../../../context/AuthContext';
+import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
 import { apiFetch } from '../../../lib/api';
 import { getFriendlyErrorMessage } from '../../../lib/errors';
 import { DEFAULT_DISPLAY_TIME_ZONE, toDatetimeLocalValue } from '../../../lib/format';
@@ -8,7 +8,7 @@ import type { AdminSpeakerSubmissionView, EventView } from '../../../types/api';
 
 export function useSubmissionDetailData() {
   const { submissionId } = useParams<{ submissionId: string; }>();
-  const { user } = useAuth();
+  const user = useSafeAuthUser();
 
   const [submission, setSubmission] = useState<AdminSpeakerSubmissionView | null>(null);
   const [eventInfo, setEventInfo] = useState<EventView | null>(null);
@@ -21,6 +21,7 @@ export function useSubmissionDetailData() {
   const [changesNoteError, setChangesNoteError] = useState<string | null>(null);
   const [rejectNote, setRejectNote] = useState('');
   const [rejectNoteError, setRejectNoteError] = useState<string | null>(null);
+  const [moderationModal, setModerationModal] = useState<'reject' | 'revoke' | null>(null);
   const [reviewing, setReviewing] = useState<'approve' | 'reject' | 'request_changes' | null>(
     null,
   );
@@ -121,7 +122,8 @@ export function useSubmissionDetailData() {
   return {
     submissionId, user, submission, setSubmission, eventInfo, loading, loadError, nowMs, setNowMs,
     approveNote, setApproveNote, changesNote, setChangesNote, changesNoteError, setChangesNoteError,
-    rejectNote, setRejectNote, rejectNoteError, setRejectNoteError, reviewing, setReviewing,
+    rejectNote, setRejectNote, rejectNoteError, setRejectNoteError, moderationModal, setModerationModal,
+    reviewing, setReviewing,
     actionError, setActionError, actionSuccess, setActionSuccess, revokeOpen, setRevokeOpen,
     revokeNote, setRevokeNote, revokeNoteError, setRevokeNoteError, revoking, setRevoking,
     downloadingSlide, setDownloadingSlide, downloadUrl, setDownloadUrl, sessionStartsAt,

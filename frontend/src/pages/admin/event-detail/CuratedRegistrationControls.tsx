@@ -1,11 +1,14 @@
-import { useState } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
-import { Card } from '../../../components/ui/Card';
+import { Badge, Card } from '../../../components/ui/Card';
+import { TextareaField } from '../../../components/ui/FormFields';
 import { Input } from '../../../components/ui/Input';
 import { Modal } from '../../../components/ui/Modal';
-import { apiFetch, ApiError } from '../../../lib/api';
-import { getFriendlyErrorMessage } from '../../../lib/errors';
+import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
+import { apiFetch, ApiError, liftEventParticipationRestriction } from '../../../lib/api';
+import { extractFieldErrors, getFriendlyErrorMessage } from '../../../lib/errors';
+import { REVIEW_NOTE_MAX, countChars } from '../../../lib/validation';
 
 interface FinalizePreview {
   pending_count: number;
@@ -22,6 +25,7 @@ interface PersonMatch {
   school_name: string | null;
   cloud_experience_band: string | null;
   job_title: string | null;
+  has_active_restriction?: boolean;
 }
 
 export function CuratedRegistrationControls({
@@ -33,6 +37,12 @@ export function CuratedRegistrationControls({
   eventStatus: string;
   onUpdated: () => Promise<void>;
 }) {
+  const user = useSafeAuthUser();
+  const isGlobalAdmin = user?.role === 'admin';
+  const liftFieldId = useId();
+  const liftTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const liftCancelBtnRef = useRef<HTMLButtonElement | null>(null);
+
   const [finalizePreview, setFinalizePreview] = useState<FinalizePreview | null>(null);
   const [rejectPending, setRejectPending] = useState(false);
   const [finalizeError, setFinalizeError] = useState<string | null>(null);
@@ -45,6 +55,11 @@ export function CuratedRegistrationControls({
   const [confirmOverLimit, setConfirmOverLimit] = useState(false);
   const [addBusy, setAddBusy] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
+  const [liftTarget, setLiftTarget] = useState<PersonMatch | null>(null);
+  const [liftReason, setLiftReason] = useState('');
+  const [liftReasonError, setLiftReasonError] = useState<string | null>(null);
+  const [liftBusy, setLiftBusy] = useState(false);
+  const [liftSubmitError, setLiftSubmitError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
   const previewFinalize = async () => {
@@ -122,6 +137,46 @@ export function CuratedRegistrationControls({
     }
   };
 
+  const handleLiftSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!liftTarget) return;
+    setLiftSubmitError(null);
+    if (liftReason.includes('\0')) {
+      setLiftReasonError('The reason contains invalid characters.');
+      liftTextareaRef.current?.focus();
+      return;
+    }
+    const trimmed = liftReason.trim();
+    const len = countChars(trimmed);
+    if (len < 1 || len > REVIEW_NOTE_MAX) {
+      setLiftReasonError(`Enter a justification between 1 and ${REVIEW_NOTE_MAX} characters.`);
+      liftTextareaRef.current?.focus();
+      return;
+    }
+    setLiftReasonError(null);
+    setLiftBusy(true);
+    try {
+      await liftEventParticipationRestriction(eventId, liftTarget.user_id, trimmed);
+      setMatches((current) =>
+        current.map((person) =>
+          person.user_id === liftTarget.user_id
+            ? { ...person, has_active_restriction: false }
+            : person,
+        ),
+      );
+      setSuccess(`Self-service restriction lifted for ${liftTarget.name}.`);
+      setLiftTarget(null);
+      setLiftReason('');
+      await onUpdated();
+    } catch (error) {
+      const fields = extractFieldErrors(error);
+      if (fields.reason) setLiftReasonError(fields.reason);
+      setLiftSubmitError(getFriendlyErrorMessage(error));
+    } finally {
+      setLiftBusy(false);
+    }
+  };
+
   return (
     <Card className="ui-flex ui-flex-col ui-gap-4">
       <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
@@ -153,16 +208,37 @@ export function CuratedRegistrationControls({
         {matches.map((person) => {
           const isAlreadyRegistered = person.event_status === 'registered';
           const isApprovedSpeaker = person.event_status === 'speaker_approved';
+          const hasRestriction = Boolean(person.has_active_restriction);
           return <li key={person.user_id} className="ui-flex flex-col ui-items-start ui-justify-between ui-gap-3 rounded-md border border-border-hairline p-3 sm:flex-row sm:ui-items-center">
             <div>
-              <strong>{person.name}</strong>
+              <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+                <strong>{person.name}</strong>
+                {hasRestriction ? <Badge tone="destructive">Restricted</Badge> : null}
+              </div>
               <div className="text-sm text-text-muted">{person.email}</div>
               <div className="text-xs text-text-subtle">{[person.occupation_status, person.school_name, person.job_title, person.cloud_experience_band ? `Cloud experience: ${person.cloud_experience_band}` : null].filter(Boolean).join(' | ')}</div>
               <div className="text-xs text-text-subtle">Current event status: {person.event_status.replaceAll('_', ' ')}</div>
+              {hasRestriction ? <div className="text-xs text-status-error-text">Self-service applications are blocked by an active restriction. Manual addition does not clear this block.</div> : null}
             </div>
-            {isAlreadyRegistered
-              ? <Button variant="outline" disabled>Already attending</Button>
-              : <Button variant="secondary" disabled={isApprovedSpeaker} onClick={() => { setSelected(person); setConfirmOverLimit(false); setAddError(null); }}>Add as attendee</Button>}
+            <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+              {hasRestriction && isGlobalAdmin ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setLiftTarget(person);
+                    setLiftReason('');
+                    setLiftReasonError(null);
+                    setLiftSubmitError(null);
+                  }}
+                >
+                  Lift restriction
+                </Button>
+              ) : null}
+              {isAlreadyRegistered
+                ? <Button variant="outline" disabled>Already attending</Button>
+                : <Button variant="secondary" disabled={isApprovedSpeaker} onClick={() => { setSelected(person); setConfirmOverLimit(false); setAddError(null); }}>Add as attendee</Button>}
+            </div>
           </li>;
         })}
       </ul> : null}
@@ -197,8 +273,70 @@ export function CuratedRegistrationControls({
       >
         {selected ? <div className="ui-flex ui-flex-col ui-gap-3">
           <p className="ui-m-0">Add <strong>{selected.name}</strong> ({selected.email}) as an approved attendee and send the admission email.</p>
+          {selected.has_active_restriction ? (
+            <Alert tone="warning">
+              This user has an active self-service restriction. Adding them manually admits them without automatically lifting their restriction.
+            </Alert>
+          ) : null}
           {confirmOverLimit ? <Alert tone="warning">This addition exceeds the event target or venue limit. Confirm only if the organizers accept the over-capacity warning.</Alert> : null}
         </div> : null}
+      </Modal>
+
+      <Modal
+        open={Boolean(liftTarget)}
+        title="Lift self-service restriction"
+        onClose={() => { if (!liftBusy) setLiftTarget(null); }}
+        initialFocusRef={liftCancelBtnRef}
+      >
+        {liftTarget ? (
+          <form className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleLiftSubmit} noValidate>
+            <p className="ui-m-0 text-sm text-text-default">
+              Restore self-service application access for <strong>{liftTarget.name}</strong> ({liftTarget.email}) on this event.
+            </p>
+            {liftSubmitError ? <Alert tone="destructive">{liftSubmitError}</Alert> : null}
+            <TextareaField
+              ref={liftTextareaRef}
+              id={liftFieldId}
+              name="lift_reason"
+              label="Justification"
+              required
+              rows={3}
+              maxLength={REVIEW_NOTE_MAX}
+              placeholder="Explain why the restriction is being lifted..."
+              value={liftReason}
+              error={liftReasonError ?? undefined}
+              hint="Recorded in the admin audit log (1 to 1,000 characters)."
+              persistentHint
+              aria-invalid={liftReasonError ? 'true' : 'false'}
+              onChange={(event) => {
+                const next = event.target.value;
+                setLiftReason(next);
+                if (liftReasonError && !next.includes('\0') && countChars(next.trim()) > 0 && countChars(next.trim()) <= REVIEW_NOTE_MAX) {
+                  setLiftReasonError(null);
+                }
+              }}
+              onBlur={() => {
+                if (liftReason.length > 0 && countChars(liftReason.trim()) === 0) {
+                  setLiftReasonError(`Enter a justification between 1 and ${REVIEW_NOTE_MAX} characters.`);
+                }
+              }}
+            />
+            <div className="ui-flex ui-flex-wrap ui-justify-end ui-gap-2 pt-2">
+              <Button
+                ref={liftCancelBtnRef}
+                type="button"
+                variant="secondary"
+                disabled={liftBusy}
+                onClick={() => setLiftTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" loading={liftBusy} disabled={liftBusy}>
+                Confirm lift restriction
+              </Button>
+            </div>
+          </form>
+        ) : null}
       </Modal>
     </Card>
   );
