@@ -61,7 +61,7 @@ export function AdminEventHeaderStats({
             </Button>
           ) : null}
           {event.status === "draft" ? (
-            <Button size="sm" onClick={onOpenPublish}><Globe size={14} aria-hidden="true" /> Publish</Button>
+            <Button size="lg" onClick={onOpenPublish}><Globe size={14} aria-hidden="true" /> Publish</Button>
           ) : null}
           {event.status === "published" ? (
             <Button variant="destructive-outline" size="sm" onClick={onOpenCancel}>
