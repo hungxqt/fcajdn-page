@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { accountAuthReturnPath } from '../../lib/redirect';
 import { getMyEmailOwnershipPolicy, listMyStaffEvents } from '../../lib/api';
 import type { EventStaffRole, UserView } from '../../types/api';
 import { LoadingState } from '../ui/Feedback';
@@ -36,7 +37,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   }
 
   if (!user) {
-    const redirect = `${location.pathname}${location.search}`;
+    const redirect = accountAuthReturnPath(location.pathname, location.search, location.hash);
     return <Navigate to="/login" state={{ from: redirect }} replace />;
   }
 

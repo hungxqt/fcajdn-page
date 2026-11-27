@@ -1,3 +1,4 @@
+import { ACCOUNT_PATHS, LEGACY_ACCOUNT_PATH, resolveAccountLocation } from './lib/redirect';
 import { lazy, Suspense, useEffect } from 'react';
 import {
   Navigate,
@@ -220,10 +221,13 @@ function ClearChunkReloadOnMount({ pathname }: { pathname: string }) {
   return null;
 }
 
-/** The applicant profile now lives in the account settings page; keep the old URL working. */
-function ProfileRedirect() {
-  const { search } = useLocation();
-  return <Navigate replace to={{ pathname: '/settings/notifications', search, hash: '#profile-details' }} />;
+function AccountRoute() {
+  const { pathname, search, hash } = useLocation();
+  const target = resolveAccountLocation(pathname, search, hash);
+  if (target.pathname !== pathname || target.search !== search || target.hash !== hash) {
+    return <Navigate replace to={target} />;
+  }
+  return <RequireAuth><AccountPage /></RequireAuth>;
 }
 
 function RouteGroup() {
@@ -266,10 +270,12 @@ const pageRoutes: RouteObject[] = [
 
       { path: '/me', element: <RequireAuth><MyEventsPage /></RequireAuth> },
       { path: '/me/engagement', element: <RequireAuth><MyEngagementPage /></RequireAuth> },
-      { path: '/me/profile', element: <ProfileRedirect /> },
+      { path: ACCOUNT_PATHS.profile, element: <AccountRoute /> },
+      { path: ACCOUNT_PATHS.notifications, element: <AccountRoute /> },
+      { path: ACCOUNT_PATHS.security, element: <AccountRoute /> },
       { path: '/me/email-ownership', element: <RequireAuth><EmailOwnershipConfirmPage /></RequireAuth> },
       { path: '/me/email-change', element: <RequireAuth><EmailChangeConfirmPage /></RequireAuth> },
-      { path: '/settings/notifications', element: <RequireAuth><AccountPage /></RequireAuth> },
+      { path: LEGACY_ACCOUNT_PATH, element: <AccountRoute /> },
       { path: '/events/:eventId/apply', element: <RequireAuth><ApplyToSpeakPage /></RequireAuth> },
       { path: '/me/events/:eventId', element: <RequireAuth><EventParticipationView /></RequireAuth> },
       { path: '/me/participations', element: <RequireAuth><LegacyParticipationsRedirect /></RequireAuth> },

@@ -605,161 +605,135 @@ dialog::backdrop {
   color: var(--color-text-past);
 }
 
-/* Profile page: sticky summary column with section links, grouped settings on the right. */
-.account-summary {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-5);
-  min-inline-size: 0;
-}
-
-.account-summary-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-2);
-}
-
-.account-summary-links a {
-  display: flex;
-  box-sizing: border-box;
-  min-block-size: var(--spacing-control-lg);
-  align-items: center;
-  padding-inline: var(--spacing-5);
-  border-radius: var(--radius-md);
-  color: var(--color-text-muted);
-  font-size: var(--typography-label-md-font-size);
-  font-weight: var(--typography-label-md-font-weight);
-  text-decoration: none;
-}
-
-.account-summary-links a:hover {
-  background-color: var(--color-surface-muted);
-  color: var(--color-text-strong);
-}
-
-.account-summary-links a:focus-visible {
-  outline: var(--radius-xs) solid var(--color-border-focus);
-  outline-offset: var(--radius-xs);
-}
-
+/* Account settings */
 .account-group {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-4);
+}
+
+.account-group :is([id], h1) {
   scroll-margin-block-start: calc(var(--layout-header-height) + var(--spacing-6));
 }
 
 .account-group-title {
   margin: 0;
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
+  color: var(--color-text-strong);
   font-size: var(--typography-label-md-font-size);
   font-weight: 600;
-  letter-spacing: var(--typography-caption-letter-spacing);
-  text-transform: uppercase;
 }
 
-@media (min-width: 1024px) {
-  .account-summary {
-    position: sticky;
-    inset-block-start: calc(var(--layout-header-height) + var(--spacing-6));
-    align-self: start;
-  }
-
-  .account-summary-links {
-    flex-direction: column;
-    flex-wrap: nowrap;
-    gap: 0;
-    border-inline-start: 1px solid var(--color-border-hairline);
-  }
-
-  .account-summary-links a {
-    border-radius: 0 var(--radius-md) var(--radius-md) 0;
-  }
-}
-
-/* Account pages: horizontal tabs on mobile, sticky vertical list on the left from md up. */
 .account-nav {
   border-block-end: 1px solid var(--color-border-hairline);
-  overflow-x: auto;
 }
 
-.account-nav-list {
+.account-nav-list,
+.account-section-links {
   display: flex;
-  min-inline-size: max-content;
-  align-items: center;
+  flex-wrap: wrap;
   gap: var(--spacing-1);
 }
 
-.account-nav-link {
-  display: flex;
-  box-sizing: border-box;
-  min-block-size: var(--spacing-control-lg);
-  align-items: center;
-  padding: var(--spacing-3);
-  border: 0;
-  border-block-end: 2px solid transparent;
-  color: var(--color-text-muted);
-  font-size: var(--typography-label-md-font-size);
-  font-weight: var(--typography-label-md-font-weight);
-  text-decoration: none;
-  white-space: nowrap;
-  transition:
-    background-color var(--motion-instant) ease-out,
-    color var(--motion-instant) ease-out;
+.account-nav-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.account-nav-link:hover {
+.account-touch-target,
+.account-nav-link,
+.account-section-links a,
+.account-inline-link {
+  min-block-size: var(--spacing-control-lg);
+  min-inline-size: var(--spacing-control-lg);
+}
+
+.account-nav-link,
+.account-section-links a,
+.account-inline-link {
+  display: inline-flex;
+  align-items: center;
+  font-weight: var(--typography-label-md-font-weight);
+}
+
+.account-nav-link,
+.account-section-links a {
+  padding-inline: var(--spacing-3);
+  text-decoration: none;
+}
+
+.account-nav-link {
+  border-block-end: 2px solid transparent;
+  color: var(--color-text-muted);
+}
+
+.account-section-links a {
+  border-radius: var(--radius-md);
   background-color: var(--color-surface-muted);
   color: var(--color-text-strong);
 }
 
-.account-nav-link:focus-visible {
-  outline: var(--radius-xs) solid var(--color-border-focus);
-  outline-offset: var(--radius-xs);
+.account-inline-link {
+  color: var(--color-text-strong);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
-.account-nav-link-current {
-  border-block-end-color: var(--color-border-focus);
+.account-nav-link:hover,
+.account-nav-link[aria-current="page"],
+.account-section-links a:hover {
+  background-color: var(--color-surface-muted);
   color: var(--color-text-strong);
+}
+
+.account-nav-link[aria-current="page"] {
+  border-color: var(--color-border-focus);
+  font-weight: 600;
+}
+
+.account-nav-link:focus-visible,
+.account-section-links a:focus-visible,
+.account-inline-link:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+
+.account-device-settings {
+  gap: 0;
+}
+
+.account-device-actions {
+  padding: var(--spacing-4) var(--spacing-7);
+  border: 1px solid var(--color-border-hairline);
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  background-color: var(--color-surface-base);
+}
+
+.account-device-actions + div > [data-slot="card"]:first-child {
+  border-block-start: 0;
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
 }
 
 @media (min-width: 768px) {
   .account-nav {
     position: sticky;
     inset-block-start: calc(var(--layout-header-height) + var(--spacing-6));
-    align-self: start;
     border-block-end: 0;
-    overflow: visible;
   }
 
   .account-nav-list {
-    min-inline-size: 0;
     flex-direction: column;
-    align-items: stretch;
-    padding-inline-start: 0;
     border-inline-start: 1px solid var(--color-border-hairline);
   }
 
   .account-nav-link {
+    display: flex;
+    margin-inline-start: -1px;
     padding-inline: var(--spacing-5);
     border-block-end: 0;
     border-inline-start: 2px solid transparent;
-    margin-inline-start: -1px;
     border-radius: 0 var(--radius-md) var(--radius-md) 0;
-    white-space: normal;
-  }
-
-  .account-nav-link-current {
-    border-inline-start-color: var(--color-border-focus);
-    background-color: var(--color-surface-muted);
-    font-weight: 600;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .account-nav-link {
-    transition: none;
   }
 }
 

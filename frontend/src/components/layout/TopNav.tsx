@@ -1,3 +1,4 @@
+import { ACCOUNT_PATHS, isAccountPath } from '@/lib/redirect';
 import { Award, LogOut, Menu, QrCode, Shield, Ticket, UserRound } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
@@ -128,7 +129,7 @@ export function TopNav() {
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem asChild>
-                    <Link to="/settings/notifications">
+                    <Link to={ACCOUNT_PATHS.profile}>
                       <UserRound aria-hidden="true" className="size-ext-16" />
                       Profile
                     </Link>
@@ -262,9 +263,9 @@ export function TopNav() {
                     </SheetClose>
                     <SheetClose asChild>
                       <Link
-                        to="/settings/notifications"
+                        to={ACCOUNT_PATHS.profile}
                         className={mobileLinkClass}
-                        aria-current={location.pathname === '/settings/notifications' ? 'page' : undefined}
+                        aria-current={isAccountPath(location.pathname) ? 'page' : undefined}
                       >
                         Profile
                       </Link>

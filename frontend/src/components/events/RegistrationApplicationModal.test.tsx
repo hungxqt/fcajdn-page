@@ -74,4 +74,51 @@ describe('RegistrationApplicationModal', () => {
     expect(textarea.getAttribute('aria-describedby')).toContain('registration-reason-error');
     expect(textarea.getAttribute('aria-describedby')).toContain('registration-reason-hint');
   });
+
+  it('links checkbox help and errors and lets applicants toggle the whole 44 px row', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    render(
+      <RegistrationApplicationModal
+        open
+        eventTitle="Cloud Engineering Meetup"
+        user={attendeeUser}
+        questions={[
+          { id: 'skills', label: 'Skills', field_type: 'multi_select', options: ['Rust', 'SQL'], is_required: true, display_order: 0, help_text: 'Choose all that apply.' },
+          { id: 'laptop', label: 'I will bring a laptop', field_type: 'boolean', options: [], is_required: true, display_order: 1, help_text: 'Bring a charger too.' },
+        ]}
+        submitting={false}
+        formError={null}
+        fieldErrors={{}}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+    const submit = screen.getByRole('button', { name: 'Submit registration' });
+    expect(submit).toHaveAccessibleDescription('You can’t edit your answers after submitting.');
+    await user.type(screen.getByLabelText(/Reason for attending/), 'I want to learn more about Rust.');
+    await user.click(submit);
+
+    const group = screen.getByRole('group', { name: 'Skills required' });
+    const rust = screen.getByRole('checkbox', { name: 'Rust' });
+    expect(group).toHaveAccessibleDescription('Choose all that apply. Please select at least one option.');
+    expect(rust).toHaveAccessibleDescription('Choose all that apply. Please select at least one option.');
+    expect(rust).toHaveFocus();
+    const rustRow = rust.closest('label')!;
+    expect(rustRow).toHaveClass('min-h-control-lg');
+    await user.click(rustRow);
+    expect(rust).toBeChecked();
+
+    const confirmation = screen.getByRole('checkbox', { name: 'I will bring a laptop required' });
+    expect(confirmation).toHaveAccessibleDescription('Bring a charger too. Please confirm: I will bring a laptop');
+    const confirmationRow = confirmation.closest('label')!;
+    expect(confirmationRow).toHaveClass('min-h-control-lg');
+    await user.click(confirmationRow);
+    expect(confirmation).toBeChecked();
+    await user.click(submit);
+    expect(onSubmit).toHaveBeenCalledWith({
+      reason: 'I want to learn more about Rust.',
+      answers: [{ question_id: 'skills', value: ['Rust'] }, { question_id: 'laptop', value: true }],
+    });
+  });
 });

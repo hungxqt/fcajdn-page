@@ -7,6 +7,7 @@ use validator::Validate;
 use crate::{
     extractors::{
         current_user::RequireAdmin,
+        listing::PageParams,
         valid_json::{single_line_opt, ValidQuery},
     },
     services::participation_tracking,
@@ -18,6 +19,11 @@ pub struct TrackingQuery {
     #[validate(length(min = 2, max = 100))]
     pub search: Option<String>,
     pub sort: Option<String>,
+    #[serde(default)]
+    pub include_without_issues: bool,
+    #[serde(flatten)]
+    #[validate(nested)]
+    pub page: PageParams,
 }
 
 #[debug_handler]
@@ -26,16 +32,18 @@ async fn index(
     RequireAdmin(admin): RequireAdmin,
     ValidQuery(query): ValidQuery<TrackingQuery>,
 ) -> Result<Response> {
-    let data = participation_tracking::list(
+    let result = participation_tracking::list(
         &ctx,
         &admin.actor,
         query.search.as_deref(),
         query.sort.as_deref(),
+        query.include_without_issues,
+        query.page,
     )
     .await?;
     format::render()
         .header("Cache-Control", "no-store")
-        .json(serde_json::json!({"data": data}))
+        .json(result)
 }
 
 pub fn routes() -> Routes {

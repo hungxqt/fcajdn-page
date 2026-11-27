@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
+import { attendeeKind } from '../../lib/myEvents';
 import type { EventView, RegistrationView, UserView, ViewerParticipationView } from '../../types/api';
 import { EventParticipationSidebar } from './EventParticipationSidebar';
 
@@ -125,11 +126,11 @@ describe('EventParticipationSidebar speaker conversion', () => {
 });
 
 describe('EventParticipationSidebar ticket entry', () => {
-  function renderWithAttendee(status: string, canAttend = false, canCancel = true) {
+  function renderWithAttendee(status: string, canAttend = false, canCancel = true, effectiveStatus = status) {
     const attendee: ViewerParticipationView = {
       type: 'attendee',
       status: status as ViewerParticipationView['status'],
-      effective_status: status,
+      effective_status: effectiveStatus,
       participation_id: 'part-1',
       checked_in: false,
       registration_id: 'reg-1',
@@ -140,7 +141,7 @@ describe('EventParticipationSidebar ticket entry', () => {
         <EventParticipationSidebar
           event={event} user={user} locationPathWithSearch="/events/event-1" canExportIcs={false}
           downloadingIcs={false} canCancel={canCancel} canAttend={canAttend} canSpeak={false} actionBusy={false}
-          attendee={attendee} speaker={null} lastClosedReg={null}
+          attendee={attendeeKind(attendee)} speaker={null} lastClosedReg={null}
           onDownloadIcs={vi.fn()} onOpenApplyModal={vi.fn()} onCancelAttendee={vi.fn()}
         />
       </MemoryRouter>,
@@ -180,6 +181,15 @@ describe('EventParticipationSidebar ticket entry', () => {
   it('shows no ticket link while the application is pending', () => {
     renderWithAttendee('pending');
     expect(screen.queryByRole('link', { name: /ticket/i })).toBeNull();
+  });
+
+  it('explains expiration and hides withdrawal for a raw pending application', () => {
+    renderWithAttendee('pending', false, true, 'application_expired');
+    expect(screen.getByText('Application expired')).toBeInTheDocument();
+    expect(screen.getByText('The event started before your application was reviewed.')).toBeInTheDocument();
+    expect(screen.queryByText(/waiting for/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Withdraw application' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'View ticket' })).not.toBeInTheDocument();
   });
 
   it('allows applying again after rejection when open, and blocks re-apply when revoked', () => {

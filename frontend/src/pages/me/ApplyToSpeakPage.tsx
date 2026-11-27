@@ -4,14 +4,14 @@ import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { LoadingState } from '../../components/ui/Feedback';
-import { SpeakerWizardStepper } from '../../components/events/SpeakerWizardStepper';
+import { SpeakerWizardStepper, type SpeakerProposalPayload, type SpeakerProposalRejection, type SpeakerProposalResult } from '../../components/events/SpeakerWizardStepper';
 import { useAuth } from '../../context/AuthContext';
-import { apiFetch } from '../../lib/api';
+import { ApiError, apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
-import { isProfileIncompleteError, missingProfileItems, profileRedirectPath } from '../../lib/profile';
-import { ProfileIncompleteNotice } from '../../components/events/ProfileIncompleteNotice';
-import type { EventView, SpeakerSubmissionView, SubmissionPayload } from '../../types/api';
+import { registrationStatusLabel } from '../../lib/format';
+import { isProfileIncompleteError, missingProfileItems, missingProfileLabels, profileRedirectPath } from '../../lib/profile';
+import type { EventView, SpeakerSubmissionView } from '../../types/api';
 
 export function ApplyToSpeakPage() {
   const { eventId } = useParams<{ eventId: string }>();
@@ -23,6 +23,7 @@ export function ApplyToSpeakPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [intakeReloadFailed, setIntakeReloadFailed] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [missingProfile, setMissingProfile] = useState<string[] | null>(null);
 
@@ -45,14 +46,30 @@ export function ApplyToSpeakPage() {
     return () => { active = false; };
   }, [eventId]);
 
-  const handleSubmit = async (payload: SubmissionPayload): Promise<boolean> => {
-    if (!eventId) return false;
+  const reloadIntake = async (): Promise<SpeakerProposalRejection> => {
+    if (!eventId) return { submitted: false };
+    setFieldErrors({});
+    try {
+      const refreshed = await apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`);
+      setEvent(refreshed);
+      setIntakeReloadFailed(false);
+      setFormError('The registration questions changed. Review the updated questions and try again.');
+      return { submitted: false, attendeeReview: { questions: refreshed.intake_questions ?? [] } };
+    } catch {
+      setIntakeReloadFailed(true);
+      setFormError('Could not reload the registration questions. Try reloading the questions again.');
+      return { submitted: false, attendeeReview: {} };
+    }
+  };
+
+  const handleSubmit = async (payload: SpeakerProposalPayload): Promise<SpeakerProposalResult> => {
+    if (!eventId) return { submitted: false };
     setSubmitting(true);
     setFormError(null);
     setFieldErrors({});
     setMissingProfile(null);
     try {
-      const requestBody: SubmissionPayload = topicRequestId
+      const requestBody: SpeakerProposalPayload = topicRequestId
         ? { ...payload, topic_request_id: topicRequestId }
         : payload;
       const created = await apiFetch<SpeakerSubmissionView>(`/api/v1/events/${encodeURIComponent(eventId)}/speaker-submissions`, { method: 'POST', body: requestBody });
@@ -60,16 +77,41 @@ export function ApplyToSpeakPage() {
         await refreshUser().catch(() => undefined);
       }
       navigate(`/me/submissions/${created.id}`, { replace: true });
-      return true;
+      return { submitted: true };
     } catch (error) {
       if (isProfileIncompleteError(error)) {
         // Stay on the page so the drafted proposal is kept; the user opens the profile form on purpose.
         setMissingProfile(missingProfileItems(error));
-        return false;
+        return { submitted: false };
       }
-      setFieldErrors(extractFieldErrors(error));
+      const errors = extractFieldErrors(error);
+      const invalidAttendeeField = Object.keys(errors).find((field) =>
+        field === 'attendee_reason' || field.startsWith('attendee_answers.'),
+      );
+      if (error instanceof ApiError && payload.apply_as_attendee) {
+        const unknownQuestion = Object.keys(errors).some((field) =>
+          field.startsWith('attendee_answers.') && !event?.intake_questions?.some(
+            ({ id }) => field === `attendee_answers.${id}`,
+          ),
+        );
+        if (error.code === 'invalid_intake_questions' || unknownQuestion) {
+          return await reloadIntake();
+        }
+        if (error.code === 'event_not_open_for_registration') {
+          setEvent((current) => current && ({
+            ...current,
+            registration_window: { ...current.registration_window, is_open: false },
+          }));
+          return { submitted: false, attendeeReview: {} };
+        }
+        if (error.code === 'application_limit_reached') {
+          setFormError('You reached the attendee application limit for this event. Uncheck the attendee option to submit your speaker proposal.');
+          return { submitted: false, attendeeReview: { field: 'apply_as_attendee' } };
+        }
+      }
+      setFieldErrors(errors);
       setFormError(getFriendlyErrorMessage(error));
-      return false;
+      return { submitted: false, attendeeReview: invalidAttendeeField ? { field: invalidAttendeeField } : undefined };
     } finally {
       setSubmitting(false);
     }
@@ -86,6 +128,10 @@ export function ApplyToSpeakPage() {
   }
 
   const participation = event.viewer?.speaker_participation ?? (event.viewer?.participation?.type === 'speaker' ? event.viewer.participation : null);
+  const attendee = event.viewer?.attendee_participation ?? (event.viewer?.participation?.type === 'attendee' ? event.viewer.participation : null);
+  const hasActiveAttendee = attendee?.status === 'pending' || attendee?.status === 'registered';
+  const profileMissing = missingProfile ?? (user.profile && !user.profile.complete
+    ? missingProfileLabels(user.profile.missing_fields) : null);
   const isRestricted = Boolean(event.viewer?.self_service_restricted);
   const restriction = event.viewer?.restriction ?? null;
   const activeSpeaker = Boolean(participation && ['pending', 'approved', 'revision_requested'].includes(participation.status));
@@ -122,17 +168,8 @@ export function ApplyToSpeakPage() {
                 Your previous speaker proposal for this event was rejected. Submitting now creates a new proposal while preserving your previous submission record.
               </Alert>
             ) : null}
-            {missingProfile ? (
-              <div className="ui-mb-4">
-                <ProfileIncompleteNotice
-                  actionLabel="submitting a talk"
-                  missingItems={missingProfile}
-                  onUpdateProfile={() => navigate(profileRedirectPath(`${location.pathname}${location.search}`))}
-                />
-              </div>
-            ) : null}
             <SpeakerWizardStepper
-              key={user.id}
+              key={`${event.id}:${user.id}`}
               eventId={event.id}
               userId={user.id}
               defaultSpeakerBio={user.default_speaker_bio ?? ''}
@@ -140,11 +177,15 @@ export function ApplyToSpeakPage() {
               showSaveAsDefaultBio
               deadline={event.speaker_application_window.closes_at}
               windowOpen={event.speaker_application_window.is_open}
-              registrationOpen={event.registration_window?.is_open ?? true}
-              hasIntakeQuestions={(event.intake_questions?.length ?? 0) > 0}
+              registrationOpen={event.status === 'published' && event.registration_window.is_open}
+              questions={event.intake_questions}
+              attendeeStatus={hasActiveAttendee ? registrationStatusLabel(attendee.effective_status ?? attendee.status) : undefined}
+              missingProfileItems={profileMissing}
+              onUpdateProfile={() => navigate(profileRedirectPath(`${location.pathname}${location.search}`))}
               submitting={submitting}
               formError={formError}
               fieldErrors={fieldErrors}
+              onReloadQuestions={intakeReloadFailed ? reloadIntake : undefined}
               onSubmit={handleSubmit}
               onCancel={() => navigate(`/events/${event.id}`)}
             />

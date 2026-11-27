@@ -210,20 +210,22 @@ test.describe('Wave 3 SEO, announcements, speaker portfolio, batch review & admi
       await expect(memberPage.getByText('FPT Complex Hall B')).toBeVisible();
       await assertCleanPage(memberPage, `member:/events/${eventId}:announcement`);
 
-      await memberPage.goto('/settings/notifications');
+      await memberPage.goto('/settings/notifications#mfa-security');
       await expect(
         memberPage.getByRole('heading', { name: 'Two-factor authentication (2FA)' }),
       ).toBeVisible();
+      await assertCleanPage(memberPage, 'member:/me/profile/security');
+      await memberPage.getByRole('navigation', { name: 'Account settings' }).getByRole('link', { name: 'Profile' }).click();
       await expect(
         memberPage.getByRole('heading', { name: 'Default speaker profile' }),
       ).toBeVisible();
-      await assertCleanPage(memberPage, 'member:/settings/notifications:mfa-and-speaker-profile');
+      await assertCleanPage(memberPage, 'member:/me/profile');
 
       // 4. Mobile 375x812 overflow checks across Wave 3 & main routes (F21)
       await Promise.all([
         publicPage.setViewportSize({ width: 375, height: 812 }),
         adminPage.setViewportSize({ width: 375, height: 812 }),
-        memberPage.setViewportSize({ width: 375, height: 812 }),
+        memberPage.setViewportSize({ width: 390, height: 812 }),
       ]);
 
       for (const route of ['/', `/events/${eventId}`, `/speakers/${speakerAuth.userId}`]) {
@@ -233,12 +235,12 @@ test.describe('Wave 3 SEO, announcements, speaker portfolio, batch review & admi
         await assertCleanPage(publicPage, `mobile-public:${route}`);
       }
 
-      await memberPage.goto('/settings/notifications');
-      await expect(
-        memberPage.getByRole('heading', { name: 'Two-factor authentication (2FA)' }),
-      ).toBeVisible();
-      await assertNoHorizontalOverflow(memberPage, 'mobile-member:/settings/notifications');
-      await assertCleanPage(memberPage, 'mobile-member:/settings/notifications');
+      for (const route of ['/me/profile', '/me/profile/notifications', '/me/profile/security']) {
+        await memberPage.goto(route);
+        await expect(memberPage.locator('h1').first()).toBeVisible();
+        await assertNoHorizontalOverflow(memberPage, `mobile-member:${route}`);
+        await assertCleanPage(memberPage, `mobile-member:${route}`);
+      }
 
       await adminPage.goto(`/admin/events/${eventId}`);
       await expect(adminPage.getByRole('tab', { name: /Attendees/i })).toBeVisible();

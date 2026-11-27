@@ -8,7 +8,9 @@ use crate::{
     authz::{policies, AccountStatus, Actor},
     errors::AppError,
     models::{
+        attendee_application_answers::{self, IntakeAnswerInput},
         attendee_applications::{Model as AttendeeAppModel, NewAttendeeApplicationRow},
+        event_intake_questions,
         event_participations::{self, ParticipationType, RegistrationStatus, ACTIVE_STATUSES},
         events::{self, EventStatus},
         speaker_submissions::{self, NewSubmissionRow, ProposalContentPatch},
@@ -71,6 +73,25 @@ pub async fn submit_proposal(
     ),
     AppError,
 > {
+    submit_proposal_with_attendee_answers(ctx, actor, event_pid, input, &[]).await
+}
+
+/// Submit a proposal with the answers for its optional attendee application.
+pub(crate) async fn submit_proposal_with_attendee_answers(
+    ctx: &AppContext,
+    actor: &Actor,
+    event_pid: &str,
+    input: NewProposalInput,
+    attendee_answers: &[IntakeAnswerInput],
+) -> Result<
+    (
+        speaker_submissions::Model,
+        event_participations::Model,
+        events::Model,
+        &'static str,
+    ),
+    AppError,
+> {
     if actor.status == AccountStatus::Deactivated {
         return Err(AppError::AccountDeactivated);
     }
@@ -82,7 +103,6 @@ pub async fn submit_proposal(
     let tags = speaker_submissions::sanitize_tags(input.tags)?;
     let settings = AppSettings::get(ctx)?;
     let apply_as_attendee = input.apply_as_attendee.unwrap_or(false);
-    let attendee_reason = input.attendee_reason.as_deref();
 
     let tx = begin_locking_tx(&ctx.db).await?;
 
@@ -157,7 +177,7 @@ pub async fn submit_proposal(
         p.status == RegistrationStatus::Registered.as_str()
             || p.status == RegistrationStatus::Pending.as_str()
     });
-    let attendee_reason = if apply_as_attendee && !live_attendee_exists {
+    let attendee_data = if apply_as_attendee && !live_attendee_exists {
         let now = Utc::now();
         let opens = event.registration_opens_at.map(|v| v.to_utc());
         let closes = event
@@ -185,13 +205,19 @@ pub async fn submit_proposal(
                 limit: max_applications,
             });
         }
-        Some(crate::services::participation::normalize_reason_for_field(
-            attendee_reason
-                .filter(|reason| !reason.trim().is_empty())
-                .unwrap_or("Speaker proposal attendee application"),
+        let reason = crate::services::participation::normalize_reason_for_field(
+            input.attendee_reason.as_deref().unwrap_or_default(),
             &settings.registration,
             "attendee_reason",
-        )?)
+        )?;
+        let active_questions =
+            event_intake_questions::Model::find_active_for_event(&tx, event.id).await?;
+        let answers = event_intake_questions::Model::validate_submission_answers(
+            &active_questions,
+            attendee_answers,
+            "attendee_answers.",
+        )?;
+        Some((reason, answers))
     } else {
         None
     };
@@ -236,39 +262,34 @@ pub async fn submit_proposal(
     )
     .await?;
 
-    let mut attendee_outbox_id = None;
-    let attendee_application_result = if apply_as_attendee {
-        if live_attendee_exists {
-            // Keep the existing independent attendee application.
-            "already_exists"
-        } else {
-            let attendee_part = event_participations::Model::insert_attendee(
-                &tx,
-                event.id,
-                actor.id,
-                crate::models::event_participations::RegistrationStatus::Pending,
-                now,
-            )
+    let (attendee_application_result, attendee_outbox_id) = if let Some((reason, answers)) =
+        attendee_data
+    {
+        let attendee_part = event_participations::Model::insert_attendee(
+            &tx,
+            event.id,
+            actor.id,
+            RegistrationStatus::Pending,
+            now,
+        )
+        .await?;
+        let application = AttendeeAppModel::insert_application(
+            &tx,
+            NewAttendeeApplicationRow {
+                participation_id: attendee_part.id,
+                reason,
+                submitted_at: now,
+            },
+        )
+        .await?;
+        attendee_application_answers::Model::insert_batch_in_tx(&tx, application.id, &answers)
             .await?;
-            let application = AttendeeAppModel::insert_application(
-                &tx,
-                NewAttendeeApplicationRow {
-                    participation_id: attendee_part.id,
-                    reason: attendee_reason.expect("validated when requested"),
-                    submitted_at: now,
-                },
-            )
-            .await?;
-            if let Some(id) =
-                outbox::insert_attendee_application_received(&tx, application.id).await?
-            {
-                // Enqueued after commit alongside the speaker-received event below.
-                attendee_outbox_id = Some(id);
-            }
-            "created"
-        }
+        let outbox_id = outbox::insert_attendee_application_received(&tx, application.id).await?;
+        ("created", outbox_id)
+    } else if apply_as_attendee {
+        ("already_exists", None)
     } else {
-        "not_requested"
+        ("not_requested", None)
     };
 
     if input.save_as_default_bio == Some(true) {

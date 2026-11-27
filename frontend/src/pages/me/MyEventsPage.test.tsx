@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { eventWindow, mockMyEventsApi, registration, submission } from '../../test/myEventsFixtures';
@@ -7,6 +7,7 @@ import { MyEventsPage } from './MyEventsPage';
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -77,6 +78,28 @@ describe('MyEventsPage', () => {
     const cancelledCard = cardOf('Event cancelled-ev');
     expect(within(cancelledCard).getByText('Canceled')).toBeInTheDocument();
     expect(within(cancelledCard).queryByRole('link', { name: /Show ticket/ })).toBeNull();
+  });
+
+  it.each(['timer', 'return to tab'])('expires an open pending application at event start (%s)', async (update) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const startingSoon = eventWindow('clock-ev', 1 / 60);
+    const { calls } = mockMyEventsApi({ registrations: [registration('reg-clock', startingSoon)] });
+    await act(async () => { renderPage(); });
+
+    const section = within(cardOf('Event clock-ev'));
+    expect(section.getByText('Pending review')).toBeInTheDocument();
+    const requestCount = calls.length;
+
+    if (update === 'timer') {
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    } else {
+      vi.setSystemTime(Date.parse(startingSoon.starts_at));
+      fireEvent(document, new Event('visibilitychange'));
+    }
+
+    expect(section.getByText('Application expired')).toBeInTheDocument();
+    expect(section.queryByText('Pending review')).not.toBeInTheDocument();
+    expect(calls).toHaveLength(requestCount);
   });
 
   it('INV-08: a rejected-before-finalize application arrives as pending and is shown as pending', async () => {

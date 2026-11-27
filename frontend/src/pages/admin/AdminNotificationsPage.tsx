@@ -6,7 +6,6 @@ import { ManualEmailModal } from "../../components/admin/ManualEmailModal";
 import {
   AdminFilterBar,
   AdminFilterField,
-  AdminMobileCard,
   AdminPage,
   AdminPageHeader,
   AdminTableRegion,
@@ -51,6 +50,79 @@ function EmailStatus({ row }: { row: AdminEmailView }) {
     >
       {row.status}
     </Badge>
+  );
+}
+
+function emailOutcome(row: AdminEmailView) {
+  if (row.skipped_reason) return emailSkippedReasonLabel(row.skipped_reason) ?? row.skipped_reason;
+  if (row.last_error_code) return `${row.last_error_code}: ${row.last_error ?? "Error"}`;
+  return row.last_error ?? "No error.";
+}
+
+/** Compact mobile row: recipient + status, type + attempts, then an inline disclosure and Resend. */
+function EmailMobileCard({
+  row,
+  retrying,
+  onRetry,
+}: {
+  row: AdminEmailView;
+  retrying: boolean;
+  onRetry?: () => void;
+}) {
+  return (
+    <article className="min-w-0 rounded-md border border-solid border-border-hairline bg-surface-base px-4 py-3 shadow-card">
+      <div className="ui-flex ui-items-center ui-justify-between ui-gap-2 min-w-0">
+        <h2
+          className="ui-m-0 min-w-0 truncate text-sm font-semibold text-text-strong"
+          title={row.recipient_email}
+        >
+          {row.recipient_email}
+        </h2>
+        <div className="shrink-0">
+          <EmailStatus row={row} />
+        </div>
+      </div>
+      <p className="ui-m-0 min-w-0 truncate text-xs text-text-muted tabular-nums">
+        {emailNotificationTypeLabel(row.notification_type)} · Attempts: {row.attempts}
+      </p>
+      <div className="ui-flex ui-items-start ui-justify-between ui-gap-2 min-w-0">
+        <details className="min-w-0 flex-1 text-xs text-text-muted">
+          <summary className="ui-flex ui-items-center min-h-11 cursor-pointer rounded-sm font-medium text-text-default underline underline-offset-4 outline-none focus-visible:shadow-focus">
+            More details
+          </summary>
+          <div className="ui-flex-col ui-gap-1 pb-1">
+            {row.event ? (
+              <div>
+                Event:{" "}
+                <Link
+                  to={`/admin/events/${encodeURIComponent(row.event.id)}`}
+                  title={row.event.title}
+                  className="wrap-anywhere underline underline-offset-4"
+                >
+                  {row.event.title}
+                </Link>
+              </div>
+            ) : null}
+            <div className="wrap-anywhere">{emailOutcome(row)}</div>
+            <div className="font-mono">
+              {formatEventDateTime(row.sent_at ?? row.failed_at ?? row.created_at)}
+            </div>
+          </div>
+        </details>
+        {onRetry ? (
+          <Button
+            size="sm"
+            variant="outline"
+            className="min-h-11 shrink-0"
+            loading={retrying}
+            onClick={onRetry}
+          >
+            <RotateCw size={13} aria-hidden="true" />
+            Resend
+          </Button>
+        ) : null}
+      </div>
+    </article>
   );
 }
 
@@ -268,69 +340,25 @@ export function AdminNotificationsPage() {
       ) : (
         <>
           {mobile ? (
-            <div className="ui-flex-col ui-gap-4">
+            <div className="ui-flex-col ui-gap-2">
               {result.data.map((row) => (
-                <AdminMobileCard
+                <EmailMobileCard
                   key={row.id}
-                  title={row.recipient_email}
-                  subtitle={emailNotificationTypeLabel(row.notification_type)}
-                  status={<EmailStatus row={row} />}
-                  summary={
-                    <span className="tabular-nums">
-                      Attempts: <strong>{row.attempts}</strong>
-                    </span>
-                  }
-                  details={
-                    <div className="ui-flex-col ui-gap-2">
-                      {row.event ? (
-                        <div>
-                          Event:{" "}
-                          <Link
-                            to={`/admin/events/${encodeURIComponent(row.event.id)}`}
-                            className="underline underline-offset-4"
-                          >
-                            {row.event.title}
-                          </Link>
-                        </div>
-                      ) : null}
-                      <div>
-                        {row.skipped_reason
-                          ? (emailSkippedReasonLabel(row.skipped_reason) ??
-                            row.skipped_reason)
-                          : row.last_error_code
-                            ? `${row.last_error_code}: ${row.last_error ?? "Error"}`
-                            : (row.last_error ?? "No error.")}
-                      </div>
-                      <div className="font-mono">
-                        {formatEventDateTime(row.sent_at ?? row.failed_at ?? row.created_at)}
-                      </div>
-                    </div>
-                  }
-                  actions={
-                    canRetry(row) ? (
-                      <Button
-                        size="lg"
-                        variant="outline"
-                        loading={retryingId === row.id}
-                        onClick={() => void handleRetry(row.id)}
-                      >
-                        <RotateCw size={13} aria-hidden="true" />
-                        Resend
-                      </Button>
-                    ) : undefined
-                  }
+                  row={row}
+                  retrying={retryingId === row.id}
+                  onRetry={canRetry(row) ? () => void handleRetry(row.id) : undefined}
                 />
               ))}
             </div>
           ) : null}
           {!mobile ? (
             <AdminTableRegion label="Email log">
-              <Table className="min-w-full">
+              <Table className="[&_td]:px-3 [&_td]:py-2 [&_th]:px-3">
                 <TableHeader>
                   <TableRow>
                     <TableHead>Recipient</TableHead>
                     <TableHead>Type</TableHead>
-                    <TableHead>Event</TableHead>
+                    <TableHead className="w-1/4 min-w-40 max-w-64">Event</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead>Attempts</TableHead>
                     <TableHead>Error / skip reason</TableHead>
@@ -354,7 +382,8 @@ export function AdminNotificationsPage() {
                         {row.event ? (
                           <Link
                             to={`/admin/events/${encodeURIComponent(row.event.id)}`}
-                            className="font-medium underline underline-offset-4"
+                            title={row.event.title}
+                            className="line-clamp-2 max-w-64 wrap-anywhere font-medium underline underline-offset-4"
                           >
                             {row.event.title}
                           </Link>

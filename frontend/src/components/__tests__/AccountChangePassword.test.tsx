@@ -54,11 +54,11 @@ function renderAccount() {
       return new Response(JSON.stringify({ user: makeUser(), expires_in: 3600, csrf_token: 'csrf-next' }), { status: 200 });
     }
     if (url === '/api/v1/me') return new Response(JSON.stringify(makeUser()), { status: 200 });
-    if (url === '/api/v1/me/notification-preferences') return new Response(JSON.stringify({ data: [] }), { status: 200 });
+    if (url === '/api/v1/me/security-methods') return Response.json({ has_password: true, google_oauth_enabled: false });
     return new Response('{}', { status: 404 });
   });
   render(
-    <MemoryRouter initialEntries={['/settings/notifications']}>
+    <MemoryRouter initialEntries={['/me/profile/security']}>
       <AuthProvider>
         <AccountPage />
       </AuthProvider>
@@ -86,6 +86,7 @@ describe('Change password form (UX-03)', () => {
   it('has a Confirm new password field and refuses to send when the two passwords differ', async () => {
     const { passwordBodies } = renderAccount();
     const form = within(await passwordForm());
+    expect(document.getElementById('security-methods')).toContainElement(form.getByRole('button', { name: 'Update password' }));
     fireEvent.change(form.getByLabelText(/^Current password/), { target: { value: 'OldPass123456!' } });
     fireEvent.change(form.getByLabelText(/^New password/), { target: { value: NEW_PASSWORD } });
     fireEvent.change(form.getByLabelText(/^Confirm new password/), { target: { value: 'NewStrongPass124!' } });

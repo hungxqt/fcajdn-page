@@ -1,0 +1,149 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ApplicantProfileSection } from './ApplicantProfileSection';
+import { AvatarEditor } from './AvatarEditor';
+import { SpeakerProfileCard } from './SpeakerProfileCard';
+import { handleAccountSectionLink, useProfileErrorFocus } from './accountFocus';
+import { StatusPill } from '../ui/StatusPill';
+import { Alert } from '../ui/Alert';
+import { Button } from '../ui/Button';
+import { Card } from '../ui/Card';
+import { TextInput } from '../ui/FormFields';
+import { useAuth } from '../../context/AuthContext';
+import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { apiFetch } from '../../lib/api';
+import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import { formatEventDateTime } from '../../lib/format';
+import { validateName } from '../../lib/validation';
+import type { ProfileUpdatePayload, UpdateMeProfilePayload, UserView } from '../../types/api';
+
+export function ProfileSettings() {
+  const { user, setUserDirectly } = useAuth();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const [draftName, setDraftName] = useState<string | null>(null);
+  const [nameMsg, setNameMsg] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [nameRequestError, setNameRequestError] = useState<string | null>(null);
+  const [applicantDirty, setApplicantDirty] = useState(false);
+  const [speakerDirty, setSpeakerDirty] = useState(false);
+  const [returnTo, setReturnTo] = useState<{ path: string } | null>(null);
+  const attemptedReturn = useRef(returnTo);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const { formRef, focusFirstError } = useProfileErrorFocus();
+  const name = draftName ?? user?.name ?? '';
+  const { dialog } = useUnsavedChangesGuard(
+    name.trim() !== (user?.name ?? '') || applicantDirty || speakerDirty,
+  );
+
+  useEffect(() => {
+    if (!returnTo || applicantDirty || attemptedReturn.current === returnTo) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      attemptedReturn.current = returnTo;
+      void navigate(returnTo.path, { replace: true });
+    });
+    return () => { cancelled = true; };
+  }, [applicantDirty, navigate, returnTo]);
+
+  // PATCH returns the whole user. Serialize profile writes so older responses cannot replace newer data.
+  const saveProfile = async (body: ProfileUpdatePayload & UpdateMeProfilePayload) => {
+    if (savingRef.current) throw new Error('Wait for the current save to finish.');
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      return await apiFetch<UserView>('/api/v1/me', { method: 'PATCH', body });
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
+  const handleSaveName = async (event: FormEvent) => {
+    event.preventDefault();
+    if (saving) return;
+    setNameMsg(null);
+    setNameRequestError(null);
+    const error = validateName(name);
+    setNameError(error);
+    if (error) {
+      focusFirstError();
+      return;
+    }
+    try {
+      const updated = await saveProfile({ name: name.trim() });
+      setDraftName(null);
+      setUserDirectly(updated);
+      setNameMsg('Display name updated.');
+    } catch (apiError) {
+      const fieldError = extractFieldErrors(apiError).name;
+      if (fieldError) {
+        setNameError(fieldError);
+        focusFirstError();
+      } else {
+        setNameRequestError(getFriendlyErrorMessage(apiError));
+      }
+    }
+  };
+
+  return (
+    <section id="profile-details" className="account-group" aria-label="Profile details">
+      <AvatarEditor />
+      <nav className="account-section-links" aria-label="On this page">
+        <a href="#applicant-profile" onClick={handleAccountSectionLink}>Applicant profile</a>
+        <a href="#speaker-profile" onClick={handleAccountSectionLink}>Speaker profile</a>
+      </nav>
+      <Card>
+        <h2 className="section-title">Display name</h2>
+        <form ref={formRef} className="ui-flex-col ui-gap-4" onSubmit={handleSaveName} noValidate>
+          <TextInput
+            id="profile-name"
+            label="Full name"
+            required
+            disabled={saving}
+            value={name}
+            onChange={(event) => {
+              const value = event.target.value;
+              setDraftName(value === user?.name ? null : value);
+              setNameMsg(null);
+              if (nameError && !validateName(value)) setNameError(null);
+            }}
+            error={nameError ?? undefined}
+          />
+          {nameMsg ? <Alert tone="success">{nameMsg}</Alert> : null}
+          {nameRequestError ? <Alert tone="destructive">{nameRequestError}</Alert> : null}
+          <div className="ui-flex ui-justify-end">
+            <Button type="submit" disabled={saving}>Save changes</Button>
+          </div>
+        </form>
+        {user ? (
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-sm text-text-muted">
+            <StatusPill tone={user.role === 'admin' ? 'info' : 'done'}>{user.role === 'admin' ? 'Admin' : 'Member'}</StatusPill>
+            <StatusPill tone={user.email_verified || user.verification?.status === 'verified' ? 'success' : 'warning'}>
+              {user.email_verified || user.verification?.status === 'verified' ? 'Verified' : 'Not verified'}
+            </StatusPill>
+            <span>Joined {formatEventDateTime(user.created_at)}</span>
+          </div>
+        ) : null}
+      </Card>
+      <ApplicantProfileSection
+        incomplete={searchParams.get('incomplete') === '1'}
+        next={searchParams.get('next')}
+        onSavedNext={(path) => setReturnTo({ path })}
+        onDirtyChange={setApplicantDirty}
+        saveProfile={saveProfile}
+        saveBlocked={saving}
+      />
+      <SpeakerProfileCard
+        user={user}
+        onUserUpdated={setUserDirectly}
+        onDirtyChange={setSpeakerDirty}
+        saveProfile={saveProfile}
+        saveBlocked={saving}
+      />
+      {dialog}
+    </section>
+  );
+}

@@ -15,42 +15,14 @@ import { apiFetch } from '../../lib/api';
 import { downloadEventIcs } from '../../lib/calendarIcs';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventCardDate, formatEventLocation, formatEventTime, formatEventTimeRange } from '../../lib/eventFormat';
-import { findMyEvent, type AttendeeEntry, type MyEvent } from '../../lib/myEvents';
+import { ATTENDEE_TONE_KEY, attendeeDescription, attendeeKind, attendeeLabel, findMyEvent, type MyEvent } from '../../lib/myEvents';
 import { registrationTone, submissionTone } from '../../lib/statusTone';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
+import { useEventStarted } from '../../lib/useEventStarted';
 import type { EventView, RegistrationView } from '../../types/api';
 import { AccountFrame } from './AccountFrame';
 
 const FEEDBACK_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
-
-const ATTENDEE_TONE_KEY = {
-  pending: 'pending',
-  registered: 'registered',
-  not_selected: 'rejected',
-  revoked: 'revoked',
-  canceled: 'cancelled',
-  expired: 'application_expired',
-  event_canceled: 'event_cancelled',
-} as const;
-
-function attendeeDescription(attendee: AttendeeEntry): string {
-  switch (attendee.kind) {
-    case 'pending':
-      return 'Your application is waiting for an organizer decision. It does not reserve a seat or provide a ticket.';
-    case 'registered':
-      return 'Your application was approved. Your ticket is above.';
-    case 'not_selected':
-      return 'Your application was not selected. You can apply again while registration is open.';
-    case 'revoked':
-      return 'Your registration was revoked by an organizer. You cannot apply again for this event.';
-    case 'canceled':
-      return 'This registration was canceled.';
-    case 'expired':
-      return 'The event started before your application was reviewed.';
-    case 'event_canceled':
-      return 'This event was canceled.';
-  }
-}
 
 /** Re-render every `intervalMs` so time-based states (check-in window) change while the page stays open. */
 function useNow(intervalMs: number): number {
@@ -88,6 +60,8 @@ export function EventParticipationView() {
   const attendee = entry?.attendee ?? null;
   const speaker = entry?.speaker ?? null;
   const registration = attendee?.registration ?? null;
+  const eventStarted = useEventStarted(entry?.event.starts_at);
+  const attendeeStatus = registration ? attendeeKind(registration, entry?.event.status === 'published' && eventStarted) : null;
 
   const [loadedDetail, setLoadedDetail] = useState<{ eventId: string; view: EventView } | null>(null);
   // Only the response for the current URL counts; a failed reload must not show the previous event.
@@ -134,7 +108,7 @@ export function EventParticipationView() {
   };
 
   const confirmCancel = async () => {
-    if (!cancelTarget) return;
+    if (!cancelTarget || eventStarted) return;
     setCancelling(true);
     setActionError(null);
     setSuccess(null);
@@ -239,29 +213,32 @@ export function EventParticipationView() {
   const checkedIn = ticket.state.status === 'ready' && Boolean(ticket.state.ticket.checked_in_at);
   // The API refuses changes once the event has started, so the controls are hidden from then on.
   const cancelWindowOpen =
-    (!Number.isFinite(startsMs) || startsMs > nowMs) &&
+    !eventStarted &&
     (!registration?.can_cancel_until || new Date(registration.can_cancel_until).getTime() > nowMs);
-  const canWithdraw = attendee?.kind === 'pending' && registration?.status === 'pending' && published && cancelWindowOpen;
+  const canWithdraw = attendeeStatus === 'pending' && registration?.status === 'pending' && published && cancelWindowOpen;
   // Cancel is hidden once the ticket says the attendee checked in, and until that is known (no flash of a button
   // that disappears). The API has no guard, so this is a UI rule only.
   const ticketKnown = ticket.state.status !== 'loading' && ticket.state.status !== 'idle';
   const canCancel =
-    attendee?.kind === 'registered' && registration?.status === 'registered' && published && cancelWindowOpen && ticketKnown && !checkedIn;
+    attendeeStatus === 'registered' && registration?.status === 'registered' && published && cancelWindowOpen && ticketKnown && !checkedIn;
   const isRestricted = Boolean(detail?.viewer?.self_service_restricted);
   const canReapply =
     !isRestricted &&
-    (attendee?.kind === 'canceled' || attendee?.kind === 'not_selected') &&
+    (attendeeStatus === 'canceled' || attendeeStatus === 'not_selected') &&
     published &&
     Number.isFinite(startsMs) &&
-    startsMs > nowMs &&
+    !eventStarted &&
     detail?.registration_window?.is_open !== false;
+  const registrationClosesAt = detail?.registration_window?.closes_at ?? detail?.registration_closes_at;
+  const applicationWindowClosed = detail?.registration_window?.is_open === false ||
+    (registrationClosesAt != null && Date.parse(registrationClosesAt) <= clockMs);
   // Same rules as the old list rows: attendees only for upcoming events, approved speakers also afterwards.
   const icsEventStatusOk =
     event.status === 'published' || event.status === 'completed' || event.status === 'cancelled';
   const canExportIcs =
-    icsEventStatusOk && ((attendee?.kind === 'registered' && !past) || speaker?.submission.status === 'approved');
+    icsEventStatusOk && ((attendeeStatus === 'registered' && !past) || speaker?.submission.status === 'approved');
   const canGiveFeedback =
-    attendee?.kind === 'registered' &&
+    attendeeStatus === 'registered' &&
     (event.status === 'published' || event.status === 'completed') &&
     Number.isFinite(endsMs) &&
     nowMs >= endsMs &&
@@ -329,8 +306,8 @@ export function EventParticipationView() {
 
       <header className="ui-flex ui-flex-col ui-gap-3" data-slot="event-view-header">
         <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-          {attendee ? (
-            <StatusPill tone={registrationTone(ATTENDEE_TONE_KEY[attendee.kind])}>{attendee.label}</StatusPill>
+          {attendeeStatus ? (
+            <StatusPill tone={registrationTone(ATTENDEE_TONE_KEY[attendeeStatus])}>{attendeeLabel(attendeeStatus)}</StatusPill>
           ) : null}
           {speaker ? <StatusPill tone={submissionTone(speaker.status)}>{speaker.label}</StatusPill> : null}
         </div>
@@ -367,7 +344,7 @@ export function EventParticipationView() {
 
       {success ? <Alert tone="success">{success}</Alert> : null}
       {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
-      {isRestricted && attendee?.kind !== 'revoked' ? (
+      {isRestricted && attendeeStatus !== 'revoked' ? (
         <Alert tone="destructive">
           Your access for this event was revoked by an organizer. Self-service registration, speaker proposals, and co-speaker invitations for this event are blocked unless lifted by an admin.
         </Alert>
@@ -377,12 +354,12 @@ export function EventParticipationView() {
 
       <section aria-labelledby="registration-title" className="ui-flex ui-flex-col ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-base p-5 shadow-card">
         <h2 id="registration-title" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">Registration</h2>
-        {attendee ? (
+        {attendeeStatus ? (
           <>
             <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-              <StatusPill tone={registrationTone(ATTENDEE_TONE_KEY[attendee.kind])}>{attendee.label}</StatusPill>
+              <StatusPill tone={registrationTone(ATTENDEE_TONE_KEY[attendeeStatus])}>{attendeeLabel(attendeeStatus)}</StatusPill>
             </div>
-            <p className="ui-m-0 text-sm text-text-muted">{attendeeDescription(attendee)}</p>
+            <p className="ui-m-0 text-sm text-text-muted">{attendeeDescription(attendeeStatus)}</p>
             {registration?.application?.reason ? (
               <div>
                 <div className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Your reason</div>
@@ -407,7 +384,7 @@ export function EventParticipationView() {
                 ) : null}
               </div>
             ) : null}
-            {event.status === 'completed' && attendee.kind === 'registered' && checkedIn && registration?.id ? (
+            {event.status === 'completed' && attendeeStatus === 'registered' && checkedIn && registration?.id ? (
               <div>
                 <Button asChild variant="outline" className="min-h-ext-48 w-full sm:w-auto">
                   <Link to={`/me/participations/${encodeURIComponent(registration.id)}/certificate`}>
@@ -476,8 +453,11 @@ export function EventParticipationView() {
       <EventPersonalRecapCard eventId={event.id} eventStatus={event.status} />
 
       <CancelRegistrationModal
-        target={cancelTarget}
-        cancelling={cancelling}
+        open={Boolean(cancelTarget) && (!eventStarted || cancelling)}
+        eventTitle={cancelTarget?.event.title ?? event.title}
+        mode={cancelTarget?.status === 'registered' ? 'registered' : 'pending'}
+        applicationWindowClosed={applicationWindowClosed}
+        busy={cancelling}
         onClose={() => setCancelTarget(null)}
         onConfirm={() => void confirmCancel()}
       />

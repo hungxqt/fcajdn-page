@@ -20,6 +20,7 @@ use crate::{
             double_option, multi_line_opt, single_line, single_line_present, ValidJson, ValidQuery,
         },
     },
+    models::attendee_application_answers::IntakeAnswerInput,
     services::{
         http_rate_limit::{self, RateLimitScope},
         speaker_submissions::{
@@ -76,8 +77,10 @@ pub struct CreateSubmissionParams {
     /// Submit an attendee application in parallel with this speaker proposal.
     #[serde(default)]
     pub apply_as_attendee: Option<bool>,
-    #[serde(default, deserialize_with = "multi_line_opt")]
+    #[serde(default)]
     pub attendee_reason: Option<String>,
+    #[serde(default)]
+    pub attendee_answers: Vec<IntakeAnswerInput>,
     /// Wave 1 Feature 2: speaker opt-in for post-start attendee slide sharing.
     #[serde(default)]
     pub speaker_share_slides: Option<bool>,
@@ -169,6 +172,34 @@ pub(crate) fn map_submission_file_err(err: AppError) -> Result<Response> {
     Err(err.into())
 }
 
+// API-21 reports invalid attendee fields as 422, using the shared validation response body.
+fn create_submission_error(error: AppError) -> loco_rs::Error {
+    let invalid_attendee = matches!(
+        &error,
+        AppError::ValidationFailed(fields) if fields.as_object().is_some_and(|fields|
+            fields.keys().any(|field| field == "attendee_reason" || field.starts_with("attendee_answers."))
+        )
+    );
+    match (loco_rs::Error::from(error), invalid_attendee) {
+        (loco_rs::Error::CustomError(_, mut detail), true) => {
+            if detail
+                .errors
+                .as_ref()
+                .and_then(|fields| fields.pointer("/attendee_reason/0/code"))
+                .and_then(serde_json::Value::as_str)
+                == Some("required")
+            {
+                detail.description = Some(
+                    "An attendance reason is required. Reload this page to enter one, then submit again."
+                        .into(),
+                );
+            }
+            loco_rs::Error::CustomError(StatusCode::UNPROCESSABLE_ENTITY, detail)
+        }
+        (error, _) => error,
+    }
+}
+
 /// `POST /api/v1/events/{event_id}/speaker-submissions` (API-21).
 #[debug_handler]
 async fn create(
@@ -186,25 +217,28 @@ async fn create(
     {
         return Ok(resp);
     }
-    let (submission, participation, event, attendee_result) = speaker_submissions::submit_proposal(
-        &ctx,
-        &current.actor,
-        &event_id,
-        NewProposalInput {
-            topic_title: params.topic_title,
-            topic_description: params.topic_description,
-            speaker_bio: params.speaker_bio,
-            tags: params.tags,
-            estimated_duration_minutes: params.estimated_duration_minutes,
-            notes_to_admin: params.notes_to_admin,
-            apply_as_attendee: params.apply_as_attendee,
-            attendee_reason: params.attendee_reason,
-            speaker_share_slides: params.speaker_share_slides,
-            save_as_default_bio: params.save_as_default_bio,
-            topic_request_id: params.topic_request_id,
-        },
-    )
-    .await?;
+    let (submission, participation, event, attendee_result) =
+        speaker_submissions::submit_proposal_with_attendee_answers(
+            &ctx,
+            &current.actor,
+            &event_id,
+            NewProposalInput {
+                topic_title: params.topic_title,
+                topic_description: params.topic_description,
+                speaker_bio: params.speaker_bio,
+                tags: params.tags,
+                estimated_duration_minutes: params.estimated_duration_minutes,
+                notes_to_admin: params.notes_to_admin,
+                apply_as_attendee: params.apply_as_attendee,
+                attendee_reason: params.attendee_reason,
+                speaker_share_slides: params.speaker_share_slides,
+                save_as_default_bio: params.save_as_default_bio,
+                topic_request_id: params.topic_request_id,
+            },
+            &params.attendee_answers,
+        )
+        .await
+        .map_err(create_submission_error)?;
 
     let view = SpeakerSubmissionView::new(&submission, &participation, &event)
         .with_attendee_application_result(Some(attendee_result));

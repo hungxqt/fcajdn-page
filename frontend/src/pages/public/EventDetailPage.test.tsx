@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import * as calendarIcs from '../../lib/calendarIcs';
@@ -116,6 +116,62 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
   };
 }
 
+function viewerWithAttendee(registrationId: string, status: 'pending' | 'registered' | 'rejected'): EventView['viewer'] {
+  return {
+    ...makeEvent().viewer!,
+    attendee_participation: {
+      type: 'attendee',
+      status,
+      effective_status: status,
+      registration_id: registrationId,
+      participation_id: 'part-1',
+      checked_in: false,
+      submission_id: null,
+    },
+  };
+}
+
+async function submitAndRefreshApplication(initialEvent: EventView, refreshedEvent: EventView, failFirstRefresh = false) {
+  setCsrfToken('csrf-user');
+  let posts = 0;
+  let refreshes = 0;
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url === '/api/v1/auth/bootstrap') return new Response('{}', { status: 404 });
+    if (url === '/api/v1/me') return Response.json(makeUser());
+    if (url === '/api/v1/events/ev-1/registrations' && init?.method === 'POST') {
+      posts += 1;
+      return Response.json({
+        id: 'reg-new', status: 'pending', effective_status: 'pending', event: initialEvent,
+      }, { status: 201 });
+    }
+    if (url === '/api/v1/events/ev-1') {
+      if (posts === 0) return Response.json(initialEvent);
+      refreshes += 1;
+      if (failFirstRefresh && refreshes === 1) return new Response('{}', { status: 500 });
+      return Response.json(failFirstRefresh && refreshes === 2 ? initialEvent : refreshedEvent);
+    }
+    return Response.json({ data: [], meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 } });
+  });
+
+  render(
+    <AuthProvider>
+      <MemoryRouter initialEntries={['/events/ev-1']}>
+        <Routes><Route path="/events/:eventId" element={<EventDetailPage />} /></Routes>
+      </MemoryRouter>
+    </AuthProvider>,
+  );
+
+  const heading = await screen.findByRole('heading', { name: 'Join event' });
+  const aside = within(heading.closest('aside')!);
+  fireEvent.click(await aside.findByRole('button', { name: initialEvent.viewer?.attendee_participation ? 'Apply again' : 'Register to attend' }));
+  fireEvent.change(await screen.findByLabelText(/Reason for attending/i), { target: { value: 'I want to learn more about Rust and async runtimes.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Submit registration' }));
+  const confirmation = await screen.findByRole('region', { name: 'Application submitted' });
+  const bar = within(await screen.findByRole('region', { name: 'Participation actions' }));
+  return { aside, bar, confirmation, fetchMock, postCount: () => posts };
+}
+
 describe('EventDetailPage characterization suite', () => {
   beforeEach(() => {
     clearCsrfToken();
@@ -124,6 +180,7 @@ describe('EventDetailPage characterization suite', () => {
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     clearCsrfToken();
   });
 
@@ -209,9 +266,11 @@ describe('EventDetailPage characterization suite', () => {
     expect(screen.queryByText('Tokio')).not.toBeInTheDocument();
   });
 
-  it('accepts an attendee application at target capacity and keeps it independent from approval', async () => {
+  it.each([false, true])('confirms an application at capacity (event refresh fails: %s)', async (refreshFails) => {
     setCsrfToken('csrf-user');
     let currentEvent = makeEvent();
+    let failNextEventGet = false;
+    let applicationPosts = 0;
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -220,6 +279,10 @@ describe('EventDetailPage characterization suite', () => {
         return new Response(JSON.stringify(makeUser()), { status: 200 });
       }
       if (url === '/api/v1/events/ev-1') {
+        if (failNextEventGet) {
+          failNextEventGet = false;
+          return new Response('{}', { status: 500 });
+        }
         return new Response(JSON.stringify(currentEvent), { status: 200 });
       }
       if (url.startsWith('/api/v1/me/registrations') && method === 'GET') {
@@ -235,6 +298,8 @@ describe('EventDetailPage characterization suite', () => {
         );
       }
       if (url === '/api/v1/events/ev-1/registrations' && method === 'POST') {
+        applicationPosts += 1;
+        failNextEventGet = refreshFails;
         currentEvent = makeEvent({
           capacity: 10,
           registered_count: 10,
@@ -263,6 +328,7 @@ describe('EventDetailPage characterization suite', () => {
             id: 'reg-1',
             status: 'pending',
             effective_status: 'pending',
+            event: { ...currentEvent, title: 'Rust Summit Hanoi 2026' },
           }),
           { status: 201 },
         );
@@ -299,12 +365,173 @@ describe('EventDetailPage characterization suite', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Submit registration' }));
 
-    expect(await screen.findByText('Application submitted for admin review.')).toBeInTheDocument();
+    const confirmation = await screen.findByRole('region', { name: 'Application submitted' });
+    expect(within(confirmation).getByText('Rust Summit Hanoi 2026')).toBeInTheDocument();
+    expect(confirmation).toHaveTextContent('Pending review');
+    expect(confirmation).toHaveTextContent('You don’t have a ticket yet.');
+    expect(within(confirmation).getByRole('link', { name: 'View my application' })).toHaveAttribute('href', '/me/events/ev-1');
+    await waitFor(() => expect(within(confirmation).getByRole('heading')).toHaveFocus());
+
+    if (refreshFails) {
+      const retry = await screen.findByRole('button', { name: 'Retry event details' });
+      expect(confirmation).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Register to attend' })).not.toBeInTheDocument();
+      fireEvent.click(retry);
+      await waitFor(() => expect(retry).not.toBeInTheDocument());
+      expect(confirmation).toBeInTheDocument();
+    }
+    expect(applicationPosts).toBe(1);
     expect(screen.getByText(/does not reserve a seat or provide a ticket/i)).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Online event link/i })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Withdraw application' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Confirm withdrawal' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Withdraw application' });
+    expect(dialog).toHaveTextContent('Withdrawing stops review of your application.');
+    expect(dialog).toHaveTextContent('You can apply again while registration is open if you have attempts left.');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Withdraw application' }));
     expect(await screen.findByText('Registration application withdrawn.')).toBeInTheDocument();
+    expect(confirmation).not.toBeInTheDocument();
+  });
+  it('keeps the newly submitted application on both surfaces until refresh returns its ID', async () => {
+    const result = await submitAndRefreshApplication(
+      makeEvent({ viewer: viewerWithAttendee('reg-old', 'rejected') }),
+      makeEvent({ viewer: viewerWithAttendee('reg-new', 'pending') }),
+      true,
+    );
+    const { aside, bar, confirmation, postCount } = result;
+    await screen.findByText('Could not refresh event details.');
+
+    const expectNewApplication = () => {
+      expect(confirmation).toHaveTextContent('Pending review');
+      for (const surface of [aside, bar]) {
+        expect(surface.getByText('Pending review')).toBeInTheDocument();
+        expect(surface.queryByText('Not selected')).not.toBeInTheDocument();
+        expect(surface.queryByRole('button', { name: /Apply again|Register to attend|Withdraw application/ })).not.toBeInTheDocument();
+      }
+      expect(postCount()).toBe(1);
+    };
+
+    expectNewApplication();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry event details' }));
+    await waitFor(() => expect(screen.queryByText('Could not refresh event details.')).not.toBeInTheDocument());
+    expectNewApplication();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry event details' }));
+    expect(await aside.findByRole('button', { name: 'Withdraw application' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry event details' })).not.toBeInTheDocument();
+    expect(postCount()).toBe(1);
+  });
+
+  it('updates the confirmation when the first refresh returns the new registration approved', async () => {
+    const { aside, bar, confirmation, postCount } = await submitAndRefreshApplication(
+      makeEvent(),
+      makeEvent({ viewer: viewerWithAttendee('reg-new', 'registered') }),
+    );
+    for (const surface of [aside, bar]) {
+      expect(await surface.findByRole('link', { name: 'View ticket' })).toHaveAttribute('href', '/me/events/ev-1#ticket');
+    }
+    expect(confirmation).toHaveTextContent('Registered');
+    expect(confirmation).not.toHaveTextContent(/Pending review|don’t have a ticket yet/);
+    expect(within(confirmation).getByRole('link', { name: 'View my application' })).toHaveAttribute('href', '/me/events/ev-1');
+    expect(postCount()).toBe(1);
+  });
+
+  it('expires the confirmation when the tab returns after the event starts', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-19T16:58:00Z'));
+    const initial = makeEvent();
+    const { aside, bar, confirmation, fetchMock } = await submitAndRefreshApplication(
+      initial,
+      { ...initial, viewer: viewerWithAttendee('reg-new', 'pending') },
+    );
+    expect(await aside.findByRole('button', { name: 'Withdraw application' })).toBeInTheDocument();
+    expect(confirmation).toHaveTextContent('Pending review');
+    const eventGets = () => fetchMock.mock.calls.filter(([url]) => url === '/api/v1/events/ev-1').length;
+    const refreshCount = eventGets();
+
+    vi.setSystemTime(Date.parse(initial.starts_at));
+    fireEvent(document, new Event('visibilitychange'));
+
+    for (const surface of [aside, bar]) {
+      expect(surface.getByText('Application expired')).toBeInTheDocument();
+      expect(surface.queryByRole('button', { name: 'Withdraw application' })).not.toBeInTheDocument();
+    }
+    expect(confirmation).toHaveTextContent('Application expired');
+    expect(confirmation).toHaveTextContent('The event started before your application was reviewed.');
+    expect(confirmation).not.toHaveTextContent('Pending review');
+    expect(within(confirmation).getByRole('link', { name: 'View my application' })).toHaveAttribute('href', '/me/events/ev-1');
+    expect(eventGets()).toBe(refreshCount);
+  });
+
+  it('omits the mobile bar when both application windows are closed and the viewer has no participation', async () => {
+    setCsrfToken('csrf-user');
+    const event = makeEvent({
+      registration_window: { opens_at: null, closes_at: null, is_open: false },
+      speaker_application_window: { enabled: false, closes_at: null, is_open: false },
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/v1/auth/bootstrap') return new Response('{}', { status: 404 });
+      if (url === '/api/v1/me') return Response.json(makeUser());
+      if (url === '/api/v1/events/ev-1') return Response.json(event);
+      return Response.json({ data: [], meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 } });
+    });
+
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/events/ev-1']}>
+          <Routes><Route path="/events/:eventId" element={<EventDetailPage />} /></Routes>
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByText('The attendee application window is closed.')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Participation actions' })).not.toBeInTheDocument();
+  });
+
+  it.each(['application_expired', 'pending'] as const)('shows an expired application in the mobile bar (API status: %s)', async (effectiveStatus) => {
+    setCsrfToken('csrf-user');
+    const initialEvent = makeEvent();
+    const event = makeEvent({
+      starts_at: new Date(Date.now() - 60_000).toISOString(),
+      registration_window: { opens_at: null, closes_at: null, is_open: false },
+      speaker_application_window: { enabled: false, closes_at: null, is_open: false },
+      viewer: {
+        ...initialEvent.viewer!,
+        attendee_participation: {
+          type: 'attendee',
+          status: 'pending',
+          effective_status: effectiveStatus,
+          registration_id: 'reg-1',
+          participation_id: 'part-1',
+          checked_in: false,
+          submission_id: null,
+        },
+      },
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/v1/auth/bootstrap') return new Response('{}', { status: 404 });
+      if (url === '/api/v1/me') return Response.json(makeUser());
+      if (url === '/api/v1/events/ev-1') return Response.json(event);
+      return Response.json({ data: [], meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 } });
+    });
+
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/events/ev-1']}>
+          <Routes>
+            <Route path="/events/:eventId" element={<EventDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+
+    const bar = within(await screen.findByRole('region', { name: 'Participation actions' }));
+    expect(await bar.findByText('Application expired')).toBeInTheDocument();
+    expect(bar.getByText('The event started before your application was reviewed.')).toBeInTheDocument();
+    expect(bar.queryByRole('button')).not.toBeInTheDocument();
+    expect(bar.queryByRole('link', { name: /ticket|apply again/i })).not.toBeInTheDocument();
   });
 });

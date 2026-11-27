@@ -3,18 +3,9 @@ import { Link } from 'react-router-dom';
 import { Button } from '../ui/Button';
 import { StatusPill } from '../ui/StatusPill';
 import { formatEventCardDate, formatEventTimeRange } from '../../lib/eventFormat';
-import type { MyEvent } from '../../lib/myEvents';
+import { ATTENDEE_TONE_KEY, attendeeKind, attendeeLabel, type MyEvent } from '../../lib/myEvents';
 import { registrationTone, submissionTone } from '../../lib/statusTone';
-
-const ATTENDEE_TONE_KEY = {
-  pending: 'pending',
-  registered: 'registered',
-  not_selected: 'rejected',
-  revoked: 'revoked',
-  canceled: 'cancelled',
-  expired: 'application_expired',
-  event_canceled: 'event_cancelled',
-} as const;
+import { useEventStarted } from '../../lib/useEventStarted';
 
 /**
  * One event of "My events". The title link is stretched over the whole card, so the card is
@@ -31,11 +22,15 @@ export function EventParticipationCard({
   today?: boolean;
 }) {
   const { event, attendee, speaker } = entry;
+  const eventStarted = useEventStarted(
+    event.status === 'published' && attendee?.kind === 'pending' ? event.starts_at : undefined,
+  );
+  const attendeeStatus = attendee ? attendeeKind(attendee.registration, eventStarted) : null;
   const date = formatEventCardDate(event.starts_at);
   const dateLabel = [date.weekday, [date.monthDay, date.year].filter(Boolean).join(', ')].filter(Boolean).join(', ');
   const titleId = `my-event-${event.id}`;
   const eventPath = `/me/events/${encodeURIComponent(event.id)}`;
-  const showTicket = attendee?.kind === 'registered' && !past && !today;
+  const showTicket = attendeeStatus === 'registered' && !past && !today;
 
   return (
     <li className="list-none">
@@ -46,11 +41,11 @@ export function EventParticipationCard({
         data-today={today ? 'true' : undefined}
         className="relative box-border ui-flex ui-flex-col ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-base px-5 py-4 shadow-card transition-shadow duration-instant hover:shadow-ring focus-within:shadow-focus motion-reduce:transition-none"
       >
-        {today || attendee || speaker || entry.convertedToSpeaker ? (
+        {today || attendeeStatus || speaker || entry.convertedToSpeaker ? (
           <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
             {today ? <StatusPill tone="info">Today</StatusPill> : null}
-            {attendee ? (
-              <StatusPill tone={registrationTone(ATTENDEE_TONE_KEY[attendee.kind])}>{attendee.label}</StatusPill>
+            {attendeeStatus ? (
+              <StatusPill tone={registrationTone(ATTENDEE_TONE_KEY[attendeeStatus])}>{attendeeLabel(attendeeStatus)}</StatusPill>
             ) : null}
             {speaker ? <StatusPill tone={submissionTone(speaker.status)}>{speaker.label}</StatusPill> : null}
             {!speaker && entry.convertedToSpeaker ? <StatusPill tone="info">Speaker</StatusPill> : null}

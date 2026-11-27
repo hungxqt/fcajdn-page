@@ -1,45 +1,57 @@
+import { useRef } from 'react';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
-import type { RegistrationView } from '../../types/api';
 
 export function CancelRegistrationModal({
-  target,
-  cancelling,
+  open,
+  eventTitle,
+  mode,
+  applicationWindowClosed,
+  busy,
   onClose,
   onConfirm,
 }: {
-  target: RegistrationView | null;
-  cancelling: boolean;
+  open: boolean;
+  eventTitle: string;
+  mode: 'pending' | 'registered';
+  applicationWindowClosed: boolean;
+  busy: boolean;
   onClose: () => void;
   onConfirm: () => void;
 }) {
+  const keepButtonRef = useRef<HTMLButtonElement>(null);
+  const withdrawing = mode === 'pending';
+  const title = withdrawing ? 'Withdraw application' : 'Cancel registration';
+
   return (
     <Modal
-      open={Boolean(target)}
+      open={open}
       size="sm"
-      title={target?.status === 'pending' ? 'Confirm withdrawal' : 'Confirm cancellation'}
-      onClose={() => !cancelling && onClose()}
+      title={title}
+      initialFocusRef={keepButtonRef}
+      onClose={() => { if (!busy) onClose(); }}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={cancelling}>
-            {target?.status === 'pending' ? 'Keep application' : 'Keep registration'}
+          <Button ref={keepButtonRef} variant="secondary" onClick={onClose} disabled={busy}>
+            {withdrawing ? 'Keep application' : 'Keep registration'}
           </Button>
-          <Button
-            variant="destructive"
-            loading={cancelling}
-            onClick={onConfirm}
-          >
-            {target?.status === 'pending' ? 'Withdraw' : 'Cancel registration'}
-          </Button>
+          <Button variant="destructive" loading={busy} onClick={onConfirm}>{title}</Button>
         </>
       }
     >
-      <p className="ui-m-0 ui-text-sm text-text-muted wrap-anywhere">
-        {target?.status === 'pending'
-          ? 'Are you sure you want to withdraw your registration application for '
-          : 'Are you sure you want to cancel your registration for '}
-        <strong className="font-semibold text-text-strong">{target?.event.title}</strong>?
-      </p>
+      <div className="ui-flex ui-flex-col ui-gap-2 text-sm text-text-muted wrap-anywhere">
+        <p className="ui-m-0 font-semibold text-text-strong">{eventTitle}</p>
+        <p className="ui-m-0">
+          {withdrawing
+            ? 'Withdrawing stops review of your application.'
+            : 'Your ticket will be void. Organizers may review pending applications when seats free up.'}
+        </p>
+        <p className="ui-m-0">
+          {applicationWindowClosed
+            ? 'The application window is closed.'
+            : 'You can apply again while registration is open if you have attempts left.'}
+        </p>
+      </div>
     </Modal>
   );
 }

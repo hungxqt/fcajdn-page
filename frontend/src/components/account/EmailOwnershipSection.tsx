@@ -17,6 +17,7 @@ import { TextInput } from '../ui/FormFields';
 import { StepUpModal } from './StepUpModal';
 
 export interface EmailOwnershipSectionProps {
+  stepUpError?: string | null;
   policy?: EmailOwnershipPolicyView | null;
   policyLoading?: boolean;
   policyError?: string | null;
@@ -40,6 +41,7 @@ function getCombinedPolicySummary(policy: EmailOwnershipPolicyView): string {
 }
 
 export function EmailOwnershipSection({
+  stepUpError = null,
   policy = null,
   policyLoading = false,
   policyError = null,
@@ -49,7 +51,7 @@ export function EmailOwnershipSection({
   const [currentPassword, setCurrentPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState(stepUpError);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [stepUpDetails, setStepUpDetails] = useState<StepUpRequiredDetails | null>(null);
 
@@ -99,7 +101,7 @@ export function EmailOwnershipSection({
           <h2 className="section-title mb-0-5!">
             Email ownership
           </h2>
-          <p className="text-sm text-subtle m-0!">
+          <p className="m-0! wrap-anywhere text-sm text-subtle">
             Confirm that you directly control the inbox for {user.email}. This status is separate
             from account verification for sign-in.
           </p>
@@ -119,6 +121,8 @@ export function EmailOwnershipSection({
           )}
         </Badge>
       </div>
+
+      {errorMsg ? <Alert tone="destructive" className="mt-4">{errorMsg}</Alert> : null}
 
       {policyError && !policy ? (
         <Alert
@@ -187,7 +191,6 @@ export function EmailOwnershipSection({
 
           <form className="form-stack" onSubmit={handleSubmit} noValidate>
             {successMsg ? <Alert tone="success">{successMsg}</Alert> : null}
-            {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
 
             {user.has_password ? (
               <TextInput

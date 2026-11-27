@@ -1,6 +1,6 @@
 //! Admin view of participation reliability across attendee and speaker roles (API-218).
 
-use loco_rs::app::AppContext;
+use loco_rs::{app::AppContext, controller::views::pagination::PagerMeta};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde::Serialize;
 use uuid::Uuid;
@@ -8,7 +8,8 @@ use uuid::Uuid;
 use crate::{
     authz::{AccountStatus, Actor, Role},
     errors::AppError,
-    extractors::listing::parse_vn_search_patterns,
+    extractors::listing::{parse_vn_search_patterns, PageParams},
+    views::common::ListResponse,
 };
 
 #[derive(Debug, Serialize)]
@@ -20,6 +21,7 @@ pub struct ParticipationTrackingRow {
     pub admin_revoked: i64,
     pub no_shows: i64,
     pub last_events: serde_json::Value,
+    pub problem_events: serde_json::Value,
 }
 
 pub async fn list(
@@ -27,7 +29,9 @@ pub async fn list(
     actor: &Actor,
     search: Option<&str>,
     sort: Option<&str>,
-) -> Result<Vec<ParticipationTrackingRow>, AppError> {
+    include_without_issues: bool,
+    page: PageParams,
+) -> Result<ListResponse<ParticipationTrackingRow>, AppError> {
     if actor.role != Role::Admin || actor.status != AccountStatus::Active {
         return Err(AppError::Forbidden);
     }
@@ -36,11 +40,13 @@ pub async fn list(
         None => (String::new(), String::new()),
     };
     let order = match sort.unwrap_or("-cancelled_after_approval") {
-        "cancelled_after_approval" => "cancelled_after_approval ASC, u.id ASC",
-        "-cancelled_after_approval" => "cancelled_after_approval DESC, u.id ASC",
-        "no_shows" => "no_shows ASC, u.id ASC",
-        "-no_shows" => "no_shows DESC, u.id ASC",
-        "name" => "u.name ASC, u.id ASC",
+        "cancelled_after_approval" => "cancelled_after_approval ASC, user_id ASC",
+        "-cancelled_after_approval" => "cancelled_after_approval DESC, user_id ASC",
+        "admin_revoked" => "admin_revoked ASC, user_id ASC",
+        "-admin_revoked" => "admin_revoked DESC, user_id ASC",
+        "no_shows" => "no_shows ASC, user_id ASC",
+        "-no_shows" => "no_shows DESC, user_id ASC",
+        "name" => "name ASC, user_id ASC",
         _ => {
             return Err(AppError::validation(
                 "sort",
@@ -51,11 +57,16 @@ pub async fn list(
     };
     let sql = format!(
         r#"
-WITH tracked_events AS (
+WITH searched_users AS (
+  SELECT u.id, u.pid, u.name, u.email
+    FROM users u
+   WHERE ($1::text = '' OR public.f_vn_fold(u.name) LIKE $1 ESCAPE chr(92)
+          OR lower(u.email) LIKE $2 ESCAPE chr(92))
+), tracked_events AS (
   SELECT DISTINCT ci.event_id FROM event_check_ins ci JOIN events e ON e.id = ci.event_id
    WHERE e.status = 'completed'
 ), history AS (
-  SELECT ep.user_id, e.pid AS event_pid, e.title, e.status AS event_status,
+  SELECT ep.user_id, ep.id AS participation_id, e.pid AS event_pid, e.title, e.status AS event_status,
          ep.status AS participation_status, ep.participation_type, e.starts_at,
          CASE WHEN ep.participation_type = 'attendee' AND (
                     (ep.status = 'cancelled'
@@ -75,24 +86,53 @@ WITH tracked_events AS (
                     AND EXISTS (SELECT 1 FROM event_tickets t WHERE t.participation_id = ep.id)
                     AND NOT EXISTS (SELECT 1 FROM event_check_ins ci WHERE ci.event_id=ep.event_id AND ci.user_id=ep.user_id)
               THEN 1 ELSE 0 END AS no_show
-    FROM event_participations ep JOIN events e ON e.id=ep.event_id
+    FROM searched_users u JOIN event_participations ep ON ep.user_id=u.id
+    JOIN events e ON e.id=ep.event_id
     LEFT JOIN tracked_events te ON te.event_id=e.id
+), people AS (
+  SELECT u.id AS user_id, u.pid AS id, u.name, u.email,
+         COALESCE(sum(h.cancellation), 0) AS cancelled_after_approval,
+         COALESCE(sum(h.admin_revoke), 0) AS admin_revoked,
+         COALESCE(sum(h.no_show), 0) AS no_shows
+    FROM searched_users u LEFT JOIN history h ON h.user_id=u.id
+   GROUP BY u.id, u.pid, u.name, u.email
+  HAVING $3::bool OR COALESCE(sum(h.cancellation + h.admin_revoke + h.no_show), 0) > 0
+), page_rows AS (
+  SELECT * FROM people ORDER BY {order} LIMIT $4 OFFSET $5
+), ranked_history AS (
+  SELECT h.*,
+         (h.cancellation + h.admin_revoke + h.no_show > 0) AS has_issue,
+         row_number() OVER (
+           PARTITION BY h.user_id ORDER BY h.starts_at DESC, h.participation_id DESC
+         ) AS recent_rank,
+         row_number() OVER (
+           PARTITION BY h.user_id, (h.cancellation + h.admin_revoke + h.no_show > 0)
+           ORDER BY h.starts_at DESC, h.participation_id DESC
+         ) AS outcome_rank
+    FROM history h JOIN page_rows p ON p.user_id=h.user_id
+), event_entries AS (
+  SELECT user_id, has_issue, recent_rank, outcome_rank, jsonb_build_object(
+    'event_id', event_pid, 'title', title, 'status', event_status,
+    'participation_type', participation_type, 'participation_status', participation_status,
+    'starts_at', starts_at, 'outcome', CASE WHEN no_show=1 THEN 'no_show'
+       WHEN admin_revoke=1 THEN 'revoked'
+       WHEN cancellation=1 THEN 'cancelled_after_approval' ELSE 'participated' END
+  ) AS event
+    FROM ranked_history
+   WHERE recent_rank <= 5 OR (has_issue AND outcome_rank <= 5)
+), page_history AS (
+  SELECT user_id,
+         jsonb_agg(event ORDER BY recent_rank) FILTER (WHERE recent_rank <= 5) AS last_events,
+         jsonb_agg(event ORDER BY outcome_rank) FILTER (WHERE has_issue AND outcome_rank <= 5) AS problem_events
+    FROM event_entries
+   GROUP BY user_id
 )
-SELECT u.pid AS id, u.name, u.email,
-       COALESCE(sum(h.cancellation),0)::bigint AS cancelled_after_approval,
-       COALESCE(sum(h.admin_revoke),0)::bigint AS admin_revoked,
-       COALESCE(sum(h.no_show),0)::bigint AS no_shows,
-       COALESCE((SELECT jsonb_agg(jsonb_build_object(
-           'event_id', x.event_pid, 'title', x.title, 'status', x.event_status,
-           'participation_type', x.participation_type, 'participation_status', x.participation_status,
-           'starts_at', x.starts_at, 'outcome', CASE WHEN x.no_show=1 THEN 'no_show'
-              WHEN x.cancellation=1 THEN 'cancelled_after_approval' ELSE 'participated' END
-       ) ORDER BY x.starts_at DESC) FROM (SELECT * FROM history h2 WHERE h2.user_id=u.id
-           ORDER BY h2.starts_at DESC LIMIT 5) x), '[]'::jsonb) AS last_events
-  FROM users u LEFT JOIN history h ON h.user_id=u.id
- WHERE ($1::text = '' OR public.f_vn_fold(u.name) LIKE $1 ESCAPE chr(92)
-        OR lower(u.email) LIKE $2 ESCAPE chr(92))
- GROUP BY u.id
+SELECT p.*, totals.total_items,
+       COALESCE(ph.last_events, '[]'::jsonb) AS last_events,
+       COALESCE(ph.problem_events, '[]'::jsonb) AS problem_events
+  FROM (SELECT count(*) AS total_items FROM people) totals
+  LEFT JOIN page_rows p ON TRUE
+  LEFT JOIN page_history ph USING (user_id)
  ORDER BY {order}
 "#
     );
@@ -101,20 +141,41 @@ SELECT u.pid AS id, u.name, u.email,
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             &sql,
-            [folded.into(), raw.into()],
+            [
+                folded.into(),
+                raw.into(),
+                include_without_issues.into(),
+                (page.page_size as i64).into(),
+                ((page.page.saturating_sub(1) * page.page_size) as i64).into(),
+            ],
         ))
         .await?;
-    rows.into_iter()
-        .map(|row| {
-            Ok(ParticipationTrackingRow {
-                id: row.try_get("", "id")?,
-                name: row.try_get("", "name")?,
-                email: row.try_get("", "email")?,
-                cancelled_after_approval: row.try_get("", "cancelled_after_approval")?,
-                admin_revoked: row.try_get("", "admin_revoked")?,
-                no_shows: row.try_get("", "no_shows")?,
-                last_events: row.try_get("", "last_events")?,
-            })
-        })
-        .collect()
+    let mut data = Vec::with_capacity(rows.len());
+    let mut total_items = 0;
+    // The totals row is still present when the requested page has no people.
+    for row in rows {
+        total_items = row.try_get::<i64>("", "total_items")?.unsigned_abs();
+        let Some(id) = row.try_get::<Option<Uuid>>("", "id")? else {
+            continue;
+        };
+        data.push(ParticipationTrackingRow {
+            id,
+            name: row.try_get("", "name")?,
+            email: row.try_get("", "email")?,
+            cancelled_after_approval: row.try_get("", "cancelled_after_approval")?,
+            admin_revoked: row.try_get("", "admin_revoked")?,
+            no_shows: row.try_get("", "no_shows")?,
+            last_events: row.try_get("", "last_events")?,
+            problem_events: row.try_get("", "problem_events")?,
+        });
+    }
+    Ok(ListResponse {
+        data,
+        meta: PagerMeta {
+            page: page.page,
+            page_size: page.page_size,
+            total_pages: total_items.div_ceil(page.page_size),
+            total_items,
+        },
+    })
 }

@@ -68,6 +68,10 @@ export interface DataTableProps<TData extends RowData> {
   mobileCard?: (row: TData, selected: boolean) => ReactNode;
   caption?: string;
   className?: string;
+  fixedLayout?: boolean;
+  /** Width classes per column id, applied to header cells when `fixedLayout` is set (CSP forbids inline styles). */
+  columnWidthClassNames?: Record<string, string>;
+  topPaginationLabel?: string;
 }
 
 export function DataTable<TData extends RowData>({
@@ -95,6 +99,9 @@ export function DataTable<TData extends RowData>({
   mobileCard,
   caption,
   className,
+  fixedLayout,
+  columnWidthClassNames,
+  topPaginationLabel,
 }: DataTableProps<TData>) {
   const [internalSelection, setInternalSelection] = useState<RowSelectionState>({});
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1023px)').matches);
@@ -178,9 +185,26 @@ export function DataTable<TData extends RowData>({
     },
   }), [activeSelection, canSelectRow, getRowId, getSelectionLabel, onRowSelectionToggle, onSelectionChange, selectedGroupValue, selectionGroupKey]);
 
+  const pagination = (label: string) => meta && onPageChange ? (
+    <nav className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3" aria-label={label}>
+      <p className="ui-m-0 font-mono text-sm text-text-muted tabular-nums">
+        Page {meta.page}/{Math.max(1, meta.total_pages)} · {meta.total_items} records
+      </p>
+      <div className="ui-flex ui-items-center ui-gap-2">
+        <Button className="ui-touch-target" size="sm" variant="outline" disabled={meta.page <= 1} onClick={() => onPageChange(meta.page - 1)}>
+          <ChevronLeft className="size-ext-16" aria-hidden="true" /> Previous
+        </Button>
+        <Button className="ui-touch-target" size="sm" variant="outline" disabled={meta.page >= meta.total_pages} onClick={() => onPageChange(meta.page + 1)}>
+          Next <ChevronRight className="size-ext-16" aria-hidden="true" />
+        </Button>
+      </div>
+    </nav>
+  ) : null;
+
   return (
     <SelectionCellContext.Provider value={selectionCellContext}>
     <div className={cn('ui-flex ui-flex-col ui-gap-4', className)} data-slot="data-table">
+      {topPaginationLabel && meta && meta.total_pages > 1 ? pagination(topPaginationLabel) : null}
       {mobileCard && isMobile ? (
         <div className="ui-flex ui-flex-col ui-gap-3" aria-label={ariaLabel}>
           {table.getRowModel().rows.map((row) => (
@@ -191,7 +215,7 @@ export function DataTable<TData extends RowData>({
 
       {!mobileCard || !isMobile ? (
       <div className="rounded-md border border-solid border-border-hairline bg-surface-base">
-        <Table aria-label={ariaLabel}>
+        <Table aria-label={ariaLabel} className={fixedLayout ? 'table-fixed' : undefined}>
           {caption ? <caption className="sr-only">{caption}</caption> : null}
           <TableHeader>
             {table.getHeaderGroups().map((group) => (
@@ -201,7 +225,11 @@ export function DataTable<TData extends RowData>({
                   const direction = header.column.getIsSorted();
                   const ariaSort = direction === 'asc' ? 'ascending' : direction === 'desc' ? 'descending' : 'none';
                   return (
-                    <TableHead key={header.id} aria-sort={sortable ? ariaSort : undefined}>
+                    <TableHead
+                      key={header.id}
+                      aria-sort={sortable ? ariaSort : undefined}
+                      className={fixedLayout ? (header.column.id === 'select' ? 'w-12' : columnWidthClassNames?.[header.column.id]) : undefined}
+                    >
                       {header.isPlaceholder ? null : sortable ? (
                         <button
                           type="button"
@@ -246,21 +274,7 @@ export function DataTable<TData extends RowData>({
       </div>
       ) : null}
 
-      {meta && onPageChange ? (
-        <nav className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3" aria-label="Pagination">
-          <p className="ui-m-0 font-mono text-sm text-text-muted tabular-nums">
-            Page {meta.page}/{Math.max(1, meta.total_pages)} · {meta.total_items} records
-          </p>
-          <div className="ui-flex ui-items-center ui-gap-2">
-            <Button className="ui-touch-target" size="sm" variant="outline" disabled={meta.page <= 1} onClick={() => onPageChange(meta.page - 1)}>
-              <ChevronLeft className="size-ext-16" aria-hidden="true" /> Previous
-            </Button>
-            <Button className="ui-touch-target" size="sm" variant="outline" disabled={meta.page >= meta.total_pages} onClick={() => onPageChange(meta.page + 1)}>
-              Next <ChevronRight className="size-ext-16" aria-hidden="true" />
-            </Button>
-          </div>
-        </nav>
-      ) : null}
+      {pagination('Pagination')}
     </div>
     </SelectionCellContext.Provider>
   );

@@ -1149,6 +1149,100 @@ async fn explicit_link_unlink_password_management_concurrent_last_credential_pro
 
 #[tokio::test]
 #[serial]
+async fn google_email_step_up_errors_preserve_account_return_action() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        let signup = run_google_login_flow(
+            &request,
+            &oidc,
+            "register",
+            "/events",
+            MockIdTokenClaimsSpec {
+                sub: "sub-stepup-email".to_string(),
+                email: Some("stepup-email@gmail.com".to_string()),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(signup.status_code(), 303);
+        let secret = extract_cookie_value(&all_set_cookies(&signup), "eh_session").unwrap();
+        let bootstrap = request
+            .get("/api/v1/auth/bootstrap")
+            .add_header("cookie", format!("eh_session={secret}"))
+            .await;
+        let session = crate::support::TestSession {
+            cookie_name: "eh_session".to_string(),
+            secret,
+            csrf_token: json_body(&bootstrap.text())["csrf_token"]
+                .as_str()
+                .unwrap()
+                .to_string(),
+        };
+
+        for (action, resource_scope) in [
+            ("email_change_request", Some("new-address@gmail.com")),
+            ("email_ownership_request", None),
+        ] {
+            for expected_error in ["subject_mismatch", "cancelled"] {
+                let start = request
+                    .post("/api/v1/me/step-up/google/start")
+                    .with_session(&session)
+                    .json(&json!({
+                        "action": action,
+                        "resource_scope": resource_scope,
+                        "redirect_after": "/settings/notifications",
+                    }))
+                    .await;
+                assert_eq!(start.status_code(), 200, "{}", start.text());
+                let bind = extract_cookie_value(&all_set_cookies(&start), "eh_oauth_bind").unwrap();
+                let params = parse_authorize_url(
+                    json_body(&start.text())["authorize_url"].as_str().unwrap(),
+                );
+                let callback = request
+                    .get("/api/v1/auth/oauth/google/callback")
+                    .add_query_param("state", params.state)
+                    .add_header(
+                        "cookie",
+                        format!("{}; eh_oauth_bind={bind}", session.cookie_value()),
+                    );
+                let callback = if expected_error == "subject_mismatch" {
+                    let code = oidc.issue_code(
+                        Some(&params.code_challenge),
+                        Some(&params.redirect_uri),
+                        MockIdTokenClaimsSpec {
+                            sub: "different-google-account".to_string(),
+                            email: Some("different@gmail.com".to_string()),
+                            nonce: Some(params.nonce),
+                            auth_time: Some(Utc::now().timestamp()),
+                            ..Default::default()
+                        },
+                    );
+                    callback.add_query_param("code", code)
+                } else {
+                    callback.add_query_param("error", "access_denied")
+                };
+                let response = callback.await;
+                assert_eq!(response.status_code(), 303);
+                let headers = response.headers();
+                let location = headers.get("location").unwrap().to_str().unwrap();
+                let location = reqwest::Url::parse(location).unwrap();
+                assert_eq!(location.path(), "/settings/notifications");
+                let query: std::collections::HashMap<_, _> = location.query_pairs().collect();
+                assert_eq!(query["oauth_error"], expected_error);
+                assert_eq!(
+                    query.get("action").map(|value| value.as_ref()),
+                    Some(action)
+                );
+                assert!(extract_cookie_value(&all_set_cookies(&response), "eh_step_up").is_none());
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
 async fn unified_step_up_passkey_uv_google_auth_time_and_proof_isolation() {
     request::<App, _, _>(|request, ctx| async move {
         let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;

@@ -24,17 +24,10 @@ export function SubmissionOverview({
   const { submission, actionError, actionSuccess, downloadUrl, downloadingSlide, handleDownloadSlide } = c;
   const { effective, isEventPublished, isPendingOrRevision, isSelfSubmission } = d;
   if (!submission) return null;
+  const defaultBio = submission.applicant.bio?.trim();
+
   return (
     <>
-    <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-end ui-gap-3">
-      <Link
-        to={`/admin/events/${submission.event.id}`}
-        className="ui-flex min-h-7 ui-items-center text-sm text-subtle link-underline"
-      >
-        View event: {submission.event.title}
-      </Link>
-    </div>
-
     {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
     {actionSuccess ? <Alert tone="success">{actionSuccess}</Alert> : null}
 
@@ -86,7 +79,10 @@ export function SubmissionOverview({
           </div>
           <h1 className="page-title mt-3 wrap-anywhere">{submission.topic_title}</h1>
           <p className="page-subtitle">
-            Event: <strong>{submission.event.title}</strong> · Starts{' '}
+            <Link to={`/admin/events/${submission.event.id}`} className="font-semibold link-underline">
+              {submission.event.title}
+            </Link>
+            {' · Starts '}
             {formatEventDateTime(submission.event.starts_at)}
           </p>
         </div>
@@ -94,7 +90,7 @@ export function SubmissionOverview({
 
       <hr className="divider" />
 
-      <div className="grid-2">
+      <aside aria-label={`Applicant ${submission.applicant.name}`} className="grid-2">
         <div className="min-w-0 wrap-anywhere">
           <div className="text-xs font-semibold text-subtle uppercase">Speaker applicant</div>
           <div className="font-semibold mt-1">{submission.applicant.name}</div>
@@ -128,10 +124,12 @@ export function SubmissionOverview({
           })()}
         </div>
         <div className="text-xs text-subtle tabular-nums">
-          <div>Submitted at: {formatEventDateTime(submission.submitted_at)}</div>
+          <div>
+            Submitted at: <time dateTime={submission.submitted_at}>{formatEventDateTime(submission.submitted_at)}</time>
+          </div>
           <div className="mt-1">Updated: {formatEventDateTime(submission.updated_at)}</div>
         </div>
-      </div>
+      </aside>
 
       <div className="flex flex-col gap-4 mt-5">
         <div>
@@ -148,11 +146,11 @@ export function SubmissionOverview({
           <p className="mt-1 pre-line m-0">
             {submission.speaker_bio || 'Not provided.'}
           </p>
-          {submission.applicant.bio ? (
+          {defaultBio && defaultBio !== submission.speaker_bio?.trim() ? (
             <div className="mt-3">
               <div className="text-xs font-semibold text-subtle uppercase">Default speaker profile bio</div>
               <p className="mt-1 pre-line text-sm text-muted m-0">
-                {submission.applicant.bio}
+                {defaultBio}
               </p>
             </div>
           ) : null}

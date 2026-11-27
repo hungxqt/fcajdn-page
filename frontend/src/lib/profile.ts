@@ -1,7 +1,8 @@
 import { ApiError } from './api';
+import { ACCOUNT_PATHS } from './redirect';
 
 export function profileRedirectPath(next: string): string {
-  return `/settings/notifications?incomplete=1&next=${encodeURIComponent(next)}#profile-details`;
+  return `${ACCOUNT_PATHS.profile}?incomplete=1&next=${encodeURIComponent(next)}#applicant-profile`;
 }
 
 export function isProfileIncompleteError(error: unknown): error is ApiError {

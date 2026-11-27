@@ -66,6 +66,14 @@ fn validate_stale_hours(stale_hours: Option<u32>) -> Result<Option<u32>, AppErro
     Ok(stale_hours)
 }
 
+fn stale_requires_pending() -> AppError {
+    AppError::validation(
+        "status",
+        "requires_pending_status",
+        "Tham số stale_hours chỉ hỗ trợ khi status=pending.",
+    )
+}
+
 fn resolve_status_with_stale_hours(
     status: Option<&str>,
     default_status: RegistrationStatus,
@@ -76,11 +84,7 @@ fn resolve_status_with_stale_hours(
     if stale_hours.is_some() {
         if let Some(explicit) = parsed_status {
             if explicit != RegistrationStatus::Pending {
-                return Err(AppError::validation(
-                    "status",
-                    "requires_pending_status",
-                    "Tham số stale_hours chỉ hỗ trợ khi status=pending.",
-                ));
+                return Err(stale_requires_pending());
             }
         }
         Ok((RegistrationStatus::Pending, stale_hours))
@@ -811,7 +815,8 @@ const HAS_PROFILE_LINK_SQL: &str =
 #[derive(Debug)]
 pub struct AdminQueueFilter {
     pub event_id: Option<Uuid>,
-    pub status: RegistrationStatus,
+    /// `None` represents an explicit `status=all`. An omitted status defaults to pending.
+    pub status: Option<RegistrationStatus>,
     pub stale_hours: Option<u32>,
     pub q: Option<String>,
     pub sort: AdminQueueSort,
@@ -902,8 +907,16 @@ impl AdminQueueFilter {
         sort: Option<&str>,
     ) -> Result<Self, AppError> {
         let event_id = parse_optional_event_id(event_id)?;
-        let (status, stale_hours) =
-            resolve_status_with_stale_hours(status, RegistrationStatus::Pending, stale_hours)?;
+        let (status, stale_hours) = if status == Some("all") {
+            if validate_stale_hours(stale_hours)?.is_some() {
+                return Err(stale_requires_pending());
+            }
+            (None, None)
+        } else {
+            let (status, stale_hours) =
+                resolve_status_with_stale_hours(status, RegistrationStatus::Pending, stale_hours)?;
+            (Some(status), stale_hours)
+        };
         let q = q
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -1194,9 +1207,11 @@ pub async fn admin_list_applications(
         .filter(
             event_participations::Column::ParticipationType
                 .eq(ParticipationType::Attendee.as_str()),
-        )
-        .filter(event_participations::Column::Status.eq(filter.status.as_str()));
+        );
 
+    if let Some(status) = filter.status {
+        select = select.filter(event_participations::Column::Status.eq(status.as_str()));
+    }
     if let Some(event_pid) = effective_event_pid {
         select = select.filter(events::Column::Pid.eq(event_pid));
     }

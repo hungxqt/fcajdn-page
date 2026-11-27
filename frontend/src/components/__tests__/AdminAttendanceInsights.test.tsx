@@ -464,7 +464,10 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
       </MemoryRouter>,
     );
 
-    const profileButtons = await screen.findAllByTitle('View applicant profile');
+    // The compact queue cell shows the full applicant name as its title.
+    const profileButtons = await Promise.all(
+      ['Người Mới', 'Người Chăm Chỉ', 'Người Hay Vắng'].map((name) => screen.findByRole('button', { name })),
+    );
     const attendanceHref = async (index: number, name: RegExp) => {
       fireEvent.click(profileButtons[index]);
       const dialog = await screen.findByRole('dialog', { name: 'Applicant profile' });

@@ -1051,26 +1051,27 @@ pub async fn handle_google_callback(
         return Ok(error_redirect("/login", "invalid_state"));
     };
 
-    let default_error_dest = match tx_row.operation.as_str() {
-        tx_model::OP_LINK | tx_model::OP_STEP_UP => "/settings/notifications",
-        _ => "/login",
+    let transaction_error = |code: &str| match tx_row.operation.as_str() {
+        tx_model::OP_STEP_UP => google_step_up_error_redirect(base_url, &tx_row, code),
+        tx_model::OP_LINK => error_redirect("/settings/notifications", code),
+        _ => error_redirect("/login", code),
     };
 
     if provider_error.is_some() {
-        return Ok(error_redirect(default_error_dest, "cancelled"));
+        return Ok(transaction_error("cancelled"));
     }
     let Some(code) = code_param
         .map(str::trim)
         .filter(|c| !c.is_empty() && c.len() <= 2048)
     else {
-        return Ok(error_redirect(default_error_dest, "exchange_failed"));
+        return Ok(transaction_error("exchange_failed"));
     };
 
     let bind_cookie_name = settings
         .google_oauth
         .effective_bind_cookie_name(settings.auth_session.cookie_secure);
     let Ok(Some(raw_binding)) = cookies::read_cookie(headers, bind_cookie_name) else {
-        return Ok(error_redirect(default_error_dest, "binding_mismatch"));
+        return Ok(transaction_error("binding_mismatch"));
     };
     let presented_binding_hash = tokens::hash(raw_binding.trim());
     if constant_time::verify_slices_are_equal(
@@ -1079,7 +1080,7 @@ pub async fn handle_google_callback(
     )
     .is_err()
     {
-        return Ok(error_redirect(default_error_dest, "binding_mismatch"));
+        return Ok(transaction_error("binding_mismatch"));
     }
 
     // For authenticated flows (`link`, `step_up`), ensure the current browser STILL owns the exact
@@ -1106,7 +1107,7 @@ pub async fn handle_google_callback(
         &tx_row.pkce_verifier_ciphertext,
         &tx_row.pkce_verifier_nonce,
     ) else {
-        return Ok(error_redirect(default_error_dest, "invalid_state"));
+        return Ok(transaction_error("invalid_state"));
     };
 
     let runtime = GoogleOidcRuntime::get_or_init(ctx)?;
@@ -1115,10 +1116,10 @@ pub async fn handle_google_callback(
         .await
     {
         Ok(d) => d,
-        Err(_) => return Ok(error_redirect(default_error_dest, "provider_unavailable")),
+        Err(_) => return Ok(transaction_error("provider_unavailable")),
     };
     if doc.issuer != tx_row.expected_issuer {
-        return Ok(error_redirect(default_error_dest, "token_invalid"));
+        return Ok(transaction_error("token_invalid"));
     }
 
     let require_auth_time = tx_row.operation == tx_model::OP_STEP_UP;
@@ -1137,13 +1138,13 @@ pub async fn handle_google_callback(
     {
         Ok(v) => v,
         Err(AppError::OAuthEmailNotVerified) => {
-            return Ok(error_redirect(default_error_dest, "email_not_verified"));
+            return Ok(transaction_error("email_not_verified"));
         }
         Err(AppError::ServiceUnavailable(_)) => {
-            return Ok(error_redirect(default_error_dest, "provider_unavailable"));
+            return Ok(transaction_error("provider_unavailable"));
         }
         Err(_) => {
-            return Ok(error_redirect(default_error_dest, "token_invalid"));
+            return Ok(transaction_error("token_invalid"));
         }
     };
 
@@ -1561,6 +1562,23 @@ async fn complete_google_link(
     })
 }
 
+fn google_step_up_error_redirect(
+    base_url: &str,
+    tx_row: &oauth_transactions::Model,
+    code: &str,
+) -> OAuthCallbackOutcome {
+    let mut location = format!("{base_url}/settings/notifications?oauth_error={code}");
+    if let Some(action) = tx_row
+        .step_up_action
+        .as_deref()
+        .and_then(|action| step_up::StepUpAction::parse_input(action).ok())
+    {
+        location.push_str("&action=");
+        location.push_str(action.as_str());
+    }
+    OAuthCallbackOutcome::ErrorRedirect { location }
+}
+
 async fn complete_google_step_up(
     ctx: &AppContext,
     settings: &AppSettings,
@@ -1569,9 +1587,7 @@ async fn complete_google_step_up(
     redirect_after: String,
 ) -> Result<OAuthCallbackOutcome, AppError> {
     let base_url = settings.frontend_url.trim_end_matches('/');
-    let err_dest = |code: &str| OAuthCallbackOutcome::ErrorRedirect {
-        location: format!("{base_url}/settings/notifications?oauth_error={code}"),
-    };
+    let err_dest = |code| google_step_up_error_redirect(base_url, tx_row, code);
     let (Some(target_user_id), Some(target_session_id), Some(action_str)) = (
         tx_row.target_user_id,
         tx_row.target_session_id,

@@ -7,14 +7,17 @@ import { hasMinSearchTermLength } from '../../../lib/search';
 import type {
   AdminRegistrationListResponse,
   AdminRegistrationView,
+  AdminEventSummaryView,
   BatchReviewDecision,
   BatchReviewRegistrationsView,
+  ListResponse,
   RegistrationStatus,
 } from '../../../types/api';
 
 export const MAX_BATCH_REVIEW = 50;
 
-const VALID_STATUSES: RegistrationStatus[] = ['pending', 'registered', 'rejected', 'revoked', 'cancelled'];
+type QueueStatus = RegistrationStatus | 'all';
+const VALID_STATUSES: QueueStatus[] = ['all', 'pending', 'registered', 'rejected', 'revoked', 'cancelled'];
 const VALID_SORTS = ['applied_at', '-applied_at', 'links_first'] as const;
 const VALID_OCCUPATIONS = ['student', 'working'] as const;
 const VALID_BANDS = ['lt_1', '1_3', '3_5', 'gt_5'] as const;
@@ -22,8 +25,10 @@ type QueueOccupation = (typeof VALID_OCCUPATIONS)[number];
 type QueueBand = (typeof VALID_BANDS)[number];
 type QueueSort = (typeof VALID_SORTS)[number];
 
-function readStatus(raw: string | null): RegistrationStatus {
-  return raw && VALID_STATUSES.includes(raw as RegistrationStatus) ? (raw as RegistrationStatus) : 'pending';
+type QueueEvent = Pick<AdminEventSummaryView, 'id' | 'title' | 'capacity' | 'registered_count'>;
+
+function readStatus(raw: string | null): QueueStatus {
+  return VALID_STATUSES.find((status) => status === raw) ?? 'pending';
 }
 
 function readOccupation(raw: string | null): QueueOccupation | '' {
@@ -81,6 +86,51 @@ export function useAdminRegistrationsQueue() {
   const [overLimitItem, setOverLimitItem] = useState<AdminRegistrationView | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const reqIdRef = useRef(0);
+  const [eventOptions, setEventOptions] = useState<QueueEvent[]>([]);
+  const [eventOptionsFailed, setEventOptionsFailed] = useState(false);
+  const [eventDetail, setEventDetail] = useState<QueueEvent | null>(null);
+  const queueReady = result !== null || loadError !== null;
+
+  useEffect(() => {
+    if (!queueReady) return;
+    const controller = new AbortController();
+    const now = new Date().toISOString();
+    const lists = [
+      { from: now, sort: 'starts_at' },
+      { to: now, sort: '-starts_at' },
+    ];
+    void Promise.allSettled(lists.map((query) =>
+      apiFetch<ListResponse<AdminEventSummaryView>>('/api/v1/admin/events', {
+        query: { ...query, page_size: 25 }, signal: controller.signal,
+      }),
+    )).then((responses) => {
+      if (controller.signal.aborted) return;
+      const events = responses.flatMap((response) => {
+        if (response.status !== 'fulfilled') return [];
+        return response.value.data ?? [];
+      });
+      setEventOptions([...new Map(events.map((event) => [event.id, event])).values()]);
+      setEventOptionsFailed(responses.some((response) => response.status === 'rejected'));
+    });
+    return () => controller.abort();
+  }, [queueReady]);
+
+  const selectedQueueEvent = result?.data.find((item) => item.event.id === eventIdParam)?.event;
+  const selectedOption = eventOptions.find((event) => event.id === eventIdParam);
+  const selectedEvent = selectedQueueEvent ?? selectedOption ?? (eventDetail?.id === eventIdParam ? eventDetail : null);
+  const hasSelectedEvent = Boolean(selectedEvent);
+  useEffect(() => {
+    if (!eventIdParam || !queueReady || hasSelectedEvent) return;
+    const controller = new AbortController();
+    void apiFetch<QueueEvent>(`/api/v1/admin/events/${encodeURIComponent(eventIdParam)}`, {
+      signal: controller.signal,
+    }).then((event) => {
+      if (!controller.signal.aborted) setEventDetail(event);
+    }).catch(() => {
+      // A stale or inaccessible event ID can still be cleared via the picker.
+    });
+    return () => controller.abort();
+  }, [eventIdParam, queueReady, hasSelectedEvent]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -160,7 +210,7 @@ export function useAdminRegistrationsQueue() {
     setSearchParams(next);
   };
 
-  const handleQuickApprove = async (item: AdminRegistrationView, confirmOverLimit = false) => {
+  const handleQuickApprove = useCallback(async (item: AdminRegistrationView, confirmOverLimit = false) => {
     setApprovingId(item.id);
     setActionError(null);
     setActionSuccess(null);
@@ -183,24 +233,18 @@ export function useAdminRegistrationsQueue() {
     } finally {
       setApprovingId(null);
     }
-  };
-
-  const filteredEventTitle = eventIdParam
-    ? result?.data.find((item) => item.event.id === eventIdParam)?.event.title
-    : undefined;
+  }, [load]);
 
   const stalePendingCount = result?.stale_pending_count ?? 0;
-  const showSelection = status === 'pending' || status === 'registered';
+  const showSelection = status === 'all' || status === 'pending' || status === 'registered';
 
   const selectableRows = useMemo(
     () =>
       showSelection
-        ? (result?.data ?? []).filter((item) =>
-            status === 'registered'
-              ? item.status === 'registered' && Boolean(item.review?.can_reject)
-              : item.status === 'pending' &&
-                item.review?.approve_blocked_reason !== 'own_application',
-          )
+        ? (result?.data ?? []).filter((item) => {
+            if (status === 'registered') return item.status === 'registered' && item.review.can_reject;
+            return item.status === 'pending' && (item.review.can_approve || item.review.can_reject);
+          })
         : [],
     [result?.data, status, showSelection],
   );
@@ -209,6 +253,8 @@ export function useAdminRegistrationsQueue() {
     () => new Map(selectableRows.map((item) => [item.id, item])),
     [selectableRows],
   );
+
+  const canSelectRow = useCallback((item: AdminRegistrationView) => selectableById.has(item.id), [selectableById]);
 
   const effectiveSelectedIds = useMemo(
     () => (showSelection ? selectedIds.filter((id) => selectableById.has(id)) : []),
@@ -231,6 +277,10 @@ export function useAdminRegistrationsQueue() {
   const mixedEvents = selectedEventIds.length > 1;
   const singleEventSummary =
     selectedEventIds.length === 1 ? selectedRows[0]?.event ?? null : null;
+  const canBatchApprove =
+    singleEventSummary !== null && selectedRows.every((item) => item.review.can_approve);
+  const canBatchReject =
+    singleEventSummary !== null && selectedRows.every((item) => item.review.can_reject);
 
   const allVisibleSelected =
     selectableRows.length > 0 &&
@@ -247,7 +297,7 @@ export function useAdminRegistrationsQueue() {
       setSelectionNotice(null);
       return;
     }
-    if (effectiveSelectedIds.includes(id)) return;
+    if (!selectableById.has(id) || effectiveSelectedIds.includes(id)) return;
     if (effectiveSelectedIds.length >= MAX_BATCH_REVIEW) {
       setSelectionNotice(`Each batch review supports at most ${MAX_BATCH_REVIEW} applications.`);
       return;
@@ -302,11 +352,13 @@ export function useAdminRegistrationsQueue() {
     staleFilterActive,
     stalePendingCount,
     showSelection,
-    selectableRows,
+    canSelectRow,
     effectiveSelectedIds,
     selectedEventIds,
     mixedEvents,
     singleEventSummary,
+    canBatchApprove,
+    canBatchReject,
     allVisibleSelected,
     batchDecision,
     setBatchDecision,
@@ -333,7 +385,9 @@ export function useAdminRegistrationsQueue() {
     load,
     updateParam,
     handleQuickApprove,
-    filteredEventTitle,
+    eventOptions,
+    eventOptionsFailed,
+    selectedEvent,
   };
 }
 

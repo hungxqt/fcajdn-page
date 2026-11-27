@@ -1,17 +1,17 @@
 import type { ReactNode } from 'react';
 
-/**
- * Wrapper for the signed-in member pages (My events, the event view, proposals, tickets, profile).
- * There is no side navigation: the top bar, the avatar menu and the phone bottom bar already link to
- * My events and Profile, and a one-item sidebar only took width from the content.
- */
-export function AccountFrame({ children }: { children: ReactNode }) {
+export function AccountFrame({ children, navigation }: { children: ReactNode; navigation?: ReactNode }) {
   return (
     <div
       className="mx-auto box-border ui-flex-col [gap:var(--spacing-7)] w-full max-w-(--layout-container-max)"
       data-slot="account-frame"
     >
-      {children}
+      {navigation ? (
+        <div className="grid min-w-0 grid-cols-1 ui-gap-6 md:grid-cols-12">
+          <div className="min-w-0 md:col-span-3">{navigation}</div>
+          <div className="min-w-0 md:col-span-9">{children}</div>
+        </div>
+      ) : children}
     </div>
   );
 }

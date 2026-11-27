@@ -132,7 +132,6 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
           headline: parsed.headline ?? null,
           default_speaker_bio: parsed.default_speaker_bio ?? null,
           github_url: parsed.github_url ?? null,
-          linkedin_url: parsed.linkedin_url ?? null,
           website_url: parsed.website_url ?? null,
         });
       }
@@ -146,7 +145,8 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
     const headlineInput = screen.getByLabelText('Headline') as HTMLInputElement;
     const bioInput = screen.getByLabelText('Default speaker bio') as HTMLTextAreaElement;
     const githubInput = screen.getByLabelText('GitHub URL') as HTMLInputElement;
-    const linkedinInput = screen.getByLabelText('LinkedIn URL') as HTMLInputElement;
+    expect(screen.queryByLabelText('LinkedIn URL')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Edit LinkedIn URL' })).toHaveAttribute('href', '#profile-linkedin');
     const websiteInput = screen.getByLabelText('Personal website') as HTMLInputElement;
 
     expect(headlineInput.value).toBe('Principal Systems Engineer');
@@ -164,6 +164,7 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
       ).toBeInTheDocument();
     });
     expect(fetchSpy).not.toHaveBeenCalled();
+    expect(githubInput).toHaveFocus();
 
     // Server-side 422 field error surface
     fireEvent.change(githubInput, { target: { value: 'https://github.com/minh-rust' } });
@@ -173,10 +174,12 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
       expect(screen.getByText('Links must use https://.')).toBeInTheDocument();
     });
 
-    // Save updated values + clear LinkedIn & Website to null
+    expect(websiteInput).toHaveFocus();
+
+    // Save updated values and clear the website.
     fireEvent.change(headlineInput, { target: { value: 'Staff Rust Engineer' } });
-    fireEvent.change(linkedinInput, { target: { value: '   ' } });
     fireEvent.change(websiteInput, { target: { value: '' } });
+    expect(screen.queryByText('Links must use https://.')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Save speaker profile/i }));
 
     await waitFor(() => {
@@ -185,14 +188,26 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
     expect(onUserUpdated).toHaveBeenCalledTimes(1);
     const updatedUserArg = onUserUpdated.mock.calls[0][0] as UserView;
     expect(updatedUserArg.headline).toBe('Staff Rust Engineer');
-    expect(updatedUserArg.linkedin_url).toBeNull();
+    expect(updatedUserArg.linkedin_url).toBe(BASE_USER.linkedin_url);
+    expect(JSON.parse(String(fetchSpy.mock.calls.at(-1)?.[1]?.body))).not.toHaveProperty('linkedin_url');
     expect(updatedUserArg.website_url).toBeNull();
     expect(container.querySelectorAll('[style]')).toHaveLength(0);
   });
 
   it('prefills speaker_bio on ApplyToSpeakPage, submits save_as_default_bio, and refreshes AuthContext', async () => {
     setCsrfToken('csrf-speaker');
-    let currentMe: UserView = { ...BASE_USER };
+    let currentMe: UserView = {
+      ...BASE_USER,
+      profile: {
+        ...BASE_USER.profile,
+        occupation_status: 'working',
+        cloud_experience_band: 'gt_5',
+        job_title: 'Principal Systems Engineer',
+        linkedin_url: BASE_USER.linkedin_url,
+        facebook_url: 'https://www.facebook.com/minh',
+        complete: true,
+      },
+    };
     const captured = {
       body: null as Record<string, unknown> | null,
     };
