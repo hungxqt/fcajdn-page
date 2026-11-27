@@ -24,7 +24,7 @@ import { UserRoleStatusCard } from "../../components/admin/UserRoleStatusCard";
 import { UserVerificationSection } from "../../components/admin/UserVerificationSection";
 import { VerifyAccountModal } from "../../components/admin/VerifyAccountModal";
 import { Alert } from "../../components/ui/Alert";
-import { buttonVariants, Button } from "../../components/ui/Button";
+import { Button } from "../../components/ui/Button";
 import { Badge, Card } from "../../components/ui/Card";
 import { EmptyState, LoadingState } from "../../components/ui/Feedback";
 import { UserAvatar } from "../../components/ui/UserAvatar";
@@ -343,17 +343,12 @@ export function AdminUserDetailPage() {
   if (loadError) {
     return (
       <div className="ui-flex-col ui-gap-4">
-        <Link
-          to="/admin/users"
-          className={buttonVariants({
-            variant: "outline",
-            size: "sm",
-            className: "w-fit",
-          })}
-        >
-          <ArrowLeft size={14} aria-hidden="true" />
-          <span>Back to users</span>
-        </Link>
+        <Button asChild variant="outline" size="sm" className="w-fit">
+          <Link to="/admin/users">
+            <ArrowLeft size={14} aria-hidden="true" />
+            <span>Back to users</span>
+          </Link>
+        </Button>
         <Alert
           tone="destructive"
           title="Could not load account details"
@@ -403,21 +398,19 @@ export function AdminUserDetailPage() {
   return (
     <AdminPage>
       <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
-        <Link
-          to="/admin/users"
-          className={buttonVariants({ variant: "outline", size: "sm" })}
-        >
-          <ArrowLeft size={14} aria-hidden="true" />
-          <span>Back to users</span>
-        </Link>
-        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-          <Link
-            to={`/admin/audit-logs?target_type=user&target_id=${encodeURIComponent(detail.id)}`}
-            className={buttonVariants({ variant: "outline", size: "sm" })}
-          >
-            <ScrollText size={14} aria-hidden="true" />
-            <span>View audit log</span>
+        <Button asChild variant="outline" size="sm">
+          <Link to="/admin/users">
+            <ArrowLeft size={14} aria-hidden="true" />
+            <span>Back to users</span>
           </Link>
+        </Button>
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+          <Button asChild variant="outline" size="sm">
+            <Link to={`/admin/audit-logs?target_type=user&target_id=${encodeURIComponent(detail.id)}`}>
+              <ScrollText size={14} aria-hidden="true" />
+              <span>View audit log</span>
+            </Link>
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -457,7 +450,7 @@ export function AdminUserDetailPage() {
                 <h1
                   ref={headingRef}
                   tabIndex={-1}
-                  className="ui-m-0 break-words text-2xl font-semibold leading-heading tracking-heading text-text-strong outline-none sm:text-5xl"
+                  className="ui-m-0 min-w-0 wrap-anywhere text-2xl font-semibold leading-heading tracking-heading text-text-strong outline-none sm:text-5xl"
                 >
                   {detail.name}
                 </h1>

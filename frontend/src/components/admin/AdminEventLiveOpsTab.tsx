@@ -157,7 +157,7 @@ export function AdminEventLiveOpsTab({ eventId }: { eventId: string }) {
               Refresh metrics
             </Button>
           </div>
-          <div className="grid grid-cols-2 ui-gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 ui-gap-3 wrap-anywhere sm:grid-cols-4">
             <ui-card variant="muted">
               <div className="text-xs text-text-muted">Checked in</div>
               <div className="mt-1 text-xl font-semibold tabular-nums">

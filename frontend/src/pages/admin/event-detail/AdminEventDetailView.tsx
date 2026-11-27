@@ -97,7 +97,7 @@ export function AdminEventDetailView({
               View audit log
             </Link>
           </Button>
-          <Button asChild variant="secondary" size="sm">
+          <Button asChild variant="outline" size="sm">
             <Link to={`/events/${event.id}`}>View public page</Link>
           </Button>
         </div>

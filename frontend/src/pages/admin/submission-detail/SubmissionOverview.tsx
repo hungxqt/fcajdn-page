@@ -84,7 +84,7 @@ export function SubmissionOverview({
               </Badge>
             ) : null}
           </div>
-          <h1 className="page-title mt-3">{submission.topic_title}</h1>
+          <h1 className="page-title mt-3 wrap-anywhere">{submission.topic_title}</h1>
           <p className="page-subtitle">
             Event: <strong>{submission.event.title}</strong> · Starts{' '}
             {formatEventDateTime(submission.event.starts_at)}
@@ -95,7 +95,7 @@ export function SubmissionOverview({
       <hr className="divider" />
 
       <div className="grid-2">
-        <div>
+        <div className="min-w-0 wrap-anywhere">
           <div className="text-xs font-semibold text-subtle uppercase">Speaker applicant</div>
           <div className="font-semibold mt-1">{submission.applicant.name}</div>
           <div className="text-sm text-muted">{submission.applicant.email}</div>

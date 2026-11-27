@@ -78,7 +78,7 @@ export function EventSubNav({ eventId }: { eventId: string }) {
         <p
           id="event-subnav-title"
           className={cn(
-            'ui-m-0 min-w-0 truncate font-sans text-sm font-semibold text-text-strong',
+            'ui-m-0 min-w-0 wrap-anywhere font-sans text-sm font-semibold text-text-strong',
             !title && 'text-text-muted',
           )}
           aria-live="polite"

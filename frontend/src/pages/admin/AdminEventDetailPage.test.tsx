@@ -180,11 +180,22 @@ describe('AdminEventDetailPage characterization suite', () => {
     );
 
     expect(await screen.findByRole('heading', { name: 'Workshop Kiến Trúc Loco' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Check-in/i })).toHaveAttribute(
-      'href',
-      '/admin/check-in?event_id=ev-admin-1',
-    );
-    expect(screen.getByText('15 / 80 target')).toBeInTheDocument();
+    const confirmedCount = screen.getByText('15 / 80');
+    const target = screen.getByText('target', { exact: true });
+    expect(target.parentElement).toBe(confirmedCount.parentElement);
+    expect(target).toHaveClass('block', 'text-xs');
+    const duplicate = screen.getByRole('button', { name: 'Duplicate event' });
+    const audit = screen.getByRole('link', { name: 'View audit log' });
+    for (const [name, sibling, href] of [
+      ['Check-in', duplicate, '/admin/check-in?event_id=ev-admin-1'],
+      ['Edit', duplicate, '/admin/events/ev-admin-1/edit'],
+      ['View public page', audit, '/events/ev-admin-1'],
+    ] as const) {
+      const action = screen.getByRole('link', { name });
+      expect(action).toHaveAttribute('href', href);
+      expect(action).toHaveAttribute('data-slot', 'button');
+      expect(action.className).toBe(sibling.className);
+    }
     expect(await screen.findByText('Phạm Bảo Anh')).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
 
