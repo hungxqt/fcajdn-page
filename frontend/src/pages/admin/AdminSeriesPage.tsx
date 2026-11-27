@@ -90,7 +90,7 @@ export function AdminSeriesPage() {
         description="Organize recurring community tracks and enable series-level email subscriptions and .ics feeds."
         actions={
           <Button asChild variant="outline">
-            <Link to="/topic-bank">Moderate topic bank</Link>
+            <Link to="/admin/topic-bank">Moderate topic bank</Link>
           </Button>
         }
       />

@@ -2007,6 +2007,7 @@ export function buildPublicCalendarFeedUrl(filters?: { series?: string; tag?: st
 
 export function listTopicRequests(
   params?: {
+    topic_id?: string;
     status?: TopicRequestStatus;
     tag?: string;
     q?: string;
@@ -2019,10 +2020,11 @@ export function listTopicRequests(
   return apiFetch<ListResponse<TopicRequestView>>('/api/v1/topic-bank', {
     method: 'GET',
     query: {
+      topic_id: params?.topic_id,
       status: params?.status,
       tag: params?.tag,
       q: params?.q,
-      sort: params?.sort,
+      sort: params?.sort && (params.sort === 'votes' ? 'top' : 'recent'),
       page: params?.page,
       page_size: params?.page_size,
     },
@@ -2053,6 +2055,24 @@ export function toggleTopicRequestVote(topicId: string): Promise<TopicVoteRespon
     `/api/v1/topic-bank/${encodeURIComponent(topicId)}/vote`,
     { method: 'POST', retryOnTransient: false },
   );
+}
+
+export function listAdminTopicRequests({
+  signal,
+  ...query
+}: {
+  status?: TopicRequestStatus;
+  q?: string;
+  sort: 'top' | 'recent';
+  page: number;
+  page_size: number;
+  signal?: AbortSignal;
+}): Promise<ListResponse<TopicRequestView>> {
+  return apiFetch<ListResponse<TopicRequestView>>('/api/v1/admin/topic-bank', {
+    method: 'GET',
+    query,
+    signal,
+  });
 }
 
 export function moderateAdminTopicRequest(

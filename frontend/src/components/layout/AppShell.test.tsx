@@ -220,6 +220,43 @@ describe('Phase 3 application shell', () => {
     );
   });
 
+  it.each([
+    ['admin', '/admin/topic-bank', '/admin'],
+    ['admin', '/topic-bank', ''],
+    ['user', '/admin/topic-bank', ''],
+  ])('gives %s the correct primary link targets on %s', async (role, pathname, prefix) => {
+    setCsrfToken('csrf-navigation');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      if (String(input) !== '/api/v1/me') return new Response('{}', { status: 404 });
+      return Response.json({
+        id: 'nav-user',
+        email: 'nav@example.test',
+        name: 'Navigation user',
+        role,
+        status: 'active',
+        email_verified: true,
+        created_at: '2026-11-01T00:00:00Z',
+        avatar: null,
+      });
+    });
+
+    renderShell(pathname);
+    await screen.findByRole('button', { name: 'Open account menu' });
+
+    const primary = screen.getByRole('navigation', { name: 'Primary' });
+    const topicBank = within(primary).getByRole('link', { name: 'Topic bank' });
+    expect(topicBank).toHaveAttribute('href', `${prefix}/topic-bank`);
+    expect(within(primary).getByRole('link', { name: 'Series' })).toHaveAttribute('href', `${prefix}/series`);
+    if (pathname === `${prefix}/topic-bank`) {
+      expect(topicBank).toHaveAttribute('aria-current', 'page');
+    }
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
+    const mobile = screen.getByRole('navigation', { name: 'Mobile navigation' });
+    expect(within(mobile).getByRole('link', { name: 'Topic bank' })).toHaveAttribute('href', `${prefix}/topic-bank`);
+    expect(within(mobile).getByRole('link', { name: 'Series' })).toHaveAttribute('href', `${prefix}/series`);
+  });
+
   it('marks the active desktop primary navigation link with aria-current="page" and opts out of legacy inline reverts', () => {
     renderShell('/series');
 

@@ -46,7 +46,9 @@ export function TopNav() {
   const { user, isAdmin, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const inAdminArea = isAdmin && location.pathname.startsWith('/admin');
+  const inAdminArea = isAdmin && (location.pathname === '/admin' || location.pathname.startsWith('/admin/'));
+  const seriesPath = inAdminArea ? '/admin/series' : '/series';
+  const topicBankPath = inAdminArea ? '/admin/topic-bank' : '/topic-bank';
   // Guests come back to the page they were on after signing in or creating an account.
   const guestReturnPath = authReturnPathFor(location.pathname, location.search);
   const signInTo = withNextParam('/login', guestReturnPath);
@@ -60,12 +62,12 @@ export function TopNav() {
 
   const mainLinks = [
     { to: '/events', label: 'Events' },
-    { to: '/series', label: 'Series' },
-    { to: '/topic-bank', label: 'Topic bank' },
+    { to: seriesPath, label: 'Series' },
+    { to: topicBankPath, label: 'Topic bank' },
   ];
 
-  const seriesActive = currentFor(location.pathname, location.search, '/series');
-  const topicBankActive = currentFor(location.pathname, location.search, '/topic-bank');
+  const seriesActive = currentFor(location.pathname, location.search, seriesPath);
+  const topicBankActive = currentFor(location.pathname, location.search, topicBankPath);
 
   return (
     <header className="glass sticky top-0 z-40 h-(--layout-header-height-mobile) border-0 border-b border-solid border-glass-border md:h-(--layout-header-height)">
@@ -74,7 +76,7 @@ export function TopNav() {
           <BrandLogo className="shell-brand-link min-h-control-lg md:max-w-none" />
           <nav aria-label="Primary" className="hidden h-full ui-items-center ui-gap-2 md:flex">
             <Link
-              to="/series"
+              to={seriesPath}
               data-slot="topnav-link"
               aria-current={seriesActive ? 'page' : undefined}
               className={cn(
@@ -85,7 +87,7 @@ export function TopNav() {
               Series
             </Link>
             <Link
-              to="/topic-bank"
+              to={topicBankPath}
               data-slot="topnav-link"
               aria-current={topicBankActive ? 'page' : undefined}
               className={cn(
