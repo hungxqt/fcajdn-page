@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import * as api from '@/lib/api';
 import type { EventView } from '@/types/api';
@@ -16,11 +16,21 @@ function renderSidebar(pathname: string) {
 }
 
 describe('AdminSidebar active route matching', () => {
+  it('lists Topic bank under Reviews', () => {
+    renderSidebar('/admin/users');
+
+    const reviews = screen.getByRole('region', { name: 'Reviews' });
+    const topicBank = within(reviews).getByRole('link', { name: 'Topic bank' });
+    expect(topicBank).toHaveAttribute('href', '/admin/topic-bank');
+    expect(topicBank).not.toHaveAttribute('aria-current');
+  });
+
   it.each([
     ['/admin/events', 'Events'],
     ['/admin/events/event-1/edit', 'Events'],
     ['/admin/registrations/registration-1', 'Registrations'],
     ['/admin/submissions/submission-1', 'Speaker proposals'],
+    ['/admin/topic-bank', 'Topic bank'],
     ['/admin/users/user-1', 'Users'],
     ['/admin/audit-logs', 'Audit log'],
   ])('marks %s as %s', (pathname, label) => {

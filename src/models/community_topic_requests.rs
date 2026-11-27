@@ -141,6 +141,15 @@ impl TopicRequestSort {
     }
 }
 
+pub struct TopicRequestListFilter<'a> {
+    pub topic_id: Option<Uuid>,
+    pub status: Option<TopicRequestStatus>,
+    pub include_archived: bool,
+    pub tag: Option<&'a str>,
+    pub q_folded_pattern: Option<&'a str>,
+    pub sort: TopicRequestSort,
+}
+
 impl Model {
     pub fn status_enum(&self) -> Result<TopicRequestStatus, AppError> {
         self.status.parse().map_err(|_| {
@@ -166,24 +175,23 @@ impl Model {
             .await?)
     }
 
-    /// Paginated listing filtered by optional status/tag/search/sort.
+    /// Paginated listing with optional ID, status, tag, and title filters.
     pub async fn list_page<C: ConnectionTrait>(
         db: &C,
-        status_filter: Option<TopicRequestStatus>,
-        include_archived: bool,
-        tag_filter: Option<&str>,
-        q_folded_pattern: Option<&str>,
-        sort: TopicRequestSort,
+        filter: TopicRequestListFilter<'_>,
         page: &PageParams,
     ) -> Result<PageResponse<Self>, AppError> {
         let mut select = Entity::find();
-        if let Some(status) = status_filter {
+        if let Some(topic_id) = filter.topic_id {
+            select = select.filter(Column::Pid.eq(topic_id));
+        }
+        if let Some(status) = filter.status {
             select = select.filter(Column::Status.eq(status.as_str()));
-        } else if !include_archived {
+        } else if !filter.include_archived {
             select = select.filter(Column::Status.ne(TopicRequestStatus::Archived.as_str()));
         }
 
-        if let Some(tag) = tag_filter.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(tag) = filter.tag.map(str::trim).filter(|s| !s.is_empty()) {
             let clean = tag.to_ascii_lowercase();
             select = select.filter(Expr::cust_with_values(
                 "tags @> array_append('{}'::text[], $1::text)",
@@ -191,12 +199,12 @@ impl Model {
             ));
         }
 
-        if let Some(pattern) = q_folded_pattern {
+        if let Some(pattern) = filter.q_folded_pattern {
             let folded = Func::cust("public.f_vn_fold").arg(Expr::col(Column::Title));
             select = select.filter(Expr::expr(folded).like(pattern));
         }
 
-        let ordered = match sort {
+        let ordered = match filter.sort {
             TopicRequestSort::Top => select
                 .order_by_desc(Column::VoteCount)
                 .order_by_desc(Column::CreatedAt)

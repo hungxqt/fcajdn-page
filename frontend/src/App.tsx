@@ -52,6 +52,10 @@ const AdminSeriesPage = lazyNamed(
   () => import('./pages/admin/AdminSeriesPage'),
   'AdminSeriesPage',
 );
+const AdminTopicBankPage = lazyNamed(
+  () => import('./pages/admin/AdminTopicBankPage'),
+  'AdminTopicBankPage',
+);
 const AdminAnalyticsPage = lazyNamed(
   () => import('./pages/admin/AdminAnalyticsPage'),
   'AdminAnalyticsPage',
@@ -279,6 +283,7 @@ const pageRoutes: RouteObject[] = [
       { path: '/admin/check-in', element: <RequireEventStaffOrAdmin><AdminCheckInPage /></RequireEventStaffOrAdmin> },
       { path: '/admin/events', element: <RequireAdmin><AdminEventsPage /></RequireAdmin> },
       { path: '/admin/series', element: <RequireAdmin><AdminSeriesPage /></RequireAdmin> },
+      { path: '/admin/topic-bank', element: <RequireAdmin><AdminTopicBankPage /></RequireAdmin> },
       { path: '/admin/analytics', element: <RequireAdmin><AdminAnalyticsPage /></RequireAdmin> },
       { path: '/admin/events/new', element: <RequireAdmin><AdminEventFormPage mode="create" /></RequireAdmin> },
       { path: '/admin/events/:eventId', element: <RequireAdmin><AdminEventDetailPage /></RequireAdmin> },

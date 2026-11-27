@@ -294,7 +294,7 @@ describe('Wave 5 components & accessibility workflows', () => {
     );
   });
 
-  it('TopicBankPage loads topics, handles voting, and links accepted topics to CFP prefill', async () => {
+  it.each(['user', 'admin'] as const)('TopicBankPage supports voting and CFP links for %s', async (role) => {
     const topics: TopicRequestView[] = [
       {
         id: 'top-1',
@@ -312,10 +312,10 @@ describe('Wave 5 components & accessibility workflows', () => {
       },
     ];
 
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
-      if (url === '/api/v1/me') return jsonResp(makeMemberUser());
+      if (url === '/api/v1/me') return jsonResp(makeMemberUser(role));
       if (url === '/api/v1/me/ui-hints') return jsonResp({ dismissed_keys: [] });
       if (url.startsWith('/api/v1/topic-bank/top-1/vote') && method === 'POST') {
         return jsonResp({ id: 'top-1', vote_count: 15, viewer_has_voted: true });
@@ -347,6 +347,31 @@ describe('Wave 5 components & accessibility workflows', () => {
     fireEvent.click(voteBtn);
     await waitFor(() => expect(voteBtn).toHaveAttribute('aria-pressed', 'true'));
     expect(voteBtn).toHaveTextContent('15');
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('sort=top'))).toBe(true);
+    expect(screen.queryByLabelText('Change status for WebAssembly AudioWorklet Deep Dive')).not.toBeInTheDocument();
+    if (role === 'admin') {
+      expect(screen.getByRole('link', { name: 'Moderate in admin' })).toHaveAttribute('href', '/admin/topic-bank');
+    } else {
+      expect(screen.queryByRole('link', { name: 'Moderate in admin' })).not.toBeInTheDocument();
+    }
+  });
+
+  it('TopicBankPage requests the exact topic for a public context link', async () => {
+    const id = 'f6c40b1b-62b0-4946-b648-e48a527483ae';
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/v1/me') return jsonResp(makeMemberUser());
+      if (url === '/api/v1/me/ui-hints') return jsonResp({ dismissed_keys: [] });
+      if (url.startsWith('/api/v1/topic-bank')) return jsonResp({ data: [], meta: {} });
+      return jsonResp({}, 404);
+    });
+    render(
+      <MemoryRouter initialEntries={['/topic-bank?topic_id=' + id]}>
+        <AuthProvider><TopicBankPage /></AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('link', { name: 'View all topics' })).toHaveAttribute('href', '/topic-bank');
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('topic_id=' + id))).toBe(true));
   });
 
   it('AdminAnalyticsPage renders longitudinal cohorts, series metrics, and stacked responsive tables', async () => {

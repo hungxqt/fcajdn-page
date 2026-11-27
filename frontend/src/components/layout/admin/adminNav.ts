@@ -5,6 +5,7 @@ import {
   CalendarDays,
   ClipboardCheck,
   Layers,
+  Lightbulb,
   Mail,
   QrCode,
   ScrollText,
@@ -82,6 +83,12 @@ export const adminNavGroups: AdminNavGroup[] = [
         icon: ClipboardCheck,
         match: (pathname) =>
           matchesSection('review')(pathname) || matchesSection('submissions')(pathname),
+      },
+      {
+        label: 'Topic bank',
+        path: '/admin/topic-bank',
+        icon: Lightbulb,
+        match: matchesSection('topic-bank'),
       },
     ],
   },

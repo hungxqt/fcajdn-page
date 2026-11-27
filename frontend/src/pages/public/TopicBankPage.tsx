@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Lightbulb, Mic, Plus, Search, ThumbsUp } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Badge, Card } from '../../components/ui/Card';
@@ -13,7 +13,6 @@ import { useAuth } from '../../context/AuthContext';
 import {
   createTopicRequest,
   listTopicRequests,
-  moderateAdminTopicRequest,
   toggleTopicRequestVote,
 } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
@@ -32,6 +31,8 @@ const STATUS_LABELS: Record<TopicRequestStatus, string> = {
 export function TopicBankPage() {
   useDocumentTitle('Community topic bank');
   const { user, isAdmin } = useAuth();
+  const [searchParams] = useSearchParams();
+  const topicId = searchParams.get('topic_id') || undefined;
 
   const [items, setItems] = useState<TopicRequestView[]>([]);
   const [loading, setLoading] = useState(true);
@@ -54,21 +55,22 @@ export function TopicBankPage() {
     setError(null);
     try {
       const res = await listTopicRequests({
-        status: statusFilter || undefined,
-        q: searchQuery.trim() || undefined,
+        topic_id: topicId,
+        status: topicId ? undefined : statusFilter || undefined,
+        q: topicId ? undefined : searchQuery.trim() || undefined,
         sort: sortBy,
         page_size: 50,
         signal,
       });
-      setItems(Array.isArray(res?.data) ? res.data : []);
+      if (!signal?.aborted) setItems(Array.isArray(res?.data) ? res.data : []);
     } catch (err) {
-      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+      if (!signal?.aborted) {
         setError(getFriendlyErrorMessage(err));
       }
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [searchQuery, sortBy, statusFilter]);
+  }, [searchQuery, sortBy, statusFilter, topicId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -129,16 +131,6 @@ export function TopicBankPage() {
     }
   };
 
-  const handleModerate = async (topicId: string, nextStatus: TopicRequestStatus) => {
-    if (!isAdmin) return;
-    try {
-      const updated = await moderateAdminTopicRequest(topicId, { status: nextStatus });
-      setItems((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
-    } catch (err) {
-      setError(getFriendlyErrorMessage(err));
-    }
-  };
-
   return (
     <div className="ui-flex ui-flex-col ui-gap-6">
       <header className="ui-flex ui-flex-wrap ui-items-end ui-justify-between ui-gap-4 border-0 border-b border-solid border-border-hairline pb-6">
@@ -153,16 +145,27 @@ export function TopicBankPage() {
             Suggest talk topics you want to learn about, upvote requests, or claim a high-demand topic as a speaker.
           </p>
         </div>
-        {user ? (
-          <Button onClick={() => setCreateOpen((v) => !v)}>
-            <Plus className="size-ext-16" aria-hidden="true" />
-            {createOpen ? 'Hide form' : 'Suggest a topic'}
-          </Button>
-        ) : (
-          <Button asChild variant="outline">
-            <Link to="/login?next=%2Ftopic-bank">Sign in to suggest or vote</Link>
-          </Button>
-        )}
+        <div className="ui-flex ui-flex-wrap ui-gap-2">
+          {isAdmin ? (
+            <Button asChild variant="outline">
+              <Link to="/admin/topic-bank">Moderate in admin</Link>
+            </Button>
+          ) : null}
+          {topicId ? (
+            <Button asChild variant="outline">
+              <Link to="/topic-bank">View all topics</Link>
+            </Button>
+          ) : user ? (
+            <Button onClick={() => setCreateOpen((v) => !v)}>
+              <Plus className="size-ext-16" aria-hidden="true" />
+              {createOpen ? 'Hide form' : 'Suggest a topic'}
+            </Button>
+          ) : (
+            <Button asChild variant="outline">
+              <Link to="/login?next=%2Ftopic-bank">Sign in to suggest or vote</Link>
+            </Button>
+          )}
+        </div>
       </header>
 
       <ContextHintBanner
@@ -171,7 +174,7 @@ export function TopicBankPage() {
         description="Community requests with strong upvotes help organizers shape upcoming workshops and let speakers pre-fill CFP proposals directly."
       />
 
-      {createOpen && user ? (
+      {!topicId && createOpen && user ? (
         <Card>
           <h2 className="section-title mb-2 flex items-center gap-2">
             <Lightbulb className="size-5" aria-hidden="true" />
@@ -211,37 +214,39 @@ export function TopicBankPage() {
         </Card>
       ) : null}
 
-      <div className="grid grid-cols-1 ui-gap-3 md:grid-cols-3">
-        <label className="ui-flex ui-items-center gap-2 min-w-0">
-          <Search className="size-ext-16 text-text-muted shrink-0" aria-hidden="true" />
-          <Input
-            type="search"
-            aria-label="Search topic requests"
-            placeholder="Search topics..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-        </label>
-        <NativeSelect
-          aria-label="Filter by topic status"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as '' | TopicRequestStatus)}
-        >
-          <option value="">All statuses</option>
-          <option value="open">Open voting</option>
-          <option value="accepted_for_cfp">Open for CFP</option>
-          <option value="scheduled">Scheduled</option>
-          <option value="archived">Archived</option>
-        </NativeSelect>
-        <NativeSelect
-          aria-label="Sort topics"
-          value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as 'votes' | 'newest')}
-        >
-          <option value="votes">Most voted</option>
-          <option value="newest">Newest first</option>
-        </NativeSelect>
-      </div>
+      {!topicId ? (
+        <div className="grid grid-cols-1 ui-gap-3 md:grid-cols-3">
+          <label className="ui-flex ui-items-center gap-2 min-w-0">
+            <Search className="size-ext-16 text-text-muted shrink-0" aria-hidden="true" />
+            <Input
+              type="search"
+              aria-label="Search topic requests"
+              placeholder="Search topics..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </label>
+          <NativeSelect
+            aria-label="Filter by topic status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as '' | TopicRequestStatus)}
+          >
+            <option value="">All statuses</option>
+            <option value="open">Open voting</option>
+            <option value="accepted_for_cfp">Open for CFP</option>
+            <option value="scheduled">Scheduled</option>
+            <option value="archived">Archived</option>
+          </NativeSelect>
+          <NativeSelect
+            aria-label="Sort topics"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as 'votes' | 'newest')}
+          >
+            <option value="votes">Most voted</option>
+            <option value="newest">Newest first</option>
+          </NativeSelect>
+        </div>
+      ) : null}
 
       {error ? <Alert tone="destructive">{error}</Alert> : null}
 
@@ -249,8 +254,8 @@ export function TopicBankPage() {
         <LoadingState label="Loading community topics..." />
       ) : items.length === 0 ? (
         <EmptyState
-          title="No topic requests match your filter"
-          description="Try clearing your search or suggest a new talk topic above."
+          title={topicId ? 'Topic request unavailable' : 'No topic requests match your filter'}
+          description={topicId ? undefined : 'Try clearing your search or suggest a new talk topic above.'}
         />
       ) : (
         <div className="ui-flex ui-flex-col ui-gap-3">
@@ -303,19 +308,6 @@ export function TopicBankPage() {
                         Propose talk
                       </Link>
                     </Button>
-                  ) : null}
-
-                  {isAdmin ? (
-                    <NativeSelect
-                      aria-label={`Change status for ${item.title}`}
-                      value={item.status}
-                      onChange={(e) => void handleModerate(item.id, e.target.value as TopicRequestStatus)}
-                    >
-                      <option value="open">Open voting</option>
-                      <option value="accepted_for_cfp">Open for CFP</option>
-                      <option value="scheduled">Scheduled</option>
-                      <option value="archived">Archived</option>
-                    </NativeSelect>
                   ) : null}
                 </div>
               </div>

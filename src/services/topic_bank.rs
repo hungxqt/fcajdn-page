@@ -15,8 +15,8 @@ use crate::{
         _entities::{events, users},
         admin_audit_logs::{AuditPayload, Model as AdminAuditModel},
         community_topic_requests::{
-            self as topic_model, sanitize_topic_tags, TopicRequestSort, TopicRequestStatus,
-            DESCRIPTION_MAX_LEN, TITLE_MAX_LEN, TITLE_MIN_LEN,
+            self as topic_model, sanitize_topic_tags, TopicRequestListFilter, TopicRequestSort,
+            TopicRequestStatus, DESCRIPTION_MAX_LEN, TITLE_MAX_LEN, TITLE_MIN_LEN,
         },
         community_topic_votes as vote_model,
     },
@@ -87,6 +87,7 @@ async fn hydrate_list<C: sea_orm::ConnectionTrait>(
     db: &C,
     viewer_id: Option<i64>,
     topics: Vec<topic_model::Model>,
+    include_draft_target_events: bool,
 ) -> Result<Vec<TopicRequestHydrated>, AppError> {
     if topics.is_empty() {
         return Ok(Vec::new());
@@ -132,7 +133,7 @@ async fn hydrate_list<C: sea_orm::ConnectionTrait>(
         let target_event = t
             .target_event_id
             .and_then(|eid| events_map.get(&eid))
-            .filter(|ev| ev.status != "draft")
+            .filter(|ev| include_draft_target_events || ev.status != "draft")
             .map(|ev| (ev.pid, ev.title.clone()));
         let viewer_has_voted = voted_set.contains(&t.id);
         let is_author = viewer_id == Some(t.author_user_id);
@@ -148,9 +149,10 @@ async fn hydrate_list<C: sea_orm::ConnectionTrait>(
     Ok(out)
 }
 
-/// Query filters for listing public topic requests.
+/// Query filters for listing community topic requests.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TopicBankListFilter<'a> {
+    pub topic_id: Option<Uuid>,
     pub status: Option<&'a str>,
     pub include_archived: bool,
     pub tag: Option<&'a str>,
@@ -164,6 +166,36 @@ pub async fn list_public(
     viewer: Option<&Actor>,
     filter: TopicBankListFilter<'_>,
     page: &PageParams,
+) -> Result<PageResponse<TopicRequestHydrated>, AppError> {
+    list(ctx, viewer, filter, page, false).await
+}
+
+/// Admin listing, including archived topics and draft target events.
+pub async fn list_admin(
+    ctx: &AppContext,
+    admin: &Actor,
+    filter: TopicBankListFilter<'_>,
+    page: &PageParams,
+) -> Result<PageResponse<TopicRequestHydrated>, AppError> {
+    list(
+        ctx,
+        Some(admin),
+        TopicBankListFilter {
+            include_archived: true,
+            ..filter
+        },
+        page,
+        true,
+    )
+    .await
+}
+
+async fn list(
+    ctx: &AppContext,
+    viewer: Option<&Actor>,
+    filter: TopicBankListFilter<'_>,
+    page: &PageParams,
+    include_draft_target_events: bool,
 ) -> Result<PageResponse<TopicRequestHydrated>, AppError> {
     let status_enum = filter
         .status
@@ -181,16 +213,25 @@ pub async fn list_public(
 
     let fetched = topic_model::Model::list_page(
         &ctx.db,
-        status_enum,
-        filter.include_archived,
-        filter.tag,
-        q_folded.as_deref(),
-        sort_enum,
+        TopicRequestListFilter {
+            topic_id: filter.topic_id,
+            status: status_enum,
+            include_archived: filter.include_archived || filter.topic_id.is_some(),
+            tag: filter.tag,
+            q_folded_pattern: q_folded.as_deref(),
+            sort: sort_enum,
+        },
         page,
     )
     .await?;
 
-    let hydrated = hydrate_list(&ctx.db, viewer.map(|a| a.id), fetched.page).await?;
+    let hydrated = hydrate_list(
+        &ctx.db,
+        viewer.map(|a| a.id),
+        fetched.page,
+        include_draft_target_events,
+    )
+    .await?;
     Ok(PageResponse {
         page: hydrated,
         meta: fetched.meta,
@@ -244,7 +285,7 @@ pub async fn create(
     vote_model::Model::insert_in_tx(&tx, created.id, actor.id).await?;
     tx.commit().await?;
 
-    let hydrated = hydrate_list(&ctx.db, Some(actor.id), vec![created]).await?;
+    let hydrated = hydrate_list(&ctx.db, Some(actor.id), vec![created], false).await?;
     hydrated
         .into_iter()
         .next()
@@ -296,7 +337,7 @@ pub async fn update_own(
     let updated = sea_orm::ActiveModelTrait::update(am, &tx).await?;
     tx.commit().await?;
 
-    let hydrated = hydrate_list(&ctx.db, Some(actor.id), vec![updated]).await?;
+    let hydrated = hydrate_list(&ctx.db, Some(actor.id), vec![updated], false).await?;
     hydrated
         .into_iter()
         .next()
@@ -420,7 +461,7 @@ pub async fn admin_moderate(
     .await?;
     tx.commit().await?;
 
-    let hydrated = hydrate_list(&ctx.db, Some(actor.id), vec![updated]).await?;
+    let hydrated = hydrate_list(&ctx.db, Some(actor.id), vec![updated], false).await?;
     hydrated
         .into_iter()
         .next()

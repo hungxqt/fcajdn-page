@@ -11,7 +11,7 @@ use validator::Validate;
 use crate::{
     extractors::{
         current_user::{CurrentUser, OptionalUser, RequireAdmin},
-        listing::PublicPageParams,
+        listing::{PageParams, PublicPageParams},
         valid_json::{
             double_option, multi_line_opt, single_line, single_line_opt, single_line_present,
             ValidJson, ValidQuery,
@@ -26,6 +26,7 @@ use crate::{
 
 #[derive(Debug, Default, Deserialize, Validate)]
 pub struct TopicBankQuery {
+    pub topic_id: Option<Uuid>,
     pub status: Option<String>,
     #[serde(default)]
     pub include_archived: Option<bool>,
@@ -37,6 +38,17 @@ pub struct TopicBankQuery {
     #[serde(flatten)]
     #[validate(nested)]
     pub page: PublicPageParams,
+}
+
+#[derive(Debug, Default, Deserialize, Validate)]
+pub struct AdminTopicBankQuery {
+    pub status: Option<String>,
+    #[serde(default, deserialize_with = "single_line_opt")]
+    pub q: Option<String>,
+    pub sort: Option<String>,
+    #[serde(flatten)]
+    #[validate(nested)]
+    pub page: PageParams,
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -87,6 +99,7 @@ async fn index(
         &ctx,
         viewer.as_ref().map(|c| &c.actor),
         topic_bank::TopicBankListFilter {
+            topic_id: query.topic_id,
             status: query.status.as_deref(),
             include_archived: query.include_archived.unwrap_or(false),
             tag: query.tag.as_deref(),
@@ -166,6 +179,31 @@ async fn toggle_vote(
     })
 }
 
+/// `GET /api/v1/admin/topic-bank`.
+#[debug_handler]
+async fn admin_index(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    ValidQuery(query): ValidQuery<AdminTopicBankQuery>,
+) -> Result<Response> {
+    let page = topic_bank::list_admin(
+        &ctx,
+        &admin.actor,
+        topic_bank::TopicBankListFilter {
+            status: query.status.as_deref(),
+            q: query.q.as_deref(),
+            sort: query.sort.as_deref(),
+            ..Default::default()
+        },
+        &query.page,
+    )
+    .await?;
+
+    format::json(ListResponse::from_page(page, |row| {
+        TopicRequestView::from_hydrated(&row)
+    }))
+}
+
 /// `PATCH /api/v1/admin/topic-bank/{id}`.
 #[debug_handler]
 async fn admin_moderate(
@@ -206,8 +244,14 @@ pub fn public_routes() -> Routes {
 }
 
 pub fn admin_routes() -> Routes {
-    Routes::new().prefix("/api/v1/admin/topic-bank").add(
-        "/{id}",
-        patch(admin_moderate).layer(axum::middleware::map_response(with_no_store)),
-    )
+    Routes::new()
+        .prefix("/api/v1/admin/topic-bank")
+        .add(
+            "",
+            get(admin_index).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{id}",
+            patch(admin_moderate).layer(axum::middleware::map_response(with_no_store)),
+        )
 }
