@@ -12,6 +12,7 @@ import {
   DEFAULT_SAFE_RETRY_CONFIG,
   computeBackoffDelayMs,
   isAbortError,
+  isTransientHttpStatus,
   parseRetryAfterMs as parseHttpRetryAfterMs,
   parseRetryAfterSeconds as parseHttpRetryAfterSeconds,
   sleepWithAbort,
@@ -264,13 +265,7 @@ function buildUrl(path: string, query?: ApiRequestOptions['query']): string {
 }
 
 async function parseErrorBody(res: Response): Promise<ErrorDetailBody | null> {
-  const text = await res.text();
-  if (!text) return null;
-  try {
-    return JSON.parse(text) as ErrorDetailBody;
-  } catch {
-    return { description: text };
-  }
+  return parseRawErrorBody(await res.text());
 }
 
 function extractBodyRetryAfterSeconds(body: ErrorDetailBody | null): number | null {
@@ -290,6 +285,7 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
   const maxAttempts = nonRetryable ? 1 : Math.max(1, options.maxAttempts ?? (canRetry ? 3 : 1));
   const needsCsrf = STATE_CHANGING_METHODS.has(method);
   const deadlineAt = canRetry ? Date.now() + DEFAULT_SAFE_RETRY_CONFIG.overallDeadlineMs : null;
+  const { initialBackoffMs, backoffMultiplier, jitterMaxMs } = DEFAULT_SAFE_RETRY_CONFIG;
   let csrfRetried = false;
 
   let attempt = 1;
@@ -347,9 +343,9 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
           }, effectiveTimeoutMs)
         : null;
 
-    let res: Response;
+    let result: { res: Response; text: string } | { retryDelayMs: number };
     try {
-      res = await fetch(url, {
+      const res = await fetch(url, {
         method,
         credentials: 'include',
         headers,
@@ -357,54 +353,68 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
         cache: 'no-store',
         signal: attemptController.signal,
       });
-    } catch (err) {
-      if (timeoutId !== null) window.clearTimeout(timeoutId);
-      options.signal?.removeEventListener('abort', onCallerAbort);
 
+      let retryDelayMs = null;
+      if (canRetry && attempt < maxAttempts && isTransientHttpStatus(res.status)) {
+        const retryAfterMs = parseHttpRetryAfterMs(res.headers.get('retry-after'));
+        let waitMs: number;
+        if (res.status === 429) {
+          waitMs = retryAfterMs === null
+            ? computeBackoffDelayMs(attempt, 1000, 2, 300)
+            : retryAfterMs + Math.floor(Math.random() * 150);
+        } else {
+          waitMs = retryAfterMs ?? computeBackoffDelayMs(attempt, initialBackoffMs, backoffMultiplier, jitterMaxMs);
+        }
+        if (deadlineAt === null || Date.now() + waitMs < deadlineAt) {
+          retryDelayMs = waitMs;
+        }
+      }
+
+      if (retryDelayMs === null) {
+        result = { res, text: res.status === 204 ? '' : await res.text() };
+      } else {
+        // Release the unread response before waiting to retry.
+        attemptController.abort();
+        result = { retryDelayMs };
+      }
+    } catch (err) {
       if (options.signal?.aborted) {
         throw err instanceof DOMException && err.name === 'AbortError'
           ? err
           : new DOMException('Aborted', 'AbortError');
       }
 
-      const timeoutOccurred = timedOut || isAbortError(err);
-      if (attempt < maxAttempts && canRetry) {
-        const delayMs = computeBackoffDelayMs(
-          attempt,
-          DEFAULT_SAFE_RETRY_CONFIG.initialBackoffMs,
-          DEFAULT_SAFE_RETRY_CONFIG.backoffMultiplier,
-          DEFAULT_SAFE_RETRY_CONFIG.jitterMaxMs,
-        );
-        if (deadlineAt === null || Date.now() + delayMs < deadlineAt) {
-          await sleepWithAbort(delayMs, options.signal);
-          attempt += 1;
-          continue;
-        }
-      }
-
-      if (timeoutOccurred) {
+      const delayMs = canRetry && attempt < maxAttempts
+        ? computeBackoffDelayMs(attempt, initialBackoffMs, backoffMultiplier, jitterMaxMs)
+        : null;
+      if (delayMs !== null && (deadlineAt === null || Date.now() + delayMs < deadlineAt)) {
+        result = { retryDelayMs: delayMs };
+      } else if (timedOut || isAbortError(err)) {
         throw new ApiError({
           status: 408,
           code: 'request_timeout',
           description: 'The request timed out before confirmation was received.',
         });
+      } else {
+        throw new ApiError({
+          status: 0,
+          code: 'network_error',
+          description: 'Network connection interrupted. Check your internet connection and try again.',
+        });
       }
-
-      throw new ApiError({
-        status: 0,
-        code: 'network_error',
-        description: 'Network connection interrupted. Check your internet connection and try again.',
-      });
+    } finally {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      options.signal?.removeEventListener('abort', onCallerAbort);
     }
 
-    if (timeoutId !== null) window.clearTimeout(timeoutId);
-    options.signal?.removeEventListener('abort', onCallerAbort);
+    if ('retryDelayMs' in result) {
+      await sleepWithAbort(result.retryDelayMs, options.signal);
+      attempt += 1;
+      continue;
+    }
 
+    const { res, text } = result;
     if (res.ok) {
-      if (res.status === 204) {
-        return undefined as T;
-      }
-      const text = await res.text();
       if (!text) {
         return undefined as T;
       }
@@ -426,41 +436,8 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
     }
 
     const requestId = res.headers.get('x-request-id');
-    const retryAfterHeader = res.headers.get('retry-after');
-    const retryAfterMs = parseHttpRetryAfterMs(retryAfterHeader);
-    const headerRetryAfterSec = parseHttpRetryAfterSeconds(retryAfterHeader);
-
-    if (
-      canRetry &&
-      attempt < maxAttempts &&
-      (res.status === 408 || res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504)
-    ) {
-      let waitMs: number;
-      if (res.status === 429) {
-        waitMs =
-          retryAfterMs !== null
-            ? retryAfterMs + Math.floor(Math.random() * 150)
-            : computeBackoffDelayMs(attempt, 1000, 2, 300);
-      } else {
-        waitMs =
-          retryAfterMs !== null
-            ? retryAfterMs
-            : computeBackoffDelayMs(
-                attempt,
-                DEFAULT_SAFE_RETRY_CONFIG.initialBackoffMs,
-                DEFAULT_SAFE_RETRY_CONFIG.backoffMultiplier,
-                DEFAULT_SAFE_RETRY_CONFIG.jitterMaxMs,
-              );
-      }
-
-      if (deadlineAt === null || Date.now() + waitMs < deadlineAt) {
-        await sleepWithAbort(waitMs, options.signal);
-        attempt += 1;
-        continue;
-      }
-    }
-
-    const body = await parseErrorBody(res);
+    const headerRetryAfterSec = parseHttpRetryAfterSeconds(res.headers.get('retry-after'));
+    const body = parseRawErrorBody(text);
     const code = body?.error || `http_${res.status}`;
     const description = body?.description || `Request failed (${res.status})`;
     const retryAfterSec = headerRetryAfterSec ?? extractBodyRetryAfterSeconds(body);

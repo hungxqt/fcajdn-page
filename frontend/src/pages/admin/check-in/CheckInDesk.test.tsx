@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminCheckInView } from './AdminCheckInView';
@@ -112,6 +112,9 @@ beforeEach(() => {
       return mocks.listEvents(options?.query?.page);
     }
     if (url === '/api/v1/events/event-1') return Promise.resolve(event);
+    if (url.endsWith('/check-ins/progress')) {
+      return Promise.resolve({ checked_in_attendees: 0, confirmed_attendees: 0, checked_in_speakers: 0, approved_speakers: 0 });
+    }
     return Promise.resolve({ data: [], summary: {}, meta: { page: 1, page_size: 20, total_pages: 0, total_items: 0 } });
   });
   getUserMedia.mockResolvedValue({ getTracks: () => [{ stop: stopTrack }] });
@@ -133,6 +136,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(navigator, 'mediaDevices');
@@ -140,6 +144,119 @@ afterEach(() => {
 });
 
 describe('check-in at the gate', () => {
+  it('refreshes progress above the scanner and history after manual entry, QR, and offline sync', async () => {
+    const historyUrl = '/api/v1/admin/events/event-1/check-ins';
+    const progressUrl = historyUrl + '/progress';
+    const historyRequests = () => mocks.apiFetch.mock.calls
+      .filter(([path, options]) => path === historyUrl && options?.method !== 'POST').length;
+    const otherFetch = mocks.apiFetch.getMockImplementation()!;
+    const progress = vi.fn()
+      .mockResolvedValueOnce({ checked_in_attendees: 39, confirmed_attendees: 120, checked_in_speakers: 3, approved_speakers: 5 })
+      .mockResolvedValueOnce({ checked_in_attendees: 40, confirmed_attendees: 120, checked_in_speakers: 3, approved_speakers: 5 })
+      .mockResolvedValueOnce({ checked_in_attendees: 41, confirmed_attendees: 120, checked_in_speakers: 3, approved_speakers: 5 })
+      .mockResolvedValueOnce({ checked_in_attendees: 42, confirmed_attendees: 120, checked_in_speakers: 3, approved_speakers: 5 });
+    mocks.apiFetch.mockImplementation((url, options) => url === progressUrl ? progress() : otherFetch(url, options));
+    mocks.loadOutbox.mockResolvedValue([{ ticket_id: nextPayload.slice(4), method: 'qr', scanned_at: event.starts_at }]);
+    mocks.sync.mockResolvedValue({ checked_in_count: 1, already_checked_in_count: 0, conflict_count: 0, results: [] });
+    openPage();
+
+    const meter = await screen.findByRole('progressbar', { name: 'Total check-in progress' });
+    const camera = screen.getByRole('button', { name: /Scan QR with camera/i });
+    expect(meter.compareDocumentPosition(camera) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText('Checked in: 39/120 guests · 3/5 speakers')).toBeInTheDocument();
+    expect(historyRequests()).toBe(1);
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Ticket code' }), { target: { value: payload.slice(4) } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check-in' }));
+    await screen.findByText('Checked in: 40/120 guests · 3/5 speakers');
+    expect(historyRequests()).toBe(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Express' }));
+    fireEvent.click(camera);
+    await screen.findByText('Scanning for QR code...');
+    decode();
+    await screen.findByText('Checked in: 41/120 guests · 3/5 speakers');
+    expect(historyRequests()).toBe(3);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sync 1 offline check-ins' }));
+    await screen.findByText('Checked in: 42/120 guests · 3/5 speakers');
+    expect(historyRequests()).toBe(4);
+    expect(progress).toHaveBeenCalledTimes(4);
+  });
+
+  it('clears the progress Offline hint after a successful poll without another scan or sync', async () => {
+    vi.useFakeTimers();
+    const progressUrl = '/api/v1/admin/events/event-1/check-ins/progress';
+    const otherFetch = mocks.apiFetch.getMockImplementation()!;
+    const snapshot = { checked_in_attendees: 39, confirmed_attendees: 120, checked_in_speakers: 3, approved_speakers: 5 };
+    const progress = vi.fn()
+      .mockResolvedValueOnce(snapshot)
+      .mockRejectedValueOnce(new ApiError({ status: 0, code: 'network_error', description: 'Network interrupted' }))
+      .mockResolvedValueOnce({ ...snapshot, checked_in_attendees: 40 });
+    mocks.apiFetch.mockImplementation((url, options) => url === progressUrl ? progress() : otherFetch(url, options));
+    mocks.loadPack.mockResolvedValue({ summary: { eventId: event.id, totalEntries: 1 } });
+    mocks.verify.mockResolvedValue({ kind: 'verified', response });
+    post.mockRejectedValueOnce(new ApiError({ status: 502, code: 'http_502', description: 'Gateway' }));
+
+    await act(async () => { openPage(); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Express' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Scan QR with camera/i })); });
+    await act(async () => mocks.decode(payload));
+    expect(screen.getByText('Offline mode')).toBeInTheDocument();
+    expect(mocks.verify).toHaveBeenCalledTimes(1);
+    expect(navigator.onLine).toBe(true);
+
+    const progressPanel = within(screen.getByRole('progressbar').parentElement!);
+    await act(async () => { await vi.advanceTimersByTimeAsync(18_000); });
+    expect(progressPanel.getByRole('status')).toHaveTextContent('Offline');
+    expect(progressPanel.getByText(/Checked in: 39\/120 guests/)).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(36_000); });
+    expect(progressPanel.getByText(/Checked in: 40\/120 guests/)).toBeInTheDocument();
+    expect(progressPanel.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByText('Offline mode')).toBeInTheDocument();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(mocks.sync).not.toHaveBeenCalled();
+  });
+
+  it('refreshes the selected event history and progress as soon as a guest receipt is confirmed', async () => {
+    vi.useFakeTimers();
+    const historyUrl = '/api/v1/admin/events/event-1/check-ins';
+    const progressUrl = historyUrl + '/progress';
+    const getCount = (url: string) => mocks.apiFetch.mock.calls.filter(([path, options]) => path === url && options?.method !== 'POST').length;
+    let confirmReceipt!: (receipt: typeof response) => void;
+    const guestReceipt = new Promise<typeof response>((resolve) => { confirmReceipt = resolve; });
+
+    function GuestReceiptPage() {
+      const model = useAdminCheckIn();
+      const eventId = model.selectedEventId;
+      return (
+        <>
+          <button onClick={() => { void guestReceipt.then(() => model.refreshAfterOnlineReceipt(eventId)); }}>
+            Check in guest
+          </button>
+          <AdminCheckInView model={model} />
+        </>
+      );
+    }
+
+    await act(async () => {
+      render(<MemoryRouter initialEntries={['/admin/check-in?event_id=event-1']}><GuestReceiptPage /></MemoryRouter>);
+    });
+    const historyBefore = getCount(historyUrl);
+    const checkedAt = Date.now();
+    expect(historyBefore).toBeGreaterThan(0);
+    expect(getCount(progressUrl)).toBe(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check in guest' }));
+    expect(getCount(historyUrl)).toBe(historyBefore);
+    expect(getCount(progressUrl)).toBe(1);
+    await act(async () => confirmReceipt(response));
+
+    expect(getCount(historyUrl)).toBe(historyBefore + 1);
+    expect(getCount(progressUrl)).toBe(2);
+    expect(Date.now()).toBe(checkedAt);
+  });
+
   it('resumes decoding after retry succeeds without reacquiring the camera', async () => {
     post.mockRejectedValueOnce(new ApiError({ status: 504, code: 'http_504', description: 'Timeout' }));
     await openExpress();
@@ -318,5 +435,130 @@ describe('check-in at the gate', () => {
     expect(input).toHaveValue('');
     expect(screen.getByText('0/20')).toBeInTheDocument();
     Reflect.deleteProperty(navigator, 'clipboard');
+  });
+});
+
+describe('guest search at the check-in desk', () => {
+  const searchPath = '/api/v1/admin/events/event-1/check-in/guests';
+  const admitPath = '/api/v1/admin/events/event-1/check-in/participations/guest-1';
+  const historyPath = '/api/v1/admin/events/event-1/check-ins';
+  const guest = { id: 'guest-1', name: 'Đặng Guest', email: 'guest@example.test', type: 'attendee', status: 'registered', checked_in_at: null, eligible: true };
+  const pending = { ...guest, id: 'guest-2', name: 'Pending Guest', email: 'pending@example.test', type: 'speaker', status: 'pending', eligible: false };
+  const checked = { ...guest, id: 'guest-3', name: 'Checked Guest', email: 'checked@example.test', checked_in_at: event.starts_at, eligible: false };
+
+  function setupSearch() {
+    const defaultFetch = mocks.apiFetch.getMockImplementation()!;
+    const search = vi.fn().mockResolvedValue({ data: [guest, pending, checked] });
+    const admit = vi.fn().mockResolvedValue({
+      ...response,
+      participant: { name: guest.name, type: guest.type },
+      check_in: { ...response.check_in, method: 'manual_search' },
+    });
+    const history = vi.fn(defaultFetch);
+    mocks.apiFetch.mockImplementation((url, options) => {
+      if (url === searchPath) return search(options.query.q);
+      if (url === admitPath) return admit(options);
+      if (url === historyPath) return history(url, options);
+      return defaultFetch(url, options);
+    });
+    return { search, admit, history };
+  }
+
+  it('debounces trimmed name or email and shows check-in only for eligible guests', async () => {
+    const { search, admit, history } = setupSearch();
+    openPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Express' }));
+    const input = screen.getByRole('searchbox', { name: 'Name or email' });
+    fireEvent.change(input, { target: { value: 'd' } });
+    expect(screen.getByText('Enter at least 2 characters.')).toBeVisible();
+    expect(search).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: 'da' } });
+    fireEvent.change(input, { target: { value: '  dang  ' } });
+    expect(search).not.toHaveBeenCalled();
+    await screen.findByText(guest.email);
+    expect(search).toHaveBeenCalledExactlyOnceWith('dang');
+    const matches = within(screen.getByRole('list', { name: 'Matching guests' }));
+    expect(matches.getByText('Speaker')).toBeVisible();
+    expect(matches.getByText('Proposal pending review')).toBeVisible();
+    expect(matches.getByText(/Checked in at/)).toBeVisible();
+    const historyBeforeAdmission = history.mock.calls.length;
+    history.mockResolvedValue({
+      data: [{
+        ...response.check_in,
+        method: 'manual_search',
+        ticket_id: response.ticket_id,
+        participant: { name: guest.name, type: guest.type },
+      }],
+      meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+      summary: { checked_in_total: 1, checked_in_attendees: 1, checked_in_speakers: 0 },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Check in Đặng Guest' }));
+    expect(admit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ method: 'POST', retryOnTransient: false }));
+    expect(await screen.findByText(/Đặng Guest checked in at/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /^Check in / })).not.toBeInTheDocument();
+    expect(vibrate).toHaveBeenCalledWith(60);
+    expect(history.mock.calls.length).toBeGreaterThan(historyBeforeAdmission);
+    const historyRegion = within(screen.getByRole('region', { name: 'Check-in history' }));
+    expect(await historyRegion.findByText('Guest search · Staff')).toBeVisible();
+  });
+
+  it('disables an ineligible guest immediately and refreshes the results', async () => {
+    const { admit, search } = setupSearch();
+    admit.mockRejectedValueOnce(new ApiError({ status: 409, code: 'participation_ineligible', description: 'Ineligible' }));
+    search.mockResolvedValueOnce({ data: [guest, pending] })
+      .mockResolvedValueOnce({ data: [{ ...guest, eligible: false, status: 'revoked' }] });
+    openPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Express' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Name or email' }), { target: { value: guest.email } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Check in Đặng Guest' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/eligible/i);
+    expect(screen.queryByRole('button', { name: 'Check in Đặng Guest' })).not.toBeInTheDocument();
+    expect(screen.getByText(pending.email)).toBeVisible();
+    await waitFor(() => expect(search).toHaveBeenCalledTimes(2));
+    expect(search).toHaveBeenLastCalledWith(guest.email);
+    expect(await screen.findByText('Revoked')).toBeVisible();
+    expect(screen.queryByText(pending.email)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Check in Đặng Guest' })).not.toBeInTheDocument();
+    expect(vibrate).toHaveBeenCalledWith([110, 60, 110]);
+  });
+
+  it.each([
+    { scenario: 'a network failure', error: new ApiError({ status: 0, code: 'network_error', description: 'Connection failed' }) },
+    { scenario: 'an interrupted response body', error: new TypeError('Response body interrupted') },
+  ])('lets the desk retry the same guest after $scenario', async ({ error }) => {
+    const { admit, search } = setupSearch();
+    admit.mockRejectedValueOnce(error);
+    openPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Express' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Name or email' }), { target: { value: guest.email } });
+    const button = await screen.findByRole('button', { name: 'Check in Đặng Guest' });
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/result not confirmed/i);
+    expect(button).toBeEnabled();
+    expect(search).toHaveBeenCalledTimes(1);
+    fireEvent.click(button);
+    expect(await screen.findByText(/Đặng Guest checked in at/)).toBeVisible();
+    expect(admit).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses the same guest search in the mobile drawer and hides results offline', async () => {
+    const { search, admit } = setupSearch();
+    vi.stubGlobal('innerWidth', 390);
+    openPage();
+    fireEvent.click(await screen.findByRole('button', { name: /enter ticket code.*find guest/i }));
+    const input = await screen.findByRole('searchbox', { name: 'Name or email' });
+    const drawer = within(input.closest('dialog')!);
+    expect(input).toHaveClass('min-h-control-lg');
+    expect(drawer.getByRole('button', { name: 'Paste' })).toHaveClass('min-h-control-lg');
+    expect(drawer.getByRole('button', { name: 'Clear' })).toHaveClass('min-h-control-lg');
+    fireEvent.change(input, { target: { value: 'dang' } });
+    await screen.findByText(guest.email);
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    fireEvent(window, new Event('offline'));
+    expect(await screen.findByText('Guest search needs a connection.')).toBeVisible();
+    expect(screen.queryByText(guest.email)).not.toBeInTheDocument();
+    expect(screen.getByRole('searchbox', { name: 'Name or email' })).toBeDisabled();
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(admit).not.toHaveBeenCalled();
   });
 });

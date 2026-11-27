@@ -20,7 +20,9 @@ use event_platform::{
     settings::{AppSettings, BucketRule},
 };
 use loco_rs::testing::prelude::*;
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Statement, TransactionTrait,
+};
 use serde_json::{json, Value};
 use serial_test::serial;
 use uuid::Uuid;
@@ -556,6 +558,69 @@ async fn shared_nat_100_users_complete_bootstrap_and_login_while_bruteforce_and_
         )
         .await;
         assert_eq!(ok_login.status_code(), 200, "{}", ok_login.text());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn check_in_guest_search_rejects_invalid_ids_without_event_lock_and_shares_ticket_rate_limit()
+{
+    request::<App, _, _>(|request, ctx| async move {
+        overwrite_rate_limits(&ctx, |rl| {
+            rl.enabled = true;
+            rl.check_in_invalid = BucketRule::new(10, 2);
+        });
+
+        let admin = create_admin(&ctx, "guest-rl-admin@example.test").await;
+        let token = login(&request, &admin.email, TEST_PASSWORD).await;
+        let event_pid = insert_event(&ctx, admin.id, "published", &[]).await;
+        let event = crate::support::row(&ctx, &event_pid).await;
+        let base = format!("/api/v1/admin/events/{event_pid}");
+        let missing = format!("{base}/check-in/participations/{}", Uuid::new_v4());
+
+        let malformed = request
+            .post(&format!("{base}/check-in/participations/invalid"))
+            .with_session(&token)
+            .await;
+        assert_eq!(malformed.status_code(), 400, "{}", malformed.text());
+
+        let tx = ctx.db.begin().await.unwrap();
+        tx.query_one_raw(Statement::from_sql_and_values(
+            ctx.db.get_database_backend(),
+            "SELECT id FROM events WHERE id = $1 FOR UPDATE",
+            [event.id.into()],
+        ))
+        .await
+        .unwrap()
+        .expect("event row locked");
+        let unlocked = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            request.post(&missing).with_session(&token).await
+        })
+        .await;
+        tx.rollback().await.unwrap();
+        let absent =
+            unlocked.expect("unknown participation should return while the event is locked");
+        assert_eq!(absent.status_code(), 404, "{}", absent.text());
+
+        let blocked_ticket = request
+            .post(&format!("{base}/check-ins"))
+            .with_session(&token)
+            .json(&json!({ "method": "manual", "ticket_id": "FFFFFFFFFFFFFFFFFFFF" }))
+            .await;
+        assert_eq!(
+            blocked_ticket.status_code(),
+            429,
+            "{}",
+            blocked_ticket.text()
+        );
+        let blocked_participation = request.post(&missing).with_session(&token).await;
+        assert_eq!(
+            blocked_participation.status_code(),
+            429,
+            "{}",
+            blocked_participation.text()
+        );
     })
     .await;
 }

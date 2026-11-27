@@ -72,6 +72,7 @@ const ADMIN_AUDIT_ACTIONS: ReadonlyArray<{
   { value: "topic_request.moderated", label: "Topic request moderated" },
   { value: "qa.moderated", label: "Q&A moderated" },
   { value: "venue_map.updated", label: "Venue map updated" },
+  { value: "check_in.recorded", label: "Check-in recorded" },
   {
     value: "policy.email_ownership_updated",
     label: "Email ownership policy updated",

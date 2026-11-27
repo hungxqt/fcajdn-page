@@ -101,9 +101,11 @@ Additional guards in `plan`:
 - unknown/empty last SHA → full deploy;
 - the target must be reachable from `main`.
 
-Changes to `deploy/` (nginx, postgres images, compose, `release.sh`) are synced to the host on the next
-app deploy, but **infra images (`event-platform-postgres`, `event-platform-proxy`) are not rebuilt by
-CI**. Use `deploy/remote-deploy.sh --with-infra` for those (§7).
+Changes to `deploy/` are synced to the host on the next app deploy. On each CI deploy,
+`deploy/ci/ec2-apply.sh` builds the proxy image on EC2 from the synced `deploy/nginx` before calling
+`deploy/release.sh --no-build`. The release reuses the existing custom Postgres image and still
+replays the synced `deploy/postgres/harden.sql`. With MinIO storage, the release runs the
+`minio-init` Compose service again.
 
 ## 4. Triggers
 
@@ -167,11 +169,14 @@ Actions → Deploy → Run workflow, `maintenance = true`. See `docs/runbooks/re
 
 **Curated-registration release (Phase 1 wipe + Phase 2 contraction):** merging it to `main` auto-triggers this workflow, and `release.sh` fails closed for `m20261120_123145_curated_registration_phase1` and `m20261122_141653_curated_registration_phase2_contract` without `--maintenance` (expected red run, nothing is stopped or migrated). The production cutover is manual with `maintenance = true` after a verified backup, with `EVENT_DATA_WIPE_CONFIRM=yes` set in the host env file for that one release: `docs/runbooks/release.md` §4 and `docs/improvements/curated-registration/release-checklist.md`. Rollback is restore from backup; down migrations are forward-only.
 
-**Rollback (code only)**: Run workflow with `ref = <previous good SHA>`. The image is reused from
-ECR and nothing is rebuilt. Schema rollbacks still follow `docs/runbooks/release.md` §3.2.
+**Rollback (code only)**: Run workflow with `ref = <previous good SHA>`. The app image is reused
+from ECR when available, and EC2 builds the proxy from that ref's synced files. Schema rollbacks
+still follow `docs/runbooks/release.md` §3.2.
 
-**Infra image changes** (`deploy/nginx`, `deploy/postgres`): `deploy/remote-deploy.sh --with-infra`
-from a workstation (manual path, unchanged).
+**Infra image changes**: Use `deploy/remote-deploy.sh --with-infra` from a workstation for changes
+that require rebuilding the custom Postgres image. The flag builds and transfers both the
+Postgres and proxy images, so it also ships a rebuilt proxy when deploying nginx changes through
+the manual path.
 
 **Direct operator SSH access (`fcaj-dn` host, env updates & live inspection):**
 ```bash
@@ -196,4 +201,4 @@ then `sudo systemctl restart amazon-ssm-agent` on the host.
   add `reproducible-containers/buildkit-cache-dance` or a self-hosted/larger runner.
 - A deploy restarts containers on a single host. It is zero-downtime only for backward-compatible migrations,
   same as manual `release.sh`.
-- Infra images are not built by CI (§7).
+- CI deploys rely on a prebuilt custom Postgres image (§7).

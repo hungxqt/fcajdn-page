@@ -61,6 +61,7 @@ export function formatCheckInMethodLabel(method: string | null | undefined): str
   if (!method) return null;
   if (method === 'qr') return 'QR';
   if (method === 'manual') return 'Manual';
+  if (method === 'manual_search') return 'Guest search';
   return method;
 }
 

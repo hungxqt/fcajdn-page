@@ -2,4 +2,4 @@
 import type { CheckInActorView } from "./CheckInActorView";
 import type { CheckInParticipantView } from "./CheckInParticipantView";
 
-export type CheckInHistoryItemView = { id: string, ticket_id: string, participant: CheckInParticipantView, checked_in_at: string, method: 'qr' | 'manual', checked_in_by: CheckInActorView, };
+export type CheckInHistoryItemView = { id: string, ticket_id: string, participant: CheckInParticipantView, checked_in_at: string, method: 'qr' | 'manual' | 'manual_search', checked_in_by: CheckInActorView, };

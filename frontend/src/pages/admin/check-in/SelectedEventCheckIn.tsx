@@ -20,9 +20,11 @@ import { Pagination } from '../../../components/ui/Pagination';
 import { Toggle } from '../../../components/ui/Toggle';
 import { CheckInResult } from '../../../components/check-in/CheckInResult';
 import { QrScannerPanel } from '../../../components/check-in/QrScannerPanel';
-import { eventStatusBadgeTone, eventStatusLabel, formatDateRange, formatEventDateTime } from '../../../lib/format';
+import { eventStatusBadgeTone, eventStatusLabel, formatCheckInMethodLabel, formatDateRange, formatEventDateTime } from '../../../lib/format';
 import { formatTicketId, participationRoleLabel } from '../../../lib/tickets';
 import type { ViewerParticipationType } from '../../../types/api';
+import { GuestSearchPanel } from './GuestSearchPanel';
+import { CheckInProgress } from './CheckInProgress';
 import { ManualEntryPanel } from './ManualEntryPanel';
 import type { AdminCheckInModel } from './useAdminCheckIn';
 
@@ -84,6 +86,7 @@ export function SelectedEventCheckIn({ model }: { model: AdminCheckInModel }) {
             ) : null}
           </div>
           {scanMode === 'standard' ? <p className="ui-m-0 ui-text-sm text-text-muted max-sm:sr-only">Each scan pauses so you can review the result before continuing.</p> : null}
+          {model.selectedEventId === selectedEvent.id ? <CheckInProgress key={`progress-${selectedEvent.id}`} eventId={selectedEvent.id} revision={model.progressRevision} browserOffline={browserOffline} /> : null}
           <QrScannerPanel
             key={selectedEvent.id}
             enabled={!availability.hardBlocked}
@@ -110,7 +113,11 @@ export function SelectedEventCheckIn({ model }: { model: AdminCheckInModel }) {
             <li key={`${entry.check_in.id}-${index}`}>{entry.result === 'checked_in' ? `${entry.participant.name} checked in` : `${entry.participant.name} was already checked in`} at {formatEventDateTime(entry.check_in.checked_in_at)}</li>
           ))}
         </ol>
-        <ManualEntryPanel model={model} />
+        <ManualEntryPanel model={model}>
+          {model.selectedEventId === selectedEvent.id ? (
+            <GuestSearchPanel key={`${selectedEvent.id}:${isOffline}`} eventId={selectedEvent.id} model={model} />
+          ) : null}
+        </ManualEntryPanel>
       </div>
 
       <div className="ui-flex min-w-0 ui-flex-col ui-gap-6 md:col-span-4 lg:col-span-7">
@@ -262,7 +269,7 @@ export function SelectedEventCheckIn({ model }: { model: AdminCheckInModel }) {
               {history.data.map((item) => (
                 <article key={item.id} className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-3 border-x-0 border-t-0 border-b border-solid border-border-hairline py-4 last:border-b-0">
                   <div className="min-w-0"><div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2"><strong className="truncate text-text-strong" title={item.participant.name}>{item.participant.name}</strong><Badge tone="neutral">{participationRoleLabel(item.participant.type)}</Badge></div><code className="font-mono ui-text-sm tabular-nums text-text-muted">{formatTicketId(item.ticket_id)}</code></div>
-                  <div className="font-mono ui-text-sm tabular-nums text-text-muted md:text-right"><div>{formatEventDateTime(item.checked_in_at)}</div><div>{item.method === 'qr' ? 'QR code' : 'Ticket code'} · {item.checked_in_by.name}</div></div>
+                  <div className="font-mono ui-text-sm tabular-nums text-text-muted md:text-right"><div>{formatEventDateTime(item.checked_in_at)}</div><div>{item.method === 'manual_search' ? formatCheckInMethodLabel(item.method) : item.method === 'qr' ? 'QR code' : 'Ticket code'} · {item.checked_in_by.name}</div></div>
                 </article>
               ))}
             </div>

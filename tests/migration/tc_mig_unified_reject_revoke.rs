@@ -375,9 +375,10 @@ async fn tc_unified_reject_revoke_backfill_constraints_and_roundtrip() {
 
         let mut guard = DbCleanupGuard::new(admin_url.clone(), PARITY_DB);
         let fresh = create_fresh_db(&admin_url, PARITY_DB).await;
-        Migrator::up(&fresh, None)
+        // Later migrations change the same constraints, so compare at the same migration step.
+        Migrator::up(&fresh, Some(idx as u32 + 1))
             .await
-            .expect("fresh full migrate up");
+            .expect("fresh migrate up through unified_reject_and_revoke_lifecycle");
         assert_eq!(
             after,
             local_schema_sigs(&fresh).await,

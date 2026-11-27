@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
@@ -324,8 +324,8 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
     fireEvent.change(input, { target: { value: '00129C10BD63E08452AC' } });
     fireEvent.submit(input.closest('form')!);
 
-    expect(await screen.findByText('Checked in')).toBeInTheDocument();
-    expect(within(screen.getByRole('status')).getByText(/12\/20\/2026, 08:15 AM/)).toBeInTheDocument();
+    const duplicateHeading = await screen.findByRole('heading', { name: 'Checked in' });
+    expect(duplicateHeading.closest('section')).toHaveTextContent(/12\/20\/2026, 08:15 AM/);
 
     // Unknown / wrong-event ticket shows generic error without leaking another event/person
     fireEvent.change(input, { target: { value: 'FFFF-FFFF-FFFF-FFFF-FFFF' } });

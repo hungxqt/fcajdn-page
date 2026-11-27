@@ -30,8 +30,9 @@ use event_platform::{
         },
         certificates::{CertificateOwnerView, CertificatePublicView},
         check_ins::{
-            CheckInActorView, CheckInHistoryItemView, CheckInHistoryResponse, CheckInPackEntryView,
-            CheckInPackEventView, CheckInPackResponse, CheckInParticipantView, CheckInReceiptView,
+            CheckInActorView, CheckInGuestView, CheckInGuestsResponse, CheckInHistoryItemView,
+            CheckInHistoryResponse, CheckInPackEntryView, CheckInPackEventView,
+            CheckInPackResponse, CheckInParticipantView, CheckInProgressView, CheckInReceiptView,
             CheckInResponseView, CheckInSummaryView, SyncCheckInItemView, SyncCheckInsResponse,
         },
         common::{CursorListResponse, CursorPageMeta, ListMeta, ListResponse, PageMeta},
@@ -289,9 +290,12 @@ fn export_bindings() {
     export_type::<CheckInActorView>(&cfg, &mut expected_files);
     export_type::<CheckInReceiptView>(&cfg, &mut expected_files);
     export_type::<CheckInResponseView>(&cfg, &mut expected_files);
+    export_type::<CheckInGuestView>(&cfg, &mut expected_files);
+    export_type::<CheckInGuestsResponse>(&cfg, &mut expected_files);
     export_type::<CheckInHistoryItemView>(&cfg, &mut expected_files);
     export_type::<CheckInSummaryView>(&cfg, &mut expected_files);
     export_type::<CheckInHistoryResponse>(&cfg, &mut expected_files);
+    export_type::<CheckInProgressView>(&cfg, &mut expected_files);
     export_type::<CheckInPackEventView>(&cfg, &mut expected_files);
     export_type::<CheckInPackEntryView>(&cfg, &mut expected_files);
     export_type::<CheckInPackResponse>(&cfg, &mut expected_files);
