@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { Copy, Edit3, Globe, QrCode, Trash2, XCircle } from "lucide-react";
 import { Alert } from "../ui/Alert";
-import { buttonVariants, Button } from "../ui/Button";
+import { Button } from "../ui/Button";
 import { Badge, Card } from "../ui/Card";
 import {
   eventStatusBadgeTone,
@@ -29,11 +29,11 @@ export function AdminEventHeaderStats({
   return (
     <Card>
       <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-4">
-        <div>
+        <div className="min-w-0 wrap-anywhere">
           <Badge tone={eventStatusBadgeTone(event.status)}>
             {eventStatusLabel(event.status)}
           </Badge>
-          <h1 className="ui-m-0 pt-3 break-words text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-5xl">
+          <h1 className="ui-m-0 pt-3 text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-5xl">
             {event.title}
           </h1>
           <div className="ui-mt-2 text-sm text-text-muted tabular-nums">
@@ -45,22 +45,20 @@ export function AdminEventHeaderStats({
         </div>
 
         <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-          <Link
-            to={`/admin/check-in?event_id=${encodeURIComponent(event.id)}`}
-            className={buttonVariants({ variant: "secondary", size: "sm" })}
-          >
-            <QrCode size={14} aria-hidden="true" /> Check-in
-          </Link>
+          <Button asChild variant="outline" size="sm">
+            <Link to={`/admin/check-in?event_id=${encodeURIComponent(event.id)}`}>
+              <QrCode size={14} aria-hidden="true" /> Check-in
+            </Link>
+          </Button>
           <Button variant="outline" size="sm" onClick={(e) => onOpenClone(e.currentTarget)}>
             <Copy size={14} aria-hidden="true" /> Duplicate event
           </Button>
           {event.status === "draft" || event.status === "published" ? (
-            <Link
-              to={`/admin/events/${event.id}/edit`}
-              className={buttonVariants({ variant: "outline", size: "sm" })}
-            >
-              <Edit3 size={14} aria-hidden="true" /> Edit
-            </Link>
+            <Button asChild variant="outline" size="sm">
+              <Link to={`/admin/events/${event.id}/edit`}>
+                <Edit3 size={14} aria-hidden="true" /> Edit
+              </Link>
+            </Button>
           ) : null}
           {event.status === "draft" ? (
             <Button size="lg" onClick={onOpenPublish}><Globe size={14} aria-hidden="true" /> Publish</Button>
@@ -78,14 +76,29 @@ export function AdminEventHeaderStats({
 
       <div className="ui-mt-6 grid grid-cols-2 ui-gap-4 lg:grid-cols-4">
         {[
-          ["Pending applications", attendeeSummary?.pending ?? 0],
-          ["Confirmed attendees", `${event.registered_count ?? 0} / ${event.capacity} target`],
-          ["Approved speakers", `${event.approved_speaker_count}${event.max_speakers ? ` / ${event.max_speakers}` : ""}`],
-          ["Speaker applications", event.speaker_application_window.enabled ? event.speaker_application_window.is_open ? "Open" : "Closed" : "Off"],
-        ].map(([label, value]) => (
-          <div key={label} className="ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-5">
+          { label: "Pending applications", value: attendeeSummary?.pending ?? 0 },
+          {
+            label: "Confirmed attendees",
+            value: `${event.registered_count ?? 0} / ${event.capacity}`,
+            caption: "target",
+          },
+          {
+            label: "Approved speakers",
+            value: `${event.approved_speaker_count}${event.max_speakers ? ` / ${event.max_speakers}` : ""}`,
+          },
+          {
+            label: "Speaker applications",
+            value: event.speaker_application_window.enabled
+              ? event.speaker_application_window.is_open ? "Open" : "Closed"
+              : "Off",
+          },
+        ].map(({ label, value, caption }) => (
+          <div key={label} className="ui-flex-col ui-gap-2 min-w-0 wrap-anywhere rounded-md border border-solid border-border-hairline bg-surface-muted p-4 sm:p-5">
             <div className="text-xs font-medium uppercase tracking-wider text-text-muted">{label}</div>
-            <div className="whitespace-nowrap text-2xl font-semibold text-text-strong tabular-nums">{value}</div>
+            <div>
+              <span className="block text-xl font-semibold leading-heading text-text-strong tabular-nums sm:text-2xl">{value}</span>
+              {caption ? <span className="block text-xs text-text-muted">{caption}</span> : null}
+            </div>
           </div>
         ))}
       </div>

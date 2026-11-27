@@ -31,7 +31,7 @@ export function RegistrationOverview({ controller: c, derived: d }: {
             {registration.has_checked_in ? <Badge tone="ink">Checked in</Badge> : null}
             {registration.active_restriction?.status === 'active' ? <Badge tone="destructive">Self-service restricted</Badge> : null}
           </div>
-          <h1 className="page-title page-title-sm">Attendance application: {registration.event.title}</h1>
+          <h1 className="page-title page-title-sm wrap-anywhere">Attendance application: {registration.event.title}</h1>
           <div className="flex flex-wrap gap-4 text-xs text-muted tabular-nums">
             <span>Submitted: {formatEventDateTime(registration.applied_at)}</span>
             {d.livePendingAge ? <span>Time pending review: {d.livePendingAge}</span> : null}
@@ -66,8 +66,17 @@ export function RegistrationOverview({ controller: c, derived: d }: {
         <Card>
           <h2 className="card-subtitle">Applicant details</h2>
           <div className="flex flex-col gap-2 text-sm">
-            <div className="flex items-center gap-2 flex-wrap"><UserIcon size={15} /><span className="font-medium">{registration.applicant.name}</span><Badge tone={registration.applicant.status === 'active' ? 'ink' : 'destructive'}>{registration.applicant.status === 'active' ? 'Active' : 'Suspended'}</Badge></div>
-            <div className="flex items-center gap-2 text-muted"><Mail size={15} /><span>{registration.applicant.email}</span></div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <UserIcon size={15} className="shrink-0" />
+                <span className="min-w-0 wrap-anywhere font-medium">{registration.applicant.name}</span>
+              </div>
+              <Badge tone={registration.applicant.status === 'active' ? 'ink' : 'destructive'}>{registration.applicant.status === 'active' ? 'Active' : 'Suspended'}</Badge>
+            </div>
+            <div className="flex items-center gap-2 text-muted">
+              <Mail size={15} className="shrink-0" />
+              <span className="min-w-0 wrap-anywhere">{registration.applicant.email}</span>
+            </div>
             <ApplicantProfileSummary applicant={registration.applicant} />
             <ApplicantAttendanceBadge applicantId={registration.applicant.id} attendance={registration.applicant_attendance} />
           </div>

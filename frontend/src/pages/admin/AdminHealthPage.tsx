@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, CheckCircle2, RotateCw } from "lucide-react";
 import { Alert } from "../../components/ui/Alert";
-import { buttonVariants, Button } from "../../components/ui/Button";
+import { Button } from "../../components/ui/Button";
 import { Badge, Card } from "../../components/ui/Card";
 import { LoadingState } from "../../components/ui/Feedback";
 import { getAdminOpsHealth } from "../../lib/api";
@@ -397,15 +397,9 @@ export function AdminHealthPage() {
                 tone="destructive"
                 title={meta.title}
                 action={
-                  <Link
-                    to={meta.linkTo}
-                    className={buttonVariants({
-                      variant: "outline",
-                      size: "sm",
-                    })}
-                  >
-                    {meta.linkLabel}
-                  </Link>
+                  <Button asChild variant="outline" size="sm">
+                    <Link to={meta.linkTo}>{meta.linkLabel}</Link>
+                  </Button>
                 }
               >
                 <div>{meta.description}</div>

@@ -107,7 +107,7 @@ export function EventChooser({ model }: { model: AdminCheckInModel }) {
                   <span className="ui-flex min-w-0 ui-flex-1 ui-items-center ui-gap-3">
                     <CalendarDays className="size-6 shrink-0 text-text-muted" aria-hidden="true" />
                     <span className="min-w-0">
-                      <span className="block truncate ui-font-semibold text-text-strong" title={event.title}>{event.title}</span>
+                      <span className="block wrap-anywhere ui-font-semibold text-text-strong" title={event.title}>{event.title}</span>
                       <span className="block font-mono ui-text-xs tabular-nums text-text-muted">{formatDateRange(event.starts_at, event.ends_at)}</span>
                     </span>
                   </span>

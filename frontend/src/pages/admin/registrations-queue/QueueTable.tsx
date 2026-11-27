@@ -133,7 +133,23 @@ export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
                   </label>
                 </div>
               ) : null}
-              <button type="button" className="ui-w-full border-0 bg-transparent p-0 text-left outline-hidden focus-visible:shadow-focus" onClick={() => openRow(item)}><div className="ui-flex ui-items-start ui-justify-between ui-gap-3"><div><strong className="text-text-strong">{item.applicant.name}</strong><div className="ui-mt-2 text-sm text-text-muted">{item.event.title}</div></div><ChevronRight className="size-ext-16 shrink-0" aria-hidden="true" /></div><div className="ui-mt-3 ui-flex ui-flex-wrap ui-items-center ui-gap-2"><StatusBadge status={item.status} effectiveStatus={item.effective_status} /><span className="font-mono text-xs text-text-muted">{formatEventDateTime(item.applied_at)}</span></div></button>
+              <button
+                type="button"
+                className="ui-w-full border-0 bg-transparent p-0 text-left outline-hidden focus-visible:shadow-focus"
+                onClick={() => openRow(item)}
+              >
+                <div className="ui-flex ui-items-start ui-justify-between ui-gap-3">
+                  <div className="min-w-0 wrap-anywhere">
+                    <strong className="text-text-strong">{item.applicant.name}</strong>
+                    <div className="ui-mt-2 text-sm text-text-muted">{item.event.title}</div>
+                  </div>
+                  <ChevronRight className="size-ext-16 shrink-0" aria-hidden="true" />
+                </div>
+                <div className="ui-mt-3 ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+                  <StatusBadge status={item.status} effectiveStatus={item.effective_status} />
+                  <span className="font-mono text-xs text-text-muted">{formatEventDateTime(item.applied_at)}</span>
+                </div>
+              </button>
               <div className="ui-mt-3 ui-flex ui-flex-wrap ui-gap-2">{item.status === 'pending' && item.event.status === 'published' && actionFor(item) ? <Button size="lg" aria-label="Quick approve" disabled={!actionFor(item)} onClick={actionFor(item)}>Approve</Button> : null}<Button size="lg" variant="outline" onClick={() => navigate(`/admin/registrations/${item.id}`)}>Review</Button></div>
             </article>
           );

@@ -640,7 +640,8 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText('Pending applications')).toBeInTheDocument();
-    expect(screen.getByText('49 / 50 target')).toBeInTheDocument();
+    expect(screen.getByText('49 / 50')).toBeInTheDocument();
+    expect(screen.getByText('target')).toBeInTheDocument();
     expect(screen.getByText('Pending review (3)')).toBeInTheDocument();
     eventDetail.unmount();
 
