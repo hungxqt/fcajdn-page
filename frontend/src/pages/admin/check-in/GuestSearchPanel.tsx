@@ -9,6 +9,7 @@ import { formatEventDateTime, registrationStatusLabel, speakerApplicationStatusL
 import { participationRoleLabel } from '../../../lib/tickets';
 import type { CheckInGuestView } from '../../../types/generated/CheckInGuestView';
 import type { CheckInGuestsResponse } from '../../../types/generated/CheckInGuestsResponse';
+import { ParticipantName } from './ParticipantName';
 import type { AdminCheckInModel } from './useAdminCheckIn';
 
 type SearchResult = { query: string } & ({ guests: CheckInGuestView[] } | { error: string });
@@ -22,7 +23,7 @@ const FEEDBACK_STYLE = {
 };
 
 export function GuestSearchPanel({ eventId, model }: { eventId: string; model: AdminCheckInModel }) {
-  const { isOffline, submitting, submitGuest } = model;
+  const { isGlobalAdmin, isOffline, submitting, submitGuest } = model;
   const headingId = useId();
   const inputId = useId();
   const hintId = useId();
@@ -109,7 +110,7 @@ export function GuestSearchPanel({ eventId, model }: { eventId: string; model: A
   const FeedbackIcon = feedbackStyle?.icon;
 
   return (
-    <section aria-labelledby={headingId} className="ui-flex min-w-0 ui-flex-col ui-gap-3 border-t border-solid border-border-hairline pt-4">
+    <section aria-labelledby={headingId} className="ui-flex min-w-0 ui-flex-col ui-gap-3 border-x-0 border-b-0 border-t border-solid border-border-hairline pt-4">
       <h3 id={headingId} className="ui-m-0 text-lg ui-font-semibold text-text-strong">Find guest</h3>
       <div className="ui-flex ui-flex-col ui-gap-2">
         <label htmlFor={inputId} className="ui-text-sm ui-font-medium text-text-strong">Name or email</label>
@@ -147,11 +148,11 @@ export function GuestSearchPanel({ eventId, model }: { eventId: string; model: A
         </div>
       ) : null}
       {guests.length > 0 ? (
-        <ul aria-label="Matching guests" className="ui-m-0 ui-flex list-none ui-flex-col ui-gap-2 p-0 md:max-h-96 md:overflow-y-auto">
+        <ul role="list" aria-label="Matching guests" tabIndex={0} className="ui-m-0 flex max-h-80 list-none flex-col gap-2 overflow-y-auto p-0 focus-visible:shadow-focus">
           {guests.map((guest) => (
-            <li key={guest.id} className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3 rounded-md border border-solid border-border-hairline p-3">
+            <li key={guest.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-solid border-border-hairline p-2">
               <div className="min-w-0 ui-flex-1">
-                <div className="break-words ui-font-semibold text-text-strong">{guest.name}</div>
+                <ParticipantName name={guest.name} userId={isGlobalAdmin ? guest.user_id : undefined} />
                 <div className="break-all ui-text-sm text-text-muted">{guest.email}</div>
                 <div className="ui-mt-2 ui-flex ui-flex-wrap ui-items-center ui-gap-2">
                   <Badge tone="outline">{participationRoleLabel(guest.type)}</Badge>

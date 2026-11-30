@@ -68,7 +68,8 @@ function renderAccount() {
 }
 
 async function passwordForm(): Promise<HTMLFormElement> {
-  const button = await screen.findByRole('button', { name: 'Update password' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Change password' }));
+  const button = screen.getByRole('button', { name: 'Update password' });
   return button.closest('form') as HTMLFormElement;
 }
 

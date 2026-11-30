@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Download, KeyRound, Laptop, RefreshCw, Trash2 } from 'lucide-react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
@@ -24,6 +25,8 @@ import {
   type StepUpRequiredDetails,
 } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
+import { guardImeEnterSubmit } from '../../lib/formGuards';
+import { focusAccountSection, useAccountFormDisclosure } from '../account/accountFocus';
 import { StepUpModal } from '../account/StepUpModal';
 import {
   getPasskeyCapabilities,
@@ -39,6 +42,12 @@ import type {
 
 export function MyAccountSecurityExtensions() {
   const { user } = useAuth();
+  const { hash, key: locationKey } = useLocation();
+  const hasExportPassword = user?.has_password !== false;
+  const { open: passkeyOpen, setOpen: setPasskeyOpen, triggerRef: passkeyTriggerRef, panelRef: passkeyPanelRef } =
+    useAccountFormDisclosure(hash === '#passkey-nickname-input' ? locationKey : undefined);
+  const { open: exportOpen, setOpen: setExportOpen, triggerRef: exportTriggerRef, panelRef: exportPanelRef } =
+    useAccountFormDisclosure(hash === '#data-export-password' ? locationKey : undefined);
   const [stepUpState, setStepUpState] = useState<{
     details: StepUpRequiredDetails;
     pending:
@@ -58,7 +67,7 @@ export function MyAccountSecurityExtensions() {
   const [rpId, setRpId] = useState<string>('');
   const [userIdB64, setUserIdB64] = useState<string>('');
   const [passkeysLoading, setPasskeysLoading] = useState(true);
-  const [platformSupported, setPlatformSupported] = useState(false);
+  const [platformSupported, setPlatformSupported] = useState<boolean | null>(null);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [passkeyError, setPasskeyError] = useState<string | null>(null);
   const [passkeyMsg, setPasskeyMsg] = useState<string | null>(null);
@@ -131,6 +140,18 @@ export function MyAccountSecurityExtensions() {
     });
     return () => controller.abort();
   }, [loadPasskeys, loadSessions]);
+
+  const passkeyFragmentTarget = platformSupported === null ? null
+    : platformSupported ? '#passkey-nickname-input' : '#account-passkeys';
+  const fragmentTarget = hash === '#passkey-nickname-input' ? passkeyFragmentTarget
+    : hash === '#data-export-password' ? hasExportPassword ? hash : '#download-my-data'
+    : null;
+
+  useEffect(() => {
+    if (fragmentTarget && document.activeElement?.id !== fragmentTarget.slice(1)) {
+      focusAccountSection(fragmentTarget);
+    }
+  }, [fragmentTarget, locationKey]);
 
   const handleRenewSession = async () => {
     if (renewing) return;
@@ -216,7 +237,8 @@ export function MyAccountSecurityExtensions() {
     }
   };
 
-  const handleRegisterPasskey = async () => {
+  const handleRegisterPasskey = async (event: FormEvent) => {
+    event.preventDefault();
     if (passkeyBusy) return;
     await executeRegisterPasskey();
   };
@@ -281,7 +303,7 @@ export function MyAccountSecurityExtensions() {
     setExportSuccess(null);
     try {
       const snapshot = await exportMyPersonalData(
-        !afterStepUp && exportPassword ? { current_password: exportPassword } : {},
+        !afterStepUp && hasExportPassword && exportPassword ? { current_password: exportPassword } : {},
       );
       setExportPassword('');
       const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
@@ -338,47 +360,49 @@ export function MyAccountSecurityExtensions() {
         </div>
         {sessionMsg ? <Alert tone="success" className="mt-3">{sessionMsg}</Alert> : null}
         {sessionError ? <Alert tone="destructive" className="mt-3">{sessionError}</Alert> : null}
-        <div className="mt-4 ui-flex ui-flex-col ui-gap-3">
+        <div className="mt-4">
           {sessionsLoading ? (
             <LoadingState label="Loading active sessions..." />
           ) : sessions.length === 0 ? (
             <p className="ui-m-0 text-sm text-text-muted">No active sessions reported.</p>
           ) : (
-            sessions.map((session) => (
-              <Card compact key={session.id} className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
-                <div className="min-w-0">
-                  <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+            <ul role="list" aria-label="Active sessions" className="m-0 list-none p-0">
+              {sessions.map((session) => {
+                const device = session.device_label || 'Browser session';
+                const lastSeen = formatEventDateTime(session.last_seen_at);
+                const expires = formatEventDateTime(session.expires_at);
+                const details = `${session.auth_method} · Last seen ${lastSeen} · Expires ${expires}`;
+                return (
+                  <li key={session.id} className="flex min-h-control-lg items-center gap-2 border-x-0 border-t-0 border-b border-solid border-border-hairline py-1 last:border-b-0">
                     <Laptop className="size-ext-16 shrink-0" aria-hidden="true" />
-                    <strong className="text-text-strong">
-                      {session.device_label || 'Browser session'}
-                    </strong>
-                    {session.is_current ? <Badge tone="ink">This device</Badge> : null}
-                    <Badge tone="outline">{session.auth_method}</Badge>
-                  </div>
-                  <div className="text-xs text-text-subtle mt-1 tabular-nums">
-                    Last seen {formatEventDateTime(session.last_seen_at)} · Expires{' '}
-                    {formatEventDateTime(session.expires_at)}
-                  </div>
-                </div>
-                {!session.is_current ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="destructive-outline"
-                    disabled={revokingId === session.id}
-                    onClick={() => setConfirmRevokeSession(session)}
-                  >
-                    Revoke
-                  </Button>
-                ) : null}
-              </Card>
-            ))
+                    <div className="min-w-0 flex-1 truncate text-sm" title={`${device} · ${details}`}>
+                      <strong className="text-text-strong">{device}</strong>
+                      <span className="ms-2 text-xs text-text-subtle tabular-nums">{details}</span>
+                    </div>
+                    {session.is_current ? (
+                      <Badge tone="ink" className="shrink-0 whitespace-nowrap px-2 py-0">This device</Badge>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="destructive-outline"
+                        className="shrink-0"
+                        disabled={revokingId === session.id}
+                        onClick={() => setConfirmRevokeSession(session)}
+                      >
+                        Revoke
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </div>
       </Card>
 
       {/* WebAuthn Passkeys (F35) */}
-      <Card>
+      <Card id="account-passkeys">
         <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-3">
           <div>
             <h3 className="section-title [margin-bottom:var(--spacing-0-5)]">Passkeys</h3>
@@ -391,31 +415,39 @@ export function MyAccountSecurityExtensions() {
         {passkeyError ? <Alert tone="destructive" className="mt-3">{passkeyError}</Alert> : null}
 
         {platformSupported ? (
-          <div className="mt-4 ui-flex ui-flex-wrap ui-items-end ui-gap-3">
-            <div className="flex-1 min-w-48">
-              <TextInput
-                id="passkey-nickname-input"
-                label="Device nickname (optional)"
-                maxLength={80}
-                placeholder="e.g. Work laptop or YubiKey"
-                value={newNickname}
-                onChange={(e) => setNewNickname(e.target.value)}
-              />
-            </div>
+          <div className="mt-4">
             <Button
-              type="button"
-              loading={passkeyBusy}
-              onClick={() => void handleRegisterPasskey()}
+              ref={passkeyTriggerRef}
+              variant="outline"
+              disabled={passkeyBusy}
+              aria-expanded={passkeyOpen}
+              aria-controls="add-passkey-form"
+              onClick={() => setPasskeyOpen(!passkeyOpen)}
             >
               <KeyRound className="size-ext-16" aria-hidden="true" />
-              Create passkey
+              Add passkey
             </Button>
+            <div id="add-passkey-form" ref={passkeyPanelRef} hidden={!passkeyOpen} className="mt-4">
+              <form className="flex flex-wrap items-end gap-3" onSubmit={handleRegisterPasskey} onKeyDown={guardImeEnterSubmit}>
+                <div className="min-w-0 flex-1 basis-full sm:min-w-48 sm:basis-auto">
+                  <TextInput
+                    id="passkey-nickname-input"
+                    label="Device nickname (optional)"
+                    maxLength={80}
+                    placeholder="e.g. Work laptop or YubiKey"
+                    value={newNickname}
+                    onChange={(e) => setNewNickname(e.target.value)}
+                  />
+                </div>
+                <Button type="submit" loading={passkeyBusy}>Create passkey</Button>
+              </form>
+            </div>
           </div>
-        ) : (
+        ) : platformSupported === false ? (
           <Alert tone="info" className="mt-4">
             This browser or device does not advertise a platform passkey authenticator. Use two-factor authentication (TOTP) above to secure your account.
           </Alert>
-        )}
+        ) : null}
 
         <div className="mt-4 ui-flex ui-flex-col ui-gap-3">
           {passkeysLoading ? (
@@ -483,36 +515,47 @@ export function MyAccountSecurityExtensions() {
       </Card>
 
       {/* Self-service Data Export (F38) */}
-      <Card>
+      <Card id="download-my-data">
         <h3 className="section-title [margin-bottom:var(--spacing-0-5)]">Download your data</h3>
         <p className="text-sm text-text-muted ui-m-0">
           Export a machine-readable JSON copy of your profile, registrations, speaker proposals, attendance check-ins, certificates, Q&amp;A activity, and notification preferences.
         </p>
         {exportError ? <Alert tone="destructive" className="mt-3">{exportError}</Alert> : null}
         {exportSuccess ? <Alert tone="success" className="mt-3">{exportSuccess}</Alert> : null}
-        <form className="mt-4 ui-flex ui-flex-wrap ui-items-end ui-gap-3" onSubmit={handleDataExport} noValidate>
-          {user?.has_password !== false ? (
-            <div className="flex-1 min-w-48">
-              <TextInput
-                id="data-export-password"
-                type="password"
-                autoComplete="current-password"
-                label="Confirm current password (or leave blank to verify via passkey / Google)"
-                value={exportPassword}
-                onChange={(e) => setExportPassword(e.target.value)}
-              />
-            </div>
-          ) : null}
+        <div className="mt-4">
           <Button
-            type="submit"
+            ref={exportTriggerRef}
             variant="outline"
-            loading={exportBusy}
+            loading={exportBusy && !hasExportPassword}
             disabled={exportBusy}
+            aria-expanded={hasExportPassword ? exportOpen : undefined}
+            aria-controls={hasExportPassword ? 'personal-data-export-form' : undefined}
+            onClick={() => {
+              if (hasExportPassword) setExportOpen(!exportOpen);
+              else void executeDataExport();
+            }}
           >
             <Download className="size-ext-16" aria-hidden="true" />
-            Download JSON export
+            Download my data
           </Button>
-        </form>
+          {hasExportPassword ? (
+            <div id="personal-data-export-form" ref={exportPanelRef} hidden={!exportOpen} className="mt-4">
+              <form className="flex flex-wrap items-end gap-3" onSubmit={handleDataExport} onKeyDown={guardImeEnterSubmit} noValidate>
+                <div className="min-w-0 flex-1 basis-full sm:min-w-48 sm:basis-auto">
+                  <TextInput
+                    id="data-export-password"
+                    type="password"
+                    autoComplete="current-password"
+                    label="Confirm current password (or leave blank to verify via passkey / Google)"
+                    value={exportPassword}
+                    onChange={(e) => setExportPassword(e.target.value)}
+                  />
+                </div>
+                <Button type="submit" loading={exportBusy}>Download JSON export</Button>
+              </form>
+            </div>
+          ) : null}
+        </div>
       </Card>
 
       <ConfirmDialog

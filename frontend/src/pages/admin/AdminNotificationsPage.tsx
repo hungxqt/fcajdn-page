@@ -16,7 +16,7 @@ import { Button } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Card";
 import { EmptyState, LoadingState } from "../../components/ui/Feedback";
 import { NativeSelect } from "../../components/ui/NativeSelect";
-import { Pagination } from "../../components/ui/Pagination";
+import { PaginatedList } from "../../components/ui/PaginatedList";
 import { Toggle } from "../../components/ui/Toggle";
 import {
   Table,
@@ -338,7 +338,10 @@ export function AdminNotificationsPage() {
           description="No records match the current filters."
         />
       ) : (
-        <>
+        <PaginatedList
+          meta={result.meta}
+          onPageChange={(p) => updateParam("page", String(p))}
+        >
           {mobile ? (
             <div className="ui-flex-col ui-gap-2">
               {result.data.map((row) => (
@@ -443,11 +446,7 @@ export function AdminNotificationsPage() {
               </Table>
             </AdminTableRegion>
           ) : null}
-          <Pagination
-            meta={result.meta}
-            onPageChange={(p) => updateParam("page", String(p))}
-          />
-        </>
+        </PaginatedList>
       )}
         </>
       )}

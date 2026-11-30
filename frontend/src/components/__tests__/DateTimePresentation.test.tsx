@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { AdminEventAgendaTab } from '../admin/AdminEventAgendaTab';
 import { EventRowCard } from '../events/EventRowCard';
 import { AdminEventFormPage } from '../../pages/admin/AdminEventFormPage';
 import { AdminEventsPage } from '../../pages/admin/AdminEventsPage';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
 import { AuthProvider } from '../../context/AuthContext';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
-import type { EventView } from '../../types/api';
+import type { AdminEventView, EventView } from '../../types/api';
 import { changeDateTime24, dateTime24Value } from '../../test/dateTime24';
 
 const TECHNICAL_ZONE_LABEL = /Asia\/|America\/|Europe\/|\(GMT|\(UTC|\bUTC\b/;
@@ -151,4 +152,35 @@ describe('Admin event editor keeps instants intact', () => {
     await waitFor(() => expect(payload).toBeDefined());
     expect(payload).toMatchObject({ starts_at: '2026-12-20T03:00:00.000Z', ends_at: event.ends_at, timezone: event.timezone });
   });
+});
+
+it('saves agenda times entered with AM and PM as UTC instants', async () => {
+  setCsrfToken('csrf-admin');
+  let payload: { items: unknown[] } | undefined;
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+    if (init?.method === 'PUT') payload = JSON.parse(String(init.body));
+    return Response.json({ data: [] });
+  });
+  const adminEvent: AdminEventView = {
+    ...event,
+    venue_capacity_limit: event.capacity,
+    stale_pending_count: 0,
+    pending_application_count: 0,
+    finalized_at: null,
+  };
+  render(<AdminEventAgendaTab event={adminEvent} />);
+  await screen.findByText('No agenda items yet.');
+  fireEvent.click(screen.getByRole('button', { name: 'Add item' }));
+  fireEvent.change(screen.getByLabelText('Title', { exact: false }), { target: { value: 'Clock session' } });
+  changeDateTime24(screen.getByLabelText(/Start time/), '2026-12-20T00:15');
+  changeDateTime24(screen.getByLabelText(/End time/), '2026-12-20T13:45');
+  fireEvent.click(screen.getByRole('button', { name: 'Save agenda' }));
+
+  expect(await screen.findByText('Agenda saved.')).toBeInTheDocument();
+  expect(fetchSpy).toHaveBeenCalledWith('/api/v1/admin/events/clock-event/agenda', expect.objectContaining({ method: 'PUT' }));
+  expect(payload?.items).toMatchObject([{
+    title: 'Clock session',
+    starts_at: '2026-12-19T17:15:00.000Z',
+    ends_at: '2026-12-20T06:45:00.000Z',
+  }]);
 });

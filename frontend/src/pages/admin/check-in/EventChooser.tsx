@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { AlertCircle, CalendarDays, Search } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { AlertCircle, Search } from 'lucide-react';
 import { Badge } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import { EmptyState, LoadingState } from '../../../components/ui/Feedback';
@@ -10,53 +10,57 @@ import { eventStatusBadgeTone, eventStatusLabel, formatDateRange } from '../../.
 import type { EventStatus } from '../../../types/api';
 import type { AdminCheckInModel } from './useAdminCheckIn';
 
-export function EventChooser({ model }: { model: AdminCheckInModel }) {
-  const { selectedEvent, selectedEventId, chooserOpen, setChooserOpen, searchInput, setSearchInput,
+export function EventChooser({ model, changeEventButtonRef }: {
+  model: AdminCheckInModel;
+  changeEventButtonRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const { selectedEvent, selectedEventError, selectedEventId, chooserOpen, setChooserOpen, searchInput, setSearchInput,
     statusFilter, setStatusFilter, eventsResult, eventsLoading, eventsError, setEventsPage,
     handleSelectEvent } = model;
   const chooserSearchRef = useRef<HTMLInputElement | null>(null);
-  const selectedSummaryRef = useRef<HTMLElement | null>(null);
+  const chooserHeadingRef = useRef<HTMLHeadingElement>(null);
+  const bottomPageRef = useRef<number | null>(null);
   const previousChooserOpenRef = useRef(chooserOpen);
-  const focusSummaryPendingRef = useRef(false);
+  const returnFocusPendingRef = useRef(false);
 
   useEffect(() => {
     const wasOpen = previousChooserOpenRef.current;
     previousChooserOpenRef.current = chooserOpen;
     if (!chooserOpen && wasOpen) {
-      focusSummaryPendingRef.current = true;
+      returnFocusPendingRef.current = true;
     }
     const timer = window.setTimeout(() => {
       if (chooserOpen && !wasOpen && selectedEvent) {
-        focusSummaryPendingRef.current = false;
+        returnFocusPendingRef.current = false;
         chooserSearchRef.current?.focus();
       }
-      if (!chooserOpen && selectedEvent && focusSummaryPendingRef.current) {
-        focusSummaryPendingRef.current = false;
-        selectedSummaryRef.current?.focus();
+      if (!chooserOpen && selectedEvent && returnFocusPendingRef.current) {
+        returnFocusPendingRef.current = false;
+        changeEventButtonRef.current?.focus();
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [chooserOpen, selectedEvent]);
+  }, [changeEventButtonRef, chooserOpen, selectedEvent]);
 
-  if (selectedEvent && !chooserOpen) {
-    return (
-      <section ref={selectedSummaryRef} tabIndex={-1} className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-base p-2 shadow-card sm:ui-gap-4 sm:p-6" aria-label="Event being checked in">
-        <div className="min-w-0 ui-flex-1">
-          <p className="ui-m-0 ui-text-xs uppercase tracking-wider text-text-subtle max-sm:sr-only">Selected event</p>
-          <p className="ui-m-0 ui-font-semibold text-text-strong sm:ui-mt-2 sm:text-lg">{selectedEvent.title}</p>
-        </div>
-        <Button variant="outline" size="lg" onClick={() => setChooserOpen(true)}>Change event</Button>
-      </section>
-    );
-  }
+  const showChooser = chooserOpen || Boolean(selectedEventError);
+  useLayoutEffect(() => {
+    if (!showChooser || eventsError) {
+      bottomPageRef.current = null;
+      return;
+    }
+    if (bottomPageRef.current !== null && bottomPageRef.current === eventsResult?.meta.page) {
+      bottomPageRef.current = null;
+      chooserHeadingRef.current?.focus({ preventScroll: true });
+      chooserHeadingRef.current?.scrollIntoView?.({ block: 'start' });
+    }
+  }, [showChooser, eventsError, eventsResult?.meta.page]);
+
+  if (!showChooser) return null;
 
   return (
-    <section className="ui-flex ui-flex-col ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-6 shadow-card" aria-labelledby="checkin-event-chooser-heading">
+    <section id="checkin-event-chooser" className="ui-flex ui-flex-col ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-3 shadow-card sm:p-6 [&>nav]:mt-0" aria-labelledby="checkin-event-chooser-heading">
       <div className="ui-flex ui-items-start ui-justify-between ui-gap-4">
-        <div>
-          <h2 id="checkin-event-chooser-heading" className="ui-m-0 text-lg ui-font-semibold text-text-strong">Choose event</h2>
-          <p className="ui-m-0 ui-mt-2 ui-text-sm text-text-muted">Choose the correct event before opening the camera or entering a ticket code.</p>
-        </div>
+        <h2 ref={chooserHeadingRef} id="checkin-event-chooser-heading" tabIndex={-1} className="ui-m-0 scroll-mt-24 rounded-sm text-lg ui-font-semibold text-text-strong focus-visible:shadow-focus">Choose event</h2>
         {selectedEvent ? <Button variant="secondary" onClick={() => setChooserOpen(false)}>Collapse</Button> : null}
       </div>
 
@@ -64,13 +68,20 @@ export function EventChooser({ model }: { model: AdminCheckInModel }) {
         <label className="relative block">
           <span className="sr-only">Search check-in events</span>
           <Search className="pointer-events-none absolute left-4 top-1/2 size-ext-16 -translate-y-1/2 text-text-subtle" aria-hidden="true" />
-          <Input ref={chooserSearchRef} type="search" className="min-h-control-lg pl-8" placeholder="Search by event name..." value={searchInput} onChange={(event) => setSearchInput(event.target.value)} />
+          <Input ref={chooserSearchRef} type="search" className="min-h-control-lg pl-8" placeholder="Search by event name..." value={searchInput} onChange={(event) => {
+            bottomPageRef.current = null;
+            setSearchInput(event.target.value);
+          }} />
         </label>
         <NativeSelect
           aria-label="Filter by event status"
           className="min-h-control-lg w-full md:w-auto"
           value={statusFilter}
-          onChange={(event) => { setStatusFilter(event.target.value as EventStatus | 'all'); setEventsPage(1); }}
+          onChange={(event) => {
+            bottomPageRef.current = null;
+            setStatusFilter(event.target.value as EventStatus | 'all');
+            setEventsPage(1);
+          }}
         >
           <option value="all">All statuses</option>
           <option value="published">Published</option>
@@ -90,7 +101,11 @@ export function EventChooser({ model }: { model: AdminCheckInModel }) {
         <EmptyState title="No matching events" description="Try a different keyword or adjust the event status filter." />
       ) : (
         <>
-          <div className="ui-flex ui-flex-col ui-gap-2">
+          <Pagination meta={eventsResult.meta} buttonSize="lg" onPageChange={(page) => {
+            bottomPageRef.current = null;
+            setEventsPage(page);
+          }} />
+          <div key={eventsResult.meta.page} role="region" aria-label="Event choices" tabIndex={0} className="flex max-h-96 flex-col gap-2 overflow-y-auto focus-visible:shadow-focus">
             {eventsResult.data.map((event) => {
               const selected = event.id === selectedEventId;
               return (
@@ -100,23 +115,21 @@ export function EventChooser({ model }: { model: AdminCheckInModel }) {
                   aria-label={`Select ${event.title}`}
                   aria-pressed={selected}
                   data-slot="event-option"
-                  className="ui-flex min-h-control-lg w-full appearance-none ui-items-center ui-justify-between ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-4 text-left font-sans text-text-default outline-hidden transition-colors duration-150 hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover data-[selected=true]:border-border-focus data-[selected=true]:bg-surface-muted motion-reduce:transition-none"
+                  className="grid min-h-control-lg w-full shrink-0 appearance-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-md border border-solid border-border-hairline bg-surface-base p-2 text-left sm:gap-3 font-sans text-text-default outline-hidden transition-colors duration-150 hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover data-[selected=true]:border-border-focus data-[selected=true]:bg-surface-muted motion-reduce:transition-none"
                   data-selected={selected}
                   onClick={() => handleSelectEvent(event.id)}
                 >
-                  <span className="ui-flex min-w-0 ui-flex-1 ui-items-center ui-gap-3">
-                    <CalendarDays className="size-6 shrink-0 text-text-muted" aria-hidden="true" />
-                    <span className="min-w-0">
-                      <span className="block wrap-anywhere ui-font-semibold text-text-strong" title={event.title}>{event.title}</span>
-                      <span className="block font-mono ui-text-xs tabular-nums text-text-muted">{formatDateRange(event.starts_at, event.ends_at)}</span>
-                    </span>
-                  </span>
-                  <Badge tone={eventStatusBadgeTone(event.status)}>{eventStatusLabel(event.status)}</Badge>
+                  <span className="col-span-2 line-clamp-2 font-semibold text-text-strong sm:col-span-1 sm:block sm:truncate" title={event.title}>{event.title}</span>
+                  <span className="min-w-0 font-mono text-xs tabular-nums text-text-muted sm:row-start-2">{formatDateRange(event.starts_at, event.ends_at)}</span>
+                  <Badge className="justify-self-end sm:col-start-2 sm:row-span-2 sm:row-start-1" tone={eventStatusBadgeTone(event.status)}>{eventStatusLabel(event.status)}</Badge>
                 </button>
               );
             })}
           </div>
-          <Pagination meta={eventsResult.meta} buttonSize="lg" onPageChange={setEventsPage} />
+          <Pagination meta={eventsResult.meta} buttonSize="lg" onPageChange={(page) => {
+            bottomPageRef.current = page;
+            setEventsPage(page);
+          }} />
         </>
       )}
     </section>

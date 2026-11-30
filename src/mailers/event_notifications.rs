@@ -9,7 +9,8 @@
 // The statics hold embedded template directories and follow the starter's naming.
 #![allow(non_upper_case_globals)]
 
-use std::fmt;
+use std::borrow::Cow;
+use std::fmt::{self, Write as _};
 use std::sync::{Arc, Mutex};
 
 use chrono::DateTime;
@@ -253,6 +254,7 @@ pub struct EventPublishedMail<'a> {
     /// `in_person`, `online` or `hybrid`.
     pub location_type: &'a str,
     pub venue_name: Option<&'a str>,
+    pub venue_address: Option<&'a str>,
 }
 
 /// Transactional "application received" email (design 10.15, FR-NOTI-10).
@@ -488,6 +490,42 @@ fn location_label(location_type: &str) -> &'static str {
     }
 }
 
+fn venue_maps_url(
+    location_type: &str,
+    venue_name: Option<&str>,
+    venue_address: Option<&str>,
+) -> Option<String> {
+    if !matches!(location_type, "in_person" | "hybrid") {
+        return None;
+    }
+
+    // JavaScript trim includes a BOM and excludes NEXT LINE.
+    let trim = |c: char| c == '\u{feff}' || (c != '\u{0085}' && c.is_whitespace());
+    let name = venue_name
+        .map(|value| value.trim_matches(trim))
+        .filter(|value| !value.is_empty());
+    let address = venue_address
+        .map(|value| value.trim_matches(trim))
+        .filter(|value| !value.is_empty());
+    let query = match (name, address) {
+        (Some(name), Some(address)) if !address.contains(name) => {
+            Cow::Owned(format!("{name}, {address}"))
+        }
+        _ => Cow::Borrowed(address.or(name)?),
+    };
+
+    let mut url = String::from("https://www.google.com/maps/search/?api=1&query=");
+    // Match encodeURIComponent in ticketVenue.ts, including %20 for spaces.
+    for byte in query.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            url.push(char::from(byte));
+        } else {
+            write!(url, "%{byte:02X}").expect("writing to a String cannot fail");
+        }
+    }
+    Some(url)
+}
+
 struct EventDetails<'a> {
     title: &'a str,
     starts_at: DateTimeWithTimeZone,
@@ -508,6 +546,7 @@ fn event_context(input: &EventDetails<'_>) -> Result<serde_json::Value, AppError
         "location_label": location_label(input.location_type),
         "venue_name": input.venue_name,
         "venue_address": input.venue_address,
+        "venue_maps_url": venue_maps_url(input.location_type, input.venue_name, input.venue_address),
     }))
 }
 
@@ -551,6 +590,8 @@ impl EventNotificationMailer {
                 "location_type": input.location_type,
                 "location_label": location_label(input.location_type),
                 "venue_name": input.venue_name,
+                "venue_address": input.venue_address,
+                "venue_maps_url": venue_maps_url(input.location_type, input.venue_name, input.venue_address),
             }),
         );
         context.insert(
@@ -1081,15 +1122,15 @@ impl EventNotificationMailer {
         // `online_url` is deliberately omitted from announcement emails.
         context.insert(
             "event",
-            &json!({
-                "title": input.event_title,
-                "starts_at_local": format_starts_at_local(input.starts_at, input.timezone)?,
-                "ends_at_local": format_starts_at_local(input.ends_at, input.timezone)?,
-                "location_type": input.location_type,
-                "location_label": location_label(input.location_type),
-                "venue_name": input.venue_name,
-                "venue_address": input.venue_address,
-            }),
+            &event_context(&EventDetails {
+                title: input.event_title,
+                starts_at: input.starts_at,
+                ends_at: input.ends_at,
+                timezone: input.timezone,
+                location_type: input.location_type,
+                venue_name: input.venue_name,
+                venue_address: input.venue_address,
+            })?,
         );
         context.insert("audience_label", input.audience.label_vi());
         context.insert("announcement_subject", input.announcement_subject);
@@ -1525,6 +1566,7 @@ mod tests {
             timezone: "Asia/Ho_Chi_Minh",
             location_type: "in_person",
             venue_name: Some("Room 301"),
+            venue_address: Some("100 Le Loi"),
         }
     }
 
@@ -2009,6 +2051,7 @@ mod tests {
             assert!(body.contains("couldn't offer you a seat"), "{body}");
             assert!(!body.contains("Your seat is confirmed"), "{body}");
             assert!(!body.contains("#ticket"), "{body}");
+            assert!(!body.contains("maps/search"), "{body}");
             assert!(!body.contains("unsubscribe"), "{body}");
         }
         assert!(rejected.text.contains(&application), "{}", rejected.text);
@@ -2284,6 +2327,84 @@ mod tests {
 
     fn mails_event_pid() -> Uuid {
         Uuid::from_u128(0x3f2e_0000_0000_4000_8000_0000_0000_0001)
+    }
+
+    #[test]
+    fn venue_maps_query_matches_ticket_venue() {
+        let base = "https://www.google.com/maps/search/?api=1&query=";
+        for (name, address, query) in [
+            (
+                Some(" Hall A "),
+                Some(" Hall A, 100 Lê Lợi #2 "),
+                "Hall%20A%2C%20100%20L%C3%AA%20L%E1%BB%A3i%20%232",
+            ),
+            (Some(" "), Some("A & B"), "A%20%26%20B"),
+            (
+                Some("\u{feff}Hall A (South)\u{0085}"),
+                None,
+                "Hall%20A%20(South)%C2%85",
+            ),
+        ] {
+            assert_eq!(
+                venue_maps_url("in_person", name, address),
+                Some(format!("{base}{query}"))
+            );
+        }
+    }
+
+    #[test]
+    fn venue_emails_link_to_maps_in_html_and_text() {
+        let venue = "Hội trường A & B #2";
+        let encoded = "H%E1%BB%99i%20tr%C6%B0%E1%BB%9Dng%20A%20%26%20B%20%232";
+        let base = "https://www.google.com/maps/search/?api=1";
+        let mails = all_mails_at("Rust Night", "Lan", venue);
+        for (label, address) in [
+            ("event_published", "%2C%20100%20Le%20Loi"),
+            ("event_reminder_24h", "%2C%20100%20Le%20Loi"),
+            ("event_schedule_changed", "%2C%20100%20Le%20Loi"),
+            ("attendee_application_received", ""),
+            ("attendee_application_reviewed_approved", ""),
+        ] {
+            let mail = &mails.iter().find(|(l, _)| *l == label).unwrap().1;
+            let href = format!("href=\"{base}&amp;query={encoded}{address}\"");
+            let map_line = format!("Map: {base}&query={encoded}{address}");
+            assert!(mail.html.contains(&href), "{label}: {href}");
+            assert_eq!(
+                mail.html.matches("Open in Google Maps").count(),
+                1,
+                "{label}"
+            );
+            assert_eq!(
+                mail.text.lines().filter(|line| *line == map_line).count(),
+                1,
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn venue_map_is_omitted_for_online_and_venue_less_events() {
+        for (location_type, venue_name, venue_address) in [
+            ("online", Some("Hall A"), Some("100 Le Loi")),
+            ("in_person", None, None),
+            ("hybrid", Some(" "), Some("\t")),
+        ] {
+            let mail = EventNotificationMailer::build_attendee_application_received(
+                &settings(),
+                &AttendeeApplicationReceivedMail {
+                    location_type,
+                    venue_name,
+                    venue_address,
+                    ..received(Uuid::new_v4(), "Rust Night", "Lan")
+                },
+            )
+            .unwrap();
+            assert!(
+                !mail.html.contains("Open in Google Maps"),
+                "{location_type}"
+            );
+            assert!(!mail.text.contains("maps/search"), "{location_type}");
+        }
     }
 
     #[test]
@@ -2657,6 +2778,16 @@ mod tests {
         let tab_url = format!("https://app.example.test/events/{event_pid}?tab=announcements");
         assert!(mail.text.contains(&tab_url), "{}", mail.text);
         assert!(mail.html.contains(&tab_url), "{}", mail.html);
+        let base = "https://www.google.com/maps/search/?api=1";
+        let query = "Hall%20%3CA%3E%2C%20123%20Street";
+        let href = format!("href=\"{base}&amp;query={query}\"");
+        let map_line = format!("Map: {base}&query={query}");
+        assert!(mail.html.contains(&href), "{}", mail.html);
+        assert!(
+            mail.text.lines().any(|line| line == map_line),
+            "{}",
+            mail.text
+        );
     }
 
     #[test]

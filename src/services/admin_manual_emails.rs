@@ -314,19 +314,13 @@ fn build_preview_email(
     let timezone = event_row.map_or("Asia/Ho_Chi_Minh", |e| e.timezone.as_str());
     let location_type = variant_location
         .unwrap_or_else(|| event_row.map_or("in_person", |e| e.location_type.as_str()));
-    let venue_name = if location_type == "online" {
-        None
-    } else {
-        event_row
-            .and_then(|e| e.venue_name.as_deref())
-            .or(Some("Hall A, Ho Chi Minh City Convention Center"))
-    };
-    let venue_address = if location_type == "online" {
-        None
-    } else {
-        event_row
-            .and_then(|e| e.venue_address.as_deref())
-            .or(Some("123 Nguyen Hue, District 1, Ho Chi Minh City"))
+    let (venue_name, venue_address) = match (location_type, event_row) {
+        ("online", _) => (None, None),
+        (_, Some(event)) => (event.venue_name.as_deref(), event.venue_address.as_deref()),
+        (_, None) => (
+            Some("Hall A, Ho Chi Minh City Convention Center"),
+            Some("123 Nguyen Hue, District 1, Ho Chi Minh City"),
+        ),
     };
     let materials_closes_at = event_row
         .and_then(|e| e.speaker_materials_closes_at)
@@ -364,6 +358,7 @@ fn build_preview_email(
                         timezone,
                         location_type,
                         venue_name,
+                        venue_address,
                     },
                 )
             }

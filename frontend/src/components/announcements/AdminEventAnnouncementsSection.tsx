@@ -1,6 +1,7 @@
+import { EventPersonName } from "../../pages/admin/event-detail/EventListRow";
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { Bell, ExternalLink, Mail, Send } from 'lucide-react';
+import { ExternalLink, Mail, Send } from 'lucide-react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
@@ -8,7 +9,7 @@ import { Checkbox } from '../ui/Checkbox';
 import { TextInput } from '../ui/FormFields';
 import { MarkdownEditorField } from '../ui/MarkdownEditorField';
 import { Modal } from '../ui/Modal';
-import { Pagination } from '../ui/Pagination';
+import { PaginatedList } from '../ui/PaginatedList';
 import { SafeMarkdown } from '../ui/SafeMarkdown';
 import {
   ApiError,
@@ -93,6 +94,7 @@ function validateBodyText(raw: string): string | undefined {
 }
 
 export function AdminEventAnnouncementsSection({ event }: { event: EventView }) {
+  const composerId = useId();
   const subjectInputId = useId();
   const bodyInputId = useId();
 
@@ -107,6 +109,7 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  const [composerOpen, setComposerOpen] = useState(false);
   const [audience, setAudience] = useState<AnnouncementAudience>('all_confirmed');
   const [subject, setSubject] = useState('');
   const [bodyMarkdown, setBodyMarkdown] = useState('');
@@ -233,18 +236,101 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
 
   return (
     <div className="flex flex-col gap-5">
-      <Card>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="section-title m-0">Event announcements</h2>
-            <p className="mt-1 text-sm text-text-muted">
-              Send targeted updates to confirmed attendees or approved speakers.
-            </p>
+      <Card compact>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="section-title m-0">Sent announcements</h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button asChild variant="outline" size="sm">
+              <Link to={announcementEmailLogsHref}>
+                <ExternalLink size={13} aria-hidden="true" />
+                Email delivery logs
+              </Link>
+            </Button>
           </div>
-          <Badge tone="neutral">
-            <Bell size={13} aria-hidden="true" />
-            {meta.total_items} {meta.total_items === 1 ? 'sent' : 'sent'}
-          </Badge>
+        </div>
+
+        <PaginatedList meta={meta} onPageChange={setPage}>
+          {loadError ? (
+            <div className="mt-4">
+              <Alert tone="destructive">{loadError}</Alert>
+            </div>
+          ) : null}
+
+          {loading ? (
+            <p className="mt-4 text-sm text-text-muted">Loading announcements…</p>
+          ) : items.length === 0 ? (
+            <p className="mt-4 text-sm text-text-muted">
+              No announcements have been sent for this event yet.
+            </p>
+          ) : (
+            <div className="mt-2 flex flex-col gap-2">
+              {items.map((item) => (
+                <article
+                  key={item.id}
+                  className="grid min-w-0 gap-1 rounded-md border border-solid border-border-hairline bg-surface-subtle p-2.5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <h4 className="m-0 truncate text-sm font-semibold text-text-strong" title={item.subject}>
+                        {item.subject}
+                      </h4>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-text-subtle">
+                        <EventPersonName id={item.author.id} name={item.author.name} />
+                        <span aria-hidden="true">·</span>
+                        <span>{formatEventDateTime(item.created_at)}</span>
+                      </div>
+                    </div>
+                    <Badge tone="outline">{announcementAudienceLabel(item.audience)}</Badge>
+                  </div>
+
+                  <details>
+                    <summary className="min-h-control-sm cursor-pointer py-2 text-xs font-medium text-text-muted">Message and delivery</summary>
+                    <div className="max-h-64 overflow-y-auto wrap-anywhere">
+                      <SafeMarkdown content={item.body_markdown} />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 border-t border-x-0 border-b-0 border-solid border-border-hairline pt-2">
+                      <Mail size={14} aria-hidden="true" className="text-text-subtle" />
+                      {item.email_dispatched && item.delivery ? (
+                        <>
+                          <Badge tone="neutral">Total: {item.delivery.total}</Badge>
+                          <Badge tone="ink">Sent: {item.delivery.sent}</Badge>
+                          <Badge tone="neutral">
+                            Pending: {item.delivery.pending + item.delivery.sending}
+                          </Badge>
+                          {item.delivery.failed > 0 ? (
+                            <Badge tone="destructive">Failed: {item.delivery.failed}</Badge>
+                          ) : null}
+                          {item.delivery.skipped > 0 ? (
+                            <Badge tone="outline">Skipped: {item.delivery.skipped}</Badge>
+                          ) : null}
+                        </>
+                      ) : (
+                        <span className="text-xs text-text-subtle">In-app only (no email sent)</span>
+                      )}
+                    </div>
+                  </details>
+                </article>
+              ))}
+            </div>
+          )}
+        </PaginatedList>
+      </Card>
+
+      <Card compact>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <h2 className="section-title m-0">Event announcements</h2>
+          {canPublish ? (
+            <Button
+              variant="outline"
+              size="sm"
+              aria-expanded={composerOpen}
+              aria-controls={composerId}
+              onClick={() => setComposerOpen((open) => !open)}
+            >
+              {composerOpen ? 'Hide composer' : 'New announcement'}
+            </Button>
+          ) : null}
         </div>
 
         {!canPublish ? (
@@ -255,8 +341,8 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
                 : 'Publish this event first before sending announcements.'}
             </Alert>
           </div>
-        ) : (
-          <form className="form-stack mt-5" onSubmit={handleOpenConfirm} noValidate>
+        ) : composerOpen ? (
+          <form id={composerId} className="form-stack mt-4" onSubmit={handleOpenConfirm} noValidate>
             {submitSuccess ? (
               <Alert tone="success" title="Announcement published">
                 {submitSuccess}
@@ -276,10 +362,9 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
               </Alert>
             ) : null}
 
-            <Alert tone="warning" title="Security reminder">
-              Announcements omit <code>online_url</code> automatically when fanned out — include
-              only information safe for the selected segment.
-            </Alert>
+            <p className="m-0 text-sm text-text-muted">
+              Event links are not added automatically. Share links only with people who should have access.
+            </p>
 
             <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
               <legend className="text-sm font-medium text-text-strong">
@@ -367,86 +452,7 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
               </Button>
             </div>
           </form>
-        )}
-      </Card>
-
-      <Card>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="section-title m-0">Sent announcements</h3>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-text-subtle tabular-nums">
-              {meta.total_items} total
-            </span>
-            <Button asChild variant="outline" size="sm">
-              <Link to={announcementEmailLogsHref}>
-                <ExternalLink size={13} aria-hidden="true" />
-                Email delivery logs
-              </Link>
-            </Button>
-          </div>
-        </div>
-
-        {loadError ? (
-          <div className="mt-4">
-            <Alert tone="destructive">{loadError}</Alert>
-          </div>
-        ) : null}
-
-        {loading ? (
-          <p className="mt-4 text-sm text-text-muted">Loading announcements…</p>
-        ) : items.length === 0 ? (
-          <p className="mt-4 text-sm text-text-muted">
-            No announcements have been sent for this event yet.
-          </p>
-        ) : (
-          <div className="mt-4 flex flex-col gap-4">
-            {items.map((item) => (
-              <article
-                key={item.id}
-                className="flex flex-col gap-3 rounded-md border border-solid border-border-hairline bg-surface-subtle p-4"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex flex-col gap-1">
-                    <h4 className="m-0 text-base font-semibold text-text-strong">
-                      {item.subject}
-                    </h4>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-text-subtle">
-                      <span>By {item.author.name}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{formatEventDateTime(item.created_at)}</span>
-                    </div>
-                  </div>
-                  <Badge tone="outline">{announcementAudienceLabel(item.audience)}</Badge>
-                </div>
-
-                <SafeMarkdown content={item.body_markdown} />
-
-                <div className="flex flex-wrap items-center gap-2 border-t border-solid border-border-hairline pt-3">
-                  <Mail size={14} aria-hidden="true" className="text-text-subtle" />
-                  {item.email_dispatched && item.delivery ? (
-                    <>
-                      <Badge tone="neutral">Total: {item.delivery.total}</Badge>
-                      <Badge tone="ink">Sent: {item.delivery.sent}</Badge>
-                      <Badge tone="neutral">
-                        Pending: {item.delivery.pending + item.delivery.sending}
-                      </Badge>
-                      {item.delivery.failed > 0 ? (
-                        <Badge tone="destructive">Failed: {item.delivery.failed}</Badge>
-                      ) : null}
-                      {item.delivery.skipped > 0 ? (
-                        <Badge tone="outline">Skipped: {item.delivery.skipped}</Badge>
-                      ) : null}
-                    </>
-                  ) : (
-                    <span className="text-xs text-text-subtle">In-app only (no email sent)</span>
-                  )}
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-
-        <Pagination meta={meta} onPageChange={setPage} />
+        ) : <div id={composerId} hidden />}
       </Card>
 
       <Modal

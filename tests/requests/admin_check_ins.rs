@@ -956,6 +956,7 @@ async fn admin_check_in_guest_search_scopes_and_admits() {
         let find = |id: &str| guests.iter().find(|guest| guest["id"] == id).unwrap();
         assert_eq!(guests.len(), 3);
         assert_eq!(find(attendee_id)["email"], attendee.email);
+        assert_eq!(find(attendee_id)["user_id"], attendee.pid.to_string());
         assert_eq!(find(attendee_id)["type"], "attendee");
         assert_eq!(find(attendee_id)["status"], "registered");
         assert_eq!(find(attendee_id)["eligible"], true);
@@ -966,7 +967,11 @@ async fn admin_check_in_guest_search_scopes_and_admits() {
         assert!(find(attendee_id).get("ticket_id").is_none());
 
         let staff_name_match = request.get(&format!("{search}?q=dang")).with_session(&staff_token).await;
-        assert_eq!(json_body(&staff_name_match.text())["data"].as_array().unwrap().len(), 3);
+        assert_eq!(staff_name_match.status_code(), 200, "{}", staff_name_match.text());
+        let staff_body = json_body(&staff_name_match.text());
+        let staff_guests = staff_body["data"].as_array().unwrap();
+        assert_eq!(staff_guests.len(), 3);
+        assert!(staff_guests.iter().all(|guest| guest.get("user_id").is_none()));
 
         for q in ["guest%40example", "search_guest", "example.test"] {
             let staff_match = request.get(&format!("{search}?q={q}")).with_session(&staff_token).await;
@@ -1056,6 +1061,22 @@ async fn admin_check_in_guest_search_scopes_and_admits() {
             "participation_id": attendee_id,
             "method": "manual_search",
         }));
+
+        let history_path = format!("/api/v1/admin/events/{event_id}/check-ins");
+        let staff_history = request.get(&history_path).with_session(&staff_token).await;
+        assert_eq!(staff_history.status_code(), 200, "{}", staff_history.text());
+        let staff_history_body = json_body(&staff_history.text());
+        let staff_participant = &staff_history_body["data"][0]["participant"];
+        assert_eq!(staff_participant["name"], r"Đặng 100%_\Khách");
+        assert_eq!(sorted_keys(staff_participant), ["name", "type"]);
+
+        let admin_history = request.get(&history_path).with_session(&admin_token).await;
+        assert_eq!(admin_history.status_code(), 200, "{}", admin_history.text());
+        let admin_history_body = json_body(&admin_history.text());
+        let admin_participant = &admin_history_body["data"][0]["participant"];
+        assert_eq!(admin_participant["user_id"], attendee.pid.to_string());
+        assert_eq!(sorted_keys(admin_participant), ["name", "type", "user_id"]);
+        assert!(first["participant"].get("user_id").is_none());
 
         // Rehearse the code-only rollback conversion and verify history and duplicate scans.
         execute(&ctx, "UPDATE event_check_ins SET method = 'manual' WHERE method = 'manual_search'", vec![]).await;

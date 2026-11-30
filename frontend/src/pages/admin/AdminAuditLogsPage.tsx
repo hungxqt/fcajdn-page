@@ -4,7 +4,6 @@ import { FilterX } from "lucide-react";
 import {
   AdminFilterBar,
   AdminFilterField,
-  AdminMobileCard,
   AdminPage,
   AdminPageHeader,
   AdminTableRegion,
@@ -16,7 +15,7 @@ import { Badge } from "../../components/ui/Card";
 import { EmptyState, LoadingState } from "../../components/ui/Feedback";
 import { Input } from "../../components/ui/Input";
 import { NativeSelect } from "../../components/ui/NativeSelect";
-import { Pagination } from "../../components/ui/Pagination";
+import { PaginatedList } from "../../components/ui/PaginatedList";
 import {
   Table,
   TableBody,
@@ -41,6 +40,8 @@ import type {
   AdminAuditTargetType,
   ListResponse,
 } from "../../types/api";
+
+const auditFilterControlClass = "h-control-lg min-w-0 w-full px-3 py-0 md:h-control-md";
 
 const ADMIN_AUDIT_ACTIONS: ReadonlyArray<{
   value: AdminAuditAction;
@@ -147,10 +148,14 @@ function targetHref(type: AdminAuditTargetType, id: string): string | null {
   }
 }
 
-function formatMetadataEntries(
-  metadata: Record<string, unknown>,
-): Array<{ label: string; value: string }> {
-  const entries: Array<{ label: string; value: string }> = [];
+function profileHref(id: unknown): string | null {
+  return typeof id === "string" && UUID_REGEX.test(id) ? targetHref("user", id) : null;
+}
+
+type MetadataEntry = { label: string; value: string; href?: string | null };
+
+function formatMetadataEntries(metadata: Record<string, unknown>): MetadataEntry[] {
+  const entries: MetadataEntry[] = [];
   for (const [key, val] of Object.entries(metadata)) {
     if (val === undefined || val === null) continue;
     if (key === "event_id" && "event_pid" in metadata) continue;
@@ -189,9 +194,15 @@ function formatMetadataEntries(
     } else if (key === "restriction_id") {
       entries.push({ label: "Restriction ID", value: String(val) });
     } else if (key === "applicant_user_id" || key === "user_id") {
-      entries.push({ label: "Applicant ID", value: String(val) });
+      entries.push({ label: "Applicant ID", value: String(val), href: profileHref(val) });
     } else if (key === "target_user_id") {
-      entries.push({ label: "User ID", value: String(val) });
+      entries.push({ label: "User ID", value: String(val), href: profileHref(val) });
+    } else if (key === "staff_user_id" || key === "actor_user_id") {
+      entries.push({
+        label: key === "staff_user_id" ? "Staff user ID" : "Actor ID",
+        value: String(val),
+        href: profileHref(val),
+      });
     } else if (key === "request_id") {
       entries.push({ label: "Request ID", value: String(val) });
     } else if (key === "changes" && typeof val === "object") {
@@ -216,6 +227,73 @@ function formatMetadataEntries(
     }
   }
   return entries;
+}
+
+function AuditActor({ row }: { row: AdminAuditLogView }) {
+  return (
+    <Link
+      to={`/admin/users/${encodeURIComponent(row.actor.id)}`}
+      className="wrap-anywhere font-medium underline underline-offset-4"
+    >
+      {row.actor.name}
+    </Link>
+  );
+}
+
+function AuditTarget({ row }: { row: AdminAuditLogView }) {
+  const { target, metadata } = row;
+  const recordHref = target.exists ? targetHref(target.type, target.id) : null;
+  const applicantHref = target.type === "registration" || target.type === "speaker_submission"
+    ? profileHref(metadata.applicant_user_id) ?? profileHref(metadata.user_id)
+    : null;
+  const nameHref = target.exists ? applicantHref ?? recordHref : null;
+  return (
+    <span className="wrap-anywhere">
+      {nameHref ? (
+        <Link to={nameHref} className="font-medium underline underline-offset-4">
+          {target.display_name}
+        </Link>
+      ) : (
+        <span className="font-medium">{target.display_name}</span>
+      )}
+      {applicantHref && recordHref ? (
+        <Link to={recordHref} className="ml-2 inline-block text-xs underline underline-offset-4">
+          {target.type === "registration" ? "Open registration" : "Open proposal"}
+        </Link>
+      ) : null}
+      {!target.exists ? (
+        <Badge tone="outline" className="ml-2">
+          {row.action === "event.draft_deleted" ? "Draft deleted" : "Removed"}
+        </Badge>
+      ) : null}
+    </span>
+  );
+}
+
+function AuditDetails({ row }: { row: AdminAuditLogView }) {
+  const entries = formatMetadataEntries(row.metadata);
+  if (entries.length === 0) return null;
+  return (
+    <details>
+      <summary className="min-h-7 cursor-pointer text-xs font-medium text-text-muted outline-none focus-visible:shadow-focus">
+        Details
+      </summary>
+      <dl className="ui-m-0 space-y-2 pt-1 text-sm">
+        {entries.map((entry, index) => (
+          <div key={index}>
+            <dt className="font-medium">{entry.label}</dt>
+            <dd className="ui-m-0 pre-wrap-break">
+              {entry.href ? (
+                <Link to={entry.href} className="underline underline-offset-4">
+                  {entry.value}
+                </Link>
+              ) : entry.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
 }
 
 export function AdminAuditLogsPage() {
@@ -400,127 +478,128 @@ export function AdminAuditLogsPage() {
       toParam,
   );
 
+  const filters = (
+    <form onSubmit={handleApplyFormSubmit}>
+      <AdminFilterBar gridClassName="md:grid-cols-4 xl:grid-cols-[repeat(4,minmax(0,1fr))_repeat(2,minmax(0,1.35fr))_max-content] [&>*]:self-end">
+        <AdminFilterField label="Action" htmlFor="audit-filter-action">
+          <NativeSelect
+            id="audit-filter-action"
+            className={auditFilterControlClass}
+            aria-label="Filter by action"
+            value={actionParam}
+            onChange={(e) => updateParam("action", e.target.value)}
+          >
+            <option value="">All actions</option>
+            {ADMIN_AUDIT_ACTIONS.map((item) => (
+              <option key={item.value} value={item.value}>
+                {item.label}
+              </option>
+            ))}
+          </NativeSelect>
+        </AdminFilterField>
+        <AdminFilterField
+          label="Target type"
+          htmlFor="audit-filter-target-type"
+        >
+          <NativeSelect
+            id="audit-filter-target-type"
+            className={auditFilterControlClass}
+            aria-label="Filter by target type"
+            value={targetTypeParam}
+            onChange={(e) => updateParam("target_type", e.target.value)}
+          >
+            <option value="">All targets</option>
+            <option value="user">User</option>
+            <option value="event">Event</option>
+            <option value="registration">Registration</option>
+            <option value="speaker_submission">Speaker proposal</option>
+            <option value="policy">System policy</option>
+          </NativeSelect>
+        </AdminFilterField>
+        <AdminFilterField label="Admin" htmlFor="audit-filter-actor-id">
+          <Input
+            id="audit-filter-actor-id"
+            className={`${auditFilterControlClass} font-mono`}
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="UUID"
+            value={actorInput}
+            onChange={(e) => setActorInput(e.target.value)}
+          />
+        </AdminFilterField>
+        <AdminFilterField label="Target" htmlFor="audit-filter-target-id">
+          <Input
+            id="audit-filter-target-id"
+            className={`${auditFilterControlClass} font-mono`}
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="UUID"
+            value={targetInput}
+            onChange={(e) => setTargetInput(e.target.value)}
+          />
+        </AdminFilterField>
+        <AdminFilterField label="From" htmlFor="audit-filter-from">
+          <Input
+            id="audit-filter-from"
+            className={auditFilterControlClass}
+            type="datetime-local"
+            step="any"
+            value={fromInput}
+            onChange={(e) => handleDateChange("from", e.target.value)}
+          />
+        </AdminFilterField>
+        <AdminFilterField label="To" htmlFor="audit-filter-to">
+          <Input
+            id="audit-filter-to"
+            className={auditFilterControlClass}
+            type="datetime-local"
+            step="any"
+            value={toInput}
+            onChange={(e) => handleDateChange("to", e.target.value)}
+          />
+        </AdminFilterField>
+        <Button
+          type="submit"
+          variant="outline"
+          size="lg"
+          className="justify-self-start whitespace-nowrap px-4 md:h-control-md"
+        >
+          Apply filters
+        </Button>
+        {hasFilters || actorInput || targetInput || fromInput || toInput ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="lg"
+            className="justify-self-start whitespace-nowrap px-4 md:h-control-md xl:col-start-7"
+            onClick={handleClearFilters}
+          >
+            <FilterX className="size-3.5" aria-hidden="true" />
+            Clear filters
+          </Button>
+        ) : null}
+      </AdminFilterBar>
+    </form>
+  );
+
   return (
     <AdminPage>
       <AdminPageHeader
         title="Audit log"
-        description="Immutable history of key admin actions on users, events, and system policy."
-        meta={
-          result ? (
-            <>
-              Total:{" "}
-              <strong className="text-text-strong">
-                {result.meta.total_items}
-              </strong>{" "}
-              records
-            </>
-          ) : undefined
-        }
+        description="History of admin actions on users, events, and system policy."
+        meta={result && result.meta.total_pages <= 1 ? `${result.meta.total_items} records` : undefined}
       />
 
-      <form onSubmit={handleApplyFormSubmit}>
-        <AdminFilterBar gridClassName="xl:grid-cols-7">
-          <AdminFilterField label="Action" htmlFor="audit-filter-action">
-            <NativeSelect
-              id="audit-filter-action"
-              aria-label="Filter by action"
-              value={actionParam}
-              onChange={(e) => updateParam("action", e.target.value)}
-            >
-              <option value="">All actions</option>
-              {ADMIN_AUDIT_ACTIONS.map((item) => (
-                <option key={item.value} value={item.value}>
-                  {item.label}
-                </option>
-              ))}
-            </NativeSelect>
-          </AdminFilterField>
-          <AdminFilterField
-            label="Target type"
-            htmlFor="audit-filter-target-type"
-          >
-            <NativeSelect
-              id="audit-filter-target-type"
-              aria-label="Filter by target type"
-              value={targetTypeParam}
-              onChange={(e) => updateParam("target_type", e.target.value)}
-            >
-              <option value="">All targets</option>
-              <option value="user">User</option>
-              <option value="event">Event</option>
-              <option value="registration">Registration</option>
-              <option value="speaker_submission">Speaker proposal</option>
-              <option value="policy">System policy</option>
-            </NativeSelect>
-          </AdminFilterField>
-          <AdminFilterField
-            label="Admin ID (Actor UUID)"
-            htmlFor="audit-filter-actor-id"
-          >
-            <Input
-              id="audit-filter-actor-id"
-              aria-label="Filter by admin ID"
-              className="font-mono"
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              placeholder="Admin UUID"
-              value={actorInput}
-              onChange={(e) => setActorInput(e.target.value)}
-            />
-          </AdminFilterField>
-          <AdminFilterField
-            label="Target ID (Target UUID)"
-            htmlFor="audit-filter-target-id"
-          >
-            <Input
-              id="audit-filter-target-id"
-              aria-label="Filter by target ID"
-              className="font-mono"
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              placeholder="Target UUID"
-              value={targetInput}
-              onChange={(e) => setTargetInput(e.target.value)}
-            />
-          </AdminFilterField>
-          <AdminFilterField label="From" htmlFor="audit-filter-from">
-            <Input
-              id="audit-filter-from"
-              type="datetime-local"
-              step="any"
-              value={fromInput}
-              onChange={(e) => handleDateChange("from", e.target.value)}
-            />
-          </AdminFilterField>
-          <AdminFilterField label="To" htmlFor="audit-filter-to">
-            <Input
-              id="audit-filter-to"
-              type="datetime-local"
-              step="any"
-              value={toInput}
-              onChange={(e) => handleDateChange("to", e.target.value)}
-            />
-          </AdminFilterField>
-          <div className="ui-flex ui-flex-wrap ui-items-end ui-gap-2 md:col-span-2 xl:col-span-1">
-            {hasFilters || actorInput || targetInput || fromInput || toInput ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="lg"
-                onClick={handleClearFilters}
-              >
-                <FilterX size={14} aria-hidden="true" />
-                Clear filters
-              </Button>
-            ) : null}
-            <Button type="submit" variant="outline" size="lg">
-              Apply filters
-            </Button>
-          </div>
-        </AdminFilterBar>
-      </form>
+      {mobile ? (
+        <details>
+          <summary className="min-h-control-sm cursor-pointer font-medium outline-none focus-visible:shadow-focus">
+            {hasFilters ? "Filters active" : "Filters"}
+          </summary>
+          <div className="pt-2">{filters}</div>
+        </details>
+      ) : filters}
       {errorMsg ? (
         <Alert
           tone="destructive"
@@ -558,51 +637,28 @@ export function AdminAuditLogsPage() {
           }
         />
       ) : (
-        <>
+        <PaginatedList
+          meta={result.meta}
+          onPageChange={(p) => updateParam("page", String(p))}
+        >
           {mobile ? (
-            <div className="ui-flex-col ui-gap-4">
-              {result.data.map((row) => {
-                const entries = formatMetadataEntries(row.metadata);
-                return (
-                  <AdminMobileCard
-                    key={row.id}
-                    title={actionLabel(row.action)}
-                    subtitle={formatEventDateTime(row.created_at)}
-                    status={
-                      <Badge tone={actionBadgeTone(row.action)}>
-                        {targetTypeLabel(row.target.type)}
-                      </Badge>
-                    }
-                    summary={
-                      <span>
-                        {row.actor.name} →{" "}
-                        <strong>{row.target.display_name}</strong>
-                      </span>
-                    }
-                    details={
-                      entries.length > 0 ? (
-                        <dl className="ui-m-0 ui-flex-col ui-gap-2">
-                          {entries.map((entry, index) => (
-                            <div key={`${row.id}-mobile-${index}`}>
-                              <dt className="font-medium text-text-default">
-                                {entry.label}
-                              </dt>
-                              <dd className="ui-m-0 break-words">
-                                {entry.value}
-                              </dd>
-                            </div>
-                          ))}
-                        </dl>
-                      ) : (
-                        "No additional details."
-                      )
-                    }
-                  />
-                );
-              })}
-            </div>
-          ) : null}
-          {!mobile ? (
+            <ul role="list" aria-label="Audit log entries" className="ui-m-0 list-none rounded-md border border-solid border-border-hairline bg-surface-base p-0">
+              {result.data.map((row) => (
+                <li key={row.id} className="border-x-0 border-t-0 border-b border-solid border-border-hairline px-3 py-2 last:border-b-0">
+                  <div className="ui-flex ui-flex-wrap ui-items-baseline ui-justify-between gap-x-2">
+                    <strong className="text-sm text-text-strong">{actionLabel(row.action)}</strong>
+                    <time dateTime={row.created_at} className="text-xs text-text-muted tabular-nums">
+                      {formatEventDateTime(row.created_at)}
+                    </time>
+                  </div>
+                  <div className="pt-1 text-sm">
+                    <AuditActor row={row} /> → <AuditTarget row={row} />
+                  </div>
+                  <AuditDetails row={row} />
+                </li>
+              ))}
+            </ul>
+          ) : (
             <AdminTableRegion label="Audit log table">
               <Table>
                 <TableHeader>
@@ -614,92 +670,28 @@ export function AdminAuditLogsPage() {
                     <TableHead>Details</TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody>
-                  {result.data.map((row) => {
-                    const linkTo = row.target.exists
-                      ? targetHref(row.target.type, row.target.id)
-                      : null;
-                    const metaEntries = formatMetadataEntries(row.metadata);
-                
-                    return (
-                      <TableRow key={row.id}>
-                        <TableCell className="tabular-nums text-xs text-muted">
-                          {formatEventDateTime(row.created_at)}
-                        </TableCell>
-                        <TableCell>
-                          <Link
-                            to={`/admin/users/${encodeURIComponent(row.actor.id)}`}
-                            className="font-medium underline underline-offset-4"
-                          >
-                            {row.actor.name}
-                          </Link>
-                          <div className="text-xs text-subtle font-mono">
-                            {row.actor.id.slice(0, 8)}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-1">
-                            <Badge tone={actionBadgeTone(row.action)}>
-                              {actionLabel(row.action)}
-                            </Badge>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="text-xs text-text-subtle">
-                            {targetTypeLabel(row.target.type)}
-                          </div>
-                          {linkTo ? (
-                            <Link
-                              to={linkTo}
-                              className="font-medium underline underline-offset-4"
-                            >
-                              {row.target.display_name}
-                            </Link>
-                          ) : (
-                            <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-                              <span className="font-medium">
-                                {row.target.display_name}
-                              </span>
-                              {!row.target.exists ? (
-                                <Badge tone="outline">
-                                  {row.action === "event.draft_deleted"
-                                    ? "Draft deleted"
-                                    : "Removed"}
-                                </Badge>
-                              ) : null}
-                            </div>
-                          )}
-                        </TableCell>
-                        <TableCell className="cell-max-280">
-                          {metaEntries.length > 0 ? (
-                            <ul className="ui-m-0 ui-flex-col ui-gap-2 list-none p-0">
-                              {metaEntries.map((entry, idx) => (
-                                <li key={`${row.id}-m-${idx}`}>
-                                  <span className="text-text-subtle">
-                                    {entry.label}:
-                                  </span>{" "}
-                                  <span className="pre-wrap-break">
-                                    {entry.value}
-                                  </span>
-                                </li>
-                              ))}
-                            </ul>
-                          ) : (
-                            <span className="text-xs text-text-subtle">—</span>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
+                <TableBody className="[&_td]:py-2">
+                  {result.data.map((row) => (
+                    <TableRow key={row.id}>
+                      <TableCell className="tabular-nums text-xs text-muted">
+                        <time dateTime={row.created_at}>{formatEventDateTime(row.created_at)}</time>
+                      </TableCell>
+                      <TableCell><AuditActor row={row} /></TableCell>
+                      <TableCell>
+                        <Badge tone={actionBadgeTone(row.action)}>{actionLabel(row.action)}</Badge>
+                      </TableCell>
+                      <TableCell>
+                        <div className="text-xs text-text-subtle">{targetTypeLabel(row.target.type)}</div>
+                        <AuditTarget row={row} />
+                      </TableCell>
+                      <TableCell className="cell-max-280"><AuditDetails row={row} /></TableCell>
+                    </TableRow>
+                  ))}
                 </TableBody>
               </Table>
             </AdminTableRegion>
-          ) : null}
-          <Pagination
-            meta={result.meta}
-            onPageChange={(p) => updateParam("page", String(p))}
-          />
-        </>
+          )}
+        </PaginatedList>
       )}
     </AdminPage>
   );

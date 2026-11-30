@@ -5,12 +5,17 @@
 
 use std::collections::BTreeMap;
 
+use sea_orm::{
+    ColumnTrait, DatabaseConnection, DbErr, EntityTrait, JoinType, QueryFilter, QuerySelect,
+    RelationTrait,
+};
 use serde::Serialize;
 use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
     models::{
+        _entities::{event_participations, speaker_submissions, users},
         event_feedbacks::{self, RatingAggregate, RatingDistribution},
         speaker_session_feedbacks::{self, AnonymizedSpeakerCommentRow},
     },
@@ -198,12 +203,40 @@ impl From<RatingAggregate> for AdminOverallFeedbackStatsView {
     }
 }
 
+/// Resolve public profile IDs only for the submission IDs already present in an authorized response.
+pub(crate) async fn feedback_speaker_profile_ids(
+    db: &DatabaseConnection,
+    is_global_admin: bool,
+    submission_ids: Vec<Uuid>,
+) -> Result<BTreeMap<Uuid, Uuid>, DbErr> {
+    if !is_global_admin || submission_ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let rows = speaker_submissions::Entity::find()
+        .select_only()
+        .column_as(speaker_submissions::Column::Pid, "submission_pid")
+        .column_as(users::Column::Pid, "speaker_pid")
+        .inner_join(event_participations::Entity)
+        .join(
+            JoinType::InnerJoin,
+            event_participations::Relation::Users.def(),
+        )
+        .filter(speaker_submissions::Column::Pid.is_in(submission_ids))
+        .into_tuple::<(Uuid, Uuid)>()
+        .all(db)
+        .await?;
+    Ok(rows.into_iter().collect())
+}
+
 /// Per-session rating breakdown inside `AdminEventFeedbackSummaryView` (`API-82`).
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 pub struct AdminSessionFeedbackStatsView {
     pub submission_id: Uuid,
     pub topic_title: String,
     pub speaker_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub speaker_profile_id: Option<Uuid>,
     #[ts(type = "number")]
     pub rating_count: i64,
     pub average_rating: Option<f64>,
@@ -231,6 +264,7 @@ impl From<AdminEventFeedbackSummary> for AdminEventFeedbackSummaryView {
                     submission_id: item.submission_pid,
                     topic_title: item.topic_title,
                     speaker_name: item.speaker_name,
+                    speaker_profile_id: None,
                     rating_count: item.rating_count,
                     average_rating: item.average_rating,
                 })
@@ -245,6 +279,9 @@ pub struct AdminFeedbackSubmissionBriefView {
     pub id: Uuid,
     pub topic_title: String,
     pub speaker_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub speaker_profile_id: Option<Uuid>,
 }
 
 /// Attendee brief inside `AdminFeedbackItemView` (`API-83` — never exposes `email`).
@@ -294,6 +331,7 @@ impl AdminFeedbackItemView {
                     id: r.submission_pid,
                     topic_title: r.topic_title,
                     speaker_name: r.speaker_name,
+                    speaker_profile_id: None,
                 }),
                 attendee: AdminFeedbackAttendeeBriefView {
                     id: r.attendee_pid,

@@ -5,12 +5,14 @@ import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ApplicantProfileDialog } from '../../../components/admin/ApplicantProfileDialog';
 import { DataTable } from '../../../components/admin/data-table/DataTable';
+import { useAdminMobileLayout } from '../../../components/admin/useAdminMobileLayout';
 import { ApprovalSplitWorkbench } from '../../../components/admin/workbench/ApprovalSplitWorkbench';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
 import { Badge } from '../../../components/ui/Card';
 import { Checkbox } from '../../../components/ui/Checkbox';
 import { EmptyState, LoadingState } from '../../../components/ui/Feedback';
+import { PaginatedList } from '../../../components/ui/PaginatedList';
 import { StatusBadge } from '../../../components/ui/status-badge';
 import { approveBlockedReasonLabel, displayDayInVietnamTime, formatEventDateTime, formatPendingAge } from '../../../lib/format';
 import { moderationBlockedReasonLabel } from '../../../lib/moderationHints';
@@ -57,6 +59,7 @@ function Waiting({ item }: { item: AdminRegistrationView }) {
 
 export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
   const navigate = useNavigate();
+  const mobile = useAdminMobileLayout();
   const {
     status,
     sort,
@@ -161,12 +164,15 @@ export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
       next: () => { const next = rows[Math.min(rows.length - 1, activeIndex + 1)]; if (next) setActiveId(next.id); },
       previous: () => { const previous = rows[Math.max(0, activeIndex - 1)]; if (previous) setActiveId(previous.id); },
     }}
-    list={<>
+    list={<PaginatedList
+      meta={result.meta}
+      onPageChange={(page) => updateParam({ page: String(page) })}
+      buttonSize={mobile ? 'lg' : 'sm'}
+    >
       <DataTable
         ariaLabel="Attendee review queue"
         fixedLayout
         columnWidthClassNames={QUEUE_COLUMN_WIDTHS}
-        topPaginationLabel="Queue pages"
         className="min-w-0 gap-2 [&_th]:px-2 [&_td]:px-2 [&_td]:py-2 [&_th_button]:px-0"
         caption="Registrations for the current filters"
         columns={columns}
@@ -184,8 +190,6 @@ export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
         selectAllLabel="Select all visible applications"
         sorting={sorting}
         onSortingChange={(next) => { const current = next[0]; updateParam({ sort: current?.desc ? '-applied_at' : 'applied_at' }); }}
-        meta={result.meta}
-        onPageChange={(page) => updateParam({ page: String(page) })}
         mobileCard={(item, selected) => {
           const isOwnApplication =
             item.review?.approve_blocked_reason === 'own_application' ||
@@ -237,6 +241,6 @@ export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
           );
         }}
       />
-    </>}
+    </PaginatedList>}
   />;
 }

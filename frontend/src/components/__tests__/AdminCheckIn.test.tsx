@@ -249,6 +249,14 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
           status: payload.result === 'checked_in' ? 201 : 200,
         });
       }
+      if (url === '/api/v1/admin/events/ev-1/check-ins/progress') {
+        return new Response(JSON.stringify({
+          checked_in_attendees: 0,
+          confirmed_attendees: 0,
+          checked_in_speakers: checkedInOnce ? 1 : 0,
+          approved_speakers: 1,
+        }), { status: 200 });
+      }
       if (url.startsWith('/api/v1/admin/events/ev-1/check-ins')) {
         historyUrls.push(url);
         return new Response(
@@ -358,10 +366,10 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
     });
     const earlyEvent = makeEvent({
       id: 'ev-early',
-      title: 'Early Future Conf',
+      title: 'Current Conference',
       status: 'published',
-      starts_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
-      ends_at: new Date(Date.now() + 28 * 3600 * 1000).toISOString(),
+      starts_at: new Date(Date.now() - 3600 * 1000).toISOString(),
+      ends_at: new Date(Date.now() + 3600 * 1000).toISOString(),
     });
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -426,7 +434,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
 
     expect(await screen.findByRole('heading', { name: 'Cancelled Summit' })).toBeInTheDocument();
     expect(screen.getByText(/Event was canceled/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Check-in$/i })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /^Check-in$/i })).not.toBeInTheDocument();
     // Attendance history summary remains viewable on closed events
     expect(screen.getByText('3')).toBeInTheDocument();
     cancelledView.unmount();
@@ -439,7 +447,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole('heading', { name: 'Early Future Conf' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Current Conference' })).toBeInTheDocument();
     const input = screen.getByLabelText(/Ticket code/i);
     fireEvent.change(input, { target: { value: '7A2F-9C10-BD63-E084-52AC' } });
     fireEvent.submit(input.closest('form')!);
@@ -651,7 +659,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Change event/i }));
     fireEvent.click(await screen.findByRole('button', { name: /Select Event Beta/i }));
     expect(await screen.findByRole('heading', { name: 'Event Beta' })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByLabelText('Event being checked in')).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Change event' })).toHaveFocus());
     expect(await screen.findByText('Người Của Beta')).toBeInTheDocument();
 
     // Late history response from Event Alpha arrives -> must NOT overwrite Event Beta

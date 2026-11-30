@@ -72,12 +72,16 @@ describe('Admin Topic bank', () => {
     const context = await screen.findByRole('link', { name: topic.title });
     expect(context).toHaveAttribute('href', '/topic-bank?topic_id=' + topic.id);
     const row = within(context.closest('tr')!);
-    expect(row.getByText('Khoa')).toBeInTheDocument();
+    expect(row.getByRole('link', { name: 'Khoa' })).toHaveAttribute('href', '/admin/users/u-1');
+    const [top, bottom] = screen.getAllByRole('navigation', { name: 'Pagination' });
+    expect(top.compareDocumentPosition(context) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bottom.compareDocumentPosition(context) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     expect(row.getByText('14')).toBeInTheDocument();
     expect(row.getByText('Open voting', { selector: 'span' })).toBeInTheDocument();
     expect(row.getByText('Databases Conf')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(within(bottom).getByRole('button', { name: 'Next' }));
+    expect(await screen.findByRole('group', { name: 'Top pagination, page 2 of 2' })).toHaveFocus();
     await waitFor(() => expect(list.mock.lastCall?.[0].get('page')).toBe('2'));
 
     fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'archived' } });

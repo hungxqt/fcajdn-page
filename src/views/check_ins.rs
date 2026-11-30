@@ -21,6 +21,9 @@ use crate::{
 #[derive(Serialize, TS)]
 pub struct CheckInGuestView {
     pub id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub user_id: Option<Uuid>,
     pub name: String,
     pub email: String,
     #[serde(rename = "type")]
@@ -37,12 +40,13 @@ pub struct CheckInGuestsResponse {
 }
 
 impl CheckInGuestsResponse {
-    pub fn from_rows(rows: Vec<(CheckInGuestRow, bool)>) -> Self {
+    pub fn from_rows(rows: Vec<(CheckInGuestRow, bool)>, include_user_id: bool) -> Self {
         Self {
             data: rows
                 .into_iter()
                 .map(|(row, eligible)| CheckInGuestView {
                     id: row.id,
+                    user_id: include_user_id.then_some(row.user_pid),
                     name: row.name,
                     email: row.email,
                     participation_type: row.participation_type,
@@ -81,6 +85,9 @@ impl From<CheckInProgress> for CheckInProgressView {
 #[derive(Serialize, TS)]
 pub struct CheckInParticipantView {
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub user_id: Option<Uuid>,
     #[serde(rename = "type")]
     #[ts(type = "'attendee' | 'speaker' | 'co_speaker'")]
     pub participation_type: String,
@@ -129,6 +136,7 @@ impl CheckInResponseView {
             ticket_id: receipt.presented_ticket.ticket_code.clone(),
             participant: CheckInParticipantView {
                 name: receipt.participant.name.clone(),
+                user_id: None,
                 participation_type: role.as_str().to_string(),
             },
             check_in: CheckInReceiptView {
@@ -158,13 +166,14 @@ pub struct CheckInHistoryItemView {
 impl CheckInHistoryItemView {
     /// Convert a joined attendance history row into its allowlisted DTO (never exposing email).
     #[must_use]
-    pub fn from_row(row: CheckInHistoryRow) -> Self {
+    pub fn from_row(row: CheckInHistoryRow, include_user_id: bool) -> Self {
         let method = CheckInMethod::from_stored(&row.check_in.method);
         Self {
             id: row.check_in.pid,
             ticket_id: row.ticket_code,
             participant: CheckInParticipantView {
                 name: row.participant_name,
+                user_id: include_user_id.then_some(row.participant_pid),
                 participation_type: row.participant_type,
             },
             checked_in_at: rfc3339(row.check_in.checked_in_at),
@@ -214,7 +223,7 @@ impl CheckInHistoryResponse {
         page: PageResponse<CheckInHistoryRow>,
         summary: CheckInSummary,
     ) -> Self {
-        Self::from_cursor_and_summary(page.page, ListMeta::from(page.meta), None, summary)
+        Self::from_cursor_and_summary(page.page, ListMeta::from(page.meta), None, summary, false)
     }
 
     /// Assemble offset or keyset cursor history items with optional `next_cursor` and summary.
@@ -224,11 +233,12 @@ impl CheckInHistoryResponse {
         meta: ListMeta,
         next_cursor: Option<String>,
         summary: CheckInSummary,
+        include_user_id: bool,
     ) -> Self {
         Self {
             data: rows
                 .into_iter()
-                .map(CheckInHistoryItemView::from_row)
+                .map(|row| CheckInHistoryItemView::from_row(row, include_user_id))
                 .collect(),
             meta,
             next_cursor,

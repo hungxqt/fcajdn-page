@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import * as api from '@/lib/api';
 import type { EventView } from '@/types/api';
@@ -58,43 +58,50 @@ describe('EventSubNav visibility and active route rules', () => {
   });
 
   it.each([
-    ['/admin/events/event-1', 'overview'],
+    ['/admin/events/event-1', 'event-details'],
+    ['/admin/events/event-1/edit', null],
     ['/admin/registrations', 'registrations'],
     ['/admin/check-in', 'check-in'],
-    ['/admin/review', 'submissions'],
-    ['/admin/submissions/submission-1', 'submissions'],
-    ['/admin/notifications', 'email'],
+    ['/admin/review', 'proposal-review'],
+    ['/admin/submissions/submission-1', null],
+    ['/admin/notifications/', 'email-log'],
     ['/admin/users', null],
   ] as const)('maps %s to %s', (pathname, expected) => {
     expect(getEventSubNavKey(pathname)).toBe(expected);
   });
 
-  it('shows the event navigation for an event_id query and preserves current filters', async () => {
+  it.each([
+    ['/admin/review?event_id=event-2&q=cloud', 'Speaker review queue'],
+    ['/admin/check-in?event_id=event-2', 'Check-in'],
+    ['/admin/registrations?event_id=event-2&status=registered', 'Registration review queue'],
+    ['/admin/notifications?event_id=event-2', 'Email delivery log'],
+  ])('shows event context and marks the current destination at %s', async (path, current) => {
     vi.spyOn(api, 'apiFetch').mockResolvedValue({
       id: 'event-2',
       title: 'Cloud Day Đà Nẵng 2026',
     } as EventView);
 
     render(
-      <MemoryRouter initialEntries={['/admin/review?event_id=event-2&q=cloud']}>
+      <MemoryRouter initialEntries={[path]}>
         <AdminLayout>
           <p>Admin content</p>
         </AdminLayout>
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('navigation', { name: 'Admin event navigation' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'More event navigation items' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Submissions' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('link', { name: 'Pending review' })).toHaveAttribute(
-      'href',
-      '/admin/registrations?event_id=event-2&q=cloud&status=pending',
-    );
-    expect(screen.getByRole('link', { name: 'Submissions' })).toHaveAttribute(
-      'href',
-      '/admin/review?event_id=event-2&q=cloud',
-    );
-    await waitFor(() => expect(screen.getByText('Cloud Day Đà Nẵng 2026')).toBeInTheDocument());
+    const nav = within(screen.getByRole('navigation', { name: 'Event pages' }));
+    const links = nav.getAllByRole('link');
+    expect(links.filter((link) => link.getAttribute('aria-current') === 'page')).toEqual([
+      nav.getByRole('link', { name: current }),
+    ]);
+    expect(nav.getByRole('link', { name: 'Event details' })).toHaveAttribute('href', '/admin/events/event-2');
+    expect(nav.getByRole('link', { name: current })).toHaveAttribute('href', path);
+    if (current === 'Speaker review queue') {
+      expect(nav.getByRole('link', { name: 'Registration review queue' })).toHaveAttribute(
+        'href', '/admin/registrations?event_id=event-2&status=pending',
+      );
+    }
+    expect(await screen.findByText('Cloud Day Đà Nẵng 2026')).toBeInTheDocument();
   });
 
   it('does not show event navigation without an event scope', () => {
@@ -107,7 +114,7 @@ describe('EventSubNav visibility and active route rules', () => {
     );
 
     expect(
-      screen.queryByRole('navigation', { name: 'Admin event navigation' }),
+      screen.queryByRole('navigation', { name: 'Event pages' }),
     ).not.toBeInTheDocument();
   });
 });

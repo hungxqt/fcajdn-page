@@ -133,7 +133,7 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
 
     // Validation: invalid ends_at <= starts_at
     const endsInput = screen.getByLabelText(/New end time/i) as HTMLInputElement;
-    changeDateTime24(startsInput, '2027-03-10T10:00');
+    changeDateTime24(startsInput, '2027-03-10T13:00');
     changeDateTime24(endsInput, '2027-03-10T09:00');
     fireEvent.click(screen.getByRole('button', { name: /Create copy/i }));
 
@@ -153,7 +153,8 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
     expect(postedBody).toMatchObject({
       title: 'Hội thảo Rust Hệ thống mùa 2',
     });
-    expect(typeof postedBody?.['starts_at']).toBe('string');
+    expect(postedBody).toHaveProperty('starts_at', '2027-03-10T06:00:00.000Z');
+    expect(postedBody).not.toHaveProperty('ends_at');
     expect(await screen.findByTestId('current-path')).toHaveTextContent(
       '/admin/events/ev-clone-99/edit',
     );

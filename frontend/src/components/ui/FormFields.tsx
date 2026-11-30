@@ -1,6 +1,6 @@
 import type { InputHTMLAttributes, ReactNode, RefAttributes, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
 import { Input } from './Input';
-import { DateTime24Input } from './DateTime24Input';
+import { DateTimeInput } from './DateTimeInput';
 import { Label } from './Label';
 import { NativeSelect } from './NativeSelect';
 import { Textarea } from './Textarea';
@@ -76,7 +76,7 @@ export function TextInput({
     void _type;
     return (
       <Field id={id} label={label} error={error} hint={hint} required={required}>
-        <DateTime24Input
+        <DateTimeInput
           id={id}
           required={required}
           aria-invalid={Boolean(error) || undefined}

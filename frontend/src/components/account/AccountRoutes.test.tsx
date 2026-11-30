@@ -166,16 +166,59 @@ describe('Account routes', () => {
     expect(router.state.location).toMatchObject({ pathname: security, hash: '#' + fragment });
   });
 
+  it('opens a collapsed password form, focuses its first field, and preserves its draft on collapse', async () => {
+    mockAccountApi();
+    renderAt(security);
+    const trigger = await screen.findByRole('button', { name: 'Change password' });
+    const methods = within(trigger.closest('#security-methods')!);
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(methods.queryByRole('button', { name: 'Update password' })).not.toBeInTheDocument();
+
+    fireEvent.click(trigger);
+    const current = methods.getByLabelText(/^Current password/);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(current).toHaveFocus();
+    fireEvent.change(current, { target: { value: 'Draft password' } });
+    fireEvent.click(trigger);
+    expect(trigger).toHaveFocus();
+    expect(current).not.toBeVisible();
+
+    fireEvent.click(trigger);
+    expect(current).toHaveFocus();
+    expect(current).toHaveValue('Draft password');
+  });
+
+  it('opens the speaker profile editor independently of its heading anchor', async () => {
+    mockAccountApi();
+    renderAt(profile + '#speaker-profile');
+    const heading = await screen.findByRole('heading', { name: 'Default speaker profile' });
+    expect(heading).toHaveFocus();
+    expect(screen.queryByRole('textbox', { name: 'Headline' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit speaker profile' }));
+    expect(screen.getByRole('textbox', { name: 'Headline' })).toHaveFocus();
+  });
+
+  it('opens the speaker editor for a direct link to its bio field', async () => {
+    mockAccountApi();
+    renderAt(profile + '#speaker-default-bio');
+    const bio = await screen.findByRole('textbox', { name: 'Default speaker bio' });
+    expect(bio).toHaveFocus();
+  });
+
   it('asks before discarding a password draft on tab navigation', async () => {
     mockAccountApi();
     const router = renderAt(security);
-    const methods = within((await screen.findByRole('heading', { name: 'Change password' })).closest('#security-methods')!);
+    const trigger = await screen.findByRole('button', { name: 'Change password' });
+    fireEvent.click(trigger);
+    const methods = within(trigger.closest('#security-methods')!);
     const current = methods.getByLabelText(/^Current password/);
     const replacement = methods.getByLabelText(/^New password/);
     fireEvent.change(current, { target: { value: 'Secret current password' } });
     fireEvent.change(replacement, { target: { value: 'Secret updated password' } });
     const navigation = within(screen.getByRole('navigation', { name: 'Account settings' }));
     const profileLink = navigation.getByRole('link', { name: 'Profile' });
+    fireEvent.click(trigger);
+    expect(current).not.toBeVisible();
     fireEvent.click(profileLink);
     expect(await screen.findByRole('dialog', { name: 'Leave without saving?' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Stay on page' }));

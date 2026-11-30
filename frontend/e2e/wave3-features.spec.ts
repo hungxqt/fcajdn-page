@@ -181,6 +181,7 @@ test.describe('Wave 3 SEO, announcements, speaker portfolio, batch review & admi
       const announcementSubject = `Hall B Arrival Update ${uniqueSuffix}`;
       const announcementBody = 'Please check in 15 minutes early at **FPT Complex Hall B**.';
       await adminPage.getByRole('tab', { name: 'Email notifications' }).click();
+      await adminPage.getByRole('button', { name: 'New announcement' }).click();
       await adminPage.getByLabel(/^Subject/i).fill(announcementSubject);
       await adminPage.getByRole('textbox', { name: /Message body/i }).fill(announcementBody);
       await adminPage.getByRole('button', { name: 'Review & send announcement' }).click();

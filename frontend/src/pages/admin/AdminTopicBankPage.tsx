@@ -3,9 +3,6 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   AdminFilterBar,
   AdminFilterField,
-  AdminMetric,
-  AdminMetricList,
-  AdminMobileCard,
   AdminPage,
   AdminPageHeader,
   AdminTableRegion,
@@ -18,7 +15,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
 import { Input } from '../../components/ui/Input';
 import { NativeSelect } from '../../components/ui/NativeSelect';
-import { Pagination } from '../../components/ui/Pagination';
+import { PaginatedList } from '../../components/ui/PaginatedList';
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '../../components/ui/shadcn/table';
@@ -136,6 +133,11 @@ export function AdminTopicBankPage() {
         {topic.target_event.title}
       </Link>
     ) : '—';
+    const author = (
+      <Link to={'/admin/users/' + encodeURIComponent(topic.author.id)} className="wrap-anywhere underline underline-offset-4">
+        {topic.author.name}
+      </Link>
+    );
     const actions = (
       <NativeSelect
         aria-label={'Change status for ' + topic.title}
@@ -146,24 +148,26 @@ export function AdminTopicBankPage() {
       </NativeSelect>
     );
     return mobile ? (
-      <AdminMobileCard
-        key={topic.id}
-        title={title}
-        subtitle={statusBadge}
-        summary={
-          <AdminMetricList>
-            <AdminMetric label="Author" value={topic.author.name} />
-            <AdminMetric label="Votes" value={topic.vote_count} />
-            <AdminMetric label="Created" value={createdAt} />
-            <AdminMetric label="Target event" value={targetEvent} />
-          </AdminMetricList>
-        }
-        actions={actions}
-      />
+      <li key={topic.id} className="border-x-0 border-t-0 border-b border-solid border-border-hairline px-3 py-2 last:border-b-0">
+        <div className="ui-flex ui-flex-wrap ui-items-baseline ui-justify-between ui-gap-2">
+          {title}
+          {statusBadge}
+        </div>
+        <div className="pt-1 text-xs text-text-muted">{author} · Votes: {topic.vote_count}</div>
+        <details>
+          <summary className="min-h-7 cursor-pointer text-xs font-medium outline-none focus-visible:shadow-focus">
+            Details and status
+          </summary>
+          <div className="ui-flex-col ui-gap-2 text-xs text-text-muted">
+            <span>{createdAt} · Target event: {targetEvent}</span>
+            {actions}
+          </div>
+        </details>
+      </li>
     ) : (
       <TableRow key={topic.id}>
         <TableCell className="min-w-36 whitespace-normal break-words">{title}</TableCell>
-        <TableCell className="whitespace-normal break-words">{topic.author.name}</TableCell>
+        <TableCell className="whitespace-normal break-words">{author}</TableCell>
         <TableCell className="tabular-nums">{topic.vote_count}</TableCell>
         <TableCell>{statusBadge}</TableCell>
         <TableCell className="tabular-nums">{createdAt}</TableCell>
@@ -205,53 +209,54 @@ export function AdminTopicBankPage() {
         </AdminFilterBar>
       </form>
 
-      {!current ? <LoadingState label="Loading topic requests…" /> : null}
-      {current?.error ? (
-        <Alert
-          tone="destructive"
-          title="Could not load topic requests"
-          action={
-            <Button variant="secondary" size="sm" onClick={() => setRefresh((value) => value + 1)}>Try again</Button>
-          }
-        >
-          {current.error}
-        </Alert>
-      ) : null}
-      {rows?.length === 0 ? (
-        <EmptyState
-          title="No matching topic requests"
-          action={(status || query) ? (
-            <Button variant="outline" onClick={() => setSearchParams(sort === 'recent' ? { sort } : {})}>
-              Clear filters
-            </Button>
-          ) : undefined}
-        />
-      ) : null}
-      {current?.result && rows?.length ? (
-        <>
-          {mobile ? (
-            <div className="ui-flex-col ui-gap-4">{rows}</div>
-          ) : (
-            <AdminTableRegion label="Topic requests">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Topic</TableHead>
-                    <TableHead>Author</TableHead>
-                    <TableHead>Votes</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Created</TableHead>
-                    <TableHead>Target event</TableHead>
-                    <TableHead>Moderation</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>{rows}</TableBody>
-              </Table>
-            </AdminTableRegion>
-          )}
-          <Pagination meta={current.result.meta} onPageChange={(next) => updateParam('page', String(next))} />
-        </>
-      ) : null}
+      <PaginatedList meta={current?.result?.meta} onPageChange={(next) => updateParam('page', String(next))}>
+        {!current ? <LoadingState label="Loading topic requests…" /> : null}
+        {current?.error ? (
+          <Alert
+            tone="destructive"
+            title="Could not load topic requests"
+            action={
+              <Button variant="secondary" size="sm" onClick={() => setRefresh((value) => value + 1)}>Try again</Button>
+            }
+          >
+            {current.error}
+          </Alert>
+        ) : null}
+        {rows?.length === 0 ? (
+          <EmptyState
+            title="No matching topic requests"
+            action={(status || query) ? (
+              <Button variant="outline" onClick={() => setSearchParams(sort === 'recent' ? { sort } : {})}>
+                Clear filters
+              </Button>
+            ) : undefined}
+          />
+        ) : null}
+        {current?.result && rows?.length ? (
+          <>
+            {mobile ? (
+              <ul role="list" aria-label="Topic requests" className="ui-m-0 list-none rounded-md border border-solid border-border-hairline bg-surface-base p-0">{rows}</ul>
+            ) : (
+              <AdminTableRegion label="Topic requests">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Topic</TableHead>
+                      <TableHead>Author</TableHead>
+                      <TableHead>Votes</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Created</TableHead>
+                      <TableHead>Target event</TableHead>
+                      <TableHead>Moderation</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>{rows}</TableBody>
+                </Table>
+              </AdminTableRegion>
+            )}
+          </>
+        ) : null}
+      </PaginatedList>
 
       <ConfirmDialog
         open={Boolean(change)}

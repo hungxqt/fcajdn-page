@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
@@ -51,10 +51,11 @@ describe('Finding 23: Scoped Event Staff UI', () => {
         );
       }
       if (url.startsWith('/api/v1/me/staff-events')) {
+        const page = Number(new URL(url, 'https://example.test').searchParams.get('page') ?? '1');
         return new Response(
           JSON.stringify({
             data: [STAFF_EVENT],
-            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+            meta: { page, page_size: 20, total_pages: 2, total_items: 21 },
           }),
           { status: 200 },
         );
@@ -69,12 +70,20 @@ describe('Finding 23: Scoped Event Staff UI', () => {
         </AuthProvider>
       </MemoryRouter>,
     );
-    expect(await screen.findByText('Staffed Summit')).toBeInTheDocument();
+    const eventLink = await screen.findByRole('link', { name: 'Staffed Summit' });
+    expect(eventLink).toHaveAttribute('href', '/events/ev-staff-1');
+    expect(screen.queryByRole('link', { name: 'View public page' })).toBeNull();
+    const [top, bottom] = screen.getAllByRole('navigation', { name: 'Pagination' });
+    expect(top.compareDocumentPosition(eventLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bottom.compareDocumentPosition(eventLink) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     expect(screen.getAllByText('Check-in staff').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByRole('link', { name: /Open check-in/i })).toHaveAttribute(
       'href',
       '/admin/check-in?event_id=ev-staff-1',
     );
+    fireEvent.click(within(bottom).getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(top.parentElement).toHaveFocus());
+    expect(bottom).toHaveTextContent('Page 2 of 2');
     portal.unmount();
 
     // Check-in page renders for check_in_staff via /me/staff-events
@@ -264,7 +273,7 @@ describe('Finding 23: Scoped Event Staff UI', () => {
 
     expect(await screen.findByText('Co Organizer One')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/User email or UUID/i), {
+    fireEvent.change(screen.getByRole('textbox', { name: /Member email/ }), {
       target: { value: 'newgate@example.com' },
     });
     fireEvent.change(screen.getByLabelText(/Staff role/i), {

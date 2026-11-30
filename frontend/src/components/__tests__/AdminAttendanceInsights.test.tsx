@@ -286,12 +286,16 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
     expect(evLink).toHaveAttribute('href', '/admin/events/ev-ci-1');
     expect(screen.getByText(/11\/10\/2026, 07:15 PM · QR/)).toBeInTheDocument();
 
-    // Navigate to page 2
-    fireEvent.click(screen.getByRole('button', { name: /Next/i }));
+    // Navigate to page 2 from the controls at the end of the history.
+    const [top, bottom] = screen.getAllByRole('navigation', { name: 'Pagination' });
+    expect(top.compareDocumentPosition(evLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bottom.compareDocumentPosition(evLink) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    fireEvent.click(within(bottom).getByRole('button', { name: /Next/i }));
     expect(await screen.findByRole('link', { name: 'Rust Systems Night #4' })).toHaveAttribute(
       'href',
       '/admin/events/ev-ns-1',
     );
+    expect(top.parentElement).toHaveFocus();
     expect(attendanceQueries.some((q) => q.includes('outcome=all') && q.includes('page=2'))).toBe(
       true,
     );
@@ -636,8 +640,8 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
     const table = screen.getByRole('table');
     expect(within(table).getByRole('columnheader', { name: 'Check-in' })).toBeInTheDocument();
     // 11:45Z -> 18:45 10/11 in Asia/Ho_Chi_Minh
-    expect(within(table).getByText('Checked in (06:45 PM 11/10 · QR)')).toBeInTheDocument();
-    expect(within(table).getByText('Checked in (07:05 PM 11/10 · Manual)')).toBeInTheDocument();
+    expect(within(table).getByTitle('Checked in (06:45 PM 11/10 · QR)')).toHaveTextContent('11/10, 6:45 PM · QR');
+    expect(within(table).getByTitle('Checked in (07:05 PM 11/10 · Manual)')).toHaveTextContent('11/10, 7:05 PM · Manual');
     expect(within(table).getByText('Not checked in')).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
   });

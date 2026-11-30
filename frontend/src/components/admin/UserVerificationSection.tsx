@@ -1,13 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import {
-  MailCheck,
-  MailQuestion,
-  ShieldAlert,
-  ShieldCheck,
-} from "lucide-react";
-import { Button } from "../ui/Button";
-import { Badge, Card } from "../ui/Card";
+import { Card } from "../ui/Card";
 import {
   formatAuditSourceLabel,
   formatVerificationMethodLabel,
@@ -54,7 +47,11 @@ function AuditDetails({
       <div className="ui-flex ui-flex-wrap ui-justify-between ui-gap-2">
         <dt className="text-muted">Actor ID:</dt>
         <dd className="tabular-nums text-xs m-0 font-mono">
-          {audit.actor_user_id ?? "System (public email link)"}
+          {audit.actor_user_id ? (
+            <Link to={`/admin/users/${encodeURIComponent(audit.actor_user_id)}`} className="wrap-anywhere underline underline-offset-4">
+              {audit.actor_user_id}
+            </Link>
+          ) : "System (public email link)"}
         </dd>
       </div>
       <div className="ui-flex-col ui-gap-1">
@@ -70,144 +67,89 @@ export function UserVerificationSection({
   verified,
   verificationMethod,
   verifiedAt,
-  ownershipProven,
-  canVerifyManually,
   policySettings,
   policyError,
-  onOpenVerifyModal,
 }: {
   detail: AdminUserDetailView;
   verified: boolean;
   verificationMethod: AccountVerificationMethod | string | null;
   verifiedAt: string | null;
-  ownershipProven: boolean;
-  canVerifyManually: boolean;
   policySettings: AdminEmailOwnershipSettingsView | null;
   policyError: string | null;
-  onOpenVerifyModal: (trigger: HTMLButtonElement | null) => void;
 }) {
   return (
     <div className="grid-2">
-      <Card>
-        <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
-          Account verification status
-        </h2>
-        <div className="ui-flex-col ui-gap-3">
-          <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 text-sm">
-            <span className="text-muted">Status:</span>
-            <Badge tone={verified ? "ink" : "neutral"}>
-              {verified ? (
-                <ShieldCheck size={13} aria-hidden="true" />
-              ) : (
-                <ShieldAlert size={13} aria-hidden="true" />
-              )}
-              <span>{verified ? "Verified" : "Not verified"}</span>
-            </Badge>
-          </div>
-          <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 text-sm">
-            <span className="text-muted">Method:</span>
-            <span className="font-medium">
-              {formatVerificationMethodLabel(verificationMethod, verified)}
-            </span>
-          </div>
-          <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 text-sm">
-            <span className="text-muted">Verified at:</span>
-            <span className="tabular-nums font-medium">
-              {verifiedAt ? formatEventDateTime(verifiedAt) : "—"}
-            </span>
-          </div>
-
-          <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
-          <div className="text-xs font-semibold text-subtle uppercase">
+      <Card compact>
+        <details>
+          <summary className="min-h-7 cursor-pointer font-semibold text-text-strong outline-none focus-visible:shadow-focus">
             Account verification log
+          </summary>
+          <div className="ui-flex-col ui-gap-3 pt-2">
+            {detail.verification_audit ? (
+              <AuditDetails audit={detail.verification_audit} emptyFallback={null} />
+            ) : (
+              <dl className="ui-m-0 ui-flex-col ui-gap-2 text-sm">
+                <div className="ui-flex ui-flex-wrap ui-justify-between ui-gap-2">
+                  <dt className="text-muted">Method:</dt>
+                  <dd className="m-0 font-medium">
+                    {formatVerificationMethodLabel(verificationMethod, verified)}
+                  </dd>
+                </div>
+                <div className="ui-flex ui-flex-wrap ui-justify-between ui-gap-2">
+                  <dt className="text-muted">Verified at:</dt>
+                  <dd className="m-0 tabular-nums font-medium">
+                    {verifiedAt ? formatEventDateTime(verifiedAt) : "—"}
+                  </dd>
+                </div>
+              </dl>
+            )}
           </div>
-          <AuditDetails
-            audit={detail.verification_audit}
-            emptyFallback={
-              verified
-                ? "Unknown (legacy data)"
-                : "Account has not been verified."
-            }
-          />
-
-          {canVerifyManually ? (
-            <div className="ui-mt-2">
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={(e) => onOpenVerifyModal(e.currentTarget)}
-              >
-                <ShieldCheck size={15} aria-hidden="true" />
-                <span>Verify account</span>
-              </Button>
-            </div>
-          ) : null}
-        </div>
+        </details>
       </Card>
 
-      <Card>
-        <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
-          Email ownership
-        </h2>
-        <div className="ui-flex-col ui-gap-3">
-          <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 text-sm">
-            <span className="text-muted">Status:</span>
-            <Badge tone={ownershipProven ? "ink" : "outline"}>
-              {ownershipProven ? (
-                <MailCheck size={13} aria-hidden="true" />
-              ) : (
-                <MailQuestion size={13} aria-hidden="true" />
-              )}
-              <span>
-                {ownershipProven ? "Verified" : "Not verified"}
-              </span>
-            </Badge>
-          </div>
-          <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 text-sm">
-            <span className="text-muted">Verified at:</span>
-            <span className="tabular-nums font-medium">
-              {detail.email_ownership?.verified_at
-                ? formatEventDateTime(detail.email_ownership.verified_at)
-                : "—"}
-            </span>
-          </div>
-
-          <p className="ui-m-0 text-sm text-text-muted">
-            Manual verification allows sign-in only.{" "}
-            {policySettings ? (
-              <>
-                {policySettings.require_email_ownership_for_password_reset
-                  ? "Password reset by email currently requires email ownership verification."
-                  : "Password reset by email currently does not require email ownership verification."}{" "}
-                {policySettings.require_email_ownership_for_event_emails
-                  ? "Event notification emails currently require email ownership verification."
-                  : "Event notification emails currently do not require email ownership verification."}{" "}
-              </>
-            ) : policyError ? (
-              <span title={policyError}>Could not load the email ownership policy. </span>
+      <Card compact>
+        <details className="border-x-0 border-b-0 border-t border-solid border-border-hairline pt-2">
+          <summary className="min-h-7 cursor-pointer font-semibold text-text-strong outline-none focus-visible:shadow-focus">
+            Email ownership log
+          </summary>
+          <div className="ui-flex-col ui-gap-3 pt-2">
+            {!detail.ownership_audit && detail.email_ownership?.verified_at ? (
+              <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 text-sm">
+                <span className="text-muted">Verified at:</span>
+                <span className="tabular-nums font-medium">
+                  {formatEventDateTime(detail.email_ownership.verified_at)}
+                </span>
+              </div>
             ) : null}
-            See{" "}
-            <Link
-              to="/admin/settings"
-              className="py-1 align-middle font-medium underline underline-offset-4"
-            >
-              Settings
-            </Link>
-            .
-          </p>
-
-          <details className="border-t border-solid border-border-hairline pt-2">
-            <summary className="min-h-7 cursor-pointer text-sm font-medium text-text-default outline-none focus-visible:shadow-focus">
-              Email ownership log
-            </summary>
-            <div className="pt-2">
-              <AuditDetails
-                audit={detail.ownership_audit}
-                emptyFallback="No email ownership evidence has been recorded."
-              />
-            </div>
-          </details>
-        </div>
+            <p className="ui-m-0 text-sm text-text-muted">
+              Manual verification allows sign-in only.{" "}
+              {policySettings ? (
+                <>
+                  {policySettings.require_email_ownership_for_password_reset
+                    ? "Password reset by email currently requires email ownership verification."
+                    : "Password reset by email currently does not require email ownership verification."}{" "}
+                  {policySettings.require_email_ownership_for_event_emails
+                    ? "Event notification emails currently require email ownership verification."
+                    : "Event notification emails currently do not require email ownership verification."}{" "}
+                </>
+              ) : policyError ? (
+                <span title={policyError}>Could not load the email ownership policy. </span>
+              ) : null}
+              See{" "}
+              <Link
+                to="/admin/settings"
+                className="py-1 align-middle font-medium underline underline-offset-4"
+              >
+                Settings
+              </Link>
+              .
+            </p>
+            <AuditDetails
+              audit={detail.ownership_audit}
+              emptyFallback="No email ownership evidence has been recorded."
+            />
+          </div>
+        </details>
       </Card>
     </div>
   );

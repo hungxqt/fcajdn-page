@@ -9,11 +9,14 @@ use serde::Deserialize;
 use validator::Validate;
 
 use crate::{
+    authz::Role,
     extractors::{current_user::StaffOrAdmin, listing::lenient_u64, valid_json::ValidQuery},
     services::feedback::{self, AdminFeedbackListParams, ADMIN_FEEDBACK_DEFAULT_PAGE_SIZE},
     views::{
         common::ListResponse,
-        feedback::{AdminEventFeedbackSummaryView, AdminFeedbackItemView},
+        feedback::{
+            feedback_speaker_profile_ids, AdminEventFeedbackSummaryView, AdminFeedbackItemView,
+        },
         tickets::with_no_store,
     },
 };
@@ -54,7 +57,20 @@ async fn summary(
     Path(event_id): Path<String>,
 ) -> Result<Response> {
     let summary = feedback::admin_event_feedback_summary(&ctx, &admin.actor, &event_id).await?;
-    format::json(AdminEventFeedbackSummaryView::from(summary))
+    let mut view = AdminEventFeedbackSummaryView::from(summary);
+    let profile_ids = feedback_speaker_profile_ids(
+        &ctx.db,
+        admin.actor.role == Role::Admin,
+        view.sessions
+            .iter()
+            .map(|session| session.submission_id)
+            .collect(),
+    )
+    .await?;
+    for session in &mut view.sessions {
+        session.speaker_profile_id = profile_ids.get(&session.submission_id).copied();
+    }
+    format::json(view)
 }
 
 /// `GET /api/v1/admin/events/{event_id}/feedback` (`API-83`).
@@ -78,10 +94,22 @@ async fn index(
         },
     )
     .await?;
-    format::json(ListResponse::from_page(
-        page,
-        AdminFeedbackItemView::from_row,
-    ))
+    let mut view = ListResponse::from_page(page, AdminFeedbackItemView::from_row);
+    let submissions = view
+        .data
+        .iter_mut()
+        .filter_map(|item| item.submission.as_mut())
+        .collect::<Vec<_>>();
+    let profile_ids = feedback_speaker_profile_ids(
+        &ctx.db,
+        admin.actor.role == Role::Admin,
+        submissions.iter().map(|submission| submission.id).collect(),
+    )
+    .await?;
+    for submission in submissions {
+        submission.speaker_profile_id = profile_ids.get(&submission.id).copied();
+    }
+    format::json(view)
 }
 
 pub fn routes() -> Routes {

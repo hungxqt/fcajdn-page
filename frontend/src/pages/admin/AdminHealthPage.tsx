@@ -13,7 +13,7 @@ import type { AdminOpsHealthView } from "../../types/api";
 
 interface BreachMeta {
   title: string;
-  description: string;
+  description: string | ((data: AdminOpsHealthView) => string);
   linkTo: string;
   linkLabel: string;
 }
@@ -96,10 +96,12 @@ const BREACH_METADATA: Record<string, BreachMeta> = {
   },
   published_without_outbox_gt_0: {
     title: "Published event missing notification outbox",
-    description:
-      "A published event has no matching event.published outbox event.",
+    description: ({ invariants }) => {
+      const count = invariants.published_without_outbox;
+      return `${count} outbox ${count === 1 ? "record" : "records"} missing for recently published events.`;
+    },
     linkTo: "/admin/events",
-    linkLabel: "Check event",
+    linkLabel: "Open events list",
   },
   attendee_without_application_gt_0: {
     title: "Attendee missing registration application record",
@@ -110,10 +112,12 @@ const BREACH_METADATA: Record<string, BreachMeta> = {
   },
   attendee_decision_mismatch_gt_0: {
     title: "Attendance status does not match approval decision",
-    description:
-      "event_participations status does not match the review outcome.",
+    description: ({ invariants }) => {
+      const count = invariants.attendee_decision_mismatch;
+      return `${count} ${count === 1 ? "record" : "records"} with mismatched status.`;
+    },
     linkTo: "/admin/registrations",
-    linkLabel: "Open attendee queue",
+    linkLabel: "View registrations",
   },
   attendee_self_review_gt_0: {
     title: "Self-approved attendance application detected",
@@ -391,6 +395,10 @@ export function AdminHealthPage() {
         <div className="ui-flex-col ui-gap-3">
           {data.breaches.map((breachCode) => {
             const meta = describeBreach(breachCode);
+            const description =
+              typeof meta.description === "function"
+                ? meta.description(data)
+                : meta.description;
             return (
               <Alert
                 key={breachCode}
@@ -402,7 +410,7 @@ export function AdminHealthPage() {
                   </Button>
                 }
               >
-                <div>{meta.description}</div>
+                <div>{description}</div>
                 <div className="ui-mt-2 font-mono text-xs">
                   Alert code: {breachCode}
                 </div>
@@ -418,15 +426,15 @@ export function AdminHealthPage() {
             Event outbox
           </h2>
           <div className="ui-flex-col ui-gap-3 tabular-nums">
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Pending</span>
               <strong>{data.outbox.pending}</strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Processing</span>
               <strong>{data.outbox.processing}</strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Failed</span>
               <strong
                 className={
@@ -436,13 +444,13 @@ export function AdminHealthPage() {
                 {data.outbox.failed}
               </strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Oldest unfinished record</span>
               <strong>
                 {formatAgeSeconds(data.outbox.oldest_unfinished_age_secs)}
               </strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Lease expired (5 min)</span>
               <strong>{data.outbox.expired_leases_5m}</strong>
             </div>
@@ -454,19 +462,19 @@ export function AdminHealthPage() {
             Email delivery
           </h2>
           <div className="ui-flex-col ui-gap-3 tabular-nums">
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Pending</span>
               <strong>{data.email_notifications.pending}</strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Sending</span>
               <strong>{data.email_notifications.sending}</strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Sent (past hour)</span>
               <strong>{data.email_notifications.sent_1h}</strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Failed (past hour)</span>
               <strong
                 className={
@@ -478,11 +486,11 @@ export function AdminHealthPage() {
                 {data.email_notifications.failed_1h}
               </strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Pending over 1 hour</span>
               <strong>{data.email_notifications.pending_stale_1h}</strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Lease expired (5 min)</span>
               <strong>{data.email_notifications.expired_leases_5m}</strong>
             </div>
@@ -494,11 +502,11 @@ export function AdminHealthPage() {
             Background queue
           </h2>
           <div className="ui-flex-col ui-gap-3 tabular-nums">
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Queued</span>
               <strong>{data.queue.queued}</strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Backlog over 5 minutes</span>
               <strong
                 className={
@@ -510,15 +518,15 @@ export function AdminHealthPage() {
                 {data.queue.backlog_5m}
               </strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Failed (past hour)</span>
               <strong>{data.queue.failed_1h}</strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Total failed</span>
               <strong>{data.queue.failed_total}</strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Queue table status</span>
               <strong>
                 {data.queue.table_missing ? "Table missing" : "Ready"}
@@ -532,25 +540,25 @@ export function AdminHealthPage() {
             Pending review &amp; S3 storage
           </h2>
           <div className="ui-flex-col ui-gap-3 tabular-nums">
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">
                 Attendee applications pending review
               </span>
               <strong>{data.invariants.pending_application_count}</strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Longest-waiting application</span>
               <strong>
                 {formatAgeSeconds(data.invariants.pending_oldest_age_secs)}
               </strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Overdue pending slides</span>
               <strong>
                 {data.storage_cleanup.submission_files_stale_pending}
               </strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">
                 Slides not removed from S3 (1h / 24h)
               </span>
@@ -559,11 +567,11 @@ export function AdminHealthPage() {
                 {data.storage_cleanup.submission_files_unpurged_24h}
               </strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">Overdue pending profile photos</span>
               <strong>{data.storage_cleanup.avatars_stale_pending}</strong>
             </div>
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
               <span className="text-text-muted">
                 Old profile photos not removed from S3 (1h / 24h)
               </span>
@@ -575,7 +583,7 @@ export function AdminHealthPage() {
             {data.storage_cleanup.event_banners_stale_pending !== undefined ||
             data.storage_cleanup.event_banners_retired_unpurged_24h !==
               undefined ? (
-              <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
                 <span className="text-text-muted">
                   Banners pending / not removed (24h)
                 </span>

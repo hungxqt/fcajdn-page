@@ -13,7 +13,7 @@ import {
   validateHttpsProfileUrl,
   validateSpeakerBio,
 } from '../../lib/validation';
-import { handleAccountSectionLink, useProfileErrorFocus } from './accountFocus';
+import { handleAccountSectionLink, useAccountFormDisclosure, useProfileErrorFocus } from './accountFocus';
 import type { UpdateMeProfilePayload, UserView } from '../../types/api';
 
 type SpeakerProfileField =
@@ -27,6 +27,7 @@ export interface SpeakerProfileCardProps {
   onUserUpdated: (user: UserView) => void;
   onDirtyChange?: (dirty: boolean) => void;
   saveBlocked?: boolean;
+  fieldFragmentKey?: string;
   saveProfile?: (payload: UpdateMeProfilePayload) => Promise<UserView>;
 }
 
@@ -38,8 +39,10 @@ const initialSpeakerProfile = (user: UserView | null): Record<SpeakerProfileFiel
 });
 
 export function SpeakerProfileCard({
-  user, onUserUpdated, onDirtyChange, saveBlocked, saveProfile = updateMyProfile,
+  user, onUserUpdated, onDirtyChange, saveBlocked, fieldFragmentKey, saveProfile = updateMyProfile,
 }: SpeakerProfileCardProps) {
+  const { open: speakerOpen, setOpen: setSpeakerOpen, triggerRef: speakerTriggerRef, panelRef: speakerPanelRef } =
+    useAccountFormDisclosure(fieldFragmentKey);
   const [draft, setDraft] = useState<Partial<Record<SpeakerProfileField, string>>>({});
   const { formRef, focusFirstError } = useProfileErrorFocus();
   const baseline = initialSpeakerProfile(user);
@@ -175,96 +178,110 @@ export function SpeakerProfileCard({
 
   return (
     <Card id="speaker-profile">
-      <h2 id="speaker-profile-heading" className="section-title">
-        Default speaker profile
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="speaker-profile-heading" className="section-title mb-0">
+          Default speaker profile
+        </h2>
+        <Button
+          ref={speakerTriggerRef}
+          variant="outline"
+          disabled={saving}
+          aria-expanded={speakerOpen}
+          aria-controls="speaker-profile-form"
+          onClick={() => setSpeakerOpen(!speakerOpen)}
+        >
+          Edit speaker profile
+        </Button>
+      </div>
       <p className="mt-1 mb-4 text-sm text-text-subtle">
         Used to pre-fill future speaker proposals and displayed on your public speaker portfolio once you have an approved talk at a published or completed event.
       </p>
 
-      <div className="mb-4 min-w-0">
+      <div className="min-w-0">
         <p className="m-0 font-medium text-text-strong">LinkedIn URL</p>
         <p className="m-0 break-all text-sm text-text-subtle">{linkedinUrl || 'No LinkedIn URL saved.'}</p>
         <a className="account-inline-link" href="#profile-linkedin" onClick={handleAccountSectionLink}>Edit LinkedIn URL</a>
       </div>
-      <form
-        ref={formRef}
-        aria-labelledby="speaker-profile-heading"
-        noValidate
-        onSubmit={handleSubmit}
-      >
-        <fieldset disabled={saving} className="form-stack m-0 min-w-0 border-0 p-0">
-          {formError ? <Alert tone="destructive">{formError}</Alert> : null}
-          {successMsg ? <Alert tone="success">{successMsg}</Alert> : null}
+      <div id="speaker-profile-form" ref={speakerPanelRef} hidden={!speakerOpen} className="pt-4">
+        <form
+          ref={formRef}
+          aria-labelledby="speaker-profile-heading"
+          noValidate
+          onSubmit={handleSubmit}
+        >
+          <fieldset disabled={saving} className="form-stack m-0 min-w-0 border-0 p-0">
+            {formError ? <Alert tone="destructive">{formError}</Alert> : null}
+            {successMsg ? <Alert tone="success">{successMsg}</Alert> : null}
 
-          <TextInput
-            id="speaker-headline"
-            label="Headline"
-            placeholder="Staff Software Engineer · Rust & Distributed Systems"
-            value={headline}
-            maxLength={HEADLINE_MAX_LENGTH}
-            onChange={(e) => handleFieldChange('headline', e.target.value)}
-            onBlur={() => handleFieldBlur('headline', headline)}
-            error={mergedErrors.headline}
-            hint={`Up to ${HEADLINE_MAX_LENGTH} characters.`}
-          />
-
-          <div>
-            <TextareaField
-              id="speaker-default-bio"
-              label="Default speaker bio"
-              placeholder="Share your background, topics you enjoy speaking about, or past talks..."
-              value={defaultBio}
-              rows={4}
-              onChange={(e) =>
-                handleFieldChange('default_speaker_bio', e.target.value)
-              }
-              onBlur={() => handleFieldBlur('default_speaker_bio', defaultBio)}
-              error={mergedErrors.default_speaker_bio}
-              hint={`Up to ${SPEAKER_BIO_MAX_LENGTH} characters.`}
+            <TextInput
+              id="speaker-headline"
+              label="Headline"
+              placeholder="Staff Software Engineer · Rust & Distributed Systems"
+              value={headline}
+              maxLength={HEADLINE_MAX_LENGTH}
+              onChange={(e) => handleFieldChange('headline', e.target.value)}
+              onBlur={() => handleFieldBlur('headline', headline)}
+              error={mergedErrors.headline}
+              hint={`Up to ${HEADLINE_MAX_LENGTH} characters.`}
             />
-            <div className="mt-1 text-end text-xs tabular-nums text-text-subtle">
-              {countChars(defaultBio)} / {SPEAKER_BIO_MAX_LENGTH}
+
+            <div>
+              <TextareaField
+                id="speaker-default-bio"
+                label="Default speaker bio"
+                placeholder="Share your background, topics you enjoy speaking about, or past talks..."
+                value={defaultBio}
+                rows={4}
+                onChange={(e) =>
+                  handleFieldChange('default_speaker_bio', e.target.value)
+                }
+                onBlur={() => handleFieldBlur('default_speaker_bio', defaultBio)}
+                error={mergedErrors.default_speaker_bio}
+                hint={`Up to ${SPEAKER_BIO_MAX_LENGTH} characters.`}
+              />
+              <div className="mt-1 text-end text-xs tabular-nums text-text-subtle">
+                {countChars(defaultBio)} / {SPEAKER_BIO_MAX_LENGTH}
+              </div>
             </div>
-          </div>
 
-          <TextInput
-            id="speaker-github-url"
-            label="GitHub URL"
-            type="url"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            placeholder="https://github.com/your-handle"
-            value={githubUrl}
-            onChange={(e) => handleFieldChange('github_url', e.target.value)}
-            onBlur={() => handleFieldBlur('github_url', githubUrl)}
-            error={mergedErrors.github_url}
-            hint="Must begin with https://."
-          />
+            <TextInput
+              id="speaker-github-url"
+              label="GitHub URL"
+              type="url"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="https://github.com/your-handle"
+              value={githubUrl}
+              onChange={(e) => handleFieldChange('github_url', e.target.value)}
+              onBlur={() => handleFieldBlur('github_url', githubUrl)}
+              error={mergedErrors.github_url}
+              hint="Must begin with https://."
+            />
 
-          <TextInput
-            id="speaker-website-url"
-            label="Personal website"
-            type="url"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            placeholder="https://example.com"
-            value={websiteUrl}
-            onChange={(e) => handleFieldChange('website_url', e.target.value)}
-            onBlur={() => handleFieldBlur('website_url', websiteUrl)}
-            error={mergedErrors.website_url}
-            hint="Must begin with https://."
-          />
+            <TextInput
+              id="speaker-website-url"
+              label="Personal website"
+              type="url"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="https://example.com"
+              value={websiteUrl}
+              onChange={(e) => handleFieldChange('website_url', e.target.value)}
+              onBlur={() => handleFieldBlur('website_url', websiteUrl)}
+              error={mergedErrors.website_url}
+              hint="Must begin with https://."
+            />
 
-          <div className="flex justify-end">
-            <Button type="submit" loading={saving} disabled={saveBlocked}>
-              Save speaker profile
-            </Button>
-          </div>
-        </fieldset>
-      </form>
+            <div className="flex justify-end">
+              <Button type="submit" loading={saving} disabled={saveBlocked}>
+                Save speaker profile
+              </Button>
+            </div>
+          </fieldset>
+        </form>
+      </div>
     </Card>
   );
 }

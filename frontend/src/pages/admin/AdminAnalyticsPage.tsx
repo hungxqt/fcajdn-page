@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useId, useState } from 'react';
-import { BarChart3, Download } from 'lucide-react';
+import { Download } from 'lucide-react';
 import { AdminPage, AdminPageHeader } from '../../components/admin/AdminPage';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { LoadingState } from '../../components/ui/Feedback';
 import { NativeSelect } from '../../components/ui/NativeSelect';
+import { PaginatedList } from '../../components/ui/PaginatedList';
 import {
   downloadAdminAnalyticsCsv,
   getAdminAnalyticsOverview,
@@ -15,15 +16,21 @@ import { getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { AdminAnalyticsOverviewView, EventSeriesView } from '../../types/api';
 
+const PAGE_SIZE = 10;
+
 export function AdminAnalyticsPage() {
   useDocumentTitle('Analytics overview');
   const [months, setMonths] = useState(12);
   const [seriesId, setSeriesId] = useState('');
+  const [seriesPage, setSeriesPage] = useState(1);
+  const [cohortPage, setCohortPage] = useState(1);
   const [seriesList, setSeriesList] = useState<EventSeriesView[]>([]);
   const [report, setReport] = useState<AdminAnalyticsOverviewView | null>(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const cohortHeadingId = useId();
+  const seriesHeadingId = useId();
   const cohortCaptionId = useId();
   const seriesCaptionId = useId();
 
@@ -71,6 +78,15 @@ export function AdminAnalyticsPage() {
     }
   };
 
+  const seriesRows = report?.series_breakdown.slice(
+    (seriesPage - 1) * PAGE_SIZE,
+    seriesPage * PAGE_SIZE,
+  ) ?? [];
+  const cohortRows = report?.cohorts.slice(
+    (cohortPage - 1) * PAGE_SIZE,
+    cohortPage * PAGE_SIZE,
+  ) ?? [];
+
   return (
     <AdminPage>
       <AdminPageHeader
@@ -87,7 +103,11 @@ export function AdminAnalyticsPage() {
       <div className="ui-flex ui-flex-wrap ui-gap-3">
         <label className="ui-flex ui-flex-col ui-gap-1 text-xs font-medium text-text-muted">
           <span>Lookback window</span>
-          <NativeSelect value={String(months)} onChange={(e) => setMonths(Number(e.target.value))}>
+          <NativeSelect value={String(months)} onChange={(e) => {
+            setMonths(Number(e.target.value));
+            setSeriesPage(1);
+            setCohortPage(1);
+          }}>
             <option value="6">Last 6 months</option>
             <option value="12">Last 12 months</option>
             <option value="24">Last 24 months</option>
@@ -96,7 +116,11 @@ export function AdminAnalyticsPage() {
         </label>
         <label className="ui-flex ui-flex-col ui-gap-1 text-xs font-medium text-text-muted">
           <span>Series filter</span>
-          <NativeSelect value={seriesId} onChange={(e) => setSeriesId(e.target.value)}>
+          <NativeSelect value={seriesId} onChange={(e) => {
+            setSeriesId(e.target.value);
+            setSeriesPage(1);
+            setCohortPage(1);
+          }}>
             <option value="">All series</option>
             {seriesList.map((s) => (
               <option key={s.id} value={s.id}>{s.title}</option>
@@ -136,67 +160,88 @@ export function AdminAnalyticsPage() {
             </ui-card>
           </div>
 
-          <Card>
-            <h2 className="section-title mb-3 flex items-center gap-2">
-              <BarChart3 className="size-5" aria-hidden="true" />
-              Monthly attendee cohorts
-            </h2>
-            <div tabIndex={0} role="region" aria-labelledby={cohortCaptionId} className="wave5-table-wrapper">
-              <table className="wave5-table wave5-table-stacked">
-                <caption id={cohortCaptionId} className="sr-only">Monthly cohort attendance breakdown</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Month</th>
-                    <th scope="col">Events</th>
-                    <th scope="col">Unique attendees</th>
-                    <th scope="col">New</th>
-                    <th scope="col">Returning</th>
-                    <th scope="col">Check-ins</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.cohorts.map((row) => (
-                    <tr key={row.month}>
-                      <th scope="row" className="tabular-nums">{row.month}</th>
-                      <td data-label="Events" className="tabular-nums">{row.events_count}</td>
-                      <td data-label="Unique attendees" className="tabular-nums">{row.unique_attendees}</td>
-                      <td data-label="New" className="tabular-nums">{row.new_attendees}</td>
-                      <td data-label="Returning" className="tabular-nums">{row.returning_attendees}</td>
-                      <td data-label="Check-ins" className="tabular-nums">{row.check_ins_count}</td>
+          <Card role="region" aria-labelledby={seriesHeadingId}>
+            <h2 id={seriesHeadingId} className="section-title mb-3">Series performance</h2>
+            <PaginatedList
+              meta={{
+                page: seriesPage,
+                page_size: PAGE_SIZE,
+                total_pages: Math.ceil(report.series_breakdown.length / PAGE_SIZE),
+                total_items: report.series_breakdown.length,
+              }}
+              onPageChange={setSeriesPage}
+            >
+              <div tabIndex={0} role="region" aria-labelledby={seriesCaptionId} className="wave5-table-wrapper">
+                <table className="wave5-table wave5-table-stacked">
+                  <caption id={seriesCaptionId} className="sr-only">Series registration and check-in performance</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Series</th>
+                      <th scope="col">Events</th>
+                      <th scope="col">Registered</th>
+                      <th scope="col">Checked in</th>
+                      <th scope="col">Check-in rate</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {seriesRows.map((s) => (
+                      <tr key={s.id}>
+                        <th scope="row">{s.title}</th>
+                        <td data-label="Events" className="tabular-nums">{s.events_count}</td>
+                        <td data-label="Registered" className="tabular-nums">{s.total_registered}</td>
+                        <td data-label="Checked in" className="tabular-nums">{s.total_checked_in}</td>
+                        <td data-label="Check-in rate" className="tabular-nums">{s.check_in_rate_pct}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </PaginatedList>
           </Card>
 
-          <Card>
-            <h2 className="section-title mb-3">Series performance</h2>
-            <div tabIndex={0} role="region" aria-labelledby={seriesCaptionId} className="wave5-table-wrapper">
-              <table className="wave5-table wave5-table-stacked">
-                <caption id={seriesCaptionId} className="sr-only">Series registration and check-in performance</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Series</th>
-                    <th scope="col">Events</th>
-                    <th scope="col">Registered</th>
-                    <th scope="col">Checked in</th>
-                    <th scope="col">Check-in rate</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.series_breakdown.map((s) => (
-                    <tr key={s.id}>
-                      <th scope="row">{s.title}</th>
-                      <td data-label="Events" className="tabular-nums">{s.events_count}</td>
-                      <td data-label="Registered" className="tabular-nums">{s.total_registered}</td>
-                      <td data-label="Checked in" className="tabular-nums">{s.total_checked_in}</td>
-                      <td data-label="Check-in rate" className="tabular-nums">{s.check_in_rate_pct}%</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+          <Card role="region" aria-labelledby={cohortHeadingId}>
+            <details>
+              <summary id={cohortHeadingId} className="section-title min-h-8 cursor-pointer">
+                Monthly attendee cohorts
+              </summary>
+              <PaginatedList
+                meta={{
+                  page: cohortPage,
+                  page_size: PAGE_SIZE,
+                  total_pages: Math.ceil(report.cohorts.length / PAGE_SIZE),
+                  total_items: report.cohorts.length,
+                }}
+                onPageChange={setCohortPage}
+              >
+                <div tabIndex={0} role="region" aria-labelledby={cohortCaptionId} className="wave5-table-wrapper mt-3">
+                  <table className="wave5-table wave5-table-stacked">
+                    <caption id={cohortCaptionId} className="sr-only">Monthly cohort attendance breakdown</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Month</th>
+                        <th scope="col">Events</th>
+                        <th scope="col">Unique attendees</th>
+                        <th scope="col">New</th>
+                        <th scope="col">Returning</th>
+                        <th scope="col">Check-ins</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cohortRows.map((row) => (
+                        <tr key={row.month}>
+                          <th scope="row" className="tabular-nums">{row.month}</th>
+                          <td data-label="Events" className="tabular-nums">{row.events_count}</td>
+                          <td data-label="Unique attendees" className="tabular-nums">{row.unique_attendees}</td>
+                          <td data-label="New" className="tabular-nums">{row.new_attendees}</td>
+                          <td data-label="Returning" className="tabular-nums">{row.returning_attendees}</td>
+                          <td data-label="Check-ins" className="tabular-nums">{row.check_ins_count}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </PaginatedList>
+            </details>
           </Card>
         </>
       ) : null}

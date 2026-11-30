@@ -1,11 +1,10 @@
+import { EventPersonName, EventMobileRow } from "../../pages/admin/event-detail/EventListRow";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Check, Clock, Download, X } from "lucide-react";
 import { useAdminMobileLayout } from "./useAdminMobileLayout";
 import {
-  AdminFilterBar,
   AdminFilterField,
-  AdminMobileCard,
   AdminTableRegion,
 } from "./AdminPage";
 import { BatchReviewModal } from "./BatchReviewModal";
@@ -16,7 +15,7 @@ import { Checkbox } from "../ui/Checkbox";
 import { EmptyState, LoadingState } from "../ui/Feedback";
 import { Input } from "../ui/Input";
 import { NativeSelect } from "../ui/NativeSelect";
-import { Pagination } from "../ui/Pagination";
+import { PaginatedList } from "../ui/PaginatedList";
 import {
   Table,
   TableBody,
@@ -27,6 +26,8 @@ import {
 } from "../ui/shadcn/table";
 import {
   computeEffectiveRegistrationStatus,
+  DEFAULT_DISPLAY_TIME_ZONE,
+  formatCheckInMethodLabel,
   formatCheckInRosterStatus,
   formatEventDateTime,
   registrationStatusBadgeTone,
@@ -42,6 +43,25 @@ import type {
 } from "../../types/api";
 
 const MAX_BATCH_REVIEW = 50;
+const shortRosterDateTime = new Intl.DateTimeFormat("en-US", {
+  timeZone: DEFAULT_DISPLAY_TIME_ZONE,
+  month: "2-digit",
+  day: "2-digit",
+  hour: "numeric",
+  minute: "2-digit",
+  hourCycle: "h12",
+});
+
+const shortAppliedDate = new Intl.DateTimeFormat("en-US", {
+  timeZone: DEFAULT_DISPLAY_TIME_ZONE,
+  month: "short",
+  day: "numeric",
+});
+
+function formatShortRosterDateTime(value?: string | null): string | null {
+  const timestamp = value ? Date.parse(value) : NaN;
+  return Number.isFinite(timestamp) ? shortRosterDateTime.format(timestamp) : null;
+}
 
 export function AdminEventAttendeesTab({
   event,
@@ -90,7 +110,9 @@ export function AdminEventAttendeesTab({
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
   const [batchSuccessMsg, setBatchSuccessMsg] = useState<string | null>(null);
 
-  const showSelection = attendeeStatus === "pending" || attendeeStatus === "registered";
+  const canReviewAttendees = event.status === "published";
+  const showSelection = canReviewAttendees &&
+    (attendeeStatus === "pending" || attendeeStatus === "registered");
   const selectableRows = useMemo(
     () =>
       showSelection
@@ -176,21 +198,30 @@ export function AdminEventAttendeesTab({
     await onBatchRefresh();
   };
 
-  const effective = (row: AttendeeListResponse["data"][number]) =>
-    computeEffectiveRegistrationStatus(
+  const personStatus = (row: AttendeeListResponse["data"][number]) => {
+    const status = computeEffectiveRegistrationStatus(
       row.status,
       event.status,
       event.starts_at,
       row.effective_status,
     );
+    return status === "event_completed" ? row.status : status;
+  };
+  const personStatusLabel = (status: string, rawStatus: RegistrationStatus) =>
+    event.status === "completed" && status === "pending"
+      ? "Not reviewed"
+      : registrationStatusLabel(status, rawStatus);
 
   return (
-    <div className="ui-flex-col ui-gap-4">
-      <AdminFilterBar>
+    <div className="ui-flex-col ui-gap-2">
+      <section
+        aria-label="Filters"
+        className="flex flex-wrap ui-items-end gap-2 rounded-md border border-solid border-border-hairline bg-surface-base p-2.5"
+      >
         <AdminFilterField
           label="Search attendees"
           htmlFor="event-attendee-search"
-          className="md:col-span-2"
+          className="basis-full gap-1 sm:flex-1 sm:basis-28"
         >
           <Input
             id="event-attendee-search"
@@ -204,7 +235,7 @@ export function AdminEventAttendeesTab({
             }}
           />
         </AdminFilterField>
-        <AdminFilterField label="Status" htmlFor="event-attendee-status">
+        <AdminFilterField label="Status" htmlFor="event-attendee-status" className="flex-1 basis-32 gap-1">
           <NativeSelect
             id="event-attendee-status"
             value={attendeeStatus}
@@ -235,7 +266,7 @@ export function AdminEventAttendeesTab({
             </option>
           </NativeSelect>
         </AdminFilterField>
-        <AdminFilterField label="Sort by" htmlFor="event-attendee-sort">
+        <AdminFilterField label="Sort by" htmlFor="event-attendee-sort" className="flex-1 basis-28 gap-1">
           <NativeSelect
             id="event-attendee-sort"
             value={attendeeSort}
@@ -248,58 +279,49 @@ export function AdminEventAttendeesTab({
             <option value="applied_at">Oldest first</option>
           </NativeSelect>
         </AdminFilterField>
-        <AdminFilterField label="CSV scope" htmlFor="event-attendee-csv">
+        <AdminFilterField label="CSV scope" htmlFor="event-attendee-csv" className="flex-1 basis-28 gap-1">
           <NativeSelect
             id="event-attendee-csv"
             aria-label="CSV export scope"
             value={csvInclude}
-            onChange={(e) =>
-              onCsvIncludeChange(e.target.value as "confirmed" | "all")
-            }
+            onChange={(e) => onCsvIncludeChange(e.target.value as "confirmed" | "all")}
           >
             <option value="confirmed">Confirmed</option>
             <option value="all">All statuses</option>
           </NativeSelect>
         </AdminFilterField>
-        <div className="ui-flex ui-flex-wrap ui-items-end ui-gap-2 md:col-span-2 xl:col-span-3">
-          {showSelection ? (
-            <Button
-              variant={attendeeStaleOnly ? "primary" : "outline"}
-              size="lg"
-              aria-pressed={attendeeStaleOnly}
-              onClick={() => {
-                clearSelection();
-                onToggleStaleOnly();
-              }}
-            >
-              <Clock size={14} aria-hidden="true" />
-              Pending &gt; 48h{stalePendingCount > 0 ? ` (${stalePendingCount})` : ""}
-            </Button>
-          ) : null}
+        <Button variant="outline" className="whitespace-nowrap" loading={exportingCsv} onClick={onExportRosterCsv}>
+          <Download className="size-ext-16" aria-hidden="true" />
+          Export attendees CSV
+        </Button>
+        {canReviewAttendees && (attendeeStatus === "pending" || stalePendingCount > 0) ? (
           <Button
-            variant="outline"
-            size="lg"
-            loading={exportingCsv}
-            onClick={onExportRosterCsv}
+            variant={attendeeStaleOnly ? "primary" : "outline"}
+            aria-pressed={attendeeStaleOnly}
+            onClick={() => {
+              clearSelection();
+              onToggleStaleOnly();
+            }}
           >
-            <Download size={14} aria-hidden="true" />
-            Export attendees CSV
+            <Clock className="size-ext-16" aria-hidden="true" />
+            Pending &gt; 48h
           </Button>
-          <Button asChild variant="secondary" size="lg">
-            <Link
-              to={`/admin/registrations?event_id=${encodeURIComponent(event.id)}`}
-            >
-              Open review queue
+        ) : null}
+        {canReviewAttendees ? (
+          <Button asChild variant="secondary">
+            <Link to={`/admin/registrations?event_id=${encodeURIComponent(event.id)}`}>
+              Open registration review queue
             </Link>
           </Button>
-          {attendees?.summary ? (
-            <Badge tone="neutral">
-              Checked in: {attendees.summary.checked_in ?? 0} /{" "}
-              {attendees.summary.registered} approved
-            </Badge>
-          ) : null}
-        </div>
-      </AdminFilterBar>
+        ) : null}
+      </section>
+
+      {attendees?.summary ? (
+        <p className="m-0 text-xs text-text-muted tabular-nums">
+          Checked in: {attendees.summary.checked_in ?? 0} / {attendees.summary.registered} approved
+        </p>
+      ) : null}
+
 
       {batchSuccessMsg ? <Alert tone="success">{batchSuccessMsg}</Alert> : null}
       {selectionNotice ? <Alert tone="info">{selectionNotice}</Alert> : null}
@@ -310,226 +332,6 @@ export function AdminEventAttendeesTab({
         <EmptyState title="No attendees yet." />
       ) : (
         <>
-          {mobile ? (
-            <div className="ui-flex-col ui-gap-4">
-              {showSelection ? (
-                <div className="ui-flex ui-items-center ui-justify-between rounded-md border border-solid border-border-hairline bg-surface-muted px-4 py-3">
-                  <label className="ui-flex ui-items-center ui-gap-2 text-sm font-medium text-text-strong">
-                    <Checkbox
-                      className="ui-touch-target"
-                      aria-label="Select all visible applications"
-                      checked={allVisibleSelected}
-                      disabled={selectableRows.length === 0}
-                      onCheckedChange={(checked) => handleSelectAll(checked === true)}
-                    />
-                    Select all visible ({selectableRows.length})
-                  </label>
-                </div>
-              ) : null}
-              {attendees.data.map((row) => {
-                const status = effective(row);
-                const reason = row.application?.reason?.trim();
-                const isOwnApplication =
-                  row.review?.approve_blocked_reason === "own_application" ||
-                  row.review?.reject_blocked_reason === "own_application";
-                const isRowSelectable = selectableById.has(row.id);
-                const blockedBatchLabel =
-                  attendeeStatus === "registered"
-                    ? moderationBlockedReasonLabel(
-                        row.review?.reject_blocked_reason,
-                        "attendee",
-                        "reject",
-                      )
-                    : isOwnApplication
-                      ? "Cannot batch-review own application"
-                      : null;
-                const isSelected = effectiveSelectedIds.includes(row.id);
-                return (
-                  <AdminMobileCard
-                    key={row.id}
-                    title={row.attendee.name}
-                    subtitle={row.attendee.email ?? "—"}
-                    status={
-                      <div className="ui-flex ui-flex-wrap ui-gap-1">
-                        <Badge tone={registrationStatusBadgeTone(status)}>
-                          {registrationStatusLabel(status, row.status)}
-                        </Badge>
-                        {row.has_checked_in ? <Badge tone="ink">Checked in</Badge> : null}
-                        {row.active_restriction?.status === "active" ? (
-                          <Badge tone="destructive">Restricted</Badge>
-                        ) : null}
-                      </div>
-                    }
-                    summary={
-                      row.checked_in_at
-                        ? formatCheckInRosterStatus(
-                            row.checked_in_at,
-                            row.check_in_method,
-                          )
-                        : "Not checked in"
-                    }
-                    details={
-                      <div className="ui-flex-col ui-gap-2">
-                        {showSelection ? (
-                          <label className="ui-flex ui-items-center ui-gap-2 text-sm font-medium text-text-strong">
-                            <Checkbox
-                              className="ui-touch-target"
-                              aria-label={`Select application from ${row.attendee.name}`}
-                              checked={isSelected}
-                              disabled={!isRowSelectable}
-                              onCheckedChange={(checked) =>
-                                setRowSelected(row.id, checked === true)
-                              }
-                            />
-                            {blockedBatchLabel ?? "Select for batch review"}
-                          </label>
-                        ) : null}
-                        <div>
-                          {reason || "Direct registration (earlier version)"}
-                          {row.application?.answers?.length ? (
-                            <div className="mt-1">
-                              <Badge tone="outline">
-                                {row.application.answers.length}{' '}
-                                {row.application.answers.length === 1 ? 'intake answer' : 'intake answers'}
-                              </Badge>
-                            </div>
-                          ) : null}
-                        </div>
-                        <div className="font-mono">
-                          {row.applied_at
-                            ? `Submitted: ${formatEventDateTime(row.applied_at)}`
-                            : "Submitted: —"}
-                        </div>
-                      </div>
-                    }
-                    actions={
-                      <Button asChild variant="outline" size="lg">
-                        <Link to={`/admin/registrations/${row.id}`}>
-                          Details
-                        </Link>
-                      </Button>
-                    }
-                  />
-                );
-              })}
-            </div>
-          ) : null}
-          {!mobile ? (
-            <AdminTableRegion label="Attendee list">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    {showSelection ? (
-                      <TableHead className="w-12">
-                        <Checkbox
-                          className="ui-touch-target"
-                          aria-label="Select all visible applications"
-                          checked={allVisibleSelected}
-                          disabled={selectableRows.length === 0}
-                          onCheckedChange={(checked) => handleSelectAll(checked === true)}
-                        />
-                      </TableHead>
-                    ) : null}
-                    <TableHead>Name</TableHead>
-                    <TableHead>Email</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Check-in</TableHead>
-                    <TableHead>Reason for attending</TableHead>
-                    <TableHead>Time</TableHead>
-                    <TableHead>Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {attendees.data.map((row) => {
-                    const status = effective(row);
-                    const reason = row.application?.reason?.trim();
-                    const isOwnApplication =
-                      row.review?.approve_blocked_reason === "own_application" ||
-                      row.review?.reject_blocked_reason === "own_application";
-                    const isRowSelectable = selectableById.has(row.id);
-                    const blockedBatchLabel =
-                      attendeeStatus === "registered"
-                        ? moderationBlockedReasonLabel(
-                            row.review?.reject_blocked_reason,
-                            "attendee",
-                            "reject",
-                          )
-                        : isOwnApplication
-                          ? "You cannot approve or reject your own application"
-                          : undefined;
-                    const isSelected = effectiveSelectedIds.includes(row.id);
-                    return (
-                      <TableRow key={row.id}>
-                        {showSelection ? (
-                          <TableCell>
-                            <Checkbox
-                              className="ui-touch-target"
-                              aria-label={`Select application from ${row.attendee.name}`}
-                              checked={isSelected}
-                              disabled={!isRowSelectable}
-                              title={blockedBatchLabel ?? undefined}
-                              onCheckedChange={(checked) =>
-                                setRowSelected(row.id, checked === true)
-                              }
-                            />
-                          </TableCell>
-                        ) : null}
-                        <TableCell className="whitespace-normal font-medium">
-                          {row.attendee.name}
-                        </TableCell>
-                        <TableCell className="whitespace-normal">
-                          {row.attendee.email ?? "—"}
-                        </TableCell>
-                        <TableCell>
-                          <div className="ui-flex ui-flex-wrap ui-gap-1">
-                            <Badge tone={registrationStatusBadgeTone(status)}>
-                              {registrationStatusLabel(status, row.status)}
-                            </Badge>
-                            {row.has_checked_in ? <Badge tone="ink">Checked in</Badge> : null}
-                            {row.active_restriction?.status === "active" ? (
-                              <Badge tone="destructive">Restricted</Badge>
-                            ) : null}
-                          </div>
-                        </TableCell>
-                        <TableCell className="whitespace-normal">
-                          {row.checked_in_at
-                            ? formatCheckInRosterStatus(
-                                row.checked_in_at,
-                                row.check_in_method,
-                              )
-                            : "Not checked in"}
-                        </TableCell>
-                        <TableCell className="whitespace-normal text-xs text-text-muted">
-                          <div>{reason || "Direct registration (earlier version)"}</div>
-                          {row.application?.answers?.length ? (
-                            <div className="mt-1">
-                              <Badge tone="outline">
-                                {row.application.answers.length}{' '}
-                                {row.application.answers.length === 1 ? 'intake answer' : 'answers'}
-                              </Badge>
-                            </div>
-                          ) : null}
-                        </TableCell>
-                        <TableCell className="whitespace-normal font-mono text-xs text-text-muted">
-                          {row.applied_at
-                            ? formatEventDateTime(row.applied_at)
-                            : "—"}
-                        </TableCell>
-                        <TableCell>
-                          <Button asChild variant="outline" size="sm">
-                            <Link to={`/admin/registrations/${row.id}`}>
-                              Details
-                            </Link>
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </AdminTableRegion>
-          ) : null}
-
           {showSelection && effectiveSelectedIds.length > 0 ? (
             <div
               className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-muted p-4"
@@ -566,13 +368,233 @@ export function AdminEventAttendeesTab({
             </div>
           ) : null}
 
-          <Pagination
+          <PaginatedList
             meta={attendees.meta}
             onPageChange={(nextPage) => {
               clearSelection();
               onPageChange(nextPage);
             }}
-          />
+          >
+            {mobile ? (
+              <div className="ui-flex-col ui-gap-4">
+                {showSelection ? (
+                  <div className="ui-flex ui-items-center ui-justify-between rounded-md border border-solid border-border-hairline bg-surface-muted px-4 py-3">
+                    <label className="ui-flex ui-items-center ui-gap-2 text-sm font-medium text-text-strong">
+                      <Checkbox
+                        className="ui-touch-target"
+                        aria-label="Select all visible applications"
+                        checked={allVisibleSelected}
+                        disabled={selectableRows.length === 0}
+                        onCheckedChange={(checked) => handleSelectAll(checked === true)}
+                      />
+                      Select all visible ({selectableRows.length})
+                    </label>
+                  </div>
+                ) : null}
+                {attendees.data.map((row) => {
+                  const status = personStatus(row);
+                  const reason = row.application?.reason?.trim();
+                  const isOwnApplication =
+                    row.review?.approve_blocked_reason === "own_application" ||
+                    row.review?.reject_blocked_reason === "own_application";
+                  const isRowSelectable = selectableById.has(row.id);
+                  const blockedBatchLabel =
+                    attendeeStatus === "registered"
+                      ? moderationBlockedReasonLabel(
+                          row.review?.reject_blocked_reason,
+                          "attendee",
+                          "reject",
+                        )
+                      : isOwnApplication
+                        ? "Cannot batch-review own application"
+                        : null;
+                  const isSelected = effectiveSelectedIds.includes(row.id);
+                  return (
+                    <EventMobileRow
+                      key={row.id}
+                      title={<EventPersonName id={row.attendee.id} name={row.attendee.name} />}
+                      subtitle={<span title={row.attendee.email ?? undefined}>{row.attendee.email ?? "—"}</span>}
+                      status={
+                        <div className="ui-flex ui-flex-wrap ui-gap-1">
+                          <Badge tone={registrationStatusBadgeTone(status)}>
+                            {personStatusLabel(status, row.status)}
+                          </Badge>
+                          {row.active_restriction?.status === "active" ? (
+                            <Badge tone="destructive">Restricted</Badge>
+                          ) : null}
+                        </div>
+                      }
+                      summary={
+                        row.checked_in_at
+                          ? formatCheckInRosterStatus(
+                              row.checked_in_at,
+                              row.check_in_method,
+                            )
+                          : row.has_checked_in ? "Checked in" : "Not checked in"
+                      }
+                      selection={showSelection && isRowSelectable ? (
+                        <Checkbox
+                          className="ui-touch-target"
+                          aria-label={`Select application from ${row.attendee.name}`}
+                          checked={isSelected}
+                          onCheckedChange={(checked) => setRowSelected(row.id, checked === true)}
+                        />
+                      ) : null}
+                      details={
+                        <div className="ui-flex-col ui-gap-2">
+                          {blockedBatchLabel ? <div>{blockedBatchLabel}</div> : null}
+                          <div>
+                            {reason || "Direct registration (earlier version)"}
+                            {row.application?.answers?.length ? (
+                              <div className="mt-1">
+                                <Badge tone="outline">
+                                  {row.application.answers.length}{' '}
+                                  {row.application.answers.length === 1 ? 'intake answer' : 'intake answers'}
+                                </Badge>
+                              </div>
+                            ) : null}
+                          </div>
+                          <div className="font-mono">
+                            {row.applied_at
+                              ? `Submitted: ${formatEventDateTime(row.applied_at)}`
+                              : "Submitted: —"}
+                          </div>
+                        </div>
+                      }
+                      actions={
+                        <Button asChild variant="outline" size="sm">
+                          <Link to={`/admin/registrations/${row.id}`}>
+                            Details
+                          </Link>
+                        </Button>
+                      }
+                    />
+                  );
+                })}
+              </div>
+            ) : null}
+            {!mobile ? (
+              <AdminTableRegion label="Attendee list" className="w-full">
+                <Table className="table-fixed [&_th]:px-2 [&_td]:px-2 [&_td]:py-1.5">
+                  <TableHeader>
+                    <TableRow>
+                      {showSelection ? (
+                        <TableHead className="w-12">
+                          <Checkbox
+                            className="ui-touch-target"
+                            aria-label="Select all visible applications"
+                            checked={allVisibleSelected}
+                            disabled={selectableRows.length === 0}
+                            onCheckedChange={(checked) => handleSelectAll(checked === true)}
+                          />
+                        </TableHead>
+                      ) : null}
+                      <TableHead className="w-1/4">Attendee</TableHead>
+                      <TableHead className="xl:w-1/6">Status</TableHead>
+                      <TableHead className="xl:w-1/5">Check-in</TableHead>
+                      <TableHead>Application</TableHead>
+                      <TableHead className="w-20 whitespace-nowrap">Applied at</TableHead>
+                      <TableHead className="w-24">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {attendees.data.map((row) => {
+                      const status = personStatus(row);
+                      const reason = row.application?.reason?.trim();
+                      const isOwnApplication =
+                        row.review?.approve_blocked_reason === "own_application" ||
+                        row.review?.reject_blocked_reason === "own_application";
+                      const isRowSelectable = selectableById.has(row.id);
+                      const blockedBatchLabel =
+                        attendeeStatus === "registered"
+                          ? moderationBlockedReasonLabel(
+                              row.review?.reject_blocked_reason,
+                              "attendee",
+                              "reject",
+                            )
+                          : isOwnApplication
+                            ? "You cannot approve or reject your own application"
+                            : undefined;
+                      const isSelected = effectiveSelectedIds.includes(row.id);
+                      const checkInTime = formatShortRosterDateTime(row.checked_in_at);
+                      const checkInStatus = row.has_checked_in ? "Checked in" : "Not checked in";
+                      const checkInDetail = checkInTime
+                        ? formatCheckInRosterStatus(row.checked_in_at, row.check_in_method)
+                        : checkInStatus;
+                      const checkInMethod = formatCheckInMethodLabel(row.check_in_method);
+                      const checkInDisplay = checkInTime && checkInMethod
+                        ? `${checkInTime} · ${checkInMethod}`
+                        : checkInTime ?? checkInStatus;
+                      const appliedAt = Date.parse(row.applied_at);
+                      return (
+                        <TableRow key={row.id}>
+                          {showSelection ? (
+                            <TableCell>
+                              <Checkbox
+                                className="ui-touch-target"
+                                aria-label={`Select application from ${row.attendee.name}`}
+                                checked={isSelected}
+                                disabled={!isRowSelectable}
+                                title={blockedBatchLabel ?? undefined}
+                                onCheckedChange={(checked) =>
+                                  setRowSelected(row.id, checked === true)
+                                }
+                              />
+                            </TableCell>
+                          ) : null}
+                          <TableCell className="font-medium">
+                            <EventPersonName id={row.attendee.id} name={row.attendee.name} />
+                            <div className="block truncate text-xs font-normal text-text-muted" title={row.attendee.email ?? undefined}>
+                              {row.attendee.email ?? "—"}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex gap-1 max-xl:flex-wrap">
+                              <Badge className="min-w-0 px-2" tone={registrationStatusBadgeTone(status)}>
+                                <span className="truncate" title={personStatusLabel(status, row.status)}>
+                                  {personStatusLabel(status, row.status)}
+                                </span>
+                              </Badge>
+                              {row.active_restriction?.status === "active" ? (
+                                <Badge className="shrink-0 px-2" tone="destructive">Restricted</Badge>
+                              ) : null}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            <div className="truncate" title={checkInDetail}>{checkInDisplay}</div>
+                          </TableCell>
+                          <TableCell className="text-xs text-text-muted">
+                            <div className="flex min-w-0 items-center gap-1">
+                              <span className="truncate" title={reason}>{reason || "Direct registration"}</span>
+                              {row.application?.answers?.length ? (
+                                <span className="shrink-0 whitespace-nowrap">
+                                  {row.application.answers.length} {row.application.answers.length === 1 ? "answer" : "answers"}
+                                </span>
+                              ) : null}
+                            </div>
+                          </TableCell>
+                          <TableCell className="font-mono text-xs text-text-muted">
+                            {Number.isFinite(appliedAt) ? (
+                              <time className="whitespace-nowrap" dateTime={row.applied_at} title={formatEventDateTime(row.applied_at)}>
+                                {shortAppliedDate.format(appliedAt)}
+                              </time>
+                            ) : "—"}
+                          </TableCell>
+                          <TableCell>
+                            <Button asChild variant="outline" size="sm">
+                              <Link to={`/admin/registrations/${row.id}`}>
+                                Details
+                              </Link>
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </AdminTableRegion>
+            ) : null}
+          </PaginatedList>
         </>
       )}
 

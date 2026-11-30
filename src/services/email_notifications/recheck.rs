@@ -541,6 +541,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
             return Ok(Prepared::Permanent("render_error"));
         };
         let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
+        let venue_address: Option<String> = r.try_get("", "event_venue_address")?;
         notification_type_str
             .parse::<crate::models::notification_preferences::NotificationType>()
             .and_then(|t| {
@@ -558,6 +559,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                         timezone: &timezone,
                         location_type: &location,
                         venue_name: venue_name.as_deref(),
+                        venue_address: venue_address.as_deref(),
                     },
                 )
             })

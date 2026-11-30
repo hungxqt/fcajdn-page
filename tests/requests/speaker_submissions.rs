@@ -96,6 +96,117 @@ async fn seed_submission(
 
 #[tokio::test]
 #[serial]
+async fn admin_reviewable_filter_applies_before_pagination_and_preserves_status_history() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "reviewable-admin@example.test").await;
+        let token = login(&request, &admin.email, TEST_PASSWORD).await;
+        let speaker =
+            create_user(&ctx, "reviewable-speaker@example.test", TEST_PASSWORD, true).await;
+
+        let mut expected = Vec::new();
+        let mut events = Vec::new();
+        for (event_status, proposal_status, title, submitted_at) in [
+            (
+                "completed",
+                "pending",
+                "Reviewable test ended",
+                "now() - interval '5 days'",
+            ),
+            (
+                "cancelled",
+                "revision_requested",
+                "Reviewable test canceled",
+                "now() - interval '4 days'",
+            ),
+            (
+                "published",
+                "approved",
+                "Reviewable test approved",
+                "now() - interval '3 days'",
+            ),
+            (
+                "published",
+                "pending",
+                "Reviewable test pending",
+                "now() - interval '2 days'",
+            ),
+            (
+                "published",
+                "revision_requested",
+                "Reviewable test revision",
+                "now() - interval '1 day'",
+            ),
+        ] {
+            let event_pid = insert_event(&ctx, admin.id, event_status, &[]).await;
+            let event = row(&ctx, &event_pid).await;
+            expected.push(
+                seed_submission(
+                    &ctx,
+                    event.id,
+                    speaker.id,
+                    proposal_status,
+                    title,
+                    submitted_at,
+                )
+                .await,
+            );
+            events.push(event_pid);
+        }
+
+        for (page, index) in [("1", 3), ("2", 4)] {
+            let (status, body) = get(
+                &request,
+                Some(&token),
+                ADMIN,
+                &[
+                    ("reviewable", "true"),
+                    ("q", "Reviewable test"),
+                    ("page_size", "1"),
+                    ("page", page),
+                ],
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+            assert_eq!(ids(&body), &expected[index..=index]);
+            assert_eq!(body["meta"]["total_items"], 2);
+            assert_eq!(body["meta"]["total_pages"], 2);
+        }
+
+        let (status, body) = get(&request, Some(&token), ADMIN, &[("status", "pending")]).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(ids(&body), [expected[0].clone(), expected[3].clone()]);
+        assert_eq!(body["data"][0]["effective_status"], "event_completed");
+
+        let (status, body) = get(
+            &request,
+            Some(&token),
+            ADMIN,
+            &[
+                ("reviewable", "true"),
+                ("event_id", &events[0]),
+                ("status", "pending"),
+            ],
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert!(ids(&body).is_empty());
+        assert_eq!(body["meta"]["total_items"], 0);
+
+        let (status, body) = get(
+            &request,
+            Some(&token),
+            ADMIN,
+            &[("reviewable", "false"), ("status", "pending")],
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(ids(&body), [expected[0].clone(), expected[3].clone()]);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
 async fn tc_az_04_and_tc_az_10_submissions_me_routes_are_owner_only_even_for_admin() {
     request::<App, _, _>(|request, ctx| async move {
         let admin_user = create_admin(&ctx, "sub-az-admin@example.test").await;

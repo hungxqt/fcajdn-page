@@ -38,81 +38,65 @@ export function UserRoleStatusCard({
   onConfirmSuspend: () => void;
   onReactivate: () => void;
 }) {
+  if (isSelf || isDeactivated) return null;
+
   return (
     <>
-      <Card>
-        <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
-          Role &amp; account status
-        </h2>
-        <div className="ui-flex-col ui-gap-4">
-          <div className="ui-flex-col ui-gap-2">
-            <label
-              className="text-sm font-medium text-text-default"
-              htmlFor="detail-user-role"
-            >
-              Global role
-            </label>
-            <NativeSelect
-              id="detail-user-role"
-              aria-label={`Role for ${detail.name}`}
-              value={detail.role}
-              disabled={isSelf || isDeactivated || roleBusy}
-              title={
-                isSelf
-                  ? "You cannot change your own role"
-                  : isDeactivated
-                    ? "You cannot change the role of a deactivated account"
-                    : "Change user role"
-              }
-              onChange={(e) => onRoleChange(e.target.value as UserRole)}
-            >
-              <option value="user">User</option>
-              <option value="admin">Admin</option>
-            </NativeSelect>
-            {isSelf ? (
-              <span className="text-xs text-text-muted">
-                You cannot change your own role.
-              </span>
-            ) : isDeactivated ? (
-              <span className="text-xs text-text-muted">
-                The role of a self-deactivated account cannot be changed.
-              </span>
-            ) : null}
-          </div>
+      <Card compact>
+        <details>
+          <summary className="min-h-7 cursor-pointer font-semibold text-text-strong outline-none focus-visible:shadow-focus">
+            Role &amp; account status
+          </summary>
+          <div className="ui-flex-col ui-gap-4 pt-3">
+            <div className="ui-flex-col ui-gap-2">
+              <label
+                className="text-sm font-medium text-text-default"
+                htmlFor="detail-user-role"
+              >
+                Global role
+              </label>
+              <NativeSelect
+                id="detail-user-role"
+                aria-label={`Role for ${detail.name}`}
+                value={detail.role}
+                disabled={roleBusy}
+                onChange={(e) => onRoleChange(e.target.value as UserRole)}
+              >
+                <option value="user">User</option>
+                <option value="admin">Admin</option>
+              </NativeSelect>
+            </div>
 
-          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-            {canChangeStatus ? (
-              detail.status === "active" ? (
-                <Button
-                  variant="destructive-outline"
-                  size="lg"
-                  disabled={statusBusy}
-                  onClick={onOpenSuspend}
-                >
-                  Suspend account
-                </Button>
+            <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+              {canChangeStatus ? (
+                detail.status === "active" ? (
+                  <Button
+                    variant="destructive-outline"
+                    size="lg"
+                    disabled={statusBusy}
+                    onClick={onOpenSuspend}
+                  >
+                    Suspend account
+                  </Button>
+                ) : (
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    loading={statusBusy}
+                    disabled={statusBusy}
+                    onClick={onReactivate}
+                  >
+                    Reactivate account
+                  </Button>
+                )
               ) : (
-                <Button
-                  variant="primary"
-                  size="lg"
-                  loading={statusBusy}
-                  disabled={statusBusy}
-                  onClick={onReactivate}
-                >
-                  Reactivate account
-                </Button>
-              )
-            ) : (
-              <span className="text-xs text-subtle">
-                {isSelf
-                  ? "You cannot suspend your own account."
-                  : isDeactivated
-                    ? "The account was permanently deactivated by its owner and cannot be reactivated."
-                    : "Another admin account cannot be suspended or reactivated from this interface."}
-              </span>
-            )}
+                <span className="text-xs text-subtle">
+                  Suspension controls are available for non-admin accounts.
+                </span>
+              )}
+            </div>
           </div>
-        </div>
+        </details>
       </Card>
 
       <Modal

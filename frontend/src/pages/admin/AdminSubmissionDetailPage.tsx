@@ -6,6 +6,7 @@ import { LoadingState } from '../../components/ui/Feedback';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { getSubmissionDetailDerived } from './submission-detail/derived';
 import { SubmissionOverview } from './submission-detail/SubmissionOverview';
+import { SubmissionResourcesForm } from './submission-detail/SubmissionResourcesForm';
 import { SubmissionReviewPanels } from './submission-detail/SubmissionReviewPanels';
 import { SubmissionSchedulePanel } from './submission-detail/SubmissionSchedulePanel';
 import { useSubmissionDetailPage } from './submission-detail/useSubmissionDetailPage';
@@ -37,7 +38,11 @@ export function AdminSubmissionDetailPage() {
           Back to queue
         </Link>
       </Button>
-      <SubmissionOverview controller={controller} derived={derived} />
+      <SubmissionOverview controller={controller} derived={derived}>
+        {submission.event.status === 'completed' && submission.status === 'approved' ? (
+          <SubmissionResourcesForm controller={controller} canEdit headingLevel="h2" />
+        ) : null}
+      </SubmissionOverview>
       <SubmissionSchedulePanel controller={controller} derived={derived} />
       <SubmissionReviewPanels controller={controller} derived={derived} />
     </div>

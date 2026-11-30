@@ -1255,7 +1255,7 @@ describe('Role guards & slide uploader security', () => {
       expect(screen.getByText('Ended Event Pending Talk')).toBeInTheDocument();
     });
 
-    const completedBadge = screen.getByText('Event completed', { selector: 'span.badge' });
+    const completedBadge = screen.getByText('Event ended · proposal not reviewed', { selector: 'span.badge' });
     expect(completedBadge).toHaveClass('badge', 'badge-outline');
 
     const cancelledBadge = screen.getByText('Event canceled', { selector: 'span.badge' });

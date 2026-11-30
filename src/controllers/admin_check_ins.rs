@@ -227,7 +227,10 @@ async fn search_guests(
         &query.q,
     )
     .await?;
-    format::json(CheckInGuestsResponse::from_rows(guests))
+    format::json(CheckInGuestsResponse::from_rows(
+        guests,
+        admin.actor.is_admin(),
+    ))
 }
 
 #[debug_handler]
@@ -314,6 +317,7 @@ async fn index(
         meta,
         next_cursor,
         summary,
+        admin.actor.is_admin(),
     ))
 }
 

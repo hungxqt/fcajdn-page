@@ -142,6 +142,7 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
       <SpeakerProfileCard user={BASE_USER} onUserUpdated={onUserUpdated} />,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: 'Edit speaker profile' }));
     const headlineInput = screen.getByLabelText('Headline') as HTMLInputElement;
     const bioInput = screen.getByLabelText('Default speaker bio') as HTMLTextAreaElement;
     const githubInput = screen.getByLabelText('GitHub URL') as HTMLInputElement;

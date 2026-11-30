@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
@@ -374,7 +374,7 @@ describe('Wave 5 components & accessibility workflows', () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('topic_id=' + id))).toBe(true));
   });
 
-  it('AdminAnalyticsPage renders longitudinal cohorts, series metrics, and stacked responsive tables', async () => {
+  it('AdminAnalyticsPage pages series and expanded monthly cohorts independently', async () => {
     const overview: AdminAnalyticsOverviewView = {
       kpis: {
         total_events: 12,
@@ -390,17 +390,15 @@ describe('Wave 5 components & accessibility workflows', () => {
         total_qa_questions: 64,
         avg_feedback_rating: 4.8,
       },
-      cohorts: [
-        {
-          month: '2026-11',
-          events_count: 2,
-          unique_attendees: 88,
-          new_attendees: 52,
-          returning_attendees: 36,
-          registrations_count: 100,
-          check_ins_count: 84,
-        },
-      ],
+      cohorts: Array.from({ length: 11 }, (_, index) => ({
+        month: '2026-' + String(11 - index).padStart(2, '0'),
+        events_count: 2,
+        unique_attendees: 88,
+        new_attendees: 52,
+        returning_attendees: 36,
+        registrations_count: 100,
+        check_ins_count: 84,
+      })),
       funnel: {
         attendee_applied: 500,
         attendee_approved: 420,
@@ -419,6 +417,15 @@ describe('Wave 5 components & accessibility workflows', () => {
           total_checked_in: 170,
           check_in_rate_pct: 85,
         },
+        ...Array.from({ length: 49 }, (_, index) => ({
+          id: 'series-' + (index + 2),
+          slug: 'series-' + (index + 2),
+          title: 'Series ' + (index + 2),
+          events_count: 1,
+          total_registered: 20,
+          total_checked_in: 10,
+          check_in_rate_pct: 50,
+        })),
       ],
       topic_tags_breakdown: [
         { tag: 'rust', events_count: 4, total_registered: 200, total_checked_in: 170 },
@@ -441,9 +448,38 @@ describe('Wave 5 components & accessibility workflows', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Monthly attendee cohorts')).toBeInTheDocument();
+    const cohortSummary = await screen.findByText('Monthly attendee cohorts');
+    expect(cohortSummary.closest('details')).toBeInTheDocument();
+    expect(cohortSummary.closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(cohortSummary);
+    expect(cohortSummary.closest('details')).toHaveAttribute('open');
+    expect(screen.getByText('2026-11')).toBeInTheDocument();
+
     expect(screen.getByText('42.5%')).toBeInTheDocument();
-    expect(screen.getByText('Rust Da Nang')).toBeInTheDocument();
+    const firstSeries = screen.getByText('Rust Da Nang');
     expect(screen.getByText('85%')).toBeInTheDocument();
+    expect(screen.queryByText('Series 11')).toBeNull();
+    const series = screen.getByRole('region', { name: 'Series performance' });
+    const [top, bottom] = within(series).getAllByRole('navigation', { name: 'Pagination' });
+    expect(top.compareDocumentPosition(firstSeries) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bottom.compareDocumentPosition(firstSeries) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    fireEvent.click(within(bottom).getByRole('button', { name: 'Next' }));
+    expect(top.parentElement).toHaveFocus();
+    expect(screen.getByText('Series 11')).toBeInTheDocument();
+
+    const cohorts = screen.getByRole('region', { name: 'Monthly attendee cohorts' });
+    const [cohortTop, cohortBottom] = within(cohorts).getAllByRole('navigation', { name: 'Pagination' });
+    const cohortTable = within(cohorts).getByRole('table');
+    expect(cohortTop.compareDocumentPosition(cohortTable) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(cohortBottom.compareDocumentPosition(cohortTable) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(within(cohortTable).queryByText('2026-01')).toBeNull();
+    fireEvent.click(within(cohortBottom).getByRole('button', { name: 'Next' }));
+    expect(cohortTop.parentElement).toHaveFocus();
+    expect(within(cohortTable).getByText('2026-01')).toBeInTheDocument();
+    expect(screen.getByText('Series 11')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Lookback window'), { target: { value: '6' } });
+    expect(screen.getByText('Rust Da Nang')).toBeInTheDocument();
+    expect(within(cohortTable).getByText('2026-11')).toBeInTheDocument();
   });
 });

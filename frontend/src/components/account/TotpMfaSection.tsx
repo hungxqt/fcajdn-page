@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useLocation } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { Copy, Download, Printer, ShieldCheck, ShieldOff } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -10,6 +11,7 @@ import {
   type StepUpRequiredDetails,
 } from '../../lib/errors';
 import { StepUpModal } from './StepUpModal';
+import { useAccountFormDisclosure } from './accountFocus';
 import { formatEventDateTime } from '../../lib/format';
 import { setCsrfToken } from '../../lib/csrf';
 import type { TotpSetupResponse } from '../../types/api';
@@ -22,6 +24,9 @@ import { Modal } from '../ui/Modal';
 
 export function TotpMfaSection() {
   const { user, setUserDirectly } = useAuth();
+  const { hash, key } = useLocation();
+  const { open: setupOpen, setOpen: setSetupOpen, triggerRef: setupTriggerRef, panelRef: setupPanelRef } =
+    useAccountFormDisclosure(hash === '#mfa-setup-password' ? key : undefined);
 
   const [setupPassword, setSetupPassword] = useState('');
   const [setupBusy, setSetupBusy] = useState(false);
@@ -342,31 +347,52 @@ export function TotpMfaSection() {
             ) : null}
           </div>
         ) : !setupData ? (
-          <form className="form-stack" onSubmit={handleStartSetup} noValidate>
+          <>
             {user.has_password ? (
-              <TextInput
-                id="mfa-setup-password"
-                type="password"
-                autoComplete="current-password"
-                label="Current password"
-                required
-                placeholder="Enter current password to begin setup"
-                value={setupPassword}
-                onChange={(e) => {
-                  setSetupPassword(e.target.value);
-                  if (fieldErrors.current_password) {
-                    setFieldErrors((prev) => ({ ...prev, current_password: '' }));
-                  }
-                }}
-                error={fieldErrors.current_password}
-              />
-            ) : null}
-            <div>
-              <Button type="submit" loading={setupBusy}>
-                Start 2FA setup
+              <Button
+                ref={setupTriggerRef}
+                variant="outline"
+                disabled={setupBusy}
+                aria-expanded={setupOpen}
+                aria-controls="mfa-setup-form"
+                onClick={() => setSetupOpen(!setupOpen)}
+              >
+                Set up 2FA
               </Button>
+            ) : null}
+            <div
+              id="mfa-setup-form"
+              ref={setupPanelRef}
+              hidden={user.has_password && !setupOpen}
+              className={user.has_password ? 'pt-4' : undefined}
+            >
+              <form className="form-stack" onSubmit={handleStartSetup} noValidate>
+                  {user.has_password ? (
+                    <TextInput
+                      id="mfa-setup-password"
+                      type="password"
+                      autoComplete="current-password"
+                      label="Current password"
+                      required
+                      placeholder="Enter current password to begin setup"
+                      value={setupPassword}
+                      onChange={(e) => {
+                        setSetupPassword(e.target.value);
+                        if (fieldErrors.current_password) {
+                          setFieldErrors((prev) => ({ ...prev, current_password: '' }));
+                        }
+                      }}
+                      error={fieldErrors.current_password}
+                    />
+                  ) : null}
+                  <div>
+                    <Button type="submit" loading={setupBusy}>
+                      {user.has_password ? 'Start 2FA setup' : 'Set up 2FA'}
+                    </Button>
+                  </div>
+              </form>
             </div>
-          </form>
+          </>
         ) : (
           <div className="flex flex-col gap-4">
             <h4

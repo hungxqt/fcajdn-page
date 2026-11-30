@@ -80,6 +80,60 @@ describe('AdminEventsPage remove event flow', () => {
     cleanup();
     clearCsrfToken();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps completed-event actions compact, shows the speaker count, and clamps the full title', async () => {
+    const title = 'FIRST CLOUD AI JOURNEY COMMUNITY EVENT WITH A VERY LONG UPPERCASE TITLE';
+    const event = makeSummary('ev-long', title, 'completed', {
+      speaker_application_window: { enabled: false, closes_at: null, is_open: false },
+      approved_speaker_count: 2,
+      max_speakers: 4,
+    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      await jsonResponse({ data: [event], meta: { page: 1, page_size: 20, total_items: 1, total_pages: 1 } }),
+    );
+
+    render(<MemoryRouter><AdminEventsPage /></MemoryRouter>);
+
+    const titleLink = await screen.findByRole('link', { name: title });
+    expect(titleLink).toHaveAttribute('title', title);
+    expect(titleLink).toHaveClass('line-clamp-2');
+    expect(screen.getByRole('columnheader', { name: 'Event' })).toHaveClass('w-full');
+    const row = within(titleLink.closest('tr')!);
+    expect(row.getByText('2 / 4')).toBeInTheDocument();
+    expect(row.queryByText('Off')).not.toBeInTheDocument();
+    const details = row.getByRole('link', { name: 'Details' });
+    expect(details).toHaveAttribute('href', '/admin/events/ev-long');
+    expect(details.parentElement).toHaveClass('whitespace-nowrap');
+    expect(row.getByRole('button', { name: 'Duplicate ' + title })).not.toHaveTextContent('Duplicate');
+    expect(row.getByRole('button', { name: 'Remove ' + title }))
+      .not.toHaveClass('text-status-error-text');
+    expect(row.queryByRole('link', { name: 'Edit ' + title })).not.toBeInTheDocument();
+  });
+
+  it('keeps mobile titles clamped and reveals the speaker count and secondary actions on demand', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({
+      matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }));
+    const title = 'VERY LONG PUBLISHED EVENT NAME FOR A NARROW SCREEN';
+    const event = makeSummary('ev-mobile', title, 'published', { max_speakers: null });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      await jsonResponse({ data: [event], meta: { page: 1, page_size: 20, total_items: 1, total_pages: 1 } }),
+    );
+
+    render(<MemoryRouter><AdminEventsPage /></MemoryRouter>);
+
+    const titleLink = await screen.findByRole('link', { name: title });
+    expect(titleLink).toHaveAttribute('href', '/admin/events/ev-mobile');
+    expect(titleLink).toHaveAttribute('title', title);
+    expect(titleLink).toHaveClass('line-clamp-2');
+    const summary = screen.getByText('Details and actions');
+    expect(summary.closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(summary);
+    expect(screen.getByText('Speakers: 1 · 2 pending review')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Edit ' + title })).toHaveAttribute('href', '/admin/events/ev-mobile/edit');
+    expect(screen.getByRole('button', { name: 'Remove ' + title })).toBeInTheDocument();
   });
 
   it('renders Remove actions across all statuses, cancels cleanly, and removes confirmed events from the list', async () => {
@@ -202,9 +256,16 @@ describe('AdminEventsPage remove event flow', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Last Page Two Event')).toBeInTheDocument();
+    const lastEvent = await screen.findByRole('link', { name: 'Last Page Two Event' });
+    const [top, bottom] = screen.getAllByRole('navigation', { name: 'Pagination' });
+    expect(top.compareDocumentPosition(lastEvent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bottom.compareDocumentPosition(lastEvent) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    fireEvent.click(within(bottom).getByRole('button', { name: 'Previous' }));
+    expect(await screen.findByRole('link', { name: 'Page One Event' })).toBeInTheDocument();
+    expect(top.parentElement).toHaveFocus();
+    fireEvent.click(within(top).getByRole('button', { name: 'Next' }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Remove Last Page Two Event' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Last Page Two Event' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove permanently' }));
 

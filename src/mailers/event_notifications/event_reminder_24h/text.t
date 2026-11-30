@@ -9,7 +9,8 @@ Ends: {{ event.ends_at_local }}
 Where
 {{ event.location_label }}{% if event.venue_name %}
 {{ event.venue_name }}{% endif %}{% if event.venue_address %}
-{{ event.venue_address }}{% endif %}
+{{ event.venue_address }}{% endif %}{% if event.venue_maps_url %}
+Map: {{ event.venue_maps_url }}{% endif %}
 
 Your ticket
 Your ticket and, for online or hybrid events, the join link are on your event page. Please bring your QR ticket.

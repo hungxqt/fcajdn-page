@@ -165,6 +165,7 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
     setCsrfToken('csrf-admin');
     const items: AdminAnnouncementView[] = [makeAdminAnnouncement()];
     let postCall = 0;
+    const historyQueries: string[] = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -201,9 +202,11 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
             { 'Retry-After': '120' },
           );
         }
+        historyQueries.push(url);
+        const page = Number(new URL(url, 'https://example.test').searchParams.get('page'));
         return jsonResponse({
-          data: items,
-          meta: { page: 1, page_size: 10, total_items: items.length, total_pages: 1 },
+          data: page === 1 ? items : [makeAdminAnnouncement({ subject: 'Second page announcement' })],
+          meta: { page, page_size: 10, total_items: 30, total_pages: 3 },
         });
       }
       return jsonResponse({}, 404);
@@ -215,9 +218,37 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
       </MemoryRouter>,
     );
 
-    // Security warning, audience live counts, quick link, and history card
-    expect(await screen.findByText('Mở cổng check-in từ 08:00')).toBeInTheDocument();
-    expect(screen.getByText(/Security reminder/i)).toBeInTheDocument();
+    // History is available before the composer is opened.
+    const firstSubject = await screen.findByText('Mở cổng check-in từ 08:00');
+    const pagers = screen.getAllByRole('navigation', { name: 'Pagination' });
+    expect(pagers).toHaveLength(2);
+    const [top, bottom] = pagers;
+    expect(top.compareDocumentPosition(firstSubject) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(firstSubject.compareDocumentPosition(bottom) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const focusTarget = screen.getByRole('group', { name: 'Top pagination, page 1 of 3' });
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(focusTarget, 'scrollIntoView', { value: scrollIntoView });
+    fireEvent.click(within(bottom).getByRole('button', { name: 'Next' }));
+    expect(focusTarget).not.toHaveFocus();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(await screen.findByText('Second page announcement')).toBeInTheDocument();
+    expect(screen.getAllByRole('navigation', { name: 'Pagination' }).map((pager) => pager.textContent))
+      .toEqual([expect.stringContaining('Page 2 of 3'), expect.stringContaining('Page 2 of 3')]);
+    expect(focusTarget).toHaveAccessibleName('Top pagination, page 2 of 3');
+    expect(focusTarget).toHaveFocus();
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+    fireEvent.click(within(top).getByRole('button', { name: 'Previous' }));
+    await screen.findByText('Mở cổng check-in từ 08:00');
+    expect(historyQueries[0]).toContain('page_size=10');
+    const delivery = screen.getByText('Total: 42').parentElement;
+    expect(delivery).toHaveClass('border-t', 'border-x-0', 'border-b-0');
+    expect(delivery?.closest('details')).not.toHaveAttribute('open');
+    const newAnnouncement = screen.getByRole('button', { name: 'New announcement' });
+    expect(newAnnouncement).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('textbox', { name: /Subject/ })).toBeNull();
+    fireEvent.click(newAnnouncement);
+    expect(newAnnouncement).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(/Event links are not added automatically/)).toBeInTheDocument();
     expect(screen.getByText('(44)')).toBeInTheDocument();
     expect(screen.getByText('(42)')).toBeInTheDocument();
     expect(screen.getByText('(2)')).toBeInTheDocument();
@@ -247,6 +278,10 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
     // Fill valid form with radio option + markdown + uncheck email
     fireEvent.click(screen.getByLabelText(/Confirmed attendees only/i));
     fireEvent.change(subjectInput, { target: { value: 'Cập nhật phòng họp' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Hide composer' }));
+    expect(screen.queryByRole('textbox', { name: /Subject/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'New announcement' }));
+    expect(screen.getByRole('textbox', { name: /Subject/ })).toHaveValue('Cập nhật phòng họp');
     fireEvent.change(screen.getByRole('textbox', { name: /Message body/i }), {
       target: { value: 'Phòng họp chuyển sang **Tầng 3 - Sảnh A**.' },
     });
@@ -266,7 +301,7 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
     expect(screen.getByText('In-app only (no email sent)')).toBeInTheDocument();
 
     // 2nd publish triggers 429 cooldown countdown alert + disables submit button
-    fireEvent.change(subjectInput, { target: { value: 'Thông báo kế tiếp' } });
+    fireEvent.change(screen.getByRole('textbox', { name: /Subject/ }), { target: { value: 'Thông báo kế tiếp' } });
     fireEvent.change(screen.getByRole('textbox', { name: /Message body/i }), {
       target: { value: 'Nội dung gửi quá nhanh để kiểm tra cooldown.' },
     });
@@ -290,7 +325,8 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
       </MemoryRouter>,
     );
     expect(await screen.findByText('Mở cổng check-in từ 08:00')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/Subject/i), {
+    fireEvent.click(screen.getByRole('button', { name: 'New announcement' }));
+    fireEvent.change(screen.getByRole('textbox', { name: /Subject/ }), {
       target: { value: 'Thông báo chưa có người nhận' },
     });
     fireEvent.change(screen.getByRole('textbox', { name: /Message body/i }), {
@@ -299,6 +335,22 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
     fireEvent.click(screen.getByRole('button', { name: /Review & send announcement/i }));
     const zeroDialog = await screen.findByRole('dialog');
     expect(within(zeroDialog).getByText(/currently has 0 recipients/i)).toBeInTheDocument();
+  });
+
+  it('keeps the composer collapsed and available for a completed event', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => jsonResponse({
+      data: [],
+      meta: { page: 1, page_size: 10, total_pages: 0, total_items: 0 },
+    }));
+    render(
+      <MemoryRouter>
+        <AdminEventAnnouncementsSection event={makeEvent('completed')} />
+      </MemoryRouter>,
+    );
+    await screen.findByRole('heading', { name: 'Sent announcements' });
+    expect(screen.queryByRole('textbox', { name: /Subject/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'New announcement' }));
+    expect(screen.getByRole('textbox', { name: /Subject/ })).toBeEnabled();
   });
 
   it('hides compose form on draft/cancelled events and integrates cleanly inside AdminEventDetailPage notifications tab', async () => {

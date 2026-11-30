@@ -275,13 +275,18 @@ describe('compact admin review queue', () => {
     expect(screen.getByText('2/10 seats')).toBeInTheDocument();
   });
 
-  it('can change pages above the queue and keeps twenty rows per page', async () => {
+  it('paginates from either end of the queue and keeps twenty rows per page', async () => {
     const urls = renderQueue();
-    const pager = await screen.findByRole('navigation', { name: 'Queue pages' });
-    expect(pager.compareDocumentPosition(screen.getByRole('table')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    fireEvent.click(within(pager).getByRole('button', { name: 'Next' }));
+    const [top, bottom] = await screen.findAllByRole('navigation', { name: 'Pagination' });
+    const table = screen.getByRole('table');
+    expect(top.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bottom.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    fireEvent.click(within(bottom).getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(top.parentElement).toHaveFocus());
     await waitFor(() => expect(urls.at(-1)?.searchParams.get('page')).toBe('2'));
     expect(urls.at(-1)?.searchParams.get('page_size')).toBe('20');
+    fireEvent.click(within(top).getByRole('button', { name: 'Previous' }));
+    await waitFor(() => expect(bottom).toHaveTextContent('Page 1 of 2'));
   });
 });
 

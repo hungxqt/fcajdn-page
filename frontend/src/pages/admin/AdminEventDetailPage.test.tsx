@@ -2,12 +2,34 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
-import type { EventStatus, EventView } from '../../types/api';
+import type { EventStatus, EventView, UserView } from '../../types/api';
+import AdminLayout from '../../components/layout/admin/AdminLayout';
 import { AdminEventDetailPage } from './AdminEventDetailPage';
+import * as adminAuth from '../../components/admin/useSafeAuthUser';
 
 function PathEcho() {
   const loc = useLocation();
   return <div data-testid="path-echo">{loc.pathname}</div>;
+}
+
+async function expectPairedPagination(row: HTMLElement, findNextRow: () => Promise<HTMLElement>) {
+  const pagers = screen.getAllByRole('navigation', { name: 'Pagination' });
+  expect(pagers).toHaveLength(2);
+  const [top, bottom] = pagers;
+  expect(top.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(row.compareDocumentPosition(bottom) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(top).toHaveTextContent(bottom.textContent ?? '');
+  const focusTarget = screen.getByRole('group', { name: /^Top pagination, page 1 of / });
+  const scrollIntoView = vi.fn();
+  Object.defineProperty(focusTarget, 'scrollIntoView', { value: scrollIntoView });
+  fireEvent.click(within(bottom).getByRole('button', { name: 'Next' }));
+  expect(focusTarget).not.toHaveFocus();
+  expect(scrollIntoView).not.toHaveBeenCalled();
+  expect(await findNextRow()).toBeInTheDocument();
+  expect(focusTarget).toHaveAccessibleName(/^Top pagination, page 2 of /);
+  expect(focusTarget).toHaveFocus();
+  expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+  return top;
 }
 
 function makeEvent(status: EventStatus = 'draft'): EventView {
@@ -78,9 +100,11 @@ describe('AdminEventDetailPage characterization suite', () => {
     cleanup();
     clearCsrfToken();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('renders stats + Check-in link, switches attendees/submissions/notifications tabs, and executes publish & delete-draft modals', async () => {
+    vi.spyOn(adminAuth, 'useSafeAuthUser').mockReturnValue({ role: 'admin' } as UserView);
     let ev = makeEvent('draft');
     let publishCalls = 0;
     let detailCalls = 0;
@@ -89,6 +113,7 @@ describe('AdminEventDetailPage characterization suite', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith(`/api/v1/events/${ev.id}`)) return jsonResponse(ev);
       if (url.endsWith(`/api/v1/admin/events/${ev.id}`) && (!init?.method || init.method === 'GET')) {
         detailCalls += 1;
         return jsonResponse(ev);
@@ -132,11 +157,12 @@ describe('AdminEventDetailPage characterization suite', () => {
         });
       }
       if (url.includes('/admin/speaker-submissions')) {
+        const page = Number(new URL(url, 'https://example.test').searchParams.get('page'));
         return jsonResponse({
           data: [
             {
               id: 'sub-ev-1',
-              topic_title: 'Scaling Rust Web Apps',
+              topic_title: page === 1 ? 'Scaling Rust Web Apps' : 'Second page proposal',
               status: 'pending',
               applicant: { id: 'u-2', name: 'Trần Văn Nam', email: 'nam@example.com' },
               has_file: false,
@@ -144,7 +170,7 @@ describe('AdminEventDetailPage characterization suite', () => {
               updated_at: '2027-01-02T00:00:00Z',
             },
           ],
-          meta: { page: 1, page_size: 20, total_items: 1, total_pages: 1 },
+          meta: { page, page_size: 10, total_items: 30, total_pages: 3 },
         });
       }
       if (url.includes('/notification-summary')) {
@@ -173,7 +199,7 @@ describe('AdminEventDetailPage characterization suite', () => {
     const { container } = render(
       <MemoryRouter initialEntries={['/admin/events/ev-admin-1']}>
         <Routes>
-          <Route path="/admin/events/:eventId" element={<AdminEventDetailPage />} />
+          <Route path="/admin/events/:eventId" element={<AdminLayout><AdminEventDetailPage /></AdminLayout>} />
           <Route path="/admin/events" element={<PathEcho />} />
         </Routes>
       </MemoryRouter>,
@@ -181,26 +207,54 @@ describe('AdminEventDetailPage characterization suite', () => {
 
     expect(await screen.findByRole('heading', { name: 'Workshop Kiến Trúc Loco' })).toBeInTheDocument();
     const confirmedCount = screen.getByText('15 / 80');
-    const target = screen.getByText('target', { exact: true });
-    expect(target.parentElement).toBe(confirmedCount.parentElement);
-    expect(target).toHaveClass('block', 'text-xs');
-    const duplicate = screen.getByRole('button', { name: 'Duplicate event' });
-    const audit = screen.getByRole('link', { name: 'View audit log' });
+    expect(confirmedCount.closest('dl')).toHaveTextContent('Speaker applicationsClosed');
+    expect(screen.getByRole('heading', { name: 'Workshop Kiến Trúc Loco' })).toHaveClass('sm:text-2xl');
+    expect(confirmedCount.closest('dl')).toHaveTextContent('Confirmed attendees');
+    const eventPage = within(container.querySelector<HTMLElement>('[data-slot="admin-page"]')!);
+    const duplicate = eventPage.getByRole('button', { name: 'Duplicate event' });
+    const audit = eventPage.getByRole('link', { name: 'View audit log' });
     for (const [name, sibling, href] of [
       ['Check-in', duplicate, '/admin/check-in?event_id=ev-admin-1'],
       ['Edit', duplicate, '/admin/events/ev-admin-1/edit'],
       ['View public page', audit, '/events/ev-admin-1'],
     ] as const) {
-      const action = screen.getByRole('link', { name });
+      const action = eventPage.getByRole('link', { name });
       expect(action).toHaveAttribute('href', href);
       expect(action).toHaveAttribute('data-slot', 'button');
       expect(action.className).toBe(sibling.className);
     }
     expect(await screen.findByText('Phạm Bảo Anh')).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: /event navigation|event pages/i })).not.toBeInTheDocument();
+    expect(screen.getAllByText(ev.title)).toHaveLength(1);
+    expect(screen.queryByRole('navigation', { name: 'Pagination' })).not.toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
+    const tabs = screen.getByRole('tablist');
+    expect(tabs).toHaveClass('lg:flex-wrap', 'lg:overflow-visible');
+    expect(within(tabs).getAllByRole('tab', { selected: true })).toEqual([
+      within(tabs).getByRole('tab', { name: /Attendees/ }),
+    ]);
+    const panel = screen.getByRole('tabpanel', { name: /Attendees/ });
+    expect(tabs.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Agenda' })).toHaveAttribute('tabindex', '-1');
+    fireEvent.keyDown(screen.getByRole('tab', { name: /Attendees/ }), { key: 'ArrowRight' });
+    expect(screen.getByRole('tab', { name: 'Agenda' })).toHaveFocus();
+    expect(screen.getByRole('tabpanel', { name: 'Agenda' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /Recap/ }));
+    expect(screen.queryByRole('button', { name: /Save recap/ })).not.toBeInTheDocument();
 
     // Switch to submissions tab
     fireEvent.click(screen.getByRole('tab', { name: /Speaker proposals/i }));
+    expect(await screen.findByText('Scaling Rust Web Apps')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Trần Văn Nam' })).toHaveAttribute('href', '/admin/users/u-2');
+    const proposalDetails = screen.getByRole('link', { name: 'View details' });
+    expect(proposalDetails).toHaveAttribute('href', '/admin/submissions/sub-ev-1');
+    expect(screen.getByRole('link', { name: 'Open speaker review queue' })).toHaveAttribute(
+      'href', '/admin/review?event_id=ev-admin-1',
+    );
+    const proposalTop = await expectPairedPagination(proposalDetails, () => screen.findByText('Second page proposal'));
+    expect(proposalTop).toHaveTextContent('Page 2 of 3');
+    expect(screen.getAllByRole('navigation', { name: 'Pagination' })[1]).toHaveTextContent('Page 2 of 3');
+    fireEvent.click(within(proposalTop).getByRole('button', { name: 'Previous' }));
     expect(await screen.findByText('Scaling Rust Web Apps')).toBeInTheDocument();
 
     // Switch to notifications tab (draft summary fallback)
@@ -208,6 +262,10 @@ describe('AdminEventDetailPage characterization suite', () => {
     expect(
       await screen.findByText(/No email delivery stats yet \(event is a draft\)/i),
     ).toBeInTheDocument();
+
+    expect(screen.getByRole('link', { name: 'View email log details' })).toHaveAttribute(
+      'href', '/admin/notifications?event_id=ev-admin-1',
+    );
 
     // Test remove event modal on draft first
     fireEvent.click(screen.getByRole('button', { name: /Remove event/i }));
@@ -239,6 +297,219 @@ describe('AdminEventDetailPage characterization suite', () => {
     expect(
       await screen.findByText(/Event published and notification emails queued/i),
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Email notifications' }));
+    expect(await screen.findByText('Recipient list ready')).toBeInTheDocument();
+    expect(screen.queryByText('Outbox status')).toBeNull();
+  });
+
+  it.each([390, 1024, 1280])('keeps the ended roster reachable at %i px with role-safe names and paired pagers', async (width) => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      matches: width < 1024,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })));
+    const event = { ...makeEvent('completed'), recap_markdown: 'Published notes' };
+    const reason = 'Long reason for attending. '.repeat(12).trim();
+    const admin = { role: 'admin' } as UserView;
+    const auth = vi.spyOn(adminAuth, 'useSafeAuthUser').mockReturnValue(admin);
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith(`/admin/events/${event.id}`)) return jsonResponse(event);
+      if (url.includes('/registrations?')) {
+        const page = Number(new URL(url, 'https://example.test').searchParams.get('page'));
+        return jsonResponse({
+          data: [{
+            id: 'att-1',
+            status: 'registered',
+            has_checked_in: true,
+            checked_in_at: '2027-08-15T02:00:00Z',
+            check_in_method: 'qr',
+            effective_status: 'event_completed',
+            applied_at: '2027-08-14T18:25:00Z',
+            attendee: {
+              id: 'u-1',
+              name: page === 1 ? 'Long Attendee Name' : 'Second Page Attendee',
+              email: 'workshop.attendee@example.com',
+            },
+            application: { reason, answers: [{ question_label: 'Experience', answer: 'Several years' }] },
+          }, {
+            id: 'att-2',
+            status: 'pending',
+            effective_status: 'event_completed',
+            attendee: { id: 'u-2', name: 'Unreviewed Attendee', email: 'pending@example.com' },
+          }],
+          summary: { registered: 15, checked_in: 1, stale_pending_count: 2 },
+          meta: { page, page_size: 10, total_items: 300, total_pages: 30 },
+        });
+      }
+      if (url.endsWith('/agenda')) {
+        return jsonResponse({ data: [{
+          id: 'agenda-1',
+          title: 'Closing panel',
+          starts_at: event.starts_at,
+          ends_at: event.ends_at,
+          speaker_name: 'Invited guest',
+          description: 'Audience recap',
+          room: 'Main hall',
+          display_order: 1,
+        }] });
+      }
+      if (url.endsWith('/intake-questions')) {
+        const question = {
+          id: 'q-1', label: 'Which track?', help_text: 'Choose one track.',
+          field_type: 'single_select', options: ['Cloud', 'Web'], is_required: true,
+          answer_count: 12, can_change_type: false, display_order: 1,
+          created_at: event.created_at, updated_at: event.updated_at,
+        };
+        return jsonResponse({
+          max_active_questions: 8,
+          active: [{ ...question, status: 'active' }],
+          archived: [{ ...question, id: 'q-2', label: 'Previous question', status: 'archived' }],
+        });
+      }
+      if (url.includes('/people-lookup?')) {
+        return jsonResponse({ data: [{
+          user_id: 'u-4', name: 'Restricted Member', email: 'restricted@example.com',
+          event_status: 'revoked', has_active_restriction: true,
+        }] });
+      }
+      if (url.endsWith('/staff/st-1/revoke')) return jsonResponse({ status: 'revoked' });
+      if (url.includes('/staff?')) {
+        const page = Number(new URL(url, 'https://example.test').searchParams.get('page'));
+        return jsonResponse({
+          data: [{
+            id: 'st-1',
+            staff_role: 'check_in_staff',
+            status: 'active',
+            user: { id: 'u-2', name: page === 1 ? 'Gate Staff' : 'Second Page Staff', email: 'gate@example.com' },
+            granted_by: { id: 'u-admin', name: 'Global Admin' },
+            created_at: event.created_at,
+          }],
+          meta: { page, page_size: 10, total_items: 20, total_pages: 2 },
+          summary: { active_check_in_staff: 1, active_co_organizers: 0, revoked: 0 },
+        });
+      }
+      if (url.includes('/questions?')) {
+        return jsonResponse({ data: [{
+          id: 'qa-1',
+          body: 'How do I get the slides?',
+          author: { id: 'u-3', name: 'Question Author' },
+          status: 'open',
+          upvote_count: 2,
+          created_at: event.created_at,
+        }] });
+      }
+      if (url.endsWith('/venue-map')) return jsonResponse({}, 404);
+      return jsonResponse({ data: [], meta: { page: 1, page_size: 10, total_items: 0, total_pages: 1 } });
+    });
+    const route = (
+      <MemoryRouter initialEntries={['/admin/events/ev-admin-1']}>
+        <Routes>
+          <Route path="/admin/events/:eventId" element={<AdminEventDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    const { rerender } = render(route);
+
+    const attendee = await screen.findByRole('link', { name: 'Long Attendee Name' });
+    expect(attendee).toHaveAttribute('href', '/admin/users/u-1');
+    expect(attendee.closest(width < 1024 ? 'article' : 'tr')).not.toBeNull();
+    const firstRow = within(attendee.closest(width < 1024 ? 'article' : 'tr')!);
+    if (width < 1024) {
+      expect(firstRow.getByText('More details')).toBeInTheDocument();
+    } else {
+      expect(firstRow.getByText(reason)).toHaveAttribute('title', reason);
+      expect(firstRow.getByText(reason)).toHaveClass('truncate');
+      const checkIn = firstRow.getByText(/· QR/);
+      expect(checkIn).toHaveClass('truncate');
+      expect(checkIn).toHaveAttribute('title', expect.stringMatching(/Checked in \(/));
+      const email = firstRow.getByText('workshop.attendee@example.com');
+      expect(email).toHaveClass('block', 'truncate');
+      expect(email).toHaveAttribute('title', 'workshop.attendee@example.com');
+      expect(email.previousElementSibling).toBe(attendee);
+      const appliedDate = firstRow.getByText('Aug 15');
+      expect(appliedDate.tagName).toBe('TIME');
+      expect(appliedDate).toHaveClass('whitespace-nowrap');
+      expect(appliedDate).toHaveAttribute('title', '08/15/2027, 01:25 AM');
+      expect(appliedDate).toHaveAttribute('datetime', '2027-08-14T18:25:00Z');
+    }
+    expect(firstRow.getByRole('link', { name: 'Details' })).toHaveAttribute('href', '/admin/registrations/att-1');
+    const attendeeTop = await expectPairedPagination(attendee, () => screen.findByRole('link', { name: 'Second Page Attendee' }));
+    expect(attendeeTop).toHaveTextContent('Page 2 of 30');
+    expect(screen.getAllByRole('navigation', { name: 'Pagination' })[1]).toHaveTextContent('Page 2 of 30');
+    fireEvent.click(within(attendeeTop).getByRole('button', { name: 'Previous' }));
+    await screen.findByRole('link', { name: 'Long Attendee Name' });
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes('page_size=10'))).toBe(true);
+    expect(screen.queryByText('Curated registration')).toBeNull();
+    const restrictions = screen.getByText('Participation restrictions');
+    expect(restrictions.parentElement).not.toHaveAttribute('open');
+    fireEvent.click(restrictions);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Find a person with a participation restriction' }), { target: { value: 'Restricted' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search people' }));
+    expect(await screen.findByRole('link', { name: 'Restricted Member' })).toHaveAttribute('href', '/admin/users/u-4');
+    expect(screen.getByRole('button', { name: 'Lift restriction' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Add as attendee' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Finalize selection' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: /Select application/i })).toBeNull();
+    expect(firstRow.getByText('Approved')).toBeInTheDocument();
+    expect(screen.getByText('Not reviewed')).toBeInTheDocument();
+    expect(screen.queryByText('Event completed', { exact: true })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'pending' } });
+    expect(screen.queryByText('Pending approval backlog')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Pending > 48h' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Open registration review queue' })).toBeNull();
+    const filters = screen.getByRole('region', { name: 'Filters' });
+    const exportButton = within(filters).getByRole('button', { name: 'Export attendees CSV' });
+    const csvScope = within(filters).getByRole('combobox', { name: 'CSV export scope' });
+    expect(filters).toHaveClass('flex-wrap', 'ui-items-end');
+    expect(filters).not.toHaveClass('items-end');
+    expect(exportButton.parentElement).toBe(filters);
+    expect(csvScope.parentElement?.parentElement).toBe(filters);
+    expect(exportButton).toBeEnabled();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Agenda' }));
+    const agenda = await screen.findByRole('list', { name: 'Agenda items' });
+    expect(agenda).toHaveClass('overflow-y-auto', 'divide-y');
+    expect(agenda.querySelector('[data-slot="card"]')).toBeNull();
+    fireEvent.click(within(agenda).getByRole('button', { name: /Closing panel/ }));
+    expect(within(agenda).getByText('Invited guest')).toBeInTheDocument();
+    expect(within(agenda).getByText(/2027-08-15.*Asia\/Ho_Chi_Minh/)).toBeInTheDocument();
+    expect(within(agenda).queryByRole('textbox', { name: 'Title' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add item' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Remove item/ })).toBeNull();
+    expect(screen.queryByText('Participation restrictions')).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Event staff' }));
+    const staffLink = await screen.findByRole('link', { name: 'Gate Staff' });
+    expect(staffLink).toHaveAttribute('href', '/admin/users/u-2');
+    const staffTop = await expectPairedPagination(staffLink, () => screen.findByRole('link', { name: 'Second Page Staff' }));
+    expect(staffTop).toHaveTextContent('Page 2 of 2');
+    expect(screen.getAllByRole('navigation', { name: 'Pagination' })[1]).toHaveTextContent('Page 2 of 2');
+    fireEvent.click(within(staffTop).getByRole('button', { name: 'Previous' }));
+    await screen.findByRole('link', { name: 'Gate Staff' });
+    expect(screen.queryByRole('button', { name: 'Assign' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke access' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Confirm revoke' }));
+    expect(await screen.findByText('Revoked staff access for Gate Staff.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Live Q&A & map' }));
+    const questions = await screen.findByRole('region', { name: 'Q&A questions' });
+    expect(questions).toHaveClass('overflow-y-auto');
+    expect(within(questions).getByRole('link', { name: 'Question Author' })).toHaveAttribute('href', '/admin/users/u-3');
+    expect(within(questions).getByRole('button', { name: 'Hide' })).toBeEnabled();
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/live-analytics'))).toBe(false);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Intake questions' }));
+    const intake = await screen.findByRole('region', { name: 'Active intake questions' });
+    expect(intake).toHaveTextContent('Which track?');
+    expect(within(intake).queryByRole('textbox', { name: /label/i })).toBeNull();
+    expect(screen.getByRole('list', { name: 'Archived intake questions' })).toHaveTextContent('Previous question');
+
+    auth.mockReturnValue({ role: 'user' } as UserView);
+    rerender(<>{route}</>);
+    fireEvent.click(screen.getByRole('tab', { name: /Attendees/ }));
+    expect(await screen.findByText('Long Attendee Name')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Long Attendee Name' })).toBeNull();
   });
 
   it('validates cancel reason and executes cancel-event modal on published event', async () => {
@@ -246,9 +517,12 @@ describe('AdminEventDetailPage characterization suite', () => {
     let detailCalls = 0;
     let summaryCalls = 0;
     const cancelBodies: Record<string, unknown>[] = [];
+    const registrationQueries: string[] = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/registrations?')) registrationQueries.push(url);
+      if (url.endsWith(`/api/v1/events/${ev.id}`)) return jsonResponse(ev);
       if (url.endsWith(`/api/v1/admin/events/${ev.id}`) && (!init?.method || init.method === 'GET')) {
         detailCalls += 1;
         return jsonResponse(ev);
@@ -294,6 +568,12 @@ describe('AdminEventDetailPage characterization suite', () => {
     );
 
     await waitFor(() => expect(summaryCalls).toBe(1));
+    expect(screen.getByRole('link', { name: 'Open registration review queue' })).toHaveAttribute(
+      'href', `/admin/registrations?event_id=${ev.id}`,
+    );
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'pending' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Pending > 48h' }));
+    await waitFor(() => expect(registrationQueries.at(-1)).toContain('stale_hours=48'));
     const detailCallsBeforeCancel = detailCalls;
     fireEvent.click(screen.getByRole('button', { name: /Cancel event/i }));
     const dialog = await screen.findByRole('dialog');
@@ -309,6 +589,10 @@ describe('AdminEventDetailPage characterization suite', () => {
       expect(cancelBodies).toEqual([{ reason: 'Địa điểm bảo trì khẩn cấp' }]);
     });
     expect(await screen.findByText('Event canceled.')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(registrationQueries.at(-1)).toContain('status=pending');
+      expect(registrationQueries.at(-1)).not.toContain('stale_hours');
+    });
   });
 
   it('ignores a late publish response after switching events', async () => {
@@ -361,6 +645,7 @@ describe('AdminEventDetailPage characterization suite', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith(`/api/v1/events/${ev.id}`)) return jsonResponse(ev);
       if (url.endsWith(`/api/v1/admin/events/${ev.id}`) && (!init?.method || init.method === 'GET')) {
         return jsonResponse(ev);
       }
@@ -396,7 +681,7 @@ describe('AdminEventDetailPage characterization suite', () => {
     render(
       <MemoryRouter initialEntries={['/admin/events/ev-admin-1']}>
         <Routes>
-          <Route path="/admin/events/:eventId" element={<AdminEventDetailPage />} />
+          <Route path="/admin/events/:eventId" element={<AdminLayout><AdminEventDetailPage /></AdminLayout>} />
           <Route path="/admin/events" element={<PathEcho />} />
         </Routes>
       </MemoryRouter>,

@@ -40,6 +40,8 @@ export function AdminEventRecapTab({ event, onUpdated }: AdminEventRecapTabProps
   const { dialog: unsavedDialog } = useUnsavedChangesGuard(canManageRecap && isDirty && !saving);
 
   const safePreviewRecordingHref = toSafeHttpsHref(recordingUrl, RESOURCE_URL_MAX_LENGTH);
+  const previewMarkdown = canManageRecap ? recapMarkdown : initialRecap;
+  const savedRecordingHref = toSafeHttpsHref(initialRecordingUrl, RESOURCE_URL_MAX_LENGTH);
   const recapLength = countChars(recapMarkdown.trim());
 
   const handleSubmit = async (e: FormEvent) => {
@@ -80,7 +82,7 @@ export function AdminEventRecapTab({ event, onUpdated }: AdminEventRecapTabProps
 
   return (
     <div className="ui-flex ui-flex-col ui-gap-6">
-      <Card>
+      <Card compact>
         <h2 className="section-title mb-1">Post-event recap &amp; main recording</h2>
         <p className="text-sm text-subtle m-0">
           Publish an organizer recap (Markdown) and link to the full event recording. Changes
@@ -93,18 +95,18 @@ export function AdminEventRecapTab({ event, onUpdated }: AdminEventRecapTabProps
           </Alert>
         ) : null}
 
-        {formError ? (
+        {canManageRecap && formError ? (
           <Alert tone="destructive" className="mt-4">
             {formError}
           </Alert>
         ) : null}
-        {saveSuccess ? (
+        {canManageRecap && saveSuccess ? (
           <Alert tone="success" className="mt-4">
             {saveSuccess}
           </Alert>
         ) : null}
 
-        <form className="form-stack mt-4" onSubmit={handleSubmit} noValidate>
+        {canManageRecap ? <form className="form-stack mt-4" onSubmit={handleSubmit} noValidate>
           <TextInput
             id="event-recap-recording-url"
             type="url"
@@ -112,7 +114,7 @@ export function AdminEventRecapTab({ event, onUpdated }: AdminEventRecapTabProps
             maxLength={RESOURCE_URL_MAX_LENGTH}
             placeholder="https://video.example.org/events/..."
             value={recordingUrl}
-            disabled={!canManageRecap || saving}
+            disabled={saving}
             onChange={(e) => setRecordingUrl(e.target.value)}
             error={fieldErrors.recording_url}
             hint="Public https:// link to the full event recording or playlist (up to 2,048 characters). Leave blank to clear."
@@ -124,7 +126,7 @@ export function AdminEventRecapTab({ event, onUpdated }: AdminEventRecapTabProps
               label="Event recap (Markdown, optional)"
               rows={8}
               value={recapMarkdown}
-              disabled={!canManageRecap || saving}
+              disabled={saving}
               onChange={(e) => setRecapMarkdown(e.target.value)}
               error={fieldErrors.recap_markdown}
               placeholder="Summarize highlights, key takeaways, or notes for attendees..."
@@ -140,7 +142,7 @@ export function AdminEventRecapTab({ event, onUpdated }: AdminEventRecapTabProps
           <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-3">
             <Button
               type="submit"
-              disabled={!canManageRecap || saving || !isDirty}
+              disabled={saving || !isDirty}
               loading={saving}
             >
               <Save size={14} aria-hidden="true" />
@@ -159,16 +161,22 @@ export function AdminEventRecapTab({ event, onUpdated }: AdminEventRecapTabProps
               </a>
             ) : null}
           </div>
-        </form>
+        </form> : savedRecordingHref ? (
+          <a className="link-underline mt-2 inline-block text-sm" href={savedRecordingHref} target="_blank" rel="noopener noreferrer">
+            Open recording link
+          </a>
+        ) : null}
       </Card>
 
-      {recapMarkdown.trim() ? (
+      {previewMarkdown.trim() ? (
         <Card>
           <div className="ui-flex ui-items-center ui-gap-2 mb-3">
             <FileText size={16} aria-hidden="true" />
             <h3 className="section-title m-0">Public recap preview</h3>
           </div>
-          <SafeMarkdown content={recapMarkdown} />
+          <div className="max-h-80 overflow-y-auto">
+            <SafeMarkdown content={previewMarkdown} />
+          </div>
         </Card>
       ) : null}
 

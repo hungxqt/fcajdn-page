@@ -7,15 +7,12 @@ import {
   ShieldCheck,
   UserX,
 } from "lucide-react";
-import {
-  AdminMobileCard,
-  AdminTableRegion,
-} from "../../../components/admin/AdminPage";
+import { AdminTableRegion } from "../../../components/admin/AdminPage";
 import { Button } from "../../../components/ui/Button";
 import { Badge } from "../../../components/ui/Card";
 import { EmptyState, LoadingState } from "../../../components/ui/Feedback";
 import { NativeSelect } from "../../../components/ui/NativeSelect";
-import { Pagination } from "../../../components/ui/Pagination";
+import { PaginatedList } from "../../../components/ui/PaginatedList";
 import {
   Table,
   TableBody,
@@ -31,7 +28,7 @@ import {
   getVerificationTimestamp,
   isAccountVerified,
 } from "../../../lib/accountVerification";
-import { formatEventDateTime } from "../../../lib/format";
+import { displayDayInVietnamTime, formatEventDateTime } from "../../../lib/format";
 import type { AdminUserView, UserRole } from "../../../types/api";
 import type { AdminUsersModel } from "./useAdminUsers";
 
@@ -80,7 +77,7 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
 
   const mobile = useAdminMobileLayout();
 
-  const userActions = (u: AdminUserView, mobile = false) => {
+  const userActions = (u: AdminUserView, compact = false) => {
     const isSelf = currentUser?.id === u.id;
     const isDeactivated = u.status === "deactivated";
     const showVerifyAction =
@@ -89,21 +86,25 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
       <>
         <Button
           variant="secondary"
-          size={mobile ? "lg" : "sm"}
+          size="sm"
           loading={detailLoadingId === u.id}
           disabled={detailLoadingId !== null && detailLoadingId !== u.id}
           onClick={() => openUserDetail(u.id)}
         >
-          {mobile ? "Quick view" : "Details"}
+          {compact ? "Quick view" : "Details"}
         </Button>
-        <Button asChild variant="outline" size={mobile ? "lg" : "sm"}>
-          <Link to={`/admin/users/${encodeURIComponent(u.id)}`}>
-            {mobile ? "Open profile" : "Profile"}
+        {!compact ? (
+          <Link
+            className="inline-flex h-control-sm items-center rounded-md px-1 text-sm font-medium underline underline-offset-4 hover:bg-surface-hover focus-visible:shadow-focus"
+            to={`/admin/users/${encodeURIComponent(u.id)}`}
+          >
+            Profile
           </Link>
-        </Button>
+        ) : null}
         {showVerifyAction ? (
           <Button
-            size={mobile ? "lg" : "sm"}
+            size="sm"
+            className={compact ? undefined : "px-2"}
             onClick={(e) => openVerifyModal(u, e.currentTarget)}
           >
             Verify account
@@ -125,64 +126,49 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
   }
 
   return (
-    <>
+    <PaginatedList meta={result.meta} onPageChange={setPage}>
       {mobile ? (
-        <div className="ui-flex-col ui-gap-4">
+        <ul role="list" aria-label="Users" className="ui-m-0 list-none rounded-md border border-solid border-border-hairline bg-surface-base p-0">
           {result.data.map((u) => {
-            const method = getVerificationMethod(u);
+            const verified = isAccountVerified(u);
             const verifiedAt = getVerificationTimestamp(u);
             return (
-              <AdminMobileCard
-                key={u.id}
-                title={
-                  <Link
-                    className="underline underline-offset-4"
-                    to={`/admin/users/${encodeURIComponent(u.id)}`}
-                  >
+              <li key={u.id} className="border-x-0 border-t-0 border-b border-solid border-border-hairline px-3 py-2 last:border-b-0">
+                <div className="ui-flex ui-flex-wrap ui-items-baseline ui-justify-between ui-gap-2">
+                  <Link className="wrap-anywhere font-medium underline underline-offset-4" to={`/admin/users/${encodeURIComponent(u.id)}`}>
                     {u.name}
                   </Link>
-                }
-                subtitle={u.email}
-                status={<UserStatusBadge user={u} />}
-                summary={
-                  <span>
-                    Role:{" "}
-                    <strong>{u.role === "admin" ? "Admin" : "User"}</strong>
-                  </span>
-                }
-                details={
-                  <div className="ui-flex-col ui-gap-2">
-                    <div>
-                      {isAccountVerified(u) ? (
-                        <>
-                          <ShieldCheck size={13} aria-hidden="true" /> Verified
-                          minh · {formatVerificationMethodLabel(method, true)}
-                          {verifiedAt
-                            ? ` · ${formatEventDateTime(verifiedAt)}`
-                            : ""}
-                        </>
-                      ) : (
-                        <>
-                          <ShieldAlert size={13} aria-hidden="true" /> Not verified
-                          minh
-                        </>
-                      )}
-                    </div>
-                    <div className="tabular-nums">
-                      Created: {formatEventDateTime(u.created_at)}
-                    </div>
+                  <UserStatusBadge user={u} />
+                </div>
+                <div className="wrap-anywhere text-xs text-text-muted">{u.email}</div>
+                <div className="pt-1 text-xs text-text-muted">
+                  {u.role === "admin" ? "Admin" : "User"} · {verified ? "Verified" : "Not verified"}
+                  {currentUser?.id === u.id ? " · You" : ""}
+                </div>
+                <details>
+                  <summary className="min-h-7 cursor-pointer text-xs font-medium outline-none focus-visible:shadow-focus">
+                    Details and actions
+                  </summary>
+                  <div className="ui-flex-col ui-gap-2 text-xs text-text-muted">
+                    {verified ? (
+                      <div>
+                        {formatVerificationMethodLabel(getVerificationMethod(u), true)}
+                        {verifiedAt ? ` · ${formatEventDateTime(verifiedAt)}` : ""}
+                      </div>
+                    ) : null}
+                    <div>Created: {formatEventDateTime(u.created_at)}</div>
+                    <div className="ui-flex ui-flex-wrap ui-gap-2">{userActions(u, true)}</div>
                   </div>
-                }
-                actions={userActions(u, true)}
-              />
+                </details>
+              </li>
             );
           })}
-        </div>
+        </ul>
       ) : null}
 
       {!mobile ? (
         <AdminTableRegion label="User list">
-          <Table className="min-w-full">
+          <Table className="min-w-full [&_td]:px-3 [&_td]:py-2 [&_th]:px-3">
             <TableHeader>
               <TableRow>
                 <TableHead>Member</TableHead>
@@ -198,12 +184,17 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
                 const isSelf = currentUser?.id === u.id;
                 const isDeactivated = u.status === "deactivated";
                 const verified = isAccountVerified(u);
-                const verificationMethod = getVerificationMethod(u);
                 const verificationTime = getVerificationTimestamp(u);
+                const verificationTitle = verified
+                  ? [
+                      formatVerificationMethodLabel(getVerificationMethod(u), true),
+                      verificationTime && formatEventDateTime(verificationTime),
+                    ].filter(Boolean).join(" · ")
+                  : undefined;
                 return (
                   <TableRow key={u.id}>
-                    <TableCell className="whitespace-normal">
-                      <div className="ui-flex ui-items-center ui-gap-3">
+                    <TableCell className="w-full max-w-0">
+                      <div className="ui-flex ui-items-center ui-gap-2">
                         <UserAvatar
                           avatar={u.avatar ?? null}
                           name={u.name}
@@ -211,25 +202,20 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
                           userId={u.id}
                           decorative
                         />
-                        <div className="min-w-0">
-                          <Link
-                            to={`/admin/users/${encodeURIComponent(u.id)}`}
-                            className="ui-flex min-h-7 ui-items-center font-medium underline underline-offset-4"
-                          >
-                            {u.name}
-                          </Link>
-                          {isSelf ? (
-                            <span className="text-xs text-text-subtle">
-                              {" "}
-                              (You)
-                            </span>
-                          ) : null}
-                          <div
-                            className="whitespace-nowrap text-xs text-text-subtle"
-                            title={u.email}
-                          >
-                            {u.email}
+                        <div className="ui-flex min-w-0 flex-col xl:flex-row xl:items-baseline xl:gap-2">
+                          <div className="ui-flex min-w-0 ui-items-baseline ui-gap-1">
+                            <Link
+                              to={`/admin/users/${encodeURIComponent(u.id)}`}
+                              title={u.name}
+                              className="min-w-0 truncate rounded-sm font-medium underline underline-offset-4 focus-visible:shadow-focus"
+                            >
+                              {u.name}
+                            </Link>
+                            {isSelf ? <span className="shrink-0 text-xs text-text-subtle">(You)</span> : null}
                           </div>
+                          <span className="min-w-0 truncate text-xs text-text-subtle" title={u.email}>
+                            {u.email}
+                          </span>
                         </div>
                       </div>
                     </TableCell>
@@ -259,7 +245,11 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
                       <UserStatusBadge user={u} />
                     </TableCell>
                     <TableCell data-label="Account verification">
-                      <Badge tone={verified ? "ink" : "neutral"}>
+                      <Badge
+                        tone={verified ? "ink" : "neutral"}
+                        title={verificationTitle}
+                        className="whitespace-nowrap"
+                      >
                         {verified ? (
                           <ShieldCheck size={13} aria-hidden="true" />
                         ) : (
@@ -269,23 +259,14 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
                           {verified ? "Verified" : "Not verified"}
                         </span>
                       </Badge>
-                      {verified ? (
-                        <div className="pt-1 text-xs text-text-subtle tabular-nums">
-                          {formatVerificationMethodLabel(
-                            verificationMethod,
-                            true,
-                          )}
-                          {verificationTime
-                            ? ` · ${formatEventDateTime(verificationTime)}`
-                            : ""}
-                        </div>
-                      ) : null}
                     </TableCell>
-                    <TableCell className="whitespace-normal font-mono text-xs text-text-muted">
-                      {formatEventDateTime(u.created_at)}
+                    <TableCell className="whitespace-nowrap font-mono text-xs text-text-muted">
+                      <time dateTime={u.created_at} title={formatEventDateTime(u.created_at)}>
+                        {displayDayInVietnamTime(u.created_at) ?? "—"}
+                      </time>
                     </TableCell>
-                    <TableCell>
-                      <div className="ui-flex ui-flex-wrap ui-gap-2">
+                    <TableCell className="whitespace-nowrap">
+                      <div className="ui-flex flex-nowrap ui-items-center ui-gap-2">
                         {userActions(u)}
                       </div>
                     </TableCell>
@@ -296,7 +277,6 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
           </Table>
         </AdminTableRegion>
       ) : null}
-      <Pagination meta={result.meta} onPageChange={setPage} />
-    </>
+    </PaginatedList>
   );
 }

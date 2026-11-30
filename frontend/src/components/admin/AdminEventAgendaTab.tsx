@@ -195,7 +195,7 @@ export function AdminEventAgendaTab({ event }: { event: AdminEventView }) {
 
   return (
     <div className="ui-flex ui-flex-col ui-gap-4" data-slot="admin-agenda">
-      <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
+      {editable ? <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
         <p className="ui-m-0 text-sm text-text-muted">
           Add slots like check-in, opening, breaks or networking. Approved speaker talks with a
           schedule appear on the public agenda automatically. Times use {timeZone}.
@@ -204,134 +204,141 @@ export function AdminEventAgendaTab({ event }: { event: AdminEventView }) {
           variant="outline"
           size="sm"
           onClick={addRow}
-          disabled={!editable || rows.length >= MAX_ITEMS}
+          disabled={rows.length >= MAX_ITEMS}
         >
           <Plus className="size-ext-16" aria-hidden="true" />
           Add item
         </Button>
-      </div>
+      </div> : null}
 
       {!editable ? (
-        <Alert>The agenda of a {event.status} event can no longer be edited.</Alert>
+        <p className="m-0 text-sm text-text-muted">The agenda of a {event.status} event can no longer be edited.</p>
       ) : null}
       {saveError ? <Alert tone="destructive">{saveError}</Alert> : null}
       {saved ? <Alert tone="success">Agenda saved.</Alert> : null}
       {fieldErrors.items ? <Alert tone="destructive">{fieldErrors.items}</Alert> : null}
 
       {rows.length === 0 ? (
-        <Card>
+        <Card compact>
           <p className="ui-m-0 text-text-muted">No agenda items yet.</p>
         </Card>
       ) : (
-        <ol className="ui-m-0 ui-flex list-none ui-flex-col ui-gap-4 p-0">
+        <ol
+          className={`m-0 max-h-112 list-none overflow-y-auto p-1 ${editable ? "grid gap-2" : "divide-y divide-border-hairline"}`}
+          aria-label="Agenda items"
+          tabIndex={0}
+        >
           {rows.map((row, i) => {
             const err = (field: string) => fieldErrors[`items.${i}.${field}`];
             const open = openKeys.has(row.key);
             const hasError = Object.keys(fieldErrors).some((f) => f.startsWith(`items.${i}.`));
             const bodyId = `agenda-${row.key}-body`;
-            return (
-              <li key={row.key}>
-                <Card className="ui-flex ui-flex-col ui-gap-4">
-                  <div className="ui-flex ui-items-center ui-justify-between ui-gap-3">
-                    <button
-                      type="button"
-                      className="ui-flex min-h-ext-48 min-w-0 flex-1 ui-items-center ui-gap-3 rounded-md text-left focus-visible:outline-hidden focus-visible:shadow-focus"
-                      aria-expanded={open}
-                      aria-controls={bodyId}
-                      onClick={() => toggleOpen(row.key)}
-                    >
-                      <ChevronDown
-                        className={`size-ext-16 shrink-0 text-text-muted transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
-                        aria-hidden="true"
-                      />
-                      <span className="shrink-0 font-mono text-sm font-semibold tabular-nums text-text-strong">
-                        {slotTime(row, timeZone)}
-                      </span>
-                      <span className={`min-w-0 truncate font-medium ${row.title.trim() ? "text-text-strong" : "text-text-muted"}`}>
-                        {row.title.trim() || "Untitled item"}
-                      </span>
-                      {hasError && !open ? (
-                        <span className="shrink-0 text-sm font-medium text-status-error-text">Needs fixing</span>
-                      ) : null}
-                    </button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => removeRow(row.key)}
-                      disabled={!editable}
-                      aria-label={`Remove item ${i + 1}`}
-                    >
-                      <Trash2 className="size-ext-16" aria-hidden="true" />
-                      Remove
-                    </Button>
+            const content = (
+              <>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-3">
+                  <button
+                    type="button"
+                    className="ui-flex min-h-control-sm min-w-0 flex-1 ui-items-center ui-gap-3 rounded-md text-left focus-visible:outline-hidden focus-visible:shadow-focus"
+                    aria-expanded={open}
+                    aria-controls={bodyId}
+                    onClick={() => toggleOpen(row.key)}
+                  >
+                    <ChevronDown
+                      className={`size-ext-16 shrink-0 text-text-muted transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
+                      aria-hidden="true"
+                    />
+                    <span className="shrink-0 font-mono text-sm font-semibold tabular-nums text-text-strong">
+                      {slotTime(row, timeZone)}
+                    </span>
+                    <span title={row.title} className={`min-w-0 truncate font-medium ${row.title.trim() ? "text-text-strong" : "text-text-muted"}`}>
+                      {row.title.trim() || "Untitled item"}
+                    </span>
+                    {hasError && !open ? (
+                      <span className="shrink-0 text-sm font-medium text-status-error-text">Needs fixing</span>
+                    ) : null}
+                  </button>
+                  {editable ? <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => removeRow(row.key)}
+                    aria-label={`Remove item ${i + 1}`}
+                  >
+                    <Trash2 className="size-ext-16" aria-hidden="true" />
+                    Remove
+                  </Button> : null}
+                </div>
+                {open && !editable ? (
+                  <div id={bodyId} className="grid gap-1 text-sm text-text-muted wrap-anywhere">
+                    <div>{row.startsAt.replace("T", " ")} – {row.endsAt.replace("T", " ")} ({timeZone})</div>
+                    {row.speakerName ? <div>{row.speakerName}</div> : null}
+                    {row.room ? <div>{row.room}</div> : null}
+                    {row.description ? <p className="ui-m-0 whitespace-pre-wrap">{row.description}</p> : null}
                   </div>
-                  {open ? (
+                ) : open ? (
                   <div id={bodyId} className="ui-flex ui-flex-col ui-gap-4">
-                  <div className="grid grid-cols-1 ui-gap-4 md:grid-cols-2">
+                    <div className="grid grid-cols-1 ui-gap-4 md:grid-cols-2">
+                      <TextInput
+                        id={`agenda-${row.key}-start`}
+                        type="datetime-local"
+                        label="Start time"
+                        required
+                        value={row.startsAt}
+                        onChange={(e) => update(row.key, { startsAt: e.target.value })}
+                        error={err("starts_at")}
+                      />
+                      <TextInput
+                        id={`agenda-${row.key}-end`}
+                        type="datetime-local"
+                        label="End time"
+                        required
+                        value={row.endsAt}
+                        onChange={(e) => update(row.key, { endsAt: e.target.value })}
+                        error={err("ends_at")}
+                      />
+                    </div>
                     <TextInput
-                      id={`agenda-${row.key}-start`}
-                      type="datetime-local"
-                      label="Start time"
+                      id={`agenda-${row.key}-title`}
+                      label="Title"
                       required
-                      disabled={!editable}
-                      value={row.startsAt}
-                      onChange={(e) => update(row.key, { startsAt: e.target.value })}
-                      error={err("starts_at")}
+                      maxLength={200}
+                      value={row.title}
+                      onChange={(e) => update(row.key, { title: e.target.value })}
+                      error={err("title")}
                     />
-                    <TextInput
-                      id={`agenda-${row.key}-end`}
-                      type="datetime-local"
-                      label="End time"
-                      required
-                      disabled={!editable}
-                      value={row.endsAt}
-                      onChange={(e) => update(row.key, { endsAt: e.target.value })}
-                      error={err("ends_at")}
-                    />
-                  </div>
-                  <TextInput
-                    id={`agenda-${row.key}-title`}
-                    label="Title"
-                    required
-                    maxLength={200}
-                    disabled={!editable}
-                    value={row.title}
-                    onChange={(e) => update(row.key, { title: e.target.value })}
-                    error={err("title")}
-                  />
-                  <div className="grid grid-cols-1 ui-gap-4 md:grid-cols-2">
-                    <TextInput
-                      id={`agenda-${row.key}-speaker`}
-                      label="Speaker (optional)"
-                      maxLength={120}
-                      disabled={!editable}
-                      value={row.speakerName}
-                      onChange={(e) => update(row.key, { speakerName: e.target.value })}
-                      error={err("speaker_name")}
-                    />
-                    <TextInput
-                      id={`agenda-${row.key}-room`}
-                      label="Room (optional)"
-                      maxLength={120}
-                      disabled={!editable}
-                      value={row.room}
-                      onChange={(e) => update(row.key, { room: e.target.value })}
-                      error={err("room")}
+                    <div className="grid grid-cols-1 ui-gap-4 md:grid-cols-2">
+                      <TextInput
+                        id={`agenda-${row.key}-speaker`}
+                        label="Speaker (optional)"
+                        maxLength={120}
+                        value={row.speakerName}
+                        onChange={(e) => update(row.key, { speakerName: e.target.value })}
+                        error={err("speaker_name")}
+                      />
+                      <TextInput
+                        id={`agenda-${row.key}-room`}
+                        label="Room (optional)"
+                        maxLength={120}
+                        value={row.room}
+                        onChange={(e) => update(row.key, { room: e.target.value })}
+                        error={err("room")}
+                      />
+                    </div>
+                    <TextareaField
+                      id={`agenda-${row.key}-description`}
+                      label="Description (optional)"
+                      rows={3}
+                      maxLength={2000}
+                      value={row.description}
+                      onChange={(e) => update(row.key, { description: e.target.value })}
+                      error={err("description")}
                     />
                   </div>
-                  <TextareaField
-                    id={`agenda-${row.key}-description`}
-                    label="Description (optional)"
-                    rows={3}
-                    maxLength={2000}
-                    disabled={!editable}
-                    value={row.description}
-                    onChange={(e) => update(row.key, { description: e.target.value })}
-                    error={err("description")}
-                  />
-                  </div>
-                  ) : null}
-                </Card>
+                ) : null}
+              </>
+            );
+            return (
+              <li key={row.key} className={editable ? undefined : "grid gap-1 px-2 py-1.5"}>
+                {editable ? <Card compact className="flex flex-col gap-2">{content}</Card> : content}
               </li>
             );
           })}

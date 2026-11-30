@@ -181,6 +181,7 @@ describe('applicant profile lives in the account settings page', () => {
     mockApi(completeUser());
     renderAt('/me/profile');
     const linkedin = await screen.findByLabelText(/^LinkedIn URL/);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit speaker profile' }));
     const bio = screen.getByLabelText('Default speaker bio');
     expect(screen.getAllByLabelText(/^LinkedIn URL/)).toHaveLength(1);
     expect(attemptUnload()).toBe(true);

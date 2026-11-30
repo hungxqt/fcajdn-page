@@ -449,10 +449,12 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
         let att1_token = login(&request, "fba-att1@example.test", TEST_PASSWORD).await;
         let att2 = create_user(&ctx, "fba-att2@example.test", TEST_PASSWORD, true).await;
         let att2_token = login(&request, "fba-att2@example.test", TEST_PASSWORD).await;
-        let _spk1 = create_user(&ctx, "fba-spk1@example.test", TEST_PASSWORD, true).await;
+        let spk1 = create_user(&ctx, "fba-spk1@example.test", TEST_PASSWORD, true).await;
         let spk1_token = login(&request, "fba-spk1@example.test", TEST_PASSWORD).await;
-        let _spk2 = create_user(&ctx, "fba-spk2@example.test", TEST_PASSWORD, true).await;
+        let spk2 = create_user(&ctx, "fba-spk2@example.test", TEST_PASSWORD, true).await;
         let spk2_token = login(&request, "fba-spk2@example.test", TEST_PASSWORD).await;
+        let staff = create_user(&ctx, "fba-staff@example.test", TEST_PASSWORD, true).await;
+        let staff_token = login(&request, "fba-staff@example.test", TEST_PASSWORD).await;
 
         let event_pid = insert_event(
             &ctx,
@@ -467,6 +469,16 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
         )
         .await;
         let ev = row(&ctx, &event_pid).await;
+
+        assert_eq!(
+            request
+                .post(&format!("/api/v1/admin/events/{event_pid}/staff"))
+                .with_session(&admin_token)
+                .json(&json!({ "user_id": staff.pid, "staff_role": "co_organizer" }))
+                .await
+                .status_code(),
+            201
+        );
 
         // Register & approve att1 and att2; check in ONLY att1 while check-in window is open!
         for tok in [&att1_token, &att2_token] {
@@ -754,12 +766,14 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
             .iter()
             .find(|s| s["submission_id"] == sub1_id)
             .expect("sub1 stats");
+        assert_eq!(s1["speaker_profile_id"], spk1.pid.to_string());
         assert_eq!(s1["rating_count"], 2);
         assert_eq!(s1["average_rating"], 4.5);
         let s2 = sessions
             .iter()
             .find(|s| s["submission_id"] == sub2_id)
             .expect("sub2 stats");
+        assert_eq!(s2["speaker_profile_id"], spk2.pid.to_string());
         assert_eq!(s2["rating_count"], 0);
         assert!(s2["average_rating"].is_null());
 
@@ -788,6 +802,26 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
         assert_eq!(ses_5["data"][0]["rating"], 5);
         assert_eq!(ses_5["data"][0]["submission"]["id"], sub1_id);
         assert_eq!(ses_5["data"][0]["attendee"]["id"], att1.pid.to_string());
+        assert_eq!(
+            ses_5["data"][0]["submission"]["speaker_profile_id"],
+            spk1.pid.to_string()
+        );
+
+        let staff_sum = request.get(&adm_sum_url).with_session(&staff_token).await;
+        assert_eq!(staff_sum.status_code(), 200);
+        for session in json_body(&staff_sum.text())["sessions"].as_array().unwrap() {
+            assert!(session.get("speaker_profile_id").is_none());
+        }
+        let staff_list = request
+            .get(&adm_list_url)
+            .add_query_param("scope", "sessions")
+            .add_query_param("submission_id", &sub1_id)
+            .with_session(&staff_token)
+            .await;
+        assert_eq!(staff_list.status_code(), 200);
+        for item in json_body(&staff_list.text())["data"].as_array().unwrap() {
+            assert!(item["submission"].get("speaker_profile_id").is_none());
+        }
 
         for (k, v) in [
             ("scope", "bogus"),

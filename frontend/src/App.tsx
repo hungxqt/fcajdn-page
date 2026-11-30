@@ -9,6 +9,7 @@ import {
 } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { AppShell } from './components/layout/AppShell';
+import { NavigationScroll } from './components/layout/NavigationScroll';
 import {
   GuestOnly,
   RequireAdmin,
@@ -315,9 +316,11 @@ function AppDataRoot() {
   return (
     <TooltipProvider>
       <AuthProvider>
-        <AppShell>
-          <Outlet />
-        </AppShell>
+        <NavigationScroll>
+          <AppShell>
+            <Outlet />
+          </AppShell>
+        </NavigationScroll>
         <Toaster position="bottom-right" />
       </AuthProvider>
     </TooltipProvider>
