@@ -9,7 +9,7 @@ import {
   attachCspAndErrorGuards,
   extractListUnsubscribeUri,
   extractVerificationPath,
-  fillDateTime24,
+  fillDateTime,
   getHeaderValues,
   loginViaUi,
   uniqueEmail,
@@ -50,8 +50,8 @@ test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)',
       await adminPage
         .locator('#ev-description')
         .fill('End-to-end lifecycle verification event with capacity 1 and open check-in.');
-      await fillDateTime24(adminPage, 'ev-starts-at', startsAt);
-      await fillDateTime24(adminPage, 'ev-ends-at', endsAt);
+      await fillDateTime(adminPage, 'ev-starts-at', startsAt);
+      await fillDateTime(adminPage, 'ev-ends-at', endsAt);
       await adminPage.locator('#ev-capacity').fill('1');
       await adminPage.locator('#ev-venue-name').fill('FCAJ Main Hall');
       await adminPage.getByRole('button', { name: 'Create event draft' }).click();
@@ -180,8 +180,8 @@ test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)',
       await adminPage
         .locator('#ev-description')
         .fill('Second event published to trigger live RFC 8058 List-Unsubscribe email delivery.');
-      await fillDateTime24(adminPage, 'ev-starts-at', start2);
-      await fillDateTime24(adminPage, 'ev-ends-at', end2);
+      await fillDateTime(adminPage, 'ev-starts-at', start2);
+      await fillDateTime(adminPage, 'ev-ends-at', end2);
       await adminPage.locator('#ev-capacity').fill('10');
       await adminPage.locator('#ev-venue-name').fill('FCAJ Hall B');
       await adminPage.getByRole('button', { name: 'Create event draft' }).click();

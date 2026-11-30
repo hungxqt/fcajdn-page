@@ -175,10 +175,16 @@ export function formatVietnamDatetimeLocal(date: Date): string {
   return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
 }
 
-export async function fillDateTime24(page: Page, fieldId: string, date: Date): Promise<void> {
+/** Fills a DateTimeInput (native date + 12-hour hh:mm + AM/PM) with a Vietnam-local moment. */
+export async function fillDateTime(page: Page, fieldId: string, date: Date): Promise<void> {
   const [datePart, timePart] = formatVietnamDatetimeLocal(date).split('T');
+  const [hour24, minute] = timePart.split(':').map(Number);
+  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  const time = page.locator(`#${fieldId}-time`);
   await page.locator(`#${fieldId}`).fill(datePart);
-  await page.locator(`#${fieldId}-time`).fill(timePart);
+  await time.fill(`${String(hour12).padStart(2, '0')}:${String(minute).padStart(2, '0')}`);
+  await time.press(hour24 < 12 ? 'a' : 'p');
+  await time.blur();
 }
 
 export async function loginViaUi(page: Page, email: string, password: string): Promise<void> {
