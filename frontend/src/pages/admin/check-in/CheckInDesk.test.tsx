@@ -7,6 +7,7 @@ import { ApiError } from '../../../lib/api';
 
 const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(),
+  authUser: vi.fn(),
   listEvents: vi.fn(),
   loadPack: vi.fn(),
   loadOutbox: vi.fn(),
@@ -18,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   decode: vi.fn<(payload: string) => void>(),
 }));
 
+vi.mock('../../../components/admin/useSafeAuthUser', () => ({ useSafeAuthUser: mocks.authUser }));
 vi.mock('../../../lib/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../../lib/api')>(),
   apiFetch: mocks.apiFetch,
@@ -108,7 +110,7 @@ beforeEach(() => {
   mocks.listEvents.mockImplementation(() => Promise.resolve(eventPage(events)));
   mocks.apiFetch.mockImplementation((url, options) => {
     if (options?.method === 'POST') return post(options.body);
-    if (url === '/api/v1/admin/events') {
+    if (url === '/api/v1/admin/events' || url === '/api/v1/me/staff-events') {
       return mocks.listEvents(options?.query?.page);
     }
     if (url === '/api/v1/events/event-1') return Promise.resolve(event);
@@ -327,11 +329,96 @@ describe('check-in at the gate', () => {
     expect(await screen.findByRole('button', { name: 'Express' })).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('uses the manual entry inset on the scanner, event details, and history', async () => {
+    openPage();
+    const manual = await screen.findByRole('complementary', { name: 'Manual entry' });
+    expect(manual).toHaveClass('p-6');
+    for (const name of ['Scan QR code', event.title, 'Check-in history']) {
+      const card = screen.getByRole('region', { name });
+      expect(card).toHaveClass('p-6');
+      expect(card).not.toHaveClass('p-3');
+      expect(card).not.toHaveClass('sm:p-6');
+      expect(card).not.toHaveClass('max-sm:p-3');
+    }
+  });
+
+  it('keeps the event title and change control in one card and restores focus when the chooser closes', async () => {
+    openPage();
+    const title = await screen.findByRole('heading', { name: event.title });
+    const info = within(title.closest('section')!);
+    expect(screen.getAllByText(event.title)).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 1, name: 'Event check-in' })).toHaveClass('sr-only');
+    expect(screen.queryByText(/Scan tickets, confirm results/)).not.toBeInTheDocument();
+    expect(info.getByText('Published')).toBeInTheDocument();
+    expect(info.getByText('Event time')).toBeInTheDocument();
+    expect(info.getByText('Check-in window')).toBeInTheDocument();
+    expect(info.getByRole('link', { name: 'Event details' })).toBeInTheDocument();
+
+    const change = info.getByRole('button', { name: 'Change event' });
+    fireEvent.click(change);
+    const search = await screen.findByRole('searchbox', { name: 'Search check-in events' });
+    await waitFor(() => expect(search).toHaveFocus());
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse' }));
+    await waitFor(() => expect(change).toHaveFocus());
+    expect(search).not.toBeInTheDocument();
+  });
+
   it('keeps the chooser open when two events are in the check-in window', async () => {
     events = [event, { ...event, id: 'event-2', title: 'Other event' }];
     openPage('');
     await screen.findByRole('button', { name: 'Select Other event' });
     expect(screen.queryByRole('button', { name: 'Express' })).not.toBeInTheDocument();
+  });
+
+  it('uses both event pagers and moves focus to the heading when the bottom pager loads a page', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('innerWidth', 390);
+    const events = pastEvents(41);
+    let resolvePageTwo!: (page: ReturnType<typeof eventPage>) => void;
+    const pageTwo = new Promise<ReturnType<typeof eventPage>>((resolve) => { resolvePageTwo = resolve; });
+    mocks.listEvents.mockResolvedValueOnce(eventPage(events.slice(0, 20), 1, 3, 41))
+      .mockReturnValueOnce(pageTwo)
+      .mockResolvedValueOnce(eventPage(events.slice(40), 3, 3, 41));
+    await act(async () => { openPage(''); });
+    expect(screen.getByRole('button', { name: 'Select Past event 0' })).toBeInTheDocument();
+    const heading = screen.getByRole('heading', { name: 'Choose event' });
+    expect(screen.getByRole('heading', { level: 1, name: 'Event check-in' })).not.toHaveClass('sr-only');
+    expect(screen.getByText(/Scan tickets, confirm results/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Change event' })).not.toBeInTheDocument();
+    const scrollIntoView = vi.fn();
+    heading.scrollIntoView = scrollIntoView;
+
+    const list = screen.getByRole('region', { name: 'Event choices' });
+    const pagers = screen.getAllByRole('navigation', { name: 'Pagination' });
+    expect(pagers).toHaveLength(2);
+    const [top, bottom] = pagers;
+    expect(list).toHaveClass('max-h-96', 'overflow-y-auto');
+    expect(top.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(list.compareDocumentPosition(bottom) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    list.scrollTop = 200;
+    const next = within(bottom).getByRole('button', { name: 'Next' });
+    next.focus();
+    await act(async () => { fireEvent.click(next); });
+
+    // Hold the response past the search debounce to catch a stale reset to page one.
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(mocks.listEvents.mock.calls).toEqual([[1], [2]]);
+    expect(next).toHaveFocus();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    await act(async () => { resolvePageTwo(eventPage(events.slice(20, 40), 2, 3, 41)); });
+    vi.useRealTimers();
+    expect(await screen.findByRole('button', { name: 'Select Past event 20' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Event choices' }).scrollTop).toBe(0);
+    expect(within(top).getByText(/Page 2 of 3/)).toBeInTheDocument();
+    expect(within(bottom).getByText(/Page 2 of 3/)).toBeInTheDocument();
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+
+    fireEvent.click(within(top).getByRole('button', { name: 'Next' }));
+    expect(await screen.findByRole('button', { name: 'Select Past event 40' })).toBeInTheDocument();
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(mocks.listEvents.mock.calls).toEqual([[1], [2], [3]]);
   });
 
   it('leaves the first page selectable when proving uniqueness would require multiple additional pages', async () => {
@@ -438,11 +525,100 @@ describe('check-in at the gate', () => {
   });
 });
 
+describe('closed check-in desk', () => {
+  it('opens and closes admission at the window boundaries while the desk stays mounted', async () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    const defaultFetch = mocks.apiFetch.getMockImplementation()!;
+    const selected = {
+      ...event,
+      starts_at: new Date(now + 7_201_000).toISOString(),
+      ends_at: new Date(now + 7_202_000).toISOString(),
+    };
+    mocks.apiFetch.mockImplementation((url, options) => url === '/api/v1/events/event-1'
+      ? Promise.resolve(selected)
+      : defaultFetch(url, options));
+    await act(async () => { openPage(); });
+
+    expect(screen.getByText('Check-in has not opened yet.')).toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(screen.getByRole('button', { name: 'Express' })).toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTimeAsync(7_201_000));
+    expect(screen.getByText('The check-in window has closed.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Express' })).toBeNull();
+  });
+
+  it('keeps cached dates intact and allows queued check-ins to sync after admission closes', async () => {
+    const defaultFetch = mocks.apiFetch.getMockImplementation()!;
+    mocks.apiFetch.mockImplementation((url, options) => url === '/api/v1/events/event-1'
+      ? Promise.resolve({ ...event, status: 'completed' })
+      : defaultFetch(url, options));
+    mocks.loadPack.mockResolvedValue({
+      summary: { eventId: event.id, totalEntries: 1, downloadedAt: event.starts_at, syncClosesAt: event.ends_at },
+    });
+    mocks.loadOutbox.mockResolvedValue([{ ticket_id: nextPayload.slice(4), method: 'qr', scanned_at: event.starts_at }]);
+    mocks.sync.mockResolvedValue({ checked_in_count: 1, already_checked_in_count: 0, conflict_count: 0, results: [] });
+    openPage();
+
+    const sync = await screen.findByRole('button', { name: 'Sync 1 offline check-ins' });
+    const cached = screen.getByText('Cached', { exact: false, selector: 'span' });
+    const syncCloses = screen.getByText('Sync closes', { exact: false, selector: 'span' });
+    expect(cached).toHaveClass('whitespace-nowrap');
+    expect(syncCloses).toHaveClass('whitespace-nowrap');
+    expect(cached.querySelector('time')).toHaveAttribute('datetime', event.starts_at);
+    expect(syncCloses.querySelector('time')).toHaveAttribute('datetime', event.ends_at);
+    fireEvent.click(sync);
+    await screen.findByText('1 checked in');
+    expect(mocks.sync).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['completed', -3, -2, 'Event has ended. Check-in is closed.'],
+    ['cancelled', -1, 1, 'Event was canceled.'],
+    ['published', 3, 4, 'Check-in has not opened yet.'],
+    ['published', -3, -2, 'The check-in window has closed.'],
+  ])('shows only event information and history for %s (%s, %s)', async (status, start, end, notice) => {
+    const defaultFetch = mocks.apiFetch.getMockImplementation()!;
+    const now = Date.parse('2026-06-24T08:00:00Z');
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    const selected = {
+      ...event,
+      status,
+      starts_at: new Date(now + start * 3_600_000).toISOString(),
+      ends_at: new Date(now + end * 3_600_000).toISOString(),
+    };
+    mocks.apiFetch.mockImplementation((url, options) => {
+      if (url === '/api/v1/events/event-1') return Promise.resolve(selected);
+      if (url === '/api/v1/admin/events/event-1/check-ins') {
+        return Promise.resolve({
+          data: [], summary: { checked_in_total: 3, checked_in_attendees: 2, checked_in_speakers: 1 },
+          meta: { page: 1, page_size: 20, total_pages: 0, total_items: 0 },
+        });
+      }
+      return defaultFetch(url, options);
+    });
+    openPage();
+    const eventInfo = await screen.findByRole('region', { name: event.title });
+    const history = await screen.findByRole('region', { name: 'Check-in history' });
+    expect(within(eventInfo).getByRole('status')).toHaveTextContent(notice);
+    expect(within(eventInfo).getByText('Check-in window').nextElementSibling).toHaveTextContent(/\d{2}\/\d{2}\/2026, .* – \d{2}:\d{2} [AP]M$/);
+    expect(within(history).getByText('Total').nextElementSibling).toHaveTextContent('3');
+    expect(history.parentElement).toHaveClass('md:col-span-full');
+    expect(screen.queryByRole('button', { name: 'Express' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /scan qr with camera/i })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Ticket code' })).toBeNull();
+    expect(screen.queryByRole('searchbox', { name: 'Name or email' })).toBeNull();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(mocks.apiFetch.mock.calls.some(([url]) => url.endsWith('/check-ins/progress'))).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Download offline pack' }) !== null).toBe(start > 0);
+  });
+});
+
 describe('guest search at the check-in desk', () => {
   const searchPath = '/api/v1/admin/events/event-1/check-in/guests';
   const admitPath = '/api/v1/admin/events/event-1/check-in/participations/guest-1';
   const historyPath = '/api/v1/admin/events/event-1/check-ins';
-  const guest = { id: 'guest-1', name: 'Đặng Guest', email: 'guest@example.test', type: 'attendee', status: 'registered', checked_in_at: null, eligible: true };
+  const guest = { id: 'guest-1', user_id: 'user-1', name: 'Đặng Guest', email: 'guest@example.test', type: 'attendee', status: 'registered', checked_in_at: null, eligible: true };
   const pending = { ...guest, id: 'guest-2', name: 'Pending Guest', email: 'pending@example.test', type: 'speaker', status: 'pending', eligible: false };
   const checked = { ...guest, id: 'guest-3', name: 'Checked Guest', email: 'checked@example.test', checked_in_at: event.starts_at, eligible: false };
 
@@ -463,6 +639,93 @@ describe('guest search at the check-in desk', () => {
     });
     return { search, admit, history };
   }
+
+  it('groups the role filter and pager above the list and resets scroll on page change', async () => {
+    const { history } = setupSearch();
+    history.mockImplementation((_url: string, { query: { page } }: { query: { page: number } }) => Promise.resolve({
+      data: [{ ...response.check_in, ticket_id: response.ticket_id, participant: { ...response.participant, name: `Guest on page ${page}` } }],
+      summary: { checked_in_total: 25, checked_in_attendees: 25, checked_in_speakers: 0 },
+      meta: { page, page_size: 20, total_pages: 2, total_items: 25 },
+    }));
+    openPage();
+    await screen.findByText('Guest on page 1');
+    const panel = within(screen.getByRole('region', { name: 'Check-in history' }));
+    const roleFilter = panel.getByRole('combobox', { name: 'Filter check-ins by role' });
+    const pager = panel.getByRole('navigation', { name: 'Pagination' });
+    expect(roleFilter.parentElement).toContainElement(pager);
+    expect(roleFilter.parentElement).toHaveClass(
+      'grid', 'grid-cols-1', 'gap-2', 'md:grid-cols-[auto_minmax(0,1fr)]', 'md:items-center',
+      '[&>nav]:mt-0!', 'md:[&>nav]:justify-end!',
+    );
+
+    const list = panel.getByRole('list', { name: 'Check-ins' });
+    list.scrollTop = 200;
+    fireEvent.click(within(pager).getByRole('button', { name: 'Next' }));
+    await screen.findByText('Guest on page 2');
+    expect(screen.getByRole('list', { name: 'Check-ins' }).scrollTop).toBe(0);
+  });
+
+  it('right-aligns the timestamp and keeps the full truncated history text in titles', async () => {
+    const { history } = setupSearch();
+    const staffName = 'Event Check-in Staff Member With A Long Display Name';
+    history.mockResolvedValue({
+      data: [{
+        ...response.check_in,
+        checked_in_by: { name: staffName },
+        ticket_id: response.ticket_id,
+        participant: response.participant,
+      }],
+      summary: { checked_in_total: 1, checked_in_attendees: 1, checked_in_speakers: 0 },
+      meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+    });
+    openPage();
+
+    const list = await screen.findByRole('list', { name: 'Check-ins' });
+    const row = within(list).getByRole('listitem');
+    const time = row.querySelector('time');
+    const methodAndStaff = `QR code · ${staffName}`;
+    const actor = within(row).getByText(methodAndStaff);
+    expect(time).toHaveClass('justify-self-end', 'truncate', '@3xl:col-start-4');
+    expect(time).toHaveAttribute('title', time?.textContent);
+    expect(actor.parentElement).toHaveClass('ui-text-xs', '@3xl:contents!');
+    expect(actor).toHaveClass('text-end', 'truncate', '@3xl:col-start-3');
+    expect(actor).toHaveAttribute('title', methodAndStaff);
+  });
+
+  it.each([true, false])('links history and guest names only for global admins (%s)', async (admin) => {
+    mocks.authUser.mockReturnValue({ role: admin ? 'admin' : 'user' });
+    const { history } = setupSearch();
+    history.mockResolvedValue({
+      data: [{ ...response.check_in, ticket_id: response.ticket_id, participant: { ...response.participant, user_id: 'user-2' } }],
+      summary: { checked_in_total: 25, checked_in_attendees: 23, checked_in_speakers: 2 },
+      meta: { page: 1, page_size: 20, total_pages: 2, total_items: 25 },
+    });
+    openPage();
+
+    const historyPanel = await screen.findByRole('region', { name: 'Check-in history' });
+    const historyName = await within(historyPanel).findByText(response.participant.name);
+    const guestPanel = screen.getByRole('region', { name: 'Find guest' });
+    fireEvent.change(within(guestPanel).getByRole('searchbox'), { target: { value: 'dang' } });
+    const guestName = await within(guestPanel).findByText(guest.name);
+
+    if (admin) {
+      expect(historyName).toHaveAttribute('href', '/admin/users/user-2');
+      expect(guestName).toHaveAttribute('href', '/admin/users/user-1');
+    } else {
+      expect(historyName.closest('a')).toBeNull();
+      expect(guestName.closest('a')).toBeNull();
+    }
+    expect(historyName).toHaveAttribute('title', response.participant.name);
+    expect(guestPanel).toHaveClass('border-x-0', 'border-b-0');
+
+    const historyList = within(historyPanel).getByRole('list', { name: 'Check-ins' });
+    const pager = within(historyPanel).getByRole('navigation', { name: 'Pagination' });
+    expect(historyList).toHaveClass('max-h-96', 'overflow-y-auto');
+    expect(historyList).toHaveAttribute('tabindex', '0');
+    expect(pager.compareDocumentPosition(historyList) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(historyPanel).queryByText('Total')).toBeNull();
+    expect(screen.getByRole('progressbar', { name: 'Total check-in progress' })).toBeInTheDocument();
+  });
 
   it('debounces trimmed name or email and shows check-in only for eligible guests', async () => {
     const { search, admit, history } = setupSearch();

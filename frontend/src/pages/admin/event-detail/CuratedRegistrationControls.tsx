@@ -1,3 +1,4 @@
+import { EventPersonName } from './EventListRow';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
@@ -31,14 +32,19 @@ interface PersonMatch {
 export function CuratedRegistrationControls({
   eventId,
   eventStatus,
+  startsAt,
   onUpdated,
 }: {
   eventId: string;
   eventStatus: string;
+  startsAt?: string;
   onUpdated: () => Promise<void>;
 }) {
   const user = useSafeAuthUser();
   const isGlobalAdmin = user?.role === 'admin';
+  const [nowMs] = useState(() => Date.now());
+  const canFinalize = eventStatus === 'published';
+  const canAdd = canFinalize && (startsAt === undefined || Date.parse(startsAt) > nowMs);
   const liftFieldId = useId();
   const liftTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const liftCancelBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -178,13 +184,12 @@ export function CuratedRegistrationControls({
   };
 
   return (
-    <Card className="ui-flex ui-flex-col ui-gap-4">
+    <Card compact className="ui-flex ui-flex-col ui-gap-4">
       <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
-        <div>
-          <h2 className="ui-m-0 text-lg font-semibold text-text-strong">Curated registration</h2>
-          <p className="ui-m-0 pt-1 text-sm text-text-muted">Applications need an admin decision. Capacity is an advisory target.</p>
-        </div>
-        {eventStatus === 'published' ? <Button variant="outline" onClick={() => void previewFinalize()}>Finalize selection</Button> : null}
+        <p className="ui-m-0 text-sm text-text-muted">
+          {canAdd ? 'Find people to add as attendees or lift participation restrictions.' : 'Find people with participation restrictions.'}
+        </p>
+        {canFinalize ? <Button variant="outline" onClick={() => void previewFinalize()}>Finalize selection</Button> : null}
       </div>
 
       {success ? <Alert tone="success">{success}</Alert> : null}
@@ -194,7 +199,7 @@ export function CuratedRegistrationControls({
 
       <div className="ui-flex flex-col ui-gap-3 sm:flex-row">
         <Input
-          aria-label="Find a person to add as an attendee"
+          aria-label={canAdd ? "Find a person to add as an attendee" : "Find a person with a participation restriction"}
           placeholder="Search by name or email"
           maxLength={100}
           value={query}
@@ -204,21 +209,23 @@ export function CuratedRegistrationControls({
         <Button variant="secondary" loading={lookupBusy} onClick={() => void searchPeople()}>Search people</Button>
       </div>
 
-      {matches.length > 0 ? <ul className="ui-m-0 ui-flex list-none ui-flex-col ui-gap-2 p-0">
+      {matches.length > 0 ? <ul className="ui-m-0 grid max-h-64 list-none gap-2 overflow-y-auto p-1" aria-label="People results" tabIndex={0}>
         {matches.map((person) => {
           const isAlreadyRegistered = person.event_status === 'registered';
           const isApprovedSpeaker = person.event_status === 'speaker_approved';
           const hasRestriction = Boolean(person.has_active_restriction);
-          return <li key={person.user_id} className="ui-flex flex-col ui-items-start ui-justify-between ui-gap-3 rounded-md border border-border-hairline p-3 sm:flex-row sm:ui-items-center">
-            <div>
+          return <li key={person.user_id} className="flex flex-col items-start justify-between gap-2 rounded-md border border-solid border-border-hairline p-2.5 sm:flex-row sm:items-center">
+            <div className="min-w-0 flex-1">
               <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-                <strong>{person.name}</strong>
+                <strong className="min-w-0"><EventPersonName id={person.user_id} name={person.name} /></strong>
                 {hasRestriction ? <Badge tone="destructive">Restricted</Badge> : null}
               </div>
-              <div className="text-sm text-text-muted">{person.email}</div>
-              <div className="text-xs text-text-subtle">{[person.occupation_status, person.school_name, person.job_title, person.cloud_experience_band ? `Cloud experience: ${person.cloud_experience_band}` : null].filter(Boolean).join(' | ')}</div>
-              <div className="text-xs text-text-subtle">Current event status: {person.event_status.replaceAll('_', ' ')}</div>
-              {hasRestriction ? <div className="text-xs text-status-error-text">Self-service applications are blocked by an active restriction. Manual addition does not clear this block.</div> : null}
+              <div className="truncate text-sm text-text-muted" title={person.email}>{person.email}</div>
+              <details className="text-xs text-text-muted">
+                <summary className="min-h-control-sm cursor-pointer py-2">Participation details</summary>
+                <div className="wrap-anywhere">{[person.occupation_status, person.school_name, person.job_title, person.cloud_experience_band ? `Cloud experience: ${person.cloud_experience_band}` : null].filter(Boolean).join(' | ')}</div>
+                <div>Current event status: {person.event_status.replaceAll('_', ' ')}</div>
+              </details>
             </div>
             <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
               {hasRestriction && isGlobalAdmin ? (
@@ -235,9 +242,10 @@ export function CuratedRegistrationControls({
                   Lift restriction
                 </Button>
               ) : null}
-              {isAlreadyRegistered
-                ? <Button variant="outline" disabled>Already attending</Button>
-                : <Button variant="secondary" disabled={isApprovedSpeaker} onClick={() => { setSelected(person); setConfirmOverLimit(false); setAddError(null); }}>Add as attendee</Button>}
+              {canAdd ? (isAlreadyRegistered
+                ? <span className="text-xs text-text-muted">Already attending</span>
+                : isApprovedSpeaker ? <span className="text-xs text-text-muted">Approved speaker</span>
+                : <Button variant="secondary" size="sm" onClick={() => { setSelected(person); setConfirmOverLimit(false); setAddError(null); }}>Add as attendee</Button>) : null}
             </div>
           </li>;
         })}

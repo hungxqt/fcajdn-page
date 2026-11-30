@@ -70,8 +70,12 @@ describe('AdminParticipationTrackingPage', () => {
       data: [row], meta: { ...meta, page: Number(params.get('page')), total_items: 21, total_pages: 2 },
     }));
     render(<AdminParticipationTrackingPage />);
-    const pager = await screen.findByRole('navigation', { name: 'Pagination' });
-    fireEvent.click(within(pager).getByRole('button', { name: 'Next' }));
+    const [top, bottom] = await screen.findAllByRole('navigation', { name: 'Pagination' });
+    const table = screen.getByRole('table');
+    expect(top.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bottom.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    fireEvent.click(within(bottom).getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(top.parentElement).toHaveFocus());
     await waitFor(() => expect(fetch.mock.lastCall?.[0]).toContain('page=2'));
     expect(fetch.mock.lastCall?.[0]).toContain('page_size=20');
     fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: '-admin_revoked' } });

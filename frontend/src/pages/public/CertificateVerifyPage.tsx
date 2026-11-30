@@ -119,7 +119,7 @@ export function CertificateVerifyPage() {
           {certificate.role_kind === 'speaker' ? 'Certificate of Speaking' : 'Certificate of Attendance'}
         </h1>
 
-        <dl className="ui-mt-6 grid grid-cols-1 gap-4 border-t border-solid border-border-hairline pt-5 sm:grid-cols-2">
+        <dl className="ui-mt-6 grid grid-cols-1 gap-4 border-x-0 border-b-0 border-t border-solid border-border-hairline pt-5 sm:grid-cols-2">
           <div>
             <dt className="text-xs font-medium uppercase tracking-wide text-text-subtle">Recipient</dt>
             <dd className="ui-m-0 ui-mt-1 text-base font-semibold text-text-strong">

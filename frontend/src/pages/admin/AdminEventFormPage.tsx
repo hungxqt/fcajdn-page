@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ChevronDown } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { Card } from "../../components/ui/Card";
 import { Checkbox } from "../../components/ui/Checkbox";
@@ -13,8 +14,8 @@ import { EventBannerManager } from "../../components/admin/EventBannerManager";
 import { Button } from "../../components/ui/Button";
 import { Alert } from "../../components/ui/Alert";
 import { LoadingState } from "../../components/ui/Feedback";
-import { apiFetch, listPublicSeries } from "../../lib/api";
-import { extractFieldErrors, getFriendlyErrorMessage } from "../../lib/errors";
+import { ApiError, apiFetch, listPublicSeries } from "../../lib/api";
+import { extractFieldErrors, getFriendlyErrorMessage, readErrorNumber } from "../../lib/errors";
 import {
   DEFAULT_DISPLAY_TIME_ZONE,
   toDatetimeLocalValue,
@@ -27,16 +28,68 @@ import type {
   AdminEventView,
   EventMutationPayload,
   EventSeriesSummaryView,
-  EventView,
   LocationType,
 } from "../../types/api";
+import {
+  addDuration,
+  compareInstants,
+  rescheduleChanges,
+  scheduleOrderErrors,
+  scheduleSummary,
+  type ScheduleField,
+  type ScheduleInstants,
+} from "./eventFormSchedule";
+
+const endDurations = [
+  [60, "1 h"],
+  [90, "90 min"],
+  [120, "2 h"],
+  [null, "Custom end"],
+] as const;
+type EndDuration = (typeof endDurations)[number][0];
+
+function capacityFloorError(count: number) {
+  return `Target capacity must be at least ${count}.`;
+}
+
+function OptionalEventFields({
+  title,
+  hasValue,
+  error,
+  children,
+}: {
+  title: string;
+  hasValue: boolean;
+  error?: string;
+  children: ReactNode;
+}) {
+  const details = useRef<HTMLDetailsElement>(null);
+
+  useLayoutEffect(() => {
+    if ((hasValue || error) && details.current) details.current.open = true;
+  }, [hasValue, error]);
+
+  return (
+    <details ref={details} className="group rounded-md border border-solid border-border-hairline">
+      <summary
+        data-slot="event-form-section-toggle"
+        className="flex min-h-control-md cursor-pointer list-none items-center justify-between gap-3 rounded-md px-4 py-2 font-medium text-text-strong outline-hidden hover:bg-surface-muted focus-visible:shadow-focus [&::-webkit-details-marker]:hidden"
+      >
+        {title}
+        <ChevronDown aria-hidden="true" className="size-4 shrink-0 group-open:rotate-180" />
+      </summary>
+      <div className="px-4 pb-4 pt-2">{children}</div>
+    </details>
+  );
+}
 
 export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
   const formRef = useRef<HTMLFormElement | null>(null);
+  const focusErrorsOnCommit = useRef(false);
 
-  const [originalEvent, setOriginalEvent] = useState<EventView | null>(null);
+  const [originalEvent, setOriginalEvent] = useState<AdminEventView | null>(null);
   useDocumentTitle(
     mode === "create"
       ? "Create event"
@@ -76,11 +129,31 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
   const [qaEnabled, setQaEnabled] = useState(true);
   const [qaRequireCheckIn, setQaRequireCheckIn] = useState(false);
   const [seriesList, setSeriesList] = useState<EventSeriesSummaryView[]>([]);
+  const [seriesStatus, setSeriesStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [seriesRequest, setSeriesRequest] = useState(0);
+
+  const [duration, setDuration] = useState<EndDuration>(null);
+  const [scheduleAnchors, setScheduleAnchors] = useState<Partial<ScheduleInstants>>({});
+  const [validateOrder, setValidateOrder] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const parsedSchedule = useMemo<ScheduleInstants>(() => {
+    const parse = (field: ScheduleField, value: string, saved?: string | null) =>
+      value ? toIsoUtcOrNull(value, timezone, scheduleAnchors[field] ?? saved) : null;
+    return {
+      starts_at: parse("starts_at", startsAt, originalEvent?.starts_at),
+      ends_at: parse("ends_at", endsAt, originalEvent?.ends_at),
+      registration_opens_at: parse("registration_opens_at", registrationOpensAt, originalEvent?.registration_opens_at),
+      registration_closes_at: parse("registration_closes_at", registrationClosesAt, originalEvent?.registration_closes_at),
+      speaker_application_closes_at: parse("speaker_application_closes_at", speakerAppClosesAt, originalEvent?.speaker_application_window.closes_at),
+      speaker_materials_closes_at: parse("speaker_materials_closes_at", speakerMaterialsClosesAt, originalEvent?.speaker_materials_closes_at),
+    };
+  }, [endsAt, originalEvent, registrationClosesAt, registrationOpensAt, scheduleAnchors, speakerAppClosesAt, speakerMaterialsClosesAt, startsAt, timezone]);
+  const { starts_at: startIso, ends_at: endIso } = parsedSchedule;
 
   const currentSnapshot = JSON.stringify({
     title,
@@ -136,8 +209,11 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
       : null,
   );
 
-  const isDirty =
-    baselineSnapshot !== null && currentSnapshot !== baselineSnapshot;
+  // A duration can select the other occurrence of an identical repeated wall time.
+  const endChangedWithinRepeatedHour = originalEvent && endIso
+    && compareInstants(endIso, originalEvent.ends_at) !== 0;
+  const isDirty = baselineSnapshot !== null
+    && (currentSnapshot !== baselineSnapshot || Boolean(endChangedWithinRepeatedHour));
   const { dialog: unsavedDialog, bypassNextNavigation } = useUnsavedChangesGuard(
     isDirty && !submitting,
   );
@@ -151,6 +227,9 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
         if (!active) return;
         setNowMs(Date.now());
         setOriginalEvent(ev);
+        setDuration(null);
+        setScheduleAnchors({});
+        setValidateOrder(false);
         setTitle(ev.title);
         setDescription(ev.description);
         setStartsAt(
@@ -248,78 +327,162 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
     const controller = new AbortController();
     listPublicSeries(false, controller.signal)
       .then((res) => {
-        if (!controller.signal.aborted && Array.isArray(res?.data)) {
-          setSeriesList(res.data);
-        }
+        if (controller.signal.aborted) return;
+        if (Array.isArray(res?.data)) setSeriesList(res.data);
+        setSeriesStatus(Array.isArray(res?.data) ? "ready" : "error");
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!controller.signal.aborted) setSeriesStatus("error");
+      });
     return () => controller.abort();
-  }, []);
+  }, [seriesRequest]);
+
+  const clearFieldErrors = (...fields: string[]) => {
+    setFieldErrors((previous) => {
+      if (!fields.some((field) => previous[field])) return previous;
+      const next = { ...previous };
+      for (const field of fields) delete next[field];
+      return next;
+    });
+  };
+
+  const updateEndForDuration = (start: string | null, minutes: number) => {
+    const end = start ? addDuration(start, minutes) : null;
+    setEndsAt(toDatetimeLocalValue(end, timezone));
+    setScheduleAnchors((previous) => ({ ...previous, ends_at: end }));
+    clearFieldErrors("ends_at");
+  };
+
+  const changeStart = (value: string) => {
+    setStartsAt(value);
+    setScheduleAnchors((previous) => ({ ...previous, starts_at: null }));
+    clearFieldErrors("starts_at");
+    setNowMs(Date.now());
+    setValidateOrder(true);
+    if (duration !== null) {
+      updateEndForDuration(toIsoUtcOrNull(value, timezone, originalEvent?.starts_at), duration);
+    }
+  };
+
+  const changeDeadline = (field: ScheduleField, setter: (value: string) => void, value: string) => {
+    setter(value);
+    setScheduleAnchors((previous) => ({ ...previous, [field]: null }));
+    clearFieldErrors(field);
+  };
+
+  const changeEnd = (value: string) => {
+    setEndsAt(value);
+    setDuration(null);
+    setScheduleAnchors((previous) => ({ ...previous, ends_at: null }));
+    clearFieldErrors("ends_at");
+  };
+
+  const chooseDuration = (minutes: EndDuration) => {
+    setDuration(minutes);
+    if (minutes !== null) updateEndForDuration(startIso, minutes);
+  };
 
   const changeTimezone = (nextZone: string) => {
     const fields = [
-      [startsAt, setStartsAt, originalEvent?.starts_at],
-      [endsAt, setEndsAt, originalEvent?.ends_at],
-      [
-        registrationOpensAt,
-        setRegistrationOpensAt,
-        originalEvent?.registration_opens_at,
-      ],
-      [
-        registrationClosesAt,
-        setRegistrationClosesAt,
-        originalEvent?.registration_closes_at,
-      ],
-      [
-        speakerAppClosesAt,
-        setSpeakerAppClosesAt,
-        originalEvent?.speaker_application_window.closes_at,
-      ],
-      [
-        speakerMaterialsClosesAt,
-        setSpeakerMaterialsClosesAt,
-        originalEvent?.speaker_materials_closes_at,
-      ],
+      ["starts_at", startsAt, setStartsAt],
+      ["ends_at", endsAt, setEndsAt],
+      ["registration_opens_at", registrationOpensAt, setRegistrationOpensAt],
+      ["registration_closes_at", registrationClosesAt, setRegistrationClosesAt],
+      ["speaker_application_closes_at", speakerAppClosesAt, setSpeakerAppClosesAt],
+      ["speaker_materials_closes_at", speakerMaterialsClosesAt, setSpeakerMaterialsClosesAt],
     ] as const;
-    const instants = fields.map(([value, , original]) =>
-      value ? toIsoUtcOrNull(value, timezone, original) : null,
-    );
-    if (fields.some(([value], index) => value && !instants[index])) {
-      setFieldErrors({
-        timezone: "Fix the invalid times before changing the time zone.",
-      });
+    if (fields.some(([key, value]) => value && !parsedSchedule[key])) {
+      setFieldErrors({ timezone: "Fix the invalid times before changing the time zone." });
       return;
     }
-    fields.forEach(([, setter], index) =>
-      setter(toDatetimeLocalValue(instants[index], nextZone)),
-    );
+    for (const [key, , setter] of fields) setter(toDatetimeLocalValue(parsedSchedule[key], nextZone));
+    setScheduleAnchors(parsedSchedule);
     setTimezone(nextZone);
+    setNowMs(Date.now());
     setFieldErrors({});
   };
 
-  const parsedStartPreviewIso = startsAt
-    ? toIsoUtcOrNull(startsAt, timezone, originalEvent?.starts_at)
-    : null;
-  const nowCheckMs = nowMs;
-  const eventAlreadyStarted =
-    mode === "edit" &&
-    originalEvent?.status === "published" &&
-    Boolean(originalEvent.starts_at) &&
-    new Date(originalEvent.starts_at).getTime() <= nowCheckMs;
-  const rescheduledToFuture = Boolean(
-    parsedStartPreviewIso &&
-      new Date(parsedStartPreviewIso).getTime() > nowCheckMs,
-  );
-  const capacityLockedByStartedEvent =
-    eventAlreadyStarted && !rescheduledToFuture;
+  const originalPublishedStart = originalEvent?.status === "published" ? originalEvent.starts_at : null;
+  useEffect(() => {
+    if (!originalPublishedStart) return;
+    const nextBoundary = [originalPublishedStart, startIso]
+      .map((iso) => iso ? Date.parse(iso) : 0)
+      .filter((time) => time > nowMs)
+      .sort((a, b) => a - b)[0];
+    if (nextBoundary === undefined) return;
+    const timeout = window.setTimeout(
+      () => setNowMs(Date.now()),
+      Math.min(Math.max(0, nextBoundary - Date.now()), 2_147_483_647),
+    );
+    return () => window.clearTimeout(timeout);
+  }, [originalPublishedStart, startIso, nowMs]);
 
+  const capacityLockedByStartedEvent = Boolean(originalPublishedStart
+    && Date.parse(originalPublishedStart) <= nowMs
+    && (!startIso || Date.parse(startIso) <= nowMs));
+  const registeredCount = originalEvent?.registered_count ?? null;
+  const belowRegisteredCount = registeredCount !== null && !capacityLockedByStartedEvent
+    && capacity.trim() !== "" && Number(capacity) < registeredCount;
 
-  const focusFirstInvalidField = () => {
-    window.setTimeout(() => {
-      formRef.current
-        ?.querySelector<HTMLElement>('[aria-invalid="true"]')
-        ?.focus();
-    }, 0);
+  // Create ignores speaker deadlines. Edit sends them only while CFP is enabled.
+  const orderErrors = scheduleOrderErrors(parsedSchedule, timezone, mode === "edit" && speakerApplicationsEnabled);
+  const errors = validateOrder ? { ...orderErrors, ...fieldErrors } : fieldErrors;
+
+  const checkScheduleOnBlur = (event: FocusEvent<HTMLFormElement>) => {
+    const group = (event.target as HTMLElement).closest('[data-slot="date-time"]');
+    if (!group || (event.relatedTarget instanceof Node && group.contains(event.relatedTarget))) return;
+    setValidateOrder(true);
+  };
+
+  const summary = scheduleSummary(startIso, endIso, timezone);
+  const effectiveZone = timezone.trim() || DEFAULT_DISPLAY_TIME_ZONE;
+  const location: EventMutationPayload["location"] = {
+    type: locationType,
+    venue_name: locationType === "online" ? null : venueName.trim() || null,
+    venue_address: locationType === "online" ? null : venueAddress.trim() || null,
+    online_url: locationType === "in_person" ? null : onlineUrl.trim() || null,
+  };
+  const scheduleChanges = summary
+    ? rescheduleChanges(originalEvent, startIso, endIso, effectiveZone, location, nowMs)
+    : [];
+
+  const registrationError = [errors.registration_opens_at, errors.registration_closes_at]
+    .filter(Boolean).join("\n");
+  const seriesError = errors.series_id || errors.topic_tags;
+  const speakerError = [errors.speaker_application_closes_at, errors.speaker_materials_closes_at, errors.max_speakers]
+    .filter(Boolean).join("\n");
+
+  const changeSpeakerApplications = (enabled: boolean) => {
+    setSpeakerApplicationsEnabled(enabled);
+    if (!enabled) clearFieldErrors("speaker_application_closes_at", "speaker_materials_closes_at", "max_speakers");
+  };
+
+  useLayoutEffect(() => {
+    if (!focusErrorsOnCommit.current) return;
+    focusErrorsOnCommit.current = false;
+
+    const invalidFields = formRef.current?.querySelectorAll<HTMLElement>(
+      '[aria-invalid="true"]',
+    );
+    if (!invalidFields?.length) return;
+
+    for (const field of invalidFields) {
+      const section = field.closest("details");
+      if (section) section.open = true;
+    }
+    const field = invalidFields[0];
+    const time =
+      field instanceof HTMLInputElement && field.type === "date" && field.value
+        ? field.parentElement?.querySelector<HTMLInputElement>(
+            'input[type="text"][aria-invalid="true"]',
+          )
+        : null;
+    (time ?? field).focus();
+  }, [fieldErrors]);
+
+  const showSubmitErrors = (errors: Record<string, string>, hasOrderErrors = false) => {
+    focusErrorsOnCommit.current = hasOrderErrors || Object.keys(errors).length > 0;
+    setFieldErrors(errors);
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -337,12 +500,6 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
       errs.description = "Event description must be 1 to 20000 characters.";
     }
 
-    const startIso = toIsoUtcOrNull(
-      startsAt,
-      timezone,
-      originalEvent?.starts_at,
-    );
-    const endIso = toIsoUtcOrNull(endsAt, timezone, originalEvent?.ends_at);
     if (!startIso) {
       errs.starts_at =
         "Select a valid start time that is not duplicated or skipped by a daylight saving change.";
@@ -351,27 +508,19 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
       errs.ends_at =
         "Select a valid end time that is not duplicated or skipped by a daylight saving change.";
     }
-    if (startIso && endIso && new Date(endIso) <= new Date(startIso)) {
-      errs.ends_at = "End time must be after start time.";
-    }
-
-    const lockedOnSubmit =
-      mode === "edit" &&
-      originalEvent?.status === "published" &&
-      Boolean(originalEvent.starts_at) &&
-      new Date(originalEvent.starts_at).getTime() <= Date.now() &&
-      !(startIso && new Date(startIso).getTime() > Date.now());
 
     const capNum =
-      lockedOnSubmit && originalEvent
+      capacityLockedByStartedEvent && originalEvent
         ? originalEvent.capacity
         : Number(capacity);
     if (!Number.isInteger(capNum) || capNum < 1 || capNum > 100000) {
       errs.capacity = "Capacity must be a whole number from 1 to 100000.";
+    } else if (!capacityLockedByStartedEvent && registeredCount !== null && capNum < registeredCount) {
+      errs.capacity = capacityFloorError(registeredCount);
     }
 
     let venueLimitNum: number | null = null;
-    if (!lockedOnSubmit && venueCapacityLimit.trim() !== "") {
+    if (!capacityLockedByStartedEvent && venueCapacityLimit.trim() !== "") {
       const parsedLimit = Number(venueCapacityLimit.trim());
       if (
         !Number.isInteger(parsedLimit) ||
@@ -401,7 +550,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
     }
 
     let maxSpeakersNum: number | null = null;
-    if (maxSpeakers.trim() !== "") {
+    if (speakerApplicationsEnabled && maxSpeakers.trim() !== "") {
       const parsed = Number(maxSpeakers.trim());
       if (!Number.isInteger(parsed) || parsed < 1 || parsed > 1000) {
         errs.max_speakers = "Maximum speakers must be from 1 to 1000.";
@@ -410,80 +559,38 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
       }
     }
 
-    for (const [key, value, original] of [
-      [
-        "registration_closes_at",
-        registrationClosesAt,
-        originalEvent?.registration_closes_at,
-      ],
-      ...(speakerApplicationsEnabled
-        ? [
-            [
-              "speaker_application_closes_at",
-              speakerAppClosesAt,
-              originalEvent?.speaker_application_window.closes_at,
-            ],
-            [
-              "speaker_materials_closes_at",
-              speakerMaterialsClosesAt,
-              originalEvent?.speaker_materials_closes_at,
-            ],
-          ]
-        : []),
-    ]) {
-      if (value && !toIsoUtcOrNull(value, timezone, original)) {
-        errs[key!] =
-          "Time is invalid or ambiguous in the selected time zone.";
-      }
+    if (registrationOpensAt && !parsedSchedule.registration_opens_at) {
+      errs.registration_opens_at = "Time is invalid or ambiguous in the selected time zone.";
+    }
+    if (registrationClosesAt && !parsedSchedule.registration_closes_at) {
+      errs.registration_closes_at = "Time is invalid or ambiguous in the selected time zone.";
+    }
+    if (speakerApplicationsEnabled && speakerAppClosesAt && !parsedSchedule.speaker_application_closes_at) {
+      errs.speaker_application_closes_at = "Time is invalid or ambiguous in the selected time zone.";
+    }
+    if (speakerApplicationsEnabled && speakerMaterialsClosesAt && !parsedSchedule.speaker_materials_closes_at) {
+      errs.speaker_materials_closes_at = "Time is invalid or ambiguous in the selected time zone.";
     }
 
-    setFieldErrors(errs);
-    if (Object.keys(errs).length > 0 || !startIso || !endIso) {
-      focusFirstInvalidField();
-      return;
-    }
+    const hasOrderErrors = Object.keys(orderErrors).length > 0;
+    setValidateOrder(true);
+    showSubmitErrors(errs, hasOrderErrors);
+    if (hasOrderErrors || Object.keys(errs).length > 0 || !startIso || !endIso) return;
 
     const payload: EventMutationPayload = {
       title: cleanTitle,
       description: cleanDesc,
       starts_at: startIso,
       ends_at: endIso,
-      timezone: timezone.trim() || DEFAULT_DISPLAY_TIME_ZONE,
-      location: {
-        type: locationType,
-        venue_name: locationType === "online" ? null : venueName.trim() || null,
-        venue_address:
-          locationType === "online" ? null : venueAddress.trim() || null,
-        online_url:
-          locationType === "in_person" ? null : onlineUrl.trim() || null,
-      },
+      timezone: effectiveZone,
+      location,
       capacity: capNum,
-      registration_opens_at: toIsoUtcOrNull(
-        registrationOpensAt,
-        timezone,
-        originalEvent?.registration_opens_at,
-      ),
-      registration_closes_at: toIsoUtcOrNull(
-        registrationClosesAt,
-        timezone,
-        originalEvent?.registration_closes_at,
-      ),
+      registration_opens_at: parsedSchedule.registration_opens_at,
+      registration_closes_at: parsedSchedule.registration_closes_at,
       selection_criteria_note: selectionCriteriaNote.trim() || null,
       speaker_applications_enabled: speakerApplicationsEnabled,
-      speaker_application_closes_at: speakerApplicationsEnabled
-        ? toIsoUtcOrNull(
-            speakerAppClosesAt,
-            timezone,
-            originalEvent?.speaker_application_window.closes_at,
-          )
-        : null,
-      speaker_materials_closes_at: speakerApplicationsEnabled
-        ? toIsoUtcOrNull(
-            speakerMaterialsClosesAt,
-            timezone,
-            originalEvent?.speaker_materials_closes_at,
-          )
-        : null,
+      speaker_application_closes_at: speakerApplicationsEnabled ? parsedSchedule.speaker_application_closes_at : null,
+      speaker_materials_closes_at: speakerApplicationsEnabled ? parsedSchedule.speaker_materials_closes_at : null,
       max_speakers: speakerApplicationsEnabled ? maxSpeakersNum : null,
       series_id: seriesId || null,
       topic_tags: Array.from(
@@ -500,7 +607,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
 
     if (mode === "create" && venueLimitNum !== null) {
       payload.venue_capacity_limit = venueLimitNum;
-    } else if (mode === "edit" && !lockedOnSubmit && originalEvent) {
+    } else if (mode === "edit" && !capacityLockedByStartedEvent && originalEvent) {
       if (venueLimitNum !== originalVenueLimit) {
         payload.venue_capacity_limit = venueLimitNum;
       }
@@ -525,11 +632,15 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
       navigate(`/admin/events/${saved.id}`);
     } catch (err) {
       const apiFieldErrors = extractFieldErrors(err);
-      setFieldErrors(apiFieldErrors);
-      setErrorMsg(getFriendlyErrorMessage(err));
-      if (Object.keys(apiFieldErrors).length > 0) {
-        focusFirstInvalidField();
+      if (err instanceof ApiError && err.code === "capacity_below_registrations") {
+        const count = readErrorNumber(err.errors, "registered_count");
+        if (count !== null) {
+          setOriginalEvent((event) => event ? { ...event, registered_count: count } : event);
+          apiFieldErrors.capacity = capacityFloorError(count);
+        }
       }
+      showSubmitErrors(apiFieldErrors);
+      setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
       setSubmitting(false);
     }
@@ -567,8 +678,9 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
       <Card>
         <form
           ref={formRef}
-          className="ui-flex-col ui-gap-6"
+          className="ui-flex-col ui-gap-4"
           onSubmit={handleSubmit}
+          onBlur={checkScheduleOnBlur}
           noValidate
         >
           {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
@@ -587,7 +699,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
             label="Event description"
             required
             maxLength={20000}
-            rows={8}
+            rows={5}
             value={description}
             onChange={setDescription}
             error={fieldErrors.description}
@@ -601,11 +713,8 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
               label="Start time"
               required
               value={startsAt}
-              onChange={(e) => {
-                setNowMs(Date.now());
-                setStartsAt(e.target.value);
-              }}
-              error={fieldErrors.starts_at}
+              onChange={(e) => changeStart(e.target.value)}
+              error={errors.starts_at}
             />
 
             <TextInput
@@ -615,8 +724,8 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
               label="End time"
               required
               value={endsAt}
-              onChange={(e) => setEndsAt(e.target.value)}
-              error={fieldErrors.ends_at}
+              onChange={(e) => changeEnd(e.target.value)}
+              error={errors.ends_at}
             />
 
             <SelectField
@@ -644,6 +753,27 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
             </SelectField>
           </div>
 
+          {startIso ? (
+            <div role="group" aria-label="End duration" className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+              <span className="ui-text-sm font-medium text-text-default">End duration</span>
+              {endDurations.map(([minutes, label]) => (
+                <Button
+                  key={label}
+                  size="md"
+                  className="min-h-control-lg px-3"
+                  variant={duration === minutes ? "secondary" : "outline"}
+                  aria-pressed={duration === minutes}
+                  onClick={() => chooseDuration(minutes)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+          ) : null}
+          <div role="status" aria-label="Schedule summary" data-slot="schedule-summary" className="ui-text-sm text-text-subtle empty:absolute">
+            {summary}
+          </div>
+
           <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
 
           <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
@@ -669,19 +799,30 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
               <option value="hybrid">Hybrid</option>
             </SelectField>
 
-            <TextInput
-              id="ev-capacity"
-              type="number"
-              min={1}
-              max={100000}
-              label="Target capacity"
-              required
-              disabled={capacityLockedByStartedEvent}
-              value={capacity}
-              onChange={(e) => setCapacity(e.target.value)}
-              error={fieldErrors.capacity}
-              hint="Advisory target for attendee selection. Applications remain pending until an admin reviews them."
-            />
+            <div className="ui-flex-col ui-gap-1">
+              <TextInput
+                id="ev-capacity"
+                type="number"
+                min={1}
+                max={100000}
+                label="Target capacity"
+                required
+                disabled={capacityLockedByStartedEvent}
+                value={capacity}
+                onChange={(e) => {
+                  setCapacity(e.target.value);
+                  clearFieldErrors("capacity");
+                }}
+                error={fieldErrors.capacity ?? (belowRegisteredCount ? capacityFloorError(registeredCount) : undefined)}
+                hint="Advisory target for attendee selection. Applications remain pending until an admin reviews them."
+                aria-describedby={registeredCount !== null ? "ev-capacity-registered" : undefined}
+              />
+              {registeredCount !== null ? (
+                <p id="ev-capacity-registered" className="ui-m-0 ui-text-xs text-text-subtle">
+                  Registered {registeredCount} · Target must be at least {registeredCount}
+                </p>
+              ) : null}
+            </div>
 
             <TextInput
               id="ev-venue-limit"
@@ -733,27 +874,6 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
             />
           ) : null}
 
-          <div className="grid grid-cols-1 ui-gap-6 md:grid-cols-2">
-            <TextInput
-              id="ev-reg-open"
-              type="datetime-local"
-              step="any"
-              label="Registration opens (optional)"
-              value={registrationOpensAt}
-              onChange={(e) => setRegistrationOpensAt(e.target.value)}
-              error={fieldErrors.registration_opens_at}
-            />
-            <TextInput
-              id="ev-reg-close"
-              type="datetime-local"
-              step="any"
-              label="Registration deadline (optional)"
-              value={registrationClosesAt}
-              onChange={(e) => setRegistrationClosesAt(e.target.value)}
-              error={fieldErrors.registration_closes_at}
-            />
-          </div>
-
           <TextareaField
             id="ev-selection-criteria"
             label="Selection criteria shown to applicants (optional)"
@@ -761,40 +881,9 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
             maxLength={2000}
             value={selectionCriteriaNote}
             onChange={(e) => setSelectionCriteriaNote(e.target.value)}
+            error={fieldErrors.selection_criteria_note}
             hint="Explain how attendee applications will be reviewed."
           />
-
-          <div className="grid grid-cols-1 ui-gap-4 sm:grid-cols-2">
-            <SelectField
-              id="ev-series"
-              label="Event series (optional)"
-              value={seriesId}
-              onChange={(e) => setSeriesId(e.target.value)}
-            >
-              <option value="">Standalone event (no series)</option>
-              {seriesList.map((series) => (
-                <option key={series.id} value={series.id}>
-                  {series.title}
-                </option>
-              ))}
-              {originalEvent?.series &&
-              !seriesList.some((s) => s.id === originalEvent.series?.id) ? (
-                <option value={originalEvent.series.id}>
-                  {originalEvent.series.title}
-                </option>
-              ) : null}
-            </SelectField>
-
-            <TextInput
-              id="ev-topic-tags"
-              label="Topic tags (optional)"
-              placeholder="rust, serverless, k8s"
-              value={topicTagsRaw}
-              onChange={(e) => setTopicTagsRaw(e.target.value)}
-              error={fieldErrors.topic_tags}
-              hint="Comma-separated tags for series & subscription matching."
-            />
-          </div>
 
           <div className="ui-flex ui-flex-col ui-gap-3">
             <label className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
@@ -821,63 +910,168 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
             ) : null}
           </div>
 
-          <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
+          <div className="ui-flex-col ui-gap-2">
+            <OptionalEventFields
+              title="Registration window"
+              hasValue={Boolean(registrationOpensAt || registrationClosesAt)}
+              error={registrationError}
+            >
+              <div className="grid grid-cols-1 ui-gap-6 md:grid-cols-2">
+                <TextInput
+                  id="ev-reg-open"
+                  type="datetime-local"
+                  step="any"
+                  label="Registration opens (optional)"
+                  value={registrationOpensAt}
+                  onChange={(e) => changeDeadline("registration_opens_at", setRegistrationOpensAt, e.target.value)}
+                  error={errors.registration_opens_at}
+                />
+                <TextInput
+                  id="ev-reg-close"
+                  type="datetime-local"
+                  step="any"
+                  label="Registration deadline (optional)"
+                  value={registrationClosesAt}
+                  onChange={(e) => changeDeadline("registration_closes_at", setRegistrationClosesAt, e.target.value)}
+                  error={errors.registration_closes_at}
+                />
+              </div>
+            </OptionalEventFields>
 
-          <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
-            Speaker settings (call for proposals)
-          </h2>
+            <OptionalEventFields
+              title="Series &amp; tags"
+              hasValue={Boolean(seriesId || topicTagsRaw.trim())}
+              error={seriesError}
+            >
+              <div className="grid grid-cols-1 ui-gap-4 sm:grid-cols-2">
+                <div className="ui-flex-col ui-gap-2">
+                  <SelectField
+                    id="ev-series"
+                    label="Event series (optional)"
+                    error={fieldErrors.series_id}
+                    value={seriesId}
+                    onChange={(e) => setSeriesId(e.target.value)}
+                  >
+                    <option value="">Standalone event (no series)</option>
+                    {seriesList.map((series) => (
+                      <option key={series.id} value={series.id}>
+                        {series.title}
+                      </option>
+                    ))}
+                    {originalEvent?.series &&
+                    !seriesList.some((s) => s.id === originalEvent.series?.id) ? (
+                      <option value={originalEvent.series.id}>
+                        {originalEvent.series.title}
+                      </option>
+                    ) : null}
+                  </SelectField>
+                  {seriesStatus === "loading" ? (
+                    <p role="status" className="ui-m-0 ui-text-sm text-text-subtle">Loading series…</p>
+                  ) : null}
+                  {seriesStatus === "error" ? (
+                    <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+                      <p role="alert" className="ui-m-0 ui-text-sm text-status-error-text">Could not load series</p>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setSeriesStatus("loading");
+                          setSeriesRequest((previous) => previous + 1);
+                        }}
+                      >
+                        Retry
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+
+                <TextInput
+                  id="ev-topic-tags"
+                  label="Topic tags (optional)"
+                  placeholder="rust, serverless, k8s"
+                  value={topicTagsRaw}
+                  onChange={(e) => setTopicTagsRaw(e.target.value)}
+                  error={fieldErrors.topic_tags}
+                  hint="Comma-separated tags for series & subscription matching."
+                />
+              </div>
+            </OptionalEventFields>
+          </div>
 
           <div className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
             <Checkbox
               id="speaker-applications-enabled"
               checked={speakerApplicationsEnabled}
-              onCheckedChange={(checked) =>
-                setSpeakerApplicationsEnabled(checked === true)
-              }
+              onCheckedChange={(checked) => changeSpeakerApplications(checked === true)}
             />
             <label htmlFor="speaker-applications-enabled">
               Allow users to submit speaker proposals for this event
             </label>
           </div>
 
-          {speakerApplicationsEnabled ? (
-            <div className="grid grid-cols-1 ui-gap-6 lg:grid-cols-3">
-              <TextInput
-                id="ev-spk-close"
-                type="datetime-local"
-                step="any"
-                label="Speaker proposal deadline"
-                value={speakerAppClosesAt}
-                onChange={(e) => setSpeakerAppClosesAt(e.target.value)}
-                error={fieldErrors.speaker_application_closes_at}
-                hint="Leave blank to stay open until the event starts."
-              />
-              <TextInput
-                id="ev-mat-close"
-                type="datetime-local"
-                step="any"
-                label="Slide submission and edit deadline"
-                value={speakerMaterialsClosesAt}
-                onChange={(e) => setSpeakerMaterialsClosesAt(e.target.value)}
-                error={fieldErrors.speaker_materials_closes_at}
-                hint="Defaults to the event start."
-              />
-              <TextInput
-                id="ev-max-speakers"
-                type="number"
-                min={1}
-                max={1000}
-                label="Maximum approved speakers"
-                placeholder="No limit"
-                value={maxSpeakers}
-                onChange={(e) => setMaxSpeakers(e.target.value)}
-                error={fieldErrors.max_speakers}
-              />
-            </div>
+          {speakerApplicationsEnabled || speakerError ? (
+            <OptionalEventFields
+              title="Speaker settings"
+              hasValue={Boolean(speakerAppClosesAt || speakerMaterialsClosesAt || maxSpeakers)}
+              error={speakerError}
+            >
+              <div className="grid grid-cols-1 ui-gap-6 lg:grid-cols-3">
+                <TextInput
+                  id="ev-spk-close"
+                  type="datetime-local"
+                  step="any"
+                  label="Speaker proposal deadline"
+                  value={speakerAppClosesAt}
+                  onChange={(e) => changeDeadline("speaker_application_closes_at", setSpeakerAppClosesAt, e.target.value)}
+                  error={errors.speaker_application_closes_at}
+                  hint="Leave blank to stay open until the event starts."
+                />
+                <TextInput
+                  id="ev-mat-close"
+                  type="datetime-local"
+                  step="any"
+                  label="Slide submission and edit deadline"
+                  value={speakerMaterialsClosesAt}
+                  onChange={(e) => changeDeadline("speaker_materials_closes_at", setSpeakerMaterialsClosesAt, e.target.value)}
+                  error={errors.speaker_materials_closes_at}
+                  hint="Defaults to the event start."
+                />
+                <TextInput
+                  id="ev-max-speakers"
+                  type="number"
+                  min={1}
+                  max={1000}
+                  label="Maximum approved speakers"
+                  placeholder="No limit"
+                  value={maxSpeakers}
+                  onChange={(e) => setMaxSpeakers(e.target.value)}
+                  error={fieldErrors.max_speakers}
+                />
+              </div>
+            </OptionalEventFields>
           ) : null}
 
-          <div className="ui-flex ui-flex-wrap ui-justify-end ui-gap-2">
-            <Button asChild variant="secondary">
+          {scheduleChanges.length > 0 ? (
+            <Alert tone="info">
+              <div className="ui-flex-col ui-gap-2">
+                <p className="ui-m-0 font-medium">Saving will queue a schedule-change notice to registrants.</p>
+                <dl className="ui-m-0 ui-flex-col ui-gap-2">
+                  {scheduleChanges.map(({ label, saved, proposed }) => (
+                    <div key={label} className="wrap-anywhere">
+                      <dt className="font-medium">{label}</dt>
+                      <dd className="ui-m-0">
+                        <span className="sr-only">Saved </span>{saved}
+                        <span aria-hidden="true"> → </span>
+                        <span className="sr-only">. New </span>{proposed}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            </Alert>
+          ) : null}
+          <div className="grid ui-gap-2 sm:flex sm:flex-wrap sm:justify-end">
+            <Button asChild variant="secondary" size="lg">
               <Link to={backHref}>Cancel</Link>
             </Button>
             <Button type="submit" size="lg" loading={submitting}>

@@ -435,22 +435,22 @@ export function AdminUserDetailPage() {
       {actionSuccess ? <Alert tone="success">{actionSuccess}</Alert> : null}
       {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
 
-      <Card>
+      <Card compact>
         <div className="min-w-0">
-          <div className="grid min-w-0 grid-cols-1 ui-gap-4 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-start">
+          <div className="ui-flex min-w-0 ui-items-start ui-gap-3">
             <UserAvatar
               avatar={detail.avatar ?? null}
               name={detail.name}
-              size={96}
+              size={40}
               userId={detail.id}
               decorative
             />
-            <div className="ui-flex-col ui-gap-2 min-w-0">
+            <div className="ui-flex-col ui-gap-2 min-w-0 flex-1">
               <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
                 <h1
                   ref={headingRef}
                   tabIndex={-1}
-                  className="ui-m-0 min-w-0 wrap-anywhere text-2xl font-semibold leading-heading tracking-heading text-text-strong outline-none sm:text-5xl"
+                  className="ui-m-0 min-w-0 wrap-anywhere text-2xl font-semibold leading-heading tracking-heading text-text-strong outline-none sm:text-3xl"
                 >
                   {detail.name}
                 </h1>
@@ -521,10 +521,6 @@ export function AdminUserDetailPage() {
                     : "Never signed in"}
                 </span>
               </div>
-              <div className="text-xs text-text-subtle">
-                Profile photos are shown for reference only. Admins cannot edit or
-                delete another user's profile photo.
-              </div>
             </div>
           </div>
         </div>
@@ -564,6 +560,11 @@ export function AdminUserDetailPage() {
         </Alert>
       ) : null}
 
+      <UserParticipationSummary detail={detail} />
+      {userId ? (
+        <UserAttendanceHistoryCard userId={userId} detail={detail} />
+      ) : null}
+
       {profile && (profileRows.length > 0 || profile.linkedin_url || profile.facebook_url) ? (
         <Card role="region" aria-labelledby="applicant-profile-heading">
           <h2 id="applicant-profile-heading" className="ui-m-0 text-lg font-semibold text-text-strong">
@@ -592,45 +593,34 @@ export function AdminUserDetailPage() {
         verified={verified}
         verificationMethod={verificationMethod}
         verifiedAt={verifiedAt}
-        ownershipProven={ownershipProven}
-        canVerifyManually={canVerifyManually}
         policySettings={policySettings}
         policyError={policyError}
-        onOpenVerifyModal={openVerifyModal}
       />
 
-      <div className="grid grid-cols-1 ui-gap-6 xl:grid-cols-2">
-        <UserRoleStatusCard
-          detail={detail}
-          isSelf={isSelf}
-          isDeactivated={isDeactivated}
-          canChangeStatus={canChangeStatus}
-          roleBusy={roleBusy}
-          statusBusy={statusBusy}
-          suspendOpen={suspendOpen}
-          suspendReason={suspendReason}
-          suspendReasonError={suspendReasonError}
-          onRoleChange={(nextRole) => void handleRoleChange(nextRole)}
-          onOpenSuspend={() => {
-            setSuspendReason("");
-            setSuspendReasonError(null);
-            setSuspendOpen(true);
-          }}
-          onCloseSuspend={() => setSuspendOpen(false)}
-          onSuspendReasonChange={(value) => {
-            setSuspendReason(value);
-            if (suspendReasonError) setSuspendReasonError(null);
-          }}
-          onConfirmSuspend={() => void handleSuspend()}
-          onReactivate={() => void handleReactivate()}
-        />
-
-        <UserParticipationSummary detail={detail} />
-      </div>
-
-      {userId ? (
-        <UserAttendanceHistoryCard userId={userId} detail={detail} />
-      ) : null}
+      <UserRoleStatusCard
+        detail={detail}
+        isSelf={isSelf}
+        isDeactivated={isDeactivated}
+        canChangeStatus={canChangeStatus}
+        roleBusy={roleBusy}
+        statusBusy={statusBusy}
+        suspendOpen={suspendOpen}
+        suspendReason={suspendReason}
+        suspendReasonError={suspendReasonError}
+        onRoleChange={(nextRole) => void handleRoleChange(nextRole)}
+        onOpenSuspend={() => {
+          setSuspendReason("");
+          setSuspendReasonError(null);
+          setSuspendOpen(true);
+        }}
+        onCloseSuspend={() => setSuspendOpen(false)}
+        onSuspendReasonChange={(value) => {
+          setSuspendReason(value);
+          if (suspendReasonError) setSuspendReasonError(null);
+        }}
+        onConfirmSuspend={() => void handleSuspend()}
+        onReactivate={() => void handleReactivate()}
+      />
 
       <VerifyAccountModal
         open={verifyOpen}

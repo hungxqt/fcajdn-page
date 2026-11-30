@@ -3,4 +3,4 @@
 /**
  * Submission brief inside `AdminFeedbackItemView` (`API-83`).
  */
-export type AdminFeedbackSubmissionBriefView = { id: string, topic_title: string, speaker_name: string, };
+export type AdminFeedbackSubmissionBriefView = { id: string, topic_title: string, speaker_name: string, speaker_profile_id?: string, };

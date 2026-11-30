@@ -213,7 +213,7 @@ export function MyCertificatePage() {
                 </div>
               ) : null}
 
-              <dl className="ui-mt-6 grid grid-cols-1 gap-4 border-t border-solid border-border-hairline pt-4 sm:grid-cols-2">
+              <dl className="ui-mt-6 grid grid-cols-1 gap-4 border-x-0 border-b-0 border-t border-solid border-border-hairline pt-4 sm:grid-cols-2">
                 <div>
                   <dt className="text-xs font-medium uppercase tracking-wide text-text-subtle">
                     Event schedule

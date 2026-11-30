@@ -1,6 +1,7 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { AdminSpeakerSubmissionView } from '../../types/api';
 import { AdminSubmissionDetailPage } from './AdminSubmissionDetailPage';
 
@@ -32,19 +33,30 @@ const submission: AdminSpeakerSubmissionView = {
 };
 
 function renderSubmission(value: AdminSpeakerSubmissionView) {
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
-    String(input).endsWith('/api/v1/admin/speaker-submissions/sub-1')
-      ? new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } })
-      : new Response('{}', { status: 404 }),
-  );
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/api/v1/admin/speaker-submissions/sub-1')) return Response.json(value);
+    if (url.endsWith('/sub-1/schedule') && init?.method === 'PATCH') {
+      return Response.json({ ...value, ...JSON.parse(String(init.body)) });
+    }
+    if (url.endsWith('/files/file-1/download-url')) {
+      return Response.json({ download_url: 'https://example.test/slides.pdf' });
+    }
+    return new Response('{}', { status: 404 });
+  });
   render(
     <MemoryRouter initialEntries={['/admin/submissions/sub-1']}>
       <Routes><Route path="/admin/submissions/:submissionId" element={<AdminSubmissionDetailPage />} /></Routes>
     </MemoryRouter>,
   );
+  return fetchMock;
 }
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => {
+  cleanup();
+  clearCsrfToken();
+  vi.restoreAllMocks();
+});
 
 it.each([
   { eventStatus: 'published', reason: 'started', message: 'The event has started. Reject and revoke are locked.' },
@@ -78,4 +90,77 @@ it('keeps a distinct profile bio and the actions an admin can take', async () =>
   expect(screen.getByText('I organize meetups in Da Nang.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Reject approved proposal' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Revoke talk' })).toBeEnabled();
+});
+
+it('puts editable resources near the title and shows the saved schedule and slide sharing for completed events', async () => {
+  setCsrfToken('a.fixture');
+  const fetchMock = renderSubmission({
+    ...submission,
+    event: { ...submission.event, status: 'completed' },
+    session_starts_at: '2026-10-11T02:00:00Z',
+    session_ends_at: '2026-10-11T03:30:00Z',
+    session_room: 'Hall A',
+    speaker_share_slides: true,
+    admin_share_slides_approved: true,
+    slides_shared_publicly: true,
+    recording_url: 'https://example.test/recording',
+    repo_url: 'https://example.test/repo',
+    resources_locked_by_admin: true,
+    file: {
+      id: 'file-1', original_filename: 'cloud-slides.pdf', status: 'active',
+      file_kind: 'pdf', content_type: 'application/pdf', size_bytes: 1024, completed_at: null,
+    },
+  });
+
+  const materials = await screen.findByRole('region', { name: 'Attached presentation slides' });
+  const recording = screen.getByRole('textbox', { name: /Recording URL/ });
+  expect(recording.compareDocumentPosition(materials) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(recording).toBeEnabled();
+  expect(recording).toHaveValue('https://example.test/recording');
+  expect(screen.getByRole('textbox', { name: /Repository \/ companion URL/ })).toHaveValue('https://example.test/repo');
+  expect(screen.getByRole('checkbox', { name: /Lock speaker/ })).toBeChecked();
+  expect(screen.getByRole('button', { name: 'Save talk resources' })).toBeEnabled();
+
+  expect(screen.getByText('10/11/2026, 09:00 AM – 10:30 AM, Hall A', { exact: false })).toBeInTheDocument();
+  expect(screen.queryByLabelText('Session start time')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Revoke sharing approval' })).not.toBeInTheDocument();
+  expect(within(materials).getByText('Speaker agreed to share slides')).toBeInTheDocument();
+  expect(within(materials).getByText('File sharing approved')).toBeInTheDocument();
+  expect(within(materials).getByText('Available to confirmed attendees')).toBeInTheDocument();
+
+  fireEvent.change(recording, { target: { value: 'https://example.test/new-recording' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save talk resources' }));
+  expect(await screen.findByText('Talk recording and repository links updated.')).toBeInTheDocument();
+  const patch = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/sub-1/schedule'));
+  expect(JSON.parse(String(patch?.[1]?.body))).toEqual({
+    recording_url: 'https://example.test/new-recording',
+    repo_url: 'https://example.test/repo',
+    resources_locked_by_admin: true,
+  });
+  expect(screen.getByText('10/11/2026, 09:00 AM – 10:30 AM, Hall A', { exact: false })).toBeInTheDocument();
+  expect(within(materials).getByText('Available to confirmed attendees')).toBeInTheDocument();
+
+  vi.spyOn(window, 'open').mockImplementation(() => null);
+  fireEvent.click(within(materials).getByRole('button', { name: 'Download slides' }));
+  expect(await within(materials).findByRole('link', { name: 'Open direct download link' })).toHaveAttribute('href', 'https://example.test/slides.pdf');
+  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/download-url'), expect.anything());
+});
+
+it('shows an unscheduled completed proposal without giving permission to share or download slides', async () => {
+  renderSubmission({ ...submission, event: { ...submission.event, status: 'completed' } });
+
+  expect(await screen.findByText('Not scheduled')).toBeInTheDocument();
+  expect(screen.getByText('Speaker has not enabled slide sharing')).toBeInTheDocument();
+  expect(screen.getByText('File sharing not approved')).toBeInTheDocument();
+  expect(screen.getByText('Unavailable to confirmed attendees')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Approve slide sharing' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Download slides' })).not.toBeInTheDocument();
+});
+
+it('keeps the schedule and slide sharing controls for published events', async () => {
+  renderSubmission(submission);
+
+  expect(await screen.findByLabelText('Session start time')).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Save session schedule' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Approve slide sharing' })).toBeDisabled();
 });

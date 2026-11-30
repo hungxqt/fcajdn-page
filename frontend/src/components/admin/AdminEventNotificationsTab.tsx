@@ -4,6 +4,17 @@ import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
 import type { EventView, NotificationSummaryView } from "../../types/api";
 
+function emailPreparationLabel(status: string | null): string {
+  switch (status) {
+    case "pending": return "Queued";
+    case "processing": return "Preparing recipients";
+    case "processed": return "Recipient list ready";
+    case "failed": return "Could not prepare recipients";
+    case null: return "Not scheduled";
+    default: return "Status unavailable";
+  }
+}
+
 export function AdminEventNotificationsTab({
   event,
   notifSummary,
@@ -14,41 +25,41 @@ export function AdminEventNotificationsTab({
   onOpenManualEmail: () => void;
 }) {
   return (
-    <Card className="ui-flex-col ui-gap-4">
+    <Card compact className="ui-flex-col ui-gap-2">
       <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
         Publish notification email progress
       </h2>
       {notifSummary ? (
-        <dl className="ui-m-0 grid grid-cols-2 ui-gap-4 lg:grid-cols-4">
-          <div className="rounded-md bg-surface-muted p-4">
-            <dt className="text-xs font-medium uppercase tracking-wider text-text-muted">
-              Outbox status
+        <dl className="ui-m-0 flex flex-wrap gap-x-5 gap-y-2">
+          <div className="min-w-0">
+            <dt className="text-xs font-medium text-text-muted">
+              Email preparation
             </dt>
-            <dd className="ui-m-0 ui-mt-2 text-lg font-semibold text-text-strong">
-              {notifSummary.outbox_status ?? "Not triggered"}
+            <dd className="ui-m-0 text-sm font-semibold text-text-strong">
+              {emailPreparationLabel(notifSummary.outbox_status)}
             </dd>
           </div>
-          <div className="rounded-md bg-surface-muted p-4">
-            <dt className="text-xs font-medium uppercase tracking-wider text-text-muted">
+          <div className="min-w-0">
+            <dt className="text-xs font-medium text-text-muted">
               Total recipients
             </dt>
-            <dd className="ui-m-0 ui-mt-2 text-2xl font-semibold tabular-nums">
+            <dd className="ui-m-0 text-sm font-semibold tabular-nums">
               {notifSummary.total}
             </dd>
           </div>
-          <div className="rounded-md bg-surface-muted p-4">
-            <dt className="text-xs font-medium uppercase tracking-wider text-text-muted">
+          <div className="min-w-0">
+            <dt className="text-xs font-medium text-text-muted">
               Sent
             </dt>
-            <dd className="ui-m-0 ui-mt-2 text-2xl font-semibold tabular-nums">
+            <dd className="ui-m-0 text-sm font-semibold tabular-nums">
               {notifSummary.sent}
             </dd>
           </div>
-          <div className="rounded-md bg-surface-muted p-4">
-            <dt className="text-xs font-medium uppercase tracking-wider text-text-muted">
+          <div className="min-w-0">
+            <dt className="text-xs font-medium text-text-muted">
               Failed / Skipped
             </dt>
-            <dd className="ui-m-0 ui-mt-2 text-2xl font-semibold tabular-nums">
+            <dd className="ui-m-0 text-sm font-semibold tabular-nums">
               {notifSummary.failed} / {notifSummary.skipped}
             </dd>
           </div>
@@ -59,11 +70,11 @@ export function AdminEventNotificationsTab({
         </p>
       )}
       <div className="ui-flex ui-flex-wrap ui-gap-2">
-        <Button size="lg" onClick={onOpenManualEmail}>
+        <Button size="sm" onClick={onOpenManualEmail}>
           <MailPlus size={14} aria-hidden="true" />
           Send email manually
         </Button>
-        <Button asChild variant="outline" size="lg">
+        <Button asChild variant="outline" size="sm">
           <Link to={`/admin/notifications?event_id=${event.id}`}>
             View email log details
           </Link>

@@ -348,11 +348,14 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
 
     expect(await screen.findByText('Deactivated')).toBeInTheDocument();
     expect(screen.getByText('Account was permanently deactivated by its owner')).toBeInTheDocument();
+    const accountLog = screen.getByText('Account verification log');
+    expect(accountLog.closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(accountLog);
     expect(screen.getByText(/Verified email change \(email_change\)/i)).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
 
-    const roleSelect = screen.getByLabelText(`Role for ${targetUser.name}`) as HTMLSelectElement;
-    expect(roleSelect.disabled).toBe(true);
+    expect(screen.queryByText('Role & account status')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(`Role for ${targetUser.name}`)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Suspend account/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /Reactivate account/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /Verify account/i })).toBeNull();

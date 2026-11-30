@@ -18,7 +18,7 @@ export function AdminUsersView({ model }: { model: AdminUsersModel }) {
         title="Manage users"
         description="Track verification status, change roles, and open the full details of each account."
         meta={
-          result ? (
+          result && result.meta.total_pages <= 1 ? (
             <>
               Total:{" "}
               <strong className="text-text-strong">

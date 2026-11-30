@@ -10,7 +10,7 @@ import { TextInput } from '../ui/FormFields';
 import { Input } from '../ui/Input';
 import { Modal } from '../ui/Modal';
 import { NativeSelect } from '../ui/NativeSelect';
-import { Pagination } from '../ui/Pagination';
+import { PaginatedList } from '../ui/PaginatedList';
 import {
   Table,
   TableBody,
@@ -227,7 +227,7 @@ export function AdminEmailSuppressionsPanel({
           description="Addresses blocked after hard bounces or complaints appear here."
         />
       ) : (
-        <>
+        <PaginatedList meta={result.meta} onPageChange={setPage}>
           {mobile ? (
             <div className="ui-flex-col ui-gap-4">
               {result.data.map((row) => (
@@ -324,8 +324,7 @@ export function AdminEmailSuppressionsPanel({
               </Table>
             </AdminTableRegion>
           )}
-          <Pagination meta={result.meta} onPageChange={setPage} />
-        </>
+        </PaginatedList>
       )}
 
       <Modal

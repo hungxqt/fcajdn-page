@@ -508,6 +508,7 @@ mod tests {
                 timezone: "Asia/Ho_Chi_Minh",
                 location_type: "in_person",
                 venue_name: Some("Room 301"),
+                venue_address: Some("100 Le Loi"),
             },
         )
         .unwrap();
@@ -534,6 +535,7 @@ mod tests {
                 timezone: "Asia/Ho_Chi_Minh",
                 location_type: "online",
                 venue_name: None,
+                venue_address: None,
             },
         )
         .unwrap();

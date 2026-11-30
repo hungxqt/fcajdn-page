@@ -2906,6 +2906,7 @@ async fn event_published_emits_rfc_8058_headers_and_transactional_omits_them() {
                 timezone: "Asia/Ho_Chi_Minh",
                 location_type: "online",
                 venue_name: None,
+                venue_address: None,
             },
         )
         .unwrap();

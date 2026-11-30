@@ -1,3 +1,4 @@
+import { EventPersonName } from "../../pages/admin/event-detail/EventListRow";
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import { Alert } from '../ui/Alert';
@@ -7,7 +8,7 @@ import { EmptyState, LoadingState } from '../ui/Feedback';
 import { SelectField, TextInput } from '../ui/FormFields';
 import { Modal } from '../ui/Modal';
 import { NativeSelect } from '../ui/NativeSelect';
-import { Pagination } from '../ui/Pagination';
+import { PaginatedList } from '../ui/PaginatedList';
 import {
   assignAdminEventStaff,
   listAdminEventStaff,
@@ -45,7 +46,7 @@ function ineligibleReasonLabel(reason: AdminEventStaffView['ineligible_reason'])
   }
 }
 
-export function AdminEventStaffTab({ eventId }: { eventId: string }) {
+export function AdminEventStaffTab({ eventId, canAssign = true }: { eventId: string; canAssign?: boolean }) {
   const [statusFilter, setStatusFilter] = useState<'active' | 'revoked' | 'all'>('active');
   const [page, setPage] = useState(1);
   const [result, setResult] = useState<AdminEventStaffListResponse | null>(null);
@@ -70,7 +71,7 @@ export function AdminEventStaffTab({ eventId }: { eventId: string }) {
         const res = await listAdminEventStaff(eventId, {
           status: statusFilter,
           page,
-          page_size: 20,
+          page_size: 10,
           signal,
         });
         if (!signal?.aborted) {
@@ -108,7 +109,7 @@ export function AdminEventStaffTab({ eventId }: { eventId: string }) {
 
     const trimmed = identifier.trim();
     if (!trimmed) {
-      setFieldErrors({ email: 'Enter the user’s email address or UUID.' });
+      setFieldErrors({ email: 'Enter the member’s email address.' });
       return;
     }
 
@@ -162,7 +163,7 @@ export function AdminEventStaffTab({ eventId }: { eventId: string }) {
 
   return (
     <div className="ui-flex ui-flex-col ui-gap-6">
-      <Card>
+      {canAssign ? <Card compact>
         <h2 className="section-title">Assign scoped event staff</h2>
         <p className="text-sm text-text-muted">
           Grant verified members scoped <strong>Check-in staff</strong> (gate verification and offline
@@ -170,14 +171,11 @@ export function AdminEventStaffTab({ eventId }: { eventId: string }) {
           event recap management) permissions for this event only.
         </p>
 
-        {assignError ? <Alert tone="destructive" className="ui-mt-3">{assignError}</Alert> : null}
-        {successMsg ? <Alert tone="success" className="ui-mt-3">{successMsg}</Alert> : null}
-
         <form className="ui-mt-4 grid grid-cols-1 items-end gap-4 md:grid-cols-12" onSubmit={handleAssign} noValidate>
           <div className="md:col-span-6">
             <TextInput
               id="staff-identifier"
-              label="User email or UUID"
+              label="Member email"
               required
               placeholder="staff@example.com"
               value={identifier}
@@ -207,9 +205,12 @@ export function AdminEventStaffTab({ eventId }: { eventId: string }) {
             </Button>
           </div>
         </form>
-      </Card>
+      </Card> : <p className="ui-m-0 text-sm text-text-muted">Staff assignment is closed for this event.</p>}
 
-      <Card className="ui-flex ui-flex-col ui-gap-4">
+      {assignError ? <Alert tone="destructive">{assignError}</Alert> : null}
+      {successMsg ? <Alert tone="success">{successMsg}</Alert> : null}
+
+      <Card compact className="ui-flex ui-flex-col ui-gap-4">
         <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
           <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
             <h2 className="section-title ui-m-0">Event staff roster</h2>
@@ -257,53 +258,55 @@ export function AdminEventStaffTab({ eventId }: { eventId: string }) {
         ) : !result || result.data.length === 0 ? (
           <EmptyState
             title="No staff assignments in this view"
-            description="Assign a verified member above to grant scoped permissions for this event."
+            description={canAssign ? "Assign a verified member above to grant scoped permissions for this event." : undefined}
           />
         ) : (
           <div className="ui-flex ui-flex-col ui-gap-3">
-            {result.data.map((item) => {
-              const reasonText = ineligibleReasonLabel(item.ineligible_reason);
-              return (
-                <div
-                  key={item.id}
-                  className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-3 rounded-md border border-solid border-border-hairline p-4"
-                >
-                  <div className="min-w-0">
-                    <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-                      <strong className="text-text-strong">{item.user.name}</strong>
-                      <Badge tone={item.status === 'active' ? 'ink' : 'outline'}>
-                        <ShieldCheck className="size-3.5" aria-hidden="true" />
-                        {staffRoleLabel(item.staff_role)}
-                      </Badge>
-                      <Badge tone={item.status === 'active' ? 'neutral' : 'outline'}>
-                        {item.status === 'active' ? 'Active' : 'Revoked'}
-                      </Badge>
-                      {reasonText && !item.is_currently_eligible ? (
-                        <Badge tone="outline">{reasonText}</Badge>
-                      ) : null}
+            <PaginatedList meta={result.meta} onPageChange={setPage}>
+              {result.data.map((item) => {
+                const reasonText = ineligibleReasonLabel(item.ineligible_reason);
+                return (
+                  <div
+                    key={item.id}
+                    className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-2 rounded-md border border-solid border-border-hairline p-2.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+                        <strong className="min-w-0 text-text-strong"><EventPersonName id={item.user.id} name={item.user.name} /></strong>
+                        <Badge tone={item.status === 'active' ? 'ink' : 'outline'}>
+                          <ShieldCheck className="size-3.5" aria-hidden="true" />
+                          {staffRoleLabel(item.staff_role)}
+                        </Badge>
+                        <Badge tone={item.status === 'active' ? 'neutral' : 'outline'}>
+                          {item.status === 'active' ? 'Active' : 'Revoked'}
+                        </Badge>
+                        {reasonText && !item.is_currently_eligible ? (
+                          <Badge tone="outline">{reasonText}</Badge>
+                        ) : null}
+                      </div>
+                      <div className="truncate text-xs text-text-muted" title={item.user.email}>{item.user.email}</div>
+                      <details className="text-xs text-text-muted">
+                        <summary className="min-h-control-sm cursor-pointer py-2">Assignment history</summary>
+                        <div>Granted by <EventPersonName id={item.granted_by.id} name={item.granted_by.name} />{formatEventDateTime(item.created_at)}</div>
+                        {item.revoked_at && item.revoked_by ? (
+                          <div>Revoked by <EventPersonName id={item.revoked_by.id} name={item.revoked_by.name} />{formatEventDateTime(item.revoked_at)}</div>
+                        ) : null}
+                      </details>
                     </div>
-                    <div className="text-sm text-text-muted">{item.user.email}</div>
-                    <div className="mt-1 text-xs text-text-subtle">
-                      Granted by {item.granted_by.name} · {formatEventDateTime(item.created_at)}
-                      {item.revoked_at && item.revoked_by
-                        ? ` · Revoked by ${item.revoked_by.name} (${formatEventDateTime(item.revoked_at)})`
-                        : ''}
-                    </div>
+                    {item.status === 'active' ? (
+                      <Button
+                        size="sm"
+                        variant="destructive-outline"
+                        onClick={() => setRevokeTarget(item)}
+                      >
+                        <Trash2 className="size-4" aria-hidden="true" />
+                        Revoke access
+                      </Button>
+                    ) : null}
                   </div>
-                  {item.status === 'active' ? (
-                    <Button
-                      size="sm"
-                      variant="destructive-outline"
-                      onClick={() => setRevokeTarget(item)}
-                    >
-                      <Trash2 className="size-4" aria-hidden="true" />
-                      Revoke access
-                    </Button>
-                  ) : null}
-                </div>
-              );
-            })}
-            <Pagination meta={result.meta} onPageChange={setPage} />
+                );
+              })}
+            </PaginatedList>
           </div>
         )}
       </Card>

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useId, useRef, useState, type DragEvent } from "react";
 import { RefreshCw, Trash2, UploadCloud } from "lucide-react";
 import {
   ApiError,
@@ -20,6 +20,7 @@ import { Label } from "../ui/Label";
 const MAX_BANNER_SIZE_BYTES = 5 * 1024 * 1024; // 5 MiB
 const MIN_BANNER_WIDTH = 320;
 const MIN_BANNER_HEIGHT = 180;
+const BANNER_FILE_HINT = `JPEG, PNG, or WebP · Up to 5 MiB · At least ${MIN_BANNER_WIDTH}×${MIN_BANNER_HEIGHT} px`;
 const ALLOWED_BANNER_MIME_TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -114,11 +115,14 @@ export function EventBannerManager({
 }) {
   const headingId = useId();
   const fileInputId = useId();
+  const hintId = useId();
+  const uploadLabelId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
   const attemptIdRef = useRef<string | null>(null);
   const selectionEpochRef = useRef(0);
 
+  const [dragging, setDragging] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewDims, setPreviewDims] = useState<DecodedDimensions | null>(
     null,
@@ -155,14 +159,15 @@ export function EventBannerManager({
     }
   };
 
-  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] ?? null;
+  const handleFileSelection = async (files: FileList | null) => {
+    const file = files?.[0];
     setErrorMsg(null);
     setSuccessMsg(null);
     setConflictStale(false);
 
-    if (!file) {
+    if (!file || files.length > 1) {
       clearSelection();
+      if (file) setErrorMsg("Choose one cover image at a time.");
       return;
     }
 
@@ -295,6 +300,22 @@ export function EventBannerManager({
   };
 
   const busy = uploading || deleting || refreshing;
+  const showDropzone = !event.banner && !selectedFile;
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = busy ? "none" : "copy";
+    setDragging(!busy);
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    setDragging(false);
+    const files = e.dataTransfer.files;
+    if (!files.length) return;
+    e.preventDefault();
+    if (!busy) void handleFileSelection(files);
+  };
 
   return (
     <Card>
@@ -312,9 +333,13 @@ export function EventBannerManager({
               Event cover image (16:9)
             </h2>
             <p className="ui-m-0 ui-mt-2 text-xs text-text-subtle">
-              JPEG, PNG, or WebP • Up to 5 MiB • At least 320×180
-              pixels. The cover image is saved as soon as you upload or remove it.
+              The cover image is saved as soon as you upload or remove it.
             </p>
+            {!showDropzone ? (
+              <p id={hintId} className="ui-m-0 ui-mt-2 text-xs text-text-subtle">
+                {BANNER_FILE_HINT}
+              </p>
+            ) : null}
           </div>
           {event.banner ? (
             <span className="text-xs text-text-muted tabular-nums">
@@ -358,54 +383,100 @@ export function EventBannerManager({
               height={previewDims?.height ?? 900}
             />
           </div>
-        ) : (
+        ) : event.banner ? (
           <EventBannerImage
             banner={event.banner}
             eventTitle={event.title}
             eventStatus={event.status}
             rounded
-            showPlaceholder
-            placeholderLabel="No event cover image yet. Choose a 16:9 image to feature it on the event list and detail page."
           />
-        )}
+        ) : selectedFile ? (
+          <p className="ui-m-0 wrap-anywhere text-sm text-text-muted">
+            {selectedFile.name}
+          </p>
+        ) : null}
 
-        <div className="ui-flex-col ui-gap-2">
+        <div className="sr-only">
           <Label htmlFor={fileInputId}>Choose cover image file</Label>
           <Input
             ref={inputRef}
             id={fileInputId}
             type="file"
+            tabIndex={-1}
             accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
             disabled={busy}
-            onChange={(e) => void handleFileChange(e)}
+            aria-describedby={hintId}
+            aria-invalid={Boolean(errorMsg) || undefined}
+            onChange={(e) => void handleFileSelection(e.currentTarget.files)}
           />
         </div>
 
-        <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
-          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-            {selectedFile ? (
+        <div
+          className="ui-flex ui-flex-wrap ui-items-center ui-gap-2"
+          onDragOver={showDropzone ? handleDragOver : undefined}
+          onDragLeave={showDropzone ? () => setDragging(false) : undefined}
+          onDrop={showDropzone ? handleDrop : undefined}
+        >
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={busy}
+            aria-labelledby={showDropzone ? uploadLabelId : undefined}
+            aria-describedby={hintId}
+            data-dragging={showDropzone && dragging ? true : undefined}
+            className={
+              showDropzone
+                ? "h-auto! w-full flex-col rounded-md border-dashed border-border-default bg-surface-muted px-4 py-7 text-center hover:bg-surface-hover data-[dragging=true]:border-border-focus data-[dragging=true]:bg-surface-hover"
+                : undefined
+            }
+            onClick={() => inputRef.current?.click()}
+          >
+            {showDropzone ? (
               <>
-                <Button
-                  type="button"
-                  variant="primary"
-                  loading={uploading}
-                  disabled={busy}
-                  onClick={() => void handleUpload()}
+                <UploadCloud
+                  size={24}
+                  className="pointer-events-none"
+                  aria-hidden="true"
+                />
+                <span id={uploadLabelId} className="pointer-events-none">
+                  Click or drop an image to upload
+                </span>
+                <span
+                  id={hintId}
+                  className="pointer-events-none font-normal text-text-muted"
                 >
-                  <UploadCloud size={15} aria-hidden="true" />
-                  Upload cover image
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={busy}
-                  onClick={clearSelection}
-                >
-                  Clear selection
-                </Button>
+                  {BANNER_FILE_HINT}
+                </span>
               </>
-            ) : null}
-          </div>
+            ) : selectedFile ? (
+              "Choose another image"
+            ) : (
+              "Replace cover image"
+            )}
+          </Button>
+
+          {selectedFile ? (
+            <>
+              <Button
+                type="button"
+                variant="primary"
+                loading={uploading}
+                disabled={busy}
+                onClick={() => void handleUpload()}
+              >
+                <UploadCloud size={15} aria-hidden="true" />
+                Upload cover image
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={busy}
+                onClick={clearSelection}
+              >
+                Clear selection
+              </Button>
+            </>
+          ) : null}
 
           {event.banner ? (
             <Button
@@ -416,7 +487,7 @@ export function EventBannerManager({
               onClick={() => void handleDelete()}
             >
               <Trash2 size={15} aria-hidden="true" />
-              Delete cover image
+              Remove cover image
             </Button>
           ) : null}
         </div>

@@ -172,6 +172,9 @@ describe('Finding 19 Admin TOTP MFA, Two-Step Login, Recovery Codes & Admin Poli
 
     expect(await screen.findByText('Not enabled')).toBeInTheDocument();
 
+    expect(screen.queryByRole('button', { name: 'Start 2FA setup' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Set up 2FA' }));
+    expect(screen.getByLabelText(/Current password/)).toHaveFocus();
     fireEvent.change(screen.getByLabelText(/Current password/), {
       target: { value: 'SecretPass123!' },
     });

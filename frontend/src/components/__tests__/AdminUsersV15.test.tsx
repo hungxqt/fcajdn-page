@@ -237,7 +237,19 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     expect(await screen.findByText('Nguyễn Chưa Xác Minh')).toBeInTheDocument();
     expect(screen.getByText('Trần Legacy')).toBeInTheDocument();
     expect(screen.getByText('Lê Bị Khóa')).toBeInTheDocument();
-    expect(screen.getByText(/Unknown \(legacy data\)/i)).toBeInTheDocument();
+    const legacyRow = screen.getByText('Trần Legacy').closest('tr')!;
+    const verifiedBadge = within(legacyRow).getByText('Verified').closest('[data-slot="badge"]');
+    expect(verifiedBadge).toHaveAttribute('title', 'Unknown (legacy data) · 10/01/2026, 10:10 AM');
+    expect(within(legacyRow).queryByText(/Unknown \(legacy data\)/i)).not.toBeInTheDocument();
+    const created = within(legacyRow).getByText('10/01/2026');
+    expect(created).toHaveAttribute('title', '10/01/2026, 10:00 AM');
+    expect(created).toHaveAttribute('datetime', legacyUser.created_at);
+    expect(created.closest('td')).toHaveClass('whitespace-nowrap');
+    const details = within(legacyRow).getByRole('button', { name: 'Details' });
+    const profile = within(legacyRow).getByRole('link', { name: 'Profile' });
+    expect(profile).toHaveAttribute('href', '/admin/users/user-legacy');
+    expect(details.parentElement).toContainElement(profile);
+    expect(details.parentElement).toHaveClass('flex-nowrap');
 
     // Default filter is 'all' (omitted from query string) and shows all 4 accounts.
     expect(
@@ -400,11 +412,20 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     await screen.findByText('Phạm Bị Khóa');
     fireEvent.change(screen.getByLabelText('Filter by verification'), { target: { value: 'unverified' } });
     await waitFor(() => {
-      expect(screen.getByText(/Page 1 of 2/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/Page 1 of 2/i)).toHaveLength(2);
     });
-    const nextBtn = screen.getByRole('button', { name: /Next/i });
-    fireEvent.click(nextBtn);
-    await screen.findByText('Phạm Bị Khóa');
+    const [top, bottom] = screen.getAllByRole('navigation', { name: 'Pagination' });
+    const userTable = screen.getByRole('table');
+    expect(top.compareDocumentPosition(userTable) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(userTable.compareDocumentPosition(bottom) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const topTarget = top.parentElement!;
+    const scroll = vi.fn();
+    topTarget.scrollIntoView = scroll;
+    fireEvent.click(within(bottom).getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(top).toHaveTextContent('Page 2 of 2'));
+    expect(bottom).toHaveTextContent('Page 2 of 2');
+    expect(topTarget).toHaveFocus();
+    expect(scroll).toHaveBeenCalledWith({ block: 'start' });
 
     const verifyTrigger = screen.getByRole('button', { name: 'Verify account' });
     fireEvent.click(verifyTrigger);

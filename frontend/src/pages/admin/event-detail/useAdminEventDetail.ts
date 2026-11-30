@@ -116,6 +116,7 @@ export function useAdminEventDetail() {
       const ev = await apiFetch<AdminEventView>(`/api/v1/admin/events/${encodeURIComponent(eventId)}`);
       if (!isCurrentEvent(ev.id)) return;
       setEvent(ev);
+      if (ev.status !== 'published') setAttendeeStaleOnly(false);
       if (ev.status !== 'draft') {
         void loadNotificationSummary(ev.id);
       }
@@ -154,7 +155,7 @@ export function useAdminEventDetail() {
             q: attendeeQ || undefined,
             sort: attendeeSort,
             page: attendeePage,
-            page_size: 20,
+            page_size: 10,
           },
         },
       );
@@ -197,7 +198,7 @@ export function useAdminEventDetail() {
             event_id: eventId,
             sort: '-submitted_at',
             page: subPage,
-            page_size: 20,
+            page_size: 10,
           },
         },
       );
@@ -278,6 +279,7 @@ export function useAdminEventDetail() {
       );
       if (!isCurrentEvent(updated.id)) return;
       setEvent(updated);
+      setAttendeeStaleOnly(false);
       setCancelOpen(false);
       setCancelReason('');
       setActionSuccess('Event canceled.');

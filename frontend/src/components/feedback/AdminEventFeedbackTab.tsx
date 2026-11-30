@@ -1,11 +1,11 @@
+import { EventPersonName } from "../../pages/admin/event-detail/EventListRow";
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { Star } from 'lucide-react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
 import { EmptyState, LoadingState } from '../ui/Feedback';
-import { Pagination } from '../ui/Pagination';
+import { PaginatedList } from '../ui/PaginatedList';
 import { NativeSelect } from '../ui/NativeSelect';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
@@ -92,7 +92,7 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
                 : {}),
               ...(selectedRating ? { rating: Number(selectedRating) } : {}),
               page,
-              page_size: 20,
+              page_size: 10,
             },
             signal,
           },
@@ -143,6 +143,19 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
     );
   }
 
+  if (
+    summary && !summaryLoading && !summaryError &&
+    summary.overall.rating_count === 0 &&
+    summary.sessions.every((session) => session.rating_count === 0) &&
+    !feedbackList?.meta.total_items
+  ) {
+    return (
+      <Card compact>
+        <EmptyState title="No feedback yet" />
+      </Card>
+    );
+  }
+
   const responseRatePercent =
     summary && summary.registered_attendee_count > 0
       ? Math.round((summary.overall.rating_count / summary.registered_attendee_count) * 100)
@@ -168,64 +181,63 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
           </Alert>
         ) : summary ? (
           <div className="flex flex-col gap-5">
-            <div className="grid-3">
-              <div className="stat-card stat-card-compact">
-                <div className="stat-label">Response rate</div>
-                <div className="stat-value">
-                  {summary.overall.rating_count} / {summary.registered_attendee_count}
-                </div>
-                {responseRatePercent !== null ? (
-                  <div className="text-xs text-subtle mt-1 tabular-nums">
-                    {responseRatePercent}% of confirmed attendees
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="stat-card stat-card-compact">
-                <div className="stat-label">Average event rating</div>
-                <div className="stat-value">
-                  {summary.overall.average_rating !== null
-                    ? `${summary.overall.average_rating.toFixed(2)} / 5`
-                    : '—'}
-                </div>
-              </div>
-
-              <div className="stat-card stat-card-compact">
-                <div className="stat-label">Approved sessions</div>
-                <div className="stat-value">{summary.sessions.length}</div>
-              </div>
-            </div>
-
-            <div>
-              <div className="text-xs font-semibold text-subtle uppercase mb-3">
-                Overall rating distribution (1–5 stars)
-              </div>
-              <div className="feedback-dist-list">
-                {STAR_ROWS.map((starKey) => {
-                  const count = summary.overall.distribution?.[starKey] ?? 0;
-                  return (
-                    <div key={starKey} className="feedback-dist-row">
-                      <span className="feedback-dist-label tabular-nums">{starKey}-star</span>
-                      <progress
-                        className="feedback-progress"
-                        value={count}
-                        max={Math.max(summary.overall.rating_count, 1)}
-                        aria-label={`Rating distribution, ${starKey} stars: ${count} of ${summary.overall.rating_count}`}
-                      />
-                      <span className="feedback-dist-count tabular-nums">{count}</span>
+            {summary.overall.rating_count > 0 ? (
+              <>
+                <div className="grid-3">
+                  <div className="stat-card stat-card-compact">
+                    <div className="stat-label">Response rate</div>
+                    <div className="stat-value">
+                      {summary.overall.rating_count} / {summary.registered_attendee_count}
                     </div>
-                  );
-                })}
-              </div>
-            </div>
+                    {responseRatePercent !== null ? (
+                      <div className="text-xs text-subtle mt-1 tabular-nums">
+                        {responseRatePercent}% of confirmed attendees
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="stat-card stat-card-compact">
+                    <div className="stat-label">Average event rating</div>
+                    <div className="stat-value">
+                      {summary.overall.average_rating !== null
+                        ? `${summary.overall.average_rating.toFixed(2)} / 5`
+                        : '—'}
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-xs font-semibold text-subtle uppercase mb-3">
+                    Overall rating distribution (1–5 stars)
+                  </div>
+                  <div className="feedback-dist-list">
+                    {STAR_ROWS.map((starKey) => {
+                      const count = summary.overall.distribution?.[starKey] ?? 0;
+                      return (
+                        <div key={starKey} className="feedback-dist-row">
+                          <span className="feedback-dist-label tabular-nums">{starKey}-star</span>
+                          <progress
+                            className="feedback-progress"
+                            value={count}
+                            max={summary.overall.rating_count}
+                            aria-label={`Rating distribution, ${starKey} stars: ${count} of ${summary.overall.rating_count}`}
+                          />
+                          <span className="feedback-dist-count tabular-nums">{count}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            ) : null}
 
             {summary.sessions.length > 0 ? (
               <div>
                 <div className="text-xs font-semibold text-subtle uppercase mb-3">
                   Statistics by session
                 </div>
-                <div className="table-wrap">
-                  <table className="table">
+                <div className="table-wrap max-h-64 overflow-auto" role="region" aria-label="Statistics by session" tabIndex={0}>
+                  <table className="table table-fixed [&_td]:py-1.5">
                     <thead>
                       <tr>
                         <th>Session</th>
@@ -237,8 +249,8 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
                     <tbody>
                       {summary.sessions.map((s) => (
                         <tr key={s.submission_id}>
-                          <td className="font-medium">{s.topic_title}</td>
-                          <td>{s.speaker_name}</td>
+                          <td className="truncate font-medium" title={s.topic_title}>{s.topic_title}</td>
+                          <td className="truncate"><EventPersonName id={s.speaker_profile_id} name={s.speaker_name} /></td>
                           <td className="tabular-nums">{s.rating_count}</td>
                           <td className="tabular-nums">
                             {s.average_rating !== null
@@ -261,7 +273,7 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
           <div className="flex flex-wrap items-center gap-2">
             <NativeSelect
               aria-label="Feedback scope"
-              className="w-auto"
+              className="max-w-full w-auto"
               value={scope}
               onChange={(e) => {
                 const nextScope = e.target.value as AdminFeedbackScope;
@@ -279,7 +291,7 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
             {scope === 'sessions' ? (
               <NativeSelect
                 aria-label="Filter by session"
-                className="w-auto"
+                className="max-w-full w-auto"
                 value={selectedSubmissionId}
                 onChange={(e) => {
                   setSelectedSubmissionId(e.target.value);
@@ -297,7 +309,7 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
 
             <NativeSelect
               aria-label="Filter by star rating"
-              className="w-auto"
+              className="max-w-full w-auto"
               value={selectedRating}
               onChange={(e) => {
                 setSelectedRating(e.target.value);
@@ -332,72 +344,47 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
         >
           {listError}
         </Alert>
-      ) : listLoading && !feedbackList ? (
+      ) : (summaryLoading && !summary) || (listLoading && !feedbackList) ? (
         <LoadingState label="Loading feedback…" />
       ) : !feedbackList || feedbackList.data.length === 0 ? (
         <EmptyState
-          title="No feedback yet"
+          title="No matching feedback"
           description="Try changing the scope, session, or star filter."
         />
       ) : (
-        <>
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Attendee</th>
-                  {scope === 'sessions' ? <th>Session</th> : null}
-                  <th>Rating</th>
-                  <th>Comment</th>
-                  <th>Time</th>
-                </tr>
-              </thead>
-              <tbody>
-                {feedbackList.data.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      <Link
-                        to={`/admin/users/${encodeURIComponent(item.attendee.id)}`}
-                        className="font-medium link-underline"
-                      >
-                        {item.attendee.name}
-                      </Link>
-                    </td>
-                    {scope === 'sessions' ? (
-                      <td>
-                        {item.submission ? (
-                          <div>
-                            <div className="font-medium">{item.submission.topic_title}</div>
-                            <div className="text-xs text-muted">{item.submission.speaker_name}</div>
-                          </div>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                    ) : null}
-                    <td>
-                      <Badge tone="ink" className="tabular-nums">
-                        <Star size={12} aria-hidden="true" />
-                        <span>{item.rating}/5 stars</span>
-                      </Badge>
-                    </td>
-                    <td className="pre-wrap-break">
-                      {item.comment ? (
-                        item.comment
-                      ) : (
-                        <span className="text-subtle">No comment</span>
-                      )}
-                    </td>
-                    <td className="text-xs text-muted tabular-nums">
-                      {formatEventDateTime(item.updated_at || item.created_at)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <Pagination meta={feedbackList.meta} onPageChange={setPage} />
-        </>
+        <PaginatedList meta={feedbackList.meta} onPageChange={setPage}>
+          <ul className="ui-m-0 grid list-none gap-2 p-0">
+            {feedbackList.data.map((item) => (
+              <li key={item.id} className="grid min-w-0 gap-1 rounded-md border border-solid border-border-hairline bg-surface-base p-2.5 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-start sm:gap-x-3">
+                <div className="min-w-0 text-sm font-medium">
+                  <EventPersonName id={item.attendee.id} name={item.attendee.name} />
+                  {scope === 'sessions' && item.submission ? (
+                    <div className="flex min-w-0 gap-2 text-xs font-normal text-text-muted">
+                      <span className="truncate" title={item.submission.topic_title}>{item.submission.topic_title}</span>
+                      <EventPersonName id={item.submission.speaker_profile_id} name={item.submission.speaker_name} />
+                    </div>
+                  ) : null}
+                </div>
+                <Badge tone="ink" className="w-fit tabular-nums">
+                  <Star size={12} aria-hidden="true" />
+                  <span>{item.rating}/5 stars</span>
+                </Badge>
+                <time className="text-xs text-text-muted tabular-nums" dateTime={item.updated_at || item.created_at}>
+                  {formatEventDateTime(item.updated_at || item.created_at)}
+                </time>
+                {item.comment ? (
+                  <details className="group min-w-0 text-sm text-text-muted sm:col-span-3">
+                    <summary className="min-h-control-sm cursor-pointer py-1.5">
+                      <span className="inline-block max-w-11/12 truncate align-middle group-open:overflow-visible group-open:text-clip group-open:whitespace-pre-wrap group-open:wrap-anywhere" title={item.comment}>
+                        {item.comment}
+                      </span>
+                    </summary>
+                  </details>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </PaginatedList>
       )}
     </div>
   );

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import { DeactivateAccountSection } from '../account/DeactivateAccountSection';
@@ -165,15 +165,22 @@ describe('Finding 8 Account Lifecycle (EmailChangeSection, DeactivateAccountSect
     );
 
     const openBtn = await screen.findByRole('button', { name: 'Deactivate account' });
+    const card = within(openBtn.closest('#deactivate-account')!);
+    expect(openBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(card.queryByRole('button', { name: 'Confirm deactivation' })).not.toBeInTheDocument();
     fireEvent.click(openBtn);
 
-    const modalPw = screen.getByLabelText(/Current password/);
-    const modalReason = screen.getByLabelText(/Reason for deactivation/);
-    fireEvent.change(modalPw, { target: { value: 'adminpass' } });
-    fireEvent.change(modalReason, { target: { value: 'Chuyển công tác' } });
+    const password = card.getByLabelText(/Current password/);
+    const reason = card.getByLabelText(/Reason for deactivation/);
+    expect(password).toHaveFocus();
+    fireEvent.click(card.getByRole('button', { name: 'Keep account' }));
+    expect(openBtn).toHaveFocus();
+    fireEvent.click(openBtn);
+    fireEvent.change(password, { target: { value: 'adminpass' } });
+    fireEvent.change(reason, { target: { value: 'Chuyển công tác' } });
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm deactivation' }));
-    expect(await screen.findByText(/last active admin/)).toBeInTheDocument();
+    expect(await card.findByText('The last active admin account cannot be deactivated.')).toBeInTheDocument();
     expect(getCachedCsrfToken()).toBe('csrf-user');
 
     // Retry when backend allows deactivation

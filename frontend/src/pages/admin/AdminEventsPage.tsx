@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useAdminMobileLayout } from "../../components/admin/useAdminMobileLayout";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { Copy, Plus, Trash2 } from "lucide-react";
+import { Copy, Pencil, Plus, Trash2 } from "lucide-react";
 import {
   AdminFilterBar,
   AdminFilterField,
-  AdminMobileCard,
   AdminPage,
   AdminPageHeader,
   AdminTableRegion,
@@ -18,7 +17,7 @@ import { Badge } from "../../components/ui/Card";
 import { EmptyState, LoadingState } from "../../components/ui/Feedback";
 import { Input } from "../../components/ui/Input";
 import { NativeSelect } from "../../components/ui/NativeSelect";
-import { Pagination } from "../../components/ui/Pagination";
+import { PaginatedList } from "../../components/ui/PaginatedList";
 import {
   Table,
   TableBody,
@@ -41,6 +40,23 @@ import type {
   EventStatus,
   ListResponse,
 } from "../../types/api";
+
+function EventTitleLink({ event }: { event: AdminEventSummaryView }) {
+  return (
+    <Link
+      to={`/admin/events/${event.id}`}
+      title={event.title}
+      className="line-clamp-2 wrap-anywhere rounded-xs font-semibold underline underline-offset-4 outline-hidden focus-visible:shadow-focus"
+    >
+      {event.title}
+    </Link>
+  );
+}
+
+function speakerCount(event: AdminEventSummaryView) {
+  const { approved_speaker_count: approved, max_speakers: limit } = event;
+  return limit === null ? String(approved) : `${approved} / ${limit}`;
+}
 
 export function AdminEventsPage() {
   useDocumentTitle("Manage events");
@@ -168,41 +184,49 @@ export function AdminEventsPage() {
 
   const mobile = useAdminMobileLayout();
 
-  const renderActions = (ev: AdminEventSummaryView, mobile = false) => (
+  const renderActions = (ev: AdminEventSummaryView, compact = false) => (
     <>
-      <Button asChild variant="secondary" size={mobile ? "lg" : "sm"}>
-        <Link to={`/admin/events/${ev.id}`}>
-          {mobile ? "Open event page" : "Details"}
-        </Link>
-      </Button>
+      {!compact ? (
+        <Button asChild variant="secondary" size="sm">
+          <Link to={`/admin/events/${ev.id}`}>Details</Link>
+        </Button>
+      ) : null}
       {ev.status === "draft" || ev.status === "published" ? (
-        <Button asChild variant="outline" size={mobile ? "lg" : "sm"}>
-          <Link to={`/admin/events/${ev.id}/edit`}>Edit</Link>
+        <Button asChild variant="secondary" size="sm" className="w-control-sm px-0">
+          <Link
+            to={`/admin/events/${ev.id}/edit`}
+            aria-label={`Edit ${ev.title}`}
+            title="Edit"
+          >
+            <Pencil className="size-4" aria-hidden="true" />
+          </Link>
         </Button>
       ) : null}
       <Button
-        variant="outline"
-        size={mobile ? "lg" : "sm"}
+        variant="secondary"
+        size="sm"
+        className="w-control-sm px-0"
         aria-label={`Duplicate ${ev.title}`}
+        title="Duplicate"
         onClick={(event) => {
           cloneTriggerRef.current = event.currentTarget;
           setCloneTarget(ev);
         }}
       >
-        <Copy size={13} aria-hidden="true" />
-        Duplicate
+        <Copy className="size-4" aria-hidden="true" />
       </Button>
       <Button
-        variant="destructive-outline"
-        size={mobile ? "lg" : "sm"}
+        variant="secondary"
+        size="sm"
+        className="w-control-sm px-0"
         aria-label={`Remove ${ev.title}`}
+        title="Remove"
         onClick={() => {
           setRemoveError(null);
           setRemoveTarget(ev);
         }}
       >
-        <Trash2 size={13} aria-hidden="true" />
-        Remove
+        <Trash2 className="size-4" aria-hidden="true" />
       </Button>
     </>
   );
@@ -213,7 +237,7 @@ export function AdminEventsPage() {
         title="Manage events"
         description="Create, edit, publish, cancel, and remove events, and configure speakers."
         meta={
-          result ? (
+          result && result.meta.total_pages <= 1 ? (
             <>
               Total:{" "}
               <strong className="text-text-strong">
@@ -226,18 +250,18 @@ export function AdminEventsPage() {
         actions={
           <Button asChild size="lg">
             <Link to="/admin/events/new">
-              <Plus size={15} aria-hidden="true" />
+              <Plus className="size-4" aria-hidden="true" />
               Create event
             </Link>
           </Button>
         }
       />
 
-      <AdminFilterBar>
+      <AdminFilterBar gridClassName="grid-cols-2">
         <AdminFilterField
           label="Search"
           htmlFor="admin-events-search"
-          className="md:col-span-2"
+          className="col-span-2"
         >
           <Input
             id="admin-events-search"
@@ -298,70 +322,44 @@ export function AdminEventsPage() {
           }
         />
       ) : (
-        <>
+        <PaginatedList
+          meta={result.meta}
+          onPageChange={(p) => updateParam("page", String(p))}
+        >
           {mobile ? (
-            <div className="ui-flex-col ui-gap-4">
-              {result.data.map((ev) => {
-                const registered = ev.registered_count ?? 0;
-                return (
-                  <AdminMobileCard
-                    key={ev.id}
-                    title={
-                      <Link
-                        className="underline underline-offset-4"
-                        to={`/admin/events/${ev.id}`}
-                      >
-                        {ev.title}
-                      </Link>
-                    }
-                    subtitle={formatDateRange(ev.starts_at, ev.ends_at)}
-                    status={
-                      <Badge tone={eventStatusBadgeTone(ev.status)}>
-                        {eventStatusLabel(ev.status)}
-                      </Badge>
-                    }
-                    summary={
-                      <span className="tabular-nums">
-                        Attendees:{" "}
-                        <strong>
-                          {registered} / {ev.capacity}
-                        </strong>
-                      </span>
-                    }
-                    details={
-                      <dl className="ui-m-0 ui-flex-col ui-gap-2">
-                        <div>
-                          <dt className="font-medium text-text-default">
-                            Speakers
-                          </dt>
-                          <dd className="ui-m-0">
-                            {ev.speaker_application_window.enabled
-                              ? `${ev.approved_speaker_count}${ev.max_speakers ? ` / ${ev.max_speakers}` : ""}`
-                              : "Off"}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="font-medium text-text-default">
-                            Queue
-                          </dt>
-                          <dd className="ui-m-0">
-                            {ev.pending_application_count ?? 0} pending review
-                          </dd>
-                        </div>
-                      </dl>
-                    }
-                    actions={renderActions(ev, true)}
-                  />
-                );
-              })}
-            </div>
+            <ul role="list" aria-label="Events" className="ui-m-0 list-none rounded-md border border-solid border-border-hairline bg-surface-base p-0">
+              {result.data.map((ev) => (
+                <li key={ev.id} className="border-x-0 border-t-0 border-b border-solid border-border-hairline px-3 py-2 last:border-b-0">
+                  <div className="ui-flex min-w-0 ui-items-start ui-gap-2">
+                    <div className="min-w-0 flex-1">
+                      <EventTitleLink event={ev} />
+                    </div>
+                    <Badge tone={eventStatusBadgeTone(ev.status)}>{eventStatusLabel(ev.status)}</Badge>
+                  </div>
+                  <div className="pt-1 text-xs text-text-muted tabular-nums">
+                    {formatDateRange(ev.starts_at, ev.ends_at)} · Attendees: {ev.registered_count ?? 0} / {ev.capacity}
+                  </div>
+                  <details>
+                    <summary className="min-h-7 cursor-pointer text-xs font-medium outline-none focus-visible:shadow-focus">
+                      Details and actions
+                    </summary>
+                    <div className="ui-flex-col ui-gap-2 text-xs text-text-muted">
+                      <div>
+                        Speakers: {speakerCount(ev)} · {ev.pending_application_count ?? 0} pending review
+                      </div>
+                      <div className="ui-flex ui-flex-wrap ui-gap-2">{renderActions(ev, true)}</div>
+                    </div>
+                  </details>
+                </li>
+              ))}
+            </ul>
           ) : null}
           {!mobile ? (
             <AdminTableRegion label="Event list">
-              <Table className="min-w-full">
+              <Table className="table-auto [&_td]:py-2">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Event</TableHead>
+                    <TableHead className="w-full">Event</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead>Time</TableHead>
                     <TableHead>Attendees</TableHead>
@@ -374,13 +372,8 @@ export function AdminEventsPage() {
                     const registered = ev.registered_count ?? 0;
                     return (
                       <TableRow key={ev.id}>
-                        <TableCell className="max-w-xs whitespace-normal">
-                          <Link
-                            to={`/admin/events/${ev.id}`}
-                            className="ui-flex min-h-7 ui-items-center font-semibold underline underline-offset-4"
-                          >
-                            {ev.title}
-                          </Link>
+                        <TableCell>
+                          <EventTitleLink event={ev} />
                         </TableCell>
                         <TableCell>
                           <Badge tone={eventStatusBadgeTone(ev.status)}>
@@ -405,13 +398,11 @@ export function AdminEventsPage() {
                             </div>
                           ) : null}
                         </TableCell>
-                        <TableCell className="tabular-nums">
-                          {ev.speaker_application_window.enabled
-                            ? `${ev.approved_speaker_count}${ev.max_speakers ? ` / ${ev.max_speakers}` : ""}`
-                            : "Off"}
+                        <TableCell className="whitespace-nowrap tabular-nums">
+                          {speakerCount(ev)}
                         </TableCell>
                         <TableCell>
-                          <div className="ui-flex ui-flex-wrap ui-gap-2">
+                          <div className="ui-flex ui-items-center ui-gap-1 whitespace-nowrap">
                             {renderActions(ev)}
                           </div>
                         </TableCell>
@@ -422,11 +413,7 @@ export function AdminEventsPage() {
               </Table>
             </AdminTableRegion>
           ) : null}
-          <Pagination
-            meta={result.meta}
-            onPageChange={(p) => updateParam("page", String(p))}
-          />
-        </>
+        </PaginatedList>
       )}
 
       <CloneEventModal

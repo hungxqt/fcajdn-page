@@ -10,7 +10,8 @@ Was: {{ previous_starts_at_local }}{% endif %}
 New location
 {{ event.location_label }}{% if event.venue_name %}
 {{ event.venue_name }}{% endif %}{% if event.venue_address %}
-{{ event.venue_address }}{% endif %}{% if previous_venue_name %}
+{{ event.venue_address }}{% endif %}{% if event.venue_maps_url %}
+Map: {{ event.venue_maps_url }}{% endif %}{% if previous_venue_name %}
 Was: {{ previous_venue_name }}{% endif %}
 
 Your registration and ticket are still valid. If the new plan doesn't work for you, please cancel early so someone else can take your place.

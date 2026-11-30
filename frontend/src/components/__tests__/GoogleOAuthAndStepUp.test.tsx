@@ -318,7 +318,7 @@ describe('Google OIDC, unified step-up, passwordless management & public legal p
       </MemoryRouter>,
     );
 
-    const startBtn = await screen.findByRole('button', { name: /Start 2FA setup/i });
+    const startBtn = await screen.findByRole('button', { name: /Set up 2FA/i });
     expect(screen.queryByLabelText(/Current password/i)).not.toBeInTheDocument();
     fireEvent.click(startBtn);
 

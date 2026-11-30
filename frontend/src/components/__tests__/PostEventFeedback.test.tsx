@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import { StarRatingInput } from '../feedback/StarRatingInput';
+import { AdminEventFeedbackTab } from '../feedback/AdminEventFeedbackTab';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
 import { EventParticipationView } from '../me/EventParticipationView';
 import { MySubmissionDetailPage } from '../../pages/me/MySubmissionDetailPage';
@@ -10,7 +11,8 @@ import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { ApiError } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
-import type { MyEventFeedbackStateView, PublicProgramItemView } from '../../types/api';
+import * as adminAuth from '../admin/useSafeAuthUser';
+import type { MyEventFeedbackStateView, PublicProgramItemView, UserView } from '../../types/api';
 
 const relativeIso = (hoursOffset: number) =>
   new Date(Date.now() + hoursOffset * 3600 * 1000).toISOString();
@@ -772,8 +774,52 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
     expect(emptyRender.container.querySelector('[style]')).toBeNull();
   });
 
+  it.each([0, 1])('shows the appropriate empty state with %i session rating(s) and no event ratings', async (sessionRatingCount) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const body = String(input).endsWith('/feedback-summary')
+        ? {
+            event_id: 'ev-adm-fb',
+            registered_attendee_count: 35,
+            overall: {
+              rating_count: 0,
+              average_rating: null,
+              distribution: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 },
+            },
+            sessions: [{
+              submission_id: 'sub-a',
+              topic_title: 'Workshop',
+              speaker_name: 'Speaker',
+              rating_count: sessionRatingCount,
+              average_rating: sessionRatingCount ? 5 : null,
+            }],
+          }
+        : { data: [], meta: { page: 1, page_size: 10, total_items: 0, total_pages: 0 } };
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+
+    render(
+      <MemoryRouter>
+        <AdminEventFeedbackTab eventId="ev-adm-fb" eventStatus="completed" />
+      </MemoryRouter>,
+    );
+
+    if (sessionRatingCount === 0) {
+      expect(await screen.findByText('No feedback yet')).toBeInTheDocument();
+      expect(screen.queryByRole('progressbar')).toBeNull();
+      expect(screen.queryByLabelText('Feedback scope')).toBeNull();
+      expect(screen.queryByText(/Try changing the scope/)).toBeNull();
+    } else {
+      expect(await screen.findByText('No matching feedback')).toBeInTheDocument();
+      expect(screen.getByText('Workshop')).toBeInTheDocument();
+      expect(screen.queryByRole('progressbar')).toBeNull();
+      fireEvent.change(screen.getByLabelText('Feedback scope'), { target: { value: 'sessions' } });
+      expect(screen.getByLabelText('Filter by session')).toBeEnabled();
+    }
+  });
+
   it('renders AdminEventFeedbackTab on AdminEventDetailPage (API-82 summary + API-83 scope/session/rating filters & pagination)', async () => {
     setCsrfToken('csrf-admin');
+    vi.spyOn(adminAuth, 'useSafeAuthUser').mockReturnValue({ role: 'admin' } as UserView);
     const feedbackQueries: string[] = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -853,6 +899,7 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
                 submission_id: 'sub-a',
                 topic_title: 'Zero-Downtime Migrations',
                 speaker_name: 'Nguyễn An',
+                speaker_profile_id: 'u-spk-a',
                 rating_count: 12,
                 average_rating: 4.67,
               },
@@ -887,6 +934,7 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
                     id: 'sub-a',
                     topic_title: 'Zero-Downtime Migrations',
                     speaker_name: 'Nguyễn An',
+                    speaker_profile_id: 'u-spk-a',
                   },
                   attendee: { id: 'u-att-9', name: 'Phạm Người Nghe' },
                   created_at: '2026-11-12T10:00:00Z',
@@ -938,6 +986,8 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
     expect(screen.getByText('4.56 / 5')).toBeInTheDocument();
     expect(screen.getByText('Zero-Downtime Migrations')).toBeInTheDocument();
     expect(screen.getByText('No ratings yet')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Nguyễn An' })).toHaveAttribute('href', '/admin/users/u-spk-a');
+    expect(screen.queryByRole('link', { name: 'Lê Bình' })).toBeNull();
 
     // Paginated list (API-83) page 1 -> page 2
     expect(await screen.findByText('Tổ chức rất chu đáo (trang 1).')).toBeInTheDocument();
@@ -946,14 +996,35 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
       '/admin/users/u-att-1',
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Next/i }));
+    const pagers = screen.getAllByRole('navigation', { name: 'Pagination' });
+    expect(pagers).toHaveLength(2);
+    const [top, bottom] = pagers;
+    const comment = screen.getByText('Tổ chức rất chu đáo (trang 1).');
+    expect(top.compareDocumentPosition(comment) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(comment.compareDocumentPosition(bottom) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(feedbackQueries[0]).toContain('page_size=10');
+    const focusTarget = screen.getByRole('group', { name: 'Top pagination, page 1 of 2' });
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(focusTarget, 'scrollIntoView', { value: scrollIntoView });
+    fireEvent.click(within(bottom).getByRole('button', { name: 'Next' }));
+    expect(focusTarget).not.toHaveFocus();
+    expect(scrollIntoView).not.toHaveBeenCalled();
     expect(await screen.findByText('Tổ chức rất chu đáo (trang 2).')).toBeInTheDocument();
+    expect(top).toHaveTextContent('Page 2 of 2');
+    expect(bottom).toHaveTextContent('Page 2 of 2');
+    expect(focusTarget).toHaveAccessibleName('Top pagination, page 2 of 2');
+    expect(focusTarget).toHaveFocus();
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+    fireEvent.click(within(top).getByRole('button', { name: 'Previous' }));
+    await screen.findByText('Tổ chức rất chu đáo (trang 1).');
 
     // Switching scope to 'sessions' resets page to 1 and reveals session selector
     fireEvent.change(screen.getByLabelText('Feedback scope'), {
       target: { value: 'sessions' },
     });
-    expect(await screen.findByText('Bài trình bày chi tiết.')).toBeInTheDocument();
+    const sessionComment = await screen.findByText('Bài trình bày chi tiết.');
+    expect(sessionComment).toBeInTheDocument();
+    expect(within(sessionComment.closest('li')!).getByRole('link', { name: 'Nguyễn An' })).toHaveAttribute('href', '/admin/users/u-spk-a');
     expect(
       feedbackQueries.some((q) => q.includes('scope=sessions') && q.includes('page=1')),
     ).toBe(true);

@@ -322,7 +322,7 @@ export function AdminEventIntakeTab({
 
   return (
     <div className="ui-flex ui-flex-col ui-gap-6">
-      <Card>
+      <Card compact>
         <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-3">
           <div>
             <h2 className="section-title mb-1">Custom attendee intake questions</h2>
@@ -365,8 +365,25 @@ export function AdminEventIntakeTab({
               description="Applicants will only see the standard registration reason field until you add custom questions."
             />
           ) : (
-            <div className="ui-flex ui-flex-col ui-gap-4">
+            <div role="region" aria-label="Active intake questions" tabIndex={0} className="grid max-h-112 gap-2 overflow-y-auto p-1">
               {drafts.map((q, idx) => {
+                if (!canEdit) {
+                  return (
+                    <div key={q.key} className="min-w-0 rounded-md border border-solid border-border-hairline p-2">
+                      <div className="truncate font-medium" title={q.label}>{q.label}</div>
+                      <div className="text-xs text-text-muted">
+                        {FIELD_TYPE_LABELS[q.field_type]} · {q.is_required ? "Required" : "Optional"} · {q.answer_count} responses
+                      </div>
+                      {q.help_text || q.options.length ? (
+                        <details className="mt-1 text-sm wrap-anywhere">
+                          <summary className="cursor-pointer">Question details</summary>
+                          {q.help_text ? <p>{q.help_text}</p> : null}
+                          {q.options.length ? <ul>{q.options.map((option, index) => <li key={index}>{option}</li>)}</ul> : null}
+                        </details>
+                      ) : null}
+                    </div>
+                  );
+                }
                 const typeChangedWithAnswers =
                   !q.can_change_type &&
                   q.original_field_type !== null &&
@@ -584,7 +601,7 @@ export function AdminEventIntakeTab({
       </Card>
 
       {archived.length > 0 ? (
-        <Card>
+        <Card compact>
           <div className="ui-flex ui-items-center ui-gap-2 mb-3">
             <Archive size={16} aria-hidden="true" />
             <h3 className="section-title m-0">Archived questions ({archived.length})</h3>
@@ -593,14 +610,14 @@ export function AdminEventIntakeTab({
             Historical answers for archived questions remain visible on submitted applications and
             CSV exports. Duplicating an archived question creates a new active question.
           </p>
-          <ul className="ui-m-0 list-none divide-y divide-border-hairline p-0">
+          <ul className="ui-m-0 max-h-64 overflow-y-auto list-none divide-y divide-border-hairline p-1" aria-label="Archived intake questions" tabIndex={0}>
             {archived.map((aq) => (
               <li
                 key={aq.id}
-                className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3 py-3 first:pt-0 last:pb-0"
+                className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 py-1.5"
               >
-                <div className="min-w-0">
-                  <div className="font-medium text-text-strong">{aq.label}</div>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium text-text-strong" title={aq.label}>{aq.label}</div>
                   <div className="text-xs text-text-subtle">
                     {FIELD_TYPE_LABELS[aq.field_type]} · {aq.answer_count}{' '}
                     {aq.answer_count === 1 ? 'response' : 'responses'}

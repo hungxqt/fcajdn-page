@@ -1,10 +1,11 @@
+import { EventPersonName, EventMobileRow } from "../../pages/admin/event-detail/EventListRow";
 import { Link } from "react-router-dom";
 import { useAdminMobileLayout } from "./useAdminMobileLayout";
-import { AdminMobileCard, AdminTableRegion } from "./AdminPage";
+import { AdminTableRegion } from "./AdminPage";
 import { Button } from "../ui/Button";
 import { Badge } from "../ui/Card";
 import { EmptyState, LoadingState } from "../ui/Feedback";
-import { Pagination } from "../ui/Pagination";
+import { PaginatedList } from "../ui/PaginatedList";
 import {
   Table,
   TableBody,
@@ -25,6 +26,13 @@ import type {
   EventView,
   ListResponse,
 } from "../../types/api";
+
+function formatProposalSchedule(submission: AdminSpeakerSubmissionSummaryView) {
+  const { session_starts_at: start, session_ends_at: end } = submission;
+  return start && end
+    ? formatDateRange(start, end)
+    : start ? formatEventDateTime(start) : "No time slot set";
+}
 
 export function AdminEventSubmissionsTab({
   event,
@@ -48,7 +56,7 @@ export function AdminEventSubmissionsTab({
       sub.event?.status ?? event.status,
       sub.effective_status,
     );
-  const actions = (sub: AdminSpeakerSubmissionSummaryView, mobile = false) => {
+  const actions = (sub: AdminSpeakerSubmissionSummaryView) => {
     const resolvedStatus = sub.event?.status ?? event.status;
     const canReview =
       (sub.status === "pending" || sub.status === "revision_requested") &&
@@ -58,14 +66,14 @@ export function AdminEventSubmissionsTab({
     return (
       <>
         {canSchedule ? (
-          <Button asChild variant="outline" size={mobile ? "lg" : "sm"}>
+          <Button asChild variant="outline" size="sm">
             <Link to={`/admin/submissions/${sub.id}#schedule`}>Schedule</Link>
           </Button>
         ) : null}
         <Button
           asChild
           variant={canReview ? "primary" : "secondary"}
-          size={mobile ? "lg" : "sm"}
+          size="sm"
         >
           <Link to={`/admin/submissions/${sub.id}`}>
             {canReview ? "View and review" : "View details"}
@@ -75,99 +83,92 @@ export function AdminEventSubmissionsTab({
     );
   };
   return (
-    <div className="ui-flex-col ui-gap-4">
-      {mobile ? (
-        <div className="ui-flex-col ui-gap-4">
-          {submissions.data.map((sub) => (
-            <AdminMobileCard
-              key={sub.id}
-              title={sub.topic_title}
-              subtitle={`${sub.applicant.name} · ${sub.applicant.email}`}
-              status={
-                <Badge tone={submissionStatusBadgeTone(state(sub))}>
-                  {submissionStatusLabel(state(sub))}
-                </Badge>
-              }
-              summary={sub.has_file ? "Has slide file" : "No slide file"}
-              details={
-                <div className="ui-flex-col ui-gap-2">
-                  <div>
-                    {sub.status === "approved"
-                      ? sub.session_starts_at
-                        ? `${formatDateRange(sub.session_starts_at, sub.session_ends_at ?? sub.session_starts_at)}${sub.session_room ? ` · ${sub.session_room}` : ""}`
-                        : "No time slot set"
-                      : `Submitted at ${formatEventDateTime(sub.submitted_at)}`}
+    <div className="ui-flex-col ui-gap-2">
+      <PaginatedList meta={submissions.meta} onPageChange={onPageChange}>
+        {mobile ? (
+          <div className="ui-flex-col ui-gap-2">
+            {submissions.data.map((sub) => (
+              <EventMobileRow
+                key={sub.id}
+                title={<span title={sub.topic_title}>{sub.topic_title}</span>}
+                subtitle={<EventPersonName id={sub.applicant.id} name={sub.applicant.name} />}
+                status={
+                  <Badge tone={submissionStatusBadgeTone(state(sub))}>
+                    {submissionStatusLabel(state(sub))}
+                  </Badge>
+                }
+                summary={sub.has_file ? "Has slide file" : "No slide file"}
+                details={
+                  <div className="ui-flex-col ui-gap-2">
+                    <div className="wrap-anywhere">{sub.applicant.email}</div>
+                    <div>
+                      {sub.status === "approved"
+                        ? <><span>{formatProposalSchedule(sub)}</span>{sub.session_room ? <> · <span>{sub.session_room}</span></> : null}</>
+                        : `Submitted at ${formatEventDateTime(sub.submitted_at)}`}
+                    </div>
                   </div>
-                </div>
-              }
-              actions={actions(sub, true)}
-            />
-          ))}
-        </div>
-      ) : null}
-      {!mobile ? (
-        <AdminTableRegion label="Speaker proposals">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Topic</TableHead>
-                <TableHead>Applicant</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Slide</TableHead>
-                <TableHead>Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {submissions.data.map((sub) => (
-                <TableRow key={sub.id}>
-                  <TableCell className="whitespace-normal font-medium">
-                    {sub.topic_title}
-                    {sub.status === "approved" ? (
-                      <div className="pt-1 text-xs font-normal text-text-muted">
-                        {sub.session_starts_at ? (
-                          <div>
-                            {sub.session_ends_at
-                              ? formatDateRange(
-                                  sub.session_starts_at,
-                                  sub.session_ends_at,
-                                )
-                              : formatEventDateTime(sub.session_starts_at)}
-                          </div>
-                        ) : (
-                          <div>No time slot set</div>
-                        )}
-                        {sub.session_room ? (
-                          <div>{sub.session_room}</div>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </TableCell>
-                  <TableCell className="whitespace-normal">
-                    {sub.applicant.name}
-                    <div className="text-xs text-text-subtle">
-                      {sub.applicant.email}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <div className="ui-flex ui-flex-col ui-items-start ui-gap-1">
-                      <Badge tone={submissionStatusBadgeTone(state(sub))}>
-                        {submissionStatusLabel(state(sub))}
-                      </Badge>
-                    </div>
-                  </TableCell>
-                  <TableCell>{sub.has_file ? "Has file" : "None"}</TableCell>
-                  <TableCell>
-                    <div className="ui-flex ui-flex-wrap ui-gap-2">
-                      {actions(sub)}
-                    </div>
-                  </TableCell>
+                }
+                actions={actions(sub)}
+              />
+            ))}
+          </div>
+        ) : null}
+        {!mobile ? (
+          <AdminTableRegion label="Speaker proposals">
+            <Table className="table-fixed [&_th]:px-2 [&_td]:px-2 [&_td]:py-1.5">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Topic</TableHead>
+                  <TableHead>Applicant</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="w-16">Slide</TableHead>
+                  <TableHead className="w-48">Actions</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </AdminTableRegion>
-      ) : null}
-      <Pagination meta={submissions.meta} onPageChange={onPageChange} />
+              </TableHeader>
+              <TableBody>
+                {submissions.data.map((sub) => {
+                  const schedule = sub.status === "approved" ? formatProposalSchedule(sub) : null;
+                  return (
+                    <TableRow key={sub.id}>
+                      <TableCell className="whitespace-normal font-medium">
+                        <div className="truncate" title={sub.topic_title}>{sub.topic_title}</div>
+                        {schedule ? (
+                          <div
+                            className="truncate text-xs font-normal text-text-muted"
+                            title={sub.session_room ? [schedule, sub.session_room].join(" · ") : schedule}
+                          >
+                            <span>{schedule}</span>
+                            {sub.session_room ? <> · <span>{sub.session_room}</span></> : null}
+                          </div>
+                        ) : null}
+                      </TableCell>
+                      <TableCell className="whitespace-normal">
+                        <EventPersonName id={sub.applicant.id} name={sub.applicant.name} />
+                        <div className="truncate text-xs text-text-subtle" title={sub.applicant.email}>
+                          {sub.applicant.email}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="ui-flex ui-flex-col ui-items-start ui-gap-1">
+                          <Badge tone={submissionStatusBadgeTone(state(sub))}>
+                            {submissionStatusLabel(state(sub))}
+                          </Badge>
+                        </div>
+                      </TableCell>
+                      <TableCell>{sub.has_file ? "Has file" : "None"}</TableCell>
+                      <TableCell>
+                        <div className="ui-flex ui-flex-wrap ui-gap-2">
+                          {actions(sub)}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </AdminTableRegion>
+        ) : null}
+      </PaginatedList>
     </div>
   );
 }

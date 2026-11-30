@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { useRef } from "react";
+import { useId, useRef } from "react";
 import { ScrollText } from "lucide-react";
 import { AdminPage } from "../../../components/admin/AdminPage";
 import { AdminEventAttendeesTab } from "../../../components/admin/AdminEventAttendeesTab";
@@ -30,6 +30,7 @@ export function AdminEventDetailView({
 }) {
   const {
     event,
+    nowMs,
     activeTab,
     setActiveTab,
     attendeeStatus,
@@ -77,13 +78,26 @@ export function AdminEventDetailView({
     refreshAfterBatchReview,
   } = model;
   const cloneTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const sectionId = useId();
   if (!event) return null;
+  const tabs = [
+    ["attendees", "Attendees"],
+    ["agenda", "Agenda"],
+    ["submissions", `Speaker proposals (${submissions?.meta.total_items ?? 0})`],
+    ["notifications", "Email notifications"],
+    ["feedback", "Feedback"],
+    ["recap", "Recap & recording"],
+    ["live", "Live Q&A & map"],
+    ["intake", "Intake questions"],
+    ...(model.user?.role === "admin" ? [["staff", "Event staff"] as const] : []),
+  ] as const;
+  const canReviewAttendees = event.status === "published";
   const stalePendingCount =
     attendees?.summary?.stale_pending_count ??
     event.stale_pending_count ??
     0;
   return (
-    <AdminPage>
+    <AdminPage className="gap-3! sm:gap-4!">
       <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
         <Button asChild variant="outline" size="sm">
           <Link to="/admin/events">← Admin events</Link>
@@ -108,7 +122,6 @@ export function AdminEventDetailView({
 
       <AdminEventHeaderStats
         event={event}
-        attendeeSummary={attendees?.summary}
         onOpenClone={(trigger) => {
           cloneTriggerRef.current = trigger;
           setCloneOpen(true);
@@ -121,220 +134,187 @@ export function AdminEventDetailView({
         onOpenCancel={() => setCancelOpen(true)}
       />
 
-      <CuratedRegistrationControls
-        eventId={event.id}
-        eventStatus={event.status}
-        onUpdated={() => Promise.all([loadEvent(), loadAttendees()]).then(() => undefined)}
-      />
-
       <div
-        className="min-w-0 overflow-x-auto pb-1"
-        role="region"
+        className="flex min-w-0 gap-1 overflow-x-auto rounded-lg bg-surface-muted p-1 lg:flex-wrap lg:overflow-visible"
+        role="tablist"
         aria-label="Event management sections"
+        onKeyDown={(e) => {
+          const current = tabs.findIndex(([key]) => key === activeTab);
+          let next: number;
+          switch (e.key) {
+            case "ArrowLeft": next = (current + tabs.length - 1) % tabs.length; break;
+            case "ArrowRight": next = (current + 1) % tabs.length; break;
+            case "Home": next = 0; break;
+            case "End": next = tabs.length - 1; break;
+            default: return;
+          }
+          e.preventDefault();
+          setActiveTab(tabs[next][0]);
+          e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+        }}
+      >
+        {tabs.map(([key, label]) => (
+          <Toggle
+            key={key}
+            id={`${sectionId}-tab-${key}`}
+            aria-controls={`${sectionId}-panel-${key}`}
+            className="min-h-11 shrink-0 whitespace-nowrap px-3 lg:min-h-0"
+            role="tab"
+            variant="tab"
+            selected={activeTab === key}
+            aria-selected={activeTab === key}
+            tabIndex={activeTab === key ? 0 : -1}
+            onClick={() => setActiveTab(key)}
+          >
+            {label}
+          </Toggle>
+        ))}
+      </div>
+      {tabs.filter(([key]) => key !== activeTab).map(([key]) => (
+        <section key={key} id={`${sectionId}-panel-${key}`} role="tabpanel" aria-labelledby={`${sectionId}-tab-${key}`} hidden />
+      ))}
+      <section
+        id={`${sectionId}-panel-${activeTab}`}
+        role="tabpanel"
+        aria-labelledby={`${sectionId}-tab-${activeTab}`}
+        className="min-w-0"
         tabIndex={0}
       >
-        <div
-          className="ui-flex ui-gap-1 w-max rounded-lg bg-surface-muted p-1"
-          role="tablist"
-          aria-label="Event management content"
-        >
-          <Toggle
-            role="tab"
-            variant="tab"
-            selected={activeTab === "attendees"}
-            aria-selected={activeTab === "attendees"}
-            onClick={() => setActiveTab("attendees")}
+        {activeTab === "attendees" && canReviewAttendees && stalePendingCount > 0 ? (
+          <Alert
+            tone="warning"
+            title="Pending approval backlog"
+            action={
+              !(attendeeStatus === "pending" && attendeeStaleOnly) ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setActiveTab("attendees");
+                    setAttendeeStatus("pending");
+                    setAttendeeStaleOnly(true);
+                    setAttendeePage(1);
+                  }}
+                >
+                  Filter &gt; 48h
+                </Button>
+              ) : undefined
+            }
           >
-            Attendees ({attendees?.meta.total_items ?? 0})
-          </Toggle>
-          <Toggle
-            role="tab"
-            variant="tab"
-            selected={activeTab === "agenda"}
-            aria-selected={activeTab === "agenda"}
-            onClick={() => setActiveTab("agenda")}
-          >
-            Agenda
-          </Toggle>
-          <Toggle
-            role="tab"
-            variant="tab"
-            selected={activeTab === "submissions"}
-            aria-selected={activeTab === "submissions"}
-            onClick={() => setActiveTab("submissions")}
-          >
-            Speaker proposals ({submissions?.meta.total_items ?? 0})
-          </Toggle>
-          <Toggle
-            role="tab"
-            variant="tab"
-            selected={activeTab === "notifications"}
-            aria-selected={activeTab === "notifications"}
-            onClick={() => setActiveTab("notifications")}
-          >
-            Email notifications
-          </Toggle>
-          <Toggle
-            role="tab"
-            variant="tab"
-            selected={activeTab === "feedback"}
-            aria-selected={activeTab === "feedback"}
-            onClick={() => setActiveTab("feedback")}
-          >
-            Feedback
-          </Toggle>
-          <Toggle
-            role="tab"
-            variant="tab"
-            selected={activeTab === "recap"}
-            aria-selected={activeTab === "recap"}
-            onClick={() => setActiveTab("recap")}
-          >
-            Recap &amp; recording
-          </Toggle>
-          <Toggle
-            role="tab"
-            variant="tab"
-            selected={activeTab === "live"}
-            aria-selected={activeTab === "live"}
-            onClick={() => setActiveTab("live")}
-          >
-            Live Q&amp;A &amp; map
-          </Toggle>
-          <Toggle
-            role="tab"
-            variant="tab"
-            selected={activeTab === "intake"}
-            aria-selected={activeTab === "intake"}
-            onClick={() => setActiveTab("intake")}
-          >
-            Intake questions{event.intake_questions?.length ? ` (${event.intake_questions.length})` : ""}
-          </Toggle>
-          {model.user?.role === "admin" ? (
-            <Toggle
-              role="tab"
-              variant="tab"
-              selected={activeTab === "staff"}
-              aria-selected={activeTab === "staff"}
-              onClick={() => setActiveTab("staff")}
-            >
-              Event staff
-            </Toggle>
-          ) : null}
-        </div>
-      </div>
-      {stalePendingCount > 0 ? (
-        <Alert
-          tone="warning"
-          title="Pending approval backlog"
-          action={
-            !(
-              activeTab === "attendees" &&
-              attendeeStatus === "pending" &&
-              attendeeStaleOnly
-            ) ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setActiveTab("attendees");
-                  setAttendeeStatus("pending");
-                  setAttendeeStaleOnly(true);
-                  setAttendeePage(1);
-                }}
-              >
-                Filter &gt; 48h
-              </Button>
-            ) : undefined
-          }
-        >
-          <strong className="tabular-nums">{stalePendingCount}</strong> applications
-          have been pending review for over 48 hours. Switch to Pending review to
-          filter and process them in batch.
-        </Alert>
-      ) : null}
+            <strong className="tabular-nums">{stalePendingCount}</strong> applications
+            have been pending review for over 48 hours.
+          </Alert>
+        ) : null}
 
-      {activeTab === "attendees" ? (
-        <AdminEventAttendeesTab
-          event={event}
-          attendees={attendees}
-          attendeesLoading={attendeesLoading}
-          attendeeStatus={attendeeStatus}
-          attendeeStaleOnly={attendeeStaleOnly}
-          stalePendingCount={stalePendingCount}
-          attendeeSearchInput={attendeeSearchInput}
-          attendeeSort={attendeeSort}
-          csvInclude={csvInclude}
-          exportingCsv={exportingCsv}
-          generalRegisteredCount={
-            event.registered_count ?? 0
-          }
-          onSearchInputChange={setAttendeeSearchInput}
-          onStatusChange={(status) => {
-            setAttendeeStatus(status);
-            if (status !== "pending") {
-              setAttendeeStaleOnly(false);
-            }
-            setAttendeePage(1);
-          }}
-          onToggleStaleOnly={() => {
-            const next = !(attendeeStatus === "pending" && attendeeStaleOnly);
-            if (next) {
-              setAttendeeStatus("pending");
-            }
-            setAttendeeStaleOnly(next);
-            setAttendeePage(1);
-          }}
-          onSortChange={(sort) => {
-            setAttendeeSort(sort);
-            setAttendeePage(1);
-          }}
-          onCsvIncludeChange={setCsvInclude}
-          onExportRosterCsv={() => void handleExportRosterCsv()}
-          onPageChange={setAttendeePage}
-          onBatchRefresh={refreshAfterBatchReview}
-        />
-      ) : null}
-      {activeTab === "agenda" ? <AdminEventAgendaTab event={event} /> : null}
-      {activeTab === "submissions" ? (
-        <AdminEventSubmissionsTab
-          event={event}
-          submissions={submissions}
-          subsLoading={subsLoading}
-          onPageChange={setSubPage}
-        />
-      ) : null}
-      {activeTab === "notifications" ? (
-        <div className="ui-flex ui-flex-col ui-gap-6">
-          <AdminEventNotificationsTab
-            event={event}
-            notifSummary={notifSummary}
-            onOpenManualEmail={() => setManualEmailOpen(true)}
+        {activeTab === "attendees" ? (
+          <div className="grid gap-2">
+            {model.user?.role === "admin" && event.status !== "draft" ? (
+              <details className="rounded-md border border-solid border-border-hairline bg-surface-base">
+                <summary className="min-h-control-sm cursor-pointer px-3 py-2 text-sm font-medium">
+                  {event.status === "published" ? "Curated registration" : "Participation restrictions"}
+                </summary>
+                <CuratedRegistrationControls
+                  key={event.id}
+                  eventId={event.id}
+                  eventStatus={event.status}
+                  startsAt={event.starts_at}
+                  onUpdated={() => Promise.all([loadEvent(), loadAttendees()]).then(() => undefined)}
+                />
+              </details>
+            ) : null}
+            <AdminEventAttendeesTab
+              event={event}
+              attendees={attendees}
+              attendeesLoading={attendeesLoading}
+              attendeeStatus={attendeeStatus}
+              attendeeStaleOnly={attendeeStaleOnly}
+              stalePendingCount={stalePendingCount}
+              attendeeSearchInput={attendeeSearchInput}
+              attendeeSort={attendeeSort}
+              csvInclude={csvInclude}
+              exportingCsv={exportingCsv}
+              generalRegisteredCount={
+                event.registered_count ?? 0
+              }
+              onSearchInputChange={setAttendeeSearchInput}
+              onStatusChange={(status) => {
+                setAttendeeStatus(status);
+                if (status !== "pending") {
+                  setAttendeeStaleOnly(false);
+                }
+                setAttendeePage(1);
+              }}
+              onToggleStaleOnly={() => {
+                const next = !(attendeeStatus === "pending" && attendeeStaleOnly);
+                if (next) {
+                  setAttendeeStatus("pending");
+                }
+                setAttendeeStaleOnly(next);
+                setAttendeePage(1);
+              }}
+              onSortChange={(sort) => {
+                setAttendeeSort(sort);
+                setAttendeePage(1);
+              }}
+              onCsvIncludeChange={setCsvInclude}
+              onExportRosterCsv={() => void handleExportRosterCsv()}
+              onPageChange={setAttendeePage}
+              onBatchRefresh={refreshAfterBatchReview}
+            />
+          </div>
+        ) : null}
+        {activeTab === "agenda" ? <AdminEventAgendaTab event={event} /> : null}
+        {activeTab === "submissions" ? (
+          <div className="ui-flex-col ui-gap-3">
+            <Button asChild variant="outline" size="sm" className="self-start">
+              <Link to={`/admin/review?event_id=${encodeURIComponent(event.id)}`}>
+                Open speaker review queue
+              </Link>
+            </Button>
+            <AdminEventSubmissionsTab
+              event={event}
+              submissions={submissions}
+              subsLoading={subsLoading}
+              onPageChange={setSubPage}
+            />
+          </div>
+        ) : null}
+        {activeTab === "notifications" ? (
+          <div className="ui-flex ui-flex-col ui-gap-6">
+            <AdminEventNotificationsTab
+              event={event}
+              notifSummary={notifSummary}
+              onOpenManualEmail={() => setManualEmailOpen(true)}
+            />
+            <AdminEventAnnouncementsSection event={event} />
+          </div>
+        ) : null}
+        {activeTab === "feedback" ? (
+          <AdminEventFeedbackTab eventId={event.id} eventStatus={event.status} />
+        ) : null}
+        {activeTab === "recap" ? (
+          <AdminEventRecapTab key={event.id} event={event} onUpdated={() => void loadEvent()} />
+        ) : null}
+        {activeTab === "live" ? (
+          <AdminEventLiveOpsTab
+            key={event.id}
+            eventId={event.id}
+            showTelemetry={event.status === "published" && Date.parse(event.ends_at) > nowMs}
           />
-          <AdminEventAnnouncementsSection event={event} />
-        </div>
-      ) : null}
-      {activeTab === "feedback" ? (
-        <AdminEventFeedbackTab eventId={event.id} eventStatus={event.status} />
-      ) : null}
-      {activeTab === "recap" ? (
-        <AdminEventRecapTab key={event.id} event={event} onUpdated={() => void loadEvent()} />
-      ) : null}
-      {activeTab === "live" ? (
-        <AdminEventLiveOpsTab eventId={event.id} />
-      ) : null}
-      {activeTab === "intake" ? (
-        <AdminEventIntakeTab
-          key={event.id}
-          eventId={event.id}
-          eventStatus={event.status}
-          isGlobalAdmin={model.user?.role === "admin"}
-          onUpdated={() => void loadEvent()}
-        />
-      ) : null}
-      {activeTab === "staff" && model.user?.role === "admin" ? (
-        <AdminEventStaffTab eventId={event.id} />
-      ) : null}
+        ) : null}
+        {activeTab === "intake" ? (
+          <AdminEventIntakeTab
+            key={event.id}
+            eventId={event.id}
+            eventStatus={event.status}
+            isGlobalAdmin={model.user?.role === "admin"}
+            onUpdated={() => void loadEvent()}
+          />
+        ) : null}
+        {activeTab === "staff" && model.user?.role === "admin" ? (
+          <AdminEventStaffTab key={event.id} eventId={event.id} canAssign={event.status === "draft" || event.status === "published"} />
+        ) : null}
+      </section>
       <AdminEventLifecycleModals
         event={event}
         busyAction={busyAction}

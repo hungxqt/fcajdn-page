@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { EventBannerManager } from '../admin/EventBannerManager';
 import { EventBannerImage } from '../events/EventBannerImage';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
@@ -103,6 +104,90 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
     clearCsrfToken();
   });
 
+  it('opens the visually hidden, labelled input on click, Enter, and Space', async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <EventBannerManager
+          event={makeEvent({ banner: null, banner_version: '0' })}
+          onEventUpdated={vi.fn()}
+        />
+        <button type="button">Next control</button>
+      </>,
+    );
+
+    const chooser = screen.getByRole('button', { name: 'Click or drop an image to upload' });
+    const input = screen.getByLabelText('Choose cover image file');
+    const openPicker = vi.spyOn(input, 'click');
+    expect(input.closest('.sr-only')).toBeInTheDocument();
+    expect(input).toHaveAttribute('tabindex', '-1');
+    expect(chooser).toHaveAccessibleDescription(/JPEG, PNG, or WebP.*Up to 5 MiB.*320×180/);
+    expect(chooser).toHaveClass('h-auto!', 'border-dashed');
+    expect(chooser).toHaveAttribute('data-slot', 'button');
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+
+    await user.tab();
+    expect(chooser).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(openPicker).toHaveBeenCalledTimes(1);
+    await user.keyboard('[Space]');
+    expect(openPicker).toHaveBeenCalledTimes(2);
+    await user.click(chooser);
+    expect(openPicker).toHaveBeenCalledTimes(3);
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Next control' })).toHaveFocus();
+  });
+
+  it('validates dropped files and previews one valid image before upload', async () => {
+    const onUpdated = vi.fn();
+    render(
+      <EventBannerManager
+        event={makeEvent({ banner: null, banner_version: '0' })}
+        onEventUpdated={onUpdated}
+      />,
+    );
+    const chooser = screen.getByRole('button', { name: 'Click or drop an image to upload' });
+    const valid = new File(['image bytes'], 'cover.webp', { type: 'image/webp' });
+    const invalid = new File(['text bytes'], 'cover.txt', { type: 'text/plain' });
+
+    expect(fireEvent.dragOver(chooser, { dataTransfer: { types: ['Files'] } })).toBe(false);
+    expect(chooser).toHaveAttribute('data-dragging', 'true');
+    fireEvent.dragLeave(chooser);
+    expect(chooser).not.toHaveAttribute('data-dragging');
+
+    fireEvent.drop(chooser, { dataTransfer: { files: [valid, valid] } });
+    expect(await screen.findByText('Choose one cover image at a time.')).toBeInTheDocument();
+    fireEvent.drop(chooser, { dataTransfer: { files: [invalid] } });
+    expect(await screen.findByText(/Only JPEG, PNG, or WebP image files are accepted/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Choose cover image file')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.queryByRole('button', { name: 'Upload cover image' })).not.toBeInTheDocument();
+
+    expect(fireEvent.drop(chooser, { dataTransfer: { files: [valid] } })).toBe(false);
+    const preview = await screen.findByRole('img', { name: 'Preview of the new cover image for Rust Summit Hanoi' });
+    expect(preview.parentElement).toHaveClass('event-banner-frame');
+    expect(URL.createObjectURL).toHaveBeenCalledWith(valid);
+    expect(screen.getByRole('button', { name: 'Upload cover image' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Choose another image' })).toBe(chooser);
+    expect(onUpdated).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    expect(chooser).toHaveAccessibleName('Click or drop an image to upload');
+  });
+
+  it('shows the saved 16:9 cover with Replace and Remove actions', async () => {
+    const user = userEvent.setup();
+    render(<EventBannerManager event={makeEvent()} onEventUpdated={vi.fn()} />);
+
+    const preview = screen.getByRole('img', { name: 'Cover image for Rust Summit Hanoi' });
+    expect(preview.parentElement).toHaveClass('aspect-video');
+    expect(screen.queryByRole('button', { name: 'Click or drop an image to upload' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove cover image' })).toBeEnabled();
+    const openPicker = vi.spyOn(screen.getByLabelText('Choose cover image file'), 'click');
+    await user.click(screen.getByRole('button', { name: 'Replace cover image' }));
+    expect(openPicker).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects unsupported file types, > 5 MiB files, and images smaller than 320x180', async () => {
     const onUpdated = vi.fn();
     render(<EventBannerManager event={makeEvent({ banner: null, banner_version: '0' })} onEventUpdated={onUpdated} />);
@@ -183,6 +268,8 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
 
     const uploadBtn = await screen.findByRole('button', { name: 'Upload cover image' });
     fireEvent.click(uploadBtn);
+    expect(uploadBtn).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByLabelText('Choose cover image file')).toBeDisabled();
 
     expect(await screen.findByText(/The service is temporarily unavailable/)).toBeInTheDocument();
 
@@ -245,7 +332,7 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
     const onUpdated = vi.fn();
     const { rerender } = render(<EventBannerManager event={makeEvent()} onEventUpdated={onUpdated} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete cover image' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove cover image' }));
     expect(await screen.findByText(/The event cover was updated elsewhere/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Refresh version' }));
@@ -254,12 +341,15 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
     });
 
     rerender(<EventBannerManager event={refreshedEvent} onEventUpdated={onUpdated} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Delete cover image' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove cover image' }));
 
     await waitFor(() => {
       expect(onUpdated).toHaveBeenCalledWith(deletedEvent);
     });
     expect(requests.some((r) => r.method === 'DELETE' && r.ifMatch === '"banner-5"')).toBe(true);
+    rerender(<EventBannerManager event={deletedEvent} onEventUpdated={onUpdated} />);
+    expect(screen.getByRole('button', { name: 'Click or drop an image to upload' })).toBeEnabled();
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
   });
 
   it('EventBannerImage fetches draft banners with credentials: "include" and sets fetchPriority on hero', async () => {

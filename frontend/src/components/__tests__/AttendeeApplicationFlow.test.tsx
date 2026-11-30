@@ -640,10 +640,10 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
         </Routes>
       </MemoryRouter>,
     );
-    expect(await screen.findByText('Pending applications')).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: 'Pending review (3)' })).toBeInTheDocument();
+    expect(screen.queryByText('Pending applications')).not.toBeInTheDocument();
     expect(screen.getByText('49 / 50')).toBeInTheDocument();
     expect(screen.getByText('target')).toBeInTheDocument();
-    expect(screen.getByText('Pending review (3)')).toBeInTheDocument();
     eventDetail.unmount();
 
     // 2. AdminRegistrationsQueuePage with own_application

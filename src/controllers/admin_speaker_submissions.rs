@@ -47,6 +47,8 @@ use crate::{
 pub struct AdminSubmissionsQuery {
     pub event_id: Option<String>,
     pub status: Option<String>,
+    #[serde(default)]
+    pub reviewable: bool,
     #[serde(default, deserialize_with = "single_line_opt")]
     #[validate(length(
         min = 2,
@@ -225,6 +227,7 @@ async fn index(
         AdminSubmissionsFilter {
             event_id: query.event_id,
             status: query.status,
+            reviewable: query.reviewable,
             sort: query.sort,
             q: query.q,
         },

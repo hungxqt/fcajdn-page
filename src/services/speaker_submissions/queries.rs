@@ -245,6 +245,7 @@ pub async fn list_mine(
 pub struct AdminSubmissionsFilter {
     pub event_id: Option<String>,
     pub status: Option<String>,
+    pub reviewable: bool,
     pub sort: Option<String>,
     pub q: Option<String>,
 }
@@ -275,10 +276,13 @@ pub async fn admin_list(
         SubmissionRelation::EventParticipations.def(),
     );
 
+    if filter.reviewable || filter.q.is_some() {
+        select = select.join(JoinType::InnerJoin, ParticipationRelation::Events.def());
+    }
+
     if let Some(q) = filter.q.as_deref() {
         let search_cond = speaker_submissions_model::Model::vn_search_condition(q)?;
         select = select
-            .join(JoinType::InnerJoin, ParticipationRelation::Events.def())
             .join(JoinType::InnerJoin, ParticipationRelation::Users.def())
             .filter(search_cond);
     }
@@ -294,6 +298,15 @@ pub async fn admin_list(
 
     if let Some(status) = filter.status {
         select = select.filter(event_participations::Column::Status.eq(status));
+    }
+
+    if filter.reviewable {
+        select = select
+            .filter(event_participations::Column::Status.is_in([
+                SpeakerParticipationStatus::Pending.as_str(),
+                SpeakerParticipationStatus::RevisionRequested.as_str(),
+            ]))
+            .filter(events::Column::Status.eq(EventStatus::Published.as_str()));
     }
 
     let select = match filter.sort.as_deref() {

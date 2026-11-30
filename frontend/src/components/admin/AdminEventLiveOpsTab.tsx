@@ -1,3 +1,4 @@
+import { EventPersonName } from "../../pages/admin/event-detail/EventListRow";
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Activity, Eye, EyeOff, Map, Pin, Plus, Trash2 } from 'lucide-react';
 import { Alert } from '../ui/Alert';
@@ -35,7 +36,7 @@ const EMPTY_ZONE = (idx: number): VenueMapZone => ({
   color_token: 'brand',
 });
 
-export function AdminEventLiveOpsTab({ eventId }: { eventId: string }) {
+export function AdminEventLiveOpsTab({ eventId, showTelemetry = true }: { eventId: string; showTelemetry?: boolean }) {
   const [live, setLive] = useState<AdminLiveEventAnalyticsView | null>(null);
   const [questions, setQuestions] = useState<EventQuestionView[]>([]);
   const [loading, setLoading] = useState(true);
@@ -55,15 +56,19 @@ export function AdminEventLiveOpsTab({ eventId }: { eventId: string }) {
     setLoading(true);
     setError(null);
     try {
+      const showLoadError = (err: unknown) => {
+        if (!signal?.aborted) setError(getFriendlyErrorMessage(err));
+        return null;
+      };
       const [liveRes, qRes] = await Promise.all([
-        getAdminLiveEventAnalytics(eventId, signal),
-        listEventQuestions(eventId, { include_hidden: true, signal }),
+        showTelemetry ? getAdminLiveEventAnalytics(eventId, signal).catch(showLoadError) : Promise.resolve(null),
+        listEventQuestions(eventId, { include_hidden: true, signal }).catch(showLoadError),
       ]);
       if (signal?.aborted) return;
       setLive(liveRes && typeof liveRes === 'object' && 'active_presence_count' in liveRes ? liveRes : null);
       setQuestions(Array.isArray(qRes?.data) ? qRes.data : []);
       const mapRes = await getEventVenueMap(eventId, signal).catch(() => null);
-      if (mapRes && Array.isArray(mapRes.zones)) {
+      if (!signal?.aborted && mapRes && Array.isArray(mapRes.zones)) {
         setHasExistingMap(true);
         setMapTitle(mapRes.title);
         setMapWidth(String(mapRes.width));
@@ -77,7 +82,7 @@ export function AdminEventLiveOpsTab({ eventId }: { eventId: string }) {
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [eventId]);
+  }, [eventId, showTelemetry]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -147,7 +152,7 @@ export function AdminEventLiveOpsTab({ eventId }: { eventId: string }) {
 
       {/* F45 Real-Time Live Event Analytics */}
       {live ? (
-        <Card>
+        <Card compact>
           <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 mb-4">
             <h2 className="section-title m-0 flex items-center gap-2">
               <Activity className="size-5" aria-hidden="true" />
@@ -157,13 +162,7 @@ export function AdminEventLiveOpsTab({ eventId }: { eventId: string }) {
               Refresh metrics
             </Button>
           </div>
-          <div className="grid grid-cols-2 ui-gap-3 wrap-anywhere sm:grid-cols-4">
-            <ui-card variant="muted">
-              <div className="text-xs text-text-muted">Checked in</div>
-              <div className="mt-1 text-xl font-semibold tabular-nums">
-                {live.checked_in_count} / {live.registered_count} ({live.check_in_rate_pct}%)
-              </div>
-            </ui-card>
+          <div className="grid grid-cols-2 ui-gap-3 wrap-anywhere sm:grid-cols-3">
             <ui-card variant="muted">
               <div className="text-xs text-text-muted">Live viewers</div>
               <div className="mt-1 text-xl font-semibold tabular-nums">
@@ -185,12 +184,12 @@ export function AdminEventLiveOpsTab({ eventId }: { eventId: string }) {
       ) : null}
 
       {/* F32 Q&A Moderation Queue */}
-      <Card>
+      <Card compact>
         <h2 className="section-title mb-3">Q&amp;A moderation ({questions.length})</h2>
         {questions.length === 0 ? (
           <p className="ui-m-0 text-sm text-text-muted">No Q&amp;A questions submitted yet.</p>
         ) : (
-          <div className="ui-flex ui-flex-col ui-gap-3">
+          <div role="region" aria-label="Q&A questions" tabIndex={0} className="grid max-h-112 gap-2 overflow-y-auto p-1">
             {questions.map((q) => (
               <Card compact key={q.id}>
                 <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-3">
@@ -201,10 +200,15 @@ export function AdminEventLiveOpsTab({ eventId }: { eventId: string }) {
                       {q.is_anonymous ? <Badge tone="neutral">Posted anonymously</Badge> : null}
                       <span className="text-xs font-mono tabular-nums">{q.upvote_count} upvotes</span>
                     </div>
-                    <p className="ui-m-0 mt-2 text-text-strong">{q.body}</p>
-                    <p className="ui-m-0 mt-1 text-xs text-text-subtle">
-                      Author: {q.author.name} · {formatEventDateTime(q.created_at)}
-                    </p>
+                    <details className="group min-w-0 text-sm">
+                      <summary className="min-h-control-sm cursor-pointer py-1">
+                        <span className="inline-block max-w-11/12 truncate align-middle group-open:overflow-visible group-open:text-clip group-open:whitespace-pre-wrap group-open:wrap-anywhere" title={q.body}>{q.body}</span>
+                      </summary>
+                    </details>
+                    <div className="ui-m-0 flex min-w-0 flex-wrap gap-x-2 text-xs text-text-subtle">
+                      <EventPersonName id={q.author.id} name={q.author.name} />
+                      <span>{formatEventDateTime(q.created_at)}</span>
+                    </div>
                   </div>
                   <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
                     <Button
@@ -243,7 +247,7 @@ export function AdminEventLiveOpsTab({ eventId }: { eventId: string }) {
       </Card>
 
       {/* F43 Venue Map Builder */}
-      <Card>
+      <Card compact>
         <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 mb-3">
           <h2 className="section-title m-0 flex items-center gap-2">
             <Map className="size-5" aria-hidden="true" />
@@ -299,6 +303,7 @@ export function AdminEventLiveOpsTab({ eventId }: { eventId: string }) {
             </Button>
           </div>
 
+          <div role="region" aria-label="Venue map zones" tabIndex={0} className="grid max-h-80 gap-2 overflow-y-auto p-1">
           {zones.map((zone, index) => (
             <Card compact key={`${zone.id}-${index}`} className="grid grid-cols-1 ui-gap-2 sm:grid-cols-6 items-end">
               <TextInput
@@ -385,6 +390,7 @@ export function AdminEventLiveOpsTab({ eventId }: { eventId: string }) {
               </Button>
             </Card>
           ))}
+          </div>
 
           <div className="ui-flex justify-end">
             <Button type="submit" loading={savingMap}>Save venue map</Button>

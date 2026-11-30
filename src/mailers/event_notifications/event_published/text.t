@@ -7,7 +7,9 @@ When
 
 Where
 {{ event.location_label }}{% if event.venue_name %}
-{{ event.venue_name }}{% endif %}
+{{ event.venue_name }}{% endif %}{% if event.venue_address %}
+{{ event.venue_address }}{% endif %}{% if event.venue_maps_url %}
+Map: {{ event.venue_maps_url }}{% endif %}
 
 See the details and register here:
 {{ event_url }}

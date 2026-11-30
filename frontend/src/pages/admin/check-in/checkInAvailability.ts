@@ -1,4 +1,3 @@
-import { formatEventDateTime } from '../../../lib/format';
 import { computeCheckInWindowBounds } from '../../../lib/tickets';
 import type { EventSummaryView } from '../../../types/api';
 
@@ -6,49 +5,20 @@ export function describeEventAdmissionAvailability(
   event: Pick<EventSummaryView, 'status' | 'starts_at' | 'ends_at'>,
 ): {
   hardBlocked: boolean;
+  canDownloadPack: boolean;
   notice: string | null;
 } {
-  if (event.status === 'draft') {
-    return {
-      hardBlocked: true,
-      notice: 'Event is a draft. Check-in is not open yet.',
-    };
-  }
-  if (event.status === 'cancelled') {
-    return {
-      hardBlocked: true,
-      notice:
-        'Event was canceled. New check-ins are not possible.' +
-        ' Check-in history is kept below.',
-    };
-  }
-  if (event.status === 'completed') {
-    return {
-      hardBlocked: true,
-      notice:
-        'Event has ended. Check-in is closed.' +
-        ' You can still review the check-in history.',
-    };
-  }
+  if (event.status === 'draft') return { hardBlocked: true, canDownloadPack: false, notice: 'Event is a draft.' };
+  if (event.status === 'cancelled') return { hardBlocked: true, canDownloadPack: false, notice: 'Event was canceled.' };
+  if (event.status === 'completed') return { hardBlocked: true, canDownloadPack: false, notice: 'Event has ended. Check-in is closed.' };
 
   const { opensAtIso, closesAtIso } = computeCheckInWindowBounds(event.starts_at, event.ends_at);
   const nowMs = Date.now();
-  if (opensAtIso && nowMs < new Date(opensAtIso).getTime()) {
-    return {
-      hardBlocked: false,
-      notice:
-        `Check-in is scheduled to open at ${formatEventDateTime(opensAtIso)}` +
-        ' (2 hours before the start). The server checks against UTC.',
-    };
+  if (opensAtIso && nowMs < Date.parse(opensAtIso)) {
+    return { hardBlocked: true, canDownloadPack: true, notice: 'Check-in has not opened yet.' };
   }
-  if (closesAtIso && nowMs >= new Date(closesAtIso).getTime()) {
-    return {
-      hardBlocked: false,
-      notice:
-        `The check-in window ended at ${formatEventDateTime(closesAtIso)}.` +
-        ' The server will reject new check-ins.',
-    };
+  if (closesAtIso && nowMs >= Date.parse(closesAtIso)) {
+    return { hardBlocked: true, canDownloadPack: false, notice: 'The check-in window has closed.' };
   }
-  return { hardBlocked: false, notice: null };
+  return { hardBlocked: false, canDownloadPack: true, notice: null };
 }
-

@@ -3,4 +3,4 @@
 /**
  * Per-session rating breakdown inside `AdminEventFeedbackSummaryView` (`API-82`).
  */
-export type AdminSessionFeedbackStatsView = { submission_id: string, topic_title: string, speaker_name: string, rating_count: number, average_rating: number | null, };
+export type AdminSessionFeedbackStatsView = { submission_id: string, topic_title: string, speaker_name: string, speaker_profile_id?: string, rating_count: number, average_rating: number | null, };

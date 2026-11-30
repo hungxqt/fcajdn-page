@@ -7,7 +7,7 @@ import { Badge, Card } from '../../components/ui/Card';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
 import { Input } from '../../components/ui/Input';
 import { NativeSelect } from '../../components/ui/NativeSelect';
-import { Pagination } from '../../components/ui/Pagination';
+import { PaginatedList } from '../../components/ui/PaginatedList';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { displayDayInVietnamTime } from '../../lib/format';
@@ -155,63 +155,64 @@ export function AdminParticipationTrackingPage() {
           Include people without issues
         </label>
       </Card>
-      {error ? (
-        <Alert tone="destructive">{error}</Alert>
-      ) : loading && !result ? (
-        <LoadingState label="Loading participation history..." />
-      ) : rows.length === 0 ? (
-        <EmptyState title={includeWithoutIssues ? 'No people found' : 'No one has cancellations, revokes or no-shows.'}
-          description={hasMinSearchTermLength(query) || includeWithoutIssues ? 'Try another name or email.' : undefined}
-          action={!includeWithoutIssues ? (
-            <Button size="lg" variant="outline" onClick={() => changeIssueFilter(true)}>Include everyone</Button>
-          ) : undefined}
-        />
-      ) : mobile ? (
-        <div className="grid gap-2" aria-busy={loading}>
-          {rows.map((row) => (
-            <article key={row.id} className="min-w-0 rounded-md border border-solid border-border-hairline bg-surface-base p-3">
-              <h2 className="m-0 truncate text-sm font-semibold text-text-strong" title={row.name}>{row.name}</h2>
-              <div className="truncate text-xs text-text-muted" title={row.email}>{row.email}</div>
-              <dl className="my-2 grid grid-cols-3 gap-2 border-y border-border-hairline py-2">
-                {METRICS.map(([key, label]) => (
-                  <div key={key}>
-                    <dt className="text-xs leading-tight text-text-muted">{label}</dt>
-                    <dd className="m-0 text-sm"><TrackingCount value={row[key]} /></dd>
-                  </div>
-                ))}
-              </dl>
-              <TrackingHistory row={row} />
-            </article>
-          ))}
-        </div>
-      ) : (
-        <AdminTableRegion label="Participation history">
-          <table className="w-full table-fixed border-collapse text-left text-sm" aria-busy={loading}>
-            <thead>
-              <tr className="border-b border-border-hairline">
-                <th scope="col" className="w-1/4 p-2">Person</th>
-                <th scope="col" className="w-28 p-2">{METRICS[0][1]}</th>
-                <th scope="col" className="w-20 p-2">{METRICS[1][1]}</th>
-                <th scope="col" className="w-20 p-2">{METRICS[2][1]}</th>
-                <th scope="col" className="p-2">Participation history</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={row.id} className="border-b border-border-hairline align-top last:border-0">
-                  <th scope="row" className="p-2">
-                    <div className="truncate" title={row.name}>{row.name}</div>
-                    <div className="truncate font-normal text-text-muted" title={row.email}>{row.email}</div>
-                  </th>
-                  {METRICS.map(([key]) => <td key={key} className="p-2"><TrackingCount value={row[key]} /></td>)}
-                  <td className="p-2"><TrackingHistory row={row} /></td>
+      <PaginatedList meta={!error ? result?.meta : undefined} onPageChange={setPage} buttonSize={mobile ? 'lg' : 'sm'}>
+        {error ? (
+          <Alert tone="destructive">{error}</Alert>
+        ) : loading && !result ? (
+          <LoadingState label="Loading participation history..." />
+        ) : rows.length === 0 ? (
+          <EmptyState title={includeWithoutIssues ? 'No people found' : 'No one has cancellations, revokes or no-shows.'}
+            description={hasMinSearchTermLength(query) || includeWithoutIssues ? 'Try another name or email.' : undefined}
+            action={!includeWithoutIssues ? (
+              <Button size="lg" variant="outline" onClick={() => changeIssueFilter(true)}>Include everyone</Button>
+            ) : undefined}
+          />
+        ) : mobile ? (
+          <div className="grid gap-2" aria-busy={loading}>
+            {rows.map((row) => (
+              <article key={row.id} className="min-w-0 rounded-md border border-solid border-border-hairline bg-surface-base p-3">
+                <h2 className="m-0 truncate text-sm font-semibold text-text-strong" title={row.name}>{row.name}</h2>
+                <div className="truncate text-xs text-text-muted" title={row.email}>{row.email}</div>
+                <dl className="my-2 grid grid-cols-3 gap-2 border-y border-border-hairline py-2">
+                  {METRICS.map(([key, label]) => (
+                    <div key={key}>
+                      <dt className="text-xs leading-tight text-text-muted">{label}</dt>
+                      <dd className="m-0 text-sm"><TrackingCount value={row[key]} /></dd>
+                    </div>
+                  ))}
+                </dl>
+                <TrackingHistory row={row} />
+              </article>
+            ))}
+          </div>
+        ) : (
+          <AdminTableRegion label="Participation history">
+            <table className="w-full table-fixed border-collapse text-left text-sm" aria-busy={loading}>
+              <thead>
+                <tr className="border-b border-border-hairline">
+                  <th scope="col" className="w-1/4 p-2">Person</th>
+                  <th scope="col" className="w-28 p-2">{METRICS[0][1]}</th>
+                  <th scope="col" className="w-20 p-2">{METRICS[1][1]}</th>
+                  <th scope="col" className="w-20 p-2">{METRICS[2][1]}</th>
+                  <th scope="col" className="p-2">Participation history</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </AdminTableRegion>
-      )}
-      {result && !error ? <Pagination meta={result.meta} onPageChange={setPage} buttonSize={mobile ? 'lg' : 'sm'} /> : null}
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.id} className="border-b border-border-hairline align-top last:border-0">
+                    <th scope="row" className="p-2">
+                      <div className="truncate" title={row.name}>{row.name}</div>
+                      <div className="truncate font-normal text-text-muted" title={row.email}>{row.email}</div>
+                    </th>
+                    {METRICS.map(([key]) => <td key={key} className="p-2"><TrackingCount value={row[key]} /></td>)}
+                    <td className="p-2"><TrackingHistory row={row} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </AdminTableRegion>
+        )}
+      </PaginatedList>
     </AdminPage>
   );
 }

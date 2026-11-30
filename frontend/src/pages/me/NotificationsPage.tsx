@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bell, Check, CheckCheck, ExternalLink } from 'lucide-react';
+import { Check, CheckCheck, ExternalLink } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { emitNotificationsChanged } from '../../lib/notificationEvents';
 import { AccountFrame } from '../../components/me/AccountFrame';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
-import { Badge, Card } from '../../components/ui/Card';
+import { Badge } from '../../components/ui/Card';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
-import { Pagination } from '../../components/ui/Pagination';
+import { PaginatedList } from '../../components/ui/PaginatedList';
 import { Toggle } from '../../components/ui/Toggle';
 import {
   listMyNotifications,
@@ -196,64 +196,61 @@ export function NotificationsPage() {
             }
           />
         ) : (
-          <div className="ui-flex ui-flex-col ui-gap-3">
-            {result.data.map((item) => {
-              const target = safeTargetPath(item.target_path);
-              return (
-                <Card
-                  key={item.id}
-                  className={item.read ? undefined : 'border-border-focus'}
-                >
-                  <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-3">
-                    <div className="min-w-0 ui-flex-1">
-                      <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-                        <Bell className="size-4 shrink-0 text-text-muted" aria-hidden="true" />
-                        <h2 className="ui-m-0 text-base font-semibold text-text-strong">
-                          {item.title}
-                        </h2>
-                        {!item.read ? <Badge tone="ink">Unread</Badge> : null}
+          <PaginatedList meta={result.meta} onPageChange={setPage}>
+            <ul role="list" aria-label="Notifications" className="ui-m-0 list-none rounded-md border border-solid border-border-hairline bg-surface-base p-0">
+              {result.data.map((item) => {
+                const target = safeTargetPath(item.target_path);
+                return (
+                  <li key={item.id} className="border-x-0 border-t-0 border-b border-solid border-border-hairline px-4 py-3 last:border-b-0">
+                    <div className="ui-flex ui-flex-col ui-gap-2 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="min-w-0 ui-flex-1">
+                        <div className="ui-flex ui-flex-wrap ui-items-baseline ui-gap-2">
+                          <h2 className="ui-m-0 min-w-0 wrap-anywhere text-base font-semibold text-text-strong">
+                            {item.title}
+                          </h2>
+                          {!item.read ? <Badge tone="ink">Unread</Badge> : null}
+                          <time dateTime={item.created_at} className="text-xs text-text-subtle tabular-nums">
+                            {formatEventDateTime(item.created_at)}
+                          </time>
+                        </div>
+                        <p className="ui-m-0 pt-1 wrap-anywhere text-sm text-text-default">{item.body}</p>
                       </div>
-                      <p className="ui-m-0 ui-mt-2 text-sm text-text-default">{item.body}</p>
-                      <p className="ui-m-0 ui-mt-2 font-mono text-xs text-text-subtle">
-                        {formatEventDateTime(item.created_at)}
-                      </p>
+                      <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+                        {!item.read ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            loading={markingId === item.id}
+                            onClick={() => void handleMarkRead(item)}
+                          >
+                            <Check className="size-4" aria-hidden="true" />
+                            Mark read
+                          </Button>
+                        ) : null}
+                        {target ? (
+                          <Button
+                            asChild
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => {
+                              if (!item.read) {
+                                void handleMarkRead(item);
+                              }
+                            }}
+                          >
+                            <Link to={target}>
+                              Open
+                              <ExternalLink className="size-3.5" aria-hidden="true" />
+                            </Link>
+                          </Button>
+                        ) : null}
+                      </div>
                     </div>
-                    <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-                      {!item.read ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          loading={markingId === item.id}
-                          onClick={() => void handleMarkRead(item)}
-                        >
-                          <Check className="size-4" aria-hidden="true" />
-                          Mark read
-                        </Button>
-                      ) : null}
-                      {target ? (
-                        <Button
-                          asChild
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => {
-                            if (!item.read) {
-                              void handleMarkRead(item);
-                            }
-                          }}
-                        >
-                          <Link to={target}>
-                            Open
-                            <ExternalLink className="size-3.5" aria-hidden="true" />
-                          </Link>
-                        </Button>
-                      ) : null}
-                    </div>
-                  </div>
-                </Card>
-              );
-            })}
-            <Pagination meta={result.meta} onPageChange={setPage} />
-          </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </PaginatedList>
         )}
       </div>
     </AccountFrame>

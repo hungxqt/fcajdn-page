@@ -9,7 +9,8 @@ Ends: {{ event.ends_at_local }}
 Where
 {{ event.location_label }}{% if event.venue_name %}
 {{ event.venue_name }}{% endif %}{% if event.venue_address %}
-{{ event.venue_address }}{% endif %}
+{{ event.venue_address }}{% endif %}{% if event.venue_maps_url %}
+Map: {{ event.venue_maps_url }}{% endif %}
 
 Your ticket
 {% if qr_cid %}Your QR check-in code is embedded inline in the HTML version of this email. Show it at check-in without signing in, or provide your Ticket ID below:

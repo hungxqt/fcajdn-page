@@ -278,6 +278,7 @@ describe('Finding 27: Knowledge Hub & Verifiable Certificates UI', () => {
     expect(await screen.findByRole('heading', { name: /Certificate of Attendance/i })).toBeInTheDocument();
     expect(screen.getByText('An Tran')).toBeInTheDocument();
     expect(screen.getByText('FCAJ-1234-ABCD-5678-EFGH')).toBeInTheDocument();
+    expect(screen.getByText('FCAJ-1234-ABCD-5678-EFGH').closest('dl')).toHaveClass('border-t', 'border-x-0', 'border-b-0');
     ownerView.unmount();
 
     clearCsrfToken();
@@ -290,6 +291,7 @@ describe('Finding 27: Knowledge Hub & Verifiable Certificates UI', () => {
     );
 
     expect(await screen.findByText(/Verified certificate/i)).toBeInTheDocument();
+    expect(screen.getByText('An Tran').closest('dl')).toHaveClass('border-t', 'border-x-0', 'border-b-0');
     expect(screen.getByText('An Tran')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Autumn Tech Summit/i })).toHaveAttribute(
       'href',

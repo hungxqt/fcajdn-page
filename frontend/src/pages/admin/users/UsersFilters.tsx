@@ -26,11 +26,11 @@ export function UsersFilters({ model }: { model: AdminUsersModel }) {
     setPage,
   } = model;
   return (
-    <AdminFilterBar gridClassName="xl:grid-cols-5">
+    <AdminFilterBar gridClassName="grid-cols-2 xl:grid-cols-5">
       <AdminFilterField
         label="Search"
         htmlFor="admin-users-search"
-        className="md:col-span-2 xl:col-span-1"
+        className="col-span-2 xl:col-span-1"
       >
         <Input
           id="admin-users-search"

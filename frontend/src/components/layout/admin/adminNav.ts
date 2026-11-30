@@ -143,11 +143,11 @@ export function activeAdminPath(pathname: string): string | null {
 }
 
 export type EventSubNavKey =
-  | 'overview'
+  | 'event-details'
   | 'registrations'
   | 'check-in'
-  | 'submissions'
-  | 'email';
+  | 'proposal-review'
+  | 'email-log';
 
 export function getEventIdFromLocation(pathname: string, search: string): string | null {
   const eventPathMatch = /^\/admin\/events\/([^/]+)(?:\/edit)?\/?$/.exec(pathname);
@@ -163,20 +163,11 @@ export function getEventIdFromLocation(pathname: string, search: string): string
 }
 
 export function getEventSubNavKey(pathname: string): EventSubNavKey | null {
-  if (/^\/admin\/events\/[^/]+(?:\/edit)?\/?$/.test(pathname)) return 'overview';
-  if (pathname === '/admin/registrations' || pathname.startsWith('/admin/registrations/')) {
-    return 'registrations';
-  }
-  if (pathname === '/admin/check-in' || pathname.startsWith('/admin/check-in/')) return 'check-in';
-  if (
-    pathname === '/admin/review' ||
-    pathname.startsWith('/admin/review/') ||
-    pathname.startsWith('/admin/submissions/')
-  ) {
-    return 'submissions';
-  }
-  if (pathname === '/admin/notifications' || pathname.startsWith('/admin/notifications/')) {
-    return 'email';
-  }
+  const path = pathname.replace(/\/$/, '');
+  if (/^\/admin\/events\/(?!new$)[^/]+$/.test(path)) return 'event-details';
+  if (path === '/admin/registrations') return 'registrations';
+  if (path === '/admin/check-in') return 'check-in';
+  if (path === '/admin/review') return 'proposal-review';
+  if (path === '/admin/notifications') return 'email-log';
   return null;
 }

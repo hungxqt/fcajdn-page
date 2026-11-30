@@ -12,14 +12,15 @@ import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { TextInput, TextareaField } from '../ui/FormFields';
-import { Modal } from '../ui/Modal';
 import { StepUpModal } from './StepUpModal';
+import { useAccountFormDisclosure } from './accountFocus';
 
 export function DeactivateAccountSection() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
-  const [modalOpen, setModalOpen] = useState(false);
+  const { open: deactivateOpen, setOpen: setDeactivateOpen, triggerRef: deactivateTriggerRef, panelRef: deactivatePanelRef } =
+    useAccountFormDisclosure();
   const [currentPassword, setCurrentPassword] = useState('');
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -29,17 +30,13 @@ export function DeactivateAccountSection() {
 
   if (!user) return null;
 
-  const openModal = () => {
+  const closeForm = () => {
+    if (submitting) return;
     setErrorMsg(null);
     setFieldErrors({});
     setCurrentPassword('');
     setReason('');
-    setModalOpen(true);
-  };
-
-  const closeModal = () => {
-    if (submitting) return;
-    setModalOpen(false);
+    setDeactivateOpen(false);
   };
 
   const executeDeactivate = async (afterStepUp = false) => {
@@ -92,73 +89,80 @@ export function DeactivateAccountSection() {
   return (
     <>
       <Card id="deactivate-account" className="danger-zone-card">
-        <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div className="min-w-0">
-            <h2 className="section-title mb-0">Permanently deactivate account</h2>
-            <p className="text-sm text-muted mt-2 mb-0">
-              This action cannot be undone. When you deactivate your account:
-            </p>
-            <ul className="text-sm text-muted mt-2 mb-0 ps-7">
-              <li>All current sessions will be revoked, and you will not be able to sign in again.</li>
-              <li>Your upcoming event applications, registrations, and speaker proposals will be canceled.</li>
-              <li>The last active admin account cannot deactivate itself.</li>
-            </ul>
-          </div>
-          <Button type="button" variant="destructive-outline" onClick={openModal}>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h2 className="section-title mb-0">Permanently deactivate account</h2>
+          <Button
+            ref={deactivateTriggerRef}
+            type="button"
+            variant="destructive-outline"
+            disabled={submitting}
+            aria-expanded={deactivateOpen}
+            aria-controls="deactivate-account-form"
+            onClick={deactivateOpen ? closeForm : () => setDeactivateOpen(true)}
+          >
             Deactivate account
           </Button>
         </div>
-      </Card>
 
-      <Modal open={modalOpen} title="Confirm permanent account deactivation" onClose={closeModal}>
-        <form className="form-stack" onSubmit={handleSubmit} noValidate>
-          <Alert tone="destructive">
-            After confirmation, the account <strong>{user.email}</strong> will be permanently
-            deactivated, and your session will end immediately.
-          </Alert>
+        <div id="deactivate-account-form" ref={deactivatePanelRef} hidden={!deactivateOpen} className="pt-4">
+          <form className="form-stack" onSubmit={handleSubmit} noValidate>
+            <div>
+              <p className="text-sm text-muted m-0">
+                This action cannot be undone. When you deactivate your account:
+              </p>
+              <ul className="text-sm text-muted mt-2 mb-0 ps-7">
+                <li>All current sessions will be revoked, and you will not be able to sign in again.</li>
+                <li>Your upcoming event applications, registrations, and speaker proposals will be canceled.</li>
+                <li>The last active admin account cannot deactivate itself.</li>
+              </ul>
+            </div>
+            <Alert tone="destructive">
+              After confirmation, the account <strong>{user.email}</strong> will be permanently
+              deactivated, and your session will end immediately.
+            </Alert>
 
-          {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
+            {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
 
-          {user.has_password ? (
-            <TextInput
-              id="deactivate-current-password"
-              type="password"
-              autoComplete="current-password"
-              label="Current password"
-              required
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              error={fieldErrors.current_password}
+            {user.has_password ? (
+              <TextInput
+                id="deactivate-current-password"
+                type="password"
+                autoComplete="current-password"
+                label="Current password"
+                required
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                error={fieldErrors.current_password}
+              />
+            ) : null}
+
+            <TextareaField
+              id="deactivate-reason"
+              label="Reason for deactivation (optional)"
+              maxLength={500}
+              rows={3}
+              placeholder="For example: I no longer use this email address..."
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              error={fieldErrors.reason}
             />
-          ) : null}
 
-          <TextareaField
-            id="deactivate-reason"
-            label="Reason for deactivation (optional)"
-            maxLength={500}
-            rows={3}
-            placeholder="For example: I no longer use this email address..."
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            error={fieldErrors.reason}
-          />
-
-          <div className="flex items-center justify-end gap-2 flex-wrap mt-2">
-            <Button
-              type="button"
-              variant="secondary"
-              autoFocus
-              disabled={submitting}
-              onClick={closeModal}
-            >
-              Keep account
-            </Button>
-            <Button type="submit" variant="destructive" loading={submitting}>
-              Confirm deactivation
-            </Button>
-          </div>
-        </form>
-      </Modal>
+            <div className="flex items-center justify-end gap-2 flex-wrap mt-2">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={submitting}
+                onClick={closeForm}
+              >
+                Keep account
+              </Button>
+              <Button type="submit" variant="destructive" loading={submitting}>
+                Confirm deactivation
+              </Button>
+            </div>
+          </form>
+        </div>
+      </Card>
 
       {stepUpDetails ? (
         <StepUpModal

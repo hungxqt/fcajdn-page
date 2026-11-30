@@ -148,15 +148,18 @@ export function useAdminCheckIn() {
     };
   }, []);
 
-  // Debounce event search
+  // Reset pagination only when the applied search query changes.
   useEffect(() => {
+    const trimmed = searchInput.trim();
+    const query = trimmed.length >= 2 ? trimmed : '';
+    if (query === debouncedQuery) return;
+
     const timer = window.setTimeout(() => {
-      const trimmed = searchInput.trim();
-      setDebouncedQuery(trimmed.length >= 2 ? trimmed : '');
+      setDebouncedQuery(query);
       setEventsPage(1);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [searchInput]);
+  }, [debouncedQuery, searchInput]);
 
   // Load event list (global admins see all events; scoped staff see assigned events via API-121)
   useEffect(() => {
@@ -664,12 +667,33 @@ export function useAdminCheckIn() {
     if (restartCamera) setScannerRestartToken((token) => token + 1);
   }, [outcomesByEvent, selectedEventId]);
 
+  const [, setWindowRevision] = useState(0);
   const availability = selectedEvent
     ? describeEventAdmissionAvailability(selectedEvent)
-    : { hardBlocked: true, notice: null };
+    : { hardBlocked: true, canDownloadPack: false, notice: null };
   const windowBounds = selectedEvent
     ? computeCheckInWindowBounds(selectedEvent.starts_at, selectedEvent.ends_at)
     : { opensAtIso: null, closesAtIso: null };
+  const { opensAtIso, closesAtIso } = windowBounds;
+  const selectedStatus = selectedEvent?.status;
+  useEffect(() => {
+    if (selectedStatus !== 'published') return;
+    let timer: number | undefined;
+    const refreshAtBoundary = () => {
+      const now = Date.now();
+      const nextBoundary = [opensAtIso, closesAtIso]
+        .map((instant) => instant ? Date.parse(instant) : NaN)
+        .find((instant) => instant > now);
+      if (nextBoundary === undefined) return;
+      timer = window.setTimeout(() => {
+        setWindowRevision((revision) => revision + 1);
+        refreshAtBoundary();
+      }, Math.min(nextBoundary - now, 2_147_483_647));
+    };
+    refreshAtBoundary();
+    return () => window.clearTimeout(timer);
+  }, [opensAtIso, closesAtIso, selectedStatus]);
+
   const currentOutcome = selectedEventId ? (outcomesByEvent[selectedEventId] ?? null) : null;
 
   useEffect(() => {

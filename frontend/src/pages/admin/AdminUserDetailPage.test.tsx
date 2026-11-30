@@ -251,12 +251,17 @@ describe('AdminUserDetailPage characterization suite', () => {
     const disclosure = ownershipLog.closest('details');
     expect(disclosure).toBeInTheDocument();
     expect(disclosure).not.toHaveAttribute('open');
-    expect(screen.getByText('Account verification log').closest('details')).toBeNull();
+    expect(disclosure).toHaveClass('border-t', 'border-x-0', 'border-b-0');
+    const accountLog = screen.getByText('Account verification log');
+    expect(accountLog.closest('details')).toBeInTheDocument();
+    expect(accountLog.closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(accountLog);
+    expect(accountLog.closest('details')).toHaveAttribute('open');
     fireEvent.click(ownershipLog);
     expect(disclosure).toHaveAttribute('open');
     expect(within(disclosure!).getByText('No email ownership evidence has been recorded.')).toBeInTheDocument();
 
-    const triggerBtn = screen.getAllByRole('button', { name: /Verify account/i })[0];
+    const triggerBtn = screen.getByRole('button', { name: /Verify account/i });
     triggerBtn.focus();
     fireEvent.click(triggerBtn);
 
@@ -374,6 +379,11 @@ describe('AdminUserDetailPage characterization suite', () => {
       </MemoryRouter>,
     );
 
+    const roleSettings = await screen.findByText('Role & account status');
+    expect(roleSettings.closest('details')).toBeInTheDocument();
+    expect(roleSettings.closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(roleSettings);
+    expect(roleSettings.closest('details')).toHaveAttribute('open');
     const roleSelect = (await screen.findByLabelText(
       'Role for Nguyễn Minh Quân',
     )) as HTMLSelectElement;

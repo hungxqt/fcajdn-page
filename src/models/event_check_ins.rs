@@ -49,6 +49,7 @@ pub const CHECK_IN_DEFAULT_PAGE_SIZE: u64 = 20;
 #[derive(FromQueryResult)]
 pub struct CheckInGuestRow {
     pub id: Uuid,
+    pub user_pid: Uuid,
     pub name: String,
     pub email: String,
     pub participation_type: String,
@@ -147,6 +148,7 @@ pub struct CheckInHistoryRow {
     pub check_in: Model,
     pub ticket_code: String,
     pub participant_name: String,
+    pub participant_pid: Uuid,
     pub participant_type: String,
     pub checked_in_by_pid: Uuid,
     pub checked_in_by_name: String,
@@ -1294,6 +1296,7 @@ impl Model {
             rows.push(CheckInHistoryRow {
                 ticket_code: t.ticket_code.clone(),
                 participant_name: person.name.clone(),
+                participant_pid: person.pid,
                 participant_type: role.as_str().to_string(),
                 checked_in_by_pid: admin_user.pid,
                 checked_in_by_name: admin_user.name.clone(),
@@ -1734,7 +1737,7 @@ SELECT tu.user_id,
         let is_admin = actor.role == Role::Admin;
         let rows = CheckInGuestRow::find_by_statement(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            r"SELECT p.pid AS id, u.name, u.email, p.participation_type, p.status, c.checked_in_at,
+            r"SELECT p.pid AS id, u.pid AS user_pid, u.name, u.email, p.participation_type, p.status, c.checked_in_at,
                      p.user_id, u.status AS user_status,
                      COALESCE(t.status = 'active' AND t.invalidated_at IS NULL, FALSE) AS ticket_active
               FROM event_participations p

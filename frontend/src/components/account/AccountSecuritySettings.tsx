@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { apiFetch } from '../../lib/api';
@@ -14,11 +14,14 @@ import { PasswordField } from '../ui/PasswordField';
 import { DeactivateAccountSection } from './DeactivateAccountSection';
 import { SecurityMethodsSection } from './SecurityMethodsSection';
 import { TotpMfaSection } from './TotpMfaSection';
-import { useProfileErrorFocus } from './accountFocus';
+import { isChangePasswordFragment, useAccountFormDisclosure, useProfileErrorFocus } from './accountFocus';
 
 export function AccountSecuritySettings() {
   const { setUserDirectly, logoutAll } = useAuth();
   const navigate = useNavigate();
+  const { hash, key } = useLocation();
+  const { open: passwordOpen, setOpen: setPasswordOpen, triggerRef: passwordTriggerRef, panelRef: passwordPanelRef } =
+    useAccountFormDisclosure(isChangePasswordFragment(hash) ? key : undefined);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -79,7 +82,19 @@ export function AccountSecuritySettings() {
 
   const changePassword = (
     <div>
-        <h3 id="change-password" className="section-title">Change password</h3>
+      <h3 id="change-password" className="m-0">
+        <Button
+          ref={passwordTriggerRef}
+          variant="outline"
+          disabled={pwSaving}
+          aria-expanded={passwordOpen}
+          aria-controls="change-password-form"
+          onClick={() => setPasswordOpen(!passwordOpen)}
+        >
+          Change password
+        </Button>
+      </h3>
+      <div id="change-password-form" ref={passwordPanelRef} hidden={!passwordOpen} className="pt-4">
         <form ref={formRef} className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleChangePassword} noValidate>
           {pwMsg ? <Alert tone="success">{pwMsg}</Alert> : null}
           {pwError ? <Alert tone="destructive">{pwError}</Alert> : null}
@@ -121,6 +136,7 @@ export function AccountSecuritySettings() {
             </Button>
           </div>
         </form>
+      </div>
     </div>
   );
 

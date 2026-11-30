@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApplicantProfileSection } from './ApplicantProfileSection';
 import { AvatarEditor } from './AvatarEditor';
 import { SpeakerProfileCard } from './SpeakerProfileCard';
@@ -17,10 +17,18 @@ import { formatEventDateTime } from '../../lib/format';
 import { validateName } from '../../lib/validation';
 import type { ProfileUpdatePayload, UpdateMeProfilePayload, UserView } from '../../types/api';
 
+const speakerFieldFragments = new Set([
+  '#speaker-headline',
+  '#speaker-default-bio',
+  '#speaker-github-url',
+  '#speaker-website-url',
+]);
+
 export function ProfileSettings() {
   const { user, setUserDirectly } = useAuth();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { hash, key } = useLocation();
   const [draftName, setDraftName] = useState<string | null>(null);
   const [nameMsg, setNameMsg] = useState<string | null>(null);
   const [nameError, setNameError] = useState<string | null>(null);
@@ -140,6 +148,7 @@ export function ProfileSettings() {
         user={user}
         onUserUpdated={setUserDirectly}
         onDirtyChange={setSpeakerDirty}
+        fieldFragmentKey={speakerFieldFragments.has(hash) ? key : undefined}
         saveProfile={saveProfile}
         saveBlocked={saving}
       />

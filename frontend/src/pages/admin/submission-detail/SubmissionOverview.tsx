@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Clock, Download, ExternalLink, FileText } from 'lucide-react';
 import { Alert } from '../../../components/ui/Alert';
@@ -17,9 +18,11 @@ import type { SubmissionDetailDerived } from './derived';
 export function SubmissionOverview({
   controller: c,
   derived: d,
+  children,
 }: {
   controller: SubmissionDetailController;
   derived: SubmissionDetailDerived;
+  children?: ReactNode;
 }) {
   const { submission, actionError, actionSuccess, downloadUrl, downloadingSlide, handleDownloadSlide } = c;
   const { effective, isEventPublished, isPendingOrRevision, isSelfSubmission } = d;
@@ -89,6 +92,13 @@ export function SubmissionOverview({
       </div>
 
       <hr className="divider" />
+
+      {children ? (
+        <>
+          {children}
+          <hr className="divider" />
+        </>
+      ) : null}
 
       <aside aria-label={`Applicant ${submission.applicant.name}`} className="grid-2">
         <div className="min-w-0 wrap-anywhere">
@@ -177,14 +187,14 @@ export function SubmissionOverview({
       </div>
     </Card>
 
-    <Card>
-      <h2 className="section-title">Attached presentation slides</h2>
+    <Card role="region" aria-labelledby="attached-slides-heading">
+      <h2 id="attached-slides-heading" className="section-title">Attached presentation slides</h2>
       {submission.file ? (
         <div className="flex items-center justify-between gap-4 flex-wrap">
-          <div className="flex items-start gap-3">
+          <div className="min-w-0 flex items-start gap-3">
             <FileText size={20} className="icon-inline-top" aria-hidden="true" />
-            <div>
-              <div className="font-medium">{submission.file.original_filename}</div>
+            <div className="min-w-0">
+              <div className="font-medium wrap-anywhere">{submission.file.original_filename}</div>
               <div className="text-xs text-subtle mt-1 tabular-nums">
                 {submission.file.file_kind.toUpperCase()}
                 {submission.file.size_bytes != null
@@ -218,6 +228,20 @@ export function SubmissionOverview({
       ) : (
         <p className="text-muted m-0">The applicant has not uploaded slides for this proposal.</p>
       )}
+      {submission.event.status === 'completed' ? (
+        <div className="ui-mt-3 ui-flex ui-flex-wrap ui-items-center ui-gap-2 ui-text-sm">
+          <strong>Slide sharing</strong>
+          <Badge tone={d.speakerOptIn ? 'ink' : 'outline'}>
+            {d.speakerOptIn ? 'Speaker agreed to share slides' : 'Speaker has not enabled slide sharing'}
+          </Badge>
+          <Badge tone={d.adminSlideApproved ? 'ink' : 'outline'}>
+            {d.adminSlideApproved ? 'File sharing approved' : 'File sharing not approved'}
+          </Badge>
+          <span className="text-text-muted">
+            {submission.slides_shared_publicly ? 'Available to confirmed attendees' : 'Unavailable to confirmed attendees'}
+          </span>
+        </div>
+      ) : null}
     </Card>
     </>
   );

@@ -68,6 +68,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
             "published",
             &[
                 ("title", "'Manual Published Conf'"),
+                ("venue_address", "'12 Le Loi #2'"),
                 ("starts_at", "now() + interval '3 days'"),
                 ("ends_at", "now() + interval '3 days 2 hours'"),
             ],
@@ -168,6 +169,29 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
             .as_str()
             .unwrap()
             .contains("Manual Published Conf"));
+
+        let prev_publication = request
+            .post("/api/v1/admin/emails/preview")
+            .with_session(&admin_tok)
+            .json(&json!({
+                "email_type": "event_published",
+                "event_id": pub_pid
+            }))
+            .await;
+        assert_eq!(
+            prev_publication.status_code(),
+            200,
+            "{}",
+            prev_publication.text()
+        );
+        let publication = json_body(&prev_publication.text());
+        let map_line =
+            "Map: https://www.google.com/maps/search/?api=1&query=Venue%2C%2012%20Le%20Loi%20%232";
+        assert!(publication["text"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .any(|line| line == map_line));
 
         // 3. API-104 Send Test: config/test.yaml sets test_allow_any_recipient=true; default false is checked in a dedicated test below.
         let before_any = deliveries_count(&ctx);
