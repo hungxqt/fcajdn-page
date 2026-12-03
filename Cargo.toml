@@ -104,3 +104,10 @@ debug = false
 opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
+
+# Strip release symbols and enable thin LTO for smaller, harder-to-inspect production binaries.
+# Keep default `panic = "unwind"` because config/production.yaml enables `catch_panic`.
+[profile.release]
+strip = "symbols"
+lto = "thin"
+codegen-units = 1
