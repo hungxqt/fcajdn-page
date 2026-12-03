@@ -6,4 +6,5 @@ mod lifecycle_notifications;
 mod mailpit;
 pub(crate) mod outbox;
 mod outbox_publish;
+mod post_event_followup_notifications;
 mod stale;

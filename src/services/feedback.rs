@@ -456,9 +456,27 @@ pub async fn upsert_session_feedback(
         return Err(AppError::FeedbackWindowClosed);
     }
 
-    // Self-rating guard runs before attendee-seat check so a speaker trying to rate their own talk
-    // always receives `403 cannot_rate_own_session`.
+    // Self-rating guard runs before attendee-seat check so a speaker (primary or accepted
+    // co-speaker) trying to rate their own talk always receives `403 cannot_rate_own_session`.
     if speaker_part.user_id == fresh_actor.id {
+        return Err(AppError::CannotRateOwnSession);
+    }
+    let is_co_speaker = crate::models::_entities::speaker_submission_co_speakers::Entity::find()
+        .filter(
+            crate::models::_entities::speaker_submission_co_speakers::Column::SubmissionId
+                .eq(submission.id),
+        )
+        .filter(
+            crate::models::_entities::speaker_submission_co_speakers::Column::UserId
+                .eq(fresh_actor.id),
+        )
+        .filter(
+            crate::models::_entities::speaker_submission_co_speakers::Column::Status.eq("accepted"),
+        )
+        .one(&tx)
+        .await?
+        .is_some();
+    if is_co_speaker {
         return Err(AppError::CannotRateOwnSession);
     }
 

@@ -62,7 +62,13 @@ export function UnsubscribePage() {
 
         {status === 'success' ? (
           <Alert tone="success" className="mt-4">
-            You have unsubscribed from <strong>{result?.type ?? 'event_published'}</strong> notification emails. You can turn them back on at any time in account settings.
+            You have unsubscribed from{' '}
+            <strong>
+              {result?.type === 'post_event_followup'
+                ? 'post-event follow-up'
+                : (result?.type ?? 'event_published')}
+            </strong>{' '}
+            notification emails. You can turn them back on at any time in account settings.
           </Alert>
         ) : null}
 

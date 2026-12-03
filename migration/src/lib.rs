@@ -64,6 +64,7 @@ mod m20262101_000001_google_oidc_and_identity;
 mod m20262102_000001_unified_reject_and_revoke_lifecycle;
 mod m20262103_000001_add_guest_search_check_ins;
 mod m20262103_000002_validate_guest_search_check_ins;
+mod m20262104_000001_post_event_followup_notifications;
 
 pub struct Migrator;
 
@@ -132,6 +133,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20262102_000001_unified_reject_and_revoke_lifecycle::Migration),
             Box::new(m20262103_000001_add_guest_search_check_ins::Migration),
             Box::new(m20262103_000002_validate_guest_search_check_ins::Migration),
+            Box::new(m20262104_000001_post_event_followup_notifications::Migration),
             // inject-above (do not remove this comment)
         ]
     }

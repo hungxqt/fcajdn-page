@@ -471,6 +471,13 @@ pub struct OrphanedSubmissionFileObject {
     pub object_key: String,
 }
 
+/// Result of [`Model::complete_past_with_outbox`]: transitioned count plus newly queued outbox IDs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CompletedEventsOutcome {
+    pub completed_count: u64,
+    pub outbox_event_ids: Vec<i64>,
+}
+
 #[derive(Debug, Clone)]
 pub struct CloneEventInput {
     pub title: Option<String>,
@@ -1249,7 +1256,26 @@ impl Model {
     /// # Errors
     ///
     /// A DB error.
+    /// Transitions every `published` event whose `ends_at` is in the past to `completed` inside a
+    /// bounded lock transaction and atomically records `event.post_event_followup` outbox rows for
+    /// the newly transitioned events only (never backfilling historical completed events).
+    ///
+    /// # Errors
+    /// Propagates any database transaction error.
     pub async fn complete_past<C: ConnectionTrait + TransactionTrait>(db: &C) -> ModelResult<u64> {
+        let outcome = Self::complete_past_with_outbox(db).await?;
+        Ok(outcome.completed_count)
+    }
+
+    /// Transitions past `published` events to `completed`, archives linked topic requests, records
+    /// atomic post-event follow-up outbox rows, and returns the inserted outbox IDs for
+    /// best-effort post-commit worker enqueueing.
+    ///
+    /// # Errors
+    /// Propagates any database transaction error.
+    pub async fn complete_past_with_outbox<C: ConnectionTrait + TransactionTrait>(
+        db: &C,
+    ) -> ModelResult<CompletedEventsOutcome> {
         let tx = db.begin().await?;
         tx.execute_unprepared("SET LOCAL lock_timeout = '3s'")
             .await?;
@@ -1270,29 +1296,57 @@ impl Model {
 
         if event_ids.is_empty() {
             tx.commit().await?;
-            return Ok(0);
+            return Ok(CompletedEventsOutcome::default());
         }
 
-        let result = tx
-            .execute_raw(Statement::from_sql_and_values(
+        let updated_rows = tx
+            .query_all_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 "UPDATE events
                     SET status = 'completed',
                         completed_at = now(),
                         updated_at = now()
                   WHERE id = ANY($1::bigint[])
-                    AND status = 'published'",
-                vec![Value::from(event_ids.clone())],
+                    AND status = 'published'
+                 RETURNING id, pid",
+                vec![Value::from(event_ids)],
             ))
             .await?;
 
+        let transitioned: Vec<(i64, Uuid)> = updated_rows
+            .iter()
+            .map(|r| Ok((r.try_get::<i64>("", "id")?, r.try_get::<Uuid>("", "pid")?)))
+            .collect::<Result<Vec<_>, DbErr>>()?;
+        let completed_count = u64::try_from(transitioned.len()).unwrap_or(u64::MAX);
+
+        if transitioned.is_empty() {
+            tx.commit().await?;
+            return Ok(CompletedEventsOutcome::default());
+        }
+
+        let transitioned_ids: Vec<i64> = transitioned.iter().map(|(id, _)| *id).collect();
         crate::models::community_topic_requests::Model::archive_for_completed_events(
-            &tx, &event_ids,
+            &tx,
+            &transitioned_ids,
         )
         .await?;
 
+        let mut outbox_event_ids = Vec::with_capacity(transitioned.len());
+        for (event_id, event_pid) in transitioned {
+            if let Some(outbox_id) = crate::models::outbox_events::insert_event_post_event_followup(
+                &tx, event_id, event_pid,
+            )
+            .await?
+            {
+                outbox_event_ids.push(outbox_id);
+            }
+        }
+
         tx.commit().await?;
-        Ok(result.rows_affected())
+        Ok(CompletedEventsOutcome {
+            completed_count,
+            outbox_event_ids,
+        })
     }
 
     /// Ticket gating reconciliation check (§19.3.10): no ticket may belong to a `pending`

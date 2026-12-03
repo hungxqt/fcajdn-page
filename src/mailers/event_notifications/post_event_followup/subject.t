@@ -1,0 +1,1 @@
+[FCAJ] Thank you for joining {{ event.title }}

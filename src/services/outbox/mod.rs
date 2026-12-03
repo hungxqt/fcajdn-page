@@ -9,6 +9,7 @@
 
 pub mod announcement_fanout;
 pub mod claim_lease;
+pub mod followup_fanout;
 pub mod published_fanout;
 pub mod single_recipient;
 pub mod sweep;
@@ -22,15 +23,17 @@ use crate::{
         outbox_events::{
             self as outbox_model, ADMIN_FINALIZE_REMINDER, ATTENDEE_APPLICATION_RECEIVED,
             ATTENDEE_APPLICATION_REVIEWED, ATTENDEE_REGISTRATION_REVOKED, CO_SPEAKER_INVITED,
-            EVENT_ANNOUNCEMENT, EVENT_CANCELLED, EVENT_PUBLISHED, EVENT_REMINDER_24H,
-            EVENT_SCHEDULE_CHANGED, SPEAKER_SUBMISSION_RECEIVED, SPEAKER_SUBMISSION_REVIEWED,
-            SPEAKER_SUBMISSION_REVISION_REQUESTED, SPEAKER_SUBMISSION_REVOKED,
+            EVENT_ANNOUNCEMENT, EVENT_CANCELLED, EVENT_POST_EVENT_FOLLOWUP, EVENT_PUBLISHED,
+            EVENT_REMINDER_24H, EVENT_SCHEDULE_CHANGED, SPEAKER_SUBMISSION_RECEIVED,
+            SPEAKER_SUBMISSION_REVIEWED, SPEAKER_SUBMISSION_REVISION_REQUESTED,
+            SPEAKER_SUBMISSION_REVOKED,
         },
     },
 };
 
 pub use announcement_fanout::*;
 pub use claim_lease::*;
+pub use followup_fanout::*;
 pub use published_fanout::*;
 pub use single_recipient::*;
 pub use sweep::*;
@@ -227,6 +230,7 @@ pub fn is_known_event_type(event_type: &str) -> bool {
             | EVENT_CANCELLED
             | EVENT_SCHEDULE_CHANGED
             | EVENT_REMINDER_24H
+            | EVENT_POST_EVENT_FOLLOWUP
             | ADMIN_FINALIZE_REMINDER
             | ATTENDEE_APPLICATION_RECEIVED
             | ATTENDEE_APPLICATION_REVIEWED

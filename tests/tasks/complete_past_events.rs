@@ -1,6 +1,12 @@
-use event_platform::{app::App, models::_entities::events};
+use event_platform::{
+    app::App,
+    models::{
+        _entities::{events, outbox_events},
+        outbox_events::EVENT_POST_EVENT_FOLLOWUP,
+    },
+};
 use loco_rs::{boot::run_task, task, testing::prelude::*};
-use sea_orm::{ConnectionTrait, EntityTrait};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serial_test::serial;
 
 use crate::support::{create_user, event_insert_sql, TEST_PASSWORD};
@@ -97,7 +103,17 @@ async fn completes_only_published_events_that_have_ended() {
         );
     }
 
-    // Idempotent: a second run changes nothing.
+    // Atomic outbox trigger: ONLY the event that transitioned published -> completed receives
+    // `event.post_event_followup`; historical `past_completed` and non-completed events get none.
+    let followup_rows = outbox_events::Entity::find()
+        .filter(outbox_events::Column::EventType.eq(EVENT_POST_EVENT_FOLLOWUP))
+        .all(&ctx.db)
+        .await
+        .unwrap();
+    assert_eq!(followup_rows.len(), 1);
+    assert_eq!(followup_rows[0].aggregate_id, done.id);
+
+    // Idempotent: a second run changes nothing and inserts no duplicate outbox row.
     run(ctx).await;
     let again = events::Entity::find().all(&ctx.db).await.unwrap();
     assert_eq!(by_title(&again, "past_published"), done);
@@ -105,6 +121,12 @@ async fn completes_only_published_events_that_have_ended() {
         by_title(&again, "past_published").completed_at,
         Some(completed_at)
     );
+    let followup_again = outbox_events::Entity::find()
+        .filter(outbox_events::Column::EventType.eq(EVENT_POST_EVENT_FOLLOWUP))
+        .all(&ctx.db)
+        .await
+        .unwrap();
+    assert_eq!(followup_again.len(), 1);
 }
 
 /// A running event (`starts_at < now < ends_at`) stays published: the task tests `ends_at`, not

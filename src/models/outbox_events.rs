@@ -40,12 +40,19 @@ pub const SPEAKER_SUBMISSION_REVISION_REQUESTED: &str = "speaker_submission.revi
 /// Event type for co-speaker invitation notifications (`ck_outbox_events_type`, Wave 5 Finding 31).
 pub const CO_SPEAKER_INVITED: &str = "co_speaker.invited";
 pub const EVENT_ANNOUNCEMENT: &str = "event.announcement";
+pub const EVENT_POST_EVENT_FOLLOWUP: &str = "event.post_event_followup";
 pub const AGGREGATE_EVENT_ANNOUNCEMENT: &str = "event_announcement";
 
 /// Deduplication key for `event.announcement` outbox rows (`event_announcement:<announcement_id>`).
 #[must_use]
 pub fn event_announcement_dedupe_key(announcement_id: i64) -> String {
     format!("event_announcement:{announcement_id}")
+}
+
+/// Deduplication key for `event.post_event_followup` outbox rows (`event.post_event_followup:<event_id>`).
+#[must_use]
+pub fn event_post_event_followup_dedupe_key(event_id: i64) -> String {
+    format!("{EVENT_POST_EVENT_FOLLOWUP}:{event_id}")
 }
 pub const ADMIN_FINALIZE_REMINDER: &str = "admin.finalize_reminder";
 /// `aggregate_type` of an event row.
@@ -574,6 +581,36 @@ RETURNING id",
     .transpose()
 }
 
+/// Insert an `event.post_event_followup` outbox row inside the event completion transaction.
+/// Uses `ON CONFLICT (dedupe_key) DO NOTHING` so at most one post-event follow-up outbox batch
+/// is ever recorded automatically per event.
+pub async fn insert_event_post_event_followup<C: ConnectionTrait>(
+    db: &C,
+    event_id: i64,
+    event_pid: Uuid,
+) -> Result<Option<i64>, DbErr> {
+    let dedupe_key = event_post_event_followup_dedupe_key(event_id);
+    db.query_one_raw(stmt(
+        r"INSERT INTO outbox_events
+       (event_type, aggregate_type, aggregate_id, dedupe_key, fanout_upper_bound, payload)
+VALUES ($1::text, $2::text, $3::bigint, $4::text,
+        (SELECT COALESCE(max(id), 0) FROM event_participations WHERE event_id = $3::bigint),
+        jsonb_build_object('event_pid', $5::text))
+ON CONFLICT (dedupe_key) DO NOTHING
+RETURNING id",
+        vec![
+            EVENT_POST_EVENT_FOLLOWUP.into(),
+            AGGREGATE_EVENT.into(),
+            event_id.into(),
+            dedupe_key.into(),
+            event_pid.to_string().into(),
+        ],
+    ))
+    .await?
+    .map(|row| row.try_get::<i64>("", "id"))
+    .transpose()
+}
+
 pub async fn insert_admin_finalize_reminder<C: ConnectionTrait>(
     db: &C,
     event_id: i64,
@@ -686,5 +723,9 @@ mod tests {
             "event.schedule_changed:7:3"
         );
         assert_eq!(event_reminder_24h_dedupe_key(7), "event.reminder_24h:7");
+        assert_eq!(
+            event_post_event_followup_dedupe_key(7),
+            "event.post_event_followup:7"
+        );
     }
 }
