@@ -210,7 +210,8 @@ async fn get_lists_every_type_with_defaults_where_there_is_no_row() {
         assert_eq!(
             body,
             json!({"data": [
-                {"type": "event_published", "email_enabled": false, "consented_at": null}
+                {"type": "event_published", "email_enabled": false, "consented_at": null},
+                {"type": "post_event_followup", "email_enabled": true, "consented_at": null}
             ]})
         );
         assert!(
@@ -248,7 +249,11 @@ async fn get_shows_the_stored_row_and_only_my_own() {
             json!({"type": "event_published", "email_enabled": true,
                    "consented_at": "2026-01-02T03:04:05Z"})
         );
-        assert_eq!(body["data"].as_array().unwrap().len(), 1);
+        assert_eq!(body["data"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            body["data"][1],
+            json!({"type": "post_event_followup", "email_enabled": true, "consented_at": null})
+        );
     })
     .await;
 }
@@ -265,7 +270,7 @@ async fn put_enables_returns_the_full_list_and_stamps_consent_once() {
 
         let (status, body) = put_prefs(&request, &token, &enable(true)).await;
         assert_eq!(status, 200, "{body}");
-        assert_eq!(body["data"].as_array().unwrap().len(), 1);
+        assert_eq!(body["data"].as_array().unwrap().len(), 2);
         assert_eq!(body["data"][0]["type"], "event_published");
         assert_eq!(body["data"][0]["email_enabled"], true);
         assert!(body["data"][0]["consented_at"].is_string());
@@ -329,7 +334,10 @@ async fn put_empty_list_is_200_and_changes_nothing() {
         assert_eq!(status, 200);
         assert_eq!(
             body["data"],
-            json!([{"type": "event_published", "email_enabled": false, "consented_at": null}])
+            json!([
+                {"type": "event_published", "email_enabled": false, "consented_at": null},
+                {"type": "post_event_followup", "email_enabled": true, "consented_at": null}
+            ])
         );
         assert!(rows(&ctx, user.id).await.is_empty());
 
@@ -826,6 +834,68 @@ async fn api112_one_click_rejects_invalid_tokens_and_leaks_zero_tokens_in_logs_o
             assert!(!line.contains("$request_uri"), "{line}");
             assert!(!line.contains("$args"), "{line}");
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn post_event_followup_defaults_enabled_and_supports_opt_out_and_unsubscribe() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (user, token) = user_token(&request, &ctx, "followup-pref@example.com").await;
+
+        // Default catalogue includes post_event_followup as opt-out (enabled = true) without a DB row.
+        let (status, initial) = get_prefs(&request, &token).await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            initial["data"][1],
+            json!({"type": "post_event_followup", "email_enabled": true, "consented_at": null})
+        );
+
+        // User disables post_event_followup via PUT.
+        let (status, updated) = put_prefs(
+            &request,
+            &token,
+            &json!({"preferences": [{"type": "post_event_followup", "email_enabled": false}]}),
+        )
+        .await;
+        assert_eq!(status, 200, "{updated}");
+        assert_eq!(updated["data"][1]["email_enabled"], false);
+
+        // User re-enables post_event_followup via PUT.
+        let (status, reenabled) = put_prefs(
+            &request,
+            &token,
+            &json!({"preferences": [{"type": "post_event_followup", "email_enabled": true}]}),
+        )
+        .await;
+        assert_eq!(status, 200, "{reenabled}");
+        assert_eq!(reenabled["data"][1]["email_enabled"], true);
+
+        // One-click unsubscribe token for post_event_followup disables it idempotently.
+        let token_one_click =
+            unsubscribe_tokens::issue(&secret(&ctx), user.pid, "post_event_followup");
+        let url_one_click =
+            format!("/api/v1/notification-preferences/unsubscribe-one-click?token={token_one_click}");
+        let r_one = request
+            .post(&url_one_click)
+            .content_type("application/x-www-form-urlencoded; charset=utf-8")
+            .bytes(Bytes::from_static(b"List-Unsubscribe=One-Click"))
+            .await;
+        assert_eq!(r_one.status_code(), 200, "{}", r_one.text());
+
+        let (status, after_unsub) = get_prefs(&request, &token).await;
+        assert_eq!(status, 200);
+        assert_eq!(after_unsub["data"][1]["email_enabled"], false);
+
+        // Standard unsubscribe endpoint with post_event_followup token is also idempotent.
+        let (st_unsub, body_unsub) = unsubscribe(
+            &request,
+            &json!({"token": unsubscribe_tokens::issue(&secret(&ctx), user.pid, "post_event_followup")}),
+        )
+        .await;
+        assert_eq!(st_unsub, 200, "{body_unsub}");
+        assert_eq!(body_unsub["type"], "post_event_followup");
     })
     .await;
 }

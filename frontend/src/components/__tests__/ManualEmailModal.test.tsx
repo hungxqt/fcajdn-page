@@ -27,7 +27,8 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
   });
 
   it('exposes all operational and preview email types including speaker_submission_revision_requested, validates preconditions, dispatches Auth/Single/Audience emails, and runs CSP-safe Preview/Test-send', async () => {
-    expect(MANUAL_EMAIL_CATALOG).toHaveLength(18);
+    expect(MANUAL_EMAIL_CATALOG).toHaveLength(19);
+    expect(MANUAL_EMAIL_CATALOG.some((item) => item.value === 'post_event_followup')).toBe(true);
     for (const notifType of EMAIL_NOTIFICATION_TYPES) {
       expect(MANUAL_EMAIL_CATALOG.some((item) => item.value === notifType)).toBe(true);
     }
@@ -188,7 +189,10 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
     );
 
     const selectType = screen.getByLabelText(/Operational email type/i) as HTMLSelectElement;
-    expect(selectType.querySelectorAll('option')).toHaveLength(16);
+    expect(selectType.querySelectorAll('option')).toHaveLength(17);
+    expect(
+      selectType.querySelector('option[value="post_event_followup"]'),
+    ).not.toBeNull();
     expect(selectType.querySelectorAll('optgroup')).toHaveLength(3);
     expect(
       selectType.querySelector('option[value="speaker_submission_revision_requested"]'),
@@ -274,7 +278,10 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
     // 3. Switch to Tab 2: Preview & Test Send (every live + previewOnly ManualEmailKind option)
     fireEvent.click(screen.getByRole('tab', { name: /Preview & test send/i }));
     const previewTypeSelect = screen.getByLabelText(/Email template to test/i) as HTMLSelectElement;
-    expect(previewTypeSelect.querySelectorAll('option')).toHaveLength(18);
+    expect(previewTypeSelect.querySelectorAll('option')).toHaveLength(19);
+    expect(
+      previewTypeSelect.querySelector('option[value="post_event_followup"]'),
+    ).not.toBeNull();
     expect(previewTypeSelect.querySelectorAll('optgroup')).toHaveLength(3);
     expect(
       previewTypeSelect.querySelector('option[value="speaker_submission_revision_requested"]'),

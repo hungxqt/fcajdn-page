@@ -28,8 +28,8 @@ use crate::{
             AdminFinalizeReminderMail, ApprovalQrDisplay, AttendeeApplicationReceivedMail,
             AttendeeApplicationReviewedMail, AttendeeRegistrationRevokedMail, CoSpeakerInvitedMail,
             EventAnnouncementMail, EventCancelledMail, EventNotificationMailer, EventPublishedMail,
-            EventReminderMail, EventScheduleChangedMail, OutboundEmail, RenderedApprovalQr,
-            SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
+            EventReminderMail, EventScheduleChangedMail, OutboundEmail, PostEventFollowupMail,
+            RenderedApprovalQr, SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
             SpeakerSubmissionRevisionRequestedMail, SpeakerSubmissionRevokedMail,
         },
     },
@@ -49,13 +49,14 @@ use crate::{
             speaker_submission_reviewed_dedupe_key,
             speaker_submission_revision_requested_dedupe_key,
             speaker_submission_revoked_dedupe_key, ApplicationDecision, EmailNotificationType,
-            EmailStatus, SpeakerReviewDecision, TYPE_EVENT_PUBLISHED,
+            EmailStatus, SpeakerReviewDecision, TYPE_EVENT_PUBLISHED, TYPE_POST_EVENT_FOLLOWUP,
         },
         event_announcements::AnnouncementAudience,
         outbox_events::{
-            event_cancelled_dedupe_key, event_published_dedupe_key, event_reminder_24h_dedupe_key,
-            event_schedule_changed_dedupe_key, AGGREGATE_EVENT, EVENT_CANCELLED, EVENT_PUBLISHED,
-            EVENT_REMINDER_24H, EVENT_SCHEDULE_CHANGED,
+            event_cancelled_dedupe_key, event_post_event_followup_dedupe_key,
+            event_published_dedupe_key, event_reminder_24h_dedupe_key,
+            event_schedule_changed_dedupe_key, AGGREGATE_EVENT, EVENT_CANCELLED,
+            EVENT_POST_EVENT_FOLLOWUP, EVENT_PUBLISHED, EVENT_REMINDER_24H, EVENT_SCHEDULE_CHANGED,
         },
         users::VerificationPurpose,
     },
@@ -651,6 +652,61 @@ fn build_preview_email(
                     },
                 )
             }
+            EmailNotificationType::PostEventFollowup => {
+                let sample_part_pid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_009b);
+                let role_variant = variant_obj
+                    .and_then(|v| v.get("role"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("attendee");
+                let has_materials = variant_obj
+                    .and_then(|v| v.get("has_materials"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let feedback_window_open = variant_obj
+                    .and_then(|v| v.get("feedback_window_open"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let has_personal_recap = variant_obj
+                    .and_then(|v| v.get("has_personal_recap"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let attendee_participation_pid =
+                    matches!(role_variant, "attendee" | "dual").then_some(sample_part_pid);
+                let speaker_participation_pid =
+                    matches!(role_variant, "speaker" | "dual").then_some(sample_submission_pid);
+                let feedback_closes_at = ends_at + chrono::Duration::days(settings.feedback.window_days);
+                EventNotificationMailer::build_post_event_followup_outbound(
+                    settings,
+                    &PostEventFollowupMail {
+                        to: to_address,
+                        recipient_name: &recipient_name,
+                        user_pid: sample_user_pid,
+                        email_pid: sample_email_pid,
+                        event_pid,
+                        event_title,
+                        starts_at,
+                        ends_at,
+                        timezone,
+                        location_type,
+                        venue_name,
+                        venue_address,
+                        attendee_checked_in: attendee_participation_pid.is_some(),
+                        attendee_participation_pid,
+                        speaker_participation_pid,
+                        primary_submission_pid: (role_variant == "speaker")
+                            .then_some(sample_submission_pid),
+                        has_event_recap: has_materials,
+                        has_event_recording: has_materials,
+                        shared_slides_count: if has_materials { 2 } else { 0 },
+                        session_recordings_count: if has_materials { 1 } else { 0 },
+                        session_repos_count: if has_materials { 1 } else { 0 },
+                        has_personal_recap,
+                        feedback_closes_at,
+                        feedback_window_open,
+                    },
+                )
+                .map(|o| o.email)
+            }
         },
     }?;
 
@@ -1216,6 +1272,20 @@ async fn dispatch_event_audience_fanout(
                 ),
             )
         }
+        EmailNotificationType::PostEventFollowup => {
+            if event.status != "completed" {
+                return Err(AppError::EventStatusMismatch);
+            }
+            (
+                EVENT_POST_EVENT_FOLLOWUP,
+                event_post_event_followup_dedupe_key(event.id),
+                json!({ "event_pid": event.pid }),
+                format!(
+                    "SELECT COALESCE(max(id), 0) FROM event_participations WHERE event_id = {}",
+                    event.id
+                ),
+            )
+        }
         _ => {
             return Err(AppError::validation(
                 "scope",
@@ -1323,6 +1393,11 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
                 return Err(AppError::EventStatusMismatch);
             }
         }
+        EmailNotificationType::PostEventFollowup => {
+            if event.status != "completed" {
+                return Err(AppError::EventStatusMismatch);
+            }
+        }
         _ => {
             if event.status != "published" {
                 return Err(AppError::EventStatusMismatch);
@@ -1414,6 +1489,14 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
             }
             ensure_confirmed_participant(db, event.id, user.id).await?;
             Ok(event_reminder_24h_recipient_dedupe_key(event.id, user.id))
+        }
+        EmailNotificationType::PostEventFollowup => {
+            validate_post_event_followup_recipient(db, event.id, user.id).await?;
+            Ok(recipient_dedupe_key(
+                TYPE_POST_EVENT_FOLLOWUP,
+                event.id,
+                user.id,
+            ))
         }
         EmailNotificationType::AttendeeApplicationReceived => {
             let (part, app) = find_latest_attendee_with_app(db, event.id, user.id).await?;
@@ -1512,6 +1595,41 @@ async fn ensure_confirmed_participant<C: ConnectionTrait>(
     });
     if !confirmed {
         return Err(AppError::ParticipationStatusMismatch);
+    }
+    Ok(())
+}
+
+async fn validate_post_event_followup_recipient<C: ConnectionTrait>(
+    db: &C,
+    event_id: i64,
+    user_id: i64,
+) -> Result<(), AppError> {
+    let opted_out = notification_preferences::Entity::find()
+        .filter(notification_preferences::Column::UserId.eq(user_id))
+        .filter(notification_preferences::Column::NotificationType.eq(TYPE_POST_EVENT_FOLLOWUP))
+        .filter(notification_preferences::Column::SeriesId.is_null())
+        .filter(notification_preferences::Column::TopicTag.is_null())
+        .one(db)
+        .await?
+        .is_some_and(|p| !p.email_enabled);
+    if opted_out {
+        return Err(AppError::RecipientOptedOut);
+    }
+    if email_svc::recheck::resolve_post_event_followup_role(db, event_id, user_id)
+        .await?
+        .is_none()
+    {
+        let has_any_part = event_participations::Entity::find()
+            .filter(event_participations::Column::EventId.eq(event_id))
+            .filter(event_participations::Column::UserId.eq(user_id))
+            .one(db)
+            .await?
+            .is_some();
+        return Err(if has_any_part {
+            AppError::ParticipationStatusMismatch
+        } else {
+            AppError::ParticipationNotFound
+        });
     }
     Ok(())
 }
@@ -1764,6 +1882,14 @@ async fn validate_existing_row_eligibility(
                 return Err(AppError::EventStatusMismatch);
             }
         }
+        EmailNotificationType::PostEventFollowup => {
+            let Some(ev) = event_opt else {
+                return Err(AppError::EventStatusMismatch);
+            };
+            if ev.status != "completed" {
+                return Err(AppError::EventStatusMismatch);
+            }
+        }
         _ => {
             let Some(ev) = event_opt else {
                 return Err(AppError::EventStatusMismatch);
@@ -1855,6 +1981,10 @@ async fn validate_existing_row_eligibility(
                 return Err(AppError::EventAlreadyStarted);
             }
             ensure_confirmed_participant(tx, ev.id, user.id).await?;
+        }
+        EmailNotificationType::PostEventFollowup => {
+            let ev = event_opt.ok_or(AppError::EventStatusMismatch)?;
+            validate_post_event_followup_recipient(tx, ev.id, user.id).await?;
         }
         EmailNotificationType::AttendeeApplicationReceived
         | EmailNotificationType::AttendeeApplicationReviewed
@@ -2108,7 +2238,7 @@ mod tests {
     #[test]
     fn preview_renders_every_notification_type_including_revoked_and_revision_requested() {
         let settings = test_settings();
-        assert_eq!(EmailNotificationType::ALL.len(), 14);
+        assert_eq!(EmailNotificationType::ALL.len(), 15);
         for retired in [
             "waitlist_joined",
             "waitlist_promoted",

@@ -13,7 +13,7 @@ use event_platform::{
     app::App, models::event_tickets::Model as TicketModel, settings::AppSettings,
 };
 use loco_rs::{app::AppContext, testing::prelude::*};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde_json::{json, Value};
 use serial_test::serial;
 
@@ -857,6 +857,155 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
                 assert!(!txt.contains(forbidden), "leaked {forbidden} in {txt}");
             }
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn co_speaker_with_checked_in_attendee_seat_cannot_rate_own_session() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "cospk-fb-adm@example.test").await;
+        let primary = create_user(&ctx, "cospk-fb-prim@example.test", TEST_PASSWORD, true).await;
+        let cospk = create_user(&ctx, "cospk-fb-dual@example.test", TEST_PASSWORD, true).await;
+        let cospk_tok = login(&request, &cospk.email, TEST_PASSWORD).await;
+
+        let ev_pid = insert_event(
+            &ctx,
+            admin.id,
+            "completed",
+            &[
+                ("title", "'Co-Speaker Self-Rating Guard Event'"),
+                ("starts_at", "now() - interval '4 hours'"),
+                ("ends_at", "now() - interval '1 hour'"),
+                ("published_at", "now() - interval '10 days'"),
+                ("completed_at", "now() - interval '30 minutes'"),
+            ],
+        )
+        .await;
+        let ev = row(&ctx, &ev_pid).await;
+
+        // Primary approved submission + accepted co-speaker row.
+        execute(
+            &ctx,
+            "INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, registered_at) \
+             VALUES (gen_random_uuid(), $1, $2, 'speaker', 'approved', now() - interval '5 days')",
+            vec![ev.id.into(), primary.id.into()],
+        )
+        .await;
+        let spk_part_id: i64 = ctx
+            .db
+            .query_one_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Postgres,
+                "SELECT id FROM event_participations WHERE event_id = $1 AND user_id = $2 AND participation_type = 'speaker'",
+                vec![ev.id.into(), primary.id.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "id")
+            .unwrap();
+
+        let sub_pid = uuid::Uuid::new_v4();
+        execute(
+            &ctx,
+            "INSERT INTO speaker_submissions (pid, participation_id, topic_title) VALUES ($1, $2, 'Co-Speaking Talk')",
+            vec![sub_pid.into(), spk_part_id.into()],
+        )
+        .await;
+        let sub_id: i64 = ctx
+            .db
+            .query_one_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Postgres,
+                "SELECT id FROM speaker_submissions WHERE pid = $1",
+                vec![sub_pid.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "id")
+            .unwrap();
+
+        execute(
+            &ctx,
+            "INSERT INTO speaker_submission_co_speakers (pid, submission_id, event_id, user_id, invited_by, status, responded_at) \
+             VALUES (gen_random_uuid(), $1, $2, $3, $4, 'accepted', now() - interval '3 days')",
+            vec![sub_id.into(), ev.id.into(), cospk.id.into(), primary.id.into()],
+        )
+        .await;
+        execute(
+            &ctx,
+            "INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, registered_at) \
+             VALUES (gen_random_uuid(), $1, $2, 'co_speaker', 'approved', now() - interval '3 days')",
+            vec![ev.id.into(), cospk.id.into()],
+        )
+        .await;
+
+        // Same user also holds a checked-in attendee registration so they CAN rate the event overall,
+        // yet MUST be blocked from rating their own co-spoken session.
+        execute(
+            &ctx,
+            "INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, registered_at) \
+             VALUES (gen_random_uuid(), $1, $2, 'attendee', 'registered', now() - interval '4 days')",
+            vec![ev.id.into(), cospk.id.into()],
+        )
+        .await;
+        let att_part_id: i64 = ctx
+            .db
+            .query_one_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Postgres,
+                "SELECT id FROM event_participations WHERE event_id = $1 AND user_id = $2 AND participation_type = 'attendee'",
+                vec![ev.id.into(), cospk.id.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "id")
+            .unwrap();
+        execute(
+            &ctx,
+            "INSERT INTO event_tickets (pid, participation_id, ticket_code, issued_at, created_at, updated_at) \
+             VALUES (gen_random_uuid(), $1, upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 20)), now(), now(), now())",
+            vec![att_part_id.into()],
+        )
+        .await;
+        let ticket_id: i64 = ctx
+            .db
+            .query_one_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Postgres,
+                "SELECT id FROM event_tickets WHERE participation_id = $1",
+                vec![att_part_id.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "id")
+            .unwrap();
+        execute(
+            &ctx,
+            "INSERT INTO event_check_ins (pid, ticket_id, event_id, user_id, checked_in_by, method) \
+             VALUES (gen_random_uuid(), $1, $2, $3, $4, 'qr')",
+            vec![ticket_id.into(), ev.id.into(), cospk.id.into(), admin.id.into()],
+        )
+        .await;
+
+        let ev_rate = request
+            .put(&format!("/api/v1/events/{ev_pid}/my-feedback"))
+            .with_session(&cospk_tok)
+            .json(&json!({ "overall_rating": 5 }))
+            .await;
+        assert_eq!(ev_rate.status_code(), 201, "{}", ev_rate.text());
+
+        let self_rate = request
+            .put(&format!("/api/v1/events/{ev_pid}/program/{sub_pid}/my-feedback"))
+            .with_session(&cospk_tok)
+            .json(&json!({ "rating": 5 }))
+            .await;
+        assert_eq!(self_rate.status_code(), 403, "{}", self_rate.text());
+        assert_eq!(
+            json_body(&self_rate.text())["error"],
+            "cannot_rate_own_session"
+        );
     })
     .await;
 }

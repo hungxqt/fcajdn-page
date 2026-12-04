@@ -223,10 +223,18 @@ export function EmailNotificationSettings() {
                     <div className="font-medium">
                       {pref.type === 'event_published'
                         ? 'New event notifications'
-                        : pref.type}
+                        : pref.type === 'post_event_followup'
+                          ? 'Post-event follow-up emails'
+                          : pref.type}
                     </div>
                     <div className="text-xs text-subtle mt-1">
-                      {pref.email_enabled ? 'On: email me when a new event is published' : 'Off'}
+                      {pref.type === 'post_event_followup'
+                        ? pref.email_enabled
+                          ? 'On: email me slides, recordings, feedback links, certificates, and recap after completed events'
+                          : 'Off'
+                        : pref.email_enabled
+                          ? 'On: email me when a new event is published'
+                          : 'Off'}
                     </div>
                   </div>
                   <Button

@@ -95,6 +95,9 @@ static event_announcement: EmbeddedTemplates = EmbeddedTemplates::new(include_di
 static admin_finalize_reminder: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
     "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/admin_finalize_reminder"
 ));
+static post_event_followup: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/post_event_followup"
+));
 
 pub struct EventNotificationMailer {}
 
@@ -437,6 +440,37 @@ pub struct CoSpeakerInvitedMail<'a> {
     pub event_title: &'a str,
     pub topic_title: &'a str,
     pub inviter_name: &'a str,
+}
+
+/// Post-event follow-up email (`post_event_followup`), sent once per eligible checked-in
+/// attendee or approved speaker/co-speaker after an event transitions to `completed`.
+/// Never includes `online_url`, presigned download URLs, or personal feedback data.
+#[derive(Debug)]
+pub struct PostEventFollowupMail<'a> {
+    pub to: &'a str,
+    pub recipient_name: &'a str,
+    pub user_pid: Uuid,
+    pub email_pid: Uuid,
+    pub event_pid: Uuid,
+    pub event_title: &'a str,
+    pub starts_at: DateTimeWithTimeZone,
+    pub ends_at: DateTimeWithTimeZone,
+    pub timezone: &'a str,
+    pub location_type: &'a str,
+    pub venue_name: Option<&'a str>,
+    pub venue_address: Option<&'a str>,
+    pub attendee_checked_in: bool,
+    pub attendee_participation_pid: Option<Uuid>,
+    pub speaker_participation_pid: Option<Uuid>,
+    pub primary_submission_pid: Option<Uuid>,
+    pub has_event_recap: bool,
+    pub has_event_recording: bool,
+    pub shared_slides_count: i64,
+    pub session_recordings_count: i64,
+    pub session_repos_count: i64,
+    pub has_personal_recap: bool,
+    pub feedback_closes_at: DateTimeWithTimeZone,
+    pub feedback_window_open: bool,
 }
 
 /// Transactional organizer announcement broadcast (`event_announcement`, Wave 3 Finding 15).
@@ -1154,6 +1188,214 @@ impl EventNotificationMailer {
             input.email_pid,
         )
     }
+
+    /// Render the `post_event_followup` email along with its RFC 8058 one-click unsubscribe headers.
+    ///
+    /// # Errors
+    /// `AppError::Internal` when the timezone is unknown or a template fails to render.
+    pub fn build_post_event_followup_outbound(
+        settings: &AppSettings,
+        input: &PostEventFollowupMail<'_>,
+    ) -> Result<OutboundEmail, AppError> {
+        let frontend = settings.frontend_url.trim_end_matches('/');
+        let token = unsubscribe_tokens::issue(
+            settings.notifications.unsubscribe_token_secret.expose(),
+            input.user_pid,
+            crate::models::email_notifications::TYPE_POST_EVENT_FOLLOWUP,
+        );
+
+        let mut available_items: Vec<&str> = Vec::new();
+        if input.shared_slides_count > 0 {
+            available_items.push("speaker-shared slides");
+        }
+        if input.has_event_recording || input.session_recordings_count > 0 {
+            available_items.push("recordings");
+        }
+        if input.session_repos_count > 0 {
+            available_items.push("repository links");
+        }
+        let materials_summary = if available_items.is_empty() {
+            "Presentation slides, recordings, and repository links have not been posted yet. When speakers or organizers share them, they will appear on the event page.".to_string()
+        } else {
+            format!(
+                "Available on the event page: {}.",
+                available_items.join(", ")
+            )
+        };
+
+        let closes_at_local = format_starts_at_local(input.feedback_closes_at, input.timezone)?;
+        let has_attendee_seat = input.attendee_participation_pid.is_some();
+        let has_speaker_role = input.speaker_participation_pid.is_some();
+        let (feedback_summary, feedback_cta_label) = match (
+            has_attendee_seat,
+            input.feedback_window_open,
+            has_speaker_role,
+        ) {
+            (true, true, _) => (
+                format!(
+                    "Tell us what worked well and rate sessions you attended before {closes_at_local}."
+                ),
+                "Share your feedback",
+            ),
+            (true, false, _) => (
+                format!(
+                    "The 30-day feedback window closed on {closes_at_local}. You can still view any ratings you submitted."
+                ),
+                "View feedback status",
+            ),
+            (false, true, true) => (
+                format!(
+                    "Attendees can submit anonymous feedback on event sessions until {closes_at_local}."
+                ),
+                "Open feedback section",
+            ),
+            (false, false, _) | (false, true, false) => (
+                format!(
+                    "Event and session feedback stays open until {closes_at_local}."
+                ),
+                "Open feedback section",
+            ),
+        };
+
+        let event_base = format!("{frontend}/events/{}", input.event_pid);
+        let after_event_url = format!("{event_base}#after-this-event");
+        let materials_url = format!("{event_base}#materials");
+        let feedback_url = format!("{event_base}#feedback");
+        let personal_recap_url = format!("{event_base}#personal-recap");
+        let cert_hub_url = format!("{event_base}#certificate");
+
+        let att_cert = input
+            .attendee_participation_pid
+            .filter(|_| input.attendee_checked_in)
+            .map(|pid| {
+                (
+                    "View your Attendance Certificate".to_string(),
+                    format!("{frontend}/me/participations/{pid}/certificate"),
+                )
+            });
+        let spk_cert = input.speaker_participation_pid.map(|pid| {
+            (
+                "View your Speaker Certificate".to_string(),
+                format!("{frontend}/me/participations/{pid}/certificate"),
+            )
+        });
+
+        let (
+            certificate_summary,
+            primary_certificate_label,
+            primary_certificate_url,
+            secondary_certificate_label,
+            secondary_certificate_url,
+        ) = match (att_cert, spk_cert) {
+            (Some((a_lbl, a_url)), Some((s_lbl, s_url))) => (
+                "Both your Attendance Certificate and Speaker Certificate are ready to view, download, and verify."
+                    .to_string(),
+                a_lbl,
+                a_url,
+                Some(s_lbl),
+                Some(s_url),
+            ),
+            (Some((a_lbl, a_url)), None) => (
+                "Your verified Attendance Certificate is ready to view, download, and share."
+                    .to_string(),
+                a_lbl,
+                a_url,
+                None,
+                None,
+            ),
+            (None, Some((s_lbl, s_url))) => (
+                "Your verified Speaker Certificate is ready to view, download, and share."
+                    .to_string(),
+                s_lbl,
+                s_url,
+                None,
+                None,
+            ),
+            (None, None) => (
+                "Check your certificate status and verification options on the event page."
+                    .to_string(),
+                "Open certificate section".to_string(),
+                cert_hub_url,
+                None,
+                None,
+            ),
+        };
+
+        let event_recap_summary = if input.has_event_recap {
+            "The organizer recap is published in Event Materials."
+        } else {
+            "An organizer recap has not been posted yet."
+        };
+        let personal_recap_summary = if input.has_personal_recap {
+            "Your Personal Recap with attendance, Q&A activity, talks, and badges is ready."
+        } else {
+            "Generate your Personal Recap anytime to see your attendance, talks, Q&A activity, and badges."
+        };
+        let submission_url = input
+            .primary_submission_pid
+            .map(|pid| format!("{frontend}/me/submissions/{pid}"));
+
+        let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
+        context.insert("recipient_name", input.recipient_name);
+        context.insert(
+            "organizer_name",
+            "FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang",
+        );
+        context.insert(
+            "event",
+            &event_context(&EventDetails {
+                title: input.event_title,
+                starts_at: input.starts_at,
+                ends_at: input.ends_at,
+                timezone: input.timezone,
+                location_type: input.location_type,
+                venue_name: input.venue_name,
+                venue_address: input.venue_address,
+            })?,
+        );
+        context.insert("after_event_url", &after_event_url);
+        context.insert("materials_url", &materials_url);
+        context.insert("materials_summary", &materials_summary);
+        context.insert("feedback_url", &feedback_url);
+        context.insert("feedback_summary", &feedback_summary);
+        context.insert("feedback_cta_label", feedback_cta_label);
+        context.insert("submission_url", &submission_url);
+        context.insert("certificate_summary", &certificate_summary);
+        context.insert("primary_certificate_label", &primary_certificate_label);
+        context.insert("primary_certificate_url", &primary_certificate_url);
+        context.insert("secondary_certificate_label", &secondary_certificate_label);
+        context.insert("secondary_certificate_url", &secondary_certificate_url);
+        context.insert("event_recap_summary", event_recap_summary);
+        context.insert("personal_recap_summary", personal_recap_summary);
+        context.insert("personal_recap_url", &personal_recap_url);
+        context.insert(
+            "preferences_url",
+            &format!("{frontend}/settings/notifications"),
+        );
+        context.insert(
+            "unsubscribe_url",
+            &format!("{frontend}/unsubscribe?token={token}"),
+        );
+
+        let email = render_from_dir(
+            settings,
+            &post_event_followup,
+            &context,
+            input.to,
+            input.email_pid,
+        )?;
+        Ok(OutboundEmail {
+            email,
+            extra_headers: ExtraMailHeaders {
+                list_unsubscribe: Some(format!(
+                    "<{frontend}/api/v1/notification-preferences/unsubscribe-one-click?token={token}>"
+                )),
+                list_unsubscribe_post: Some("List-Unsubscribe=One-Click".to_string()),
+            },
+            inline_resources: Vec::new(),
+        })
+    }
 }
 
 fn render_from_dir(
@@ -1862,6 +2104,42 @@ mod tests {
                 )
                 .unwrap(),
             ),
+            (
+                "post_event_followup",
+                EventNotificationMailer::build_post_event_followup_outbound(
+                    &s,
+                    &PostEventFollowupMail {
+                        to: "lan@example.test",
+                        recipient_name: name,
+                        user_pid: published.user_pid,
+                        email_pid,
+                        event_pid,
+                        event_title: title,
+                        starts_at: starts(),
+                        ends_at: ends(),
+                        timezone: "Asia/Ho_Chi_Minh",
+                        location_type: "hybrid",
+                        venue_name: Some(venue),
+                        venue_address: Some("100 Le Loi"),
+                        attendee_checked_in: true,
+                        attendee_participation_pid: Some(Uuid::from_u128(
+                            0x018f_0000_0000_7000_8000_0000_0000_0101,
+                        )),
+                        speaker_participation_pid: None,
+                        primary_submission_pid: None,
+                        has_event_recap: true,
+                        has_event_recording: true,
+                        shared_slides_count: 2,
+                        session_recordings_count: 1,
+                        session_repos_count: 1,
+                        has_personal_recap: false,
+                        feedback_closes_at: ends() + chrono::Duration::days(30),
+                        feedback_window_open: true,
+                    },
+                )
+                .unwrap()
+                .email,
+            ),
         ]
     }
 
@@ -2362,6 +2640,7 @@ mod tests {
             ("event_published", "%2C%20100%20Le%20Loi"),
             ("event_reminder_24h", "%2C%20100%20Le%20Loi"),
             ("event_schedule_changed", "%2C%20100%20Le%20Loi"),
+            ("post_event_followup", "%2C%20100%20Le%20Loi"),
             ("attendee_application_received", ""),
             ("attendee_application_reviewed_approved", ""),
         ] {
@@ -2410,7 +2689,7 @@ mod tests {
     #[test]
     fn every_mail_is_clean_english_with_hyperlinked_phrases_only() {
         let mails = all_mails("Rust Night", "Lan");
-        assert_eq!(mails.len(), 15);
+        assert_eq!(mails.len(), 16);
         for (label, mail) in &mails {
             assert!(
                 mail.subject.starts_with("[FCAJ] "),
@@ -2465,6 +2744,7 @@ mod tests {
             "event_reminder_24h",
             "event_schedule_changed",
             "event_cancelled",
+            "post_event_followup",
             "attendee_application_received",
             "attendee_application_reviewed_approved",
         ] {
@@ -2912,5 +3192,137 @@ mod tests {
         )
         .unwrap_err();
         assert!(err2.to_string().contains("non-approved"));
+    }
+
+    #[test]
+    fn post_event_followup_outbound_includes_unsubscribe_headers_and_role_specific_links() {
+        let s = settings();
+        let user_pid = Uuid::new_v4();
+        let email_pid = Uuid::new_v4();
+        let event_pid = Uuid::new_v4();
+        let att_part_pid = Uuid::new_v4();
+        let spk_part_pid = Uuid::new_v4();
+        let sub_pid = Uuid::new_v4();
+        let starts_at = chrono::Utc
+            .with_ymd_and_hms(2026, 6, 10, 2, 0, 0)
+            .unwrap()
+            .fixed_offset();
+        let ends_at = chrono::Utc
+            .with_ymd_and_hms(2026, 6, 10, 5, 0, 0)
+            .unwrap()
+            .fixed_offset();
+        let closes_at = ends_at + chrono::Duration::days(30);
+
+        // Dual role: checked-in attendee + accepted co-speaker, materials & recap available.
+        let dual = EventNotificationMailer::build_post_event_followup_outbound(
+            &s,
+            &PostEventFollowupMail {
+                to: "lan@example.test",
+                recipient_name: "Lan",
+                user_pid,
+                email_pid,
+                event_pid,
+                event_title: "FCAJ Da Nang Summit <2026>",
+                starts_at,
+                ends_at,
+                timezone: "Asia/Ho_Chi_Minh",
+                location_type: "hybrid",
+                venue_name: Some("Hall A"),
+                venue_address: Some("100 Le Loi"),
+                attendee_checked_in: true,
+                attendee_participation_pid: Some(att_part_pid),
+                speaker_participation_pid: Some(spk_part_pid),
+                primary_submission_pid: None,
+                has_event_recap: true,
+                has_event_recording: true,
+                shared_slides_count: 2,
+                session_recordings_count: 1,
+                session_repos_count: 1,
+                has_personal_recap: true,
+                feedback_closes_at: closes_at,
+                feedback_window_open: true,
+            },
+        )
+        .expect("build dual-role followup");
+
+        let unsub_hdr = dual
+            .extra_headers
+            .list_unsubscribe
+            .as_deref()
+            .expect("RFC 8058 List-Unsubscribe header");
+        assert_eq!(
+            dual.extra_headers.list_unsubscribe_post.as_deref(),
+            Some("List-Unsubscribe=One-Click")
+        );
+        let token = unsub_hdr
+            .split("token=")
+            .nth(1)
+            .and_then(|rest| rest.strip_suffix('>'))
+            .expect("unsubscribe token query param");
+        let (verified_user_pid, verified_type) = crate::services::unsubscribe_tokens::verify(
+            s.notifications.unsubscribe_token_secret.expose(),
+            token,
+        )
+        .expect("unsubscribe token must verify");
+        assert_eq!(verified_user_pid, user_pid);
+        assert_eq!(verified_type, "post_event_followup");
+
+        let dual_text = &dual.email.text;
+        let dual_html = &dual.email.html;
+        assert!(dual_text.contains(&format!("/events/{event_pid}#materials")));
+        assert!(dual_text.contains(&format!("/events/{event_pid}#feedback")));
+        assert!(dual_text.contains(&format!("/me/participations/{att_part_pid}/certificate")));
+        assert!(dual_text.contains(&format!("/me/participations/{spk_part_pid}/certificate")));
+        assert!(dual_text.contains(&format!("/events/{event_pid}#personal-recap")));
+        assert!(dual_html.contains("FCAJ Da Nang Organizing Team"));
+        assert!(!dual_html.contains("<script"));
+        assert!(!dual_html.contains("https://meet.example.test"));
+        assert!(!dual_text.contains("X-Amz-Signature"));
+
+        // Speaker-only after feedback deadline, no materials/recap yet.
+        let speaker_only = EventNotificationMailer::build_post_event_followup_outbound(
+            &s,
+            &PostEventFollowupMail {
+                to: "speaker@example.test",
+                recipient_name: "Minh",
+                user_pid,
+                email_pid,
+                event_pid,
+                event_title: "Rust Async Workshop",
+                starts_at,
+                ends_at,
+                timezone: "Asia/Ho_Chi_Minh",
+                location_type: "online",
+                venue_name: None,
+                venue_address: None,
+                attendee_checked_in: false,
+                attendee_participation_pid: None,
+                speaker_participation_pid: Some(spk_part_pid),
+                primary_submission_pid: Some(sub_pid),
+                has_event_recap: false,
+                has_event_recording: false,
+                shared_slides_count: 0,
+                session_recordings_count: 0,
+                session_repos_count: 0,
+                has_personal_recap: false,
+                feedback_closes_at: closes_at,
+                feedback_window_open: false,
+            },
+        )
+        .expect("build speaker-only followup");
+
+        assert!(speaker_only
+            .email
+            .text
+            .contains(&format!("/me/submissions/{sub_pid}")));
+        assert!(speaker_only
+            .email
+            .text
+            .contains(&format!("/me/participations/{spk_part_pid}/certificate")));
+        assert!(speaker_only.email.text.contains("have not been posted yet"));
+        assert!(speaker_only
+            .email
+            .text
+            .contains("Generate your Personal Recap"));
     }
 }

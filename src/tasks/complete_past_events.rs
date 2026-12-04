@@ -19,10 +19,14 @@ cargo loco task complete_past_events"
     }
 
     async fn run(&self, app_context: &AppContext, _vars: &task::Vars) -> Result<()> {
-        let count = events::Model::complete_past(&app_context.db).await?;
+        let outcome = events::Model::complete_past_with_outbox(&app_context.db).await?;
+        for outbox_id in &outcome.outbox_event_ids {
+            crate::services::outbox::enqueue_after_commit(app_context, *outbox_id).await;
+        }
         tracing::info!(
             task = "complete_past_events",
-            completed = count,
+            completed = outcome.completed_count,
+            outbox_enqueued = outcome.outbox_event_ids.len(),
             "complete_past_events finished"
         );
         Ok(())

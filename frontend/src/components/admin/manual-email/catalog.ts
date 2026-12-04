@@ -106,6 +106,16 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
     hasLocationVariant: true,
   },
   {
+    value: 'post_event_followup',
+    group: 'event',
+    label: 'Post-event follow-up (post_event_followup)',
+    precondition:
+      'Database requirement: the event is completed (completed). Recipients are checked-in attendees or approved speakers/co-speakers who have not unsubscribed.',
+    requiresEvent: true,
+    supportsAudience: true,
+    hasLocationVariant: true,
+  },
+  {
     value: 'event_announcement',
     group: 'event',
     label: 'Organizer event announcement (event_announcement)',

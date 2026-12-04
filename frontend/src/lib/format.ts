@@ -315,7 +315,7 @@ export function submissionStatusBadgeTone(effectiveStatus: string): StatusBadgeT
 }
 
 export const EMAIL_NOTIFICATION_TYPES: readonly EmailNotificationType[] = [
-  'event_published', 'attendee_application_received', 'attendee_application_reviewed',
+  'event_published', 'post_event_followup', 'attendee_application_received', 'attendee_application_reviewed',
   'attendee_registration_revoked', 'speaker_submission_received', 'speaker_submission_reviewed',
   'speaker_submission_revoked', 'speaker_submission_revision_requested', 'event_cancelled',
   'event_schedule_changed', 'event_reminder_24h', 'event_announcement',
@@ -325,6 +325,7 @@ export const EMAIL_NOTIFICATION_TYPES: readonly EmailNotificationType[] = [
 export function emailNotificationTypeLabel(type: EmailNotificationType | string): string {
   switch (type) {
     case 'event_published': return 'New event published';
+    case 'post_event_followup': return 'Post-event follow-up';
     case 'attendee_application_received': return 'Registration application received';
     case 'attendee_application_reviewed': return 'Registration decision';
     case 'attendee_registration_revoked': return 'Registration revoked';

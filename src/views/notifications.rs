@@ -129,7 +129,7 @@ pub struct EmailEventView {
 pub struct AdminEmailView {
     pub id: Uuid,
     #[ts(
-        type = "'event_published' | 'attendee_application_received' | 'attendee_application_reviewed' | 'attendee_registration_revoked' | 'speaker_submission_received' | 'speaker_submission_reviewed' | 'speaker_submission_revoked' | 'speaker_submission_revision_requested' | 'event_cancelled' | 'event_schedule_changed' | 'event_reminder_24h' | 'event_announcement' | 'admin_finalize_reminder' | 'co_speaker_invited'"
+        type = "'event_published' | 'attendee_application_received' | 'attendee_application_reviewed' | 'attendee_registration_revoked' | 'speaker_submission_received' | 'speaker_submission_reviewed' | 'speaker_submission_revoked' | 'speaker_submission_revision_requested' | 'event_cancelled' | 'event_schedule_changed' | 'event_reminder_24h' | 'event_announcement' | 'admin_finalize_reminder' | 'co_speaker_invited' | 'post_event_followup'"
     )]
     pub notification_type: String,
     pub status: String,

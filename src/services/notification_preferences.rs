@@ -1,5 +1,6 @@
 //! Notification preferences of the signed-in user (#11, #12) and the public unsubscribe (#13)
-//! (design 6.8, 8.4, 10.6). Opt-in means no row: a missing row reads as `email_enabled = false`.
+//! (design 6.8, 8.4, 10.6). `event_published` is opt-in (a missing row reads as `false`);
+//! `post_event_followup` is opt-out (a missing row reads as `true`).
 
 use std::str::FromStr;
 
@@ -39,7 +40,7 @@ async fn states<C: ConnectionTrait>(
             let row = rows.iter().find(|r| r.notification_type == t.as_str());
             PreferenceState {
                 notification_type: t,
-                email_enabled: row.is_some_and(|r| r.email_enabled),
+                email_enabled: row.map_or(t.default_email_enabled(), |r| r.email_enabled),
                 consented_at: row.and_then(|r| r.consented_at),
             }
         })

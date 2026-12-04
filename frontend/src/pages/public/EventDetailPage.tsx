@@ -26,6 +26,7 @@ import { loginPath } from '../../lib/redirect';
 import { clearRegistrationDraft } from '../../lib/registrationDraft';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { RESOURCE_URL_MAX_LENGTH, toSafeHttpsHref } from '../../lib/validation';
+import { AfterThisEventSection } from '../../components/events/AfterThisEventSection';
 import type { AgendaItemView, EventView, IntakeAnswerInput, ListResponse, ParticipantAnnouncementView, PublicProgramItemView, RegistrationView } from '../../types/api';
 
 /** Upper bound of one `setTimeout` (2^31 - 1 ms). */
@@ -360,9 +361,9 @@ function EventDetail({ eventId }: { eventId?: string }) {
       repoHref: toSafeHttpsHref(item.repo_url, RESOURCE_URL_MAX_LENGTH),
     }))
     .filter((entry) => Boolean(entry.recordingHref || entry.repoHref));
-  const showKnowledgeHub = Boolean(
-    safeEventRecordingHref || event.recap_markdown?.trim() || resourceTalks.length > 0,
-  );
+  const showKnowledgeHub =
+    event.status !== 'completed' &&
+    Boolean(safeEventRecordingHref || event.recap_markdown?.trim() || resourceTalks.length > 0);
 
   const eventPath = `${location.pathname}${location.search}`;
   const attendeeCheckedIn = Boolean(attendeeParticipation?.checked_in);
@@ -492,6 +493,18 @@ function EventDetail({ eventId }: { eventId?: string }) {
         {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
         {actionSuccess ? <Alert tone="success">{actionSuccess}</Alert> : null}
         {!feedbackOnly && !announcementsOnly ? <>
+          {event.status === 'completed' ? (
+            <AfterThisEventSection
+              event={event}
+              program={program}
+              programLoading={programLoading}
+              programError={programError}
+              onRetryProgram={() => void loadProgram()}
+              canAccessFeedback={canAccessFeedback}
+              nowMs={nowMs}
+              eventPath={eventPath}
+            />
+          ) : null}
           {event.selection_criteria_note ? <section aria-labelledby="selection-criteria"><h2 id="selection-criteria" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">How applications are reviewed</h2><SafeMarkdown content={event.selection_criteria_note} /></section> : null}
           <section aria-labelledby="event-description"><h2 id="event-description" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">About this event</h2><SafeMarkdown content={event.description} /></section>
           <section aria-labelledby="event-agenda"><h2 id="event-agenda" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Agenda</h2><ProgramTab eventId={event.id} eventStartsAt={event.starts_at} eventEndsAt={event.ends_at} program={program} agendaItems={agendaItems} loading={programLoading} error={programError} onRetry={() => void loadProgram()} onPageChange={setProgramPage} /></section>
@@ -602,7 +615,7 @@ function EventDetail({ eventId }: { eventId?: string }) {
             />
           </section>
         ) : null}
-        {canAccessFeedback && (!feedbackOnly || program) && !announcementsOnly ? <section aria-labelledby="event-feedback"><div className="ui-mb-4 ui-flex ui-items-center ui-justify-between ui-gap-3"><h2 id="event-feedback" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">Event and session feedback</h2><div role="tablist" aria-label="Event feedback"><Button role="tab" aria-selected="true" variant="secondary">Event feedback</Button></div></div><EventFeedbackPanel eventId={event.id} programItems={program?.data} currentUserId={user?.id ?? null} /></section> : null}
+        {canAccessFeedback && (event.status !== 'completed' || feedbackOnly) && (!feedbackOnly || program) && !announcementsOnly ? <section aria-labelledby="event-feedback"><div className="ui-mb-4 ui-flex ui-items-center ui-justify-between ui-gap-3"><h2 id="event-feedback" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">Event and session feedback</h2><div role="tablist" aria-label="Event feedback"><Button role="tab" aria-selected="true" variant="secondary">Event feedback</Button></div></div><EventFeedbackPanel eventId={event.id} programItems={program?.data} currentUserId={user?.id ?? null} /></section> : null}
       </div>
 
       {showMobileBar && mobileStatus ? (

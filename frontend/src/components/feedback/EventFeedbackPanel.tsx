@@ -403,7 +403,12 @@ export function EventFeedbackPanel({
       ) : null}
 
       <div className="mt-5">
-        <h3 className="card-subtitle">Overall event feedback</h3>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="card-subtitle m-0">Overall event feedback</h3>
+          <Badge tone={state.event_feedback ? 'ink' : 'outline'}>
+            {state.event_feedback ? 'Submitted' : 'Not submitted'}
+          </Badge>
+        </div>
 
         {overallSuccess ? (
           <Alert tone="success" className="mb-3">
@@ -488,7 +493,11 @@ export function EventFeedbackPanel({
 
           <div className="flex flex-col gap-3">
             {sessions.map((item) => {
-              const isOwnSession = Boolean(currentUserId && item.speaker.id === currentUserId);
+              const isOwnSession = Boolean(
+                currentUserId &&
+                  (item.speaker.id === currentUserId ||
+                    (item.co_speakers ?? []).some((cs) => cs.id === currentUserId)),
+              );
               const saved = state.session_feedbacks[item.submission_id] ?? null;
               const draft = getSessionDraft(item.submission_id);
               const isSubmittingSession = submittingSessionIds.has(item.submission_id);
@@ -501,14 +510,24 @@ export function EventFeedbackPanel({
                       <div className="font-semibold">{item.topic_title}</div>
                       <div className="text-xs text-muted mt-1">
                         Speaker: {item.speaker.name}
+                        {item.co_speakers?.length
+                          ? ` · Co-speaker${item.co_speakers.length > 1 ? 's' : ''}: ${item.co_speakers.map((cs) => cs.name).join(', ')}`
+                          : ''}
                       </div>
                     </div>
                     {saved ? (
-                      <Badge tone="ink" className="tabular-nums">
-                        <Star size={12} aria-hidden="true" />
-                        <span>Rated {saved.rating}/5 stars</span>
-                      </Badge>
-                    ) : null}
+                      <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+                        <Badge tone="ink">Submitted</Badge>
+                        <Badge tone="ink" className="tabular-nums">
+                          <Star size={12} aria-hidden="true" />
+                          <span>Rated {saved.rating}/5 stars</span>
+                        </Badge>
+                      </div>
+                    ) : isOwnSession ? (
+                      <Badge tone="outline">Your session</Badge>
+                    ) : (
+                      <Badge tone="outline">Not submitted</Badge>
+                    )}
                   </div>
 
                   {isOwnSession ? (

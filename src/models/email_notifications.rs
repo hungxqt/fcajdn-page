@@ -26,6 +26,7 @@ pub const TYPE_EVENT_REMINDER_24H: &str = "event_reminder_24h";
 pub const TYPE_EVENT_ANNOUNCEMENT: &str = "event_announcement";
 pub const TYPE_ADMIN_FINALIZE_REMINDER: &str = "admin_finalize_reminder";
 pub const TYPE_CO_SPEAKER_INVITED: &str = "co_speaker_invited";
+pub const TYPE_POST_EVENT_FOLLOWUP: &str = "post_event_followup";
 
 /// Catalogue of `email_notifications.notification_type` (`ck_email_notifications_type`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,10 +45,11 @@ pub enum EmailNotificationType {
     EventAnnouncement,
     AdminFinalizeReminder,
     CoSpeakerInvited,
+    PostEventFollowup,
 }
 
 impl EmailNotificationType {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::EventPublished,
         Self::AttendeeApplicationReceived,
         Self::AttendeeApplicationReviewed,
@@ -62,6 +64,7 @@ impl EmailNotificationType {
         Self::EventAnnouncement,
         Self::AdminFinalizeReminder,
         Self::CoSpeakerInvited,
+        Self::PostEventFollowup,
     ];
 
     #[must_use]
@@ -81,6 +84,7 @@ impl EmailNotificationType {
             Self::EventAnnouncement => TYPE_EVENT_ANNOUNCEMENT,
             Self::AdminFinalizeReminder => TYPE_ADMIN_FINALIZE_REMINDER,
             Self::CoSpeakerInvited => TYPE_CO_SPEAKER_INVITED,
+            Self::PostEventFollowup => TYPE_POST_EVENT_FOLLOWUP,
         }
     }
 }
@@ -106,6 +110,7 @@ impl FromStr for EmailNotificationType {
             TYPE_EVENT_ANNOUNCEMENT => Ok(Self::EventAnnouncement),
             TYPE_ADMIN_FINALIZE_REMINDER => Ok(Self::AdminFinalizeReminder),
             TYPE_CO_SPEAKER_INVITED => Ok(Self::CoSpeakerInvited),
+            TYPE_POST_EVENT_FOLLOWUP => Ok(Self::PostEventFollowup),
             other => Err(AppError::Internal(format!(
                 "unknown email notification type in database: {other}"
             ))),
@@ -619,7 +624,7 @@ mod tests {
         for t in EmailNotificationType::ALL {
             assert_eq!(t.as_str().parse::<EmailNotificationType>().unwrap(), t);
         }
-        assert_eq!(EmailNotificationType::ALL.len(), 14);
+        assert_eq!(EmailNotificationType::ALL.len(), 15);
         for retired in [
             "waitlist_joined",
             "waitlist_promoted",

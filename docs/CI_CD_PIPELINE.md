@@ -202,3 +202,14 @@ then `sudo systemctl restart amazon-ssm-agent` on the host.
 - A deploy restarts containers on a single host. It is zero-downtime only for backward-compatible migrations,
   same as manual `release.sh`.
 - CI deploys rely on a prebuilt custom Postgres image (§7).
+
+## 9. Release Image Hardening & Registry Publishing
+
+The production image built by [`Dockerfile`](../Dockerfile) already isolates build sources from the final `debian:12-slim` runtime image (`src/`, `migration/`, `tests/`, `.git/`, and dev/test configs stay out of the shipped container) and compiles the React SPA with `sourcemap: false` in [`frontend/vite.config.ts`](../frontend/vite.config.ts).
+
+To minimize binary inspection surface when publishing images to container registries:
+
+- **Rust release profile** ([`Cargo.toml`](../Cargo.toml)): `[profile.release]` enables `strip = "symbols"`, `lto = "thin"`, and `codegen-units = 1`, shrinking `/usr/app/event_platform-cli` (`61.6 MB` -> `41.6 MB`). Default `panic = "unwind"` is intentionally retained because [`config/production.yaml`](../config/production.yaml) enables `catch_panic`.
+- **Path remapping** ([`Dockerfile`](../Dockerfile)): the `chef` stage sets `RUSTFLAGS="--remap-path-prefix=/usr/src=. --remap-path-prefix=/usr/local/cargo=cargo"` before `cargo chef cook --release` and `cargo build --release`, removing container build paths from the binary.
+- **No public build attestations**: CI (`.github/workflows/deploy.yml`, `.github/workflows/ci.yaml`) and manual release builds pass `--provenance=false` (and locally `--sbom=false`) so OCI indexes do not publish dependency/build provenance attestations.
+- **Registry access control vs. binary hardening**: Production deploys should pull from a **private registry** (such as AWS ECR or a private Docker Hub/GHCR repository) because browser JS bundles and compiled Rust string literals/assets can still be inspected by anyone permitted to `docker pull` a public image. When pushing hardened local builds to Docker Hub manually (for example `tqhung0105/fcajdn-page:0.1.0`), use `docker buildx build --provenance=false --sbom=false` and configure repository visibility as Private in Docker Hub unless public distribution is intended.

@@ -13,7 +13,7 @@ use loco_rs::{
     testing::prelude::*,
     TestServer,
 };
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde_json::{json, Value};
 use serial_test::serial;
 use uuid::Uuid;
@@ -723,4 +723,146 @@ async fn api103_104_preview_and_send_test_handle_demo_qr_safely_over_smtp_withou
     // Preview and send-test never mint rows in event_tickets.
     let after_tickets = count_event_tickets(&ctx).await;
     assert_eq!(before_tickets, after_tickets);
+}
+
+#[tokio::test]
+#[serial]
+async fn admin_manual_email_supports_post_event_followup_preview_test_and_completed_dispatch() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "manual-fu-adm@example.test").await;
+        let admin_tok = login(&request, &admin.email, TEST_PASSWORD).await;
+        let att = create_user(&ctx, "manual-fu-att@example.test", TEST_PASSWORD, true).await;
+
+        let comp_pid = insert_event(
+            &ctx,
+            admin.id,
+            "completed",
+            &[
+                ("title", "'Manual Followup Summit'"),
+                ("starts_at", "now() - interval '3 days'"),
+                ("ends_at", "now() - interval '2 days'"),
+                ("published_at", "now() - interval '10 days'"),
+                ("completed_at", "now() - interval '1 day'"),
+            ],
+        )
+        .await;
+        let comp_ev = row(&ctx, &comp_pid).await;
+        let pub_pid = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[("title", "'Not Yet Completed Event'")],
+        )
+        .await;
+
+        // 1. Preview & test-send succeed cleanly for `post_event_followup`.
+        let prev = request
+            .post("/api/v1/admin/emails/preview")
+            .with_session(&admin_tok)
+            .json(&json!({
+                "email_type": "post_event_followup",
+                "event_id": comp_pid
+            }))
+            .await;
+        assert_eq!(prev.status_code(), 200, "{}", prev.text());
+        let prev_body = json_body(&prev.text());
+        assert_eq!(prev_body["email_type"], "post_event_followup");
+        assert!(prev_body["html"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("/events/{comp_pid}#materials")));
+
+        // 2. Dispatch rejects non-completed events with 409 event_status_mismatch.
+        let wrong_status = request
+            .post("/api/v1/admin/emails/dispatch")
+            .with_session(&admin_tok)
+            .json(&json!({
+                "email_type": "post_event_followup",
+                "scope": "event_audience",
+                "event_id": pub_pid
+            }))
+            .await;
+        assert_eq!(wrong_status.status_code(), 409, "{}", wrong_status.text());
+
+        // 3. Dispatch audience & single-user require checked-in/approved eligibility on completed event.
+        execute(
+            &ctx,
+            &registration_insert_sql(comp_ev.id, att.id, &[("status", "'registered'")]),
+            vec![],
+        )
+        .await;
+        let no_checkin = request
+            .post("/api/v1/admin/emails/dispatch")
+            .with_session(&admin_tok)
+            .json(&json!({
+                "email_type": "post_event_followup",
+                "scope": "single_user",
+                "event_id": comp_pid,
+                "user_id": att.pid
+            }))
+            .await;
+        assert_eq!(no_checkin.status_code(), 409, "{}", no_checkin.text());
+
+        // Record check-in -> single-user dispatch succeeds and records `post_event_followup`.
+        let part_id: i64 = ctx
+            .db
+            .query_one_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Postgres,
+                "SELECT id FROM event_participations WHERE event_id = $1 AND user_id = $2",
+                vec![comp_ev.id.into(), att.id.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "id")
+            .unwrap();
+        execute(
+            &ctx,
+            "INSERT INTO event_tickets (pid, participation_id, ticket_code, issued_at, created_at, updated_at) \
+             VALUES (gen_random_uuid(), $1, upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 20)), now(), now(), now())",
+            vec![part_id.into()],
+        )
+        .await;
+        let ticket_id: i64 = ctx
+            .db
+            .query_one_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Postgres,
+                "SELECT id FROM event_tickets WHERE participation_id = $1",
+                vec![part_id.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "id")
+            .unwrap();
+        execute(
+            &ctx,
+            "INSERT INTO event_check_ins (pid, ticket_id, event_id, user_id, checked_in_by, method) \
+             VALUES (gen_random_uuid(), $1, $2, $3, $4, 'qr')",
+            vec![
+                ticket_id.into(),
+                comp_ev.id.into(),
+                att.id.into(),
+                admin.id.into(),
+            ],
+        )
+        .await;
+
+        let ok = request
+            .post("/api/v1/admin/emails/dispatch")
+            .with_session(&admin_tok)
+            .json(&json!({
+                "email_type": "post_event_followup",
+                "scope": "single_user",
+                "event_id": comp_pid,
+                "user_id": att.pid
+            }))
+            .await;
+        assert_eq!(ok.status_code(), 202, "{}", ok.text());
+        assert_eq!(
+            json_body(&ok.text())["email"]["notification_type"],
+            "post_event_followup"
+        );
+    })
+    .await;
 }

@@ -21,7 +21,8 @@ FROM lukemathwalker/cargo-chef:0.1.77-rust-1.95.0-slim-bookworm@sha256:e570dfdde
 FROM rust:1.95.0-slim-bookworm@sha256:d7482085ff5b415f84dba5647ae71606650bdef00db7aeb69f4b3d170c3e4082 AS chef
 # rust-toolchain.toml pins 1.95.0 with clippy/rustfmt; this image has no need to fetch them.
 ENV RUSTUP_TOOLCHAIN=1.95.0 \
-    CARGO_TERM_COLOR=never
+    CARGO_TERM_COLOR=never \
+    RUSTFLAGS="--remap-path-prefix=/usr/src=. --remap-path-prefix=/usr/local/cargo=cargo"
 COPY --from=chef-bin /usr/local/cargo/bin/cargo-chef /usr/local/cargo/bin/cargo-chef
 WORKDIR /usr/src
 

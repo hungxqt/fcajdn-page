@@ -6,6 +6,7 @@ import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 
 const ALL_NOTIFICATION_TYPES = [
   'event_published',
+  'post_event_followup',
   'attendee_application_received',
   'attendee_application_reviewed',
   'attendee_registration_revoked',
@@ -35,7 +36,7 @@ describe('AdminNotificationsPage (Features 1 & 3)', () => {
     clearCsrfToken();
   });
 
-  it('sends explicit status=all by default and renders Vietnamese labels for all 13 notification types', async () => {
+  it('sends explicit status=all by default and renders readable labels for all 14 notification types', async () => {
     const requestedUrls: string[] = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -57,7 +58,7 @@ describe('AdminNotificationsPage (Features 1 & 3)', () => {
               created_at: '2026-11-17T10:00:00Z',
               sent_at: index % 2 === 0 ? '2026-11-17T10:01:00Z' : null,
             })),
-            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 13 },
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 14 },
           }),
           { status: 200 },
         );

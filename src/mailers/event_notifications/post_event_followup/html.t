@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Thank you for joining {{ event.title | escape_html }}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#ffffff;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#ffffff;">
+<tr><td align="left" style="padding:24px 16px;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;width:100%;">
+<tr><td align="left" style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">
+<p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">Hi {{ recipient_name | escape_html }},</p>
+<p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">Thank you for being part of <strong>{{ event.title | escape_html }}</strong>! Everything from the event is gathered in the <a href="{{ after_event_url | escape_html }}" style="color:#1a73e8;text-decoration:underline;">After this event hub</a>.</p>
+<div style="margin:0 0 20px 0;"><div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;font-weight:bold;color:#202124;">Event details</div><div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">Organizer: {{ organizer_name | escape_html }}<br>When: {{ event.starts_at_local | escape_html }} - {{ event.ends_at_local | escape_html }}<br>Where: {{ event.location_label | escape_html }}{% if event.venue_name %}<br>{{ event.venue_name | escape_html }}{% endif %}{% if event.venue_address %}<br>{{ event.venue_address | escape_html }}{% endif %}{% if event.venue_maps_url %}<br><a href="{{ event.venue_maps_url | escape_html }}" style="color:#1a73e8;text-decoration:underline;">Open in Google Maps</a>{% endif %}</div></div>
+<div style="margin:0 0 20px 0;"><div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;font-weight:bold;color:#202124;">Event Materials</div><div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">{{ materials_summary | escape_html }}<br><a href="{{ materials_url | escape_html }}" style="color:#1a73e8;text-decoration:underline;">Open slides, recordings, and repositories</a></div></div>
+<div style="margin:0 0 20px 0;"><div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;font-weight:bold;color:#202124;">Share Your Feedback</div><div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">{{ feedback_summary | escape_html }}<br><a href="{{ feedback_url | escape_html }}" style="color:#1a73e8;text-decoration:underline;">{{ feedback_cta_label | escape_html }}</a>{% if submission_url %}<br><a href="{{ submission_url | escape_html }}" style="color:#1a73e8;text-decoration:underline;">View your speaker submission and anonymous feedback</a>{% endif %}</div></div>
+<div style="margin:0 0 20px 0;"><div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;font-weight:bold;color:#202124;">Your Certificate</div><div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">{{ certificate_summary | escape_html }}{% if secondary_certificate_url %}<br><a href="{{ secondary_certificate_url | escape_html }}" style="color:#1a73e8;text-decoration:underline;">{{ secondary_certificate_label | escape_html }}</a>{% endif %}</div></div>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 20px 0;"><tr><td align="center" bgcolor="#1a73e8" style="background-color:#1a73e8;border-radius:6px;height:44px;"><a href="{{ primary_certificate_url | escape_html }}" style="display:inline-block;padding:12px 24px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;">{{ primary_certificate_label | escape_html }}</a></td></tr></table>
+<div style="margin:0 0 20px 0;"><div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:24px;font-weight:bold;color:#202124;">Event &amp; Personal Recap</div><div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;"><strong>Event Recap:</strong> {{ event_recap_summary | escape_html }}<br><strong>Personal Recap:</strong> {{ personal_recap_summary | escape_html }}<br><a href="{{ personal_recap_url | escape_html }}" style="color:#1a73e8;text-decoration:underline;">Open your Personal Recap</a></div></div>
+<p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">Message us in the <a href="{{ contact_url | escape_html }}" style="color:#1a73e8;text-decoration:underline;">FCAJ Da Nang Facebook group</a>.</p>
+<p style="margin:0 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:21px;color:#202124;">FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang</p>
+<p style="margin:0;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:18px;color:#5f6368;">You're receiving this email because you attended or spoke at {{ event.title | escape_html }}.<br><a href="{{ preferences_url | escape_html }}" style="color:#1a73e8;text-decoration:underline;">Manage notifications</a> | <a href="{{ unsubscribe_url | escape_html }}" style="color:#1a73e8;text-decoration:underline;">Unsubscribe</a></p>
+</td></tr>
+</table>
+</td></tr></table>
+</body>
+</html>

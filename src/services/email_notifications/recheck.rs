@@ -3,9 +3,9 @@ use crate::{
         AdminFinalizeReminderMail, ApprovalQrDisplay, AttendeeApplicationReceivedMail,
         AttendeeApplicationReviewedMail, AttendeeRegistrationRevokedMail, EventAnnouncementMail,
         EventCancelledMail, EventNotificationMailer, EventPublishedMail, EventReminderMail,
-        EventScheduleChangedMail, OutboundEmail, RenderedApprovalQr, SpeakerSubmissionReceivedMail,
-        SpeakerSubmissionReviewedMail, SpeakerSubmissionRevisionRequestedMail,
-        SpeakerSubmissionRevokedMail,
+        EventScheduleChangedMail, OutboundEmail, PostEventFollowupMail, RenderedApprovalQr,
+        SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
+        SpeakerSubmissionRevisionRequestedMail, SpeakerSubmissionRevokedMail,
     },
     models::{
         email_notifications::{
@@ -83,6 +83,7 @@ fn resolve_application_target(
             Some(dec)
         }
         EmailNotificationType::EventPublished
+        | EmailNotificationType::PostEventFollowup
         | EmailNotificationType::SpeakerSubmissionReceived
         | EmailNotificationType::SpeakerSubmissionReviewed
         | EmailNotificationType::SpeakerSubmissionRevoked
@@ -440,6 +441,8 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
        e.ends_at AS event_ends_at, e.timezone AS event_timezone,
        e.location_type AS event_location_type, e.venue_name AS event_venue_name,
        e.venue_address AS event_venue_address,
+       e.recap_markdown AS event_recap_markdown,
+       e.recording_url AS event_recording_url,
        e.speaker_materials_closes_at AS event_materials_closes_at,
        e.schedule_revision AS event_schedule_revision,
        (e.starts_at <= now()) AS event_already_started,
@@ -447,6 +450,15 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
        u.pid AS user_pid, u.name AS user_name, u.email AS user_email, u.role AS user_role,
        u.status AS user_status, (u.email_verified_at IS NOT NULL) AS user_verified,
        (u.email_ownership_verified_at IS NOT NULL) AS user_ownership_verified,
+       EXISTS (
+           SELECT 1
+             FROM notification_preferences p
+            WHERE p.user_id = n.user_id
+              AND p.notification_type = 'post_event_followup'
+              AND p.series_id IS NULL
+              AND p.topic_tag IS NULL
+              AND p.email_enabled = false
+       ) AS post_event_opted_out,
        EXISTS (
            SELECT 1
              FROM notification_preferences p
@@ -496,6 +508,11 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
         EmailNotificationType::EventAnnouncement => {
             if !matches!(event_status.as_deref(), Some("published" | "completed")) {
                 return Ok(Prepared::Skip(SKIP_EVENT_NOT_PUBLISHED));
+            }
+        }
+        EmailNotificationType::PostEventFollowup => {
+            if event_status.as_deref() != Some("completed") {
+                return Ok(Prepared::Skip(SKIP_EVENT_STATUS_CHANGED));
             }
         }
         _ => {
@@ -563,6 +580,72 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                     },
                 )
             })
+    } else if notif_type == EmailNotificationType::PostEventFollowup {
+        if r.try_get::<bool>("", "post_event_opted_out")? {
+            return Ok(Prepared::Skip(SKIP_OPTED_OUT));
+        }
+        let (
+            Some(event_id),
+            Some(event_pid),
+            Some(starts_at),
+            Some(ends_at),
+            Some(timezone),
+            Some(location_type),
+        ) = (
+            row_event_id,
+            r.try_get::<Option<Uuid>>("", "event_pid")?,
+            r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_starts_at")?,
+            r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_ends_at")?,
+            r.try_get::<Option<String>>("", "event_timezone")?,
+            r.try_get::<Option<String>>("", "event_location_type")?,
+        )
+        else {
+            return Ok(Prepared::Permanent("render_error"));
+        };
+        let Some(role_info) = resolve_post_event_followup_role(db, event_id, row_user_id).await?
+        else {
+            return Ok(Prepared::Skip(SKIP_PARTICIPATION_STATUS_CHANGED));
+        };
+        let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
+        let venue_address: Option<String> = r.try_get("", "event_venue_address")?;
+        let recap_markdown: Option<String> = r.try_get("", "event_recap_markdown")?;
+        let recording_url: Option<String> = r.try_get("", "event_recording_url")?;
+        let stats = load_post_event_followup_stats(db, event_id, row_user_id).await?;
+        let feedback_closes_at = ends_at + chrono::Duration::days(settings.feedback.window_days);
+        let feedback_window_open = chrono::Utc::now() < feedback_closes_at.to_utc();
+        EventNotificationMailer::build_post_event_followup_outbound(
+            settings,
+            &PostEventFollowupMail {
+                to: &user_email,
+                recipient_name: &user_name,
+                user_pid,
+                email_pid: claimed.pid,
+                event_pid,
+                event_title: &event_title,
+                starts_at,
+                ends_at,
+                timezone: &timezone,
+                location_type: &location_type,
+                venue_name: venue_name.as_deref(),
+                venue_address: venue_address.as_deref(),
+                attendee_checked_in: role_info.attendee_participation_pid.is_some(),
+                attendee_participation_pid: role_info.attendee_participation_pid,
+                speaker_participation_pid: role_info.speaker_participation_pid,
+                primary_submission_pid: role_info.primary_submission_pid,
+                has_event_recap: recap_markdown
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty()),
+                has_event_recording: recording_url
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty()),
+                shared_slides_count: stats.shared_slides_count,
+                session_recordings_count: stats.session_recordings_count,
+                session_repos_count: stats.session_repos_count,
+                has_personal_recap: stats.has_personal_recap,
+                feedback_closes_at,
+                feedback_window_open,
+            },
+        )
     } else {
         match notif_type {
             EmailNotificationType::EventPublished => {
@@ -1169,6 +1252,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                 )
             }
             EmailNotificationType::EventPublished
+            | EmailNotificationType::PostEventFollowup
             | EmailNotificationType::AttendeeApplicationReceived
             | EmailNotificationType::AttendeeApplicationReviewed
             | EmailNotificationType::AttendeeRegistrationRevoked
@@ -1220,6 +1304,180 @@ async fn has_confirmed_participation<C: ConnectionTrait>(
         ))
         .await?;
     Ok(row.is_some())
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PostEventFollowupRole {
+    pub attendee_participation_pid: Option<Uuid>,
+    pub speaker_participation_pid: Option<Uuid>,
+    pub primary_submission_pid: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct PostEventFollowupStats {
+    shared_slides_count: i64,
+    session_recordings_count: i64,
+    session_repos_count: i64,
+    has_personal_recap: bool,
+}
+
+/// Shared eligibility & role lookup for `post_event_followup`: requires unrestricted access on
+/// `event_id` AND at least one of:
+/// - `attendee`/`registered` with an `event_check_ins` row for `(event_id, user_id)`, or
+/// - `speaker`/`approved` with a `speaker_submissions` row, or
+/// - `co_speaker`/`approved` backed by an `accepted` invite on an approved submission.
+pub(crate) async fn resolve_post_event_followup_role<C: ConnectionTrait>(
+    db: &C,
+    event_id: i64,
+    user_id: i64,
+) -> Result<Option<PostEventFollowupRole>, DbErr> {
+    let row = db
+        .query_one_raw(stmt(
+            r"SELECT
+  NOT EXISTS (
+    SELECT 1 FROM event_participation_restrictions epr
+     WHERE epr.event_id = $1::bigint
+       AND epr.user_id = $2::bigint
+       AND epr.status = 'active'
+  ) AS unrestricted,
+  (
+    SELECT ep.pid
+      FROM event_participations ep
+      JOIN event_check_ins ci ON ci.event_id = ep.event_id AND ci.user_id = ep.user_id
+     WHERE ep.event_id = $1::bigint
+       AND ep.user_id = $2::bigint
+       AND ep.participation_type = 'attendee'
+       AND ep.status = 'registered'
+     ORDER BY ep.id ASC
+     LIMIT 1
+  ) AS attendee_part_pid,
+  (
+    SELECT ep.pid
+      FROM event_participations ep
+      JOIN speaker_submissions ss ON ss.participation_id = ep.id
+     WHERE ep.event_id = $1::bigint
+       AND ep.user_id = $2::bigint
+       AND ep.participation_type = 'speaker'
+       AND ep.status = 'approved'
+     ORDER BY ep.id ASC
+     LIMIT 1
+  ) AS primary_speaker_part_pid,
+  (
+    SELECT ss.pid
+      FROM event_participations ep
+      JOIN speaker_submissions ss ON ss.participation_id = ep.id
+     WHERE ep.event_id = $1::bigint
+       AND ep.user_id = $2::bigint
+       AND ep.participation_type = 'speaker'
+       AND ep.status = 'approved'
+     ORDER BY ep.id ASC
+     LIMIT 1
+  ) AS primary_submission_pid,
+  (
+    SELECT ep.pid
+      FROM event_participations ep
+      JOIN speaker_submission_co_speakers cs
+        ON cs.event_id = ep.event_id AND cs.user_id = ep.user_id AND cs.status = 'accepted'
+      JOIN speaker_submissions ss ON ss.id = cs.submission_id
+      JOIN event_participations sp ON sp.id = ss.participation_id
+     WHERE ep.event_id = $1::bigint
+       AND ep.user_id = $2::bigint
+       AND ep.participation_type = 'co_speaker'
+       AND ep.status = 'approved'
+       AND sp.event_id = $1::bigint
+       AND sp.participation_type = 'speaker'
+       AND sp.status = 'approved'
+     ORDER BY ep.id ASC
+     LIMIT 1
+  ) AS co_speaker_part_pid",
+            vec![event_id.into(), user_id.into()],
+        ))
+        .await?;
+
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let unrestricted: bool = row.try_get("", "unrestricted")?;
+    if !unrestricted {
+        return Ok(None);
+    }
+    let attendee_participation_pid: Option<Uuid> = row.try_get("", "attendee_part_pid")?;
+    let primary_speaker_part_pid: Option<Uuid> = row.try_get("", "primary_speaker_part_pid")?;
+    let co_speaker_part_pid: Option<Uuid> = row.try_get("", "co_speaker_part_pid")?;
+    let primary_submission_pid: Option<Uuid> = row.try_get("", "primary_submission_pid")?;
+    let speaker_participation_pid = primary_speaker_part_pid.or(co_speaker_part_pid);
+    if attendee_participation_pid.is_none() && speaker_participation_pid.is_none() {
+        return Ok(None);
+    }
+
+    Ok(Some(PostEventFollowupRole {
+        attendee_participation_pid,
+        speaker_participation_pid,
+        primary_submission_pid,
+    }))
+}
+
+async fn load_post_event_followup_stats<C: ConnectionTrait>(
+    db: &C,
+    event_id: i64,
+    user_id: i64,
+) -> Result<PostEventFollowupStats, DbErr> {
+    let row = db
+        .query_one_raw(stmt(
+            r"SELECT
+  COALESCE((
+    SELECT count(*)
+      FROM speaker_submissions ss
+      JOIN event_participations ep ON ep.id = ss.participation_id
+     WHERE ep.event_id = $1::bigint
+       AND ep.participation_type = 'speaker'
+       AND ep.status = 'approved'
+       AND ss.speaker_share_slides = true
+       AND ss.admin_share_slides_approved = true
+       AND EXISTS (
+         SELECT 1 FROM speaker_submission_files ssf
+          WHERE ssf.submission_id = ss.id
+            AND ssf.status = 'active'
+       )
+  ), 0) AS shared_slides_count,
+  COALESCE((
+    SELECT count(*)
+      FROM speaker_submissions ss
+      JOIN event_participations ep ON ep.id = ss.participation_id
+     WHERE ep.event_id = $1::bigint
+       AND ep.participation_type = 'speaker'
+       AND ep.status = 'approved'
+       AND ss.recording_url IS NOT NULL
+       AND btrim(ss.recording_url) <> ''
+  ), 0) AS session_recordings_count,
+  COALESCE((
+    SELECT count(*)
+      FROM speaker_submissions ss
+      JOIN event_participations ep ON ep.id = ss.participation_id
+     WHERE ep.event_id = $1::bigint
+       AND ep.participation_type = 'speaker'
+       AND ep.status = 'approved'
+       AND ss.repo_url IS NOT NULL
+       AND btrim(ss.repo_url) <> ''
+  ), 0) AS session_repos_count,
+  EXISTS (
+    SELECT 1 FROM user_event_recaps uer
+     WHERE uer.event_id = $1::bigint
+       AND uer.user_id = $2::bigint
+  ) AS has_personal_recap",
+            vec![event_id.into(), user_id.into()],
+        ))
+        .await?;
+
+    let Some(row) = row else {
+        return Ok(PostEventFollowupStats::default());
+    };
+    Ok(PostEventFollowupStats {
+        shared_slides_count: row.try_get("", "shared_slides_count")?,
+        session_recordings_count: row.try_get("", "session_recordings_count")?,
+        session_repos_count: row.try_get("", "session_repos_count")?,
+        has_personal_recap: row.try_get("", "has_personal_recap")?,
+    })
 }
 pub(crate) async fn has_announcement_audience_eligibility<C: ConnectionTrait>(
     db: &C,
