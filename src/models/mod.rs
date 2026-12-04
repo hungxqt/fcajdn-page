@@ -19,6 +19,8 @@ pub mod event_certificates;
 pub mod event_check_ins;
 pub mod event_feedbacks;
 pub mod event_intake_questions;
+pub mod event_lucky_draw_prizes;
+pub mod event_lucky_draw_winners;
 pub mod event_participation_restrictions;
 pub mod event_participations;
 pub mod event_presence;

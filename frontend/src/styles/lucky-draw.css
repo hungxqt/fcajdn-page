@@ -1,0 +1,48 @@
+/* Lucky Draw projector stage reveal animations (`P1-F03`).
+   Strict CSP safe: static CSS only, compositor properties (`opacity`, `transform`),
+   and `@media (prefers-reduced-motion: no-preference)` opt-in. */
+
+@keyframes lucky-draw-card-reveal {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes lucky-draw-drumroll-pulse {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(0.99);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.01);
+  }
+}
+
+.lucky-draw-reveal {
+  opacity: 1;
+}
+
+.lucky-draw-rolling {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lucky-draw-reveal {
+    animation: lucky-draw-card-reveal 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .lucky-draw-rolling {
+    animation: lucky-draw-drumroll-pulse 700ms ease-in-out infinite;
+  }
+}

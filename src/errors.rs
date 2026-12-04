@@ -317,6 +317,20 @@ pub enum AppError {
     PasswordAlreadySet,
     /// 409 `password_not_set`: Account has no local password configured.
     PasswordNotSet,
+    /// 409 `event_not_eligible_for_draw`: Event is draft/cancelled or has zero check-ins.
+    EventNotEligibleForDraw,
+    /// 409 `prize_quantity_filled`: All active winner slots for this prize are filled.
+    PrizeQuantityFilled,
+    /// 409 `insufficient_eligible_participants`: Fewer eligible attendees remain than requested.
+    InsufficientEligibleParticipants { requested: u32, available: usize },
+    /// 409 `no_eligible_participants`: Zero eligible checked-in attendees remain.
+    NoEligibleParticipants,
+    /// 409 `quantity_below_won_count`: Requested quantity is below active winner count.
+    QuantityBelowWonCount { active_winner_count: usize },
+    /// 409 `prize_has_winners`: Cannot archive a prize that already has winner records.
+    PrizeHasWinners,
+    /// 409 `winner_already_forfeited`: Winner row has already been marked forfeited.
+    WinnerAlreadyForfeited,
     /// 403 `step_up_required`: Caller must complete a step-up verification challenge first.
     StepUpRequired {
         action: &'static str,
@@ -489,7 +503,14 @@ impl AppError {
             | Self::OAuthAccountLinkRequired
             | Self::LastCredentialProtected
             | Self::PasswordAlreadySet
-            | Self::PasswordNotSet => StatusCode::CONFLICT,
+            | Self::PasswordNotSet
+            | Self::EventNotEligibleForDraw
+            | Self::PrizeQuantityFilled
+            | Self::InsufficientEligibleParticipants { .. }
+            | Self::NoEligibleParticipants
+            | Self::QuantityBelowWonCount { .. }
+            | Self::PrizeHasWinners
+            | Self::WinnerAlreadyForfeited => StatusCode::CONFLICT,
             Self::RateLimited { .. }
             | Self::TooManyRequests { .. }
             | Self::AnnouncementRateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
@@ -644,6 +665,13 @@ impl AppError {
             Self::LastCredentialProtected => "last_credential_protected",
             Self::PasswordAlreadySet => "password_already_set",
             Self::PasswordNotSet => "password_not_set",
+            Self::EventNotEligibleForDraw => "event_not_eligible_for_draw",
+            Self::PrizeQuantityFilled => "prize_quantity_filled",
+            Self::InsufficientEligibleParticipants { .. } => "insufficient_eligible_participants",
+            Self::NoEligibleParticipants => "no_eligible_participants",
+            Self::QuantityBelowWonCount { .. } => "quantity_below_won_count",
+            Self::PrizeHasWinners => "prize_has_winners",
+            Self::WinnerAlreadyForfeited => "winner_already_forfeited",
             Self::StepUpRequired { .. } => "step_up_required",
             Self::StepUpInvalid => "step_up_invalid",
             Self::RateLimited { .. } => "rate_limited",
@@ -957,6 +985,18 @@ impl From<AppError> for loco_rs::Error {
                         "action": action,
                         "allowed_methods": allowed_methods,
                         "reason": reason,
+                    })),
+                    AppError::InsufficientEligibleParticipants {
+                        requested,
+                        available,
+                    } => Some(json!({
+                        "requested": requested,
+                        "available": available,
+                    })),
+                    AppError::QuantityBelowWonCount {
+                        active_winner_count,
+                    } => Some(json!({
+                        "active_winner_count": active_winner_count,
                     })),
                     _ => None,
                 };
@@ -1596,6 +1636,71 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         "ck_speaker_submissions_reviewed_from_status",
         || AppError::Internal("speaker_submissions reviewed_from_status invariant violated".into()),
     ),
+    ("23505", "uq_lucky_draw_prizes_pid", || {
+        AppError::Internal("duplicate event_lucky_draw_prizes pid".into())
+    }),
+    ("23514", "ck_lucky_draw_prizes_title", || {
+        AppError::validation(
+            "title",
+            "length",
+            "Prize title must be between 1 and 120 characters.",
+        )
+    }),
+    ("23514", "ck_lucky_draw_prizes_description", || {
+        AppError::validation(
+            "description",
+            "length",
+            "Prize description must not exceed 300 characters.",
+        )
+    }),
+    ("23514", "ck_lucky_draw_prizes_quantity", || {
+        AppError::validation(
+            "quantity",
+            "range",
+            "Prize quantity must be between 1 and 100.",
+        )
+    }),
+    ("23514", "ck_lucky_draw_prizes_display_order", || {
+        AppError::validation(
+            "display_order",
+            "range",
+            "Display order must be between 0 and 10,000.",
+        )
+    }),
+    ("23505", "uq_lucky_draw_winners_pid", || {
+        AppError::Internal("duplicate event_lucky_draw_winners pid".into())
+    }),
+    ("23505", "uq_lucky_draw_winners_prize_user", || {
+        AppError::Internal("duplicate prize/user winner row".into())
+    }),
+    ("23505", "uq_lucky_draw_winners_request_slot", || {
+        AppError::Internal("duplicate lucky draw request slot".into())
+    }),
+    ("23514", "ck_lucky_draw_winners_round_number", || {
+        AppError::Internal("event_lucky_draw_winners round_number invariant violated".into())
+    }),
+    ("23514", "ck_lucky_draw_winners_slot_index", || {
+        AppError::Internal("event_lucky_draw_winners slot_index invariant violated".into())
+    }),
+    ("23514", "ck_lucky_draw_winners_pool_size", || {
+        AppError::Internal("event_lucky_draw_winners eligible_pool_size invariant violated".into())
+    }),
+    ("23514", "ck_lucky_draw_winners_status", || {
+        AppError::Internal("event_lucky_draw_winners status invariant violated".into())
+    }),
+    ("23514", "ck_lucky_draw_winners_claimed_pair", || {
+        AppError::Internal("event_lucky_draw_winners claimed pair invariant violated".into())
+    }),
+    ("23514", "ck_lucky_draw_winners_forfeited_pair", || {
+        AppError::Internal("event_lucky_draw_winners forfeited pair invariant violated".into())
+    }),
+    ("23514", "ck_lucky_draw_winners_forfeit_reason", || {
+        AppError::validation(
+            "reason",
+            "length",
+            "Forfeit reason must not exceed 200 characters.",
+        )
+    }),
 ];
 
 /// Pool exhaustion, closed or unreachable database: temporary from the client's point of view.
@@ -2307,9 +2412,17 @@ mod tests {
                 | "ck_attendee_applications_reviewed_from_status"
                 | "ck_speaker_submissions_approved_pair"
                 | "ck_speaker_submissions_approval_note"
-                | "ck_speaker_submissions_reviewed_from_status" => {
-                    StatusCode::INTERNAL_SERVER_ERROR
-                }
+                | "ck_speaker_submissions_reviewed_from_status"
+                | "uq_lucky_draw_prizes_pid"
+                | "uq_lucky_draw_winners_pid"
+                | "uq_lucky_draw_winners_prize_user"
+                | "uq_lucky_draw_winners_request_slot"
+                | "ck_lucky_draw_winners_round_number"
+                | "ck_lucky_draw_winners_slot_index"
+                | "ck_lucky_draw_winners_pool_size"
+                | "ck_lucky_draw_winners_status"
+                | "ck_lucky_draw_winners_claimed_pair"
+                | "ck_lucky_draw_winners_forfeited_pair" => StatusCode::INTERNAL_SERVER_ERROR,
                 "ck_attendee_applications_reason"
                 | "ck_attendee_applications_note"
                 | "ck_account_verification_audits_reason"
@@ -2367,7 +2480,12 @@ mod tests {
                 | "ck_ui_hint_key"
                 | "ck_epr_reason"
                 | "ck_epr_lift_reason"
-                | "ck_event_tickets_invalidation_reason" => StatusCode::BAD_REQUEST,
+                | "ck_event_tickets_invalidation_reason"
+                | "ck_lucky_draw_prizes_title"
+                | "ck_lucky_draw_prizes_description"
+                | "ck_lucky_draw_prizes_quantity"
+                | "ck_lucky_draw_prizes_display_order"
+                | "ck_lucky_draw_winners_forfeit_reason" => StatusCode::BAD_REQUEST,
                 "uq_user_step_up_proofs_token_hash" => StatusCode::UNAUTHORIZED,
                 _ => StatusCode::CONFLICT,
             };
@@ -3119,5 +3237,39 @@ mod tests {
         });
         assert_eq!(invalid_q.error.as_deref(), Some("invalid_intake_questions"));
         assert_eq!(invalid_q.errors, Some(json!({ "question_ids": [qid] })));
+    }
+
+    #[test]
+    fn lucky_draw_errors_map_to_conflict_and_structured_fields() {
+        for (err, code) in [
+            (
+                AppError::EventNotEligibleForDraw,
+                "event_not_eligible_for_draw",
+            ),
+            (AppError::PrizeQuantityFilled, "prize_quantity_filled"),
+            (AppError::NoEligibleParticipants, "no_eligible_participants"),
+            (AppError::PrizeHasWinners, "prize_has_winners"),
+            (AppError::WinnerAlreadyForfeited, "winner_already_forfeited"),
+        ] {
+            assert_eq!(err.status(), StatusCode::CONFLICT);
+            assert_eq!(err.code(), code);
+        }
+        let insufficient = detail(AppError::InsufficientEligibleParticipants {
+            requested: 5,
+            available: 2,
+        });
+        assert_eq!(
+            insufficient.error.as_deref(),
+            Some("insufficient_eligible_participants")
+        );
+        assert_eq!(
+            insufficient.errors,
+            Some(json!({ "requested": 5, "available": 2 }))
+        );
+        let below_won = detail(AppError::QuantityBelowWonCount {
+            active_winner_count: 3,
+        });
+        assert_eq!(below_won.error.as_deref(), Some("quantity_below_won_count"));
+        assert_eq!(below_won.errors, Some(json!({ "active_winner_count": 3 })));
     }
 }

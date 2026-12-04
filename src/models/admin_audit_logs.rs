@@ -44,10 +44,11 @@ pub enum AuditTargetType {
     Policy,
     EventSeries,
     TopicRequest,
+    LuckyDraw,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 7] = [
+    pub const ALL: [&'static str; 8] = [
         "user",
         "event",
         "registration",
@@ -55,6 +56,7 @@ impl AuditTargetType {
         "policy",
         "event_series",
         "topic_request",
+        "lucky_draw",
     ];
 
     #[must_use]
@@ -67,6 +69,7 @@ impl AuditTargetType {
             Self::Policy => "policy",
             Self::EventSeries => "event_series",
             Self::TopicRequest => "topic_request",
+            Self::LuckyDraw => "lucky_draw",
         }
     }
 }
@@ -83,6 +86,7 @@ impl FromStr for AuditTargetType {
             "policy" => Ok(Self::Policy),
             "event_series" => Ok(Self::EventSeries),
             "topic_request" => Ok(Self::TopicRequest),
+            "lucky_draw" => Ok(Self::LuckyDraw),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -115,10 +119,16 @@ pub enum AuditAction {
     QaModerated,
     VenueMapUpdated,
     CheckInRecorded,
+    LuckyDrawPrizeCreated,
+    LuckyDrawPrizeUpdated,
+    LuckyDrawPrizeArchived,
+    LuckyDrawExecuted,
+    LuckyDrawWinnerClaimed,
+    LuckyDrawWinnerForfeited,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 25] = [
+    pub const ALL: [&'static str; 31] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -144,6 +154,12 @@ impl AuditAction {
         "qa.moderated",
         "venue_map.updated",
         "check_in.recorded",
+        "lucky_draw.prize_created",
+        "lucky_draw.prize_updated",
+        "lucky_draw.prize_archived",
+        "lucky_draw.executed",
+        "lucky_draw.winner_claimed",
+        "lucky_draw.winner_forfeited",
     ];
 
     #[must_use]
@@ -174,6 +190,12 @@ impl AuditAction {
             Self::QaModerated => "qa.moderated",
             Self::VenueMapUpdated => "venue_map.updated",
             Self::CheckInRecorded => "check_in.recorded",
+            Self::LuckyDrawPrizeCreated => "lucky_draw.prize_created",
+            Self::LuckyDrawPrizeUpdated => "lucky_draw.prize_updated",
+            Self::LuckyDrawPrizeArchived => "lucky_draw.prize_archived",
+            Self::LuckyDrawExecuted => "lucky_draw.executed",
+            Self::LuckyDrawWinnerClaimed => "lucky_draw.winner_claimed",
+            Self::LuckyDrawWinnerForfeited => "lucky_draw.winner_forfeited",
         }
     }
 
@@ -203,6 +225,12 @@ impl AuditAction {
             Self::PolicyEmailOwnershipUpdated => AuditTargetType::Policy,
             Self::EventSeriesCreated | Self::EventSeriesUpdated => AuditTargetType::EventSeries,
             Self::TopicRequestModerated => AuditTargetType::TopicRequest,
+            Self::LuckyDrawPrizeCreated
+            | Self::LuckyDrawPrizeUpdated
+            | Self::LuckyDrawPrizeArchived
+            | Self::LuckyDrawExecuted
+            | Self::LuckyDrawWinnerClaimed
+            | Self::LuckyDrawWinnerForfeited => AuditTargetType::LuckyDraw,
         }
     }
 }
@@ -247,6 +275,12 @@ impl FromStr for AuditAction {
             "qa.moderated" => Ok(Self::QaModerated),
             "venue_map.updated" => Ok(Self::VenueMapUpdated),
             "check_in.recorded" => Ok(Self::CheckInRecorded),
+            "lucky_draw.prize_created" => Ok(Self::LuckyDrawPrizeCreated),
+            "lucky_draw.prize_updated" => Ok(Self::LuckyDrawPrizeUpdated),
+            "lucky_draw.prize_archived" => Ok(Self::LuckyDrawPrizeArchived),
+            "lucky_draw.executed" => Ok(Self::LuckyDrawExecuted),
+            "lucky_draw.winner_claimed" => Ok(Self::LuckyDrawWinnerClaimed),
+            "lucky_draw.winner_forfeited" => Ok(Self::LuckyDrawWinnerForfeited),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -385,6 +419,48 @@ pub enum AuditPayload {
         title: String,
         zone_count: usize,
     },
+    LuckyDrawPrizeCreated {
+        event_pid: Uuid,
+        prize_pid: Uuid,
+        prize_title: String,
+        quantity: i32,
+    },
+    LuckyDrawPrizeUpdated {
+        event_pid: Uuid,
+        prize_pid: Uuid,
+        prize_title: String,
+        quantity: i32,
+    },
+    LuckyDrawPrizeArchived {
+        event_pid: Uuid,
+        prize_pid: Uuid,
+        prize_title: String,
+    },
+    LuckyDrawExecuted {
+        event_pid: Uuid,
+        prize_pid: Uuid,
+        prize_title: String,
+        round_number: i32,
+        eligible_pool_size: i32,
+        winner_count: usize,
+        draw_request_id: Uuid,
+    },
+    LuckyDrawWinnerClaimed {
+        event_pid: Uuid,
+        prize_pid: Uuid,
+        prize_title: String,
+        winner_pid: Uuid,
+        round_number: i32,
+    },
+    LuckyDrawWinnerForfeited {
+        event_pid: Uuid,
+        prize_pid: Uuid,
+        prize_title: String,
+        winner_pid: Uuid,
+        round_number: i32,
+        reason: Option<String>,
+        redraw_triggered: bool,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -466,6 +542,12 @@ impl AuditPayload {
             Self::QaModerated { .. } => AuditAction::QaModerated,
             Self::VenueMapUpdated { .. } => AuditAction::VenueMapUpdated,
             Self::CheckInRecorded { .. } => AuditAction::CheckInRecorded,
+            Self::LuckyDrawPrizeCreated { .. } => AuditAction::LuckyDrawPrizeCreated,
+            Self::LuckyDrawPrizeUpdated { .. } => AuditAction::LuckyDrawPrizeUpdated,
+            Self::LuckyDrawPrizeArchived { .. } => AuditAction::LuckyDrawPrizeArchived,
+            Self::LuckyDrawExecuted { .. } => AuditAction::LuckyDrawExecuted,
+            Self::LuckyDrawWinnerClaimed { .. } => AuditAction::LuckyDrawWinnerClaimed,
+            Self::LuckyDrawWinnerForfeited { .. } => AuditAction::LuckyDrawWinnerForfeited,
         }
     }
 
@@ -771,6 +853,100 @@ impl AuditPayload {
                 "title": title,
                 "zone_count": zone_count,
             }),
+            Self::LuckyDrawPrizeCreated {
+                event_pid,
+                prize_pid,
+                prize_title,
+                quantity,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "prize_pid": prize_pid.to_string(),
+                "prize_title": prize_title,
+                "quantity": quantity,
+            }),
+            Self::LuckyDrawPrizeUpdated {
+                event_pid,
+                prize_pid,
+                prize_title,
+                quantity,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "prize_pid": prize_pid.to_string(),
+                "prize_title": prize_title,
+                "quantity": quantity,
+            }),
+            Self::LuckyDrawPrizeArchived {
+                event_pid,
+                prize_pid,
+                prize_title,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "prize_pid": prize_pid.to_string(),
+                "prize_title": prize_title,
+            }),
+            Self::LuckyDrawExecuted {
+                event_pid,
+                prize_pid,
+                prize_title,
+                round_number,
+                eligible_pool_size,
+                winner_count,
+                draw_request_id,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "prize_pid": prize_pid.to_string(),
+                "prize_title": prize_title,
+                "round_number": round_number,
+                "eligible_pool_size": eligible_pool_size,
+                "winner_count": winner_count,
+                "draw_request_id": draw_request_id.to_string(),
+            }),
+            Self::LuckyDrawWinnerClaimed {
+                event_pid,
+                prize_pid,
+                prize_title,
+                winner_pid,
+                round_number,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "prize_pid": prize_pid.to_string(),
+                "prize_title": prize_title,
+                "winner_pid": winner_pid.to_string(),
+                "round_number": round_number,
+            }),
+            Self::LuckyDrawWinnerForfeited {
+                event_pid,
+                prize_pid,
+                prize_title,
+                winner_pid,
+                round_number,
+                reason,
+                redraw_triggered,
+            } => {
+                let mut map = Map::new();
+                map.insert(
+                    "event_pid".to_string(),
+                    Value::String(event_pid.to_string()),
+                );
+                map.insert(
+                    "prize_pid".to_string(),
+                    Value::String(prize_pid.to_string()),
+                );
+                map.insert("prize_title".to_string(), Value::String(prize_title));
+                map.insert(
+                    "winner_pid".to_string(),
+                    Value::String(winner_pid.to_string()),
+                );
+                map.insert("round_number".to_string(), json!(round_number));
+                map.insert(
+                    "redraw_triggered".to_string(),
+                    Value::Bool(redraw_triggered),
+                );
+                if let Some(reason) = reason {
+                    map.insert("reason".to_string(), Value::String(reason));
+                }
+                Value::Object(map)
+            }
         }
     }
 }
@@ -1032,6 +1208,48 @@ mod tests {
                 title: "Main Hall".to_string(),
                 zone_count: 4,
             },
+            AuditPayload::LuckyDrawPrizeCreated {
+                event_pid,
+                prize_pid: audit_pid,
+                prize_title: "AWS Credits Voucher".to_string(),
+                quantity: 2,
+            },
+            AuditPayload::LuckyDrawPrizeUpdated {
+                event_pid,
+                prize_pid: audit_pid,
+                prize_title: "AWS Credits Voucher".to_string(),
+                quantity: 3,
+            },
+            AuditPayload::LuckyDrawPrizeArchived {
+                event_pid,
+                prize_pid: audit_pid,
+                prize_title: "AWS Credits Voucher".to_string(),
+            },
+            AuditPayload::LuckyDrawExecuted {
+                event_pid,
+                prize_pid: audit_pid,
+                prize_title: "AWS Credits Voucher".to_string(),
+                round_number: 1,
+                eligible_pool_size: 42,
+                winner_count: 1,
+                draw_request_id: user_pid,
+            },
+            AuditPayload::LuckyDrawWinnerClaimed {
+                event_pid,
+                prize_pid: audit_pid,
+                prize_title: "AWS Credits Voucher".to_string(),
+                winner_pid: user_pid,
+                round_number: 1,
+            },
+            AuditPayload::LuckyDrawWinnerForfeited {
+                event_pid,
+                prize_pid: audit_pid,
+                prize_title: "AWS Credits Voucher".to_string(),
+                winner_pid: user_pid,
+                round_number: 1,
+                reason: Some("Not present in room".to_string()),
+                redraw_triggered: true,
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -1085,6 +1303,13 @@ mod tests {
             ("topic_request.moderated", AuditTargetType::TopicRequest),
             ("qa.moderated", AuditTargetType::Event),
             ("venue_map.updated", AuditTargetType::Event),
+            ("check_in.recorded", AuditTargetType::Event),
+            ("lucky_draw.prize_created", AuditTargetType::LuckyDraw),
+            ("lucky_draw.prize_updated", AuditTargetType::LuckyDraw),
+            ("lucky_draw.prize_archived", AuditTargetType::LuckyDraw),
+            ("lucky_draw.executed", AuditTargetType::LuckyDraw),
+            ("lucky_draw.winner_claimed", AuditTargetType::LuckyDraw),
+            ("lucky_draw.winner_forfeited", AuditTargetType::LuckyDraw),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -1105,7 +1330,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 25);
+        assert_eq!(AuditAction::ALL.len(), 31);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

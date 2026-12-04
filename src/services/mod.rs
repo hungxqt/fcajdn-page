@@ -27,6 +27,7 @@ pub mod http_rate_limit;
 pub mod icalendar;
 pub mod identity;
 pub mod live_interaction;
+pub mod lucky_draw;
 pub mod metrics;
 pub mod moderation;
 pub mod notification_preferences;

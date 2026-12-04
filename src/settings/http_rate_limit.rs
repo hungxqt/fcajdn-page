@@ -130,6 +130,10 @@ const fn default_step_up_ip() -> BucketRule {
     BucketRule::new(20, 8)
 }
 
+const fn default_lucky_draw_mutate() -> BucketRule {
+    BucketRule::new(30, 10)
+}
+
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -176,6 +180,8 @@ pub struct HttpRateLimitSettings {
     pub oauth_callback_ip: BucketRule,
     #[serde(default = "default_step_up_ip")]
     pub step_up_ip: BucketRule,
+    #[serde(default = "default_lucky_draw_mutate")]
+    pub lucky_draw_mutate: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -202,6 +208,7 @@ impl Default for HttpRateLimitSettings {
             oauth_start_ip: default_oauth_start_ip(),
             oauth_callback_ip: default_oauth_callback_ip(),
             step_up_ip: default_step_up_ip(),
+            lucky_draw_mutate: default_lucky_draw_mutate(),
         }
     }
 }
@@ -240,6 +247,7 @@ impl HttpRateLimitSettings {
         self.oauth_start_ip.validate("oauth_start_ip")?;
         self.oauth_callback_ip.validate("oauth_callback_ip")?;
         self.step_up_ip.validate("step_up_ip")?;
+        self.lucky_draw_mutate.validate("lucky_draw_mutate")?;
         Ok(())
     }
 }
@@ -260,6 +268,7 @@ mod tests {
         assert_eq!(s.auth_token_ip, BucketRule::new(60, 20));
         assert_eq!(s.auth_email, BucketRule::new(5, 3));
         assert_eq!(s.sensitive_account, BucketRule::new(5, 3));
+        assert_eq!(s.lucky_draw_mutate, BucketRule::new(30, 10));
         assert!(s.validate().is_ok());
 
         s.purge_batch_size = 0;
