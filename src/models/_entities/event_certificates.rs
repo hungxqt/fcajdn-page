@@ -12,12 +12,13 @@ pub struct Model {
     pub pid: Uuid,
     #[sea_orm(unique)]
     pub certificate_code: String,
-    #[sea_orm(unique_key = "uq_event_certificates_event_user")]
+    #[sea_orm(unique_key = "uq_event_certificates_event_user_role")]
     pub event_id: i64,
     #[sea_orm(unique)]
     pub participation_id: i64,
-    #[sea_orm(unique_key = "uq_event_certificates_event_user")]
+    #[sea_orm(unique_key = "uq_event_certificates_event_user_role")]
     pub user_id: i64,
+    #[sea_orm(unique_key = "uq_event_certificates_event_user_role")]
     pub role_kind: String,
     pub recipient_name_snapshot: String,
     pub event_title_snapshot: String,

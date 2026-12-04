@@ -125,6 +125,7 @@ export type { MyBadgesResponse } from './MyBadgesResponse';
 export type { MyCalendarFeedView } from './MyCalendarFeedView';
 export type { MyCoSpeakerInvitationView } from './MyCoSpeakerInvitationView';
 export type { MyEventFeedbackStateView } from './MyEventFeedbackStateView';
+export type { MyEventRecapSummaryView } from './MyEventRecapSummaryView';
 export type { MyRegistrationApplicationView } from './MyRegistrationApplicationView';
 export type { NotificationSummaryView } from './NotificationSummaryView';
 export type { OAuthStartResponse } from './OAuthStartResponse';

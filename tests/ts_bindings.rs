@@ -464,6 +464,10 @@ fn export_bindings() {
     export_type::<event_platform::views::recaps::RecapBadgeItemView>(&cfg, &mut expected_files);
     export_type::<event_platform::views::recaps::EventRecapSummary>(&cfg, &mut expected_files);
     export_type::<event_platform::views::recaps::UserEventRecapView>(&cfg, &mut expected_files);
+    export_type::<event_platform::views::recaps::MyEventRecapSummaryView>(
+        &cfg,
+        &mut expected_files,
+    );
     export_type::<event_platform::views::ui_hints::UiHintsResponse>(&cfg, &mut expected_files);
 
     // Normalize line endings to LF across all generated files and forbid `bigint`

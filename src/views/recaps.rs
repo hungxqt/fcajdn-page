@@ -43,3 +43,16 @@ pub struct UserEventRecapView {
     pub generated_at: String,
     pub summary: EventRecapSummary,
 }
+
+/// Paginated summary item returned by `GET /api/v1/me/recaps` (`P1-F02`).
+#[derive(Debug, Clone, Serialize, TS)]
+pub struct MyEventRecapSummaryView {
+    pub id: Uuid,
+    pub event_id: Uuid,
+    pub event_title: String,
+    pub event_starts_at: String,
+    pub event_ends_at: String,
+    pub event_timezone: String,
+    pub generated_at: String,
+    pub summary: EventRecapSummary,
+}

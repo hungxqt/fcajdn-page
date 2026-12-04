@@ -142,6 +142,7 @@ impl Hooks for App {
             .add_route(controllers::venue_maps::public_routes())
             .add_route(controllers::venue_maps::admin_routes())
             .add_route(controllers::recaps::routes())
+            .add_route(controllers::recaps::me_routes())
             .add_route(controllers::ui_hints::routes())
             .add_route(controllers::speaker_submissions::alias_routes())
             .add_route(controllers::admin_speaker_submissions::routes())

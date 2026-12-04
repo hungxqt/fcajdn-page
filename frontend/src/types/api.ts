@@ -747,6 +747,7 @@ import type {
   UiHintsResponse,
   UserBadgeView,
   UserEventRecapView,
+  MyEventRecapSummaryView,
   VenueMapZone,
 } from './generated';
 
@@ -782,6 +783,7 @@ export type {
   UiHintsResponse,
   UserBadgeView,
   UserEventRecapView,
+  MyEventRecapSummaryView,
   VenueMapZone,
 };
 
