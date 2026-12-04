@@ -184,6 +184,14 @@ pub struct CreateEventParams {
     pub qa_enabled: Option<bool>,
     #[serde(default)]
     pub qa_require_check_in: Option<bool>,
+    #[serde(default)]
+    pub rsvp_reconfirmation_enabled: Option<bool>,
+    #[serde(default)]
+    pub rsvp_reconfirmation_lead_hours: Option<i32>,
+    #[serde(default)]
+    pub rsvp_reconfirmation_auto_release_enabled: Option<bool>,
+    #[serde(default)]
+    pub rsvp_reconfirmation_deadline_hours: Option<i32>,
 }
 
 #[derive(Debug, Default, Deserialize, Validate)]
@@ -235,6 +243,14 @@ pub struct UpdateEventParams {
     pub qa_enabled: Option<bool>,
     #[serde(default)]
     pub qa_require_check_in: Option<bool>,
+    #[serde(default)]
+    pub rsvp_reconfirmation_enabled: Option<bool>,
+    #[serde(default)]
+    pub rsvp_reconfirmation_lead_hours: Option<i32>,
+    #[serde(default)]
+    pub rsvp_reconfirmation_auto_release_enabled: Option<bool>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub rsvp_reconfirmation_deadline_hours: Option<Option<i32>>,
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -275,6 +291,7 @@ pub struct AttendeesQuery {
     pub q: Option<String>,
     #[validate(range(min = 1, max = 720, message = "stale_hours phải từ 1 đến 720."))]
     pub stale_hours: Option<u32>,
+    pub reconfirmation_status: Option<String>,
     pub sort: Option<String>,
     #[serde(flatten)]
     #[validate(nested)]
@@ -516,6 +533,11 @@ async fn create(
             registration_closes_at: params.registration_closes_at.map(utc),
             selection_criteria_note: params.selection_criteria_note,
             speaker_id: None,
+            rsvp_reconfirmation_enabled: params.rsvp_reconfirmation_enabled,
+            rsvp_reconfirmation_lead_hours: params.rsvp_reconfirmation_lead_hours,
+            rsvp_reconfirmation_auto_release_enabled: params
+                .rsvp_reconfirmation_auto_release_enabled,
+            rsvp_reconfirmation_deadline_hours: params.rsvp_reconfirmation_deadline_hours,
         },
     )
     .await?;
@@ -626,6 +648,10 @@ async fn update(
         topic_tags: params.topic_tags,
         qa_enabled: params.qa_enabled,
         qa_require_check_in: params.qa_require_check_in,
+        rsvp_reconfirmation_enabled: params.rsvp_reconfirmation_enabled,
+        rsvp_reconfirmation_lead_hours: params.rsvp_reconfirmation_lead_hours,
+        rsvp_reconfirmation_auto_release_enabled: params.rsvp_reconfirmation_auto_release_enabled,
+        rsvp_reconfirmation_deadline_hours: params.rsvp_reconfirmation_deadline_hours,
     };
     let event = events::update(&ctx, &admin.actor, &event_id, patch).await?;
     format::json(admin_event_view(&ctx, &admin.actor, &event).await?)
@@ -799,10 +825,11 @@ async fn attendees(
     Path(event_id): Path<String>,
     ValidQuery(query): ValidQuery<AttendeesQuery>,
 ) -> Result<Response> {
-    let filter = AttendeeFilter::parse_full(
+    let filter = AttendeeFilter::parse_full_with_reconfirmation(
         query.status.as_deref(),
         query.q.as_deref(),
         query.stale_hours,
+        query.reconfirmation_status.as_deref(),
         query.sort.as_deref(),
     )?;
     let (page, summary, event) = registrations::list_attendees_v14_with_event(

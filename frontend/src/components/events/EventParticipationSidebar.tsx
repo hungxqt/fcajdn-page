@@ -5,7 +5,14 @@ import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
 import { EventActionCard } from './EventActionCard';
 import { loginPath } from '../../lib/redirect';
-import { registrationStatusBadgeTone, submissionStatusBadgeTone, submissionStatusLabel } from '../../lib/format';
+import {
+  formatEventDateTime,
+  reconfirmationBadgeTone,
+  reconfirmationStatusLabel,
+  registrationStatusBadgeTone,
+  submissionStatusBadgeTone,
+  submissionStatusLabel,
+} from '../../lib/format';
 import { ATTENDEE_TONE_KEY, attendeeDescription, attendeeLabel, type AttendeeKind } from '../../lib/myEvents';
 import type {
   EventView,
@@ -18,8 +25,8 @@ import type {
 export function EventParticipationSidebar({
   event, user, locationPathWithSearch, canExportIcs, downloadingIcs, canCancel,
   canAttend, canSpeak, actionBusy, attendee, speaker, lastClosedReg,
-  isRestricted, viewerRestriction,
-  onDownloadIcs, onOpenApplyModal, onCancelAttendee,
+  isRestricted, viewerRestriction, reconfirmStatus, canReconfirm, reconfirmationDeadlineAt,
+  onDownloadIcs, onOpenApplyModal, onCancelAttendee, onConfirmSeat, onReleaseSeat,
 }: {
   event: EventView;
   user: UserView | null;
@@ -36,9 +43,14 @@ export function EventParticipationSidebar({
   lastClosedReg: RegistrationView | null;
   isRestricted?: boolean;
   viewerRestriction?: ViewerRestrictionView | null;
+  reconfirmStatus?: string | null;
+  canReconfirm?: boolean;
+  reconfirmationDeadlineAt?: string | null;
   onDownloadIcs: () => void;
   onOpenApplyModal: () => void;
   onCancelAttendee: () => void;
+  onConfirmSeat?: () => void;
+  onReleaseSeat?: () => void;
 }) {
   // An approved speaker's ticket replaces any attendee registration (the backend refuses attendee applications, CR-S11).
   const wasConverted = lastClosedReg?.closed_reason === 'converted_to_speaker';
@@ -59,7 +71,33 @@ export function EventParticipationSidebar({
 
   const attendeeCard = attendee ? <Card compact className="ui-flex ui-flex-col ui-gap-3">
     <h3 className="ui-m-0 ui-flex ui-items-center ui-gap-2 font-semibold"><Ticket className="size-ext-16" aria-hidden="true" />Attendee application</h3>
-    <Badge tone={registrationStatusBadgeTone(ATTENDEE_TONE_KEY[attendee])}>{attendeeLabel(attendee)}</Badge>
+    <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+      <Badge tone={registrationStatusBadgeTone(ATTENDEE_TONE_KEY[attendee])}>{attendeeLabel(attendee)}</Badge>
+      {attendee === 'registered' && reconfirmStatus && reconfirmStatus !== 'not_requested' ? (
+        <Badge tone={reconfirmationBadgeTone(reconfirmStatus)}>
+          {reconfirmationStatusLabel(reconfirmStatus)}
+        </Badge>
+      ) : null}
+    </div>
+    {attendee === 'registered' && canReconfirm && reconfirmStatus === 'pending' ? (
+      <Alert tone={reconfirmationDeadlineAt ? 'warning' : 'info'} title="Confirm attendance">
+        <p className="ui-m-0">
+          {reconfirmationDeadlineAt
+            ? `Confirm by ${formatEventDateTime(reconfirmationDeadlineAt)} (GMT+7) to keep your seat, or release it if you cannot attend.`
+            : 'Let the organizers know if you still plan to attend, or release your seat for someone waiting.'}
+        </p>
+      </Alert>
+    ) : null}
+    {attendee === 'registered' && canReconfirm && reconfirmStatus === 'pending' ? (
+      <div className="ui-flex ui-flex-col ui-gap-2">
+        {onConfirmSeat ? (
+          <Button size="lg" loading={actionBusy} onClick={onConfirmSeat}>Confirm my seat</Button>
+        ) : null}
+        {onReleaseSeat ? (
+          <Button variant="destructive-outline" disabled={actionBusy} onClick={onReleaseSeat}>Release my seat</Button>
+        ) : null}
+      </div>
+    ) : null}
     {attendee === 'registered' ? (
       <Button asChild><Link to={`/me/events/${encodeURIComponent(event.id)}#ticket`}>View ticket</Link></Button>
     ) : attendee === 'revoked' ? (

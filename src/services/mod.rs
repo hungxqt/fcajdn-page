@@ -38,6 +38,8 @@ pub mod participation_tracking;
 pub mod rate_limiter;
 pub mod recaps;
 pub mod registrations;
+pub mod rsvp_reconfirmation;
+pub mod rsvp_reconfirmation_tokens;
 pub mod seo;
 pub mod speaker_submissions;
 pub mod speakers;

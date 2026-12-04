@@ -246,6 +246,10 @@ fn new_event() -> NewEvent {
         registration_closes_at: None,
         selection_criteria_note: None,
         speaker_id: None,
+        rsvp_reconfirmation_enabled: None,
+        rsvp_reconfirmation_lead_hours: None,
+        rsvp_reconfirmation_auto_release_enabled: None,
+        rsvp_reconfirmation_deadline_hours: None,
     }
 }
 

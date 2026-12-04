@@ -6,4 +6,4 @@ export type RegistrationView = { id: string, status: 'pending' | 'registered' | 
 /**
  * `converted_to_speaker`, `withdrawn`, `rejected_by_admin`, `revoked_by_admin` or `null`.
  */
-closed_reason: string | null, application: MyRegistrationApplicationView | null, event: RegistrationEventBrief, };
+closed_reason: string | null, reconfirmation_status: 'not_requested' | 'pending' | 'confirmed' | 'released' | 'auto_released', reconfirmation_requested_at: string | null, reconfirmation_responded_at: string | null, rsvp_reconfirmation_enabled: boolean, reconfirmation_open_at: string | null, reconfirmation_auto_release_deadline_at: string | null, can_reconfirm: boolean, application: MyRegistrationApplicationView | null, event: RegistrationEventBrief, };

@@ -206,6 +206,23 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
         });
     }
 
+    let rsvp_reconfirmation_enabled = p.rsvp_reconfirmation_enabled.unwrap_or(true);
+    let rsvp_reconfirmation_lead_hours = p
+        .rsvp_reconfirmation_lead_hours
+        .unwrap_or(crate::services::rsvp_reconfirmation::DEFAULT_LEAD_HOURS);
+    let rsvp_reconfirmation_auto_release_enabled =
+        p.rsvp_reconfirmation_auto_release_enabled.unwrap_or(false);
+    let rsvp_reconfirmation_deadline_hours = if rsvp_reconfirmation_auto_release_enabled {
+        p.rsvp_reconfirmation_deadline_hours
+    } else {
+        p.rsvp_reconfirmation_deadline_hours
+    };
+    crate::services::rsvp_reconfirmation::validate_reconfirmation_policy(
+        rsvp_reconfirmation_lead_hours,
+        rsvp_reconfirmation_auto_release_enabled,
+        rsvp_reconfirmation_deadline_hours,
+    )?;
+
     let speaker_id = if let Some(spk_pid_str) = p.speaker_id {
         let _ = parse_pid(&spk_pid_str)?;
         speaker_row.map(|u| u.id)
@@ -235,6 +252,10 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
         speaker_materials_closes_at: Set(None),
         max_speakers: Set(None),
         approved_speaker_count: Set(0),
+        rsvp_reconfirmation_enabled: Set(rsvp_reconfirmation_enabled),
+        rsvp_reconfirmation_lead_hours: Set(rsvp_reconfirmation_lead_hours),
+        rsvp_reconfirmation_auto_release_enabled: Set(rsvp_reconfirmation_auto_release_enabled),
+        rsvp_reconfirmation_deadline_hours: Set(rsvp_reconfirmation_deadline_hours),
         speaker_id: Set(speaker_id),
         created_by: Set(actor.id),
         status: Set(EventStatus::Draft.as_str().to_string()),
@@ -426,8 +447,48 @@ pub async fn update(
         || location.kind.as_str() != old_location_type
         || location.venue_name != old_venue_name
         || location.venue_address != old_venue_address;
+    let old_reconf_enabled = g.event.rsvp_reconfirmation_enabled;
+    let old_reconf_lead_hours = g.event.rsvp_reconfirmation_lead_hours;
+    let old_reconf_auto_release = g.event.rsvp_reconfirmation_auto_release_enabled;
+    let old_reconf_deadline_hours = g.event.rsvp_reconfirmation_deadline_hours;
+
+    let new_reconf_enabled = patch
+        .rsvp_reconfirmation_enabled
+        .unwrap_or(old_reconf_enabled);
+    let new_reconf_lead_hours = patch
+        .rsvp_reconfirmation_lead_hours
+        .unwrap_or(old_reconf_lead_hours);
+    let new_reconf_auto_release = patch
+        .rsvp_reconfirmation_auto_release_enabled
+        .unwrap_or(old_reconf_auto_release);
+    let new_reconf_deadline_hours = match patch.rsvp_reconfirmation_deadline_hours {
+        Some(v) => v,
+        None if !new_reconf_auto_release => None,
+        None => old_reconf_deadline_hours,
+    };
+
+    crate::services::rsvp_reconfirmation::validate_reconfirmation_policy(
+        new_reconf_lead_hours,
+        new_reconf_auto_release,
+        new_reconf_deadline_hours,
+    )?;
+
     let notify_schedule_change =
         was_published && Utc::now() < starts_at && material_logistics_changed;
+
+    crate::services::rsvp_reconfirmation::ensure_policy_change_unlocked(
+        &tx,
+        &g.event,
+        new_reconf_auto_release,
+        new_reconf_deadline_hours,
+        notify_schedule_change,
+    )
+    .await?;
+
+    let reconf_policy_changed = new_reconf_enabled != old_reconf_enabled
+        || new_reconf_lead_hours != old_reconf_lead_hours
+        || new_reconf_auto_release != old_reconf_auto_release
+        || new_reconf_deadline_hours != old_reconf_deadline_hours;
 
     let mut am = g.event.into_active_model();
     if let Some(title) = patch.title {
@@ -490,11 +551,35 @@ pub async fn update(
     if let Some(qa_require_check_in) = patch.qa_require_check_in {
         am.qa_require_check_in = Set(qa_require_check_in);
     }
+    am.rsvp_reconfirmation_enabled = Set(new_reconf_enabled);
+    am.rsvp_reconfirmation_lead_hours = Set(new_reconf_lead_hours);
+    am.rsvp_reconfirmation_auto_release_enabled = Set(new_reconf_auto_release);
+    am.rsvp_reconfirmation_deadline_hours = Set(new_reconf_deadline_hours);
 
     // Capacity and the room limit are advisory targets; changing them writes nothing else.
     let event = am.update(&tx).await?;
 
+    if was_published && reconf_policy_changed {
+        crate::models::admin_audit_logs::Model::record_in_tx(
+            &tx,
+            actor.id,
+            event.pid,
+            crate::models::admin_audit_logs::AuditPayload::EventRsvpReconfirmationPolicyUpdated {
+                enabled: new_reconf_enabled,
+                lead_hours: new_reconf_lead_hours,
+                auto_release_enabled: new_reconf_auto_release,
+                deadline_hours: new_reconf_deadline_hours,
+            },
+        )
+        .await?;
+    }
+
     let schedule_changed_outbox_id = if notify_schedule_change {
+        crate::services::rsvp_reconfirmation::reset_active_reconfirmations_on_schedule_change(
+            &tx,
+            event.id,
+        )
+        .await?;
         outbox::insert_event_schedule_changed(&tx, event.id, event.pid, event.schedule_revision)
             .await?
     } else {

@@ -126,6 +126,8 @@ impl Hooks for App {
             .add_route(controllers::events::routes())
             .add_route(controllers::registrations::event_routes())
             .add_route(controllers::registrations::me_routes())
+            .add_route(controllers::rsvp_reconfirmation::public_routes())
+            .add_route(controllers::rsvp_reconfirmation::me_routes())
             .add_route(controllers::speaker_submissions::event_routes())
             .add_route(controllers::speaker_submissions::me_routes())
             .add_route(controllers::speaker_submissions::co_speaker_routes())
@@ -199,6 +201,8 @@ impl Hooks for App {
         tasks.register(tasks::backfill_event_tickets::BackfillEventTickets);
         tasks.register(tasks::enqueue_event_reminders::EnqueueEventReminders);
         tasks.register(tasks::enqueue_finalize_reminders::EnqueueFinalizeReminders);
+        tasks.register(tasks::enqueue_rsvp_reconfirmations::EnqueueRsvpReconfirmations);
+        tasks.register(tasks::release_expired_rsvp_reconfirmations::ReleaseExpiredRsvpReconfirmations);
         // tasks-inject (do not remove)
         tasks.register(tasks::create_admin::CreateAdmin);
         tasks.register(tasks::complete_past_events::CompletePastEvents);

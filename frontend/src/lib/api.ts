@@ -67,6 +67,9 @@ import type {
   MessageResponse,
   ParticipantAnnouncementView,
   PutIntakeQuestionsPayload,
+  RsvpReconfirmationAction,
+  RsvpReconfirmationInspectView,
+  RsvpReconfirmationResponseView,
   SendTestEmailPayload,
   SendTestEmailView,
   SpeakerPortfolioView,
@@ -2399,4 +2402,43 @@ export async function cancelMfaLogin(): Promise<void> {
     skipAuthRedirect: true,
     retryOnTransient: false,
   });
+}
+
+export function inspectRsvpReconfirmation(
+  token: string,
+  signal?: AbortSignal,
+): Promise<RsvpReconfirmationInspectView> {
+  return apiFetch<RsvpReconfirmationInspectView>('/api/v1/rsvp-reconfirmation/inspect', {
+    method: 'POST',
+    body: { token },
+    skipAuthRedirect: true,
+    retryOnTransient: false,
+    signal,
+  });
+}
+
+export function respondRsvpReconfirmation(
+  token: string,
+  action: RsvpReconfirmationAction,
+): Promise<RsvpReconfirmationResponseView> {
+  return apiFetch<RsvpReconfirmationResponseView>('/api/v1/rsvp-reconfirmation/respond', {
+    method: 'POST',
+    body: { token, action },
+    skipAuthRedirect: true,
+    retryOnTransient: false,
+  });
+}
+
+export function respondMyRsvpReconfirmation(
+  registrationId: string,
+  action: RsvpReconfirmationAction,
+): Promise<RsvpReconfirmationResponseView> {
+  return apiFetch<RsvpReconfirmationResponseView>(
+    `/api/v1/me/registrations/${encodeURIComponent(registrationId)}/reconfirm`,
+    {
+      method: 'POST',
+      body: { action },
+      retryOnTransient: false,
+    },
+  );
 }

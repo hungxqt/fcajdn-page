@@ -112,6 +112,12 @@ scheduler:
     enqueue_event_reminders:
       run: "enqueue_event_reminders"
       schedule: "run every 5 minutes"
+    enqueue_rsvp_reconfirmations:
+      run: "enqueue_rsvp_reconfirmations"
+      schedule: "run every 5 minutes"
+    release_expired_rsvp_reconfirmations:
+      run: "release_expired_rsvp_reconfirmations"
+      schedule: "run every 5 minutes"
     enqueue_finalize_reminders:
       run: "enqueue_finalize_reminders"
       schedule: "run every 5 minutes"
@@ -345,6 +351,9 @@ settings:
     step_up_ip:
       per_minute: 20
       burst: 8
+    rsvp_reconfirm_ip:
+      per_minute: 30
+      burst: 10
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:

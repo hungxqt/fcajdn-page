@@ -197,6 +197,20 @@ export interface AgendaItemView {
 }
 
 export type RegistrationStatus = 'pending' | 'registered' | 'rejected' | 'cancelled' | 'revoked';
+export type ReconfirmationStatus =
+  | 'not_requested'
+  | 'pending'
+  | 'confirmed'
+  | 'released'
+  | 'auto_released';
+
+export type {
+  RsvpReconfirmationInspectView,
+  RsvpReconfirmationResponseView,
+  ReconfirmationCountsView,
+} from './generated';
+
+export type RsvpReconfirmationAction = 'confirm' | 'release';
 export type RegistrationClosedReason =
   | 'converted_to_speaker'
   | 'withdrawn'
@@ -476,6 +490,10 @@ export interface EventMutationPayload {
   topic_tags?: string[];
   qa_enabled?: boolean;
   qa_require_check_in?: boolean;
+  rsvp_reconfirmation_enabled?: boolean;
+  rsvp_reconfirmation_lead_hours?: number | null;
+  rsvp_reconfirmation_auto_release_enabled?: boolean;
+  rsvp_reconfirmation_deadline_hours?: number | null;
 }
 
 export interface SubmissionPayload {

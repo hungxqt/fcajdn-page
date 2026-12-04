@@ -18,7 +18,8 @@ use crate::{
         attendee_applications::applicant_visible_status,
         event_check_ins::UserAttendanceSummary,
         event_participations::{
-            effective_attendee_status, CancelledBy, RegistrationStatus, CONVERTED_TO_SPEAKER_REASON,
+            effective_attendee_status, CancelledBy, ReconfirmationCounts, RegistrationStatus,
+            CONVERTED_TO_SPEAKER_REASON,
         },
         events::EventStatus,
     },
@@ -122,6 +123,14 @@ pub struct RegistrationView {
     pub checked_in_at: Option<String>,
     /// `converted_to_speaker`, `withdrawn`, `rejected_by_admin`, `revoked_by_admin` or `null`.
     pub closed_reason: Option<&'static str>,
+    #[ts(type = "'not_requested' | 'pending' | 'confirmed' | 'released' | 'auto_released'")]
+    pub reconfirmation_status: String,
+    pub reconfirmation_requested_at: Option<String>,
+    pub reconfirmation_responded_at: Option<String>,
+    pub rsvp_reconfirmation_enabled: bool,
+    pub reconfirmation_open_at: Option<String>,
+    pub reconfirmation_auto_release_deadline_at: Option<String>,
+    pub can_reconfirm: bool,
     pub application: Option<MyRegistrationApplicationView>,
     pub event: RegistrationEventBrief,
 }
@@ -160,6 +169,24 @@ impl RegistrationView {
                 app.reviewed_at.map(rfc3339)
             },
         });
+        let now = Utc::now();
+        let can_reconfirm = reg_status == RegistrationStatus::Registered
+            && event_status == EventStatus::Published
+            && now < event.starts_at.to_utc()
+            && (registration.reconfirmation_status == "pending"
+                || registration.reconfirmation_status == "confirmed"
+                || crate::services::rsvp_reconfirmation::is_reconfirmation_window_open_at(
+                    event, now,
+                ));
+        let reconfirmation_open_at = event.rsvp_reconfirmation_enabled.then(|| {
+            rfc3339(
+                crate::services::rsvp_reconfirmation::reconfirmation_open_at_utc(event)
+                    .fixed_offset(),
+            )
+        });
+        let reconfirmation_auto_release_deadline_at =
+            crate::services::rsvp_reconfirmation::auto_release_deadline_at_utc(event)
+                .map(|dt| rfc3339(dt.fixed_offset()));
         Ok(Self {
             id: registration.pid,
             status: reg_status.as_str().to_string(),
@@ -167,7 +194,7 @@ impl RegistrationView {
                 reg_status,
                 event_status,
                 event.starts_at,
-                Utc::now(),
+                now,
             )
             .to_string(),
             applied_at: rfc3339(registration.registered_at),
@@ -176,6 +203,13 @@ impl RegistrationView {
             can_cancel_until,
             checked_in_at: checked_in_at.map(rfc3339),
             closed_reason: closed_reason(reg_status, registration),
+            reconfirmation_status: registration.reconfirmation_status.clone(),
+            reconfirmation_requested_at: registration.reconfirmation_requested_at.map(rfc3339),
+            reconfirmation_responded_at: registration.reconfirmation_responded_at.map(rfc3339),
+            rsvp_reconfirmation_enabled: event.rsvp_reconfirmation_enabled,
+            reconfirmation_open_at,
+            reconfirmation_auto_release_deadline_at,
+            can_reconfirm,
             application: app_view,
             event: RegistrationEventBrief::from_event(event),
         })
@@ -333,6 +367,10 @@ pub struct AttendeeView {
     #[ts(type = "'qr' | 'manual' | null")]
     pub check_in_method: Option<String>,
     pub has_checked_in: bool,
+    #[ts(type = "'not_requested' | 'pending' | 'confirmed' | 'released' | 'auto_released'")]
+    pub reconfirmation_status: String,
+    pub reconfirmation_requested_at: Option<String>,
+    pub reconfirmation_responded_at: Option<String>,
     pub attendee: AttendeeBrief,
     pub application: Option<AdminApplicationDetailView>,
     pub review: AdminReviewHintsView,
@@ -372,6 +410,9 @@ impl AttendeeView {
             checked_in_at,
             check_in_method,
             has_checked_in: row.has_checked_in,
+            reconfirmation_status: row.participation.reconfirmation_status,
+            reconfirmation_requested_at: row.participation.reconfirmation_requested_at.map(rfc3339),
+            reconfirmation_responded_at: row.participation.reconfirmation_responded_at.map(rfc3339),
             attendee: AttendeeBrief {
                 id: row.attendee.pid,
                 name: row.attendee.name,
@@ -401,6 +442,33 @@ impl AttendeeView {
     }
 }
 
+/// RSVP reconfirmation summary counts of `AttendeeSummaryView` (`API-36`, `P1-F04`).
+#[derive(Debug, Serialize, TS)]
+pub struct ReconfirmationCountsView {
+    #[ts(type = "number")]
+    pub confirmed: i64,
+    #[ts(type = "number")]
+    pub pending: i64,
+    #[ts(type = "number")]
+    pub released: i64,
+    #[ts(type = "number")]
+    pub auto_released: i64,
+    #[ts(type = "number")]
+    pub not_requested: i64,
+}
+
+impl From<ReconfirmationCounts> for ReconfirmationCountsView {
+    fn from(c: ReconfirmationCounts) -> Self {
+        Self {
+            confirmed: c.confirmed,
+            pending: c.pending,
+            released: c.released,
+            auto_released: c.auto_released,
+            not_requested: c.not_requested,
+        }
+    }
+}
+
 /// Status & capacity summary of `GET /api/v1/admin/events/{id}/registrations` (API-36, design 8.6.6, 8.24.2).
 #[derive(Debug, Serialize, TS)]
 pub struct AttendeeSummaryView {
@@ -420,6 +488,7 @@ pub struct AttendeeSummaryView {
     pub seats_remaining: i32,
     #[ts(type = "number")]
     pub stale_pending_count: i64,
+    pub reconfirmation_counts: ReconfirmationCountsView,
 }
 
 impl From<AttendeeSummary> for AttendeeSummaryView {
@@ -434,6 +503,7 @@ impl From<AttendeeSummary> for AttendeeSummaryView {
             capacity: s.capacity,
             seats_remaining: s.seats_remaining,
             stale_pending_count: s.stale_pending_count,
+            reconfirmation_counts: s.reconfirmation_counts.into(),
         }
     }
 }

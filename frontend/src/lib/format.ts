@@ -265,6 +265,40 @@ export function registrationStatusBadgeTone(effectiveStatus: string): StatusBadg
   }
 }
 
+export function reconfirmationStatusLabel(status: string | null | undefined): string {
+  switch (status) {
+    case 'pending': return 'Awaiting response';
+    case 'confirmed': return 'Seat confirmed';
+    case 'released': return 'Released';
+    case 'auto_released': return 'Auto-released';
+    case 'not_requested':
+    default:
+      return 'Not requested';
+  }
+}
+
+export function reconfirmationStatusTone(
+  status: string | null | undefined,
+): 'success' | 'warning' | 'error' | 'neutral' {
+  switch (status) {
+    case 'confirmed': return 'success';
+    case 'pending': return 'warning';
+    case 'released':
+    case 'auto_released': return 'error';
+    default: return 'neutral';
+  }
+}
+
+export function reconfirmationBadgeTone(status: string | null | undefined): StatusBadgeTone {
+  switch (status) {
+    case 'confirmed': return 'ink';
+    case 'pending': return 'outline';
+    case 'released':
+    case 'auto_released': return 'destructive';
+    default: return 'neutral';
+  }
+}
+
 export function speakerApplicationStatusLabel(status: string): string {
   switch (status) {
     case 'pending': return 'Proposal pending review';

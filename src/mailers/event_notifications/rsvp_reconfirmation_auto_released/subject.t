@@ -1,0 +1,1 @@
+Seat released for {{ event.title }}

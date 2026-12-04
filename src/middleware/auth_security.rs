@@ -27,7 +27,7 @@ use crate::{
     settings::{normalize_origin, AppSettings},
 };
 
-const PRE_AUTH_CSRF_PATHS: [&str; 11] = [
+const PRE_AUTH_CSRF_PATHS: [&str; 13] = [
     "/api/v1/auth/register",
     "/api/v1/auth/verify-email",
     "/api/v1/auth/resend-verification",
@@ -39,6 +39,8 @@ const PRE_AUTH_CSRF_PATHS: [&str; 11] = [
     "/api/v1/auth/forgot-password",
     "/api/v1/auth/reset-password",
     "/api/v1/notification-preferences/unsubscribe",
+    "/api/v1/rsvp-reconfirmation/inspect",
+    "/api/v1/rsvp-reconfirmation/respond",
 ];
 
 const LOGOUT_PATH: &str = "/api/v1/auth/logout";

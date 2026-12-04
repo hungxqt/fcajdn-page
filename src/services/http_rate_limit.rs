@@ -55,6 +55,7 @@ pub enum RateLimitScope {
     OauthStartIp,
     OauthCallbackIp,
     StepUpIp,
+    RsvpReconfirmIp,
 }
 
 impl RateLimitScope {
@@ -83,6 +84,7 @@ impl RateLimitScope {
             Self::OauthStartIp => "oauth_start_ip",
             Self::OauthCallbackIp => "oauth_callback_ip",
             Self::StepUpIp => "step_up_ip",
+            Self::RsvpReconfirmIp => "rsvp_reconfirm_ip",
         }
     }
 
@@ -110,6 +112,7 @@ impl RateLimitScope {
             Self::OauthStartIp => settings.oauth_start_ip,
             Self::OauthCallbackIp => settings.oauth_callback_ip,
             Self::StepUpIp => settings.step_up_ip,
+            Self::RsvpReconfirmIp => settings.rsvp_reconfirm_ip,
         }
     }
 }

@@ -215,6 +215,15 @@ const ERROR_MESSAGES: Record<string, string> = {
   session_not_found: 'That active session was not found.',
   session_cannot_renew: 'This session has reached its maximum lifetime. Sign in again to continue.',
   cannot_revoke_current_session: 'Use Sign out to end your current session.',
+  seat_already_released: 'Your RSVP seat was already released and cannot be confirmed again.',
+  reconfirmation_window_closed: 'The RSVP reconfirmation window for this event has closed.',
+  reconfirmation_not_open: 'RSVP reconfirmation has not opened yet for this event.',
+  reconfirmation_policy_locked:
+    'RSVP reconfirmation settings cannot be changed after the confirmation request has already been sent.',
+  invalid_reconfirmation_action: 'Choose Confirm my seat or Release my seat.',
+  invalid_reconfirmation_status: 'That RSVP reconfirmation filter is not recognized.',
+  deadline_too_close:
+    'The auto-release cutoff must leave time after the confirmation request is sent before the event starts.',
 
   http_408: 'The request timed out before confirmation was received.',
   http_413: 'The image exceeds the 2 MiB size limit.',

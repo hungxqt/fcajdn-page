@@ -30,6 +30,8 @@ import {
   formatCheckInMethodLabel,
   formatCheckInRosterStatus,
   formatEventDateTime,
+  reconfirmationBadgeTone,
+  reconfirmationStatusLabel,
   registrationStatusBadgeTone,
   registrationStatusLabel,
 } from "../../lib/format";
@@ -39,6 +41,7 @@ import type {
   BatchReviewDecision,
   BatchReviewRegistrationsView,
   EventView,
+  ReconfirmationStatus,
   RegistrationStatus,
 } from "../../types/api";
 
@@ -68,6 +71,7 @@ export function AdminEventAttendeesTab({
   attendees,
   attendeesLoading,
   attendeeStatus,
+  reconfirmationStatus = "",
   attendeeStaleOnly,
   stalePendingCount,
   attendeeSearchInput,
@@ -77,6 +81,7 @@ export function AdminEventAttendeesTab({
   generalRegisteredCount,
   onSearchInputChange,
   onStatusChange,
+  onReconfirmationStatusChange,
   onToggleStaleOnly,
   onSortChange,
   onCsvIncludeChange,
@@ -88,6 +93,7 @@ export function AdminEventAttendeesTab({
   attendees: AttendeeListResponse | null;
   attendeesLoading: boolean;
   attendeeStatus: RegistrationStatus;
+  reconfirmationStatus?: ReconfirmationStatus | "";
   attendeeStaleOnly: boolean;
   stalePendingCount: number;
   attendeeSearchInput: string;
@@ -97,6 +103,7 @@ export function AdminEventAttendeesTab({
   generalRegisteredCount: number;
   onSearchInputChange: (val: string) => void;
   onStatusChange: (status: RegistrationStatus) => void;
+  onReconfirmationStatusChange?: (status: ReconfirmationStatus | "") => void;
   onToggleStaleOnly: () => void;
   onSortChange: (sort: "-applied_at" | "applied_at") => void;
   onCsvIncludeChange: (include: "confirmed" | "all") => void;
@@ -266,6 +273,38 @@ export function AdminEventAttendeesTab({
             </option>
           </NativeSelect>
         </AdminFilterField>
+        <AdminFilterField label="Reconfirmation" htmlFor="event-attendee-reconfirmation" className="flex-1 basis-36 gap-1">
+          <NativeSelect
+            id="event-attendee-reconfirmation"
+            value={reconfirmationStatus}
+            onChange={(e) => {
+              clearSelection();
+              onReconfirmationStatusChange?.(e.target.value as ReconfirmationStatus | "");
+            }}
+          >
+            <option value="">All</option>
+            <option value="confirmed">
+              Confirmed
+              {attendees?.summary?.reconfirmation_counts ? ` (${attendees.summary.reconfirmation_counts.confirmed})` : ""}
+            </option>
+            <option value="pending">
+              Awaiting response
+              {attendees?.summary?.reconfirmation_counts ? ` (${attendees.summary.reconfirmation_counts.pending})` : ""}
+            </option>
+            <option value="released">
+              Released
+              {attendees?.summary?.reconfirmation_counts ? ` (${attendees.summary.reconfirmation_counts.released})` : ""}
+            </option>
+            <option value="auto_released">
+              Auto-released
+              {attendees?.summary?.reconfirmation_counts ? ` (${attendees.summary.reconfirmation_counts.auto_released})` : ""}
+            </option>
+            <option value="not_requested">
+              Not requested
+              {attendees?.summary?.reconfirmation_counts ? ` (${attendees.summary.reconfirmation_counts.not_requested})` : ""}
+            </option>
+          </NativeSelect>
+        </AdminFilterField>
         <AdminFilterField label="Sort by" htmlFor="event-attendee-sort" className="flex-1 basis-28 gap-1">
           <NativeSelect
             id="event-attendee-sort"
@@ -317,9 +356,20 @@ export function AdminEventAttendeesTab({
       </section>
 
       {attendees?.summary ? (
-        <p className="m-0 text-xs text-text-muted tabular-nums">
-          Checked in: {attendees.summary.checked_in ?? 0} / {attendees.summary.registered} approved
-        </p>
+        <div className="ui-flex ui-flex-wrap ui-items-center gap-x-4 gap-y-1 text-xs text-text-muted tabular-nums">
+          <span>
+            Checked in: {attendees.summary.checked_in ?? 0} / {attendees.summary.registered} approved
+          </span>
+          {attendees.summary.reconfirmation_counts &&
+          (attendees.summary.reconfirmation_counts.confirmed > 0 ||
+            attendees.summary.reconfirmation_counts.pending > 0 ||
+            attendees.summary.reconfirmation_counts.released > 0 ||
+            attendees.summary.reconfirmation_counts.auto_released > 0) ? (
+            <span>
+              RSVP reconfirmation: Confirmed {attendees.summary.reconfirmation_counts.confirmed} · Awaiting {attendees.summary.reconfirmation_counts.pending} · Released {attendees.summary.reconfirmation_counts.released + attendees.summary.reconfirmation_counts.auto_released}
+            </span>
+          ) : null}
+        </div>
       ) : null}
 
 
@@ -419,6 +469,11 @@ export function AdminEventAttendeesTab({
                           <Badge tone={registrationStatusBadgeTone(status)}>
                             {personStatusLabel(status, row.status)}
                           </Badge>
+                          {row.reconfirmation_status && row.reconfirmation_status !== "not_requested" ? (
+                            <Badge tone={reconfirmationBadgeTone(row.reconfirmation_status)}>
+                              {reconfirmationStatusLabel(row.reconfirmation_status)}
+                            </Badge>
+                          ) : null}
                           {row.active_restriction?.status === "active" ? (
                             <Badge tone="destructive">Restricted</Badge>
                           ) : null}
@@ -555,6 +610,11 @@ export function AdminEventAttendeesTab({
                                   {personStatusLabel(status, row.status)}
                                 </span>
                               </Badge>
+                              {row.reconfirmation_status && row.reconfirmation_status !== "not_requested" ? (
+                                <Badge className="shrink-0 px-2" tone={reconfirmationBadgeTone(row.reconfirmation_status)}>
+                                  {reconfirmationStatusLabel(row.reconfirmation_status)}
+                                </Badge>
+                              ) : null}
                               {row.active_restriction?.status === "active" ? (
                                 <Badge className="shrink-0 px-2" tone="destructive">Restricted</Badge>
                               ) : null}
