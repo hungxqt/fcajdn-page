@@ -365,53 +365,6 @@ fn build_preview_email(
                         location_type,
                         venue_name,
                         venue_address,
-                        reconfirmation_pending: false,
-                        reconfirmation_confirmed: false,
-                        reconfirmation_confirm_url: None,
-                        reconfirmation_release_url: None,
-                        auto_release_deadline_at: None,
-                    },
-                )
-            }
-            EmailNotificationType::RsvpReconfirmationRequest => {
-                let sample_confirm_url = format!(
-                    "{}/rsvp/reconfirm?token=preview-token&intent=confirm",
-                    settings.frontend_url.trim_end_matches('/')
-                );
-                let sample_release_url = format!(
-                    "{}/rsvp/reconfirm?token=preview-token&intent=release",
-                    settings.frontend_url.trim_end_matches('/')
-                );
-                EventNotificationMailer::build_rsvp_reconfirmation_request(
-                    settings,
-                    &RsvpReconfirmationRequestMail {
-                        to: to_address,
-                        recipient_name: &recipient_name,
-                        email_pid: sample_email_pid,
-                        event_pid,
-                        event_title,
-                        starts_at,
-                        ends_at,
-                        timezone,
-                        location_type,
-                        venue_name,
-                        venue_address,
-                        confirm_url: &sample_confirm_url,
-                        release_url: &sample_release_url,
-                        auto_release_deadline_at: None,
-                    },
-                )
-            }
-            EmailNotificationType::RsvpReconfirmationAutoReleased => {
-                EventNotificationMailer::build_rsvp_reconfirmation_auto_released(
-                    settings,
-                    &RsvpReconfirmationAutoReleasedMail {
-                        to: to_address,
-                        recipient_name: &recipient_name,
-                        email_pid: sample_email_pid,
-                        event_pid,
-                        event_title,
-                        deadline_hours: 12,
                     },
                 )
             }
@@ -444,53 +397,6 @@ fn build_preview_email(
                         location_type,
                         venue_name,
                         venue_address,
-                        reconfirmation_pending: false,
-                        reconfirmation_confirmed: false,
-                        reconfirmation_confirm_url: None,
-                        reconfirmation_release_url: None,
-                        auto_release_deadline_at: None,
-                    },
-                )
-            }
-            EmailNotificationType::RsvpReconfirmationRequest => {
-                let sample_confirm_url = format!(
-                    "{}/rsvp/reconfirm?token=preview-token&intent=confirm",
-                    settings.frontend_url.trim_end_matches('/')
-                );
-                let sample_release_url = format!(
-                    "{}/rsvp/reconfirm?token=preview-token&intent=release",
-                    settings.frontend_url.trim_end_matches('/')
-                );
-                EventNotificationMailer::build_rsvp_reconfirmation_request(
-                    settings,
-                    &RsvpReconfirmationRequestMail {
-                        to: to_address,
-                        recipient_name: &recipient_name,
-                        email_pid: sample_email_pid,
-                        event_pid,
-                        event_title,
-                        starts_at,
-                        ends_at,
-                        timezone,
-                        location_type,
-                        venue_name,
-                        venue_address,
-                        confirm_url: &sample_confirm_url,
-                        release_url: &sample_release_url,
-                        auto_release_deadline_at: None,
-                    },
-                )
-            }
-            EmailNotificationType::RsvpReconfirmationAutoReleased => {
-                EventNotificationMailer::build_rsvp_reconfirmation_auto_released(
-                    settings,
-                    &RsvpReconfirmationAutoReleasedMail {
-                        to: to_address,
-                        recipient_name: &recipient_name,
-                        email_pid: sample_email_pid,
-                        event_pid,
-                        event_title,
-                        deadline_hours: 12,
                     },
                 )
             }
@@ -574,53 +480,6 @@ fn build_preview_email(
                         location_type,
                         venue_name,
                         venue_address,
-                        reconfirmation_pending: false,
-                        reconfirmation_confirmed: false,
-                        reconfirmation_confirm_url: None,
-                        reconfirmation_release_url: None,
-                        auto_release_deadline_at: None,
-                    },
-                )
-            }
-            EmailNotificationType::RsvpReconfirmationRequest => {
-                let sample_confirm_url = format!(
-                    "{}/rsvp/reconfirm?token=preview-token&intent=confirm",
-                    settings.frontend_url.trim_end_matches('/')
-                );
-                let sample_release_url = format!(
-                    "{}/rsvp/reconfirm?token=preview-token&intent=release",
-                    settings.frontend_url.trim_end_matches('/')
-                );
-                EventNotificationMailer::build_rsvp_reconfirmation_request(
-                    settings,
-                    &RsvpReconfirmationRequestMail {
-                        to: to_address,
-                        recipient_name: &recipient_name,
-                        email_pid: sample_email_pid,
-                        event_pid,
-                        event_title,
-                        starts_at,
-                        ends_at,
-                        timezone,
-                        location_type,
-                        venue_name,
-                        venue_address,
-                        confirm_url: &sample_confirm_url,
-                        release_url: &sample_release_url,
-                        auto_release_deadline_at: None,
-                    },
-                )
-            }
-            EmailNotificationType::RsvpReconfirmationAutoReleased => {
-                EventNotificationMailer::build_rsvp_reconfirmation_auto_released(
-                    settings,
-                    &RsvpReconfirmationAutoReleasedMail {
-                        to: to_address,
-                        recipient_name: &recipient_name,
-                        email_pid: sample_email_pid,
-                        event_pid,
-                        event_title,
-                        deadline_hours: 12,
                     },
                 )
             }
@@ -1725,7 +1584,10 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
                 .one(db)
                 .await?
                 .ok_or(AppError::ParticipationStatusMismatch)?;
-            if !matches!(part.reconfirmation_status.as_str(), "pending" | "not_requested") {
+            if !matches!(
+                part.reconfirmation_status.as_str(),
+                "pending" | "not_requested"
+            ) {
                 return Err(AppError::ParticipationStatusMismatch);
             }
             Ok(rsvp_reconfirmation_recipient_dedupe_key(
@@ -2265,7 +2127,10 @@ async fn validate_existing_row_eligibility(
                 .one(tx)
                 .await?
                 .ok_or(AppError::ParticipationStatusMismatch)?;
-            if !matches!(part.reconfirmation_status.as_str(), "pending" | "not_requested") {
+            if !matches!(
+                part.reconfirmation_status.as_str(),
+                "pending" | "not_requested"
+            ) {
                 return Err(AppError::ParticipationStatusMismatch);
             }
         }
@@ -2540,7 +2405,7 @@ mod tests {
     #[test]
     fn preview_renders_every_notification_type_including_revoked_and_revision_requested() {
         let settings = test_settings();
-        assert_eq!(EmailNotificationType::ALL.len(), 15);
+        assert_eq!(EmailNotificationType::ALL.len(), 17);
         for retired in [
             "waitlist_joined",
             "waitlist_promoted",

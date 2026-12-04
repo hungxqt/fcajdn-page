@@ -4,9 +4,7 @@ use chrono::{DateTime, FixedOffset};
 use loco_rs::{
     app::AppContext, controller::views::pagination::PagerMeta, model::query::PageResponse,
 };
-use sea_orm::{
-    ColumnTrait, DbBackend, EntityTrait, FromQueryResult, QueryFilter, Statement,
-};
+use sea_orm::{ColumnTrait, DbBackend, EntityTrait, FromQueryResult, QueryFilter, Statement};
 use uuid::Uuid;
 
 use crate::{

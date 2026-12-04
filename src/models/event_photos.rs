@@ -137,7 +137,11 @@ struct UnpurgedKeysRow {
 impl Model {
     /// Canonical `(thumb_object_key, full_object_key)` under `prefix` (`event-photos/`).
     #[must_use]
-    pub fn object_keys_for_pids(prefix: &str, event_pid: Uuid, photo_pid: Uuid) -> (String, String) {
+    pub fn object_keys_for_pids(
+        prefix: &str,
+        event_pid: Uuid,
+        photo_pid: Uuid,
+    ) -> (String, String) {
         let base = prefix.trim_end_matches('/');
         (
             format!("{base}/{event_pid}/{photo_pid}_thumb.webp"),

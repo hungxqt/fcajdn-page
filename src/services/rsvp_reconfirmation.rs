@@ -12,8 +12,8 @@ use std::{collections::HashSet, str::FromStr};
 use chrono::{DateTime, Duration, Utc};
 use loco_rs::{app::AppContext, bgworker::BackgroundWorker};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseTransaction, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, Statement,
+    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseTransaction, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Statement,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -214,11 +214,9 @@ pub async fn ensure_policy_change_unlocked<C: ConnectionTrait>(
     if schedule_revision_reset {
         return Ok(());
     }
-    let tightening = (!old_event.rsvp_reconfirmation_auto_release_enabled
-        && new_auto_release_enabled)
-        || (old_event.rsvp_reconfirmation_auto_release_enabled
-            && new_auto_release_enabled
-            && new_deadline_hours > old_event.rsvp_reconfirmation_deadline_hours);
+    let tightening = new_auto_release_enabled
+        && (!old_event.rsvp_reconfirmation_auto_release_enabled
+            || new_deadline_hours > old_event.rsvp_reconfirmation_deadline_hours);
     if !tightening {
         return Ok(());
     }
@@ -294,7 +292,8 @@ pub async fn inspect_token(ctx: &AppContext, raw_token: &str) -> Result<InspectO
     let window_open = event_status == EventStatus::Published && now < event.starts_at.to_utc();
     let is_registered = reg_status == RegistrationStatus::Registered;
 
-    let can_confirm = window_open && is_registered && reconf_status != ReconfirmationStatus::Confirmed;
+    let can_confirm =
+        window_open && is_registered && reconf_status != ReconfirmationStatus::Confirmed;
     let can_release = window_open && is_registered && !has_checked_in;
 
     let location_type = event.location_type_enum()?;
@@ -378,7 +377,9 @@ pub async fn respond_as_owner(
     action: ReconfirmationAction,
 ) -> Result<ActionOutcome, AppError> {
     let reg_pid = Uuid::parse_str(registration_pid).map_err(|_| AppError::NotFound)?;
-    let owned = ParticipationModel::find_by_pid(&ctx.db, reg_pid)
+    let owned = event_participations::Entity::find()
+        .filter(event_participations::Column::Pid.eq(reg_pid))
+        .one(&ctx.db)
         .await?
         .filter(|p| {
             policies::can_cancel_own_participation(actor.id, p.user_id)
@@ -459,7 +460,9 @@ async fn apply_reconfirmation_action_in_tx(
                 }
             };
         }
-        RegistrationStatus::Pending | RegistrationStatus::Rejected | RegistrationStatus::Revoked => {
+        RegistrationStatus::Pending
+        | RegistrationStatus::Rejected
+        | RegistrationStatus::Revoked => {
             return Err(AppError::RegistrationNotActive {
                 status: Some(part.status),
             });
@@ -648,13 +651,17 @@ async fn release_expired_for_event(
     }
 
     let part_ids: Vec<i64> = pending_parts.iter().map(|p| p.id).collect();
-    let _apps =
-        AttendeeAppModel::find_map_by_participation_ids_for_update(&tx, &part_ids).await?;
+    let _apps = AttendeeAppModel::find_map_by_participation_ids_for_update(&tx, &part_ids).await?;
 
     let mut user_ids: Vec<i64> = pending_parts.iter().map(|p| p.user_id).collect();
     user_ids.sort_unstable();
     user_ids.dedup();
-    let users_by_id = crate::models::users::Model::find_map_by_ids_for_share(&tx, &user_ids).await?;
+    let users_by_id: std::collections::HashMap<i64, crate::models::users::Model> =
+        crate::models::users::Model::find_by_ids_for_share(&tx, &user_ids)
+            .await?
+            .into_iter()
+            .map(|u| (u.id, u))
+            .collect();
 
     let checked_in_part_ids: HashSet<i64> =
         event_check_ins::Model::checked_in_participation_ids(&tx, &part_ids).await?;
@@ -740,12 +747,11 @@ async fn release_expired_for_event(
         )
         .await?;
 
-        let user_notif_dedupe =
-            rsvp_reconfirmation_auto_released_recipient_dedupe_key(
-                event.id,
-                event.schedule_revision,
-                user.id,
-            );
+        let user_notif_dedupe = rsvp_reconfirmation_auto_released_recipient_dedupe_key(
+            event.id,
+            event.schedule_revision,
+            user.id,
+        );
         tx.execute_raw(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             r"INSERT INTO user_notifications
@@ -785,8 +791,7 @@ async fn insert_auto_released_email_if_deliverable(
         return Ok(None);
     }
     let policy = crate::services::email_ownership_policies::load_effective_policy(tx).await?;
-    if policy.require_email_ownership_for_event_emails
-        && user.email_ownership_verified_at.is_none()
+    if policy.require_email_ownership_for_event_emails && user.email_ownership_verified_at.is_none()
     {
         return Ok(None);
     }

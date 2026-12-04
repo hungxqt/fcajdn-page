@@ -11,11 +11,10 @@
 use chrono::{Duration, SecondsFormat, Utc};
 use event_platform::{
     app::App,
-    models::_entities::{email_notifications, events, outbox_events, user_notifications},
+    models::_entities::{email_notifications, outbox_events, user_notifications},
     services::{
         email_notifications::{self as email_svc, Claimed, Prepared},
-        outbox,
-        rsvp_reconfirmation_tokens, unsubscribe_tokens,
+        outbox, rsvp_reconfirmation_tokens, unsubscribe_tokens,
     },
     settings::AppSettings,
     tasks::{
@@ -28,9 +27,7 @@ use loco_rs::{
     app::AppContext, bgworker::BackgroundWorker, prelude::Task, task, testing::prelude::*,
     TestServer,
 };
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Statement,
-};
+use sea_orm::{ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Statement};
 use serde_json::{json, Value};
 use serial_test::serial;
 use uuid::Uuid;
@@ -69,7 +66,10 @@ async fn query_i64(ctx: &AppContext, sql: &str) -> i64 {
 
 fn extract_reconfirm_token(text: &str) -> String {
     for part in text.split("token=") {
-        if let Some(rest) = part.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.')).next() {
+        if let Some(rest) = part
+            .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.'))
+            .next()
+        {
             if rest.contains('.') && rest.len() > 20 {
                 return rest.to_string();
             }
@@ -134,7 +134,10 @@ async fn create_and_publish_event(
         .json(&body)
         .await;
     assert_eq!(created.status_code(), 201, "{}", created.text());
-    let pid = json_body(&created.text())["id"].as_str().unwrap().to_string();
+    let pid = json_body(&created.text())["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     let pub_res = request
         .post(&format!("/api/v1/admin/events/{pid}/publish"))
@@ -157,7 +160,10 @@ async fn apply_and_maybe_approve(
         .json(&json!({ "reason": "Looking forward to joining and participating fully." }))
         .await;
     assert_eq!(app_res.status_code(), 201, "{}", app_res.text());
-    let reg_pid = json_body(&app_res.text())["id"].as_str().unwrap().to_string();
+    let reg_pid = json_body(&app_res.text())["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     if approve {
         let rev = request
             .post(&format!("/api/v1/admin/registrations/{reg_pid}/approve"))

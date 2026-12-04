@@ -35,7 +35,9 @@ use tokio::sync::Semaphore;
 
 pub use containers::validate_declared_container;
 use decode::{decode_with_limits, map_image_decode_err};
-pub use multipart::{parse_declared_mime, read_photo_upload_parts, read_single_avatar_part, PhotoMultipartPayload};
+pub use multipart::{
+    parse_declared_mime, read_photo_upload_parts, read_single_avatar_part, PhotoMultipartPayload,
+};
 use webp::{resize_and_encode_webp, resize_and_encode_webp_variants};
 
 use crate::{
@@ -236,7 +238,14 @@ pub(super) fn dimensions_error(spec: &ImageDecodeSpec) -> AppError {
 fn decode_image_blocking(
     payload: &MultipartAvatarPayload,
     spec: &ImageDecodeSpec,
-) -> Result<(image::DynamicImage, image::metadata::Orientation, Option<Vec<u8>>), AppError> {
+) -> Result<
+    (
+        image::DynamicImage,
+        image::metadata::Orientation,
+        Option<Vec<u8>>,
+    ),
+    AppError,
+> {
     validate_declared_container(payload.declared_mime, &payload.bytes)?;
 
     let mut limits = Limits::no_limits();
@@ -388,12 +397,12 @@ pub async fn normalize_event_photo_variants(
             variants.len()
         )));
     }
-    let full = variants.pop().ok_or_else(|| {
-        AppError::Internal("missing full variant from photo codec".to_string())
-    })?;
-    let thumb = variants.pop().ok_or_else(|| {
-        AppError::Internal("missing thumb variant from photo codec".to_string())
-    })?;
+    let full = variants
+        .pop()
+        .ok_or_else(|| AppError::Internal("missing full variant from photo codec".to_string()))?;
+    let thumb = variants
+        .pop()
+        .ok_or_else(|| AppError::Internal("missing thumb variant from photo codec".to_string()))?;
     Ok([thumb, full])
 }
 
@@ -915,7 +924,10 @@ mod tests {
         let thumb = &variants[0];
         let full = &variants[1];
         assert!(thumb.width <= 640 && thumb.height <= 640);
-        assert!(thumb.height > thumb.width, "thumb must keep rotated portrait orientation");
+        assert!(
+            thumb.height > thumb.width,
+            "thumb must keep rotated portrait orientation"
+        );
         assert_eq!((thumb.width, thumb.height), (427, 640));
         assert_eq!((full.width, full.height), (1280, 1920));
         assert_eq!(thumb.content_type, "image/webp");

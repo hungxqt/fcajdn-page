@@ -47,7 +47,9 @@ impl From<InspectOutcome> for RsvpReconfirmationInspectView {
             can_confirm: o.can_confirm,
             can_release: o.can_release,
             auto_release_enabled: o.auto_release_enabled,
-            auto_release_deadline_at: o.auto_release_deadline_at.map(|d| rfc3339(d.fixed_offset())),
+            auto_release_deadline_at: o
+                .auto_release_deadline_at
+                .map(|d| rfc3339(d.fixed_offset())),
             has_checked_in: o.has_checked_in,
         }
     }

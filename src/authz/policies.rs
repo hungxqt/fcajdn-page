@@ -4,10 +4,8 @@
 
 use super::{AccountStatus, Actor, EventStaffRole, Role};
 use crate::models::{
-    event_announcements::AnnouncementAudience,
-    event_photo_albums::AlbumVisibility,
-    event_photos::PhotoStatus,
-    events::EventStatus,
+    event_announcements::AnnouncementAudience, event_photo_albums::AlbumVisibility,
+    event_photos::PhotoStatus, events::EventStatus,
 };
 
 /// Suspend/reactivate: an admin acting on someone else, never on an admin or on themselves.
@@ -1912,9 +1910,24 @@ mod tests {
 
         for status in EVENT_STATUSES {
             assert!(can_manage_event_photos(&admin, false, None, status));
-            assert!(!can_manage_event_photos(&suspended, true, Some(EventStaffRole::CoOrganizer), status));
-            assert!(!can_manage_event_photos(&user, true, Some(EventStaffRole::CheckInStaff), status));
-            assert!(!can_manage_event_photos(&user, false, Some(EventStaffRole::CoOrganizer), status));
+            assert!(!can_manage_event_photos(
+                &suspended,
+                true,
+                Some(EventStaffRole::CoOrganizer),
+                status
+            ));
+            assert!(!can_manage_event_photos(
+                &user,
+                true,
+                Some(EventStaffRole::CheckInStaff),
+                status
+            ));
+            assert!(!can_manage_event_photos(
+                &user,
+                false,
+                Some(EventStaffRole::CoOrganizer),
+                status
+            ));
             assert_eq!(
                 can_manage_event_photos(&user, true, Some(EventStaffRole::CoOrganizer), status),
                 status != EventStatus::Draft
@@ -1946,7 +1959,11 @@ mod tests {
                 );
                 assert_eq!(
                     can_view_event_photo_album(Some(&user), true, None, status, vis, true),
-                    non_draft && matches!(vis, AlbumVisibility::Public | AlbumVisibility::ParticipantsOnly)
+                    non_draft
+                        && matches!(
+                            vis,
+                            AlbumVisibility::Public | AlbumVisibility::ParticipantsOnly
+                        )
                 );
                 assert_eq!(
                     can_view_event_photo_album(
@@ -1957,7 +1974,11 @@ mod tests {
                         vis,
                         false
                     ),
-                    non_draft && matches!(vis, AlbumVisibility::Public | AlbumVisibility::ParticipantsOnly)
+                    non_draft
+                        && matches!(
+                            vis,
+                            AlbumVisibility::Public | AlbumVisibility::ParticipantsOnly
+                        )
                 );
                 assert_eq!(
                     can_view_event_photo_album(

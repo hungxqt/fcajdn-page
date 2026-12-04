@@ -212,11 +212,7 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
         .unwrap_or(crate::services::rsvp_reconfirmation::DEFAULT_LEAD_HOURS);
     let rsvp_reconfirmation_auto_release_enabled =
         p.rsvp_reconfirmation_auto_release_enabled.unwrap_or(false);
-    let rsvp_reconfirmation_deadline_hours = if rsvp_reconfirmation_auto_release_enabled {
-        p.rsvp_reconfirmation_deadline_hours
-    } else {
-        p.rsvp_reconfirmation_deadline_hours
-    };
+    let rsvp_reconfirmation_deadline_hours = p.rsvp_reconfirmation_deadline_hours;
     crate::services::rsvp_reconfirmation::validate_reconfirmation_policy(
         rsvp_reconfirmation_lead_hours,
         rsvp_reconfirmation_auto_release_enabled,
@@ -576,8 +572,7 @@ pub async fn update(
 
     let schedule_changed_outbox_id = if notify_schedule_change {
         crate::services::rsvp_reconfirmation::reset_active_reconfirmations_on_schedule_change(
-            &tx,
-            event.id,
+            &tx, event.id,
         )
         .await?;
         outbox::insert_event_schedule_changed(&tx, event.id, event.pid, event.schedule_revision)

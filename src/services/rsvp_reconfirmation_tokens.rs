@@ -62,9 +62,8 @@ pub fn issue(
     exp_unix: i64,
 ) -> String {
     let subkey = derive_subkey(secret);
-    let payload = format!(
-        "{TOKEN_VERSION}:{event_pid}:{participation_pid}:{schedule_revision}:{exp_unix}"
-    );
+    let payload =
+        format!("{TOKEN_VERSION}:{event_pid}:{participation_pid}:{schedule_revision}:{exp_unix}");
     let mut m = mac_for_subkey(&subkey);
     m.update(payload.as_bytes());
     let tag = m.finalize().into_bytes();
@@ -242,7 +241,10 @@ mod tests {
             verify(SECRET, &overlong, now),
             Err(AppError::InvalidToken)
         ));
-        assert!(matches!(verify(SECRET, "", now), Err(AppError::InvalidToken)));
+        assert!(matches!(
+            verify(SECRET, "", now),
+            Err(AppError::InvalidToken)
+        ));
     }
 
     #[test]

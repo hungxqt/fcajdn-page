@@ -104,9 +104,13 @@ async fn respond_mine(
     {
         return Ok(resp);
     }
-    let outcome =
-        rsvp_reconfirmation::respond_as_owner(&ctx, &current.actor, &registration_id, params.action)
-            .await?;
+    let outcome = rsvp_reconfirmation::respond_as_owner(
+        &ctx,
+        &current.actor,
+        &registration_id,
+        params.action,
+    )
+    .await?;
     Ok(with_no_store(format::json(
         RsvpReconfirmationResponseView::from(outcome),
     )?))

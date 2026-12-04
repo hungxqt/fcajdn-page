@@ -266,12 +266,9 @@ async fn admin_upload(
 ) -> Result<Response> {
     let attempt_id = event_photos::parse_upload_attempt_id_header(&headers)?;
 
-    if let Some(resp) = http_rate_limit::check_user_scope(
-        &ctx,
-        staff.actor.id,
-        RateLimitScope::EventPhotoUpload,
-    )
-    .await?
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, staff.actor.id, RateLimitScope::EventPhotoUpload)
+            .await?
     {
         return Ok(resp);
     }
@@ -285,8 +282,12 @@ async fn admin_upload(
         read_photo_upload_parts(req, &ctx, settings.event_photos.max_size_bytes).await?;
 
     match event_photos::upload_photo(&ctx, &staff.actor, &event_id, attempt_id, multipart).await? {
-        UploadPhotoOutcome::Created(view) => Ok((StatusCode::CREATED, axum::Json(view)).into_response()),
-        UploadPhotoOutcome::Existing(view) => Ok((StatusCode::OK, axum::Json(view)).into_response()),
+        UploadPhotoOutcome::Created(view) => {
+            Ok((StatusCode::CREATED, axum::Json(view)).into_response())
+        }
+        UploadPhotoOutcome::Existing(view) => {
+            Ok((StatusCode::OK, axum::Json(view)).into_response())
+        }
     }
 }
 
@@ -432,7 +433,6 @@ pub fn routes(ctx: &AppContext) -> Routes {
         )
         .add(
             "/admin/events/{event_id}/photo-takedown-requests/{request_id}/resolve",
-            post(admin_resolve_takedown)
-                .route_layer(axum::middleware::map_response(with_no_store)),
+            post(admin_resolve_takedown).route_layer(axum::middleware::map_response(with_no_store)),
         )
 }

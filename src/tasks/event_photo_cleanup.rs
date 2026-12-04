@@ -108,7 +108,9 @@ async fn retire_expired_pending_batch(
         }
         let mut am: event_photos::ActiveModel = photo.into();
         am.status = Set(PhotoStatus::Retired.as_str().to_string());
-        am.retired_reason = Set(Some(PhotoRetiredReason::PendingExpired.as_str().to_string()));
+        am.retired_reason = Set(Some(
+            PhotoRetiredReason::PendingExpired.as_str().to_string(),
+        ));
         am.retired_at = Set(Some(now));
         am.upload_expires_at = Set(None);
         am.purge_after = Set(Some(now));

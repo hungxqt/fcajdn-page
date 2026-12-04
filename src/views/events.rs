@@ -121,9 +121,7 @@ pub struct ViewerParticipationView {
     pub checked_in: bool,
     pub registration_id: Option<Uuid>,
     pub submission_id: Option<Uuid>,
-    #[ts(
-        type = "'not_requested' | 'pending' | 'confirmed' | 'released' | 'auto_released' | null"
-    )]
+    #[ts(type = "'not_requested' | 'pending' | 'confirmed' | 'released' | 'auto_released' | null")]
     pub reconfirmation_status: Option<String>,
     pub reconfirmation_requested_at: Option<String>,
     pub reconfirmation_responded_at: Option<String>,

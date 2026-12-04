@@ -1281,10 +1281,6 @@ pub async fn admin_list_applications(
         ));
     }
 
-    if let Some(rc) = filter.reconfirmation_status {
-        select = select.filter(event_participations::Column::ReconfirmationStatus.eq(rc.as_str()));
-    }
-
     if let Some(q) = filter.q.as_deref() {
         let (folded_pattern, raw_pattern) = parse_vn_search_patterns(q)?;
         select = select.filter(

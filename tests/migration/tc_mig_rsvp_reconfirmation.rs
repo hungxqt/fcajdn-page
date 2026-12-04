@@ -183,7 +183,10 @@ async fn tc_rsvp_reconfirmation_migration_constraints_defaults_and_roundtrip() {
          VALUES (12, gen_random_uuid(), 'Bad Lead', 'Desc', now() + interval '5 days', now() + interval '5 days 2 hours', 'in_person', 'Hall', 10, 0, 1, 'draft', 6)",
     )
     .await;
-    assert!(bad_lead.contains("ck_events_rsvp_reconfirmation_lead_hours"), "{bad_lead}");
+    assert!(
+        bad_lead.contains("ck_events_rsvp_reconfirmation_lead_hours"),
+        "{bad_lead}"
+    );
 
     let bad_pair = rejected(
         &db,
@@ -191,7 +194,10 @@ async fn tc_rsvp_reconfirmation_migration_constraints_defaults_and_roundtrip() {
          VALUES (13, gen_random_uuid(), 'Bad Pair', 'Desc', now() + interval '5 days', now() + interval '5 days 2 hours', 'in_person', 'Hall', 10, 0, 1, 'draft', TRUE, NULL)",
     )
     .await;
-    assert!(bad_pair.contains("ck_events_rsvp_reconfirmation_auto_release_pair"), "{bad_pair}");
+    assert!(
+        bad_pair.contains("ck_events_rsvp_reconfirmation_auto_release_pair"),
+        "{bad_pair}"
+    );
 
     let bad_deadline_gap = rejected(
         &db,
@@ -199,7 +205,10 @@ async fn tc_rsvp_reconfirmation_migration_constraints_defaults_and_roundtrip() {
          VALUES (14, gen_random_uuid(), 'Bad Gap', 'Desc', now() + interval '5 days', now() + interval '5 days 2 hours', 'in_person', 'Hall', 10, 0, 1, 'draft', 24, TRUE, 16)",
     )
     .await;
-    assert!(bad_deadline_gap.contains("ck_events_rsvp_reconfirmation_deadline_hours"), "{bad_deadline_gap}");
+    assert!(
+        bad_deadline_gap.contains("ck_events_rsvp_reconfirmation_deadline_hours"),
+        "{bad_deadline_gap}"
+    );
 
     let bad_reconf_status = rejected(
         &db,
@@ -207,7 +216,10 @@ async fn tc_rsvp_reconfirmation_migration_constraints_defaults_and_roundtrip() {
          VALUES (21, gen_random_uuid(), 10, 2, 'attendee', 'pending', 'waitlisted')",
     )
     .await;
-    assert!(bad_reconf_status.contains("ck_event_participations_reconfirmation_status"), "{bad_reconf_status}");
+    assert!(
+        bad_reconf_status.contains("ck_event_participations_reconfirmation_status"),
+        "{bad_reconf_status}"
+    );
 
     // Expanded audit log actions & preserved check_in.recorded succeed.
     db.execute_unprepared(
@@ -225,7 +237,10 @@ async fn tc_rsvp_reconfirmation_migration_constraints_defaults_and_roundtrip() {
          (gen_random_uuid(), 1, 'attendee.rsvp_auto_released', 'event', gen_random_uuid(), '{}'::jsonb)",
     )
     .await;
-    assert!(bad_audit_pair.contains("ck_admin_audit_logs_action_target_pair"), "{bad_audit_pair}");
+    assert!(
+        bad_audit_pair.contains("ck_admin_audit_logs_action_target_pair"),
+        "{bad_audit_pair}"
+    );
 
     // Clean up test rows that use post-migration enum values before down(1).
     db.execute_unprepared(
@@ -243,7 +258,10 @@ async fn tc_rsvp_reconfirmation_migration_constraints_defaults_and_roundtrip() {
         .await
         .expect("re-up m20261204_150400_add_rsvp_reconfirmation");
     let after = local_schema_sigs(&db).await;
-    assert_eq!(before, after, "down(1) -> up(1) must restore identical schema");
+    assert_eq!(
+        before, after,
+        "down(1) -> up(1) must restore identical schema"
+    );
 
     let fresh = create_fresh_db(&admin_url, PARITY_DB).await;
     Migrator::up(&fresh, Some(idx as u32 + 1))

@@ -145,14 +145,18 @@ fn multipart_photo(
     let mut body = Vec::with_capacity(bytes.len() + 512);
     if let Some(c) = caption {
         body.extend_from_slice(
-            format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\n{c}\r\n")
-                .as_bytes(),
+            format!(
+                "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\n{c}\r\n"
+            )
+            .as_bytes(),
         );
     }
     if let Some(a) = alt_text {
         body.extend_from_slice(
-            format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"alt_text\"\r\n\r\n{a}\r\n")
-                .as_bytes(),
+            format!(
+                "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"alt_text\"\r\n\r\n{a}\r\n"
+            )
+            .as_bytes(),
         );
     }
     if let Some(f) = is_featured {
@@ -438,20 +442,43 @@ async fn event_photos_upload_idempotency_exif_strip_etag_download_and_visibility
         Some(true),
     );
     let attempt1 = Uuid::new_v4().to_string();
-    let up1 = upload_photo_req(&server, &admin_tok, &event_pid, Some(&attempt1), &ct1, body1.clone()).await;
+    let up1 = upload_photo_req(
+        &server,
+        &admin_tok,
+        &event_pid,
+        Some(&attempt1),
+        &ct1,
+        body1.clone(),
+    )
+    .await;
     assert_eq!(up1.status_code(), 201, "{}", up1.text());
     let up1_json = json_body(&up1.text());
     let photo1_pid = up1_json["id"].as_str().unwrap().to_string();
     assert_eq!(*mock_s3.put_count.lock().unwrap(), 2); // thumb + full
 
-    let up1_retry = upload_photo_req(&server, &admin_tok, &event_pid, Some(&attempt1), &ct1, body1).await;
+    let up1_retry = upload_photo_req(
+        &server,
+        &admin_tok,
+        &event_pid,
+        Some(&attempt1),
+        &ct1,
+        body1,
+    )
+    .await;
     assert_eq!(up1_retry.status_code(), 200, "{}", up1_retry.text());
     assert_eq!(json_body(&up1_retry.text())["id"], photo1_pid);
     assert_eq!(*mock_s3.put_count.lock().unwrap(), 2);
 
     // 3. Upload rotated JPEG with EXIF Orientation=6 (1200x800 -> portrait 800x1200) and GPS marker.
     let rot_jpeg = make_exif_oriented_jpeg_with_secret(1200, 800, 6);
-    let (ct2, body2) = multipart_photo("portrait.jpg", "image/jpeg", &rot_jpeg, None, None, Some(false));
+    let (ct2, body2) = multipart_photo(
+        "portrait.jpg",
+        "image/jpeg",
+        &rot_jpeg,
+        None,
+        None,
+        Some(false),
+    );
     let up2 = upload_photo_req(
         &server,
         &admin_tok,
@@ -493,7 +520,9 @@ async fn event_photos_upload_idempotency_exif_strip_etag_download_and_visibility
     );
     assert_eq!(
         server
-            .get(&format!("/api/v1/events/{event_pid}/photos/{photo2_pid}/full"))
+            .get(&format!(
+                "/api/v1/events/{event_pid}/photos/{photo2_pid}/full"
+            ))
             .with_session(&out_tok)
             .await
             .status_code(),
@@ -503,7 +532,9 @@ async fn event_photos_upload_idempotency_exif_strip_etag_download_and_visibility
     // Cross-event photo_id guess returns 404.
     assert_eq!(
         server
-            .get(&format!("/api/v1/events/{other_event_pid}/photos/{photo2_pid}/full"))
+            .get(&format!(
+                "/api/v1/events/{other_event_pid}/photos/{photo2_pid}/full"
+            ))
             .with_session(&admin_tok)
             .await
             .status_code(),
@@ -519,7 +550,9 @@ async fn event_photos_upload_idempotency_exif_strip_etag_download_and_visibility
     assert_eq!(list_res.header(header::CACHE_CONTROL), "no-store");
 
     let img_res = server
-        .get(&format!("/api/v1/events/{event_pid}/photos/{photo2_pid}/full"))
+        .get(&format!(
+            "/api/v1/events/{event_pid}/photos/{photo2_pid}/full"
+        ))
         .with_session(&part_tok)
         .await;
     assert_eq!(img_res.status_code(), 200);
@@ -527,7 +560,10 @@ async fn event_photos_upload_idempotency_exif_strip_etag_download_and_visibility
     assert_eq!(img_res.header(header::CACHE_CONTROL), "private, no-store");
     assert_eq!(img_res.header(header::VARY), "Cookie");
     assert_eq!(img_res.header(header::X_CONTENT_TYPE_OPTIONS), "nosniff");
-    assert_eq!(img_res.header(header::CONTENT_SECURITY_POLICY), "default-src 'none'");
+    assert_eq!(
+        img_res.header(header::CONTENT_SECURITY_POLICY),
+        "default-src 'none'"
+    );
     let etag = img_res.header(header::ETAG).to_str().unwrap().to_string();
     let streamed_bytes = img_res.as_bytes().to_vec();
     assert_webp_stripped_without_exif(&streamed_bytes);
@@ -535,19 +571,27 @@ async fn event_photos_upload_idempotency_exif_strip_etag_download_and_visibility
     assert_eq!((decoded.width(), decoded.height()), (800, 1200));
 
     let cond_res = server
-        .get(&format!("/api/v1/events/{event_pid}/photos/{photo2_pid}/full"))
+        .get(&format!(
+            "/api/v1/events/{event_pid}/photos/{photo2_pid}/full"
+        ))
         .with_session(&part_tok)
         .add_header(header::IF_NONE_MATCH, HeaderValue::from_str(&etag).unwrap())
         .await;
     assert_eq!(cond_res.status_code(), 304);
 
     let dl_res = server
-        .get(&format!("/api/v1/events/{event_pid}/photos/{photo2_pid}/full?download=1"))
+        .get(&format!(
+            "/api/v1/events/{event_pid}/photos/{photo2_pid}/full?download=1"
+        ))
         .with_session(&part_tok)
         .add_header(header::IF_NONE_MATCH, HeaderValue::from_str(&etag).unwrap())
         .await;
     assert_eq!(dl_res.status_code(), 200);
-    let disp = dl_res.header(header::CONTENT_DISPOSITION).to_str().unwrap().to_string();
+    let disp = dl_res
+        .header(header::CONTENT_DISPOSITION)
+        .to_str()
+        .unwrap()
+        .to_string();
     assert!(disp.starts_with("attachment; filename=\"fcaj-photo-"));
 
     // 5. Switch album to `public` -> guest gets public immutable cache-control.
@@ -561,10 +605,15 @@ async fn event_photos_upload_idempotency_exif_strip_etag_download_and_visibility
         200
     );
     let pub_img = server
-        .get(&format!("/api/v1/events/{event_pid}/photos/{photo1_pid}/thumb"))
+        .get(&format!(
+            "/api/v1/events/{event_pid}/photos/{photo1_pid}/thumb"
+        ))
         .await;
     assert_eq!(pub_img.status_code(), 200);
-    assert_eq!(pub_img.header(header::CACHE_CONTROL), "public, max-age=86400, immutable");
+    assert_eq!(
+        pub_img.header(header::CACHE_CONTROL),
+        "public, max-age=86400, immutable"
+    );
 
     // 6. Reorder + edit photo metadata.
     let reordered = server
@@ -576,7 +625,9 @@ async fn event_photos_upload_idempotency_exif_strip_etag_download_and_visibility
     assert_eq!(json_body(&reordered.text())["items"][0]["id"], photo2_pid);
 
     let edited = server
-        .patch(&format!("/api/v1/admin/events/{event_pid}/photos/{photo2_pid}"))
+        .patch(&format!(
+            "/api/v1/admin/events/{event_pid}/photos/{photo2_pid}"
+        ))
         .with_session(&admin_tok)
         .json(&json!({ "caption": "Updated caption", "is_featured": true }))
         .await;
@@ -586,7 +637,8 @@ async fn event_photos_upload_idempotency_exif_strip_etag_download_and_visibility
 
     // 7. Route-scoped body limit returns 413 JSON on oversized upload, while standard JSON routes keep 1 MiB limit.
     let big_payload = vec![0_u8; 320 * 1024];
-    let (ct_big, body_big) = multipart_photo("huge.png", "image/png", &big_payload, None, None, None);
+    let (ct_big, body_big) =
+        multipart_photo("huge.png", "image/png", &big_payload, None, None, None);
     let err_413 = upload_photo_req(
         &server,
         &admin_tok,
@@ -603,7 +655,9 @@ async fn event_photos_upload_idempotency_exif_strip_etag_download_and_visibility
     let non_upload_413 = server
         .patch(&format!("/api/v1/admin/events/{event_pid}/photo-album"))
         .with_session(&admin_tok)
-        .bytes(Bytes::from(format!(r#"{{"album_note":"{oversized_json}"}}"#)))
+        .bytes(Bytes::from(format!(
+            r#"{{"album_note":"{oversized_json}"}}"#
+        )))
         .content_type("application/json")
         .await;
     assert_eq!(non_upload_413.status_code(), 413);
@@ -634,10 +688,14 @@ async fn event_photos_staff_authz_concurrent_quota_and_takedown_lifecycle() {
     let out_tok = login(&server, &outsider.email, TEST_PASSWORD).await;
 
     let draft_pid = insert_event(&ctx, admin.id, "draft", &[("title", "'Draft Photos'")]).await;
-    let event_pid = insert_event(&ctx, admin.id, "completed", &[("title", "'Public Photos'")]).await;
+    let event_pid =
+        insert_event(&ctx, admin.id, "completed", &[("title", "'Public Photos'")]).await;
 
     // Assign co_organizer & check_in_staff via API.
-    for (uid, role) in [(co_org.pid, "co_organizer"), (checkin.pid, "check_in_staff")] {
+    for (uid, role) in [
+        (co_org.pid, "co_organizer"),
+        (checkin.pid, "check_in_staff"),
+    ] {
         for epid in [&draft_pid, &event_pid] {
             assert_eq!(
                 server
@@ -674,27 +732,55 @@ async fn event_photos_staff_authz_concurrent_quota_and_takedown_lifecycle() {
 
     // check_in_staff and outsider -> 403; co_organizer on draft -> 404; admin on draft -> 201.
     assert_eq!(
-        upload_photo_req(&server, &checkin_tok, &event_pid, Some(&Uuid::new_v4().to_string()), &ct, body.clone())
-            .await
-            .status_code(),
+        upload_photo_req(
+            &server,
+            &checkin_tok,
+            &event_pid,
+            Some(&Uuid::new_v4().to_string()),
+            &ct,
+            body.clone()
+        )
+        .await
+        .status_code(),
         403
     );
     assert_eq!(
-        upload_photo_req(&server, &out_tok, &event_pid, Some(&Uuid::new_v4().to_string()), &ct, body.clone())
-            .await
-            .status_code(),
+        upload_photo_req(
+            &server,
+            &out_tok,
+            &event_pid,
+            Some(&Uuid::new_v4().to_string()),
+            &ct,
+            body.clone()
+        )
+        .await
+        .status_code(),
         403
     );
     assert_eq!(
-        upload_photo_req(&server, &co_org_tok, &draft_pid, Some(&Uuid::new_v4().to_string()), &ct, body.clone())
-            .await
-            .status_code(),
+        upload_photo_req(
+            &server,
+            &co_org_tok,
+            &draft_pid,
+            Some(&Uuid::new_v4().to_string()),
+            &ct,
+            body.clone()
+        )
+        .await
+        .status_code(),
         404
     );
     assert_eq!(
-        upload_photo_req(&server, &admin_tok, &draft_pid, Some(&Uuid::new_v4().to_string()), &ct, body.clone())
-            .await
-            .status_code(),
+        upload_photo_req(
+            &server,
+            &admin_tok,
+            &draft_pid,
+            Some(&Uuid::new_v4().to_string()),
+            &ct,
+            body.clone()
+        )
+        .await
+        .status_code(),
         201
     );
 
@@ -710,15 +796,38 @@ async fn event_photos_staff_authz_concurrent_quota_and_takedown_lifecycle() {
     .await;
     assert_eq!(first.status_code(), 201, "{}", first.text());
 
+    let attempt_a = Uuid::new_v4().to_string();
+    let attempt_b = Uuid::new_v4().to_string();
     let (r_a, r_b) = tokio::join!(
-        upload_photo_req(&server, &co_org_tok, &event_pid, Some(&Uuid::new_v4().to_string()), &ct, body.clone()),
-        upload_photo_req(&server, &admin_tok, &event_pid, Some(&Uuid::new_v4().to_string()), &ct, body.clone())
+        upload_photo_req(
+            &server,
+            &co_org_tok,
+            &event_pid,
+            Some(&attempt_a),
+            &ct,
+            body.clone()
+        ),
+        upload_photo_req(
+            &server,
+            &admin_tok,
+            &event_pid,
+            Some(&attempt_b),
+            &ct,
+            body.clone()
+        )
     );
     let mut statuses = [r_a.status_code().as_u16(), r_b.status_code().as_u16()];
     statuses.sort_unstable();
-    assert_eq!(statuses, [201, 409], "concurrent uploads at 1/2 cap must admit 1 and 409 quota 1");
+    assert_eq!(
+        statuses,
+        [201, 409],
+        "concurrent uploads at 1/2 cap must admit 1 and 409 quota 1"
+    );
     let conflict_resp = if r_a.status_code() == 409 { r_a } else { r_b };
-    assert_eq!(json_body(&conflict_resp.text())["error"], "photo_quota_exceeded");
+    assert_eq!(
+        json_body(&conflict_resp.text())["error"],
+        "photo_quota_exceeded"
+    );
     let photo_id = json_body(&first.text())["id"].as_str().unwrap().to_string();
 
     // Set album to participants_only + set cover photo.
@@ -736,7 +845,9 @@ async fn event_photos_staff_authz_concurrent_quota_and_takedown_lifecycle() {
     let guest = fetch_guest_csrf(&server).await;
     assert_eq!(
         server
-            .post(&format!("/api/v1/events/{event_pid}/photos/{photo_id}/takedown-requests"))
+            .post(&format!(
+                "/api/v1/events/{event_pid}/photos/{photo_id}/takedown-requests"
+            ))
             .with_guest_csrf(&guest)
             .json(&json!({ "reason": "Unauthenticated users cannot submit takedown." }))
             .await
@@ -745,7 +856,9 @@ async fn event_photos_staff_authz_concurrent_quota_and_takedown_lifecycle() {
     );
     assert_eq!(
         server
-            .post(&format!("/api/v1/events/{event_pid}/photos/{photo_id}/takedown-requests"))
+            .post(&format!(
+                "/api/v1/events/{event_pid}/photos/{photo_id}/takedown-requests"
+            ))
             .with_session(&out_tok)
             .json(&json!({ "reason": "Non-participants get 404 on participants_only album." }))
             .await
@@ -754,16 +867,23 @@ async fn event_photos_staff_authz_concurrent_quota_and_takedown_lifecycle() {
     );
 
     let td_res = server
-        .post(&format!("/api/v1/events/{event_pid}/photos/{photo_id}/takedown-requests"))
+        .post(&format!(
+            "/api/v1/events/{event_pid}/photos/{photo_id}/takedown-requests"
+        ))
         .with_session(&part_tok)
         .json(&json!({ "reason": "Please remove this photo showing me clearly in frame." }))
         .await;
     assert_eq!(td_res.status_code(), 201, "{}", td_res.text());
-    let td_pid = json_body(&td_res.text())["id"].as_str().unwrap().to_string();
+    let td_pid = json_body(&td_res.text())["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
 
     // Duplicate pending takedown -> 409 takedown_already_pending.
     let dup = server
-        .post(&format!("/api/v1/events/{event_pid}/photos/{photo_id}/takedown-requests"))
+        .post(&format!(
+            "/api/v1/events/{event_pid}/photos/{photo_id}/takedown-requests"
+        ))
         .with_session(&part_tok)
         .json(&json!({ "reason": "Duplicate submission from same participant." }))
         .await;
@@ -772,7 +892,9 @@ async fn event_photos_staff_authz_concurrent_quota_and_takedown_lifecycle() {
 
     // 3rd request bursts past rate limit (burst=2) -> 429 + Retry-After header.
     let rl = server
-        .post(&format!("/api/v1/events/{event_pid}/photos/{photo_id}/takedown-requests"))
+        .post(&format!(
+            "/api/v1/events/{event_pid}/photos/{photo_id}/takedown-requests"
+        ))
         .with_session(&part_tok)
         .json(&json!({ "reason": "Third request hits per-user takedown burst rate limit." }))
         .await;
@@ -807,7 +929,9 @@ async fn event_photos_staff_authz_concurrent_quota_and_takedown_lifecycle() {
 
     assert_eq!(
         server
-            .get(&format!("/api/v1/events/{event_pid}/photos/{photo_id}/full"))
+            .get(&format!(
+                "/api/v1/events/{event_pid}/photos/{photo_id}/full"
+            ))
             .with_session(&part_tok)
             .await
             .status_code(),
@@ -820,7 +944,10 @@ async fn event_photos_staff_authz_concurrent_quota_and_takedown_lifecycle() {
         .unwrap()
         .unwrap();
     assert_eq!(photo_row.status, "retired");
-    assert_eq!(photo_row.retired_reason.as_deref(), Some("takedown_approved"));
+    assert_eq!(
+        photo_row.retired_reason.as_deref(),
+        Some("takedown_approved")
+    );
     assert!(photo_row.purge_after.is_some());
 
     let ev_row = event_row(&ctx, &event_pid).await;
@@ -841,7 +968,10 @@ async fn event_photos_staff_authz_concurrent_quota_and_takedown_lifecycle() {
         .json(&json!({ "decision": "dismiss" }))
         .await;
     assert_eq!(re_resolve.status_code(), 409);
-    assert_eq!(json_body(&re_resolve.text())["error"], "takedown_already_resolved");
+    assert_eq!(
+        json_body(&re_resolve.text())["error"],
+        "takedown_already_resolved"
+    );
 
     // Audit trail contains uploaded & takedown_resolved with target_type='event_photo'.
     let audit_rows = admin_audit_logs::Entity::find()
@@ -849,8 +979,12 @@ async fn event_photos_staff_authz_concurrent_quota_and_takedown_lifecycle() {
         .all(&ctx.db)
         .await
         .unwrap();
-    assert!(audit_rows.iter().any(|r| r.action == "event_photo.uploaded"));
-    assert!(audit_rows.iter().any(|r| r.action == "event_photo.takedown_resolved"));
+    assert!(audit_rows
+        .iter()
+        .any(|r| r.action == "event_photo.uploaded"));
+    assert!(audit_rows
+        .iter()
+        .any(|r| r.action == "event_photo.takedown_resolved"));
 
     s3_task.abort();
 }
@@ -864,7 +998,8 @@ async fn event_photos_s3_outage_cleanup_task_inventory_and_hard_delete() {
 
     let admin = create_admin(&ctx, "cleanup-admin@example.test").await;
     let admin_tok = login(&server, &admin.email, TEST_PASSWORD).await;
-    let event_pid = insert_event(&ctx, admin.id, "completed", &[("title", "'Cleanup Event'")]).await;
+    let event_pid =
+        insert_event(&ctx, admin.id, "completed", &[("title", "'Cleanup Event'")]).await;
     let ev_row = event_row(&ctx, &event_pid).await;
 
     let png = make_rgb_png(300, 300);
@@ -881,7 +1016,8 @@ async fn event_photos_s3_outage_cleanup_task_inventory_and_hard_delete() {
     )
     .await;
     assert_eq!(active_res.status_code(), 201);
-    let active_pid = Uuid::parse_str(json_body(&active_res.text())["id"].as_str().unwrap()).unwrap();
+    let active_pid =
+        Uuid::parse_str(json_body(&active_res.text())["id"].as_str().unwrap()).unwrap();
 
     *mock_s3.mode.lock().unwrap() = MockS3Mode::Put403;
     let fail_res = upload_photo_req(
@@ -913,8 +1049,12 @@ async fn event_photos_s3_outage_cleanup_task_inventory_and_hard_delete() {
         uploaded_by: Set(admin.id),
         upload_attempt_id: Set(Uuid::new_v4()),
         status: Set("pending".to_string()),
-        thumb_object_key: Set(format!("event-photos/{event_pid}/{stale_pending_pid}_thumb.webp")),
-        full_object_key: Set(format!("event-photos/{event_pid}/{stale_pending_pid}_full.webp")),
+        thumb_object_key: Set(format!(
+            "event-photos/{event_pid}/{stale_pending_pid}_thumb.webp"
+        )),
+        full_object_key: Set(format!(
+            "event-photos/{event_pid}/{stale_pending_pid}_full.webp"
+        )),
         upload_expires_at: Set(Some((now - Duration::minutes(10)).into())),
         ..Default::default()
     }
@@ -1000,22 +1140,29 @@ async fn event_photos_s3_outage_cleanup_task_inventory_and_hard_delete() {
     assert!(due_after.purged_at.is_some());
 
     // Inventory sweep finds the unindexed orphan key while leaving active & in-grace keys intact.
-    let inv = run_inventory_sweep(&ctx).await.expect("inventory sweep succeeds");
+    let inv = run_inventory_sweep(&ctx)
+        .await
+        .expect("inventory sweep succeeds");
     assert_eq!(inv.quarantined_orphans, 1);
 
     // 3. Hard-deleting a draft event cleans DB child rows and triggers best-effort S3 purge.
-    let draft_pid = insert_event(&ctx, admin.id, "draft", &[("title", "'Hard Delete Draft'")]).await;
+    let draft_pid =
+        insert_event(&ctx, admin.id, "draft", &[("title", "'Hard Delete Draft'")]).await;
     let up_draft = upload_photo_req(
         &server,
         &admin_tok,
         &draft_pid,
         Some(&Uuid::new_v4().to_string()),
         &ct,
-        make_rgb_png(300, 300).pipe(|b| multipart_photo("d.png", "image/png", &b, None, None, None).1),
+        make_rgb_png(300, 300)
+            .pipe(|b| multipart_photo("d.png", "image/png", &b, None, None, None).1),
     )
     .await;
     assert_eq!(up_draft.status_code(), 201);
-    let draft_photo_pid = json_body(&up_draft.text())["id"].as_str().unwrap().to_string();
+    let draft_photo_pid = json_body(&up_draft.text())["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_eq!(
         server
             .patch(&format!("/api/v1/admin/events/{draft_pid}/photo-album"))

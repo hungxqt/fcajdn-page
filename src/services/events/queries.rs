@@ -207,7 +207,8 @@ async fn viewer_participations_of<C: ConnectionTrait>(
         false
     };
     let attendee = attendee_row.map(|(p, visible)| {
-        let can_reconfirm = visible == crate::models::event_participations::RegistrationStatus::Registered
+        let can_reconfirm = visible
+            == crate::models::event_participations::RegistrationStatus::Registered
             && event_status == EventStatus::Published
             && now < event.starts_at.to_utc()
             && (p.reconfirmation_status == "pending"

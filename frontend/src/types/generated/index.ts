@@ -169,6 +169,7 @@ export type { ReactionKindCountView } from './ReactionKindCountView';
 export type { RecapBadgeItemView } from './RecapBadgeItemView';
 export type { RecapTalkItemView } from './RecapTalkItemView';
 export type { RecentReactionItemView } from './RecentReactionItemView';
+export type { ReconfirmationAction } from './ReconfirmationAction';
 export type { ReconfirmationCountsView } from './ReconfirmationCountsView';
 export type { RegistrationEventBrief } from './RegistrationEventBrief';
 export type { RegistrationView } from './RegistrationView';

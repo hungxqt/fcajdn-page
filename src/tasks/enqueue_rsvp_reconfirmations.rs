@@ -23,8 +23,7 @@ impl Task for EnqueueRsvpReconfirmations {
     fn task(&self) -> TaskInfo {
         TaskInfo {
             name: "enqueue_rsvp_reconfirmations".to_string(),
-            detail: "Enqueue RSVP reconfirmation prompts for upcoming published events"
-                .to_string(),
+            detail: "Enqueue RSVP reconfirmation prompts for upcoming published events".to_string(),
         }
     }
 
@@ -42,9 +41,7 @@ impl Task for EnqueueRsvpReconfirmations {
 /// Find published events inside their `rsvp_reconfirmation_lead_hours` window without an existing
 /// outbox row for their current `schedule_revision`, lock each `FOR UPDATE`, insert one outbox row,
 /// and enqueue `OutboxDispatchWorker` after commit. Returns the number of newly queued outbox rows.
-pub async fn enqueue_pending_rsvp_reconfirmations(
-    ctx: &AppContext,
-) -> loco_rs::Result<u64> {
+pub async fn enqueue_pending_rsvp_reconfirmations(ctx: &AppContext) -> loco_rs::Result<u64> {
     let candidate_ids: Vec<i64> = ctx
         .db
         .query_all_raw(Statement::from_sql_and_values(

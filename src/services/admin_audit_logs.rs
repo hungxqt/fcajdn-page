@@ -541,10 +541,9 @@ pub async fn list_with_cursor(
                         );
                     (label, true)
                 }
-                Ok(AuditTargetType::EventPhoto) => (
-                    format!("Event photo ({})", audit.target_pid),
-                    false,
-                ),
+                Ok(AuditTargetType::EventPhoto) => {
+                    (format!("Event photo ({})", audit.target_pid), false)
+                }
                 Err(_) => (audit.target_pid.to_string(), false),
             };
 

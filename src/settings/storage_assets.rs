@@ -516,7 +516,8 @@ impl EventPhotosSettings {
                 "settings.event_photos.max_dimension must be between min_dimension and {EVENT_PHOTO_MAX_DIMENSION_CAP}"
             ));
         }
-        let min_pixels = u64::from(self.min_dimension).saturating_mul(u64::from(self.min_dimension));
+        let min_pixels =
+            u64::from(self.min_dimension).saturating_mul(u64::from(self.min_dimension));
         if self.max_pixels < min_pixels || self.max_pixels > EVENT_PHOTO_MAX_PIXELS_CAP {
             return Err(format!(
                 "settings.event_photos.max_pixels must be between {min_pixels} and {EVENT_PHOTO_MAX_PIXELS_CAP}"
@@ -552,7 +553,8 @@ impl EventPhotosSettings {
         }
         if !(30..=86_400).contains(&self.pending_ttl_seconds) {
             return Err(
-                "settings.event_photos.pending_ttl_seconds must be between 30 and 86400".to_string(),
+                "settings.event_photos.pending_ttl_seconds must be between 30 and 86400"
+                    .to_string(),
             );
         }
         if self.purge_grace_seconds > 7 * 86_400 {
@@ -562,7 +564,8 @@ impl EventPhotosSettings {
         }
         if !(1_000..=60_000).contains(&self.handler_budget_ms) {
             return Err(
-                "settings.event_photos.handler_budget_ms must be between 1000 and 60000".to_string(),
+                "settings.event_photos.handler_budget_ms must be between 1000 and 60000"
+                    .to_string(),
             );
         }
         if !(1..=1_000).contains(&self.cleanup_batch_size) {
@@ -590,8 +593,10 @@ mod tests {
 
     #[test]
     fn event_photos_settings_rejects_bad_prefix_and_dimensions() {
-        let mut s = EventPhotosSettings::default();
-        s.object_prefix = "avatars/".to_string();
+        let s = EventPhotosSettings {
+            object_prefix: "avatars/".to_string(),
+            ..Default::default()
+        };
         assert!(s.validate().is_err());
 
         let mut s2 = EventPhotosSettings::default();

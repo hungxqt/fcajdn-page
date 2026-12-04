@@ -2,15 +2,15 @@
 //! analytics (`Finding 45`), reactions & presence (`Finding 42`), interactive venue maps
 //! (`Finding 43`), personalized recaps (`Finding 46`), achievement badges, and UI hints.
 
-use event_platform::app::App;
+use event_platform::{app::App, models::events::EventStatus};
 use loco_rs::testing::prelude::*;
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    create_admin, create_user, event_insert_sql, execute, login, TestRequestSessionExt,
-    TEST_PASSWORD,
+    create_admin, create_user, event_insert_sql, execute, insert_event, login,
+    TestRequestSessionExt, TEST_PASSWORD,
 };
 
 fn json_body(text: &str) -> Value {

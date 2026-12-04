@@ -12,7 +12,9 @@ use sea_orm::{
 };
 use serde::{Deserialize, Serialize};
 
-pub use super::_entities::event_photo_takedown_requests::{ActiveModel, Column, Entity, Model, Relation};
+pub use super::_entities::event_photo_takedown_requests::{
+    ActiveModel, Column, Entity, Model, Relation,
+};
 use crate::errors::AppError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

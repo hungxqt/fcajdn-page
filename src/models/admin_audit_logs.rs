@@ -1461,6 +1461,19 @@ mod tests {
                 event_id: event_pid,
                 decision: "approve_remove",
             },
+            AuditPayload::EventRsvpReconfirmationPolicyUpdated {
+                enabled: true,
+                lead_hours: 48,
+                auto_release_enabled: false,
+                deadline_hours: None,
+            },
+            AuditPayload::AttendeeRsvpAutoReleased {
+                event_pid,
+                registration_id: audit_pid,
+                applicant_user_id: user_pid,
+                ticket_invalidated: true,
+                deadline_hours: 12,
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -1521,7 +1534,10 @@ mod tests {
             ("lucky_draw.executed", AuditTargetType::LuckyDraw),
             ("lucky_draw.winner_claimed", AuditTargetType::LuckyDraw),
             ("lucky_draw.winner_forfeited", AuditTargetType::LuckyDraw),
-            ("event.rsvp_reconfirmation_policy_updated", AuditTargetType::Event),
+            (
+                "event.rsvp_reconfirmation_policy_updated",
+                AuditTargetType::Event,
+            ),
             ("attendee.rsvp_auto_released", AuditTargetType::Registration),
             ("event_photo.uploaded", AuditTargetType::EventPhoto),
             ("event_photo.updated", AuditTargetType::EventPhoto),

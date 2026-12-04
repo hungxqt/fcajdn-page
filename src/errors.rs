@@ -3150,11 +3150,6 @@ mod tests {
                 "check_in_window_closed",
             ),
             (
-                AppError::PhotoQuotaExceeded { limit: 100 },
-                StatusCode::CONFLICT,
-                "photo_quota_exceeded",
-            ),
-            (
                 AppError::TakedownAlreadyPending,
                 StatusCode::CONFLICT,
                 "takedown_already_pending",
@@ -3174,6 +3169,13 @@ mod tests {
             assert!(d.description.is_some());
             assert!(d.errors.is_none());
         }
+
+        let pq = AppError::PhotoQuotaExceeded { limit: 100 };
+        assert_eq!(pq.status(), StatusCode::CONFLICT);
+        assert_eq!(pq.code(), "photo_quota_exceeded");
+        let d = detail(pq);
+        assert_eq!(d.error.as_deref(), Some("photo_quota_exceeded"));
+        assert_eq!(d.errors, Some(json!({ "limit": 100 })));
 
         let rl = AppError::RateLimited {
             retry_after_seconds: 42,
@@ -3308,6 +3310,12 @@ mod tests {
 
     #[test]
     fn lucky_draw_errors_map_to_conflict_and_structured_fields() {
+        fn detail(err: AppError) -> loco_rs::controller::ErrorDetail {
+            match loco_rs::Error::from(err) {
+                loco_rs::Error::CustomError(_, detail) => detail,
+                other => panic!("expected CustomError, got {other:?}"),
+            }
+        }
         for (err, code) in [
             (
                 AppError::EventNotEligibleForDraw,

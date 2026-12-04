@@ -941,7 +941,7 @@ impl Model {
             rsvp_reconfirmation_enabled: Set(self.rsvp_reconfirmation_enabled),
             rsvp_reconfirmation_lead_hours: Set(self.rsvp_reconfirmation_lead_hours),
             rsvp_reconfirmation_auto_release_enabled: Set(
-                self.rsvp_reconfirmation_auto_release_enabled,
+                self.rsvp_reconfirmation_auto_release_enabled
             ),
             rsvp_reconfirmation_deadline_hours: Set(self.rsvp_reconfirmation_deadline_hours),
             created_by: Set(actor_id),

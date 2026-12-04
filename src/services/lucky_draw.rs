@@ -14,7 +14,7 @@ use loco_rs::app::AppContext;
 use rand::seq::SliceRandom;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseTransaction,
-    DbBackend, EntityTrait, FromQueryResult, QueryFilter, Statement,
+    DbBackend, EntityTrait, FromQueryResult, QueryFilter, QuerySelect, Statement,
 };
 use uuid::Uuid;
 
@@ -881,9 +881,10 @@ pub async fn execute_draw(
     let next_round = stats.latest_round_number.saturating_add(1).max(1);
     let now = Utc::now().fixed_offset();
 
-    let mut rng = rand::rng();
-    let chosen: Vec<EligibleCandidate> =
-        pick_csprng_winners(&mut eligible_pool, requested_usize, &mut rng).to_vec();
+    let chosen: Vec<EligibleCandidate> = {
+        let mut rng = rand::rng();
+        pick_csprng_winners(&mut eligible_pool, requested_usize, &mut rng).to_vec()
+    };
 
     for (slot_idx, candidate) in chosen.iter().enumerate() {
         let slot_i32 = i32::try_from(slot_idx)
@@ -1131,11 +1132,13 @@ pub async fn forfeit_winner(
             .map_err(|_| AppError::Internal("eligible_pool_size overflow".into()))?;
         let next_round = stats.latest_round_number.saturating_add(1).max(1);
 
-        let mut rng = rand::rng();
-        let chosen = pick_csprng_winners(&mut eligible_pool, 1, &mut rng)
-            .first()
-            .cloned()
-            .ok_or(AppError::NoEligibleParticipants)?;
+        let chosen = {
+            let mut rng = rand::rng();
+            pick_csprng_winners(&mut eligible_pool, 1, &mut rng)
+                .first()
+                .cloned()
+                .ok_or(AppError::NoEligibleParticipants)?
+        };
 
         let replacement_pid = Uuid::new_v4();
         event_lucky_draw_winners::ActiveModel {

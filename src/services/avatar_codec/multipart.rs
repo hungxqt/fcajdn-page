@@ -160,11 +160,7 @@ pub async fn read_photo_upload_parts(
                 seen_caption = true;
                 let bytes =
                     read_bounded_field_bytes(&mut field, PHOTO_TEXT_FIELD_MAX_BYTES, || {
-                        AppError::validation(
-                            "caption",
-                            "length",
-                            "Must not exceed 300 characters.",
-                        )
+                        AppError::validation("caption", "length", "Must not exceed 300 characters.")
                     })
                     .await?;
                 caption = decode_text_field(bytes, "caption")?;

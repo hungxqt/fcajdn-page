@@ -1204,7 +1204,7 @@ impl EventNotificationMailer {
         context.insert("contact_url", settings.mail.contact_url.as_str());
         context.insert("recipient_name", input.recipient_name);
         context.insert("event", &json!({ "title": input.event_title }));
-        context.insert("deadline_hours", &input.deadline_hours);
+        context.insert("deadline_hours", &input.deadline_hours.to_string());
         context.insert(
             "event_url",
             &format!("{frontend}/events/{}", input.event_pid),
@@ -2075,11 +2075,6 @@ mod tests {
                         location_type: "hybrid",
                         venue_name: Some(venue),
                         venue_address: Some("100 Le Loi"),
-                        reconfirmation_pending: false,
-                        reconfirmation_confirmed: false,
-                        reconfirmation_confirm_url: None,
-                        reconfirmation_release_url: None,
-                        auto_release_deadline_at: None,
                     },
                 )
                 .unwrap(),

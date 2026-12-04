@@ -205,7 +205,9 @@ impl Hooks for App {
         tasks.register(tasks::enqueue_event_reminders::EnqueueEventReminders);
         tasks.register(tasks::enqueue_finalize_reminders::EnqueueFinalizeReminders);
         tasks.register(tasks::enqueue_rsvp_reconfirmations::EnqueueRsvpReconfirmations);
-        tasks.register(tasks::release_expired_rsvp_reconfirmations::ReleaseExpiredRsvpReconfirmations);
+        tasks.register(
+            tasks::release_expired_rsvp_reconfirmations::ReleaseExpiredRsvpReconfirmations,
+        );
         // tasks-inject (do not remove)
         tasks.register(tasks::create_admin::CreateAdmin);
         tasks.register(tasks::complete_past_events::CompletePastEvents);

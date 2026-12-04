@@ -30,15 +30,13 @@ use crate::{
     authz::{policies, AccountStatus, Actor, EventStaffRole},
     errors::AppError,
     models::{
+        _entities::users as users_entity,
         admin_audit_logs::{AuditPayload, Model as AuditLogModel},
         event_participations,
         event_photo_albums::{self, AlbumVisibility},
         event_photo_takedown_requests::{self, TakedownStatus},
         event_photos::{self, PhotoRetiredReason, PhotoStatus},
-        event_staff_assignments,
-        events,
-        _entities::users as users_entity,
-        users,
+        event_staff_assignments, events, users,
     },
     services::{
         avatar_codec::{self, PhotoMultipartPayload},
@@ -50,9 +48,8 @@ use crate::{
         common::rfc3339,
         event_photos::{
             AdminEventPhotoAlbumView, AdminEventPhotoView, AdminEventPhotosOverviewView,
-            AdminPhotoTakedownListView, AdminPhotoTakedownRequestView,
-            EventPhotoAlbumSummaryView, EventPhotoGalleryView, EventPhotoItemView,
-            PhotoTakedownRequestView,
+            AdminPhotoTakedownListView, AdminPhotoTakedownRequestView, EventPhotoAlbumSummaryView,
+            EventPhotoGalleryView, EventPhotoItemView, PhotoTakedownRequestView,
         },
     },
 };
@@ -220,14 +217,16 @@ impl<'a> PhotoStorage<'a> {
     }
 
     /// List all object keys currently under `prefix` for nightly orphan inventory sweeps.
-    pub(crate) async fn list_keys_under_prefix(&self, prefix: &str) -> Result<Vec<String>, AppError> {
+    pub(crate) async fn list_keys_under_prefix(
+        &self,
+        prefix: &str,
+    ) -> Result<Vec<String>, AppError> {
         match self {
             Self::RawS3(op) => {
-                let entries = op
-                    .list_with(prefix)
-                    .recursive(true)
-                    .await
-                    .map_err(|e| AppError::ServiceUnavailable(format!("s3 list failed: {e}")))?;
+                let entries =
+                    op.list_with(prefix).recursive(true).await.map_err(|e| {
+                        AppError::ServiceUnavailable(format!("s3 list failed: {e}"))
+                    })?;
                 Ok(entries
                     .into_iter()
                     .filter(|e| !e.path().ends_with('/'))
@@ -239,7 +238,11 @@ impl<'a> PhotoStorage<'a> {
     }
 }
 
-fn map_photo_storage_error(operation: &'static str, detail_target: Uuid, err: StorageError) -> AppError {
+fn map_photo_storage_error(
+    operation: &'static str,
+    detail_target: Uuid,
+    err: StorageError,
+) -> AppError {
     let kind = classify_storage_error(&err);
     let detail = err.to_string();
     match kind {
@@ -259,9 +262,12 @@ async fn run_storage_timed<T, F>(dur: Duration, fut: F) -> Result<T, StorageErro
 where
     F: std::future::Future<Output = StorageResult<T>>,
 {
-    timeout(dur, fut)
-        .await
-        .map_err(|_| StorageError::Io(std::io::Error::new(std::io::ErrorKind::TimedOut, "storage timeout")))?
+    timeout(dur, fut).await.map_err(|_| {
+        StorageError::Io(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "storage timeout",
+        ))
+    })?
 }
 
 fn parse_event_pid(raw: &str) -> Result<Uuid, AppError> {
@@ -323,7 +329,9 @@ fn normalize_optional_text(
     let has_forbidden_ctrl = if single_line {
         trimmed.chars().any(char::is_control)
     } else {
-        trimmed.chars().any(|c| c.is_control() && c != '\n' && c != '\r')
+        trimmed
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\r')
     };
     if has_forbidden_ctrl {
         return Err(AppError::validation(
@@ -543,8 +551,8 @@ async fn load_viewer_gallery_context<C: ConnectionTrait>(
         Some(actor) if actor.status == AccountStatus::Active => {
             let user_row = users_entity::Entity::find_by_id(actor.id).one(db).await?;
             let verified = user_row.is_some_and(|u| u.email_verified_at.is_some());
-            let staff = event_staff_assignments::Model::find_active_role(db, event.id, actor.id)
-                .await?;
+            let staff =
+                event_staff_assignments::Model::find_active_role(db, event.id, actor.id).await?;
             let eligible = is_eligible_event_participant(db, event.id, actor.id).await?;
             (verified, staff, eligible)
         }
@@ -608,7 +616,8 @@ async fn require_locked_event_organizer(
         .await?
         .ok_or(AppError::NotFound)?;
     let event_status = event.status_enum()?;
-    let staff_role = event_staff::lock_event_staff_role_in_tx(tx, event.id, event_status, actor).await?;
+    let staff_role =
+        event_staff::lock_event_staff_role_in_tx(tx, event.id, event_status, actor).await?;
     let actor_row = users::Model::find_by_id_for_share(tx, actor.id)
         .await?
         .ok_or(AppError::Unauthorized)?;
@@ -648,7 +657,9 @@ async fn retire_pending_photo_best_effort(
     let Ok(tx) = begin_locking_tx(&ctx.db).await else {
         return;
     };
-    let Ok(Some(photo)) = event_photos::Model::find_by_pid_and_event_for_update(&tx, photo_pid, event_id).await else {
+    let Ok(Some(photo)) =
+        event_photos::Model::find_by_pid_and_event_for_update(&tx, photo_pid, event_id).await
+    else {
         let _ = tx.rollback().await;
         return;
     };
@@ -710,9 +721,14 @@ pub async fn list_public_photos(
 
     let cover_photo_pid = resolve_cover_photo_pid(&ctx.db, g.album.as_ref()).await?;
     let cover_id = g.album.as_ref().and_then(|a| a.cover_photo_id);
-    let (photos, total) =
-        event_photos::Model::list_active_for_event(&ctx.db, event.id, featured_only, safe_size, offset)
-            .await?;
+    let (photos, total) = event_photos::Model::list_active_for_event(
+        &ctx.db,
+        event.id,
+        featured_only,
+        safe_size,
+        offset,
+    )
+    .await?;
 
     let mut items = Vec::with_capacity(photos.len());
     for p in &photos {
@@ -991,25 +1007,28 @@ pub async fn update_album(
         .ok_or(AppError::NotFound)?;
     let event_status = event.status_enum()?;
 
-    let album = event_photo_albums::Model::lock_or_create_for_update(&tx, event.id, actor.id).await?;
+    let album =
+        event_photo_albums::Model::lock_or_create_for_update(&tx, event.id, actor.id).await?;
     let next_cover_row: Option<event_photos::Model> = match patch.cover_photo_id {
         Some(Some(cover_pid)) => {
-            let found = event_photos::Model::find_by_pid_and_event_for_update(&tx, cover_pid, event.id)
-                .await?
-                .filter(|p| p.status == PhotoStatus::Active.as_str())
-                .ok_or_else(|| {
-                    AppError::validation(
-                        "cover_photo_id",
-                        "invalid_cover_photo",
-                        "Cover photo must be an active photo belonging to this event.",
-                    )
-                })?;
+            let found =
+                event_photos::Model::find_by_pid_and_event_for_update(&tx, cover_pid, event.id)
+                    .await?
+                    .filter(|p| p.status == PhotoStatus::Active.as_str())
+                    .ok_or_else(|| {
+                        AppError::validation(
+                            "cover_photo_id",
+                            "invalid_cover_photo",
+                            "Cover photo must be an active photo belonging to this event.",
+                        )
+                    })?;
             Some(found)
         }
         _ => None,
     };
 
-    let staff_role = event_staff::lock_event_staff_role_in_tx(&tx, event.id, event_status, actor).await?;
+    let staff_role =
+        event_staff::lock_event_staff_role_in_tx(&tx, event.id, event_status, actor).await?;
     let actor_row = users::Model::find_by_id_for_share(&tx, actor.id)
         .await?
         .ok_or(AppError::Unauthorized)?;
@@ -1104,15 +1123,14 @@ pub async fn upload_photo(
         match existing.status_enum()? {
             PhotoStatus::Active => {
                 let album = event_photo_albums::Model::find_by_event_id(&tx1, event.id).await?;
-                let pending_for_photo =
-                    event_photo_takedown_requests::Entity::find()
-                        .filter(event_photo_takedown_requests::Column::PhotoId.eq(existing.id))
-                        .filter(
-                            event_photo_takedown_requests::Column::Status
-                                .eq(TakedownStatus::Pending.as_str()),
-                        )
-                        .count(&tx1)
-                        .await?;
+                let pending_for_photo = event_photo_takedown_requests::Entity::find()
+                    .filter(event_photo_takedown_requests::Column::PhotoId.eq(existing.id))
+                    .filter(
+                        event_photo_takedown_requests::Column::Status
+                            .eq(TakedownStatus::Pending.as_str()),
+                    )
+                    .count(&tx1)
+                    .await?;
                 tx1.commit().await?;
                 return Ok(UploadPhotoOutcome::Existing(admin_photo_view(
                     event.pid,
@@ -1134,7 +1152,9 @@ pub async fn upload_photo(
                 }
                 let mut am: event_photos::ActiveModel = existing.into();
                 am.status = Set(PhotoStatus::Retired.as_str().to_string());
-                am.retired_reason = Set(Some(PhotoRetiredReason::PendingExpired.as_str().to_string()));
+                am.retired_reason = Set(Some(
+                    PhotoRetiredReason::PendingExpired.as_str().to_string(),
+                ));
                 am.retired_at = Set(Some(now));
                 am.upload_expires_at = Set(None);
                 am.purged_at = Set(Some(now));
@@ -1155,9 +1175,11 @@ pub async fn upload_photo(
         }
     }
 
-    let _album = event_photo_albums::Model::lock_or_create_for_update(&tx1, event.id, actor.id).await?;
+    let _album =
+        event_photo_albums::Model::lock_or_create_for_update(&tx1, event.id, actor.id).await?;
     let now = Utc::now().fixed_offset();
-    let reserved = event_photos::Model::count_quota_reserved_for_event_in_tx(&tx1, event.id, now).await?;
+    let reserved =
+        event_photos::Model::count_quota_reserved_for_event_in_tx(&tx1, event.id, now).await?;
     if reserved >= settings.max_photos_per_event as u64 {
         return Err(AppError::PhotoQuotaExceeded {
             limit: settings.max_photos_per_event,
@@ -1193,27 +1215,24 @@ pub async fn upload_photo(
 
     // Phase 2: single decode + EXIF/GPS strip + dual-variant transcode + S3 PUTs outside DB lock.
     let decode_start = Instant::now();
-    let [thumb, full] = match avatar_codec::normalize_event_photo_variants(
-        multipart.image,
-        &settings,
-        deadline,
-    )
-    .await
-    {
-        Ok(v) => v,
-        Err(err) => {
-            retire_pending_photo_best_effort(
-                ctx,
-                event.id,
-                photo_pid,
-                PhotoRetiredReason::UploadFailed,
-                true,
-                settings.purge_grace_seconds,
-            )
-            .await;
-            return Err(err);
-        }
-    };
+    let [thumb, full] =
+        match avatar_codec::normalize_event_photo_variants(multipart.image, &settings, deadline)
+            .await
+        {
+            Ok(v) => v,
+            Err(err) => {
+                retire_pending_photo_best_effort(
+                    ctx,
+                    event.id,
+                    photo_pid,
+                    PhotoRetiredReason::UploadFailed,
+                    true,
+                    settings.purge_grace_seconds,
+                )
+                .await;
+                return Err(err);
+            }
+        };
     let decode_ms = decode_start.elapsed().as_millis();
 
     let storage = match PhotoStorage::resolve(ctx) {
@@ -1340,9 +1359,12 @@ pub async fn upload_photo(
             detail: "event removed during upload".to_string(),
         });
     };
-    let Some(locked_photo) =
-        event_photos::Model::find_by_pid_and_event_for_update(&tx2, pending_row.pid, locked_event.id)
-            .await?
+    let Some(locked_photo) = event_photos::Model::find_by_pid_and_event_for_update(
+        &tx2,
+        pending_row.pid,
+        locked_event.id,
+    )
+    .await?
     else {
         let _ = tx2.rollback().await;
         let _ = best_effort_delete_keys(&storage, &[&thumb_key, &full_key]).await;
@@ -1361,7 +1383,9 @@ pub async fn upload_photo(
         if locked_photo.status_enum()? == PhotoStatus::Pending {
             let mut am: event_photos::ActiveModel = locked_photo.into();
             am.status = Set(PhotoStatus::Retired.as_str().to_string());
-            am.retired_reason = Set(Some(PhotoRetiredReason::PendingExpired.as_str().to_string()));
+            am.retired_reason = Set(Some(
+                PhotoRetiredReason::PendingExpired.as_str().to_string(),
+            ));
             am.retired_at = Set(Some(activate_now));
             am.upload_expires_at = Set(None);
             let purged = best_effort_delete_keys(&storage, &[&thumb_key, &full_key]).await;
@@ -1383,7 +1407,8 @@ pub async fn upload_photo(
         });
     }
 
-    let next_order = event_photos::Model::next_display_order_for_event_in_tx(&tx2, locked_event.id).await?;
+    let next_order =
+        event_photos::Model::next_display_order_for_event_in_tx(&tx2, locked_event.id).await?;
     let mut am: event_photos::ActiveModel = locked_photo.into();
     am.status = Set(PhotoStatus::Active.as_str().to_string());
     am.display_order = Set(next_order);
@@ -1537,8 +1562,10 @@ pub async fn reorder_photos(
     let event_status = event.status_enum()?;
 
     // Lock active photos in deterministic id ASC order before staff/users per lock order.
-    let active_photos = event_photos::Model::lock_all_active_for_event_ordered(&tx, event.id).await?;
-    let staff_role = event_staff::lock_event_staff_role_in_tx(&tx, event.id, event_status, actor).await?;
+    let active_photos =
+        event_photos::Model::lock_all_active_for_event_ordered(&tx, event.id).await?;
+    let staff_role =
+        event_staff::lock_event_staff_role_in_tx(&tx, event.id, event_status, actor).await?;
     let actor_row = users::Model::find_by_id_for_share(&tx, actor.id)
         .await?
         .ok_or(AppError::Unauthorized)?;
@@ -1642,7 +1669,8 @@ pub async fn retire_photo(
     let pending_requests =
         event_photo_takedown_requests::Model::lock_pending_for_photo_ordered(&tx, photo.id).await?;
 
-    let staff_role = event_staff::lock_event_staff_role_in_tx(&tx, event.id, event_status, actor).await?;
+    let staff_role =
+        event_staff::lock_event_staff_role_in_tx(&tx, event.id, event_status, actor).await?;
     let actor_row = users::Model::find_by_id_for_share(&tx, actor.id)
         .await?
         .ok_or(AppError::Unauthorized)?;
@@ -1672,7 +1700,9 @@ pub async fn retire_photo(
 
     let mut am: event_photos::ActiveModel = photo.clone().into();
     am.status = Set(PhotoStatus::Retired.as_str().to_string());
-    am.retired_reason = Set(Some(PhotoRetiredReason::DeletedByOrganizer.as_str().to_string()));
+    am.retired_reason = Set(Some(
+        PhotoRetiredReason::DeletedByOrganizer.as_str().to_string(),
+    ));
     am.retired_at = Set(Some(now));
     am.upload_expires_at = Set(None);
     am.purge_after = Set(Some(if was_pending { now } else { purge_at }));
@@ -1847,7 +1877,8 @@ pub async fn resolve_takedown_request(
     let event_pid = parse_event_pid(event_id_raw)?;
     let request_pid = parse_request_pid(request_id_raw)?;
     let decision = TakedownDecision::from_str(decision_raw)?;
-    let resolution_note = normalize_optional_text(resolution_note_raw, "resolution_note", 500, false)?;
+    let resolution_note =
+        normalize_optional_text(resolution_note_raw, "resolution_note", 500, false)?;
 
     event_staff::ensure_organizer_or_admin_candidate(&ctx.db, actor).await?;
 
@@ -1878,12 +1909,15 @@ pub async fn resolve_takedown_request(
     let pending_for_photo =
         event_photo_takedown_requests::Model::lock_pending_for_photo_ordered(&tx, photo.id).await?;
     let target_req = event_photo_takedown_requests::Model::find_by_pid_and_event_for_update(
-        &tx, request_pid, event.id,
+        &tx,
+        request_pid,
+        event.id,
     )
     .await?
     .ok_or(AppError::NotFound)?;
 
-    let staff_role = event_staff::lock_event_staff_role_in_tx(&tx, event.id, event_status, actor).await?;
+    let staff_role =
+        event_staff::lock_event_staff_role_in_tx(&tx, event.id, event_status, actor).await?;
     let mut uids = vec![actor.id, target_req.requester_user_id];
     uids.sort_unstable();
     uids.dedup();
@@ -1921,8 +1955,9 @@ pub async fn resolve_takedown_request(
             let saved_photo = if photo.status_enum()? != PhotoStatus::Retired {
                 let mut pam: event_photos::ActiveModel = photo.clone().into();
                 pam.status = Set(PhotoStatus::Retired.as_str().to_string());
-                pam.retired_reason =
-                    Set(Some(PhotoRetiredReason::TakedownApproved.as_str().to_string()));
+                pam.retired_reason = Set(Some(
+                    PhotoRetiredReason::TakedownApproved.as_str().to_string(),
+                ));
                 pam.retired_at = Set(Some(now));
                 pam.upload_expires_at = Set(None);
                 // Accelerated 0s purge grace so next cleanup run removes S3 objects immediately.
