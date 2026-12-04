@@ -23,6 +23,9 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub cancel_reason: Option<String>,
     pub cancelled_by: Option<String>,
+    pub reconfirmation_status: String,
+    pub reconfirmation_requested_at: Option<DateTimeWithTimeZone>,
+    pub reconfirmation_responded_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

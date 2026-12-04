@@ -52,6 +52,54 @@ pub enum CancelledBy {
     System,
 }
 
+/// Pre-event RSVP reconfirmation lifecycle (`event_participations.reconfirmation_status`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReconfirmationStatus {
+    NotRequested,
+    Pending,
+    Confirmed,
+    Released,
+    AutoReleased,
+}
+
+impl ReconfirmationStatus {
+    pub const ALL: [Self; 5] = [
+        Self::NotRequested,
+        Self::Pending,
+        Self::Confirmed,
+        Self::Released,
+        Self::AutoReleased,
+    ];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotRequested => "not_requested",
+            Self::Pending => "pending",
+            Self::Confirmed => "confirmed",
+            Self::Released => "released",
+            Self::AutoReleased => "auto_released",
+        }
+    }
+}
+
+impl FromStr for ReconfirmationStatus {
+    type Err = AppError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "not_requested" => Ok(Self::NotRequested),
+            "pending" => Ok(Self::Pending),
+            "confirmed" => Ok(Self::Confirmed),
+            "released" => Ok(Self::Released),
+            "auto_released" => Ok(Self::AutoReleased),
+            other => Err(AppError::Internal(format!(
+                "unknown event_participations.reconfirmation_status in database: {other}"
+            ))),
+        }
+    }
+}
+
 /// `cancel_reason` stored when approving a speaker proposal closes the user's attendee row.
 /// The user-facing `closed_reason: "converted_to_speaker"` is derived from it.
 pub const CONVERTED_TO_SPEAKER_REASON: &str = "Converted to speaker";
@@ -803,6 +851,14 @@ impl Model {
             .await?)
     }
 
+    /// Parse `reconfirmation_status` into [`ReconfirmationStatus`].
+    ///
+    /// # Errors
+    /// `AppError::Internal` if the database value is outside `ck_event_participations_reconfirmation_status`.
+    pub fn reconfirmation_status_enum(&self) -> Result<ReconfirmationStatus, AppError> {
+        self.reconfirmation_status.parse()
+    }
+
     /// Lock all `attendee/pending` rows for `event_id` in ascending `id` order (`5.13.2` step `(2)`).
     pub async fn find_pending_attendees_for_event_for_update(
         tx: &DatabaseTransaction,
@@ -1030,13 +1086,36 @@ impl Model {
         participation_id: i64,
         now: DateTimeWithTimeZone,
     ) -> Result<Self, AppError> {
-        let result = Entity::update_many()
+        Self::guarded_approve_attendee_with_reconfirmation(tx, participation_id, false, now).await
+    }
+
+    /// Guarded `pending -> registered` attendee transition, optionally initializing
+    /// `reconfirmation_status = 'confirmed'` when approved inside the reconfirmation window.
+    ///
+    /// # Errors
+    /// Returns `AppError::Internal` if the expected `pending` row did not transition, or a DB error.
+    pub async fn guarded_approve_attendee_with_reconfirmation(
+        tx: &DatabaseTransaction,
+        participation_id: i64,
+        confirm_reconfirmation: bool,
+        now: DateTimeWithTimeZone,
+    ) -> Result<Self, AppError> {
+        let mut query = Entity::update_many()
             .col_expr(
                 Column::Status,
                 Expr::value(RegistrationStatus::Registered.as_str()),
             )
             .col_expr(Column::RegisteredAt, Expr::value(now))
-            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .col_expr(Column::UpdatedAt, Expr::value(now));
+        if confirm_reconfirmation {
+            query = query
+                .col_expr(
+                    Column::ReconfirmationStatus,
+                    Expr::value(ReconfirmationStatus::Confirmed.as_str()),
+                )
+                .col_expr(Column::ReconfirmationRespondedAt, Expr::value(Some(now)));
+        }
+        let result = query
             .filter(Column::Id.eq(participation_id))
             .filter(Column::Status.eq(RegistrationStatus::Pending.as_str()))
             .exec(tx)
@@ -1097,6 +1176,92 @@ impl Model {
             .one(tx)
             .await?
             .ok_or_else(|| AppError::Internal("revoked participation missing".into()))
+    }
+
+    /// Guarded `registered` RSVP confirmation update (`not_requested | pending -> confirmed`).
+    pub async fn guarded_confirm_reconfirmation(
+        tx: &DatabaseTransaction,
+        participation_id: i64,
+        now: DateTimeWithTimeZone,
+    ) -> Result<Self, AppError> {
+        let result = Entity::update_many()
+            .col_expr(
+                Column::ReconfirmationStatus,
+                Expr::value(ReconfirmationStatus::Confirmed.as_str()),
+            )
+            .col_expr(Column::ReconfirmationRespondedAt, Expr::value(Some(now)))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::Id.eq(participation_id))
+            .filter(Column::Status.eq(RegistrationStatus::Registered.as_str()))
+            .filter(Column::ReconfirmationStatus.is_in([
+                ReconfirmationStatus::NotRequested.as_str(),
+                ReconfirmationStatus::Pending.as_str(),
+            ]))
+            .exec(tx)
+            .await?;
+        if result.rows_affected != 1 {
+            return Err(AppError::Internal(format!(
+                "expected 1 reconfirmation confirmation transition for id {participation_id}, affected {}",
+                result.rows_affected
+            )));
+        }
+        Entity::find_by_id(participation_id)
+            .one(tx)
+            .await?
+            .ok_or_else(|| AppError::Internal("confirmed participation missing".into()))
+    }
+
+    /// Guarded `registered -> cancelled` transition for RSVP seat release or opt-in auto-release.
+    pub async fn guarded_release_attendee(
+        tx: &DatabaseTransaction,
+        participation_id: i64,
+        reconfirmation_status: ReconfirmationStatus,
+        cancelled_by: CancelledBy,
+        cancel_reason: &str,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Self, AppError> {
+        let now_fixed = now.fixed_offset();
+        let result = Entity::update_many()
+            .col_expr(
+                Column::Status,
+                Expr::value(RegistrationStatus::Cancelled.as_str()),
+            )
+            .col_expr(Column::CancelledAt, Expr::value(Some(now_fixed)))
+            .col_expr(
+                Column::CancelledFromStatus,
+                Expr::value(Some(RegistrationStatus::Registered.as_str().to_string())),
+            )
+            .col_expr(
+                Column::CancelledBy,
+                Expr::value(Some(cancelled_by.as_str().to_string())),
+            )
+            .col_expr(
+                Column::CancelReason,
+                Expr::value(Some(cancel_reason.to_string())),
+            )
+            .col_expr(
+                Column::ReconfirmationStatus,
+                Expr::value(reconfirmation_status.as_str()),
+            )
+            .col_expr(
+                Column::ReconfirmationRespondedAt,
+                Expr::value(Some(now_fixed)),
+            )
+            .col_expr(Column::UpdatedAt, Expr::value(now_fixed))
+            .filter(Column::Id.eq(participation_id))
+            .filter(Column::Status.eq(RegistrationStatus::Registered.as_str()))
+            .exec(tx)
+            .await?;
+        if result.rows_affected != 1 {
+            return Err(AppError::Internal(format!(
+                "expected 1 participation RSVP release for id {participation_id}, affected {}",
+                result.rows_affected
+            )));
+        }
+        Entity::find_by_id(participation_id)
+            .one(tx)
+            .await?
+            .ok_or_else(|| AppError::Internal("released participation missing".into()))
     }
 
     /// Guarded attendee status transition (`from_status -> to_status`) enforcing `WHERE status = from_status`.
@@ -1251,6 +1416,54 @@ impl Model {
         }
         Ok(counts)
     }
+
+    /// Reconfirmation summary totals for one event (`API-36` / `P1-F04`).
+    pub async fn reconfirmation_counts_for_event<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+    ) -> ModelResult<ReconfirmationCounts> {
+        #[derive(Debug, FromQueryResult)]
+        struct Row {
+            reconfirmation_status: String,
+            status: String,
+            cnt: i64,
+        }
+
+        let rows = Row::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT reconfirmation_status, status, COUNT(*)::bigint AS cnt \
+               FROM event_participations \
+              WHERE event_id = $1::bigint \
+                AND participation_type = 'attendee' \
+              GROUP BY reconfirmation_status, status",
+            vec![event_id.into()],
+        ))
+        .all(db)
+        .await?;
+
+        let mut counts = ReconfirmationCounts::default();
+        for r in rows {
+            match (r.reconfirmation_status.as_str(), r.status.as_str()) {
+                ("confirmed", "registered") => counts.confirmed += r.cnt,
+                ("pending", "registered") => counts.pending += r.cnt,
+                ("not_requested", "registered") => counts.not_requested += r.cnt,
+                ("released", _) => counts.released += r.cnt,
+                ("auto_released", _) => counts.auto_released += r.cnt,
+                _ => {}
+            }
+        }
+        Ok(counts)
+    }
+}
+
+/// RSVP reconfirmation summary counts for one event (`API-36`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReconfirmationCounts {
+    pub confirmed: i64,
+    pub pending: i64,
+    pub released: i64,
+    pub auto_released: i64,
+    pub not_requested: i64,
 }
 
 /// Non-registered attendee participation status totals for one event (`API-36`).
@@ -1615,5 +1828,23 @@ mod tests {
             ["user", "admin", "system"]
         );
         assert!("operator".parse::<CancelledBy>().is_err());
+    }
+
+    #[test]
+    fn reconfirmation_status_round_trips_and_rejects_unknown() {
+        for s in ReconfirmationStatus::ALL {
+            assert_eq!(s.as_str().parse::<ReconfirmationStatus>().unwrap(), s);
+        }
+        assert_eq!(
+            ReconfirmationStatus::ALL.map(ReconfirmationStatus::as_str),
+            [
+                "not_requested",
+                "pending",
+                "confirmed",
+                "released",
+                "auto_released"
+            ]
+        );
+        assert!("waitlisted".parse::<ReconfirmationStatus>().is_err());
     }
 }

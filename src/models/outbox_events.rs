@@ -29,6 +29,8 @@ pub const EVENT_CANCELLED: &str = "event.cancelled";
 pub const EVENT_SCHEDULE_CHANGED: &str = "event.schedule_changed";
 /// Event type for 24-hour pre-event reminder notifications (`ck_outbox_events_type`, Wave 1 Feature 3).
 pub const EVENT_REMINDER_24H: &str = "event.reminder_24h";
+/// Event type for pre-event RSVP reconfirmation dispatch (`ck_outbox_events_type`, P1-F04).
+pub const EVENT_RSVP_RECONFIRMATION_OPEN: &str = "event.rsvp_reconfirmation_open";
 /// Event type for speaker submission received notifications (`ck_outbox_events_type`, Wave 1 Feature 1).
 pub const SPEAKER_SUBMISSION_RECEIVED: &str = "speaker_submission.received";
 /// Event type for speaker submission reviewed notifications (`ck_outbox_events_type`, Wave 1 Feature 1).
@@ -151,6 +153,13 @@ pub fn event_schedule_changed_dedupe_key(event_id: i64, schedule_revision: i32) 
 #[must_use]
 pub fn event_reminder_24h_dedupe_key(event_id: i64) -> String {
     format!("{EVENT_REMINDER_24H}:{event_id}")
+}
+
+/// `dedupe_key` of the outbox row for RSVP reconfirmation open fan-out:
+/// `event.rsvp_reconfirmation_open:<event_id>:<schedule_revision>`.
+#[must_use]
+pub fn event_rsvp_reconfirmation_open_dedupe_key(event_id: i64, schedule_revision: i32) -> String {
+    format!("{EVENT_RSVP_RECONFIRMATION_OPEN}:{event_id}:{schedule_revision}")
 }
 
 #[async_trait::async_trait]
@@ -581,6 +590,71 @@ RETURNING id",
     .transpose()
 }
 
+/// Insert an `event.rsvp_reconfirmation_open` outbox row inside the scheduler transaction.
+/// Uses `ON CONFLICT (dedupe_key) DO NOTHING` keyed by `(event_id, schedule_revision)`.
+pub async fn insert_event_rsvp_reconfirmation_open<C: ConnectionTrait>(
+    db: &C,
+    event_id: i64,
+    event_pid: Uuid,
+    schedule_revision: i32,
+) -> Result<Option<i64>, DbErr> {
+    let dedupe_key = event_rsvp_reconfirmation_open_dedupe_key(event_id, schedule_revision);
+    db.query_one_raw(stmt(
+        r"INSERT INTO outbox_events
+       (event_type, aggregate_type, aggregate_id, dedupe_key, fanout_upper_bound, payload)
+VALUES ($1::text, $2::text, $3::bigint, $4::text,
+        (SELECT COALESCE(max(id), 0) FROM event_participations WHERE event_id = $3::bigint),
+        jsonb_build_object('event_pid', $5::text, 'schedule_revision', $6::integer))
+ON CONFLICT (dedupe_key) DO NOTHING
+RETURNING id",
+        vec![
+            EVENT_RSVP_RECONFIRMATION_OPEN.into(),
+            AGGREGATE_EVENT.into(),
+            event_id.into(),
+            dedupe_key.into(),
+            event_pid.to_string().into(),
+            schedule_revision.into(),
+        ],
+    ))
+    .await?
+    .map(|row| row.try_get::<i64>("", "id"))
+    .transpose()
+}
+
+/// Return the timestamp when RSVP reconfirmation was dispatched for `(event_id, schedule_revision)`, if any.
+pub async fn find_rsvp_reconfirmation_sent_at<C: ConnectionTrait>(
+    db: &C,
+    event_id: i64,
+    schedule_revision: i32,
+) -> ModelResult<Option<DateTimeWithTimeZone>> {
+    let dedupe_key = event_rsvp_reconfirmation_open_dedupe_key(event_id, schedule_revision);
+    Ok(Model::find_by_dedupe_key(db, &dedupe_key)
+        .await?
+        .map(|row| row.created_at))
+}
+
+/// Batch lookup of `rsvp_reconfirmation_sent_at` keyed by `event_id` for admin listings.
+pub async fn find_rsvp_reconfirmation_sent_at_by_events<C: ConnectionTrait>(
+    db: &C,
+    pairs: &[(i64, i32)],
+) -> ModelResult<std::collections::HashMap<i64, DateTimeWithTimeZone>> {
+    if pairs.is_empty() {
+        return Ok(std::collections::HashMap::new());
+    }
+    let keys: Vec<String> = pairs
+        .iter()
+        .map(|(event_id, rev)| event_rsvp_reconfirmation_open_dedupe_key(*event_id, *rev))
+        .collect();
+    let rows = Entity::find()
+        .filter(Column::DedupeKey.is_in(keys))
+        .all(db)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.aggregate_id, row.created_at))
+        .collect())
+}
+
 /// Insert an `event.post_event_followup` outbox row inside the event completion transaction.
 /// Uses `ON CONFLICT (dedupe_key) DO NOTHING` so at most one post-event follow-up outbox batch
 /// is ever recorded automatically per event.
@@ -723,6 +797,10 @@ mod tests {
             "event.schedule_changed:7:3"
         );
         assert_eq!(event_reminder_24h_dedupe_key(7), "event.reminder_24h:7");
+        assert_eq!(
+            event_rsvp_reconfirmation_open_dedupe_key(7, 3),
+            "event.rsvp_reconfirmation_open:7:3"
+        );
         assert_eq!(
             event_post_event_followup_dedupe_key(7),
             "event.post_event_followup:7"

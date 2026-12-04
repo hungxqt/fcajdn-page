@@ -19,6 +19,7 @@ pub mod lucky_draw;
 pub mod notifications;
 pub mod recaps;
 pub mod registrations;
+pub mod rsvp_reconfirmation;
 pub mod roster_csv;
 pub mod speaker_submissions;
 pub mod speakers;

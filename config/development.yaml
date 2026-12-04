@@ -112,6 +112,12 @@ scheduler:
     enqueue_event_reminders:
       run: "enqueue_event_reminders"
       schedule: "run every 5 minutes"
+    enqueue_rsvp_reconfirmations:
+      run: "enqueue_rsvp_reconfirmations"
+      schedule: "run every 5 minutes"
+    release_expired_rsvp_reconfirmations:
+      run: "release_expired_rsvp_reconfirmations"
+      schedule: "run every 5 minutes"
     enqueue_finalize_reminders:
       run: "enqueue_finalize_reminders"
       schedule: "run every 5 minutes"
@@ -346,6 +352,9 @@ settings:
       per_minute: 20
       burst: 8
     lucky_draw_mutate:
+      per_minute: 30
+      burst: 10
+    rsvp_reconfirm_ip:
       per_minute: 30
       burst: 10
   calendar_feeds:

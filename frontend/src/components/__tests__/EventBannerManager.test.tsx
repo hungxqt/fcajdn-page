@@ -250,6 +250,11 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
         pending_application_count: 0,
         stale_pending_count: 0,
         finalized_at: null,
+        rsvp_reconfirmation_enabled: true,
+        rsvp_reconfirmation_lead_hours: 48,
+        rsvp_reconfirmation_auto_release_enabled: false,
+        rsvp_reconfirmation_deadline_hours: null,
+        rsvp_reconfirmation_sent_at: null,
       };
       return new Response(JSON.stringify(nextEvent), { status: 200 });
     });
@@ -298,6 +303,11 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
       pending_application_count: 0,
       stale_pending_count: 0,
       finalized_at: null,
+      rsvp_reconfirmation_enabled: true,
+      rsvp_reconfirmation_lead_hours: 48,
+      rsvp_reconfirmation_auto_release_enabled: false,
+      rsvp_reconfirmation_deadline_hours: null,
+      rsvp_reconfirmation_sent_at: null,
     };
     const deletedEvent: AdminEventView = {
       ...makeEvent({ banner_version: '6', banner: null }),
@@ -305,6 +315,11 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
       pending_application_count: 0,
       stale_pending_count: 0,
       finalized_at: null,
+      rsvp_reconfirmation_enabled: true,
+      rsvp_reconfirmation_lead_hours: 48,
+      rsvp_reconfirmation_auto_release_enabled: false,
+      rsvp_reconfirmation_deadline_hours: null,
+      rsvp_reconfirmation_sent_at: null,
     };
 
     const requests: { url: string; method: string; ifMatch: string | null }[] = [];

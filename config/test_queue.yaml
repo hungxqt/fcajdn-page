@@ -251,6 +251,9 @@ settings:
     lucky_draw_mutate:
       per_minute: 10000
       burst: 10000
+    rsvp_reconfirm_ip:
+      per_minute: 10000
+      burst: 10000
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:

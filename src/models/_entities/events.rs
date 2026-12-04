@@ -54,6 +54,10 @@ pub struct Model {
     pub topic_tags: Vec<String>,
     pub qa_enabled: bool,
     pub qa_require_check_in: bool,
+    pub rsvp_reconfirmation_enabled: bool,
+    pub rsvp_reconfirmation_lead_hours: i32,
+    pub rsvp_reconfirmation_auto_release_enabled: bool,
+    pub rsvp_reconfirmation_deadline_hours: Option<i32>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

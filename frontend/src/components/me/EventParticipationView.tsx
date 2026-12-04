@@ -8,10 +8,16 @@ import { ActiveTicketHero } from '../tickets/ActiveTicketHero';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { StatusPill } from '../ui/StatusPill';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
+import {
+  formatEventDateTime,
+  reconfirmationStatusLabel,
+  reconfirmationStatusTone,
+} from '../../lib/format';
 import { useMyEvents } from '../../hooks/useMyEvents';
 import { useParticipationTicket } from '../../hooks/useParticipationTicket';
 import { useScreenWakeLock } from '../../hooks/useScreenWakeLock';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, respondMyRsvpReconfirmation } from '../../lib/api';
 import { downloadEventIcs } from '../../lib/calendarIcs';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventCardDate, formatEventLocation, formatEventTime, formatEventTimeRange } from '../../lib/eventFormat';
@@ -19,7 +25,7 @@ import { ATTENDEE_TONE_KEY, attendeeDescription, attendeeKind, attendeeLabel, fi
 import { registrationTone, submissionTone } from '../../lib/statusTone';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { useEventStarted } from '../../lib/useEventStarted';
-import type { EventView, RegistrationView } from '../../types/api';
+import type { EventView, RegistrationView, RsvpReconfirmationAction } from '../../types/api';
 import { AccountFrame } from './AccountFrame';
 
 const FEEDBACK_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
@@ -100,6 +106,31 @@ export function EventParticipationView() {
       document.getElementById('ticket')?.scrollIntoView?.({ block: 'start' });
     }
   }, [location.hash, ticketReady]);
+
+  const [reconfirmBusy, setReconfirmBusy] = useState<RsvpReconfirmationAction | null>(null);
+  const [releaseTarget, setReleaseTarget] = useState<RegistrationView | null>(null);
+
+  const handleReconfirm = async (target: RegistrationView, action: RsvpReconfirmationAction) => {
+    if (reconfirmBusy) return;
+    setReconfirmBusy(action);
+    setActionError(null);
+    setSuccess(null);
+    try {
+      const res = await respondMyRsvpReconfirmation(target.id, action);
+      setReleaseTarget(null);
+      setSuccess(
+        res.reconfirmation_status === 'confirmed'
+          ? 'Attendance confirmed. Your QR ticket remains active.'
+          : 'Seat released and QR ticket invalidated.',
+      );
+    } catch (err) {
+      setReleaseTarget(null);
+      setActionError(getFriendlyErrorMessage(err));
+    } finally {
+      setReconfirmBusy(null);
+      await reload();
+    }
+  };
 
   // History is used for Back; a page opened directly (no previous entry in this app) falls back to the list.
   const goBack = () => {
@@ -358,7 +389,48 @@ export function EventParticipationView() {
           <>
             <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
               <StatusPill tone={registrationTone(ATTENDEE_TONE_KEY[attendeeStatus])}>{attendeeLabel(attendeeStatus)}</StatusPill>
+              {registration?.reconfirmation_status &&
+              registration.reconfirmation_status !== 'not_requested' ? (
+                <StatusPill tone={reconfirmationStatusTone(registration.reconfirmation_status)}>
+                  {reconfirmationStatusLabel(registration.reconfirmation_status)}
+                </StatusPill>
+              ) : null}
             </div>
+            {registration?.can_reconfirm && registration.reconfirmation_status === 'pending' ? (
+              <Alert
+                tone={registration.reconfirmation_auto_release_deadline_at ? 'warning' : 'info'}
+                title="Confirm your attendance"
+              >
+                <div className="ui-flex ui-flex-col ui-gap-3">
+                  <p className="ui-m-0">
+                    {registration.reconfirmation_auto_release_deadline_at
+                      ? `Please confirm by ${formatEventDateTime(registration.reconfirmation_auto_release_deadline_at)} (GMT+7) to keep your seat, or release it if you can no longer attend.`
+                      : 'Let the organizers know if you still plan to attend, or release your seat for someone waiting.'}
+                  </p>
+                  <div className="ui-flex ui-flex-col ui-gap-2 sm:flex-row sm:flex-wrap">
+                    <Button
+                      type="button"
+                      className="min-h-ext-48 w-full sm:w-auto"
+                      loading={reconfirmBusy === 'confirm'}
+                      disabled={reconfirmBusy !== null}
+                      onClick={() => void handleReconfirm(registration, 'confirm')}
+                    >
+                      Confirm my seat
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="destructive-outline"
+                      className="min-h-ext-48 w-full sm:w-auto"
+                      loading={reconfirmBusy === 'release'}
+                      disabled={reconfirmBusy !== null}
+                      onClick={() => setReleaseTarget(registration)}
+                    >
+                      Release my seat
+                    </Button>
+                  </div>
+                </div>
+              </Alert>
+            ) : null}
             <p className="ui-m-0 text-sm text-text-muted">{attendeeDescription(attendeeStatus)}</p>
             {registration?.application?.reason ? (
               <div>
@@ -460,6 +532,22 @@ export function EventParticipationView() {
         busy={cancelling}
         onClose={() => setCancelTarget(null)}
         onConfirm={() => void confirmCancel()}
+      />
+
+      <ConfirmDialog
+        open={Boolean(releaseTarget) && (!eventStarted || reconfirmBusy === 'release')}
+        title="Release your RSVP seat?"
+        description={`Releasing your seat for ${releaseTarget?.event.title ?? event.title} cancels your registration and invalidates your QR ticket so another applicant can attend.`}
+        confirmLabel="Release my seat"
+        cancelLabel="Keep my seat"
+        destructive
+        busy={reconfirmBusy === 'release'}
+        onConfirm={() => {
+          if (releaseTarget) void handleReconfirm(releaseTarget, 'release');
+        }}
+        onCancel={() => {
+          if (reconfirmBusy === null) setReleaseTarget(null);
+        }}
       />
     </AccountFrame>
   );

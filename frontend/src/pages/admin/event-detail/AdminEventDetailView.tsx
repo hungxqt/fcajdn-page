@@ -36,6 +36,9 @@ export function AdminEventDetailView({
     setActiveTab,
     attendeeStatus,
     setAttendeeStatus,
+    reconfirmationStatus,
+    setReconfirmationStatus,
+    openFreedSeatPendingQueue,
     attendeeStaleOnly,
     setAttendeeStaleOnly,
     attendeeSearchInput,
@@ -81,6 +84,13 @@ export function AdminEventDetailView({
   const cloneTriggerRef = useRef<HTMLButtonElement | null>(null);
   const sectionId = useId();
   if (!event) return null;
+  const seatsAvailable = Math.max(0, event.capacity - (event.registered_count ?? 0));
+  const pendingCount = attendees?.summary?.pending ?? event.pending_application_count ?? 0;
+  const releasedCount =
+    (attendees?.summary?.reconfirmation_counts?.released ?? 0) +
+    (attendees?.summary?.reconfirmation_counts?.auto_released ?? 0);
+  const showFreedSeatCallout =
+    event.status === "published" && seatsAvailable > 0 && pendingCount > 0 && releasedCount > 0;
   const tabs = [
     ["attendees", "Attendees"],
     ["agenda", "Agenda"],
@@ -210,6 +220,23 @@ export function AdminEventDetailView({
 
         {activeTab === "attendees" ? (
           <div className="grid gap-2">
+            {showFreedSeatCallout ? (
+              <Alert
+                tone="info"
+                title={`${seatsAvailable} ${seatsAvailable === 1 ? "seat" : "seats"} available — ${pendingCount} pending ${pendingCount === 1 ? "applicant" : "applicants"} waiting`}
+                action={
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={openFreedSeatPendingQueue}
+                  >
+                    Review pending (oldest first)
+                  </Button>
+                }
+              >
+                {releasedCount} {releasedCount === 1 ? "attendee released their spot" : "attendees released their spots"}. Review the curated pending queue in FIFO order.
+              </Alert>
+            ) : null}
             {model.user?.role === "admin" && event.status !== "draft" ? (
               <details className="rounded-md border border-solid border-border-hairline bg-surface-base">
                 <summary className="min-h-control-sm cursor-pointer px-3 py-2 text-sm font-medium">
@@ -229,6 +256,7 @@ export function AdminEventDetailView({
               attendees={attendees}
               attendeesLoading={attendeesLoading}
               attendeeStatus={attendeeStatus}
+              reconfirmationStatus={reconfirmationStatus}
               attendeeStaleOnly={attendeeStaleOnly}
               stalePendingCount={stalePendingCount}
               attendeeSearchInput={attendeeSearchInput}
@@ -244,6 +272,10 @@ export function AdminEventDetailView({
                 if (status !== "pending") {
                   setAttendeeStaleOnly(false);
                 }
+                setAttendeePage(1);
+              }}
+              onReconfirmationStatusChange={(next) => {
+                setReconfirmationStatus(next);
                 setAttendeePage(1);
               }}
               onToggleStaleOnly={() => {

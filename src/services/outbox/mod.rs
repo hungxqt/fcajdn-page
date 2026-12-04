@@ -11,6 +11,7 @@ pub mod announcement_fanout;
 pub mod claim_lease;
 pub mod followup_fanout;
 pub mod published_fanout;
+pub mod reconfirmation_fanout;
 pub mod single_recipient;
 pub mod sweep;
 
@@ -24,7 +25,8 @@ use crate::{
             self as outbox_model, ADMIN_FINALIZE_REMINDER, ATTENDEE_APPLICATION_RECEIVED,
             ATTENDEE_APPLICATION_REVIEWED, ATTENDEE_REGISTRATION_REVOKED, CO_SPEAKER_INVITED,
             EVENT_ANNOUNCEMENT, EVENT_CANCELLED, EVENT_POST_EVENT_FOLLOWUP, EVENT_PUBLISHED,
-            EVENT_REMINDER_24H, EVENT_SCHEDULE_CHANGED, SPEAKER_SUBMISSION_RECEIVED,
+            EVENT_REMINDER_24H, EVENT_RSVP_RECONFIRMATION_OPEN, EVENT_SCHEDULE_CHANGED,
+            SPEAKER_SUBMISSION_RECEIVED,
             SPEAKER_SUBMISSION_REVIEWED, SPEAKER_SUBMISSION_REVISION_REQUESTED,
             SPEAKER_SUBMISSION_REVOKED,
         },
@@ -35,6 +37,7 @@ pub use announcement_fanout::*;
 pub use claim_lease::*;
 pub use followup_fanout::*;
 pub use published_fanout::*;
+pub use reconfirmation_fanout::*;
 pub use single_recipient::*;
 pub use sweep::*;
 
@@ -213,6 +216,17 @@ pub async fn insert_event_reminder_24h<C: sea_orm::ConnectionTrait>(
     outbox_model::insert_event_reminder_24h(db, event_id, event_pid).await
 }
 
+/// Insert an `event.rsvp_reconfirmation_open` outbox row inside the scheduler transaction.
+pub async fn insert_event_rsvp_reconfirmation_open<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    event_id: i64,
+    event_pid: uuid::Uuid,
+    schedule_revision: i32,
+) -> Result<Option<i64>, DbErr> {
+    outbox_model::insert_event_rsvp_reconfirmation_open(db, event_id, event_pid, schedule_revision)
+        .await
+}
+
 pub async fn insert_admin_finalize_reminder<C: sea_orm::ConnectionTrait>(
     db: &C,
     event_id: i64,
@@ -230,6 +244,7 @@ pub fn is_known_event_type(event_type: &str) -> bool {
             | EVENT_CANCELLED
             | EVENT_SCHEDULE_CHANGED
             | EVENT_REMINDER_24H
+            | EVENT_RSVP_RECONFIRMATION_OPEN
             | EVENT_POST_EVENT_FOLLOWUP
             | ADMIN_FINALIZE_REMINDER
             | ATTENDEE_APPLICATION_RECEIVED

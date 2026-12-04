@@ -14,7 +14,8 @@ use crate::{
     models::outbox_events::{
         ADMIN_FINALIZE_REMINDER, ATTENDEE_APPLICATION_RECEIVED, ATTENDEE_APPLICATION_REVIEWED,
         ATTENDEE_REGISTRATION_REVOKED, CO_SPEAKER_INVITED, EVENT_ANNOUNCEMENT, EVENT_CANCELLED,
-        EVENT_POST_EVENT_FOLLOWUP, EVENT_PUBLISHED, EVENT_REMINDER_24H, EVENT_SCHEDULE_CHANGED,
+        EVENT_POST_EVENT_FOLLOWUP, EVENT_PUBLISHED, EVENT_REMINDER_24H,
+        EVENT_RSVP_RECONFIRMATION_OPEN, EVENT_SCHEDULE_CHANGED,
         SPEAKER_SUBMISSION_RECEIVED, SPEAKER_SUBMISSION_REVIEWED,
         SPEAKER_SUBMISSION_REVISION_REQUESTED, SPEAKER_SUBMISSION_REVOKED,
     },
@@ -180,6 +181,9 @@ impl BackgroundWorker<OutboxDispatchArgs> for OutboxDispatchWorker {
             }
             EVENT_POST_EVENT_FOLLOWUP => {
                 Some(outbox::fan_out_post_event_followup(&self.ctx, s, id, token).await)
+            }
+            EVENT_RSVP_RECONFIRMATION_OPEN => {
+                Some(outbox::fan_out_rsvp_reconfirmation(&self.ctx, s, id, token).await)
             }
             EVENT_ANNOUNCEMENT => {
                 Some(outbox::fan_out_event_announcement(&self.ctx, s, id, token).await)

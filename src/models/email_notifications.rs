@@ -27,6 +27,8 @@ pub const TYPE_EVENT_ANNOUNCEMENT: &str = "event_announcement";
 pub const TYPE_ADMIN_FINALIZE_REMINDER: &str = "admin_finalize_reminder";
 pub const TYPE_CO_SPEAKER_INVITED: &str = "co_speaker_invited";
 pub const TYPE_POST_EVENT_FOLLOWUP: &str = "post_event_followup";
+pub const TYPE_RSVP_RECONFIRMATION_REQUEST: &str = "rsvp_reconfirmation_request";
+pub const TYPE_RSVP_RECONFIRMATION_AUTO_RELEASED: &str = "rsvp_reconfirmation_auto_released";
 
 /// Catalogue of `email_notifications.notification_type` (`ck_email_notifications_type`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,10 +48,12 @@ pub enum EmailNotificationType {
     AdminFinalizeReminder,
     CoSpeakerInvited,
     PostEventFollowup,
+    RsvpReconfirmationRequest,
+    RsvpReconfirmationAutoReleased,
 }
 
 impl EmailNotificationType {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::EventPublished,
         Self::AttendeeApplicationReceived,
         Self::AttendeeApplicationReviewed,
@@ -65,6 +69,8 @@ impl EmailNotificationType {
         Self::AdminFinalizeReminder,
         Self::CoSpeakerInvited,
         Self::PostEventFollowup,
+        Self::RsvpReconfirmationRequest,
+        Self::RsvpReconfirmationAutoReleased,
     ];
 
     #[must_use]
@@ -85,6 +91,8 @@ impl EmailNotificationType {
             Self::AdminFinalizeReminder => TYPE_ADMIN_FINALIZE_REMINDER,
             Self::CoSpeakerInvited => TYPE_CO_SPEAKER_INVITED,
             Self::PostEventFollowup => TYPE_POST_EVENT_FOLLOWUP,
+            Self::RsvpReconfirmationRequest => TYPE_RSVP_RECONFIRMATION_REQUEST,
+            Self::RsvpReconfirmationAutoReleased => TYPE_RSVP_RECONFIRMATION_AUTO_RELEASED,
         }
     }
 }
@@ -111,6 +119,8 @@ impl FromStr for EmailNotificationType {
             TYPE_ADMIN_FINALIZE_REMINDER => Ok(Self::AdminFinalizeReminder),
             TYPE_CO_SPEAKER_INVITED => Ok(Self::CoSpeakerInvited),
             TYPE_POST_EVENT_FOLLOWUP => Ok(Self::PostEventFollowup),
+            TYPE_RSVP_RECONFIRMATION_REQUEST => Ok(Self::RsvpReconfirmationRequest),
+            TYPE_RSVP_RECONFIRMATION_AUTO_RELEASED => Ok(Self::RsvpReconfirmationAutoReleased),
             other => Err(AppError::Internal(format!(
                 "unknown email notification type in database: {other}"
             ))),
@@ -369,6 +379,58 @@ pub fn event_reminder_24h_recipient_dedupe_key(event_id: i64, user_id: i64) -> S
     recipient_dedupe_key(TYPE_EVENT_REMINDER_24H, event_id, user_id)
 }
 
+/// `dedupe_key` for a recipient's RSVP reconfirmation prompt:
+/// `rsvp_reconfirmation:<event id>:<schedule_revision>:<user id>`.
+#[must_use]
+pub fn rsvp_reconfirmation_recipient_dedupe_key(
+    event_id: i64,
+    schedule_revision: i32,
+    user_id: i64,
+) -> String {
+    format!("rsvp_reconfirmation:{event_id}:{schedule_revision}:{user_id}")
+}
+
+/// Parse `(event_id, schedule_revision, user_id)` from `rsvp_reconfirmation:<event id>:<schedule_revision>:<user id>`.
+#[must_use]
+pub fn parse_rsvp_reconfirmation_dedupe_key(dedupe_key: &str) -> Option<(i64, i32, i64)> {
+    let rest = dedupe_key.strip_prefix("rsvp_reconfirmation:")?;
+    let mut parts = rest.split(':');
+    let event_id = parts.next()?.parse::<i64>().ok()?;
+    let rev = parts.next()?.parse::<i32>().ok()?;
+    let user_id = parts.next()?.parse::<i64>().ok()?;
+    if parts.next().is_some() || event_id <= 0 || rev < 0 || user_id <= 0 {
+        return None;
+    }
+    Some((event_id, rev, user_id))
+}
+
+/// `dedupe_key` for a recipient's opt-in RSVP auto-release notification:
+/// `rsvp_reconfirmation_auto_released:<event id>:<schedule_revision>:<user id>`.
+#[must_use]
+pub fn rsvp_reconfirmation_auto_released_recipient_dedupe_key(
+    event_id: i64,
+    schedule_revision: i32,
+    user_id: i64,
+) -> String {
+    format!("{TYPE_RSVP_RECONFIRMATION_AUTO_RELEASED}:{event_id}:{schedule_revision}:{user_id}")
+}
+
+/// Parse `(event_id, schedule_revision, user_id)` from `rsvp_reconfirmation_auto_released:<event id>:<schedule_revision>:<user id>`.
+#[must_use]
+pub fn parse_rsvp_reconfirmation_auto_released_dedupe_key(
+    dedupe_key: &str,
+) -> Option<(i64, i32, i64)> {
+    let rest = dedupe_key.strip_prefix("rsvp_reconfirmation_auto_released:")?;
+    let mut parts = rest.split(':');
+    let event_id = parts.next()?.parse::<i64>().ok()?;
+    let rev = parts.next()?.parse::<i32>().ok()?;
+    let user_id = parts.next()?.parse::<i64>().ok()?;
+    if parts.next().is_some() || event_id <= 0 || rev < 0 || user_id <= 0 {
+        return None;
+    }
+    Some((event_id, rev, user_id))
+}
+
 /// Parse `(submission_id, optional decision)` from a speaker submission `dedupe_key`.
 #[must_use]
 pub fn parse_speaker_submission_dedupe_key(
@@ -624,7 +686,7 @@ mod tests {
         for t in EmailNotificationType::ALL {
             assert_eq!(t.as_str().parse::<EmailNotificationType>().unwrap(), t);
         }
-        assert_eq!(EmailNotificationType::ALL.len(), 15);
+        assert_eq!(EmailNotificationType::ALL.len(), 17);
         for retired in [
             "waitlist_joined",
             "waitlist_promoted",

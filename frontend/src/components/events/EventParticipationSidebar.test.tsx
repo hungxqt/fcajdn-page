@@ -27,6 +27,12 @@ function speaker(status: string): ViewerParticipationView {
     submission_id: 'sub-1',
     participation_id: 'part-spk-1',
     checked_in: false,
+    reconfirmation_status: null,
+    reconfirmation_requested_at: null,
+    reconfirmation_responded_at: null,
+    reconfirmation_open_at: null,
+    reconfirmation_auto_release_deadline_at: null,
+    can_reconfirm: false,
   };
 }
 
@@ -41,6 +47,13 @@ function closedReg(closedReason: RegistrationView['closed_reason']): Registratio
     can_cancel_until: null,
     checked_in_at: null,
     closed_reason: closedReason,
+    reconfirmation_status: 'not_requested',
+    reconfirmation_requested_at: null,
+    reconfirmation_responded_at: null,
+    rsvp_reconfirmation_enabled: true,
+    reconfirmation_open_at: null,
+    reconfirmation_auto_release_deadline_at: null,
+    can_reconfirm: false,
     application: null,
     event: { id: 'event-1', title: 'FCAJ Da Nang', status: 'published', starts_at: event.starts_at, ends_at: event.ends_at },
   };
@@ -135,6 +148,12 @@ describe('EventParticipationSidebar ticket entry', () => {
       checked_in: false,
       registration_id: 'reg-1',
       submission_id: null,
+      reconfirmation_status: 'not_requested',
+      reconfirmation_requested_at: null,
+      reconfirmation_responded_at: null,
+      reconfirmation_open_at: null,
+      reconfirmation_auto_release_deadline_at: null,
+      can_reconfirm: false,
     };
     return render(
       <MemoryRouter>

@@ -67,6 +67,7 @@ mod m20262102_000001_unified_reject_and_revoke_lifecycle;
 mod m20262103_000001_add_guest_search_check_ins;
 mod m20262103_000002_validate_guest_search_check_ins;
 mod m20262104_000001_post_event_followup_notifications;
+mod m20261204_150400_add_rsvp_reconfirmation;
 
 pub struct Migrator;
 
@@ -138,6 +139,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20262104_000001_post_event_followup_notifications::Migration),
             Box::new(m20261204_150100_event_certificates_dual_role::Migration),
             Box::new(m20261204_150300_add_lucky_draw::Migration),
+            Box::new(m20261204_150400_add_rsvp_reconfirmation::Migration),
             // inject-above (do not remove this comment)
         ]
     }

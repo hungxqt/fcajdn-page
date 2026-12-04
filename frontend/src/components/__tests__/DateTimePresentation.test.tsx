@@ -167,6 +167,11 @@ it('saves agenda times entered with AM and PM as UTC instants', async () => {
     stale_pending_count: 0,
     pending_application_count: 0,
     finalized_at: null,
+    rsvp_reconfirmation_enabled: true,
+    rsvp_reconfirmation_lead_hours: 48,
+    rsvp_reconfirmation_auto_release_enabled: false,
+    rsvp_reconfirmation_deadline_hours: null,
+    rsvp_reconfirmation_sent_at: null,
   };
   render(<AdminEventAgendaTab event={adminEvent} />);
   await screen.findByText('No agenda items yet.');

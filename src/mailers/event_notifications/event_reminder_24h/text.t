@@ -1,7 +1,14 @@
 Hi {{ recipient_name }},
 
 {{ event.title }} is coming up soon. We look forward to seeing you!
-
+{% if reconfirmation_confirmed %}
+Seat confirmed: Thanks for confirming your attendance.
+{% endif %}{% if reconfirmation_pending %}
+Still coming? Please confirm or release your seat:
+- Confirm my seat: {{ reconfirmation_confirm_url }}
+- Release my seat: {{ reconfirmation_release_url }}
+{% if auto_release_deadline_local %}Cutoff deadline: {{ auto_release_deadline_local }} (unconfirmed seats after this cutoff are automatically released).
+{% endif %}{% endif %}
 When
 Starts: {{ event.starts_at_local }}
 Ends: {{ event.ends_at_local }}

@@ -66,6 +66,10 @@ const UnsubscribePage = lazyNamed(
   () => import('./pages/public/UnsubscribePage'),
   'UnsubscribePage',
 );
+const RsvpReconfirmPage = lazyNamed(
+  () => import('./pages/public/RsvpReconfirmPage'),
+  'RsvpReconfirmPage',
+);
 const PrivacyPolicyPage = lazyNamed(
   () => import('./pages/public/PrivacyPolicyPage'),
   'PrivacyPolicyPage',
@@ -261,6 +265,7 @@ const pageRoutes: RouteObject[] = [
       { path: '/speakers/:speakerId', element: <SpeakerPortfolioPage /> },
       { path: '/certificates/:certificateCode', element: <CertificateVerifyPage /> },
       { path: '/unsubscribe', element: <UnsubscribePage /> },
+      { path: '/rsvp/reconfirm', element: <RsvpReconfirmPage /> },
       { path: '/privacy', element: <PrivacyPolicyPage /> },
       { path: '/privacy-policy', element: <Navigate replace to="/privacy" /> },
       { path: '/terms', element: <TermsOfServicePage /> },

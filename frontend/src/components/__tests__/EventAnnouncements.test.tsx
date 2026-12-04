@@ -408,6 +408,12 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
       submission_id: null,
       participation_id: 'part-1',
       checked_in: false,
+      reconfirmation_status: 'not_requested',
+      reconfirmation_requested_at: null,
+      reconfirmation_responded_at: null,
+      reconfirmation_open_at: null,
+      reconfirmation_auto_release_deadline_at: null,
+      can_reconfirm: false,
     };
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
@@ -500,6 +506,12 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
       submission_id: null,
       participation_id: 'part-1',
       checked_in: false,
+      reconfirmation_status: 'not_requested',
+      reconfirmation_requested_at: null,
+      reconfirmation_responded_at: null,
+      reconfirmation_open_at: null,
+      reconfirmation_auto_release_deadline_at: null,
+      can_reconfirm: false,
     };
 
     render(

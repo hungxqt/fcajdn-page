@@ -491,6 +491,24 @@ fn export_bindings() {
         &mut expected_files,
     );
 
+    // Phase 1 Feature P1-F04: RSVP Reconfirmation DTOs
+    export_type::<event_platform::services::rsvp_reconfirmation::ReconfirmationAction>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::rsvp_reconfirmation::RsvpReconfirmationInspectView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::rsvp_reconfirmation::RsvpReconfirmationResponseView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::registrations::ReconfirmationCountsView>(
+        &cfg,
+        &mut expected_files,
+    );
+
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();
     for entry in fs::read_dir(&out_dir).expect("read generated dir") {
@@ -577,6 +595,12 @@ fn export_bindings() {
     let pub_ev = read_gen("EventView.ts");
     assert!(!pub_ev.contains("pending_application_count"));
     assert!(!pub_ev.contains("venue_capacity_limit"));
+    assert!(!pub_ev.contains("rsvp_reconfirmation_auto_release_enabled"));
+
+    let rsvp_inspect = read_gen("RsvpReconfirmationInspectView.ts");
+    assert!(!rsvp_inspect.contains("email"));
+    assert!(!rsvp_inspect.contains("user_id"));
+    assert!(!rsvp_inspect.contains("online_url"));
 
     let user_view = read_gen("UserView.ts");
     assert!(user_view.contains("profile: ProfileView"));

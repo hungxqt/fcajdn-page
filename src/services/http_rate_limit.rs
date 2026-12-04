@@ -56,6 +56,7 @@ pub enum RateLimitScope {
     OauthCallbackIp,
     StepUpIp,
     LuckyDrawMutate,
+    RsvpReconfirmIp,
 }
 
 impl RateLimitScope {
@@ -85,6 +86,7 @@ impl RateLimitScope {
             Self::OauthCallbackIp => "oauth_callback_ip",
             Self::StepUpIp => "step_up_ip",
             Self::LuckyDrawMutate => "lucky_draw_mutate",
+            Self::RsvpReconfirmIp => "rsvp_reconfirm_ip",
         }
     }
 
@@ -113,6 +115,7 @@ impl RateLimitScope {
             Self::OauthCallbackIp => settings.oauth_callback_ip,
             Self::StepUpIp => settings.step_up_ip,
             Self::LuckyDrawMutate => settings.lucky_draw_mutate,
+            Self::RsvpReconfirmIp => settings.rsvp_reconfirm_ip,
         }
     }
 }

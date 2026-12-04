@@ -139,6 +139,7 @@ const AUTH_FLOW_PATHS = new Set([
   '/forgot-password',
   '/reset-password',
   '/unsubscribe',
+  '/rsvp/reconfirm',
   '/account-suspended',
 ]);
 

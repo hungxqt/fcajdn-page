@@ -134,6 +134,10 @@ const fn default_lucky_draw_mutate() -> BucketRule {
     BucketRule::new(30, 10)
 }
 
+const fn default_rsvp_reconfirm_ip() -> BucketRule {
+    BucketRule::new(30, 10)
+}
+
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -182,6 +186,8 @@ pub struct HttpRateLimitSettings {
     pub step_up_ip: BucketRule,
     #[serde(default = "default_lucky_draw_mutate")]
     pub lucky_draw_mutate: BucketRule,
+    #[serde(default = "default_rsvp_reconfirm_ip")]
+    pub rsvp_reconfirm_ip: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -209,6 +215,7 @@ impl Default for HttpRateLimitSettings {
             oauth_callback_ip: default_oauth_callback_ip(),
             step_up_ip: default_step_up_ip(),
             lucky_draw_mutate: default_lucky_draw_mutate(),
+            rsvp_reconfirm_ip: default_rsvp_reconfirm_ip(),
         }
     }
 }
@@ -248,6 +255,7 @@ impl HttpRateLimitSettings {
         self.oauth_callback_ip.validate("oauth_callback_ip")?;
         self.step_up_ip.validate("step_up_ip")?;
         self.lucky_draw_mutate.validate("lucky_draw_mutate")?;
+        self.rsvp_reconfirm_ip.validate("rsvp_reconfirm_ip")?;
         Ok(())
     }
 }

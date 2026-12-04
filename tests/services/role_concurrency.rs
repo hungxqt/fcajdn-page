@@ -622,6 +622,10 @@ async fn events_create_and_update_with_speaker_never_deadlock_against_change_rol
             registration_closes_at: None,
             selection_criteria_note: None,
             speaker_id: None,
+            rsvp_reconfirmation_enabled: None,
+            rsvp_reconfirmation_lead_hours: None,
+            rsvp_reconfirmation_auto_release_enabled: None,
+            rsvp_reconfirmation_deadline_hours: None,
         },
     )
     .await
@@ -673,6 +677,10 @@ async fn events_create_and_update_with_speaker_never_deadlock_against_change_rol
                         registration_closes_at: None,
                         selection_criteria_note: None,
                         speaker_id: Some(speaker_pid),
+                        rsvp_reconfirmation_enabled: None,
+                        rsvp_reconfirmation_lead_hours: None,
+                        rsvp_reconfirmation_auto_release_enabled: None,
+                        rsvp_reconfirmation_deadline_hours: None,
                     },
                 )
                 .await

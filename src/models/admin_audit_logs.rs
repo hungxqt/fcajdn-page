@@ -104,12 +104,14 @@ pub enum AuditAction {
     EventDeleted,
     EventStaffAssigned,
     EventStaffRevoked,
+    EventRsvpReconfirmationPolicyUpdated,
     WaitlistPromoted,
     PolicyEmailOwnershipUpdated,
     EventFinalized,
     AttendeeManuallyAdded,
     AttendeeRejected,
     AttendeeRevoked,
+    AttendeeRsvpAutoReleased,
     SpeakerRejected,
     SpeakerRevoked,
     ParticipationRestrictionLifted,
@@ -128,7 +130,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 31] = [
+    pub const ALL: [&'static str; 33] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -139,12 +141,14 @@ impl AuditAction {
         "event.deleted",
         "event.staff_assigned",
         "event.staff_revoked",
+        "event.rsvp_reconfirmation_policy_updated",
         "waitlist.promoted",
         "policy.email_ownership_updated",
         "event.finalized",
         "attendee.manually_added",
         "attendee.rejected",
         "attendee.revoked",
+        "attendee.rsvp_auto_released",
         "speaker.rejected",
         "speaker.revoked",
         "participation_restriction.lifted",
@@ -175,12 +179,16 @@ impl AuditAction {
             Self::EventDeleted => "event.deleted",
             Self::EventStaffAssigned => "event.staff_assigned",
             Self::EventStaffRevoked => "event.staff_revoked",
+            Self::EventRsvpReconfirmationPolicyUpdated => {
+                "event.rsvp_reconfirmation_policy_updated"
+            }
             Self::WaitlistPromoted => "waitlist.promoted",
             Self::PolicyEmailOwnershipUpdated => "policy.email_ownership_updated",
             Self::EventFinalized => "event.finalized",
             Self::AttendeeManuallyAdded => "attendee.manually_added",
             Self::AttendeeRejected => "attendee.rejected",
             Self::AttendeeRevoked => "attendee.revoked",
+            Self::AttendeeRsvpAutoReleased => "attendee.rsvp_auto_released",
             Self::SpeakerRejected => "speaker.rejected",
             Self::SpeakerRevoked => "speaker.revoked",
             Self::ParticipationRestrictionLifted => "participation_restriction.lifted",
@@ -212,6 +220,7 @@ impl AuditAction {
             | Self::EventDeleted
             | Self::EventStaffAssigned
             | Self::EventStaffRevoked
+            | Self::EventRsvpReconfirmationPolicyUpdated
             | Self::EventFinalized
             | Self::ParticipationRestrictionLifted
             | Self::QaModerated
@@ -220,7 +229,8 @@ impl AuditAction {
             Self::WaitlistPromoted
             | Self::AttendeeManuallyAdded
             | Self::AttendeeRejected
-            | Self::AttendeeRevoked => AuditTargetType::Registration,
+            | Self::AttendeeRevoked
+            | Self::AttendeeRsvpAutoReleased => AuditTargetType::Registration,
             Self::SpeakerRejected | Self::SpeakerRevoked => AuditTargetType::SpeakerSubmission,
             Self::PolicyEmailOwnershipUpdated => AuditTargetType::Policy,
             Self::EventSeriesCreated | Self::EventSeriesUpdated => AuditTargetType::EventSeries,
@@ -260,12 +270,16 @@ impl FromStr for AuditAction {
             "event.deleted" => Ok(Self::EventDeleted),
             "event.staff_assigned" => Ok(Self::EventStaffAssigned),
             "event.staff_revoked" => Ok(Self::EventStaffRevoked),
+            "event.rsvp_reconfirmation_policy_updated" => {
+                Ok(Self::EventRsvpReconfirmationPolicyUpdated)
+            }
             "waitlist.promoted" => Ok(Self::WaitlistPromoted),
             "policy.email_ownership_updated" => Ok(Self::PolicyEmailOwnershipUpdated),
             "event.finalized" => Ok(Self::EventFinalized),
             "attendee.manually_added" => Ok(Self::AttendeeManuallyAdded),
             "attendee.rejected" => Ok(Self::AttendeeRejected),
             "attendee.revoked" => Ok(Self::AttendeeRevoked),
+            "attendee.rsvp_auto_released" => Ok(Self::AttendeeRsvpAutoReleased),
             "speaker.rejected" => Ok(Self::SpeakerRejected),
             "speaker.revoked" => Ok(Self::SpeakerRevoked),
             "participation_restriction.lifted" => Ok(Self::ParticipationRestrictionLifted),
@@ -461,6 +475,19 @@ pub enum AuditPayload {
         reason: Option<String>,
         redraw_triggered: bool,
     },
+    EventRsvpReconfirmationPolicyUpdated {
+        enabled: bool,
+        lead_hours: i32,
+        auto_release_enabled: bool,
+        deadline_hours: Option<i32>,
+    },
+    AttendeeRsvpAutoReleased {
+        event_pid: Uuid,
+        registration_id: Uuid,
+        applicant_user_id: Uuid,
+        ticket_invalidated: bool,
+        deadline_hours: i32,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -548,6 +575,10 @@ impl AuditPayload {
             Self::LuckyDrawExecuted { .. } => AuditAction::LuckyDrawExecuted,
             Self::LuckyDrawWinnerClaimed { .. } => AuditAction::LuckyDrawWinnerClaimed,
             Self::LuckyDrawWinnerForfeited { .. } => AuditAction::LuckyDrawWinnerForfeited,
+            Self::EventRsvpReconfirmationPolicyUpdated { .. } => {
+                AuditAction::EventRsvpReconfirmationPolicyUpdated
+            }
+            Self::AttendeeRsvpAutoReleased { .. } => AuditAction::AttendeeRsvpAutoReleased,
         }
     }
 
@@ -947,6 +978,31 @@ impl AuditPayload {
                 }
                 Value::Object(map)
             }
+            Self::EventRsvpReconfirmationPolicyUpdated {
+                enabled,
+                lead_hours,
+                auto_release_enabled,
+                deadline_hours,
+            } => json!({
+                "rsvp_reconfirmation_enabled": enabled,
+                "rsvp_reconfirmation_lead_hours": lead_hours,
+                "rsvp_reconfirmation_auto_release_enabled": auto_release_enabled,
+                "rsvp_reconfirmation_deadline_hours": deadline_hours,
+            }),
+            Self::AttendeeRsvpAutoReleased {
+                event_pid,
+                registration_id,
+                applicant_user_id,
+                ticket_invalidated,
+                deadline_hours,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "registration_id": registration_id.to_string(),
+                "applicant_user_id": applicant_user_id.to_string(),
+                "ticket_invalidated": ticket_invalidated,
+                "deadline_hours": deadline_hours,
+                "released_by": "system",
+            }),
         }
     }
 }
@@ -1310,6 +1366,8 @@ mod tests {
             ("lucky_draw.executed", AuditTargetType::LuckyDraw),
             ("lucky_draw.winner_claimed", AuditTargetType::LuckyDraw),
             ("lucky_draw.winner_forfeited", AuditTargetType::LuckyDraw),
+            ("event.rsvp_reconfirmation_policy_updated", AuditTargetType::Event),
+            ("attendee.rsvp_auto_released", AuditTargetType::Registration),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -1330,7 +1388,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 31);
+        assert_eq!(AuditAction::ALL.len(), 33);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

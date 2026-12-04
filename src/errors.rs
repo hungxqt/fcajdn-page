@@ -170,6 +170,14 @@ pub enum AppError {
     AttendeeAlreadyCheckedIn,
     /// 409 `materials_window_closed`.
     MaterialsWindowClosed,
+    /// 409 `seat_already_released`.
+    SeatAlreadyReleased,
+    /// 409 `reconfirmation_window_closed`.
+    ReconfirmationWindowClosed,
+    /// 409 `reconfirmation_not_open`.
+    ReconfirmationNotOpen,
+    /// 409 `reconfirmation_policy_locked`.
+    ReconfirmationPolicyLocked,
     /// 409 `upload_limit_reached`.
     UploadLimitReached { limit: i64, window_seconds: i64 },
     /// 409 `upload_expired`.
@@ -441,6 +449,10 @@ impl AppError {
             | Self::SpeakerLimitBelowApproved { .. }
             | Self::AttendeeAlreadyCheckedIn
             | Self::MaterialsWindowClosed
+            | Self::SeatAlreadyReleased
+            | Self::ReconfirmationWindowClosed
+            | Self::ReconfirmationNotOpen
+            | Self::ReconfirmationPolicyLocked
             | Self::UploadLimitReached { .. }
             | Self::UploadExpired
             | Self::UploadNotPending
@@ -596,6 +608,10 @@ impl AppError {
             Self::SpeakerLimitBelowApproved { .. } => "speaker_limit_below_approved",
             Self::AttendeeAlreadyCheckedIn => "attendee_already_checked_in",
             Self::MaterialsWindowClosed => "materials_window_closed",
+            Self::SeatAlreadyReleased => "seat_already_released",
+            Self::ReconfirmationWindowClosed => "reconfirmation_window_closed",
+            Self::ReconfirmationNotOpen => "reconfirmation_not_open",
+            Self::ReconfirmationPolicyLocked => "reconfirmation_policy_locked",
             Self::UploadLimitReached { .. } => "upload_limit_reached",
             Self::UploadExpired => "upload_expired",
             Self::UploadNotPending => "upload_not_pending",
@@ -2041,6 +2057,26 @@ mod tests {
                 AppError::MaterialsWindowClosed,
                 StatusCode::CONFLICT,
                 "materials_window_closed",
+            ),
+            (
+                AppError::SeatAlreadyReleased,
+                StatusCode::CONFLICT,
+                "seat_already_released",
+            ),
+            (
+                AppError::ReconfirmationWindowClosed,
+                StatusCode::CONFLICT,
+                "reconfirmation_window_closed",
+            ),
+            (
+                AppError::ReconfirmationNotOpen,
+                StatusCode::CONFLICT,
+                "reconfirmation_not_open",
+            ),
+            (
+                AppError::ReconfirmationPolicyLocked,
+                StatusCode::CONFLICT,
+                "reconfirmation_policy_locked",
             ),
             (
                 AppError::UploadLimitReached {

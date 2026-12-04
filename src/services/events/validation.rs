@@ -50,6 +50,10 @@ pub struct NewEvent {
     pub registration_closes_at: Option<DateTime<Utc>>,
     pub selection_criteria_note: Option<String>,
     pub speaker_id: Option<String>,
+    pub rsvp_reconfirmation_enabled: Option<bool>,
+    pub rsvp_reconfirmation_lead_hours: Option<i32>,
+    pub rsvp_reconfirmation_auto_release_enabled: Option<bool>,
+    pub rsvp_reconfirmation_deadline_hours: Option<i32>,
 }
 
 /// A PATCH body. `None` = key absent (unchanged); for the double options `Some(None)` = explicit
@@ -76,6 +80,10 @@ pub struct EventPatch {
     pub topic_tags: Option<Vec<String>>,
     pub qa_enabled: Option<bool>,
     pub qa_require_check_in: Option<bool>,
+    pub rsvp_reconfirmation_enabled: Option<bool>,
+    pub rsvp_reconfirmation_lead_hours: Option<i32>,
+    pub rsvp_reconfirmation_auto_release_enabled: Option<bool>,
+    pub rsvp_reconfirmation_deadline_hours: Option<Option<i32>>,
 }
 
 /// Collects field errors so one response can report several broken rules.

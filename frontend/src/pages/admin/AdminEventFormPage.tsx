@@ -128,6 +128,13 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
   const [topicTagsRaw, setTopicTagsRaw] = useState("");
   const [qaEnabled, setQaEnabled] = useState(true);
   const [qaRequireCheckIn, setQaRequireCheckIn] = useState(false);
+  const [rsvpReconfirmationEnabled, setRsvpReconfirmationEnabled] = useState(true);
+  const [rsvpReconfirmationLeadHours, setRsvpReconfirmationLeadHours] = useState("48");
+  const [rsvpReconfirmationAutoReleaseEnabled, setRsvpReconfirmationAutoReleaseEnabled] =
+    useState(false);
+  const [rsvpReconfirmationDeadlineHours, setRsvpReconfirmationDeadlineHours] =
+    useState("12");
+  const [reconfirmTouched, setReconfirmTouched] = useState(false);
   const [seriesList, setSeriesList] = useState<EventSeriesSummaryView[]>([]);
   const [seriesStatus, setSeriesStatus] = useState<"loading" | "ready" | "error">("loading");
   const [seriesRequest, setSeriesRequest] = useState(0);
@@ -178,6 +185,10 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
     topicTagsRaw,
     qaEnabled,
     qaRequireCheckIn,
+    rsvpReconfirmationEnabled,
+    rsvpReconfirmationLeadHours,
+    rsvpReconfirmationAutoReleaseEnabled,
+    rsvpReconfirmationDeadlineHours,
   });
 
   const [baselineSnapshot, setBaselineSnapshot] = useState<string | null>(() =>
@@ -205,6 +216,10 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
           topicTagsRaw: "",
           qaEnabled: true,
           qaRequireCheckIn: false,
+          rsvpReconfirmationEnabled: true,
+          rsvpReconfirmationLeadHours: "48",
+          rsvpReconfirmationAutoReleaseEnabled: false,
+          rsvpReconfirmationDeadlineHours: "12",
         })
       : null,
   );
@@ -276,10 +291,22 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
         const loadedTagsRaw = (ev.topic_tags ?? []).join(", ");
         const loadedQaEnabled = ev.qa_enabled ?? true;
         const loadedQaRequireCheckIn = ev.qa_require_check_in ?? false;
+        const loadedReconfirmEnabled = ev.rsvp_reconfirmation_enabled ?? true;
+        const loadedLeadHours = String(ev.rsvp_reconfirmation_lead_hours ?? 48);
+        const loadedAutoRelease = ev.rsvp_reconfirmation_auto_release_enabled ?? false;
+        const loadedDeadlineHours =
+          ev.rsvp_reconfirmation_deadline_hours != null
+            ? String(ev.rsvp_reconfirmation_deadline_hours)
+            : "12";
         setSeriesId(loadedSeriesId);
         setTopicTagsRaw(loadedTagsRaw);
         setQaEnabled(loadedQaEnabled);
         setQaRequireCheckIn(loadedQaRequireCheckIn);
+        setRsvpReconfirmationEnabled(loadedReconfirmEnabled);
+        setRsvpReconfirmationLeadHours(loadedLeadHours);
+        setRsvpReconfirmationAutoReleaseEnabled(loadedAutoRelease);
+        setRsvpReconfirmationDeadlineHours(loadedDeadlineHours);
+        setReconfirmTouched(false);
 
         const resolvedVenueLimit = ev.venue_capacity_limit ?? ev.capacity;
         setOriginalVenueLimit(resolvedVenueLimit);
@@ -309,6 +336,10 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
             topicTagsRaw: loadedTagsRaw,
             qaEnabled: loadedQaEnabled,
             qaRequireCheckIn: loadedQaRequireCheckIn,
+            rsvpReconfirmationEnabled: loadedReconfirmEnabled,
+            rsvpReconfirmationLeadHours: loadedLeadHours,
+            rsvpReconfirmationAutoReleaseEnabled: loadedAutoRelease,
+            rsvpReconfirmationDeadlineHours: loadedDeadlineHours,
           }),
         );
       })
@@ -568,6 +599,28 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
     if (speakerApplicationsEnabled && speakerAppClosesAt && !parsedSchedule.speaker_application_closes_at) {
       errs.speaker_application_closes_at = "Time is invalid or ambiguous in the selected time zone.";
     }
+    const reconfirmationPolicyLocked = Boolean(
+      mode === "edit" && originalEvent?.rsvp_reconfirmation_sent_at && scheduleChanges.length === 0,
+    );
+    const parsedLeadHours = Number(rsvpReconfirmationLeadHours.trim());
+    const parsedDeadlineHours = Number(rsvpReconfirmationDeadlineHours.trim());
+    if (!reconfirmationPolicyLocked && rsvpReconfirmationEnabled) {
+      if (!Number.isInteger(parsedLeadHours) || parsedLeadHours < 12 || parsedLeadHours > 168) {
+        errs.rsvp_reconfirmation_lead_hours = "Lead time must be a whole number from 12 to 168 hours.";
+      } else if (rsvpReconfirmationAutoReleaseEnabled) {
+        if (
+          !Number.isInteger(parsedDeadlineHours) ||
+          parsedDeadlineHours < 2 ||
+          parsedDeadlineHours > 48
+        ) {
+          errs.rsvp_reconfirmation_deadline_hours =
+            "Auto-release cutoff must be a whole number from 2 to 48 hours.";
+        } else if (parsedDeadlineHours > parsedLeadHours - 12) {
+          errs.rsvp_reconfirmation_deadline_hours =
+            "Auto-release cutoff must leave at least 12 hours after the confirmation prompt is sent.";
+        }
+      }
+    }
     if (speakerApplicationsEnabled && speakerMaterialsClosesAt && !parsedSchedule.speaker_materials_closes_at) {
       errs.speaker_materials_closes_at = "Time is invalid or ambiguous in the selected time zone.";
     }
@@ -603,6 +656,19 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
       ),
       qa_enabled: qaEnabled,
       qa_require_check_in: qaEnabled ? qaRequireCheckIn : false,
+      ...(reconfirmationPolicyLocked
+        ? {}
+        : {
+            rsvp_reconfirmation_enabled: rsvpReconfirmationEnabled,
+            rsvp_reconfirmation_lead_hours: rsvpReconfirmationEnabled ? parsedLeadHours : undefined,
+            rsvp_reconfirmation_auto_release_enabled: rsvpReconfirmationEnabled
+              ? rsvpReconfirmationAutoReleaseEnabled
+              : false,
+            rsvp_reconfirmation_deadline_hours:
+              rsvpReconfirmationEnabled && rsvpReconfirmationAutoReleaseEnabled
+                ? parsedDeadlineHours
+                : null,
+          }),
     };
 
     if (mode === "create" && venueLimitNum !== null) {
@@ -792,7 +858,13 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
               id="ev-location-type"
               label="Format"
               value={locationType}
-              onChange={(e) => setLocationType(e.target.value as LocationType)}
+              onChange={(e) => {
+                const nextType = e.target.value as LocationType;
+                setLocationType(nextType);
+                if (mode === "create" && !reconfirmTouched) {
+                  setRsvpReconfirmationEnabled(nextType !== "online");
+                }
+              }}
             >
               <option value="in_person">In person</option>
               <option value="online">Online</option>
@@ -907,6 +979,95 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
                 />
                 Require event check-in before posting Q&amp;A questions
               </label>
+            ) : null}
+          </div>
+
+          <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
+
+          <div className="ui-flex ui-flex-col ui-gap-3">
+            <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
+              RSVP reconfirmation
+            </h2>
+            {mode === "edit" && originalEvent?.rsvp_reconfirmation_sent_at && scheduleChanges.length === 0 ? (
+              <Alert tone="info">
+                RSVP reconfirmation requests have already been sent for the current schedule, so timing settings are locked unless you reschedule the event.
+              </Alert>
+            ) : null}
+            <div className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
+              <Checkbox
+                id="ev-rsvp-reconfirmation-enabled"
+                checked={rsvpReconfirmationEnabled}
+                disabled={Boolean(mode === "edit" && originalEvent?.rsvp_reconfirmation_sent_at && scheduleChanges.length === 0)}
+                onCheckedChange={(checked) => {
+                  setReconfirmTouched(true);
+                  setRsvpReconfirmationEnabled(checked === true);
+                  clearFieldErrors("rsvp_reconfirmation_lead_hours", "rsvp_reconfirmation_deadline_hours");
+                }}
+              />
+              <label htmlFor="ev-rsvp-reconfirmation-enabled">
+                Ask approved attendees to confirm their attendance before the event
+              </label>
+            </div>
+            {rsvpReconfirmationEnabled ? (
+              <div className="ui-flex ui-flex-col ui-gap-3 pl-0 sm:pl-6">
+                <TextInput
+                  id="ev-rsvp-lead-hours"
+                  type="number"
+                  min={12}
+                  max={168}
+                  label="Send confirmation prompt (hours before start)"
+                  disabled={Boolean(mode === "edit" && originalEvent?.rsvp_reconfirmation_sent_at && scheduleChanges.length === 0)}
+                  value={rsvpReconfirmationLeadHours}
+                  onChange={(e) => {
+                    setRsvpReconfirmationLeadHours(e.target.value);
+                    clearFieldErrors("rsvp_reconfirmation_lead_hours", "rsvp_reconfirmation_deadline_hours");
+                  }}
+                  error={fieldErrors.rsvp_reconfirmation_lead_hours}
+                  hint="Sent 12 to 168 hours before event start (default 48h). Non-responders keep their seats unless auto-release is enabled below."
+                />
+                <OptionalEventFields
+                  title="Opt-in auto-release (advanced, optional)"
+                  hasValue={Boolean(rsvpReconfirmationAutoReleaseEnabled || fieldErrors.rsvp_reconfirmation_deadline_hours)}
+                  error={fieldErrors.rsvp_reconfirmation_deadline_hours}
+                >
+                  <div className="ui-flex ui-flex-col ui-gap-3">
+                    <Alert tone="warning">
+                      Safest default is off. When enabled, attendees who have not confirmed before the cutoff have their registrations automatically canceled and tickets invalidated so pending applicants can attend.
+                    </Alert>
+                    <div className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
+                      <Checkbox
+                        id="ev-rsvp-auto-release-enabled"
+                        checked={rsvpReconfirmationAutoReleaseEnabled}
+                        disabled={Boolean(mode === "edit" && originalEvent?.rsvp_reconfirmation_sent_at && scheduleChanges.length === 0)}
+                        onCheckedChange={(checked) => {
+                          setRsvpReconfirmationAutoReleaseEnabled(checked === true);
+                          clearFieldErrors("rsvp_reconfirmation_deadline_hours");
+                        }}
+                      />
+                      <label htmlFor="ev-rsvp-auto-release-enabled">
+                        Automatically release unconfirmed seats after deadline
+                      </label>
+                    </div>
+                    {rsvpReconfirmationAutoReleaseEnabled ? (
+                      <TextInput
+                        id="ev-rsvp-deadline-hours"
+                        type="number"
+                        min={2}
+                        max={48}
+                        label="Auto-release cutoff (hours before start)"
+                        disabled={Boolean(mode === "edit" && originalEvent?.rsvp_reconfirmation_sent_at && scheduleChanges.length === 0)}
+                        value={rsvpReconfirmationDeadlineHours}
+                        onChange={(e) => {
+                          setRsvpReconfirmationDeadlineHours(e.target.value);
+                          clearFieldErrors("rsvp_reconfirmation_deadline_hours");
+                        }}
+                        error={fieldErrors.rsvp_reconfirmation_deadline_hours}
+                        hint="Between 2 and 48 hours before start, leaving at least 12 hours after the confirmation prompt is sent."
+                      />
+                    ) : null}
+                  </div>
+                </OptionalEventFields>
+              </div>
             ) : null}
           </div>
 
