@@ -55,6 +55,8 @@ pub enum RateLimitScope {
     OauthStartIp,
     OauthCallbackIp,
     StepUpIp,
+    EventPhotoUpload,
+    PhotoTakedownCreate,
 }
 
 impl RateLimitScope {
@@ -83,6 +85,8 @@ impl RateLimitScope {
             Self::OauthStartIp => "oauth_start_ip",
             Self::OauthCallbackIp => "oauth_callback_ip",
             Self::StepUpIp => "step_up_ip",
+            Self::EventPhotoUpload => "event_photo_upload",
+            Self::PhotoTakedownCreate => "photo_takedown_create",
         }
     }
 
@@ -110,6 +114,8 @@ impl RateLimitScope {
             Self::OauthStartIp => settings.oauth_start_ip,
             Self::OauthCallbackIp => settings.oauth_callback_ip,
             Self::StepUpIp => settings.step_up_ip,
+            Self::EventPhotoUpload => settings.event_photo_upload,
+            Self::PhotoTakedownCreate => settings.photo_takedown_create,
         }
     }
 }

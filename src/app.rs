@@ -111,6 +111,7 @@ impl Hooks for App {
             .add_route(controllers::admin_ops::routes())
             .add_route(controllers::admin_participation_tracking::routes())
             .add_route(controllers::event_banners::routes(ctx))
+            .add_route(controllers::event_photos::routes(ctx))
             .add_route(controllers::admin_check_ins::routes())
             .add_route(controllers::admin_feedback::routes())
             .add_route(controllers::feedback::event_routes())
@@ -211,6 +212,7 @@ impl Hooks for App {
         tasks.register(tasks::submission_file_cleanup::SubmissionFileCleanup);
         tasks.register(tasks::avatar_cleanup::AvatarCleanup);
         tasks.register(tasks::event_banner_cleanup::EventBannerCleanup);
+        tasks.register(tasks::event_photo_cleanup::EventPhotoCleanup);
         tasks.register(tasks::ops_report::OpsReport);
     }
     async fn truncate(ctx: &AppContext) -> Result<()> {
@@ -336,6 +338,24 @@ impl Hooks for App {
         )
         .await?;
         truncate_table(&ctx.db, event_participations::Entity).await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_photo_takedown_requests",
+            crate::models::_entities::event_photo_takedown_requests::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_photo_albums",
+            crate::models::_entities::event_photo_albums::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_photos",
+            crate::models::_entities::event_photos::Entity,
+        )
+        .await?;
         truncate_table(&ctx.db, event_banners::Entity).await?;
         truncate_table(&ctx.db, events::Entity).await?;
         truncate_if_exists(

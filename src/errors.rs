@@ -317,6 +317,12 @@ pub enum AppError {
     PasswordAlreadySet,
     /// 409 `password_not_set`: Account has no local password configured.
     PasswordNotSet,
+    /// 409 `photo_quota_exceeded`: Event has reached `max_photos_per_event`.
+    PhotoQuotaExceeded { limit: usize },
+    /// 409 `takedown_already_pending`: User already has a pending takedown request for this photo.
+    TakedownAlreadyPending,
+    /// 409 `takedown_already_resolved`: Takedown request has already been resolved.
+    TakedownAlreadyResolved,
     /// 403 `step_up_required`: Caller must complete a step-up verification challenge first.
     StepUpRequired {
         action: &'static str,
@@ -489,7 +495,10 @@ impl AppError {
             | Self::OAuthAccountLinkRequired
             | Self::LastCredentialProtected
             | Self::PasswordAlreadySet
-            | Self::PasswordNotSet => StatusCode::CONFLICT,
+            | Self::PasswordNotSet
+            | Self::PhotoQuotaExceeded { .. }
+            | Self::TakedownAlreadyPending
+            | Self::TakedownAlreadyResolved => StatusCode::CONFLICT,
             Self::RateLimited { .. }
             | Self::TooManyRequests { .. }
             | Self::AnnouncementRateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
@@ -644,6 +653,9 @@ impl AppError {
             Self::LastCredentialProtected => "last_credential_protected",
             Self::PasswordAlreadySet => "password_already_set",
             Self::PasswordNotSet => "password_not_set",
+            Self::PhotoQuotaExceeded { .. } => "photo_quota_exceeded",
+            Self::TakedownAlreadyPending => "takedown_already_pending",
+            Self::TakedownAlreadyResolved => "takedown_already_resolved",
             Self::StepUpRequired { .. } => "step_up_required",
             Self::StepUpInvalid => "step_up_invalid",
             Self::RateLimited { .. } => "rate_limited",
@@ -799,6 +811,7 @@ impl From<AppError> for loco_rs::Error {
                         status: Some(status),
                     } => Some(json!({ "status": status })),
                     AppError::ApplicationLimitReached { limit } => Some(json!({ "limit": limit })),
+                    AppError::PhotoQuotaExceeded { limit } => Some(json!({ "limit": limit })),
                     AppError::CapacityBelowRegistrationsDetail {
                         requested_capacity,
                         registered_count,
@@ -1013,6 +1026,9 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
     ("23505", "users_email_key", || AppError::EmailAlreadyExists),
     ("23505", "uq_speaker_applications_one_pending", || {
         AppError::ApplicationAlreadyPending
+    }),
+    ("23505", "uq_photo_takedown_pending_user", || {
+        AppError::TakedownAlreadyPending
     }),
     // Curated registration: one active attendee row and one active speaker row per (event, user).
     // A race-induced violation is a stable 409.
@@ -2978,6 +2994,21 @@ mod tests {
                 AppError::CheckInWindowClosed,
                 StatusCode::CONFLICT,
                 "check_in_window_closed",
+            ),
+            (
+                AppError::PhotoQuotaExceeded { limit: 100 },
+                StatusCode::CONFLICT,
+                "photo_quota_exceeded",
+            ),
+            (
+                AppError::TakedownAlreadyPending,
+                StatusCode::CONFLICT,
+                "takedown_already_pending",
+            ),
+            (
+                AppError::TakedownAlreadyResolved,
+                StatusCode::CONFLICT,
+                "takedown_already_resolved",
             ),
         ];
 

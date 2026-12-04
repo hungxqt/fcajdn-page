@@ -243,6 +243,7 @@ mod tests {
             participation: Default::default(),
             avatars: Default::default(),
             event_banners: Default::default(),
+            event_photos: Default::default(),
             account_verification: Default::default(),
             feedback: Default::default(),
             admin_manual_email: Default::default(),

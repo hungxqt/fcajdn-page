@@ -130,6 +130,14 @@ const fn default_step_up_ip() -> BucketRule {
     BucketRule::new(20, 8)
 }
 
+const fn default_event_photo_upload() -> BucketRule {
+    BucketRule::new(4, 60)
+}
+
+const fn default_photo_takedown_create() -> BucketRule {
+    BucketRule::new(1, 5)
+}
+
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -176,6 +184,10 @@ pub struct HttpRateLimitSettings {
     pub oauth_callback_ip: BucketRule,
     #[serde(default = "default_step_up_ip")]
     pub step_up_ip: BucketRule,
+    #[serde(default = "default_event_photo_upload")]
+    pub event_photo_upload: BucketRule,
+    #[serde(default = "default_photo_takedown_create")]
+    pub photo_takedown_create: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -202,6 +214,8 @@ impl Default for HttpRateLimitSettings {
             oauth_start_ip: default_oauth_start_ip(),
             oauth_callback_ip: default_oauth_callback_ip(),
             step_up_ip: default_step_up_ip(),
+            event_photo_upload: default_event_photo_upload(),
+            photo_takedown_create: default_photo_takedown_create(),
         }
     }
 }
@@ -240,6 +254,9 @@ impl HttpRateLimitSettings {
         self.oauth_start_ip.validate("oauth_start_ip")?;
         self.oauth_callback_ip.validate("oauth_callback_ip")?;
         self.step_up_ip.validate("step_up_ip")?;
+        self.event_photo_upload.validate("event_photo_upload")?;
+        self.photo_takedown_create
+            .validate("photo_takedown_create")?;
         Ok(())
     }
 }

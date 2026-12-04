@@ -5,6 +5,7 @@ pub mod complete_past_events;
 pub mod create_admin;
 pub mod email_notification_sweep;
 pub mod event_banner_cleanup;
+pub mod event_photo_cleanup;
 pub mod ops_report;
 pub mod outbox_sweep;
 pub mod purge_history;

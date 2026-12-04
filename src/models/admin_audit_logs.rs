@@ -44,10 +44,11 @@ pub enum AuditTargetType {
     Policy,
     EventSeries,
     TopicRequest,
+    EventPhoto,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 7] = [
+    pub const ALL: [&'static str; 8] = [
         "user",
         "event",
         "registration",
@@ -55,6 +56,7 @@ impl AuditTargetType {
         "policy",
         "event_series",
         "topic_request",
+        "event_photo",
     ];
 
     #[must_use]
@@ -67,6 +69,7 @@ impl AuditTargetType {
             Self::Policy => "policy",
             Self::EventSeries => "event_series",
             Self::TopicRequest => "topic_request",
+            Self::EventPhoto => "event_photo",
         }
     }
 }
@@ -83,6 +86,7 @@ impl FromStr for AuditTargetType {
             "policy" => Ok(Self::Policy),
             "event_series" => Ok(Self::EventSeries),
             "topic_request" => Ok(Self::TopicRequest),
+            "event_photo" => Ok(Self::EventPhoto),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -115,10 +119,16 @@ pub enum AuditAction {
     QaModerated,
     VenueMapUpdated,
     CheckInRecorded,
+    EventPhotoUploaded,
+    EventPhotoUpdated,
+    EventPhotoReordered,
+    EventPhotoRetired,
+    EventPhotoAlbumUpdated,
+    EventPhotoTakedownResolved,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 25] = [
+    pub const ALL: [&'static str; 31] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -144,6 +154,12 @@ impl AuditAction {
         "qa.moderated",
         "venue_map.updated",
         "check_in.recorded",
+        "event_photo.uploaded",
+        "event_photo.updated",
+        "event_photo.reordered",
+        "event_photo.retired",
+        "event_photo.album_updated",
+        "event_photo.takedown_resolved",
     ];
 
     #[must_use]
@@ -174,6 +190,12 @@ impl AuditAction {
             Self::QaModerated => "qa.moderated",
             Self::VenueMapUpdated => "venue_map.updated",
             Self::CheckInRecorded => "check_in.recorded",
+            Self::EventPhotoUploaded => "event_photo.uploaded",
+            Self::EventPhotoUpdated => "event_photo.updated",
+            Self::EventPhotoReordered => "event_photo.reordered",
+            Self::EventPhotoRetired => "event_photo.retired",
+            Self::EventPhotoAlbumUpdated => "event_photo.album_updated",
+            Self::EventPhotoTakedownResolved => "event_photo.takedown_resolved",
         }
     }
 
@@ -203,6 +225,12 @@ impl AuditAction {
             Self::PolicyEmailOwnershipUpdated => AuditTargetType::Policy,
             Self::EventSeriesCreated | Self::EventSeriesUpdated => AuditTargetType::EventSeries,
             Self::TopicRequestModerated => AuditTargetType::TopicRequest,
+            Self::EventPhotoUploaded
+            | Self::EventPhotoUpdated
+            | Self::EventPhotoReordered
+            | Self::EventPhotoRetired
+            | Self::EventPhotoAlbumUpdated
+            | Self::EventPhotoTakedownResolved => AuditTargetType::EventPhoto,
         }
     }
 }
@@ -247,6 +275,12 @@ impl FromStr for AuditAction {
             "qa.moderated" => Ok(Self::QaModerated),
             "venue_map.updated" => Ok(Self::VenueMapUpdated),
             "check_in.recorded" => Ok(Self::CheckInRecorded),
+            "event_photo.uploaded" => Ok(Self::EventPhotoUploaded),
+            "event_photo.updated" => Ok(Self::EventPhotoUpdated),
+            "event_photo.reordered" => Ok(Self::EventPhotoReordered),
+            "event_photo.retired" => Ok(Self::EventPhotoRetired),
+            "event_photo.album_updated" => Ok(Self::EventPhotoAlbumUpdated),
+            "event_photo.takedown_resolved" => Ok(Self::EventPhotoTakedownResolved),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -385,6 +419,37 @@ pub enum AuditPayload {
         title: String,
         zone_count: usize,
     },
+    EventPhotoUploaded {
+        photo_id: Uuid,
+        event_id: Uuid,
+    },
+    EventPhotoUpdated {
+        photo_id: Uuid,
+        event_id: Uuid,
+        is_featured: bool,
+        has_caption: bool,
+        has_alt_text: bool,
+    },
+    EventPhotoReordered {
+        event_id: Uuid,
+        photo_count: usize,
+    },
+    EventPhotoRetired {
+        photo_id: Uuid,
+        event_id: Uuid,
+        reason: &'static str,
+    },
+    EventPhotoAlbumUpdated {
+        event_id: Uuid,
+        visibility: &'static str,
+        has_cover_photo: bool,
+    },
+    EventPhotoTakedownResolved {
+        request_id: Uuid,
+        photo_id: Uuid,
+        event_id: Uuid,
+        decision: &'static str,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -466,6 +531,12 @@ impl AuditPayload {
             Self::QaModerated { .. } => AuditAction::QaModerated,
             Self::VenueMapUpdated { .. } => AuditAction::VenueMapUpdated,
             Self::CheckInRecorded { .. } => AuditAction::CheckInRecorded,
+            Self::EventPhotoUploaded { .. } => AuditAction::EventPhotoUploaded,
+            Self::EventPhotoUpdated { .. } => AuditAction::EventPhotoUpdated,
+            Self::EventPhotoReordered { .. } => AuditAction::EventPhotoReordered,
+            Self::EventPhotoRetired { .. } => AuditAction::EventPhotoRetired,
+            Self::EventPhotoAlbumUpdated { .. } => AuditAction::EventPhotoAlbumUpdated,
+            Self::EventPhotoTakedownResolved { .. } => AuditAction::EventPhotoTakedownResolved,
         }
     }
 
@@ -771,6 +842,59 @@ impl AuditPayload {
                 "title": title,
                 "zone_count": zone_count,
             }),
+            Self::EventPhotoUploaded { photo_id, event_id } => json!({
+                "photo_id": photo_id,
+                "event_id": event_id,
+            }),
+            Self::EventPhotoUpdated {
+                photo_id,
+                event_id,
+                is_featured,
+                has_caption,
+                has_alt_text,
+            } => json!({
+                "photo_id": photo_id,
+                "event_id": event_id,
+                "is_featured": is_featured,
+                "has_caption": has_caption,
+                "has_alt_text": has_alt_text,
+            }),
+            Self::EventPhotoReordered {
+                event_id,
+                photo_count,
+            } => json!({
+                "event_id": event_id,
+                "photo_count": photo_count,
+            }),
+            Self::EventPhotoRetired {
+                photo_id,
+                event_id,
+                reason,
+            } => json!({
+                "photo_id": photo_id,
+                "event_id": event_id,
+                "reason": reason,
+            }),
+            Self::EventPhotoAlbumUpdated {
+                event_id,
+                visibility,
+                has_cover_photo,
+            } => json!({
+                "event_id": event_id,
+                "visibility": visibility,
+                "has_cover_photo": has_cover_photo,
+            }),
+            Self::EventPhotoTakedownResolved {
+                request_id,
+                photo_id,
+                event_id,
+                decision,
+            } => json!({
+                "request_id": request_id,
+                "photo_id": photo_id,
+                "event_id": event_id,
+                "decision": decision,
+            }),
         }
     }
 }
@@ -1032,6 +1156,37 @@ mod tests {
                 title: "Main Hall".to_string(),
                 zone_count: 4,
             },
+            AuditPayload::EventPhotoUploaded {
+                photo_id: audit_pid,
+                event_id: event_pid,
+            },
+            AuditPayload::EventPhotoUpdated {
+                photo_id: audit_pid,
+                event_id: event_pid,
+                is_featured: true,
+                has_caption: true,
+                has_alt_text: false,
+            },
+            AuditPayload::EventPhotoReordered {
+                event_id: event_pid,
+                photo_count: 5,
+            },
+            AuditPayload::EventPhotoRetired {
+                photo_id: audit_pid,
+                event_id: event_pid,
+                reason: "deleted_by_organizer",
+            },
+            AuditPayload::EventPhotoAlbumUpdated {
+                event_id: event_pid,
+                visibility: "public",
+                has_cover_photo: true,
+            },
+            AuditPayload::EventPhotoTakedownResolved {
+                request_id: user_pid,
+                photo_id: audit_pid,
+                event_id: event_pid,
+                decision: "approve_remove",
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -1085,6 +1240,12 @@ mod tests {
             ("topic_request.moderated", AuditTargetType::TopicRequest),
             ("qa.moderated", AuditTargetType::Event),
             ("venue_map.updated", AuditTargetType::Event),
+            ("event_photo.uploaded", AuditTargetType::EventPhoto),
+            ("event_photo.updated", AuditTargetType::EventPhoto),
+            ("event_photo.reordered", AuditTargetType::EventPhoto),
+            ("event_photo.retired", AuditTargetType::EventPhoto),
+            ("event_photo.album_updated", AuditTargetType::EventPhoto),
+            ("event_photo.takedown_resolved", AuditTargetType::EventPhoto),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -1105,7 +1266,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 25);
+        assert_eq!(AuditAction::ALL.len(), 31);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

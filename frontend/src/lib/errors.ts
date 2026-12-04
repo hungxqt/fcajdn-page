@@ -100,6 +100,10 @@ const ERROR_MESSAGES: Record<string, string> = {
   request_timeout: 'The request took too long to complete on the current network.',
 
   event_banner_payload_too_large: 'The cover image exceeds the 5 MiB size limit.',
+  event_photo_payload_too_large: 'This photo exceeds the 10 MiB upload size limit.',
+  photo_quota_exceeded: 'This event has reached the maximum limit of 120 photos.',
+  takedown_already_pending: 'You already have a pending removal request for this photo.',
+  takedown_already_resolved: 'This removal request has already been resolved.',
   payload_too_large: 'The image exceeds the 2 MiB size limit.',
   unsupported_media_type: 'Select a JPEG, PNG, or WebP image.',
   precondition_required: 'The current profile photo version is missing. Sync and try again.',

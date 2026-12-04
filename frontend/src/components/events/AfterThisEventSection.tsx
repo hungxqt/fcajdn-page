@@ -3,6 +3,7 @@ import {
   Award,
   BookOpen,
   CalendarCheck,
+  Camera,
   CheckCircle2,
   Code2,
   Download,
@@ -26,6 +27,7 @@ import { Label } from '../ui/Label';
 import { SafeMarkdown } from '../ui/SafeMarkdown';
 import { StatusPill } from '../ui/StatusPill';
 import { EventFeedbackPanel } from '../feedback/EventFeedbackPanel';
+import { EventPhotoGallerySection } from './EventPhotoGallerySection';
 import { useAuth } from '../../context/AuthContext';
 import {
   ApiError,
@@ -159,13 +161,19 @@ export function AfterThisEventSection({
   const { user } = useAuth();
   const navigate = useNavigate();
   const { hash } = useLocation();
+  const [photosAvailable, setPhotosAvailable] = useState(false);
 
   useEffect(() => {
     const cleanHash = hash.replace(/^#/, '');
     if (
-      !['after-this-event', 'materials', 'feedback', 'certificate', 'personal-recap'].includes(
-        cleanHash,
-      )
+      ![
+        'after-this-event',
+        'materials',
+        'photos',
+        'feedback',
+        'certificate',
+        'personal-recap',
+      ].includes(cleanHash)
     ) {
       return;
     }
@@ -173,7 +181,7 @@ export function AfterThisEventSection({
     if (target && typeof target.scrollIntoView === 'function') {
       target.scrollIntoView({ behavior: 'auto', block: 'start' });
     }
-  }, [hash, programLoading]);
+  }, [hash, programLoading, photosAvailable]);
 
   const viewer = event.viewer ?? null;
   const attendeeParticipation = viewer?.attendee_participation ?? null;
@@ -396,6 +404,15 @@ export function AfterThisEventSection({
             <BookOpen size={14} aria-hidden="true" />
             Event Materials
           </a>
+          {photosAvailable ? (
+            <a
+              href="#photos"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-1.5 text-xs font-medium text-text-default no-underline transition-colors hover:border-border-default hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-focus"
+            >
+              <Camera size={14} aria-hidden="true" />
+              Photos
+            </a>
+          ) : null}
           <a
             href="#feedback"
             className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-1.5 text-xs font-medium text-text-default no-underline transition-colors hover:border-border-default hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-focus"
@@ -592,6 +609,12 @@ export function AfterThisEventSection({
           </Card>
         ) : null}
       </article>
+
+      <EventPhotoGallerySection
+        eventId={event.id}
+        eventTitle={event.title}
+        onAvailabilityChange={setPhotosAvailable}
+      />
 
       {/* 2. Feedback */}
       {canAccessFeedback ? (

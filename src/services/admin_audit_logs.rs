@@ -333,7 +333,8 @@ pub async fn list_with_cursor(
             Ok(
                 AuditTargetType::Policy
                 | AuditTargetType::EventSeries
-                | AuditTargetType::TopicRequest,
+                | AuditTargetType::TopicRequest
+                | AuditTargetType::EventPhoto,
             )
             | Err(_) => {}
         }
@@ -522,6 +523,10 @@ pub async fn list_with_cursor(
                             |st| format!("Topic request ({st})"),
                         ),
                     true,
+                ),
+                Ok(AuditTargetType::EventPhoto) => (
+                    format!("Event photo ({})", audit.target_pid),
+                    false,
                 ),
                 Err(_) => (audit.target_pid.to_string(), false),
             };
