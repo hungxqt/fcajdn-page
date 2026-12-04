@@ -357,6 +357,9 @@ settings:
     step_up_ip:
       per_minute: 20
       burst: 8
+    lucky_draw_mutate:
+      per_minute: 30
+      burst: 10
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:

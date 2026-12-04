@@ -402,8 +402,9 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     expect(screen.getByText('Published')).toBeInTheDocument();
 
     const actions = within(screen.getByLabelText('Filter by action')).getAllByRole('option');
-    expect(actions).toHaveLength(26);
+    expect(actions).toHaveLength(32);
     expect(actions).toContainEqual(expect.objectContaining({ value: 'check_in.recorded', textContent: 'Check-in recorded' }));
+    expect(actions).toContainEqual(expect.objectContaining({ value: 'lucky_draw.executed', textContent: 'Lucky draw executed' }));
     expect(actions).toContainEqual(expect.objectContaining({ value: 'venue_map.updated', textContent: 'Venue map updated' }));
 
     const filters = within(screen.getByRole('region', { name: 'Filters' }));

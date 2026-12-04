@@ -9,6 +9,7 @@ import { AdminEventIntakeTab } from "../../../components/admin/AdminEventIntakeT
 import { AdminEventLifecycleModals } from "../../../components/admin/AdminEventLifecycleModals";
 import { AdminEventNotificationsTab } from "../../../components/admin/AdminEventNotificationsTab";
 import { AdminEventLiveOpsTab } from "../../../components/admin/AdminEventLiveOpsTab";
+import { AdminEventLuckyDrawTab } from "../../../components/admin/AdminEventLuckyDrawTab";
 import { AdminEventRecapTab } from "../../../components/admin/AdminEventRecapTab";
 import { AdminEventStaffTab } from "../../../components/admin/AdminEventStaffTab";
 import { AdminEventSubmissionsTab } from "../../../components/admin/AdminEventSubmissionsTab";
@@ -88,6 +89,7 @@ export function AdminEventDetailView({
     ["feedback", "Feedback"],
     ["recap", "Recap & recording"],
     ["live", "Live Q&A & map"],
+    ["lucky-draw", "Lucky Draw"],
     ["intake", "Intake questions"],
     ...(model.user?.role === "admin" ? [["staff", "Event staff"] as const] : []),
   ] as const;
@@ -313,6 +315,14 @@ export function AdminEventDetailView({
         ) : null}
         {activeTab === "staff" && model.user?.role === "admin" ? (
           <AdminEventStaffTab key={event.id} eventId={event.id} canAssign={event.status === "draft" || event.status === "published"} />
+        ) : null}
+        {activeTab === "lucky-draw" ? (
+          <AdminEventLuckyDrawTab
+            key={event.id}
+            eventId={event.id}
+            eventTitle={event.title}
+            eventStatus={event.status}
+          />
         ) : null}
       </section>
       <AdminEventLifecycleModals

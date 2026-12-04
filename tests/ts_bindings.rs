@@ -465,6 +465,27 @@ fn export_bindings() {
     export_type::<event_platform::views::recaps::EventRecapSummary>(&cfg, &mut expected_files);
     export_type::<event_platform::views::recaps::UserEventRecapView>(&cfg, &mut expected_files);
     export_type::<event_platform::views::ui_hints::UiHintsResponse>(&cfg, &mut expected_files);
+    export_type::<event_platform::models::event_lucky_draw_winners::LuckyDrawWinnerStatus>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::lucky_draw::LuckyDrawPrizeView>(&cfg, &mut expected_files);
+    export_type::<event_platform::views::lucky_draw::LuckyDrawWinnerView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::lucky_draw::LuckyDrawOverviewView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::lucky_draw::LuckyDrawRoundResultView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::lucky_draw::ForfeitAndRedrawResultView>(
+        &cfg,
+        &mut expected_files,
+    );
 
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();

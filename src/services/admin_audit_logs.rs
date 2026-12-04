@@ -333,7 +333,8 @@ pub async fn list_with_cursor(
             Ok(
                 AuditTargetType::Policy
                 | AuditTargetType::EventSeries
-                | AuditTargetType::TopicRequest,
+                | AuditTargetType::TopicRequest
+                | AuditTargetType::LuckyDraw,
             )
             | Err(_) => {}
         }
@@ -523,6 +524,22 @@ pub async fn list_with_cursor(
                         ),
                     true,
                 ),
+                Ok(AuditTargetType::LuckyDraw) => {
+                    let base = audit
+                        .metadata
+                        .get("prize_title")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Lucky draw");
+                    let label = audit
+                        .metadata
+                        .get("round_number")
+                        .and_then(Value::as_i64)
+                        .map_or_else(
+                            || base.to_string(),
+                            |round| format!("{base} · Round #{round}"),
+                        );
+                    (label, true)
+                }
                 Err(_) => (audit.target_pid.to_string(), false),
             };
 

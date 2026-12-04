@@ -20,6 +20,8 @@ pub use super::event_certificates::Entity as EventCertificates;
 pub use super::event_check_ins::Entity as EventCheckIns;
 pub use super::event_feedbacks::Entity as EventFeedbacks;
 pub use super::event_intake_questions::Entity as EventIntakeQuestions;
+pub use super::event_lucky_draw_prizes::Entity as EventLuckyDrawPrizes;
+pub use super::event_lucky_draw_winners::Entity as EventLuckyDrawWinners;
 pub use super::event_participation_restrictions::Entity as EventParticipationRestrictions;
 pub use super::event_participations::Entity as EventParticipations;
 pub use super::event_presence::Entity as EventPresence;

@@ -526,6 +526,24 @@ export async function applyOfflineSyncOutcome(
   };
 }
 
+export async function getOfflinePackSummary(eventId: string): Promise<OfflinePackSummary | null> {
+  const [envelope, outbox] = await Promise.all([
+    readStoredPack(eventId),
+    loadOfflineOutbox(eventId),
+  ]);
+  if (!envelope && outbox.length === 0) {
+    return null;
+  }
+  return {
+    eventId,
+    downloadedAt: envelope?.downloadedAt ?? '',
+    generatedAt: envelope?.pack.generated_at ?? '',
+    totalEntries: envelope?.pack.entries.length ?? 0,
+    pendingSyncCount: outbox.length,
+    syncClosesAt: envelope?.pack.event.sync_closes_at ?? '',
+  };
+}
+
 export async function clearOfflineCheckInState(): Promise<void> {
   memKey = null;
   memPacks.clear();

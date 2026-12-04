@@ -625,6 +625,22 @@ pub fn can_manage_event_recap(
     )
 }
 
+/// Managing Lucky Draw / Swag Picker (`P1-F03`): active global Admin or active email-verified
+/// `co_organizer` assigned to the event (`check_in_staff` and regular members are denied).
+#[must_use]
+pub fn can_manage_lucky_draw(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
 /// Editing own speaker session `recording_url` / `repo_url` (`API-129`): strictly active owner
 /// (`BL-06`), `speaker/approved`, non-draft non-cancelled event (`published | completed`), and
 /// not locked by Admin moderation (`!resources_locked_by_admin`).
@@ -1740,6 +1756,38 @@ mod tests {
         assert!(!can_view_event_intake_questions(&staff, true, None));
         assert!(!can_view_event_intake_questions(
             &suspended_staff,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+    }
+
+    #[test]
+    fn lucky_draw_policy_allows_admin_and_verified_co_organizer_only() {
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+        let suspended_admin = actor(1, Role::Admin, AccountStatus::Suspended);
+        let member = actor(2, Role::User, AccountStatus::Active);
+        let suspended_member = actor(2, Role::User, AccountStatus::Suspended);
+
+        assert!(can_manage_lucky_draw(&admin, false, None));
+        assert!(!can_manage_lucky_draw(&suspended_admin, true, None));
+        assert!(can_manage_lucky_draw(
+            &member,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_lucky_draw(
+            &member,
+            false,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_lucky_draw(
+            &member,
+            true,
+            Some(EventStaffRole::CheckInStaff)
+        ));
+        assert!(!can_manage_lucky_draw(&member, true, None));
+        assert!(!can_manage_lucky_draw(
+            &suspended_member,
             true,
             Some(EventStaffRole::CoOrganizer)
         ));

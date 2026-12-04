@@ -74,6 +74,12 @@ const ADMIN_AUDIT_ACTIONS: ReadonlyArray<{
   { value: "qa.moderated", label: "Q&A moderated" },
   { value: "venue_map.updated", label: "Venue map updated" },
   { value: "check_in.recorded", label: "Check-in recorded" },
+  { value: "lucky_draw.prize_created", label: "Lucky draw prize created" },
+  { value: "lucky_draw.prize_updated", label: "Lucky draw prize updated" },
+  { value: "lucky_draw.prize_archived", label: "Lucky draw prize archived" },
+  { value: "lucky_draw.executed", label: "Lucky draw executed" },
+  { value: "lucky_draw.winner_claimed", label: "Lucky draw winner claimed" },
+  { value: "lucky_draw.winner_forfeited", label: "Lucky draw winner forfeited" },
   {
     value: "policy.email_ownership_updated",
     label: "Email ownership policy updated",
@@ -92,6 +98,7 @@ const AUDIT_TARGET_TYPE_LABELS: Record<string, string> = {
   policy: "System policy",
   event_series: "Event series",
   topic_request: "Topic request",
+  lucky_draw: "Lucky draw",
 };
 
 const UUID_REGEX =
@@ -514,6 +521,7 @@ export function AdminAuditLogsPage() {
             <option value="registration">Registration</option>
             <option value="speaker_submission">Speaker proposal</option>
             <option value="policy">System policy</option>
+            <option value="lucky_draw">Lucky draw</option>
           </NativeSelect>
         </AdminFilterField>
         <AdminFilterField label="Admin" htmlFor="audit-filter-actor-id">

@@ -134,6 +134,13 @@ const ERROR_MESSAGES: Record<string, string> = {
   staff_limit_reached: 'This event has reached the maximum number of active event staff assignments.',
   event_not_completed: 'Certificates are available only after the event has completed.',
   certificate_ineligible: 'Your participation is not eligible for a certificate.',
+  event_not_eligible_for_draw: 'Lucky draw is available only for published or completed events with at least one checked-in attendee.',
+  prize_quantity_filled: 'All winner slots for this prize category have already been drawn.',
+  no_eligible_participants: 'No eligible checked-in attendees remain under the current exclusion rules.',
+  insufficient_eligible_participants: 'Fewer eligible checked-in attendees remain than requested for this draw.',
+  quantity_below_won_count: 'Prize quantity cannot be lowered below the number of active winners.',
+  prize_has_winners: 'This prize already has winner records and cannot be archived.',
+  winner_already_forfeited: 'This winner has already been marked absent and forfeited.',
   invalid_field_type: 'Select a valid question type.',
   question_type_immutable: 'Question type cannot be changed after answers have been submitted.',
 
@@ -397,6 +404,19 @@ function getContextualErrorMessage(err: ApiError): string | null {
       case 'registration_not_confirmed': return 'Only confirmed registrations are eligible for an attendance certificate.';
       case 'submission_not_approved': return 'Only approved speaker proposals are eligible for a speaker certificate.';
       default: break;
+    }
+  }
+  if (err.code === 'insufficient_eligible_participants') {
+    const requested = typeof err.errors?.requested === 'number' ? err.errors.requested : null;
+    const available = typeof err.errors?.available === 'number' ? err.errors.available : null;
+    if (requested !== null && available !== null) {
+      return `Only ${available} eligible checked-in attendee${available === 1 ? '' : 's'} remain (requested ${requested}).`;
+    }
+  }
+  if (err.code === 'quantity_below_won_count') {
+    const count = typeof err.errors?.active_winner_count === 'number' ? err.errors.active_winner_count : null;
+    if (count !== null) {
+      return `Prize quantity cannot be set below the ${count} existing winner${count === 1 ? '' : 's'}.`;
     }
   }
 

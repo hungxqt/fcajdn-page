@@ -121,6 +121,7 @@ impl Hooks for App {
             .add_route(controllers::admin_notifications::routes())
             .add_route(controllers::notification_preferences::routes())
             .add_route(controllers::admin_events::routes())
+            .add_route(controllers::admin_lucky_draw::routes())
             .add_route(controllers::admin_registrations::routes())
             .add_route(controllers::admin_registrations::people_lookup_routes())
             .add_route(controllers::events::routes())
@@ -314,6 +315,18 @@ impl Hooks for App {
         truncate_table(&ctx.db, event_certificates::Entity).await?;
         truncate_table(&ctx.db, speaker_session_feedbacks::Entity).await?;
         truncate_table(&ctx.db, event_feedbacks::Entity).await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_lucky_draw_winners",
+            crate::models::_entities::event_lucky_draw_winners::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_lucky_draw_prizes",
+            crate::models::_entities::event_lucky_draw_prizes::Entity,
+        )
+        .await?;
         truncate_table(&ctx.db, event_check_ins::Entity).await?;
         truncate_table(&ctx.db, event_tickets::Entity).await?;
         truncate_table(&ctx.db, attendee_application_answers::Entity).await?;

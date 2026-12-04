@@ -350,6 +350,12 @@ export type AdminAuditAction =
   | 'qa.moderated'
   | 'venue_map.updated'
   | 'check_in.recorded'
+  | 'lucky_draw.prize_created'
+  | 'lucky_draw.prize_updated'
+  | 'lucky_draw.prize_archived'
+  | 'lucky_draw.executed'
+  | 'lucky_draw.winner_claimed'
+  | 'lucky_draw.winner_forfeited'
   | string;
 
 export type AdminAuditTargetType =
@@ -360,6 +366,7 @@ export type AdminAuditTargetType =
   | 'policy'
   | 'event_series'
   | 'topic_request'
+  | 'lucky_draw'
   | string;
 
 export type AdminAnnouncementAuthorView = ReviewerView;
