@@ -499,3 +499,169 @@ async fn reactions_presence_venue_map_recap_and_ui_hints_workflows() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn me_recaps_listing_orders_newest_events_and_enforces_owner_isolation() {
+    request::<App, _, _>(|request, ctx| async move {
+        assert_eq!(request.get("/api/v1/me/recaps").await.status_code(), 401);
+
+        let admin = create_admin(&ctx, "recap-list-admin@example.test").await;
+        let u1 = create_user(&ctx, "recap-list-u1@example.test", TEST_PASSWORD, true).await;
+        let u2 = create_user(&ctx, "recap-list-u2@example.test", TEST_PASSWORD, true).await;
+
+        let admin_token = login(&request, &admin.email, TEST_PASSWORD).await;
+        let u1_token = login(&request, &u1.email, TEST_PASSWORD).await;
+        let u2_token = login(&request, &u2.email, TEST_PASSWORD).await;
+
+        let ev_older = insert_event(
+            &ctx,
+            admin.id,
+            EventStatus::Published.as_str(),
+            &[
+                ("title", "'Older Meetup'"),
+                ("starts_at", "now() + interval '1 hour'"),
+                ("ends_at", "now() + interval '3 hours'"),
+                ("capacity", "10"),
+            ],
+        )
+        .await;
+        let ev_newer = insert_event(
+            &ctx,
+            admin.id,
+            EventStatus::Published.as_str(),
+            &[
+                ("title", "'Newer Meetup'"),
+                ("starts_at", "now() + interval '5 hours'"),
+                ("ends_at", "now() + interval '7 hours'"),
+                ("capacity", "10"),
+            ],
+        )
+        .await;
+
+        for (ev, tok, reason) in [
+            (&ev_older, &u1_token, "u1 older"),
+            (&ev_newer, &u1_token, "u1 newer"),
+            (&ev_older, &u2_token, "u2 older"),
+        ] {
+            let reg = request
+                .post(&format!("/api/v1/events/{ev}/registrations"))
+                .with_session(tok)
+                .json(&json!({ "reason": reason }))
+                .await;
+            assert_eq!(reg.status_code(), 201);
+            let reg_id = json_body(&reg.text())["id"].as_str().unwrap().to_string();
+            assert_eq!(
+                request
+                    .post(&format!("/api/v1/admin/registrations/{reg_id}/approve"))
+                    .with_session(&admin_token)
+                    .json(&json!({}))
+                    .await
+                    .status_code(),
+                200
+            );
+        }
+
+        execute(
+            &ctx,
+            "UPDATE events SET status = 'completed', completed_at = now(), starts_at = now() - interval '10 days', ends_at = now() - interval '10 days' + interval '2 hours' WHERE pid = $1::uuid",
+            vec![ev_older.clone().into()],
+        )
+        .await;
+        execute(
+            &ctx,
+            "UPDATE events SET status = 'completed', completed_at = now(), starts_at = now() - interval '2 days', ends_at = now() - interval '2 days' + interval '2 hours' WHERE pid = $1::uuid",
+            vec![ev_newer.clone().into()],
+        )
+        .await;
+
+        assert_eq!(
+            request
+                .post(&format!("/api/v1/events/{ev_older}/me/recap"))
+                .with_session(&u1_token)
+                .await
+                .status_code(),
+            200
+        );
+        assert_eq!(
+            request
+                .post(&format!("/api/v1/events/{ev_newer}/me/recap"))
+                .with_session(&u1_token)
+                .await
+                .status_code(),
+            200
+        );
+        assert_eq!(
+            request
+                .post(&format!("/api/v1/events/{ev_older}/me/recap"))
+                .with_session(&u2_token)
+                .await
+                .status_code(),
+            200
+        );
+
+        let u1_recaps = request
+            .get("/api/v1/me/recaps")
+            .with_session(&u1_token)
+            .await;
+        assert_eq!(u1_recaps.status_code(), 200, "{}", u1_recaps.text());
+        assert_eq!(
+            u1_recaps
+                .headers()
+                .get("cache-control")
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        let u1_json = json_body(&u1_recaps.text());
+        assert_eq!(u1_json["meta"]["total_items"], 2);
+        assert_eq!(u1_json["data"][0]["event_id"], ev_newer);
+        assert_eq!(u1_json["data"][0]["event_title"], "Newer Meetup");
+        assert!(u1_json["data"][0]["event_starts_at"].is_string());
+        assert_eq!(u1_json["data"][1]["event_id"], ev_older);
+
+        // Pagination.
+        let p2 = request
+            .get("/api/v1/me/recaps?page=2&page_size=1")
+            .with_session(&u1_token)
+            .await;
+        assert_eq!(p2.status_code(), 200);
+        let p2_json = json_body(&p2.text());
+        assert_eq!(p2_json["meta"]["total_pages"], 2);
+        assert_eq!(p2_json["data"].as_array().unwrap().len(), 1);
+        assert_eq!(p2_json["data"][0]["event_id"], ev_older);
+
+        // Bounds validation.
+        assert_eq!(
+            request
+                .get("/api/v1/me/recaps?page_size=51")
+                .with_session(&u1_token)
+                .await
+                .status_code(),
+            400
+        );
+        assert_eq!(
+            request
+                .get("/api/v1/me/recaps?page=0")
+                .with_session(&u1_token)
+                .await
+                .status_code(),
+            400
+        );
+
+        // BL-06 owner isolation.
+        let admin_recaps = request
+            .get("/api/v1/me/recaps")
+            .with_session(&admin_token)
+            .await;
+        assert_eq!(admin_recaps.status_code(), 200);
+        assert_eq!(json_body(&admin_recaps.text())["meta"]["total_items"], 0);
+
+        let u2_recaps = request
+            .get("/api/v1/me/recaps")
+            .with_session(&u2_token)
+            .await;
+        assert_eq!(u2_recaps.status_code(), 200);
+        assert_eq!(json_body(&u2_recaps.text())["meta"]["total_items"], 1);
+    })
+    .await;
+}

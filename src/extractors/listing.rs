@@ -11,6 +11,9 @@ use crate::errors::AppError;
 
 pub const DEFAULT_PAGE_SIZE: u64 = 25;
 pub const MAX_PAGE_SIZE: u64 = 100;
+pub const DEFAULT_ME_COLLECTION_PAGE_SIZE: u64 = 20;
+pub const MAX_ME_COLLECTION_PAGE_SIZE: u64 = 50;
+pub const MAX_ME_COLLECTION_PAGE: u64 = 10_000;
 /// Upper bound of `page`, so `(page - 1) * page_size` always fits an `i64` (SEC-05).
 pub const MAX_PAGE: u64 = 1_000_000;
 /// Unauthenticated public discovery `OFFSET` ceiling (`Finding 26`, `API-14` & `API-16`).
@@ -22,6 +25,10 @@ const fn default_page() -> u64 {
 
 const fn default_page_size() -> u64 {
     DEFAULT_PAGE_SIZE
+}
+
+const fn default_me_collection_page_size() -> u64 {
+    DEFAULT_ME_COLLECTION_PAGE_SIZE
 }
 
 /// `#[serde(flatten)]` buffers values as strings, so a plain `u64` field fails on
@@ -112,6 +119,40 @@ impl Default for PublicPageParams {
 }
 
 impl PublicPageParams {
+    #[must_use]
+    pub const fn to_page_params(self) -> PageParams {
+        PageParams {
+            page: self.page,
+            page_size: self.page_size,
+        }
+    }
+}
+
+/// Bounded `?page=&page_size=` (`page <= 10_000`, `page_size <= 50`, default `20`)
+/// for authenticated owner collection endpoints (`/api/v1/me/certificates`, `/api/v1/me/recaps`).
+#[derive(Debug, Clone, Copy, Deserialize, Validate)]
+pub struct MeCollectionPageParams {
+    #[serde(default = "default_page", deserialize_with = "lenient_u64")]
+    #[validate(range(min = 1, max = 10_000, message = "page must be between 1 and 10000."))]
+    pub page: u64,
+    #[serde(
+        default = "default_me_collection_page_size",
+        deserialize_with = "lenient_u64"
+    )]
+    #[validate(range(min = 1, max = 50, message = "page_size must be between 1 and 50."))]
+    pub page_size: u64,
+}
+
+impl Default for MeCollectionPageParams {
+    fn default() -> Self {
+        Self {
+            page: default_page(),
+            page_size: default_me_collection_page_size(),
+        }
+    }
+}
+
+impl MeCollectionPageParams {
     #[must_use]
     pub const fn to_page_params(self) -> PageParams {
         PageParams {

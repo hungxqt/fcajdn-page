@@ -5,11 +5,16 @@
 //! `events FOR SHARE` -> `event_participations FOR UPDATE` -> `users FOR SHARE` ->
 //! leaf `event_certificates` `INSERT ... ON CONFLICT DO NOTHING`.
 
-use std::str::FromStr;
+use std::{
+    collections::{HashMap, HashSet},
+    str::FromStr,
+};
 
-use loco_rs::app::AppContext;
+use loco_rs::{
+    app::AppContext, controller::views::pagination::PagerMeta, model::query::PageResponse,
+};
 use rand::{rngs::OsRng, TryRngCore};
-use sea_orm::{entity::prelude::*, DbBackend, QuerySelect, Statement};
+use sea_orm::{entity::prelude::*, DbBackend, QueryOrder, QuerySelect, Statement};
 use uuid::Uuid;
 
 pub use super::_entities::event_certificates::{ActiveModel, Column, Entity, Model};
@@ -179,7 +184,155 @@ pub struct PublicCertificateRecord {
     pub event: events::Model,
 }
 
+/// Output row of [`Model::list_for_owner`] (`P1-F02`).
+#[derive(Debug, Clone)]
+pub struct CertificateOwnerRecord {
+    pub certificate: Model,
+    pub participation_pid: Uuid,
+    pub event: events::Model,
+}
+
 impl Model {
+    async fn find_existing_for_owner_tx<C: ConnectionTrait>(
+        db: &C,
+        participation_id: i64,
+        event_id: i64,
+        user_id: i64,
+        role_kind: CertificateRoleKind,
+    ) -> Result<Option<(Model, Option<Uuid>)>, AppError> {
+        if let Some(existing) = Entity::find()
+            .filter(Column::ParticipationId.eq(participation_id))
+            .one(db)
+            .await?
+        {
+            return Ok(Some((existing, None)));
+        }
+        let Some(existing) = Entity::find()
+            .filter(Column::EventId.eq(event_id))
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::RoleKind.eq(role_kind.as_str()))
+            .one(db)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let linked_pid = event_participations::Entity::find_by_id(existing.participation_id)
+            .one(db)
+            .await?
+            .map(|p| p.pid);
+        Ok(Some((existing, linked_pid)))
+    }
+
+    /// List paginated certificates owned by `actor` (`BL-06`), ordered newest-first
+    /// (`issued_at DESC, id DESC`), with optional `role_kind` and `event_pid` filters.
+    pub async fn list_for_owner<C: ConnectionTrait>(
+        db: &C,
+        actor: &crate::authz::Actor,
+        role_kind: Option<CertificateRoleKind>,
+        event_pid: Option<Uuid>,
+        page: crate::extractors::listing::PageParams,
+    ) -> Result<PageResponse<CertificateOwnerRecord>, AppError> {
+        match actor.status {
+            AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+            AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+            AccountStatus::Active => {}
+        }
+
+        let resolved_event_id = match event_pid {
+            Some(pid) => {
+                let Some(event) = events::Entity::find()
+                    .filter(events::Column::Pid.eq(pid))
+                    .filter(events::Column::Status.ne("draft"))
+                    .one(db)
+                    .await?
+                else {
+                    return Ok(PageResponse {
+                        page: Vec::new(),
+                        meta: PagerMeta {
+                            page: page.page,
+                            page_size: page.page_size,
+                            total_pages: 0,
+                            total_items: 0,
+                        },
+                    });
+                };
+                Some(event.id)
+            }
+            None => None,
+        };
+
+        let mut select = Entity::find().filter(Column::UserId.eq(actor.id));
+        if let Some(rk) = role_kind {
+            select = select.filter(Column::RoleKind.eq(rk.as_str()));
+        }
+        if let Some(eid) = resolved_event_id {
+            select = select.filter(Column::EventId.eq(eid));
+        }
+
+        let ordered = select
+            .order_by_desc(Column::IssuedAt)
+            .order_by_desc(Column::Id);
+        let fetched = crate::services::fetch_page(db, ordered, &page).await?;
+        if fetched.page.is_empty() {
+            return Ok(PageResponse {
+                page: Vec::new(),
+                meta: fetched.meta,
+            });
+        }
+
+        let event_ids: Vec<i64> = fetched
+            .page
+            .iter()
+            .map(|c| c.event_id)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        let part_ids: Vec<i64> = fetched
+            .page
+            .iter()
+            .map(|c| c.participation_id)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+
+        let events_by_id: HashMap<i64, events::Model> = events::Entity::find()
+            .filter(events::Column::Id.is_in(event_ids))
+            .all(db)
+            .await?
+            .into_iter()
+            .map(|e| (e.id, e))
+            .collect();
+        let part_pids_by_id: HashMap<i64, Uuid> = event_participations::Entity::find()
+            .filter(event_participations::Column::Id.is_in(part_ids))
+            .all(db)
+            .await?
+            .into_iter()
+            .map(|p| (p.id, p.pid))
+            .collect();
+
+        let mut records = Vec::with_capacity(fetched.page.len());
+        for cert in fetched.page {
+            let event = events_by_id
+                .get(&cert.event_id)
+                .cloned()
+                .ok_or_else(|| AppError::Internal("certificate references missing event".into()))?;
+            let participation_pid =
+                *part_pids_by_id.get(&cert.participation_id).ok_or_else(|| {
+                    AppError::Internal("certificate references missing participation".into())
+                })?;
+            records.push(CertificateOwnerRecord {
+                certificate: cert,
+                participation_pid,
+                event,
+            });
+        }
+
+        Ok(PageResponse {
+            page: records,
+            meta: fetched.meta,
+        })
+    }
+
     /// Idempotently mint (`201 Created`) or return (`200 OK`) the owner's immutable certificate for
     /// `participation_pid_raw` (`API-130`, `BL-06`).
     pub async fn mint_or_get_for_owner(
@@ -334,16 +487,16 @@ impl Model {
             return Err(AppError::Forbidden);
         }
 
-        // Fast idempotency check while holding part FOR UPDATE.
-        if let Some(existing) = Entity::find()
-            .filter(Column::ParticipationId.eq(part.id))
-            .one(&tx)
-            .await?
+        // Fast idempotency check while holding part FOR UPDATE. Checks both `participation_id`
+        // and dual-role speaker/co_speaker uniqueness on `(event_id, user_id, role_kind)`.
+        if let Some((existing, linked_pid)) =
+            Self::find_existing_for_owner_tx(&tx, part.id, event.id, part.user_id, role_kind)
+                .await?
         {
             tx.commit().await?;
             return Ok(CertificateMintOutcome {
                 certificate: existing,
-                participation_pid: part.pid,
+                participation_pid: linked_pid.unwrap_or(part.pid),
                 event,
                 created: false,
             });
@@ -390,16 +543,15 @@ impl Model {
                 break;
             }
 
-            // Concurrent insert race on (participation_id) or (event_id, user_id)?
-            if let Some(existing) = Entity::find()
-                .filter(Column::ParticipationId.eq(part.id))
-                .one(&tx)
-                .await?
+            // Concurrent insert race on (participation_id) or (event_id, user_id, role_kind)?
+            if let Some((existing, linked_pid)) =
+                Self::find_existing_for_owner_tx(&tx, part.id, event.id, part.user_id, role_kind)
+                    .await?
             {
                 tx.commit().await?;
                 return Ok(CertificateMintOutcome {
                     certificate: existing,
-                    participation_pid: part.pid,
+                    participation_pid: linked_pid.unwrap_or(part.pid),
                     event,
                     created: false,
                 });

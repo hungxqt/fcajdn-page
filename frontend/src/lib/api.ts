@@ -105,6 +105,7 @@ import type {
   MyBadgesResponse,
   MyCalendarFeedView,
   MyCoSpeakerInvitationView,
+  MyEventRecapSummaryView,
   PasskeyAuthenticationOptionsResponse,
   PasskeyRegistrationOptionsResponse,
   PasskeyView,
@@ -1651,6 +1652,31 @@ export function issueMyCertificate(
   );
 }
 
+export interface ListMyCertificatesParams {
+  role_kind?: 'attendee' | 'speaker';
+  event_id?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export function listMyCertificates(
+  params?: ListMyCertificatesParams,
+  signal?: AbortSignal,
+): Promise<ListResponse<CertificateOwnerView>> {
+  return apiFetch<ListResponse<CertificateOwnerView>>('/api/v1/me/certificates', {
+    method: 'GET',
+    query: params
+      ? {
+          role_kind: params.role_kind,
+          event_id: params.event_id,
+          page: params.page,
+          page_size: params.page_size,
+        }
+      : undefined,
+    signal,
+  });
+}
+
 export function verifyPublicCertificate(
   certificateCode: string,
   signal?: AbortSignal,
@@ -2244,6 +2270,22 @@ export function generateMyEventRecap(eventId: string): Promise<UserEventRecapVie
     `/api/v1/events/${encodeURIComponent(eventId)}/me/recap`,
     { method: 'POST', retryOnTransient: false },
   );
+}
+
+export function listMyRecaps(
+  params?: { page?: number; page_size?: number },
+  signal?: AbortSignal,
+): Promise<ListResponse<MyEventRecapSummaryView>> {
+  return apiFetch<ListResponse<MyEventRecapSummaryView>>('/api/v1/me/recaps', {
+    method: 'GET',
+    query: params
+      ? {
+          page: params.page,
+          page_size: params.page_size,
+        }
+      : undefined,
+    signal,
+  });
 }
 
 export function getMyUiHints(signal?: AbortSignal): Promise<UiHintsResponse> {

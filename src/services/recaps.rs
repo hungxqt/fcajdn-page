@@ -1,20 +1,29 @@
 //! Personalized post-event recap generator service (`Finding 46`).
 
-use loco_rs::app::AppContext;
-use sea_orm::{ColumnTrait, DbBackend, EntityTrait, FromQueryResult, QueryFilter, Statement};
+use chrono::{DateTime, FixedOffset};
+use loco_rs::{
+    app::AppContext, controller::views::pagination::PagerMeta, model::query::PageResponse,
+};
+use sea_orm::{
+    ColumnTrait, DbBackend, EntityTrait, FromQueryResult, QueryFilter, Statement,
+};
 use uuid::Uuid;
 
 use crate::{
     authz::{AccountStatus, Actor},
     errors::AppError,
+    extractors::listing::PageParams,
     models::{
         _entities::{event_check_ins, event_feedbacks, event_participations},
         events::{self, EventStatus},
         user_event_recaps as recap_model,
     },
     views::{
-        common::rfc3339,
-        recaps::{EventRecapSummary, RecapBadgeItemView, RecapTalkItemView, UserEventRecapView},
+        common::{rfc3339, ListResponse},
+        recaps::{
+            EventRecapSummary, MyEventRecapSummaryView, RecapBadgeItemView, RecapTalkItemView,
+            UserEventRecapView,
+        },
     },
 };
 
@@ -201,7 +210,7 @@ pub async fn generate_my_recap(
                AND ep.participation_type = 'speaker'
                AND ep.status = 'approved') AS total_sessions,
            (SELECT COUNT(*) FROM event_check_ins WHERE event_id = $1::bigint) AS total_checked_in,
-           (SELECT certificate_code FROM event_certificates WHERE event_id = $1::bigint AND user_id = $2::bigint LIMIT 1) AS cert_code",
+           (SELECT certificate_code FROM event_certificates WHERE event_id = $1::bigint AND user_id = $2::bigint ORDER BY issued_at DESC, id DESC LIMIT 1) AS cert_code",
         vec![event.id.into(), actor.id.into()],
     ))
     .one(&ctx.db)
@@ -258,4 +267,124 @@ pub async fn generate_my_recap(
     let saved =
         recap_model::Model::upsert_snapshot(&ctx.db, event.id, actor.id, summary_json).await?;
     build_view(saved, event.pid, event.title)
+}
+
+/// Paginated owner-scoped list of generated post-event recaps (`GET /api/v1/me/recaps`),
+/// excluding `draft` events and ordered by `events.starts_at DESC, user_event_recaps.id DESC`.
+pub async fn list_my_recaps(
+    ctx: &AppContext,
+    actor: &Actor,
+    page: PageParams,
+) -> Result<ListResponse<MyEventRecapSummaryView>, AppError> {
+    match actor.status {
+        AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+        AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+        AccountStatus::Active => {}
+    }
+
+    #[derive(Debug, FromQueryResult)]
+    struct CountRow {
+        total: i64,
+    }
+
+    let total_row = CountRow::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT COUNT(*)::bigint AS total
+           FROM user_event_recaps r
+           JOIN events e ON e.id = r.event_id
+          WHERE r.user_id = $1::bigint
+            AND e.status <> 'draft'",
+        vec![actor.id.into()],
+    ))
+    .one(&ctx.db)
+    .await?;
+
+    let total_items = total_row
+        .and_then(|r| u64::try_from(r.total).ok())
+        .unwrap_or(0);
+    let total_pages = if total_items == 0 {
+        0
+    } else {
+        total_items.div_ceil(page.page_size)
+    };
+    let offset_u64 = page.page.saturating_sub(1).saturating_mul(page.page_size);
+    let limit_i64 = i64::try_from(page.page_size).unwrap_or(50);
+    let offset_i64 = i64::try_from(offset_u64).unwrap_or(i64::MAX);
+
+    if total_items == 0 || offset_u64 >= total_items {
+        return Ok(ListResponse::from_page(
+            PageResponse {
+                page: Vec::<MyEventRecapSummaryView>::new(),
+                meta: PagerMeta {
+                    page: page.page,
+                    page_size: page.page_size,
+                    total_pages,
+                    total_items,
+                },
+            },
+            |v| v,
+        ));
+    }
+
+    #[derive(Debug, FromQueryResult)]
+    struct MyRecapRow {
+        recap_pid: Uuid,
+        generated_at: DateTime<FixedOffset>,
+        summary_json: serde_json::Value,
+        event_pid: Uuid,
+        event_title: String,
+        event_starts_at: DateTime<FixedOffset>,
+        event_ends_at: DateTime<FixedOffset>,
+        event_timezone: String,
+    }
+
+    let rows = MyRecapRow::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT r.pid AS recap_pid,
+                r.generated_at,
+                r.summary_json,
+                e.pid AS event_pid,
+                e.title AS event_title,
+                e.starts_at AS event_starts_at,
+                e.ends_at AS event_ends_at,
+                e.timezone AS event_timezone
+           FROM user_event_recaps r
+           JOIN events e ON e.id = r.event_id
+          WHERE r.user_id = $1::bigint
+            AND e.status <> 'draft'
+          ORDER BY e.starts_at DESC, r.id DESC
+          LIMIT $2::bigint OFFSET $3::bigint",
+        vec![actor.id.into(), limit_i64.into(), offset_i64.into()],
+    ))
+    .all(&ctx.db)
+    .await?;
+
+    let mut items = Vec::with_capacity(rows.len());
+    for row in rows {
+        let summary: EventRecapSummary = serde_json::from_value(row.summary_json)
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        items.push(MyEventRecapSummaryView {
+            id: row.recap_pid,
+            event_id: row.event_pid,
+            event_title: row.event_title,
+            event_starts_at: rfc3339(row.event_starts_at),
+            event_ends_at: rfc3339(row.event_ends_at),
+            event_timezone: row.event_timezone,
+            generated_at: rfc3339(row.generated_at),
+            summary,
+        });
+    }
+
+    Ok(ListResponse::from_page(
+        PageResponse {
+            page: items,
+            meta: PagerMeta {
+                page: page.page,
+                page_size: page.page_size,
+                total_pages,
+                total_items,
+            },
+        },
+        |v| v,
+    ))
 }

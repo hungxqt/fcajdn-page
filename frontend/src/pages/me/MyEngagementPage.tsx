@@ -1,28 +1,66 @@
-import { useCallback, useEffect, useState, type ChangeEvent } from 'react';
-import { Award, Calendar, Check, Copy, Mic, RefreshCw, Sparkles, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import {
+  Award,
+  Calendar,
+  Check,
+  Copy,
+  Mic,
+  RefreshCw,
+  Share2,
+  Sparkles,
+  Trophy,
+  X,
+} from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AccountFrame } from '../../components/me/AccountFrame';
+import {
+  MyCertificatesPanel,
+  type CertificateRoleFilter,
+} from '../../components/me/MyCertificatesPanel';
+import { MyRecapsPanel } from '../../components/me/MyRecapsPanel';
+import { ShareCardDialog } from '../../components/share/ShareCardDialog';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Badge, Card } from '../../components/ui/Card';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { LoadingState } from '../../components/ui/Feedback';
+import { useAuth } from '../../context/AuthContext';
 import {
   acceptCoSpeakerInvitation,
   declineCoSpeakerInvitation,
   getMyBadges,
   getMyCalendarFeed,
+  listMyCertificates,
   listMyCoSpeakerInvitations,
+  listMyRecaps,
   rotateMyCalendarFeed,
 } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
+import type { ShareCardPayload } from '../../lib/shareCards';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { analyzeUploadedRehearsalAudio, type RehearsalAnalysisResult } from '../../lib/wasmAudio';
-import type { MyCalendarFeedView, MyCoSpeakerInvitationView, UserBadgeView } from '../../types/api';
+import type {
+  CertificateOwnerView,
+  MyCalendarFeedView,
+  MyCoSpeakerInvitationView,
+  MyEventRecapSummaryView,
+  PageMeta,
+  UserBadgeView,
+} from '../../types/api';
+
+interface DerivedMilestone {
+  slug: string;
+  label: string;
+  metricValue: string;
+  subtitle: string;
+  achieved: boolean;
+  achievedAt: string | null;
+}
 
 export function MyEngagementPage() {
   useDocumentTitle('Badges, invites & calendar feed');
+  const { user } = useAuth();
 
   const [invitations, setInvitations] = useState<MyCoSpeakerInvitationView[]>([]);
   const [badges, setBadges] = useState<UserBadgeView[]>([]);
@@ -36,6 +74,21 @@ export function MyEngagementPage() {
   const [rotateConfirmOpen, setRotateConfirmOpen] = useState(false);
   const [rotatingFeed, setRotatingFeed] = useState(false);
   const [copiedFeed, setCopiedFeed] = useState(false);
+
+  const [certificates, setCertificates] = useState<CertificateOwnerView[]>([]);
+  const [certMeta, setCertMeta] = useState<PageMeta | null>(null);
+  const [certPage, setCertPage] = useState(1);
+  const [certRoleFilter, setCertRoleFilter] = useState<CertificateRoleFilter>('all');
+  const [certsLoading, setCertsLoading] = useState(true);
+  const [certsError, setCertsError] = useState<string | null>(null);
+
+  const [recaps, setRecaps] = useState<MyEventRecapSummaryView[]>([]);
+  const [recapMeta, setRecapMeta] = useState<PageMeta | null>(null);
+  const [recapPage, setRecapPage] = useState(1);
+  const [recapsLoading, setRecapsLoading] = useState(true);
+  const [recapsError, setRecapsError] = useState<string | null>(null);
+
+  const [sharePayload, setSharePayload] = useState<ShareCardPayload | null>(null);
 
   const [audioBusy, setAudioBusy] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
@@ -66,6 +119,55 @@ export function MyEngagementPage() {
     }
   }, []);
 
+  const loadCertificates = useCallback(
+    async (signal?: AbortSignal) => {
+      await Promise.resolve();
+      if (signal?.aborted) return;
+      setCertsLoading(true);
+      setCertsError(null);
+      try {
+        const res = await listMyCertificates(
+          {
+            page: certPage,
+            page_size: 10,
+            role_kind: certRoleFilter === 'all' ? undefined : certRoleFilter,
+          },
+          signal,
+        );
+        setCertificates(Array.isArray(res?.data) ? res.data : []);
+        setCertMeta(res?.meta ?? null);
+      } catch (err) {
+        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          setCertsError(getFriendlyErrorMessage(err));
+        }
+      } finally {
+        if (!signal?.aborted) setCertsLoading(false);
+      }
+    },
+    [certPage, certRoleFilter],
+  );
+
+  const loadRecaps = useCallback(
+    async (signal?: AbortSignal) => {
+      await Promise.resolve();
+      if (signal?.aborted) return;
+      setRecapsLoading(true);
+      setRecapsError(null);
+      try {
+        const res = await listMyRecaps({ page: recapPage, page_size: 10 }, signal);
+        setRecaps(Array.isArray(res?.data) ? res.data : []);
+        setRecapMeta(res?.meta ?? null);
+      } catch (err) {
+        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          setRecapsError(getFriendlyErrorMessage(err));
+        }
+      } finally {
+        if (!signal?.aborted) setRecapsLoading(false);
+      }
+    },
+    [recapPage],
+  );
+
   useEffect(() => {
     const controller = new AbortController();
     void Promise.resolve().then(() => {
@@ -75,6 +177,89 @@ export function MyEngagementPage() {
     });
     return () => controller.abort();
   }, [loadAll]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        void loadCertificates(controller.signal);
+      }
+    });
+    return () => controller.abort();
+  }, [loadCertificates]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        void loadRecaps(controller.signal);
+      }
+    });
+    return () => controller.abort();
+  }, [loadRecaps]);
+
+  const milestones = useMemo<DerivedMilestone[]>(() => {
+    const badgeMap = new Map(badges.map((b) => [b.slug, b]));
+    const firstCheckIn = badgeMap.get('first-check-in');
+    const regularAttendee = badgeMap.get('regular-attendee');
+    const firstTalk = badgeMap.get('first-talk');
+    const coSpeakerCollab = badgeMap.get('co-speaker-collab');
+
+    const loadedAttendeeCerts = certificates.filter((c) => c.role_kind === 'attendee');
+    const loadedSpeakerCerts = certificates.filter((c) => c.role_kind === 'speaker');
+    const attendeeCount = Math.max(
+      loadedAttendeeCerts.length,
+      regularAttendee?.earned ? 3 : firstCheckIn?.earned ? 1 : 0,
+    );
+    const speakerCount = Math.max(
+      loadedSpeakerCerts.length,
+      firstTalk?.earned || coSpeakerCollab?.earned ? 1 : 0,
+    );
+    const recapsCount = recapMeta?.total_items ?? recaps.length;
+
+    return [
+      {
+        slug: '1st-meetup',
+        label: '1st Meetup Attended',
+        metricValue:
+          attendeeCount > 0
+            ? `${attendeeCount} meetup${attendeeCount === 1 ? '' : 's'}`
+            : '1 meetup',
+        subtitle: 'Checked in at an FCAJ Da Nang community meetup.',
+        achieved: attendeeCount >= 1 || recapsCount >= 1 || Boolean(firstCheckIn?.earned),
+        achievedAt: firstCheckIn?.awarded_at ?? loadedAttendeeCerts[0]?.issued_at ?? null,
+      },
+      {
+        slug: '3-meetups',
+        label: 'Regular Attendee (3+ Meetups)',
+        metricValue: `${Math.max(attendeeCount, 3)} meetups`,
+        subtitle: 'Consistent member across three or more FCAJ Da Nang events.',
+        achieved: attendeeCount >= 3 || Boolean(regularAttendee?.earned),
+        achievedAt: regularAttendee?.awarded_at ?? null,
+      },
+      {
+        slug: '5-meetups',
+        label: '5th Meetup Milestone',
+        metricValue: `${Math.max(attendeeCount, 5)} meetups`,
+        subtitle: 'Attended five FCAJ Da Nang meetups and labs.',
+        achieved: attendeeCount >= 5,
+        achievedAt: loadedAttendeeCerts[0]?.issued_at ?? null,
+      },
+      {
+        slug: 'first-talk',
+        label: 'Community Speaker',
+        metricValue: `${Math.max(speakerCount, 1)} talk${speakerCount === 1 ? '' : 's'}`,
+        subtitle: 'Shared cloud or AI engineering knowledge with the community.',
+        achieved:
+          speakerCount >= 1 || Boolean(firstTalk?.earned) || Boolean(coSpeakerCollab?.earned),
+        achievedAt:
+          firstTalk?.awarded_at ??
+          coSpeakerCollab?.awarded_at ??
+          loadedSpeakerCerts[0]?.issued_at ??
+          null,
+      },
+    ];
+  }, [badges, certificates, recaps.length, recapMeta]);
 
   const handleRespondInvite = async (id: string, accept: boolean) => {
     if (busyInviteId) return;
@@ -136,6 +321,55 @@ export function MyEngagementPage() {
     }
   };
 
+  const handleShareCertificate = (cert: CertificateOwnerView) => {
+    const verifyUrl = `/certificates/${encodeURIComponent(cert.certificate_code)}`;
+    if (cert.role_kind === 'speaker') {
+      setSharePayload({
+        type: 'speaker_certificate',
+        certificateCode: cert.certificate_code,
+        recipientName: cert.recipient_name,
+        eventId: cert.event_id,
+        eventTitle: cert.event_title,
+        topicTitle: cert.topic_title,
+        eventStartsAt: cert.event_starts_at,
+        eventEndsAt: cert.event_ends_at,
+        verifyUrl,
+      });
+    } else {
+      setSharePayload({
+        type: 'attendance_certificate',
+        certificateCode: cert.certificate_code,
+        recipientName: cert.recipient_name,
+        eventId: cert.event_id,
+        eventTitle: cert.event_title,
+        eventStartsAt: cert.event_starts_at,
+        eventEndsAt: cert.event_ends_at,
+        verifyUrl,
+      });
+    }
+  };
+
+  const handleShareRecap = (recap: MyEventRecapSummaryView) => {
+    setSharePayload({
+      type: 'event_recap',
+      eventId: recap.event_id,
+      eventTitle: recap.event_title,
+      eventStartsAt: recap.event_starts_at,
+      eventEndsAt: recap.event_ends_at,
+      recipientName: user?.name ?? null,
+      roleSummary: recap.summary.role_summary,
+      checkedIn: recap.summary.checked_in,
+      questionsAskedCount: recap.summary.questions_asked_count,
+      talks: recap.summary.talks.map((t) => ({ topicTitle: t.topic_title, role: t.role })),
+      badgesEarnedCount: recap.summary.badges_earned.length,
+      eventUrl: `/events/${encodeURIComponent(recap.event_id)}`,
+      certificateCode: recap.summary.certificate_code,
+      certificateVerifyUrl: recap.summary.certificate_code
+        ? `/certificates/${encodeURIComponent(recap.summary.certificate_code)}`
+        : null,
+    });
+  };
+
   return (
     <AccountFrame>
       <div className="ui-flex ui-flex-col ui-gap-6">
@@ -145,7 +379,8 @@ export function MyEngagementPage() {
               My community hub
             </h1>
             <p className="ui-m-0 mt-1 text-sm text-text-muted">
-              Manage co-speaker invitations, your personal .ics calendar subscription, achievement badges, and rehearsal checks.
+              Manage certificates, event recaps, milestones, achievement badges, co-speaker
+              invitations, and calendar subscriptions.
             </p>
           </div>
           <Button asChild variant="outline">
@@ -160,6 +395,152 @@ export function MyEngagementPage() {
           <LoadingState label="Loading your community hub..." />
         ) : (
           <>
+            {/* Earned Certificates Collection (`GET /api/v1/me/certificates`) */}
+            <MyCertificatesPanel
+              certificates={certificates}
+              meta={certMeta}
+              loading={certsLoading}
+              error={certsError}
+              roleFilter={certRoleFilter}
+              onRoleFilterChange={(role) => {
+                setCertRoleFilter(role);
+                setCertPage(1);
+              }}
+              onPageChange={setCertPage}
+              onShare={handleShareCertificate}
+              onRetry={() => void loadCertificates()}
+            />
+
+            {/* Generated Event Recaps Collection (`GET /api/v1/me/recaps`) */}
+            <MyRecapsPanel
+              recaps={recaps}
+              meta={recapMeta}
+              loading={recapsLoading}
+              error={recapsError}
+              onPageChange={setRecapPage}
+              onShare={handleShareRecap}
+              onRetry={() => void loadRecaps()}
+            />
+
+            {/* Derived Community Milestones */}
+            <Card data-slot="my-milestones-panel">
+              <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 mb-4">
+                <div>
+                  <h2 className="section-title m-0 flex items-center gap-2">
+                    <Trophy className="size-5" aria-hidden="true" />
+                    Community milestones
+                  </h2>
+                  <p className="ui-m-0 mt-1 text-sm text-text-muted">
+                    Share your attendance and speaking milestones across FCAJ Da Nang events.
+                  </p>
+                </div>
+                <Badge tone="ink">
+                  {milestones.filter((m) => m.achieved).length} / {milestones.length} unlocked
+                </Badge>
+              </div>
+              <div className="grid grid-cols-1 ui-gap-3 sm:grid-cols-2">
+                {milestones.map((ms) => (
+                  <div
+                    key={ms.slug}
+                    className={
+                      ms.achieved
+                        ? 'rounded-md border border-solid border-border-default bg-surface-base p-4 ui-flex ui-flex-col ui-justify-between ui-gap-3'
+                        : 'rounded-md border border-solid border-border-hairline bg-surface-muted p-4 ui-flex ui-flex-col ui-justify-between ui-gap-3'
+                    }
+                  >
+                    <div>
+                      <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
+                        <strong className="text-text-strong">{ms.label}</strong>
+                        <Badge tone={ms.achieved ? 'ink' : 'outline'}>
+                          {ms.achieved ? ms.metricValue : 'Locked'}
+                        </Badge>
+                      </div>
+                      <p className="ui-m-0 mt-1.5 text-xs text-text-muted">{ms.subtitle}</p>
+                    </div>
+                    {ms.achieved ? (
+                      <div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setSharePayload({
+                              type: 'community_milestone',
+                              milestoneSlug: ms.slug,
+                              milestoneLabel: ms.label,
+                              metricValue: ms.metricValue,
+                              recipientName: user?.name ?? null,
+                              achievedAt: ms.achievedAt,
+                              subtitle: ms.subtitle,
+                              profileUrl: '/me/engagement',
+                            })
+                          }
+                        >
+                          <Share2 className="size-3.5" aria-hidden="true" />
+                          Share card
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            </Card>
+
+            {/* Gamified Achievement Badges */}
+            <Card>
+              <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 mb-4">
+                <h2 className="section-title m-0 flex items-center gap-2">
+                  <Award className="size-5" aria-hidden="true" />
+                  Achievement badges
+                </h2>
+                <Badge tone="ink">
+                  {earnedCount} / {totalBadges} earned
+                </Badge>
+              </div>
+              <div className="grid grid-cols-1 ui-gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {badges.map((badge) => (
+                  <ui-card key={badge.id} variant={badge.earned ? 'highlight' : 'muted'}>
+                    <div className="ui-flex ui-items-center ui-justify-between ui-gap-2">
+                      <strong className="text-text-strong">{badge.name}</strong>
+                      <Badge tone={badge.earned ? 'ink' : 'outline'}>
+                        {badge.earned ? 'Earned' : 'Locked'}
+                      </Badge>
+                    </div>
+                    <p className="ui-m-0 mt-2 text-xs text-text-muted">{badge.description}</p>
+                    {badge.awarded_at ? (
+                      <p className="ui-m-0 mt-2 text-xs text-text-subtle tabular-nums">
+                        Earned {formatEventDateTime(badge.awarded_at)}
+                      </p>
+                    ) : null}
+                    {badge.earned ? (
+                      <div className="mt-3">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setSharePayload({
+                              type: 'earned_badge',
+                              badgeSlug: badge.slug,
+                              badgeName: badge.name,
+                              badgeDescription: badge.description,
+                              iconKey: badge.icon_key,
+                              recipientName: user?.name ?? null,
+                              awardedAt: badge.awarded_at,
+                              profileUrl: '/me/engagement',
+                            })
+                          }
+                        >
+                          <Share2 className="size-3.5" aria-hidden="true" />
+                          Share card
+                        </Button>
+                      </div>
+                    ) : null}
+                  </ui-card>
+                ))}
+              </div>
+            </Card>
+
             {/* Co-speaker invitations */}
             <Card>
               <h2 className="section-title mb-2 flex items-center gap-2">
@@ -257,37 +638,6 @@ export function MyEngagementPage() {
               )}
             </Card>
 
-            {/* Gamified Achievement Badges */}
-            <Card>
-              <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 mb-4">
-                <h2 className="section-title m-0 flex items-center gap-2">
-                  <Award className="size-5" aria-hidden="true" />
-                  Achievement badges
-                </h2>
-                <Badge tone="ink">
-                  {earnedCount} / {totalBadges} earned
-                </Badge>
-              </div>
-              <div className="grid grid-cols-1 ui-gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {badges.map((badge) => (
-                  <ui-card key={badge.id} variant={badge.earned ? 'highlight' : 'muted'}>
-                    <div className="ui-flex ui-items-center ui-justify-between ui-gap-2">
-                      <strong className="text-text-strong">{badge.name}</strong>
-                      <Badge tone={badge.earned ? 'ink' : 'outline'}>
-                        {badge.earned ? 'Earned' : 'Locked'}
-                      </Badge>
-                    </div>
-                    <p className="ui-m-0 mt-2 text-xs text-text-muted">{badge.description}</p>
-                    {badge.awarded_at ? (
-                      <p className="ui-m-0 mt-2 text-xs text-text-subtle tabular-nums">
-                        Earned {formatEventDateTime(badge.awarded_at)}
-                      </p>
-                    ) : null}
-                  </ui-card>
-                ))}
-              </div>
-            </Card>
-
             {/* Offline Speaker Rehearsal Monitor */}
             <Card>
               <h2 className="section-title mb-1 flex items-center gap-2">
@@ -319,6 +669,12 @@ export function MyEngagementPage() {
           busy={rotatingFeed}
           onConfirm={() => void handleRotateFeed()}
           onCancel={() => setRotateConfirmOpen(false)}
+        />
+
+        <ShareCardDialog
+          open={sharePayload !== null}
+          onClose={() => setSharePayload(null)}
+          payload={sharePayload}
         />
       </div>
     </AccountFrame>
