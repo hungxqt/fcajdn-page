@@ -10,6 +10,7 @@ import { AdminEventLifecycleModals } from "../../../components/admin/AdminEventL
 import { AdminEventNotificationsTab } from "../../../components/admin/AdminEventNotificationsTab";
 import { AdminEventLiveOpsTab } from "../../../components/admin/AdminEventLiveOpsTab";
 import { AdminEventLuckyDrawTab } from "../../../components/admin/AdminEventLuckyDrawTab";
+import { AdminEventPhotosTab } from "../../../components/admin/AdminEventPhotosTab";
 import { AdminEventRecapTab } from "../../../components/admin/AdminEventRecapTab";
 import { AdminEventStaffTab } from "../../../components/admin/AdminEventStaffTab";
 import { AdminEventSubmissionsTab } from "../../../components/admin/AdminEventSubmissionsTab";
@@ -98,6 +99,9 @@ export function AdminEventDetailView({
     ["notifications", "Email notifications"],
     ["feedback", "Feedback"],
     ["recap", "Recap & recording"],
+    ...(model.user?.role === "admin" || event.viewer?.staff_role === "co_organizer"
+      ? ([["photos", "Photos"] as const])
+      : []),
     ["live", "Live Q&A & map"],
     ["lucky-draw", "Lucky Draw"],
     ["intake", "Intake questions"],
@@ -328,6 +332,10 @@ export function AdminEventDetailView({
         ) : null}
         {activeTab === "recap" ? (
           <AdminEventRecapTab key={event.id} event={event} onUpdated={() => void loadEvent()} />
+        ) : null}
+        {activeTab === "photos" &&
+        (model.user?.role === "admin" || event.viewer?.staff_role === "co_organizer") ? (
+          <AdminEventPhotosTab key={event.id} event={event} />
         ) : null}
         {activeTab === "live" ? (
           <AdminEventLiveOpsTab

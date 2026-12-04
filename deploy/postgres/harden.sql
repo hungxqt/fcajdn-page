@@ -147,6 +147,14 @@ GRANT USAGE, SELECT ON SEQUENCE oauth_transactions_id_seq TO app_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON user_step_up_proofs TO app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE user_step_up_proofs_id_seq TO app_runtime;
 
+GRANT SELECT, INSERT, UPDATE ON event_photo_albums, event_photos, event_photo_takedown_requests TO app_runtime;
+REVOKE DELETE ON event_photo_albums, event_photos, event_photo_takedown_requests FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE
+  event_photo_albums_id_seq,
+  event_photos_id_seq,
+  event_photo_takedown_requests_id_seq
+TO app_runtime;
+
 GRANT SELECT, INSERT, UPDATE ON event_lucky_draw_prizes, event_lucky_draw_winners TO app_runtime;
 REVOKE DELETE ON event_lucky_draw_prizes, event_lucky_draw_winners FROM app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE event_lucky_draw_prizes_id_seq TO app_runtime;

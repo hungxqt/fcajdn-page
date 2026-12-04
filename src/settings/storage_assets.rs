@@ -425,3 +425,177 @@ impl AvatarsSettings {
         Ok(())
     }
 }
+
+pub const EVENT_PHOTO_MAX_SIZE_BYTES_CAP: usize = 12 * 1024 * 1024;
+pub const EVENT_PHOTO_MAX_BODY_BYTES_CAP: usize = 12 * 1024 * 1024 + 64 * 1024;
+pub const EVENT_PHOTO_MAX_DIMENSION_CAP: u32 = 12_000;
+pub const EVENT_PHOTO_MAX_PIXELS_CAP: u64 = 48_000_000;
+pub const EVENT_PHOTO_DECODE_MEMORY_CAP: u64 = 256 * 1024 * 1024;
+pub const EVENT_PHOTO_OBJECT_PREFIX: &str = "event-photos/";
+
+/// Event photo gallery pipeline & storage bounds (`settings.event_photos`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct EventPhotosSettings {
+    pub enabled: bool,
+    pub max_size_bytes: usize,
+    pub max_body_bytes: usize,
+    pub max_photos_per_event: usize,
+    pub min_dimension: u32,
+    pub max_dimension: u32,
+    pub max_pixels: u64,
+    pub thumb_max_dimension: u32,
+    pub full_max_dimension: u32,
+    pub decode_memory_bytes: u64,
+    pub decode_concurrency: usize,
+    pub storage_timeout_seconds: u64,
+    pub pending_ttl_seconds: u64,
+    pub purge_grace_seconds: u64,
+    pub handler_budget_ms: u64,
+    pub cleanup_batch_size: u64,
+    pub object_prefix: String,
+}
+
+impl Default for EventPhotosSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_size_bytes: 10_485_760,
+            max_body_bytes: 10_551_296,
+            max_photos_per_event: 100,
+            min_dimension: 200,
+            max_dimension: 8_192,
+            max_pixels: 33_554_432,
+            thumb_max_dimension: 640,
+            full_max_dimension: 1_920,
+            decode_memory_bytes: 201_326_592,
+            decode_concurrency: 2,
+            storage_timeout_seconds: 15,
+            pending_ttl_seconds: 300,
+            purge_grace_seconds: 3_600,
+            handler_budget_ms: 14_000,
+            cleanup_batch_size: 100,
+            object_prefix: EVENT_PHOTO_OBJECT_PREFIX.to_string(),
+        }
+    }
+}
+
+impl EventPhotosSettings {
+    /// Validate `settings.event_photos` bounds.
+    ///
+    /// # Errors
+    /// A message containing `settings.event_photos.<key>` for the offending field.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if !(1..=EVENT_PHOTO_MAX_SIZE_BYTES_CAP).contains(&self.max_size_bytes) {
+            return Err(format!(
+                "settings.event_photos.max_size_bytes must be between 1 and {EVENT_PHOTO_MAX_SIZE_BYTES_CAP}"
+            ));
+        }
+        if self.max_body_bytes <= self.max_size_bytes
+            || self.max_body_bytes > EVENT_PHOTO_MAX_BODY_BYTES_CAP
+        {
+            return Err(format!(
+                "settings.event_photos.max_body_bytes must be between {} and {EVENT_PHOTO_MAX_BODY_BYTES_CAP}",
+                self.max_size_bytes + 1
+            ));
+        }
+        if !(1..=500).contains(&self.max_photos_per_event) {
+            return Err(
+                "settings.event_photos.max_photos_per_event must be between 1 and 500".to_string(),
+            );
+        }
+        if self.min_dimension < AVATAR_MIN_DIMENSION_FLOOR {
+            return Err(format!(
+                "settings.event_photos.min_dimension must be at least {AVATAR_MIN_DIMENSION_FLOOR}"
+            ));
+        }
+        if self.max_dimension < self.min_dimension
+            || self.max_dimension > EVENT_PHOTO_MAX_DIMENSION_CAP
+        {
+            return Err(format!(
+                "settings.event_photos.max_dimension must be between min_dimension and {EVENT_PHOTO_MAX_DIMENSION_CAP}"
+            ));
+        }
+        let min_pixels = u64::from(self.min_dimension).saturating_mul(u64::from(self.min_dimension));
+        if self.max_pixels < min_pixels || self.max_pixels > EVENT_PHOTO_MAX_PIXELS_CAP {
+            return Err(format!(
+                "settings.event_photos.max_pixels must be between {min_pixels} and {EVENT_PHOTO_MAX_PIXELS_CAP}"
+            ));
+        }
+        if !(self.min_dimension..=1280).contains(&self.thumb_max_dimension) {
+            return Err(
+                "settings.event_photos.thumb_max_dimension must be between min_dimension and 1280"
+                    .to_string(),
+            );
+        }
+        if self.full_max_dimension < self.thumb_max_dimension || self.full_max_dimension > 4096 {
+            return Err(
+                "settings.event_photos.full_max_dimension must be between thumb_max_dimension and 4096"
+                    .to_string(),
+            );
+        }
+        if !(1..=EVENT_PHOTO_DECODE_MEMORY_CAP).contains(&self.decode_memory_bytes) {
+            return Err(format!(
+                "settings.event_photos.decode_memory_bytes must be between 1 and {EVENT_PHOTO_DECODE_MEMORY_CAP}"
+            ));
+        }
+        if !(1..=8).contains(&self.decode_concurrency) {
+            return Err(
+                "settings.event_photos.decode_concurrency must be between 1 and 8".to_string(),
+            );
+        }
+        if !(1..=120).contains(&self.storage_timeout_seconds) {
+            return Err(
+                "settings.event_photos.storage_timeout_seconds must be between 1 and 120"
+                    .to_string(),
+            );
+        }
+        if !(30..=86_400).contains(&self.pending_ttl_seconds) {
+            return Err(
+                "settings.event_photos.pending_ttl_seconds must be between 30 and 86400".to_string(),
+            );
+        }
+        if self.purge_grace_seconds > 7 * 86_400 {
+            return Err(
+                "settings.event_photos.purge_grace_seconds must be at most 604800".to_string(),
+            );
+        }
+        if !(1_000..=60_000).contains(&self.handler_budget_ms) {
+            return Err(
+                "settings.event_photos.handler_budget_ms must be between 1000 and 60000".to_string(),
+            );
+        }
+        if !(1..=1_000).contains(&self.cleanup_batch_size) {
+            return Err(
+                "settings.event_photos.cleanup_batch_size must be between 1 and 1000".to_string(),
+            );
+        }
+        if self.object_prefix != EVENT_PHOTO_OBJECT_PREFIX {
+            return Err(format!(
+                "settings.event_photos.object_prefix must be exactly '{EVENT_PHOTO_OBJECT_PREFIX}'"
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_photos_settings_default_validates() {
+        assert!(EventPhotosSettings::default().validate().is_ok());
+    }
+
+    #[test]
+    fn event_photos_settings_rejects_bad_prefix_and_dimensions() {
+        let mut s = EventPhotosSettings::default();
+        s.object_prefix = "avatars/".to_string();
+        assert!(s.validate().is_err());
+
+        let mut s2 = EventPhotosSettings::default();
+        s2.full_max_dimension = s2.thumb_max_dimension - 1;
+        assert!(s2.validate().is_err());
+    }
+}

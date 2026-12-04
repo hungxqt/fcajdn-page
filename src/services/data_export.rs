@@ -72,6 +72,8 @@ pub struct PersonalDataExportView {
     pub event_recaps: Vec<Value>,
     #[ts(type = "Array<Record<string, unknown>>")]
     pub lucky_draw_wins: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub photo_takedown_requests: Vec<Value>,
     pub notification_preferences: Vec<ExportNotificationPreferenceView>,
     pub active_sessions: Vec<ActiveSessionView>,
     pub passkeys: Vec<PasskeyView>,
@@ -386,6 +388,28 @@ pub async fn export_personal_data(
     )
     .await?;
 
+    let photo_takedown_requests = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'id', r.pid,
+           'event_id', e.pid,
+           'event_title', e.title,
+           'photo_id', p.pid,
+           'reason', r.reason,
+           'status', r.status,
+           'resolution_note', r.resolution_note,
+           'resolved_at', r.resolved_at,
+           'created_at', r.created_at
+         ) AS item
+         FROM event_photo_takedown_requests r
+         JOIN events e ON e.id = r.event_id
+         JOIN event_photos p ON p.id = r.photo_id
+         WHERE r.requester_user_id = $1
+         ORDER BY r.created_at DESC, r.id DESC",
+        user.id,
+    )
+    .await?;
+
     let pref_rows = ctx
         .db
         .query_all_raw(Statement::from_sql_and_values(
@@ -471,6 +495,7 @@ pub async fn export_personal_data(
         badges,
         event_recaps,
         lucky_draw_wins,
+        photo_takedown_requests,
         notification_preferences: pref_views,
         active_sessions,
         passkeys,

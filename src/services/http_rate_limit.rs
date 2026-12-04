@@ -57,6 +57,8 @@ pub enum RateLimitScope {
     StepUpIp,
     LuckyDrawMutate,
     RsvpReconfirmIp,
+    EventPhotoUpload,
+    PhotoTakedownCreate,
 }
 
 impl RateLimitScope {
@@ -87,6 +89,8 @@ impl RateLimitScope {
             Self::StepUpIp => "step_up_ip",
             Self::LuckyDrawMutate => "lucky_draw_mutate",
             Self::RsvpReconfirmIp => "rsvp_reconfirm_ip",
+            Self::EventPhotoUpload => "event_photo_upload",
+            Self::PhotoTakedownCreate => "photo_takedown_create",
         }
     }
 
@@ -116,6 +120,8 @@ impl RateLimitScope {
             Self::StepUpIp => settings.step_up_ip,
             Self::LuckyDrawMutate => settings.lucky_draw_mutate,
             Self::RsvpReconfirmIp => settings.rsvp_reconfirm_ip,
+            Self::EventPhotoUpload => settings.event_photo_upload,
+            Self::PhotoTakedownCreate => settings.photo_takedown_create,
         }
     }
 }

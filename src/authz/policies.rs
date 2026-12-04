@@ -3,7 +3,12 @@
 //! `RequireAdmin` / `CurrentUser`.
 
 use super::{AccountStatus, Actor, EventStaffRole, Role};
-use crate::models::{event_announcements::AnnouncementAudience, events::EventStatus};
+use crate::models::{
+    event_announcements::AnnouncementAudience,
+    event_photo_albums::AlbumVisibility,
+    event_photos::PhotoStatus,
+    events::EventStatus,
+};
 
 /// Suspend/reactivate: an admin acting on someone else, never on an admin or on themselves.
 #[must_use]
@@ -687,6 +692,112 @@ pub fn can_issue_certificate(
         ("speaker" | "co_speaker", "approved") => true,
         _ => false,
     }
+}
+
+/// Managing an event's photo gallery (upload, curate metadata, reorder, retire, album visibility,
+/// and resolve takedowns): active global `Admin` on any event, or active email-verified
+/// `co_organizer` on a non-draft event. `check_in_staff` and unverified users are denied.
+#[must_use]
+pub fn can_manage_event_photos(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+    event_status: EventStatus,
+) -> bool {
+    if actor.status != AccountStatus::Active {
+        return false;
+    }
+    if actor.role == Role::Admin {
+        return true;
+    }
+    if event_status == EventStatus::Draft {
+        return false;
+    }
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
+/// Viewing an event's photo album and streaming active photo variants (`GET /photos`,
+/// `GET /photos/{photo_id}/{variant}`):
+/// - Draft events: active global `Admin` only (`404` otherwise).
+/// - `hidden` album (non-draft): organizers (`Admin` or verified `co_organizer`).
+/// - `participants_only` album (non-draft): eligible event participant, assigned staff
+///   (`check_in_staff` / `co_organizer`), or `Admin`.
+/// - `public` album (non-draft): any viewer.
+#[must_use]
+pub fn can_view_event_photo_album(
+    viewer: Option<&Actor>,
+    viewer_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+    event_status: EventStatus,
+    visibility: AlbumVisibility,
+    is_eligible_participant: bool,
+) -> bool {
+    let is_active_admin =
+        viewer.is_some_and(|v| v.status == AccountStatus::Active && v.role == Role::Admin);
+    if is_active_admin {
+        return true;
+    }
+    if event_status == EventStatus::Draft {
+        return false;
+    }
+    match visibility {
+        AlbumVisibility::Public => true,
+        AlbumVisibility::ParticipantsOnly => {
+            let Some(v) = viewer else {
+                return false;
+            };
+            if v.status != AccountStatus::Active {
+                return false;
+            }
+            is_eligible_participant
+                || can_access_event_as_staff(
+                    v,
+                    viewer_email_verified,
+                    staff_role,
+                    EventStaffRole::CheckInStaff,
+                )
+        }
+        AlbumVisibility::Hidden => viewer.is_some_and(|v| {
+            can_manage_event_photos(v, viewer_email_verified, staff_role, event_status)
+        }),
+    }
+}
+
+/// Submitting a photo removal (takedown) request (`POST .../takedown-requests`):
+/// active verified participant (or assigned staff/admin) on an active photo inside a visible
+/// album. Non-participants on a `public` album cannot submit takedown requests.
+#[must_use]
+pub fn can_request_photo_takedown(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+    event_status: EventStatus,
+    visibility: AlbumVisibility,
+    photo_status: PhotoStatus,
+    is_eligible_participant: bool,
+) -> bool {
+    if actor.status != AccountStatus::Active || photo_status != PhotoStatus::Active {
+        return false;
+    }
+    if !can_view_event_photo_album(
+        Some(actor),
+        actor_email_verified,
+        staff_role,
+        event_status,
+        visibility,
+        is_eligible_participant,
+    ) {
+        return false;
+    }
+    if actor.role == Role::Admin {
+        return true;
+    }
+    actor_email_verified && (is_eligible_participant || staff_role.is_some())
 }
 
 #[cfg(test)]
@@ -1790,6 +1901,151 @@ mod tests {
             &suspended_member,
             true,
             Some(EventStaffRole::CoOrganizer)
+        ));
+    }
+
+    #[test]
+    fn event_photo_manage_and_view_matrix() {
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+        let user = actor(2, Role::User, AccountStatus::Active);
+        let suspended = actor(3, Role::User, AccountStatus::Suspended);
+
+        for status in EVENT_STATUSES {
+            assert!(can_manage_event_photos(&admin, false, None, status));
+            assert!(!can_manage_event_photos(&suspended, true, Some(EventStaffRole::CoOrganizer), status));
+            assert!(!can_manage_event_photos(&user, true, Some(EventStaffRole::CheckInStaff), status));
+            assert!(!can_manage_event_photos(&user, false, Some(EventStaffRole::CoOrganizer), status));
+            assert_eq!(
+                can_manage_event_photos(&user, true, Some(EventStaffRole::CoOrganizer), status),
+                status != EventStatus::Draft
+            );
+        }
+
+        for status in EVENT_STATUSES {
+            for vis in [
+                AlbumVisibility::Hidden,
+                AlbumVisibility::ParticipantsOnly,
+                AlbumVisibility::Public,
+            ] {
+                assert!(can_view_event_photo_album(
+                    Some(&admin),
+                    false,
+                    None,
+                    status,
+                    vis,
+                    false
+                ));
+                let non_draft = status != EventStatus::Draft;
+                assert_eq!(
+                    can_view_event_photo_album(None, false, None, status, vis, false),
+                    non_draft && vis == AlbumVisibility::Public
+                );
+                assert_eq!(
+                    can_view_event_photo_album(Some(&user), true, None, status, vis, false),
+                    non_draft && vis == AlbumVisibility::Public
+                );
+                assert_eq!(
+                    can_view_event_photo_album(Some(&user), true, None, status, vis, true),
+                    non_draft && matches!(vis, AlbumVisibility::Public | AlbumVisibility::ParticipantsOnly)
+                );
+                assert_eq!(
+                    can_view_event_photo_album(
+                        Some(&user),
+                        true,
+                        Some(EventStaffRole::CheckInStaff),
+                        status,
+                        vis,
+                        false
+                    ),
+                    non_draft && matches!(vis, AlbumVisibility::Public | AlbumVisibility::ParticipantsOnly)
+                );
+                assert_eq!(
+                    can_view_event_photo_album(
+                        Some(&user),
+                        true,
+                        Some(EventStaffRole::CoOrganizer),
+                        status,
+                        vis,
+                        false
+                    ),
+                    non_draft
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn event_photo_takedown_permission_matrix() {
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+        let user = actor(2, Role::User, AccountStatus::Active);
+
+        assert!(can_request_photo_takedown(
+            &user,
+            true,
+            None,
+            EventStatus::Completed,
+            AlbumVisibility::Public,
+            PhotoStatus::Active,
+            true
+        ));
+        // Authenticated non-participant cannot request takedown even on a public album.
+        assert!(!can_request_photo_takedown(
+            &user,
+            true,
+            None,
+            EventStatus::Completed,
+            AlbumVisibility::Public,
+            PhotoStatus::Active,
+            false
+        ));
+        // Unverified email participant cannot submit takedown.
+        assert!(!can_request_photo_takedown(
+            &user,
+            false,
+            None,
+            EventStatus::Completed,
+            AlbumVisibility::Public,
+            PhotoStatus::Active,
+            true
+        ));
+        // Retired photo cannot accept takedown.
+        assert!(!can_request_photo_takedown(
+            &user,
+            true,
+            None,
+            EventStatus::Completed,
+            AlbumVisibility::Public,
+            PhotoStatus::Retired,
+            true
+        ));
+        // Hidden album blocks non-organizer participant takedown.
+        assert!(!can_request_photo_takedown(
+            &user,
+            true,
+            None,
+            EventStatus::Completed,
+            AlbumVisibility::Hidden,
+            PhotoStatus::Active,
+            true
+        ));
+        // Assigned staff (check_in_staff / co_organizer) and Admin can request on visible active photos.
+        assert!(can_request_photo_takedown(
+            &user,
+            true,
+            Some(EventStaffRole::CheckInStaff),
+            EventStatus::Completed,
+            AlbumVisibility::ParticipantsOnly,
+            PhotoStatus::Active,
+            false
+        ));
+        assert!(can_request_photo_takedown(
+            &admin,
+            false,
+            None,
+            EventStatus::Completed,
+            AlbumVisibility::Hidden,
+            PhotoStatus::Active,
+            false
         ));
     }
 }

@@ -207,6 +207,19 @@ function isNonRetryableMutation(method: string, path: string): boolean {
   if (/^\/api\/v1\/admin\/events\/[^/]+\/banner$/.test(cleanPath) && (method === 'PUT' || method === 'DELETE')) {
     return true;
   }
+  if (
+    /^\/api\/v1\/admin\/events\/[^/]+\/photos(\/[^/]+)?$/.test(cleanPath) &&
+    (method === 'POST' || method === 'DELETE')
+  ) {
+    return true;
+  }
+  if (
+    method === 'POST' &&
+    (/^\/api\/v1\/events\/[^/]+\/photos\/[^/]+\/takedown-requests$/.test(cleanPath) ||
+      /^\/api\/v1\/admin\/events\/[^/]+\/photo-takedown-requests\/[^/]+\/resolve$/.test(cleanPath))
+  ) {
+    return true;
+  }
   if (method === 'DELETE' && /^\/api\/v1\/admin\/events\/[^/]+$/.test(cleanPath)) {
     return true;
   }
@@ -870,51 +883,55 @@ export interface UploadEventBannerOptions {
   signal?: AbortSignal;
 }
 
-export async function uploadEventBanner(
-  options: UploadEventBannerOptions,
-): Promise<AdminEventView> {
-  const path = `/api/v1/admin/events/${encodeURIComponent(options.eventId)}/banner`;
-  if (!isSafeSameOriginApiUrl(path)) {
+export interface UploadMultipartOptions {
+  path: string;
+  method?: 'POST' | 'PUT';
+  formData: FormData;
+  headers?: Record<string, string>;
+  payloadTooLargeCode?: string;
+  networkErrorDescription?: string;
+  signal?: AbortSignal;
+}
+
+export async function uploadMultipartFormData<T>(
+  options: UploadMultipartOptions,
+): Promise<T> {
+  if (!isSafeSameOriginApiUrl(options.path)) {
     throw new ApiError({
       status: 400,
       code: 'invalid_request',
-      description: 'The event cover upload path is invalid.',
+      description: 'The upload path is invalid.',
     });
   }
 
   try {
-    return await uploadEventBannerOnce(options, path, false);
+    return await uploadMultipartOnce<T>(options, false);
   } catch (err) {
     if (err instanceof ApiError && err.status === 403 && err.code === 'csrf_invalid') {
-      return uploadEventBannerOnce(options, path, true);
+      return uploadMultipartOnce<T>(options, true);
     }
     throw err;
   }
 }
 
-async function uploadEventBannerOnce(
-  options: UploadEventBannerOptions,
-  path: string,
+async function uploadMultipartOnce<T>(
+  options: UploadMultipartOptions,
   refreshCsrf: boolean,
-): Promise<AdminEventView> {
+): Promise<T> {
   options.signal?.throwIfAborted();
   const headers: Record<string, string> = {
     Accept: 'application/json',
-    'If-Match': `"banner-${options.bannerVersion}"`,
-    'Upload-Attempt-ID': options.attemptId,
+    ...options.headers,
     'X-CSRF-Token': await ensureCsrfToken(refreshCsrf, { signal: options.signal }),
   };
 
-  const formData = new FormData();
-  formData.append('file', options.file);
-
   let res: Response;
   try {
-    res = await fetch(path, {
-      method: 'PUT',
+    res = await fetch(options.path, {
+      method: options.method ?? 'POST',
       credentials: 'include',
       headers,
-      body: formData,
+      body: options.formData,
       signal: options.signal,
     });
   } catch (err) {
@@ -924,20 +941,23 @@ async function uploadEventBannerOnce(
     throw new ApiError({
       status: 0,
       code: 'network_error',
-      description: 'Could not connect to the server while uploading the event cover. Try again.',
+      description:
+        options.networkErrorDescription ??
+        'Could not connect to the server while uploading the file. Try again.',
     });
   }
 
   if (res.ok) {
-    return (await res.json()) as AdminEventView;
+    return (await res.json()) as T;
   }
 
   const requestId = res.headers.get('x-request-id');
   const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get('retry-after'));
   const body = await parseErrorBody(res);
-  const code = res.status === 413
-    ? 'event_banner_payload_too_large'
-    : body?.error || (res.status === 412 ? 'precondition_failed' : `http_${res.status}`);
+  const code =
+    res.status === 413
+      ? (options.payloadTooLargeCode ?? 'payload_too_large')
+      : body?.error || (res.status === 412 ? 'precondition_failed' : `http_${res.status}`);
   const description = body?.description || `Request failed (${res.status})`;
 
   if (res.status === 401) {
@@ -954,6 +974,27 @@ async function uploadEventBannerOnce(
     errors: body?.errors,
     requestId,
     retryAfterSeconds,
+  });
+}
+
+export function uploadEventBanner(
+  options: UploadEventBannerOptions,
+): Promise<AdminEventView> {
+  const path = `/api/v1/admin/events/${encodeURIComponent(options.eventId)}/banner`;
+  const formData = new FormData();
+  formData.append('file', options.file);
+  return uploadMultipartFormData<AdminEventView>({
+    path,
+    method: 'PUT',
+    formData,
+    headers: {
+      'If-Match': `"banner-${options.bannerVersion}"`,
+      'Upload-Attempt-ID': options.attemptId,
+    },
+    payloadTooLargeCode: 'event_banner_payload_too_large',
+    networkErrorDescription:
+      'Could not connect to the server while uploading the event cover. Try again.',
+    signal: options.signal,
   });
 }
 

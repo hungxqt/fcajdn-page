@@ -45,10 +45,11 @@ pub enum AuditTargetType {
     EventSeries,
     TopicRequest,
     LuckyDraw,
+    EventPhoto,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 8] = [
+    pub const ALL: [&'static str; 9] = [
         "user",
         "event",
         "registration",
@@ -57,6 +58,7 @@ impl AuditTargetType {
         "event_series",
         "topic_request",
         "lucky_draw",
+        "event_photo",
     ];
 
     #[must_use]
@@ -70,6 +72,7 @@ impl AuditTargetType {
             Self::EventSeries => "event_series",
             Self::TopicRequest => "topic_request",
             Self::LuckyDraw => "lucky_draw",
+            Self::EventPhoto => "event_photo",
         }
     }
 }
@@ -87,6 +90,7 @@ impl FromStr for AuditTargetType {
             "event_series" => Ok(Self::EventSeries),
             "topic_request" => Ok(Self::TopicRequest),
             "lucky_draw" => Ok(Self::LuckyDraw),
+            "event_photo" => Ok(Self::EventPhoto),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -127,10 +131,16 @@ pub enum AuditAction {
     LuckyDrawExecuted,
     LuckyDrawWinnerClaimed,
     LuckyDrawWinnerForfeited,
+    EventPhotoUploaded,
+    EventPhotoUpdated,
+    EventPhotoReordered,
+    EventPhotoRetired,
+    EventPhotoAlbumUpdated,
+    EventPhotoTakedownResolved,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 33] = [
+    pub const ALL: [&'static str; 39] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -164,6 +174,12 @@ impl AuditAction {
         "lucky_draw.executed",
         "lucky_draw.winner_claimed",
         "lucky_draw.winner_forfeited",
+        "event_photo.uploaded",
+        "event_photo.updated",
+        "event_photo.reordered",
+        "event_photo.retired",
+        "event_photo.album_updated",
+        "event_photo.takedown_resolved",
     ];
 
     #[must_use]
@@ -204,6 +220,12 @@ impl AuditAction {
             Self::LuckyDrawExecuted => "lucky_draw.executed",
             Self::LuckyDrawWinnerClaimed => "lucky_draw.winner_claimed",
             Self::LuckyDrawWinnerForfeited => "lucky_draw.winner_forfeited",
+            Self::EventPhotoUploaded => "event_photo.uploaded",
+            Self::EventPhotoUpdated => "event_photo.updated",
+            Self::EventPhotoReordered => "event_photo.reordered",
+            Self::EventPhotoRetired => "event_photo.retired",
+            Self::EventPhotoAlbumUpdated => "event_photo.album_updated",
+            Self::EventPhotoTakedownResolved => "event_photo.takedown_resolved",
         }
     }
 
@@ -241,6 +263,12 @@ impl AuditAction {
             | Self::LuckyDrawExecuted
             | Self::LuckyDrawWinnerClaimed
             | Self::LuckyDrawWinnerForfeited => AuditTargetType::LuckyDraw,
+            Self::EventPhotoUploaded
+            | Self::EventPhotoUpdated
+            | Self::EventPhotoReordered
+            | Self::EventPhotoRetired
+            | Self::EventPhotoAlbumUpdated
+            | Self::EventPhotoTakedownResolved => AuditTargetType::EventPhoto,
         }
     }
 }
@@ -295,6 +323,12 @@ impl FromStr for AuditAction {
             "lucky_draw.executed" => Ok(Self::LuckyDrawExecuted),
             "lucky_draw.winner_claimed" => Ok(Self::LuckyDrawWinnerClaimed),
             "lucky_draw.winner_forfeited" => Ok(Self::LuckyDrawWinnerForfeited),
+            "event_photo.uploaded" => Ok(Self::EventPhotoUploaded),
+            "event_photo.updated" => Ok(Self::EventPhotoUpdated),
+            "event_photo.reordered" => Ok(Self::EventPhotoReordered),
+            "event_photo.retired" => Ok(Self::EventPhotoRetired),
+            "event_photo.album_updated" => Ok(Self::EventPhotoAlbumUpdated),
+            "event_photo.takedown_resolved" => Ok(Self::EventPhotoTakedownResolved),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -488,6 +522,37 @@ pub enum AuditPayload {
         ticket_invalidated: bool,
         deadline_hours: i32,
     },
+    EventPhotoUploaded {
+        photo_id: Uuid,
+        event_id: Uuid,
+    },
+    EventPhotoUpdated {
+        photo_id: Uuid,
+        event_id: Uuid,
+        is_featured: bool,
+        has_caption: bool,
+        has_alt_text: bool,
+    },
+    EventPhotoReordered {
+        event_id: Uuid,
+        photo_count: usize,
+    },
+    EventPhotoRetired {
+        photo_id: Uuid,
+        event_id: Uuid,
+        reason: &'static str,
+    },
+    EventPhotoAlbumUpdated {
+        event_id: Uuid,
+        visibility: &'static str,
+        has_cover_photo: bool,
+    },
+    EventPhotoTakedownResolved {
+        request_id: Uuid,
+        photo_id: Uuid,
+        event_id: Uuid,
+        decision: &'static str,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -579,6 +644,12 @@ impl AuditPayload {
                 AuditAction::EventRsvpReconfirmationPolicyUpdated
             }
             Self::AttendeeRsvpAutoReleased { .. } => AuditAction::AttendeeRsvpAutoReleased,
+            Self::EventPhotoUploaded { .. } => AuditAction::EventPhotoUploaded,
+            Self::EventPhotoUpdated { .. } => AuditAction::EventPhotoUpdated,
+            Self::EventPhotoReordered { .. } => AuditAction::EventPhotoReordered,
+            Self::EventPhotoRetired { .. } => AuditAction::EventPhotoRetired,
+            Self::EventPhotoAlbumUpdated { .. } => AuditAction::EventPhotoAlbumUpdated,
+            Self::EventPhotoTakedownResolved { .. } => AuditAction::EventPhotoTakedownResolved,
         }
     }
 
@@ -1003,6 +1074,59 @@ impl AuditPayload {
                 "deadline_hours": deadline_hours,
                 "released_by": "system",
             }),
+            Self::EventPhotoUploaded { photo_id, event_id } => json!({
+                "photo_id": photo_id,
+                "event_id": event_id,
+            }),
+            Self::EventPhotoUpdated {
+                photo_id,
+                event_id,
+                is_featured,
+                has_caption,
+                has_alt_text,
+            } => json!({
+                "photo_id": photo_id,
+                "event_id": event_id,
+                "is_featured": is_featured,
+                "has_caption": has_caption,
+                "has_alt_text": has_alt_text,
+            }),
+            Self::EventPhotoReordered {
+                event_id,
+                photo_count,
+            } => json!({
+                "event_id": event_id,
+                "photo_count": photo_count,
+            }),
+            Self::EventPhotoRetired {
+                photo_id,
+                event_id,
+                reason,
+            } => json!({
+                "photo_id": photo_id,
+                "event_id": event_id,
+                "reason": reason,
+            }),
+            Self::EventPhotoAlbumUpdated {
+                event_id,
+                visibility,
+                has_cover_photo,
+            } => json!({
+                "event_id": event_id,
+                "visibility": visibility,
+                "has_cover_photo": has_cover_photo,
+            }),
+            Self::EventPhotoTakedownResolved {
+                request_id,
+                photo_id,
+                event_id,
+                decision,
+            } => json!({
+                "request_id": request_id,
+                "photo_id": photo_id,
+                "event_id": event_id,
+                "decision": decision,
+            }),
         }
     }
 }
@@ -1306,6 +1430,37 @@ mod tests {
                 reason: Some("Not present in room".to_string()),
                 redraw_triggered: true,
             },
+            AuditPayload::EventPhotoUploaded {
+                photo_id: audit_pid,
+                event_id: event_pid,
+            },
+            AuditPayload::EventPhotoUpdated {
+                photo_id: audit_pid,
+                event_id: event_pid,
+                is_featured: true,
+                has_caption: true,
+                has_alt_text: false,
+            },
+            AuditPayload::EventPhotoReordered {
+                event_id: event_pid,
+                photo_count: 5,
+            },
+            AuditPayload::EventPhotoRetired {
+                photo_id: audit_pid,
+                event_id: event_pid,
+                reason: "deleted_by_organizer",
+            },
+            AuditPayload::EventPhotoAlbumUpdated {
+                event_id: event_pid,
+                visibility: "public",
+                has_cover_photo: true,
+            },
+            AuditPayload::EventPhotoTakedownResolved {
+                request_id: user_pid,
+                photo_id: audit_pid,
+                event_id: event_pid,
+                decision: "approve_remove",
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -1368,6 +1523,12 @@ mod tests {
             ("lucky_draw.winner_forfeited", AuditTargetType::LuckyDraw),
             ("event.rsvp_reconfirmation_policy_updated", AuditTargetType::Event),
             ("attendee.rsvp_auto_released", AuditTargetType::Registration),
+            ("event_photo.uploaded", AuditTargetType::EventPhoto),
+            ("event_photo.updated", AuditTargetType::EventPhoto),
+            ("event_photo.reordered", AuditTargetType::EventPhoto),
+            ("event_photo.retired", AuditTargetType::EventPhoto),
+            ("event_photo.album_updated", AuditTargetType::EventPhoto),
+            ("event_photo.takedown_resolved", AuditTargetType::EventPhoto),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -1388,7 +1549,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 33);
+        assert_eq!(AuditAction::ALL.len(), 39);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

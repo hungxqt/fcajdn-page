@@ -508,6 +508,62 @@ fn export_bindings() {
         &cfg,
         &mut expected_files,
     );
+    export_type::<event_platform::views::event_photos::EventPhotoAlbumSummaryView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_photos::EventPhotoItemView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_photos::EventPhotoGalleryView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_photos::PhotoTakedownRequestView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_photos::AdminEventPhotoView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_photos::AdminEventPhotoAlbumView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_photos::AdminEventPhotosOverviewView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_photos::AdminPhotoTakedownRequestView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_photos::AdminPhotoTakedownListView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_photos::CreatePhotoTakedownRequest>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_photos::UpdateEventPhotoAlbumRequest>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_photos::UpdateEventPhotoRequest>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_photos::ReorderEventPhotosRequest>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::event_photos::ResolvePhotoTakedownRequest>(
+        &cfg,
+        &mut expected_files,
+    );
 
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();

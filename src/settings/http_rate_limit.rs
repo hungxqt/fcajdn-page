@@ -138,6 +138,14 @@ const fn default_rsvp_reconfirm_ip() -> BucketRule {
     BucketRule::new(30, 10)
 }
 
+const fn default_event_photo_upload() -> BucketRule {
+    BucketRule::new(4, 60)
+}
+
+const fn default_photo_takedown_create() -> BucketRule {
+    BucketRule::new(1, 5)
+}
+
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -188,6 +196,10 @@ pub struct HttpRateLimitSettings {
     pub lucky_draw_mutate: BucketRule,
     #[serde(default = "default_rsvp_reconfirm_ip")]
     pub rsvp_reconfirm_ip: BucketRule,
+    #[serde(default = "default_event_photo_upload")]
+    pub event_photo_upload: BucketRule,
+    #[serde(default = "default_photo_takedown_create")]
+    pub photo_takedown_create: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -216,6 +228,8 @@ impl Default for HttpRateLimitSettings {
             step_up_ip: default_step_up_ip(),
             lucky_draw_mutate: default_lucky_draw_mutate(),
             rsvp_reconfirm_ip: default_rsvp_reconfirm_ip(),
+            event_photo_upload: default_event_photo_upload(),
+            photo_takedown_create: default_photo_takedown_create(),
         }
     }
 }
@@ -256,6 +270,9 @@ impl HttpRateLimitSettings {
         self.step_up_ip.validate("step_up_ip")?;
         self.lucky_draw_mutate.validate("lucky_draw_mutate")?;
         self.rsvp_reconfirm_ip.validate("rsvp_reconfirm_ip")?;
+        self.event_photo_upload.validate("event_photo_upload")?;
+        self.photo_takedown_create
+            .validate("photo_takedown_create")?;
         Ok(())
     }
 }

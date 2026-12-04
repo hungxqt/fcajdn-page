@@ -15,6 +15,7 @@ mod email_ownership_policies;
 mod errors;
 mod event_agenda;
 mod event_banners;
+mod event_photos;
 mod event_cloning;
 mod event_public_payload;
 mod events_read;

@@ -606,6 +606,9 @@ pub async fn delete(ctx: &AppContext, actor: &Actor, pid: &str) -> Result<(), Ap
     let previous_status = g.status;
 
     event_banners::Model::retire_for_deleted_event_in_tx(&tx, event_id).await?;
+    let orphaned_photo_keys =
+        crate::models::event_photos::Model::collect_unpurged_object_keys_for_event(&tx, event_id)
+            .await?;
     crate::models::event_intake_questions::Model::archive_for_draft_delete(&tx, event_id).await?;
     crate::models::event_staff_assignments::Model::retire_all_for_deleted_event_in_tx(
         &tx, event_id, actor.id,
@@ -625,6 +628,8 @@ pub async fn delete(ctx: &AppContext, actor: &Actor, pid: &str) -> Result<(), Ap
     tx.commit().await?;
 
     submission_files::purge_deleted_event_objects(ctx, &orphaned_files).await;
+    crate::services::event_photos::purge_deleted_event_photo_objects(ctx, &orphaned_photo_keys)
+        .await;
     tracing::info!(
         event_pid = %event_pid,
         previous_status = previous_status.as_str(),

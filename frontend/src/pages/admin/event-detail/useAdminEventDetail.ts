@@ -22,6 +22,7 @@ type AdminEventTab =
   | 'feedback'
   | 'staff'
   | 'recap'
+  | 'photos'
   | 'intake'
   | 'live'
   | 'lucky-draw';
@@ -34,6 +35,7 @@ function normalizeInitialTab(raw: string | null): AdminEventTab {
     raw === 'feedback' ||
     raw === 'staff' ||
     raw === 'recap' ||
+    raw === 'photos' ||
     raw === 'intake' ||
     raw === 'live' ||
     raw === 'lucky-draw'
