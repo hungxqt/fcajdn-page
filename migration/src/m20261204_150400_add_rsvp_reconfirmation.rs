@@ -192,7 +192,19 @@ ALTER TABLE admin_audit_logs
       'topic_request.moderated',
       'qa.moderated',
       'venue_map.updated',
-      'check_in.recorded'
+      'check_in.recorded',
+      'event_photo.uploaded',
+      'event_photo.updated',
+      'event_photo.reordered',
+      'event_photo.retired',
+      'event_photo.album_updated',
+      'event_photo.takedown_resolved',
+      'lucky_draw.prize_created',
+      'lucky_draw.prize_updated',
+      'lucky_draw.prize_archived',
+      'lucky_draw.executed',
+      'lucky_draw.winner_claimed',
+      'lucky_draw.winner_forfeited'
     )
   ) NOT VALID,
   ADD CONSTRAINT ck_admin_audit_logs_action_target_pair CHECK (
@@ -203,6 +215,8 @@ ALTER TABLE admin_audit_logs
     OR (action = 'policy.email_ownership_updated' AND target_type = 'policy')
     OR (action IN ('event_series.created', 'event_series.updated') AND target_type = 'event_series')
     OR (action = 'topic_request.moderated' AND target_type = 'topic_request')
+    OR (action IN ('event_photo.uploaded', 'event_photo.updated', 'event_photo.reordered', 'event_photo.retired', 'event_photo.album_updated', 'event_photo.takedown_resolved') AND target_type = 'event_photo')
+    OR (action IN ('lucky_draw.prize_created', 'lucky_draw.prize_updated', 'lucky_draw.prize_archived', 'lucky_draw.executed', 'lucky_draw.winner_claimed', 'lucky_draw.winner_forfeited') AND target_type = 'lucky_draw')
   ) NOT VALID;
 
 ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_action;
@@ -252,7 +266,19 @@ ALTER TABLE admin_audit_logs
       'topic_request.moderated',
       'qa.moderated',
       'venue_map.updated',
-      'check_in.recorded'
+      'check_in.recorded',
+      'event_photo.uploaded',
+      'event_photo.updated',
+      'event_photo.reordered',
+      'event_photo.retired',
+      'event_photo.album_updated',
+      'event_photo.takedown_resolved',
+      'lucky_draw.prize_created',
+      'lucky_draw.prize_updated',
+      'lucky_draw.prize_archived',
+      'lucky_draw.executed',
+      'lucky_draw.winner_claimed',
+      'lucky_draw.winner_forfeited'
     )
   ) NOT VALID,
   ADD CONSTRAINT ck_admin_audit_logs_action_target_pair CHECK (
@@ -263,6 +289,8 @@ ALTER TABLE admin_audit_logs
     OR (action = 'policy.email_ownership_updated' AND target_type = 'policy')
     OR (action IN ('event_series.created', 'event_series.updated') AND target_type = 'event_series')
     OR (action = 'topic_request.moderated' AND target_type = 'topic_request')
+    OR (action IN ('event_photo.uploaded', 'event_photo.updated', 'event_photo.reordered', 'event_photo.retired', 'event_photo.album_updated', 'event_photo.takedown_resolved') AND target_type = 'event_photo')
+    OR (action IN ('lucky_draw.prize_created', 'lucky_draw.prize_updated', 'lucky_draw.prize_archived', 'lucky_draw.executed', 'lucky_draw.winner_claimed', 'lucky_draw.winner_forfeited') AND target_type = 'lucky_draw')
   ) NOT VALID;
 
 ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_action;

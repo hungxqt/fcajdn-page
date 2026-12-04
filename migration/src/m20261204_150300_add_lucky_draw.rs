@@ -118,6 +118,7 @@ ALTER TABLE admin_audit_logs
       'policy',
       'event_series',
       'topic_request',
+      'event_photo',
       'lucky_draw'
     )
   ) NOT VALID,
@@ -148,6 +149,12 @@ ALTER TABLE admin_audit_logs
       'qa.moderated',
       'venue_map.updated',
       'check_in.recorded',
+      'event_photo.uploaded',
+      'event_photo.updated',
+      'event_photo.reordered',
+      'event_photo.retired',
+      'event_photo.album_updated',
+      'event_photo.takedown_resolved',
       'lucky_draw.prize_created',
       'lucky_draw.prize_updated',
       'lucky_draw.prize_archived',
@@ -164,6 +171,7 @@ ALTER TABLE admin_audit_logs
     OR (action = 'policy.email_ownership_updated' AND target_type = 'policy')
     OR (action IN ('event_series.created', 'event_series.updated') AND target_type = 'event_series')
     OR (action = 'topic_request.moderated' AND target_type = 'topic_request')
+    OR (action IN ('event_photo.uploaded', 'event_photo.updated', 'event_photo.reordered', 'event_photo.retired', 'event_photo.album_updated', 'event_photo.takedown_resolved') AND target_type = 'event_photo')
     OR (action IN ('lucky_draw.prize_created', 'lucky_draw.prize_updated', 'lucky_draw.prize_archived', 'lucky_draw.executed', 'lucky_draw.winner_claimed', 'lucky_draw.winner_forfeited') AND target_type = 'lucky_draw')
   ) NOT VALID;
 
@@ -263,12 +271,48 @@ BEGIN
    ORDER BY esa.id
    FOR UPDATE;
 
+  PERFORM 1
+    FROM public.event_photo_albums epa
+   WHERE epa.event_id = p_event_id
+   FOR UPDATE;
+
+  PERFORM 1
+    FROM public.event_photos eph
+   WHERE eph.event_id = p_event_id
+   ORDER BY eph.id
+   FOR UPDATE;
+
+  PERFORM 1
+    FROM public.event_photo_takedown_requests eptr
+   WHERE eptr.event_id = p_event_id
+   ORDER BY eptr.id
+   FOR UPDATE;
+
   RETURN QUERY
   SELECT f.pid, f.object_key::text
     FROM public.speaker_submission_files f
    WHERE f.submission_id = ANY(v_submission_ids)
      AND f.object_deleted_at IS NULL
    ORDER BY f.id;
+
+  DELETE FROM public.event_photo_takedown_requests
+   WHERE event_id = p_event_id
+      OR photo_id IN (
+        SELECT eph.id
+          FROM public.event_photos eph
+         WHERE eph.event_id = p_event_id
+      );
+
+  UPDATE public.event_photo_albums
+     SET cover_photo_id = NULL,
+         updated_at = now()
+   WHERE event_id = p_event_id;
+
+  DELETE FROM public.event_photos
+   WHERE event_id = p_event_id;
+
+  DELETE FROM public.event_photo_albums
+   WHERE event_id = p_event_id;
 
   DELETE FROM public.event_question_upvotes
    WHERE question_id = ANY(v_qa_question_ids);
@@ -475,12 +519,48 @@ BEGIN
    ORDER BY esa.id
    FOR UPDATE;
 
+  PERFORM 1
+    FROM public.event_photo_albums epa
+   WHERE epa.event_id = p_event_id
+   FOR UPDATE;
+
+  PERFORM 1
+    FROM public.event_photos eph
+   WHERE eph.event_id = p_event_id
+   ORDER BY eph.id
+   FOR UPDATE;
+
+  PERFORM 1
+    FROM public.event_photo_takedown_requests eptr
+   WHERE eptr.event_id = p_event_id
+   ORDER BY eptr.id
+   FOR UPDATE;
+
   RETURN QUERY
   SELECT f.pid, f.object_key::text
     FROM public.speaker_submission_files f
    WHERE f.submission_id = ANY(v_submission_ids)
      AND f.object_deleted_at IS NULL
    ORDER BY f.id;
+
+  DELETE FROM public.event_photo_takedown_requests
+   WHERE event_id = p_event_id
+      OR photo_id IN (
+        SELECT eph.id
+          FROM public.event_photos eph
+         WHERE eph.event_id = p_event_id
+      );
+
+  UPDATE public.event_photo_albums
+     SET cover_photo_id = NULL,
+         updated_at = now()
+   WHERE event_id = p_event_id;
+
+  DELETE FROM public.event_photos
+   WHERE event_id = p_event_id;
+
+  DELETE FROM public.event_photo_albums
+   WHERE event_id = p_event_id;
 
   DELETE FROM public.event_question_upvotes
    WHERE question_id = ANY(v_qa_question_ids);
@@ -605,7 +685,8 @@ ALTER TABLE admin_audit_logs
       'speaker_submission',
       'policy',
       'event_series',
-      'topic_request'
+      'topic_request',
+      'event_photo'
     )
   ) NOT VALID,
   ADD CONSTRAINT ck_admin_audit_logs_action CHECK (
@@ -634,7 +715,13 @@ ALTER TABLE admin_audit_logs
       'topic_request.moderated',
       'qa.moderated',
       'venue_map.updated',
-      'check_in.recorded'
+      'check_in.recorded',
+      'event_photo.uploaded',
+      'event_photo.updated',
+      'event_photo.reordered',
+      'event_photo.retired',
+      'event_photo.album_updated',
+      'event_photo.takedown_resolved'
     )
   ) NOT VALID,
   ADD CONSTRAINT ck_admin_audit_logs_action_target_pair CHECK (
@@ -645,6 +732,7 @@ ALTER TABLE admin_audit_logs
     OR (action = 'policy.email_ownership_updated' AND target_type = 'policy')
     OR (action IN ('event_series.created', 'event_series.updated') AND target_type = 'event_series')
     OR (action = 'topic_request.moderated' AND target_type = 'topic_request')
+    OR (action IN ('event_photo.uploaded', 'event_photo.updated', 'event_photo.reordered', 'event_photo.retired', 'event_photo.album_updated', 'event_photo.takedown_resolved') AND target_type = 'event_photo')
   ) NOT VALID;
 ";
 
