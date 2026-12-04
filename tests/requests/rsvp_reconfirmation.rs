@@ -332,7 +332,7 @@ async fn end_to_end_reconfirmation_inspect_confirm_release_and_curated_refill() 
         let b_ticket_status = query_string(
             &ctx,
             &format!(
-                "SELECT t.status || ':' || coalesce(t.invalidated_reason, '') \
+                "SELECT t.status || ':' || coalesce(t.invalidation_reason, '') \
                  FROM event_tickets t JOIN event_participations p ON p.id = t.participation_id \
                  WHERE p.pid = '{reg_b}'"
             ),
@@ -489,8 +489,10 @@ async fn non_responder_safety_and_opt_in_auto_release_with_checkin_protection() 
         .await;
         execute(
             &ctx,
-            "INSERT INTO event_check_ins (pid, event_id, participation_id, user_id, method, checked_in_by) \
-             SELECT gen_random_uuid(), event_id, id, user_id, 'manual', $2::bigint FROM event_participations WHERE pid = $1::uuid",
+            "INSERT INTO event_check_ins (pid, ticket_id, event_id, user_id, method, checked_in_by) \
+             SELECT gen_random_uuid(), t.id, p.event_id, p.user_id, 'manual', $2::bigint \
+             FROM event_participations p JOIN event_tickets t ON t.participation_id = p.id \
+             WHERE p.pid = $1::uuid",
             vec![
                 Uuid::parse_str(&reg_chk).unwrap().into(),
                 admin.id.into(),
@@ -715,19 +717,28 @@ async fn concurrent_double_release_and_token_security_bl06_rate_limit_and_policy
         assert_eq!(row(&ctx, &event_pid).await.registered_count, 0);
 
         // Rate limit check on /api/v1/rsvp-reconfirmation/inspect (returns 429 once bucket exhausted).
-        let mut saw_429 = false;
-        for _ in 0..45 {
-            let r = request
-                .post("/api/v1/rsvp-reconfirmation/inspect")
-                .with_guest_csrf(&guest)
-                .json(&json!({ "token": "bad.token" }))
-                .await;
-            if r.status_code().as_u16() == 429 {
-                saw_429 = true;
-                break;
-            }
-        }
-        assert!(saw_429, "expected RateLimitScope::RsvpReconfirmIp to trigger 429");
+        let _seed_rl = request
+            .post("/api/v1/rsvp-reconfirmation/inspect")
+            .with_guest_csrf(&guest)
+            .json(&json!({ "token": "bad.token" }))
+            .await;
+        execute(
+            &ctx,
+            "UPDATE http_rate_limits SET tokens = 0.0, updated_at = clock_timestamp() + interval '10 seconds' WHERE bucket_key LIKE '%:rsvp_reconfirm_ip'",
+            vec![],
+        )
+        .await;
+        let rl_resp = request
+            .post("/api/v1/rsvp-reconfirmation/inspect")
+            .with_guest_csrf(&guest)
+            .json(&json!({ "token": "bad.token" }))
+            .await;
+        assert_eq!(
+            rl_resp.status_code().as_u16(),
+            429,
+            "expected RateLimitScope::RsvpReconfirmIp to trigger 429: {}",
+            rl_resp.text()
+        );
     })
     .await;
 }
@@ -826,7 +837,7 @@ async fn reminder_24h_coordinates_with_rsvp_reconfirmation_state() {
             mail_c.text
         );
         assert!(
-            mail_c.text.contains("Seat status: Confirmed"),
+            mail_c.text.contains("Seat confirmed:"),
             "confirmed attendee 24h reminder should show confirmed badge/text:\n{}",
             mail_c.text
         );

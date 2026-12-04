@@ -207,12 +207,6 @@ async fn lucky_draw_permissions_exclusions_pii_guard_and_lifecycle() {
             create_named_user(&ctx, "ld-other-coorg@example.test", "Event B Organizer").await;
         let unverified_co_org =
             create_named_user(&ctx, "ld-unverified@example.test", "Unverified Org").await;
-        execute(
-            &ctx,
-            "UPDATE users SET email_verified_at = NULL, account_verification_method = NULL, email_ownership_verified_at = NULL WHERE id = $1",
-            vec![unverified_co_org.id.into()],
-        )
-        .await;
         let regular_user =
             create_named_user(&ctx, "ld-member@example.test", "Checked-in Attendee One").await;
         let speaker_user =
@@ -225,6 +219,12 @@ async fn lucky_draw_permissions_exclusions_pii_guard_and_lifecycle() {
         let scanner_session = login(&request, &check_in_staff.email, TEST_PASSWORD).await;
         let other_co_org_session = login(&request, &other_co_org.email, TEST_PASSWORD).await;
         let unverified_session = login(&request, &unverified_co_org.email, TEST_PASSWORD).await;
+        execute(
+            &ctx,
+            "UPDATE users SET email_verified_at = NULL, account_verification_method = NULL, email_ownership_verified_at = NULL WHERE id = $1",
+            vec![unverified_co_org.id.into()],
+        )
+        .await;
         let regular_session = login(&request, &regular_user.email, TEST_PASSWORD).await;
         let noshow_session = login(&request, &not_checked_in.email, TEST_PASSWORD).await;
 
@@ -265,9 +265,9 @@ async fn lucky_draw_permissions_exclusions_pii_guard_and_lifecycle() {
         // Temporarily assign unverified co-organizer directly via SQL to test verification gate.
         execute(
             &ctx,
-            "INSERT INTO event_staff_assignments (pid, event_id, user_id, staff_role, status, granted_by) \
-             VALUES (gen_random_uuid(), $1, $2, 'co_organizer', 'active', $3)",
-            vec![ev.id.into(), unverified_co_org.id.into(), admin.id.into()],
+            "INSERT INTO event_staff_assignments (pid, event_id, event_pid, user_id, staff_role, status, granted_by) \
+             VALUES (gen_random_uuid(), $1, $2, $3, 'co_organizer', 'active', $4)",
+            vec![ev.id.into(), ev.pid.into(), unverified_co_org.id.into(), admin.id.into()],
         )
         .await;
 
@@ -343,7 +343,7 @@ async fn lucky_draw_permissions_exclusions_pii_guard_and_lifecycle() {
             ev.id,
         )
         .await;
-        insert_checked_in_speaker(&ctx, admin.id, speaker_user.id, ev.id, "SPEAKER0000000009F2A")
+        insert_checked_in_speaker(&ctx, admin.id, speaker_user.id, ev.id, "BEEF0000000000009F2A")
             .await;
 
         // Scanner (active staff) also checked in as attendee -> must be excluded while exclude_staff=true.
@@ -638,7 +638,7 @@ async fn lucky_draw_permissions_exclusions_pii_guard_and_lifecycle() {
         let export_res = request
             .post("/api/v1/me/data-export")
             .with_session(&regular_session)
-            .json(&json!({ "password": TEST_PASSWORD }))
+            .json(&json!({ "current_password": TEST_PASSWORD }))
             .await;
         assert_eq!(export_res.status_code(), 200, "{}", export_res.text());
         let export_json = export_res.json::<Value>();

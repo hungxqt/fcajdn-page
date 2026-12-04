@@ -111,10 +111,10 @@ async fn tc_rsvp_reconfirmation_migration_constraints_defaults_and_roundtrip() {
           (2, gen_random_uuid(), 'rsvp-mig-usr@example.test', 'pw', 'Member', 'user', 'active', now(), 'k-rsvp-mig-2');
 
         INSERT INTO events (id, pid, title, description, starts_at, ends_at, location_type, venue_name,
-                            capacity, registered_count, created_by, status, published_at)
+                            capacity, venue_capacity_limit, registered_count, created_by, status, published_at)
         VALUES (10, gen_random_uuid(), 'Existing Published Event', 'Desc',
                 now() + interval '3 days', now() + interval '3 days 2 hours',
-                'in_person', 'Hall A', 50, 1, 1, 'published', now() - interval '1 day');
+                'in_person', 'Hall A', 50, 50, 1, 1, 'published', now() - interval '1 day');
 
         INSERT INTO event_participations (id, pid, event_id, user_id, participation_type, status, registered_at)
         VALUES (20, gen_random_uuid(), 10, 2, 'attendee', 'registered', now() - interval '1 day');
@@ -143,8 +143,8 @@ async fn tc_rsvp_reconfirmation_migration_constraints_defaults_and_roundtrip() {
     assert_eq!(legacy_part, "not_requested|NULL|NULL");
 
     db.execute_unprepared(
-        "INSERT INTO events (id, pid, title, description, starts_at, ends_at, location_type, venue_name, capacity, registered_count, created_by, status) \
-         VALUES (11, gen_random_uuid(), 'New Post-Mig Event', 'Desc', now() + interval '5 days', now() + interval '5 days 2 hours', 'in_person', 'Hall B', 20, 0, 1, 'draft')",
+        "INSERT INTO events (id, pid, title, description, starts_at, ends_at, location_type, venue_name, capacity, venue_capacity_limit, registered_count, created_by, status) \
+         VALUES (11, gen_random_uuid(), 'New Post-Mig Event', 'Desc', now() + interval '5 days', now() + interval '5 days 2 hours', 'in_person', 'Hall B', 20, 20, 0, 1, 'draft')",
     )
     .await
     .expect("insert post-migration event using column defaults");
@@ -179,8 +179,8 @@ async fn tc_rsvp_reconfirmation_migration_constraints_defaults_and_roundtrip() {
     // 3. Constraint checks.
     let bad_lead = rejected(
         &db,
-        "INSERT INTO events (id, pid, title, description, starts_at, ends_at, location_type, venue_name, capacity, registered_count, created_by, status, rsvp_reconfirmation_lead_hours) \
-         VALUES (12, gen_random_uuid(), 'Bad Lead', 'Desc', now() + interval '5 days', now() + interval '5 days 2 hours', 'in_person', 'Hall', 10, 0, 1, 'draft', 6)",
+        "INSERT INTO events (id, pid, title, description, starts_at, ends_at, location_type, venue_name, capacity, venue_capacity_limit, registered_count, created_by, status, rsvp_reconfirmation_lead_hours) \
+         VALUES (12, gen_random_uuid(), 'Bad Lead', 'Desc', now() + interval '5 days', now() + interval '5 days 2 hours', 'in_person', 'Hall', 10, 10, 0, 1, 'draft', 6)",
     )
     .await;
     assert!(
@@ -190,8 +190,8 @@ async fn tc_rsvp_reconfirmation_migration_constraints_defaults_and_roundtrip() {
 
     let bad_pair = rejected(
         &db,
-        "INSERT INTO events (id, pid, title, description, starts_at, ends_at, location_type, venue_name, capacity, registered_count, created_by, status, rsvp_reconfirmation_auto_release_enabled, rsvp_reconfirmation_deadline_hours) \
-         VALUES (13, gen_random_uuid(), 'Bad Pair', 'Desc', now() + interval '5 days', now() + interval '5 days 2 hours', 'in_person', 'Hall', 10, 0, 1, 'draft', TRUE, NULL)",
+        "INSERT INTO events (id, pid, title, description, starts_at, ends_at, location_type, venue_name, capacity, venue_capacity_limit, registered_count, created_by, status, rsvp_reconfirmation_auto_release_enabled, rsvp_reconfirmation_deadline_hours) \
+         VALUES (13, gen_random_uuid(), 'Bad Pair', 'Desc', now() + interval '5 days', now() + interval '5 days 2 hours', 'in_person', 'Hall', 10, 10, 0, 1, 'draft', TRUE, NULL)",
     )
     .await;
     assert!(
@@ -201,8 +201,8 @@ async fn tc_rsvp_reconfirmation_migration_constraints_defaults_and_roundtrip() {
 
     let bad_deadline_gap = rejected(
         &db,
-        "INSERT INTO events (id, pid, title, description, starts_at, ends_at, location_type, venue_name, capacity, registered_count, created_by, status, rsvp_reconfirmation_lead_hours, rsvp_reconfirmation_auto_release_enabled, rsvp_reconfirmation_deadline_hours) \
-         VALUES (14, gen_random_uuid(), 'Bad Gap', 'Desc', now() + interval '5 days', now() + interval '5 days 2 hours', 'in_person', 'Hall', 10, 0, 1, 'draft', 24, TRUE, 16)",
+        "INSERT INTO events (id, pid, title, description, starts_at, ends_at, location_type, venue_name, capacity, venue_capacity_limit, registered_count, created_by, status, rsvp_reconfirmation_lead_hours, rsvp_reconfirmation_auto_release_enabled, rsvp_reconfirmation_deadline_hours) \
+         VALUES (14, gen_random_uuid(), 'Bad Gap', 'Desc', now() + interval '5 days', now() + interval '5 days 2 hours', 'in_person', 'Hall', 10, 10, 0, 1, 'draft', 24, TRUE, 16)",
     )
     .await;
     assert!(

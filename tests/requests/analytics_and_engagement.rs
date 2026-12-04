@@ -540,9 +540,9 @@ async fn me_recaps_listing_orders_newest_events_and_enforces_owner_isolation() {
         .await;
 
         for (ev, tok, reason) in [
-            (&ev_older, &u1_token, "u1 older"),
-            (&ev_newer, &u1_token, "u1 newer"),
-            (&ev_older, &u2_token, "u2 older"),
+            (&ev_older, &u1_token, "Looking forward to joining the older meetup."),
+            (&ev_newer, &u1_token, "Looking forward to joining the newer meetup."),
+            (&ev_older, &u2_token, "Excited to attend the older meetup session."),
         ] {
             let reg = request
                 .post(&format!("/api/v1/events/{ev}/registrations"))

@@ -180,7 +180,12 @@ async fn stream_variant(
                 .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/webp"));
             apply_image_cache_headers(resp.headers_mut(), &etag, is_public);
             let disp = match download_filename {
-                Some(name) => format!("attachment; filename=\"{name}\""),
+                Some(name) => {
+                    // Omit ETag on attachment downloads so upstream ETag middleware never turns a
+                    // `?download=1` request carrying an inline If-None-Match into 304 Not Modified.
+                    resp.headers_mut().remove(header::ETAG);
+                    format!("attachment; filename=\"{name}\"")
+                }
                 None => "inline".to_string(),
             };
             if let Ok(val) = HeaderValue::from_str(&disp) {

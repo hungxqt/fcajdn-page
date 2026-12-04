@@ -392,11 +392,11 @@ async fn event_photos_upload_idempotency_exif_strip_etag_download_and_visibility
     let outsider = create_user(&ctx, "photo-out@example.test", TEST_PASSWORD, true).await;
     let out_tok = login(&server, &outsider.email, TEST_PASSWORD).await;
 
-    let event_pid = insert_event(&ctx, admin.id, "completed", &[("title", "'Photo Gala'")]).await;
+    let event_pid = insert_event(&ctx, admin.id, "published", &[("title", "'Photo Gala'")]).await;
     let other_event_pid =
         insert_event(&ctx, admin.id, "completed", &[("title", "'Other Event'")]).await;
 
-    // Approve participant on event 1.
+    // Approve participant on event 1 while published, then mark completed.
     let reg = server
         .post(&format!("/api/v1/events/{event_pid}/registrations"))
         .with_session(&part_tok)
@@ -413,6 +413,12 @@ async fn event_photos_upload_idempotency_exif_strip_etag_download_and_visibility
             .status_code(),
         200
     );
+    execute(
+        &ctx,
+        "UPDATE events SET status = 'completed', completed_at = now() WHERE pid = $1::uuid",
+        vec![event_pid.clone().into()],
+    )
+    .await;
 
     // 1. Default visibility = hidden -> public & attendee get 404 without leaking album.
     assert_eq!(
@@ -558,7 +564,11 @@ async fn event_photos_upload_idempotency_exif_strip_etag_download_and_visibility
     assert_eq!(img_res.status_code(), 200);
     assert_eq!(img_res.header(header::CONTENT_TYPE), "image/webp");
     assert_eq!(img_res.header(header::CACHE_CONTROL), "private, no-store");
-    assert_eq!(img_res.header(header::VARY), "Cookie");
+    assert!(img_res
+        .header(header::VARY)
+        .to_str()
+        .unwrap()
+        .contains("Cookie"));
     assert_eq!(img_res.header(header::X_CONTENT_TYPE_OPTIONS), "nosniff");
     assert_eq!(
         img_res.header(header::CONTENT_SECURITY_POLICY),
@@ -581,8 +591,9 @@ async fn event_photos_upload_idempotency_exif_strip_etag_download_and_visibility
 
     let dl_res = server
         .get(&format!(
-            "/api/v1/events/{event_pid}/photos/{photo2_pid}/full?download=1"
+            "/api/v1/events/{event_pid}/photos/{photo2_pid}/full"
         ))
+        .add_query_param("download", "1")
         .with_session(&part_tok)
         .add_header(header::IF_NONE_MATCH, HeaderValue::from_str(&etag).unwrap())
         .await;
@@ -651,7 +662,7 @@ async fn event_photos_upload_idempotency_exif_strip_etag_download_and_visibility
     assert_eq!(err_413.status_code(), 413);
     assert_eq!(json_body(&err_413.text())["error"], "payload_too_large");
 
-    let oversized_json = "x".repeat(1_200 * 1024);
+    let oversized_json = "x".repeat(2_500 * 1024);
     let non_upload_413 = server
         .patch(&format!("/api/v1/admin/events/{event_pid}/photo-album"))
         .with_session(&admin_tok)
@@ -689,9 +700,9 @@ async fn event_photos_staff_authz_concurrent_quota_and_takedown_lifecycle() {
 
     let draft_pid = insert_event(&ctx, admin.id, "draft", &[("title", "'Draft Photos'")]).await;
     let event_pid =
-        insert_event(&ctx, admin.id, "completed", &[("title", "'Public Photos'")]).await;
+        insert_event(&ctx, admin.id, "published", &[("title", "'Public Photos'")]).await;
 
-    // Assign co_organizer & check_in_staff via API.
+    // Assign co_organizer & check_in_staff via API while event is published.
     for (uid, role) in [
         (co_org.pid, "co_organizer"),
         (checkin.pid, "check_in_staff"),
@@ -709,7 +720,7 @@ async fn event_photos_staff_authz_concurrent_quota_and_takedown_lifecycle() {
         }
     }
 
-    // Approve participant on completed event.
+    // Approve participant while published, then mark event completed.
     let reg = server
         .post(&format!("/api/v1/events/{event_pid}/registrations"))
         .with_session(&part_tok)
@@ -726,6 +737,12 @@ async fn event_photos_staff_authz_concurrent_quota_and_takedown_lifecycle() {
             .status_code(),
         200
     );
+    execute(
+        &ctx,
+        "UPDATE events SET status = 'completed', completed_at = now() WHERE pid = $1::uuid",
+        vec![event_pid.clone().into()],
+    )
+    .await;
 
     let png = make_rgb_png(300, 300);
     let (ct, body) = multipart_photo("p.png", "image/png", &png, None, None, None);

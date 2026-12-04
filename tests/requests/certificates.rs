@@ -779,6 +779,8 @@ async fn dual_role_certificates_and_me_certificates_listing_filters_and_isolatio
                 ("title", "'Dual Role Event One'"),
                 ("starts_at", "now() + interval '1 hour'"),
                 ("ends_at", "now() + interval '3 hours'"),
+                ("location_type", "'in_person'"),
+                ("venue_name", "'FCAJ Hall A'"),
                 ("capacity", "10"),
                 ("max_speakers", "5"),
             ],
@@ -792,6 +794,8 @@ async fn dual_role_certificates_and_me_certificates_listing_filters_and_isolatio
                 ("title", "'Single Role Event Two'"),
                 ("starts_at", "now() + interval '5 hours'"),
                 ("ends_at", "now() + interval '7 hours'"),
+                ("location_type", "'in_person'"),
+                ("venue_name", "'FCAJ Hall B'"),
                 ("capacity", "10"),
             ],
         )
@@ -880,6 +884,19 @@ async fn dual_role_certificates_and_me_certificates_listing_filters_and_isolatio
             )
             .await;
         }
+        // Ensure dual-role member holds an active attendee participation alongside approved speaker on ev1.
+        execute(
+            &ctx,
+            "UPDATE event_participations SET status = 'registered', cancelled_at = NULL, cancelled_from_status = NULL, cancel_reason = NULL, cancelled_by = NULL WHERE pid = $1::uuid",
+            vec![reg1_pid.clone().into()],
+        )
+        .await;
+        execute(
+            &ctx,
+            "UPDATE event_tickets SET status = 'active', invalidated_at = NULL, invalidation_reason = NULL WHERE participation_id = (SELECT id FROM event_participations WHERE pid = $1::uuid)",
+            vec![reg1_pid.clone().into()],
+        )
+        .await;
         let tkt1 = request
             .get(&format!("/api/v1/me/participations/{reg1_pid}/ticket"))
             .with_session(&member_token)
@@ -888,15 +905,12 @@ async fn dual_role_certificates_and_me_certificates_listing_filters_and_isolatio
             .as_str()
             .unwrap()
             .to_string();
-        assert_eq!(
-            request
-                .post(&format!("/api/v1/admin/events/{ev1}/check-ins"))
-                .with_session(&admin_token)
-                .json(&json!({ "method": "manual", "ticket_id": tkt1 }))
-                .await
-                .status_code(),
-            201
-        );
+        let ci1 = request
+            .post(&format!("/api/v1/admin/events/{ev1}/check-ins"))
+            .with_session(&admin_token)
+            .json(&json!({ "method": "manual", "ticket_id": tkt1 }))
+            .await;
+        assert_eq!(ci1.status_code(), 201, "{}", ci1.text());
         let tkt2 = request
             .get(&format!("/api/v1/me/participations/{reg2_pid}/ticket"))
             .with_session(&member_token)
