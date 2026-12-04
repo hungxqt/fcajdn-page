@@ -201,6 +201,12 @@ describe('Share cards UI integrations across Certificate, After-This-Event, and 
       checked_in: false,
       registration_id: null,
       submission_id: 'sub-1',
+      reconfirmation_status: null,
+      reconfirmation_requested_at: null,
+      reconfirmation_responded_at: null,
+      reconfirmation_open_at: null,
+      reconfirmation_auto_release_deadline_at: null,
+      can_reconfirm: false,
     };
 
     const completedEvent: EventView = {
