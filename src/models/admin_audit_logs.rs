@@ -47,10 +47,11 @@ pub enum AuditTargetType {
     LuckyDraw,
     EventPhoto,
     LabChecklistTemplate,
+    EventPoll,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 10] = [
+    pub const ALL: [&'static str; 11] = [
         "user",
         "event",
         "registration",
@@ -61,6 +62,7 @@ impl AuditTargetType {
         "lucky_draw",
         "event_photo",
         "lab_checklist_template",
+        "event_poll",
     ];
 
     #[must_use]
@@ -76,6 +78,7 @@ impl AuditTargetType {
             Self::LuckyDraw => "lucky_draw",
             Self::EventPhoto => "event_photo",
             Self::LabChecklistTemplate => "lab_checklist_template",
+            Self::EventPoll => "event_poll",
         }
     }
 }
@@ -95,6 +98,7 @@ impl FromStr for AuditTargetType {
             "lucky_draw" => Ok(Self::LuckyDraw),
             "event_photo" => Ok(Self::EventPhoto),
             "lab_checklist_template" => Ok(Self::LabChecklistTemplate),
+            "event_poll" => Ok(Self::EventPoll),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -145,10 +149,16 @@ pub enum AuditAction {
     LabChecklistTemplateCreated,
     LabChecklistTemplateUpdated,
     LabChecklistTemplateArchived,
+    PollCreated,
+    PollUpdated,
+    PollOpened,
+    PollClosed,
+    PollAnswerRevealed,
+    PollArchived,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 43] = [
+    pub const ALL: [&'static str; 49] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -192,6 +202,12 @@ impl AuditAction {
         "lab_checklist_template.created",
         "lab_checklist_template.updated",
         "lab_checklist_template.archived",
+        "poll.created",
+        "poll.updated",
+        "poll.opened",
+        "poll.closed",
+        "poll.answer_revealed",
+        "poll.archived",
     ];
 
     #[must_use]
@@ -242,6 +258,12 @@ impl AuditAction {
             Self::LabChecklistTemplateCreated => "lab_checklist_template.created",
             Self::LabChecklistTemplateUpdated => "lab_checklist_template.updated",
             Self::LabChecklistTemplateArchived => "lab_checklist_template.archived",
+            Self::PollCreated => "poll.created",
+            Self::PollUpdated => "poll.updated",
+            Self::PollOpened => "poll.opened",
+            Self::PollClosed => "poll.closed",
+            Self::PollAnswerRevealed => "poll.answer_revealed",
+            Self::PollArchived => "poll.archived",
         }
     }
 
@@ -289,6 +311,12 @@ impl AuditAction {
             Self::LabChecklistTemplateCreated
             | Self::LabChecklistTemplateUpdated
             | Self::LabChecklistTemplateArchived => AuditTargetType::LabChecklistTemplate,
+            Self::PollCreated
+            | Self::PollUpdated
+            | Self::PollOpened
+            | Self::PollClosed
+            | Self::PollAnswerRevealed
+            | Self::PollArchived => AuditTargetType::EventPoll,
         }
     }
 }
@@ -353,6 +381,12 @@ impl FromStr for AuditAction {
             "lab_checklist_template.created" => Ok(Self::LabChecklistTemplateCreated),
             "lab_checklist_template.updated" => Ok(Self::LabChecklistTemplateUpdated),
             "lab_checklist_template.archived" => Ok(Self::LabChecklistTemplateArchived),
+            "poll.created" => Ok(Self::PollCreated),
+            "poll.updated" => Ok(Self::PollUpdated),
+            "poll.opened" => Ok(Self::PollOpened),
+            "poll.closed" => Ok(Self::PollClosed),
+            "poll.answer_revealed" => Ok(Self::PollAnswerRevealed),
+            "poll.archived" => Ok(Self::PollArchived),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -595,6 +629,32 @@ pub enum AuditPayload {
     LabChecklistTemplateArchived {
         template_id: Uuid,
     },
+    PollCreated {
+        event_pid: Uuid,
+        poll_pid: Uuid,
+        poll_kind: String,
+        is_anonymous: bool,
+    },
+    PollUpdated {
+        event_pid: Uuid,
+        poll_pid: Uuid,
+    },
+    PollOpened {
+        event_pid: Uuid,
+        poll_pid: Uuid,
+    },
+    PollClosed {
+        event_pid: Uuid,
+        poll_pid: Uuid,
+    },
+    PollAnswerRevealed {
+        event_pid: Uuid,
+        poll_pid: Uuid,
+    },
+    PollArchived {
+        event_pid: Uuid,
+        poll_pid: Uuid,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -696,6 +756,12 @@ impl AuditPayload {
             Self::LabChecklistTemplateCreated { .. } => AuditAction::LabChecklistTemplateCreated,
             Self::LabChecklistTemplateUpdated { .. } => AuditAction::LabChecklistTemplateUpdated,
             Self::LabChecklistTemplateArchived { .. } => AuditAction::LabChecklistTemplateArchived,
+            Self::PollCreated { .. } => AuditAction::PollCreated,
+            Self::PollUpdated { .. } => AuditAction::PollUpdated,
+            Self::PollOpened { .. } => AuditAction::PollOpened,
+            Self::PollClosed { .. } => AuditAction::PollClosed,
+            Self::PollAnswerRevealed { .. } => AuditAction::PollAnswerRevealed,
+            Self::PollArchived { .. } => AuditAction::PollArchived,
         }
     }
 
@@ -1203,6 +1269,37 @@ impl AuditPayload {
             Self::LabChecklistTemplateArchived { template_id } => json!({
                 "template_id": template_id,
             }),
+            Self::PollCreated {
+                event_pid,
+                poll_pid,
+                poll_kind,
+                is_anonymous,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "poll_pid": poll_pid.to_string(),
+                "poll_kind": poll_kind,
+                "is_anonymous": is_anonymous,
+            }),
+            Self::PollUpdated { event_pid, poll_pid } => json!({
+                "event_pid": event_pid.to_string(),
+                "poll_pid": poll_pid.to_string(),
+            }),
+            Self::PollOpened { event_pid, poll_pid } => json!({
+                "event_pid": event_pid.to_string(),
+                "poll_pid": poll_pid.to_string(),
+            }),
+            Self::PollClosed { event_pid, poll_pid } => json!({
+                "event_pid": event_pid.to_string(),
+                "poll_pid": poll_pid.to_string(),
+            }),
+            Self::PollAnswerRevealed { event_pid, poll_pid } => json!({
+                "event_pid": event_pid.to_string(),
+                "poll_pid": poll_pid.to_string(),
+            }),
+            Self::PollArchived { event_pid, poll_pid } => json!({
+                "event_pid": event_pid.to_string(),
+                "poll_pid": poll_pid.to_string(),
+            }),
         }
     }
 }
@@ -1568,6 +1665,32 @@ mod tests {
             AuditPayload::LabChecklistTemplateArchived {
                 template_id: audit_pid,
             },
+            AuditPayload::PollCreated {
+                event_pid,
+                poll_pid: audit_pid,
+                poll_kind: "single_choice".to_string(),
+                is_anonymous: true,
+            },
+            AuditPayload::PollUpdated {
+                event_pid,
+                poll_pid: audit_pid,
+            },
+            AuditPayload::PollOpened {
+                event_pid,
+                poll_pid: audit_pid,
+            },
+            AuditPayload::PollClosed {
+                event_pid,
+                poll_pid: audit_pid,
+            },
+            AuditPayload::PollAnswerRevealed {
+                event_pid,
+                poll_pid: audit_pid,
+            },
+            AuditPayload::PollArchived {
+                event_pid,
+                poll_pid: audit_pid,
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -1652,6 +1775,12 @@ mod tests {
                 "lab_checklist_template.archived",
                 AuditTargetType::LabChecklistTemplate,
             ),
+            ("poll.created", AuditTargetType::EventPoll),
+            ("poll.updated", AuditTargetType::EventPoll),
+            ("poll.opened", AuditTargetType::EventPoll),
+            ("poll.closed", AuditTargetType::EventPoll),
+            ("poll.answer_revealed", AuditTargetType::EventPoll),
+            ("poll.archived", AuditTargetType::EventPoll),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -1672,7 +1801,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 43);
+        assert_eq!(AuditAction::ALL.len(), 49);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

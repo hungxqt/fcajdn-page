@@ -127,4 +127,10 @@ pub struct AdminLiveEventAnalyticsView {
     #[ts(type = "number")]
     pub reactions_total: i64,
     pub reactions_by_kind: Vec<AdminLiveReactionCountView>,
+    #[ts(type = "number")]
+    pub open_polls_count: i64,
+    #[ts(type = "number")]
+    pub total_polls_count: i64,
+    #[ts(type = "number")]
+    pub unique_poll_voters_count: i64,
 }

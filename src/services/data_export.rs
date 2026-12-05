@@ -81,6 +81,8 @@ pub struct PersonalDataExportView {
     pub lab_checklist_progress: Vec<Value>,
     #[ts(type = "Array<Record<string, unknown>>")]
     pub directory_opt_ins: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub poll_votes: Vec<Value>,
     pub notification_preferences: Vec<ExportNotificationPreferenceView>,
     pub active_sessions: Vec<ActiveSessionView>,
     pub passkeys: Vec<PasskeyView>,
@@ -463,6 +465,37 @@ pub async fn export_personal_data(
     .await?;
     let _ = event_directory_opt_ins::Entity;
 
+    let poll_votes = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'poll_id', p.pid,
+           'event_id', e.pid,
+           'event_title', e.title,
+           'question', p.question,
+           'poll_kind', p.poll_kind,
+           'selected_option_labels', COALESCE(
+             (
+               SELECT jsonb_agg(o.label ORDER BY o.display_order ASC, o.id ASC)
+                 FROM event_poll_vote_selections vs
+                 JOIN event_poll_options o ON o.id = vs.option_id
+                WHERE vs.submission_id = s.id
+             ),
+             '[]'::jsonb
+           ),
+           'vote_version', s.vote_version,
+           'is_correct', CASE WHEN p.answer_revealed_at IS NOT NULL THEN s.is_correct ELSE NULL END,
+           'voted_at', s.created_at,
+           'updated_at', s.updated_at
+         ) AS item
+         FROM event_poll_vote_submissions s
+         JOIN event_polls p ON p.id = s.poll_id
+         JOIN events e ON e.id = s.event_id
+         WHERE s.user_id = $1
+           AND p.is_anonymous = FALSE
+         ORDER BY s.created_at DESC, s.id DESC",
+        user.id,
+    )
+    .await?;
     let pref_rows = ctx
         .db
         .query_all_raw(Statement::from_sql_and_values(
@@ -551,6 +584,7 @@ pub async fn export_personal_data(
         photo_takedown_requests,
         lab_checklist_progress,
         directory_opt_ins,
+        poll_votes,
         notification_preferences: pref_views,
         active_sessions,
         passkeys,

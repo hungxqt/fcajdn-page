@@ -178,6 +178,14 @@ GRANT SELECT, INSERT, UPDATE ON event_directory_opt_ins TO app_runtime;
 REVOKE DELETE ON event_directory_opt_ins FROM app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE event_directory_opt_ins_id_seq TO app_runtime;
 
+-- Live Polls & Mini-Quizzes: archive polls and lock submissions (selections replaceable via allow_vote_change; draft options editable).
+GRANT SELECT, INSERT, UPDATE ON event_polls, event_poll_vote_submissions TO app_runtime;
+REVOKE DELETE ON event_polls, event_poll_vote_submissions FROM app_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON event_poll_options, event_poll_vote_selections TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_polls_id_seq TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_poll_options_id_seq TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_poll_vote_submissions_id_seq TO app_runtime;
+
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;
 

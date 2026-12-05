@@ -9,6 +9,7 @@ pub mod common;
 pub mod email_suppressions;
 pub mod event_agenda;
 pub mod event_photos;
+pub mod event_polls;
 pub mod event_qa;
 pub mod event_series;
 pub mod event_staff;

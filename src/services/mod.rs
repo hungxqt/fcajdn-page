@@ -19,6 +19,7 @@ pub mod email_notifications;
 pub mod email_ownership_policies;
 pub mod event_banners;
 pub mod event_photos;
+pub mod event_polls;
 pub mod event_qa;
 pub mod event_series;
 pub mod event_staff;

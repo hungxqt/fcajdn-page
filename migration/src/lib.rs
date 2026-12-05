@@ -66,6 +66,7 @@ mod m20261204_150300_add_lucky_draw;
 mod m20261204_150400_add_rsvp_reconfirmation;
 mod m20261204_160100_add_speaker_digest_indexes;
 mod m20261204_160200_add_networking_directory;
+mod m20261204_160300_add_event_polls;
 mod m20261204_160400_add_lab_checklists;
 mod m20262101_000001_google_oidc_and_identity;
 mod m20262102_000001_unified_reject_and_revoke_lifecycle;
@@ -147,6 +148,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261204_150400_add_rsvp_reconfirmation::Migration),
             Box::new(m20261204_160100_add_speaker_digest_indexes::Migration),
             Box::new(m20261204_160200_add_networking_directory::Migration),
+            Box::new(m20261204_160300_add_event_polls::Migration),
             Box::new(m20261204_160400_add_lab_checklists::Migration),
             // inject-above (do not remove this comment)
         ]

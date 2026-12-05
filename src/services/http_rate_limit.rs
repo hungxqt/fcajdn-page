@@ -63,6 +63,8 @@ pub enum RateLimitScope {
     LabChecklistToggle,
     DirectoryBrowse,
     DirectoryConsent,
+    LivePollVote,
+    LivePollRead,
 }
 
 impl RateLimitScope {
@@ -99,6 +101,8 @@ impl RateLimitScope {
             Self::LabChecklistToggle => "lab_checklist_toggle",
             Self::DirectoryBrowse => "directory_browse",
             Self::DirectoryConsent => "directory_consent",
+            Self::LivePollVote => "live_poll_vote",
+            Self::LivePollRead => "live_poll_read",
         }
     }
 
@@ -134,6 +138,8 @@ impl RateLimitScope {
             Self::LabChecklistToggle => settings.lab_checklist_toggle,
             Self::DirectoryBrowse => settings.directory_browse,
             Self::DirectoryConsent => settings.directory_consent,
+            Self::LivePollVote => settings.live_poll_vote,
+            Self::LivePollRead => settings.live_poll_read,
         }
     }
 }

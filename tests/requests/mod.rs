@@ -57,6 +57,7 @@ pub mod certificates;
 pub mod co_speakers;
 pub mod data_export_and_reclaim;
 pub mod email_suppressions;
+pub mod event_polls;
 pub mod event_qa;
 pub mod event_staff;
 pub mod http_rate_limits;
