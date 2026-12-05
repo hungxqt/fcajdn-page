@@ -8,6 +8,8 @@ pub mod attendee_application_answers;
 pub mod attendee_applications;
 pub mod backup_runs;
 pub mod badges;
+pub mod chatops_deliveries;
+pub mod chatops_endpoints;
 pub mod community_topic_requests;
 pub mod community_topic_votes;
 pub mod email_delivery_events;

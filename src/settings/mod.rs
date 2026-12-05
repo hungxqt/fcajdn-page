@@ -2,6 +2,7 @@
 
 mod announcements;
 mod auth_session;
+mod chatops;
 mod http_rate_limit;
 mod metrics;
 mod notifications;
@@ -20,6 +21,10 @@ pub use auth_session::{
     canonical_origin_from_url, normalize_origin, AuthSessionSettings, CookieSameSite,
     DEFAULT_CSRF_COOKIE_NAME, DEFAULT_SESSION_COOKIE_NAME, MAX_SESSION_TTL_SECONDS,
     MIN_CSRF_SECRET_LEN, MIN_PRODUCTION_CSRF_SECRET_LEN,
+};
+pub use chatops::{
+    decode_chatops_key_raw, ChatopsKeyParseError, ChatopsSettings, CHATOPS_KEY_BYTES,
+    DEV_CHATOPS_ENCRYPTION_KEY_PLACEHOLDER, TEST_CHATOPS_ENCRYPTION_KEY_PLACEHOLDER,
 };
 pub use http_rate_limit::{
     BucketRule, HttpRateLimitSettings, MAX_BUCKET_BURST, MAX_BUCKET_PER_MINUTE,
@@ -101,6 +106,8 @@ pub struct AppSettings {
     pub google_oauth: GoogleOAuthSettings,
     #[serde(default)]
     pub step_up: StepUpSettings,
+    #[serde(default)]
+    pub chatops: ChatopsSettings,
 }
 
 const fn default_calendar_cache_ttl_seconds() -> u64 {
@@ -617,6 +624,10 @@ impl AppSettings {
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
             .step_up
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .chatops
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         Ok(settings)

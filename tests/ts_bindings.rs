@@ -7,6 +7,8 @@ use std::{
 use event_platform::{
     authz::EventStaffRole,
     errors::BatchStateConflict,
+    models::chatops_deliveries::ChatopsDeliveryStatus,
+    models::chatops_endpoints::{ChatopsProvider, ChatopsThresholdConfig, ChatopsTriggerType},
     models::event_announcements::AnnouncementAudience,
     models::event_polls::{
         PollEligibilityMode, PollKind, PollOptionInput, PollResultsVisibility, PollStatus,
@@ -14,12 +16,13 @@ use event_platform::{
     views::{
         admin::{
             AdminAuditActorView, AdminAuditLogView, AdminAuditTargetView,
-            AdminEmailOwnershipSettingsView, AdminOpsBackupHealthView, AdminOpsEmailHealthView,
-            AdminOpsHealthView, AdminOpsInvariantsHealthView, AdminOpsOutboxHealthView,
-            AdminOpsQueueHealthView, AdminOpsStorageCleanupHealthView, AdminUserDetailView,
-            AdminUserView, AdminVerifyAccountView, ApplicantAttendanceBriefView,
-            EmailOwnershipPolicyAuditView, UserAttendanceEventBriefView,
-            UserAttendanceHistoryItemView, UserAttendanceSummaryView, VerificationAuditView,
+            AdminEmailOwnershipSettingsView, AdminOpsBackupHealthView, AdminOpsChatopsHealthView,
+            AdminOpsEmailHealthView, AdminOpsHealthView, AdminOpsInvariantsHealthView,
+            AdminOpsOutboxHealthView, AdminOpsQueueHealthView, AdminOpsStorageCleanupHealthView,
+            AdminUserDetailView, AdminUserView, AdminVerifyAccountView,
+            ApplicantAttendanceBriefView, EmailOwnershipPolicyAuditView,
+            UserAttendanceEventBriefView, UserAttendanceHistoryItemView, UserAttendanceSummaryView,
+            VerificationAuditView,
         },
         announcements::{
             AdminAnnouncementView, AnnouncementDeliveryView, ParticipantAnnouncementView,
@@ -36,6 +39,11 @@ use event_platform::{
             StepUpProofResponse, StepUpStatusResponse, TotpEnableResponse, TotpSetupResponse,
         },
         certificates::{CertificateOwnerView, CertificatePublicView},
+        chatops::{
+            ChatopsDeliveryListResponse, ChatopsDeliveryView, ChatopsEndpointListResponse,
+            ChatopsEndpointView, ChatopsTestPingResponse, CreateChatopsEndpointRequest,
+            UpdateChatopsEndpointRequest,
+        },
         check_ins::{
             CheckInActorView, CheckInGuestView, CheckInGuestsResponse, CheckInHistoryItemView,
             CheckInHistoryResponse, CheckInPackEntryView, CheckInPackEventView,
@@ -229,6 +237,7 @@ fn export_bindings() {
     export_type::<AdminOpsInvariantsHealthView>(&cfg, &mut expected_files);
     export_type::<AdminOpsStorageCleanupHealthView>(&cfg, &mut expected_files);
     export_type::<AdminOpsBackupHealthView>(&cfg, &mut expected_files);
+    export_type::<AdminOpsChatopsHealthView>(&cfg, &mut expected_files);
     export_type::<AdminOpsHealthView>(&cfg, &mut expected_files);
     export_type::<AdminAuditActorView>(&cfg, &mut expected_files);
     export_type::<AdminAuditTargetView>(&cfg, &mut expected_files);
@@ -649,6 +658,19 @@ fn export_bindings() {
     export_type::<EventAttributionOverviewView>(&cfg, &mut expected_files);
     export_type::<ReferralCodeView>(&cfg, &mut expected_files);
     export_type::<ReferralCodeListResponse>(&cfg, &mut expected_files);
+
+    // Phase 3 Feature P3-F03: Organizer ChatOps Webhooks DTOs
+    export_type::<ChatopsProvider>(&cfg, &mut expected_files);
+    export_type::<ChatopsTriggerType>(&cfg, &mut expected_files);
+    export_type::<ChatopsDeliveryStatus>(&cfg, &mut expected_files);
+    export_type::<ChatopsThresholdConfig>(&cfg, &mut expected_files);
+    export_type::<CreateChatopsEndpointRequest>(&cfg, &mut expected_files);
+    export_type::<UpdateChatopsEndpointRequest>(&cfg, &mut expected_files);
+    export_type::<ChatopsEndpointView>(&cfg, &mut expected_files);
+    export_type::<ChatopsEndpointListResponse>(&cfg, &mut expected_files);
+    export_type::<ChatopsDeliveryView>(&cfg, &mut expected_files);
+    export_type::<ChatopsDeliveryListResponse>(&cfg, &mut expected_files);
+    export_type::<ChatopsTestPingResponse>(&cfg, &mut expected_files);
 
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();

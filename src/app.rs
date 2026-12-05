@@ -31,8 +31,9 @@ use crate::{
     settings::AppSettings,
     tasks,
     workers::{
-        auth_email::AuthEmailWorker, outbox_dispatch::OutboxDispatchWorker,
-        security_alert::SecurityAlertWorker, send_email_notification::SendEmailNotificationWorker,
+        auth_email::AuthEmailWorker, chatops_dispatch::ChatOpsDispatchWorker,
+        outbox_dispatch::OutboxDispatchWorker, security_alert::SecurityAlertWorker,
+        send_email_notification::SendEmailNotificationWorker,
     },
 };
 
@@ -108,6 +109,7 @@ impl Hooks for App {
             .add_route(controllers::event_staff::routes())
             .add_route(controllers::webhooks::routes())
             .add_route(controllers::admin_audit_logs::routes())
+            .add_route(controllers::admin_chatops::routes())
             .add_route(controllers::admin_ops::routes())
             .add_route(controllers::admin_participation_tracking::routes())
             .add_route(controllers::event_banners::routes(ctx))
@@ -202,6 +204,7 @@ impl Hooks for App {
             .register(SendEmailNotificationWorker::build(ctx))
             .await?;
         queue.register(SecurityAlertWorker::build(ctx)).await?;
+        queue.register(ChatOpsDispatchWorker::build(ctx)).await?;
         Ok(())
     }
 
@@ -215,6 +218,8 @@ impl Hooks for App {
             tasks::release_expired_rsvp_reconfirmations::ReleaseExpiredRsvpReconfirmations,
         );
         // tasks-inject (do not remove)
+        tasks.register(tasks::chatops_sweep::ChatopsSweep);
+        tasks.register(tasks::chatops_threshold_sweep::ChatopsThresholdSweep);
         tasks.register(tasks::create_admin::CreateAdmin);
         tasks.register(tasks::complete_past_events::CompletePastEvents);
         tasks.register(tasks::check_registration_counters::CheckRegistrationCounters);
@@ -376,6 +381,18 @@ impl Hooks for App {
             &ctx.db,
             "referral_codes",
             crate::models::_entities::referral_codes::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "chatops_deliveries",
+            crate::models::_entities::chatops_deliveries::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "chatops_endpoints",
+            crate::models::_entities::chatops_endpoints::Entity,
         )
         .await?;
         truncate_table(&ctx.db, event_check_ins::Entity).await?;

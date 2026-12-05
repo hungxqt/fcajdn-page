@@ -267,6 +267,18 @@ pub async fn cancel_with_reason(
         cancel_in_tx(&tx, actor, &owned, cleaned_reason).await?;
     tx.commit().await?;
 
+    if prev_status == RegistrationStatus::Registered.as_str() {
+        if let Err(err) =
+            crate::services::chatops::triggers::on_seat_released(ctx, event.id).await
+        {
+            tracing::warn!(
+                event_pid = %event.pid,
+                error = %err,
+                "failed to evaluate ChatOps seat release trigger on attendee cancel"
+            );
+        }
+    }
+
     tracing::info!(
         event_pid = %event.pid,
         registration_pid = %registration.pid,

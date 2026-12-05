@@ -780,6 +780,8 @@ pub async fn cancel(
     )
     .await?;
     let outbox_id = outbox::insert_event_cancelled(&tx, event.id, event.pid).await?;
+    crate::models::chatops_endpoints::deactivate_for_event(&tx, event.id, "event_cancelled")
+        .await?;
     tx.commit().await?;
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;

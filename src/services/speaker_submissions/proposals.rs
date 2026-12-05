@@ -318,6 +318,17 @@ pub(crate) async fn submit_proposal_with_attendee_answers(
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
+    if let Err(err) =
+        crate::services::chatops::triggers::on_speaker_submission_received(ctx, &submission, &event)
+            .await
+    {
+        tracing::warn!(
+            submission_pid = %submission.pid,
+            event_pid = %event.pid,
+            error = %err,
+            "failed to trigger ChatOps alert for speaker submission"
+        );
+    }
 
     tracing::info!(
         submission_pid = %submission.pid,

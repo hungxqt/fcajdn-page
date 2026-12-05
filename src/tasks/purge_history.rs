@@ -120,6 +120,40 @@ async fn delete_in_batches<C: ConnectionTrait>(
     }
 }
 
+/// Delete aged finished (`sent` or `failed`) ChatOps deliveries older than `retention_days`.
+/// Returns 0 cleanly if `chatops_deliveries` has not been migrated yet.
+///
+/// # Errors
+/// Propagates any database error.
+pub async fn purge_chatops_deliveries<C: ConnectionTrait>(
+    db: &C,
+    retention_days: u64,
+    batch_size: i64,
+) -> Result<u64, DbErr> {
+    let exists = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT to_regclass('public.chatops_deliveries') IS NOT NULL AS exists",
+        ))
+        .await?
+        .is_some_and(|r| r.try_get::<bool>("", "exists").unwrap_or(false));
+    if !exists {
+        return Ok(0);
+    }
+    let days = i64::try_from(retention_days).unwrap_or(60);
+    delete_in_batches(
+        db,
+        r"DELETE FROM chatops_deliveries
+ WHERE id IN (SELECT id FROM chatops_deliveries
+               WHERE status IN ('sent', 'failed')
+                 AND created_at < now() - make_interval(days => $1::integer)
+               ORDER BY created_at ASC, id ASC LIMIT $2::bigint FOR UPDATE SKIP LOCKED)",
+        days,
+        batch_size.clamp(1, 100_000),
+    )
+    .await
+}
+
 /// Scheduler job `purge_history` (daily, 03:00): retention of `outbox_events` and
 /// `email_notifications`.
 pub struct PurgeHistory;
@@ -146,12 +180,25 @@ cargo loco task purge_history"
                     crate::services::email_notifications::error_code(&e)
                 ))
             })?;
+        let chatops_deliveries = purge_chatops_deliveries(
+            &app_context.db,
+            settings.chatops.delivery_retention_days,
+            i64::try_from(settings.chatops.purge_batch_size).unwrap_or(PURGE_BATCH_SIZE),
+        )
+        .await
+        .map_err(|e| {
+            Error::string(&format!(
+                "purge_history chatops cleanup failed: {}",
+                crate::services::email_notifications::error_code(&e)
+            ))
+        })?;
         tracing::info!(
             task = "purge_history",
             outbox_events = report.outbox_events,
             email_notifications = report.email_notifications,
             user_notifications = report.user_notifications,
             http_rate_limits = report.http_rate_limits,
+            chatops_deliveries,
             "purge_history finished"
         );
         Ok(())

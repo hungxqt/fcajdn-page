@@ -130,6 +130,12 @@ scheduler:
     email_notification_sweep:
       run: "email_notification_sweep"
       schedule: "run every 1 minute"
+    chatops_sweep:
+      run: "chatops_sweep"
+      schedule: "run every 1 minute"
+    chatops_threshold_sweep:
+      run: "chatops_threshold_sweep"
+      schedule: "run every 5 minutes"
     submission_file_cleanup:
       run: "submission_file_cleanup"
       schedule: "run every 10 minutes"
@@ -405,6 +411,12 @@ settings:
     live_poll_read:
       per_minute: 1200
       burst: 240
+    chatops_mutation:
+      per_minute: 20
+      burst: 10
+    chatops_test_ping:
+      per_minute: 5
+      burst: 2
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:
@@ -431,3 +443,20 @@ settings:
     proof_ttl_seconds: 300
     challenge_ttl_seconds: 300
     require_step_up_for_sensitive_actions: true
+  chatops:
+    enabled: <% if get_env(name="CHATOPS_ENABLED", default="true") == "true" %>true<% else %>false<% endif %>
+    # Fake, dev-only 32-byte AES-256-GCM key (64 hex). Never use in production.
+    encryption_key: "<%= get_env(name="CHATOPS_ENCRYPTION_KEY", default="11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff") %>"
+    max_endpoints: 20
+    max_attempts: 5
+    retry_base_seconds: 15
+    retry_max_seconds: 1800
+    lease_seconds: 30
+    http_timeout_seconds: 8
+    connect_timeout_seconds: 3
+    min_endpoint_interval_ms: 1000
+    max_consecutive_permanent_failures: 10
+    sweep_batch_size: 100
+    requeue_after_seconds: 60
+    delivery_retention_days: 60
+    purge_batch_size: 1000

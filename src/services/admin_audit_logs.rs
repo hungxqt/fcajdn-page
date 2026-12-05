@@ -338,7 +338,8 @@ pub async fn list_with_cursor(
                 | AuditTargetType::EventPhoto
                 | AuditTargetType::LabChecklistTemplate
                 | AuditTargetType::EventPoll
-                | AuditTargetType::ReferralCode,
+                | AuditTargetType::ReferralCode
+                | AuditTargetType::ChatopsEndpoint,
             )
             | Err(_) => {}
         }
@@ -570,6 +571,17 @@ pub async fn list_with_cursor(
                         .map_or_else(
                             || "Referral code".to_string(),
                             |code| format!("Referral code ({code})"),
+                        ),
+                    true,
+                ),
+                Ok(AuditTargetType::ChatopsEndpoint) => (
+                    audit
+                        .metadata
+                        .get("provider")
+                        .and_then(Value::as_str)
+                        .map_or_else(
+                            || "ChatOps endpoint".to_string(),
+                            |provider| format!("ChatOps endpoint ({provider})"),
                         ),
                     true,
                 ),

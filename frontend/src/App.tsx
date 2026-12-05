@@ -66,6 +66,10 @@ const AdminAnalyticsPage = lazyNamed(
   () => import('./pages/admin/AdminAnalyticsPage'),
   'AdminAnalyticsPage',
 );
+const AdminChatopsPage = lazyNamed(
+  () => import('./pages/admin/AdminChatopsPage'),
+  'AdminChatopsPage',
+);
 const UnsubscribePage = lazyNamed(
   () => import('./pages/public/UnsubscribePage'),
   'UnsubscribePage',
@@ -342,6 +346,7 @@ const pageRoutes: RouteObject[] = [
       { path: '/admin/users', element: <RequireAdmin><AdminUsersPage /></RequireAdmin> },
       { path: '/admin/users/:userId', element: <RequireAdmin><AdminUserDetailPage /></RequireAdmin> },
       { path: '/admin/notifications', element: <RequireAdmin><AdminNotificationsPage /></RequireAdmin> },
+      { path: '/admin/chatops', element: <RequireAdmin><AdminChatopsPage /></RequireAdmin> },
       { path: '/admin/settings', element: <RequireAdmin><AdminSettingsPage /></RequireAdmin> },
       { path: '/admin/health', element: <RequireAdmin><AdminHealthPage /></RequireAdmin> },
       { path: '/admin/audit-logs', element: <RequireAdmin><AdminAuditLogsPage /></RequireAdmin> },

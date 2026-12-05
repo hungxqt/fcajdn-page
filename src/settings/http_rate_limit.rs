@@ -173,6 +173,14 @@ const fn default_live_poll_vote() -> BucketRule {
 const fn default_live_poll_read() -> BucketRule {
     BucketRule::new(1_200, 240)
 }
+
+const fn default_chatops_mutation() -> BucketRule {
+    BucketRule::new(20, 10)
+}
+
+const fn default_chatops_test_ping() -> BucketRule {
+    BucketRule::new(5, 2)
+}
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -241,6 +249,10 @@ pub struct HttpRateLimitSettings {
     pub live_poll_vote: BucketRule,
     #[serde(default = "default_live_poll_read")]
     pub live_poll_read: BucketRule,
+    #[serde(default = "default_chatops_mutation")]
+    pub chatops_mutation: BucketRule,
+    #[serde(default = "default_chatops_test_ping")]
+    pub chatops_test_ping: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -278,6 +290,8 @@ impl Default for HttpRateLimitSettings {
             directory_consent: default_directory_consent(),
             live_poll_vote: default_live_poll_vote(),
             live_poll_read: default_live_poll_read(),
+            chatops_mutation: default_chatops_mutation(),
+            chatops_test_ping: default_chatops_test_ping(),
         }
     }
 }
@@ -329,6 +343,8 @@ impl HttpRateLimitSettings {
         self.directory_consent.validate("directory_consent")?;
         self.live_poll_vote.validate("live_poll_vote")?;
         self.live_poll_read.validate("live_poll_read")?;
+        self.chatops_mutation.validate("chatops_mutation")?;
+        self.chatops_test_ping.validate("chatops_test_ping")?;
         Ok(())
     }
 }

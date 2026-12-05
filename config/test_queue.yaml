@@ -296,6 +296,12 @@ settings:
     live_poll_read:
       per_minute: 10000
       burst: 10000
+    chatops_mutation:
+      per_minute: 10000
+      burst: 10000
+    chatops_test_ping:
+      per_minute: 10000
+      burst: 10000
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:
@@ -321,3 +327,19 @@ settings:
     proof_ttl_seconds: 300
     challenge_ttl_seconds: 300
     require_step_up_for_sensitive_actions: true
+  chatops:
+    enabled: true
+    encryption_key: "ffeeddccbbaa00998877665544332211ffeeddccbbaa00998877665544332211"
+    max_endpoints: 20
+    max_attempts: 5
+    retry_base_seconds: 15
+    retry_max_seconds: 1800
+    lease_seconds: 30
+    http_timeout_seconds: 8
+    connect_timeout_seconds: 3
+    min_endpoint_interval_ms: 1000
+    max_consecutive_permanent_failures: 10
+    sweep_batch_size: 100
+    requeue_after_seconds: 60
+    delivery_retention_days: 60
+    purge_batch_size: 1000

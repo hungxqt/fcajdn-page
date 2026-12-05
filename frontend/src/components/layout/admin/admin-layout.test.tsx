@@ -32,6 +32,7 @@ describe('AdminSidebar active route matching', () => {
     ['/admin/submissions/submission-1', 'Speaker proposals'],
     ['/admin/topic-bank', 'Topic bank'],
     ['/admin/users/user-1', 'Users'],
+    ['/admin/chatops', 'ChatOps webhooks'],
     ['/admin/audit-logs', 'Audit log'],
   ])('marks %s as %s', (pathname, label) => {
     renderSidebar(pathname);

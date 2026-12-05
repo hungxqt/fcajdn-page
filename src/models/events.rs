@@ -1337,6 +1337,10 @@ impl Model {
             &transitioned_ids,
         )
         .await?;
+        for &eid in &transitioned_ids {
+            crate::models::chatops_endpoints::deactivate_for_event(&tx, eid, "event_completed")
+                .await?;
+        }
 
         let mut outbox_event_ids = Vec::with_capacity(transitioned.len());
         for (event_id, event_pid) in transitioned {

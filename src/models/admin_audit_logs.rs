@@ -49,10 +49,11 @@ pub enum AuditTargetType {
     LabChecklistTemplate,
     EventPoll,
     ReferralCode,
+    ChatopsEndpoint,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 12] = [
+    pub const ALL: [&'static str; 13] = [
         "user",
         "event",
         "registration",
@@ -65,6 +66,7 @@ impl AuditTargetType {
         "lab_checklist_template",
         "event_poll",
         "referral_code",
+        "chatops_endpoint",
     ];
 
     #[must_use]
@@ -82,6 +84,7 @@ impl AuditTargetType {
             Self::LabChecklistTemplate => "lab_checklist_template",
             Self::EventPoll => "event_poll",
             Self::ReferralCode => "referral_code",
+            Self::ChatopsEndpoint => "chatops_endpoint",
         }
     }
 }
@@ -103,6 +106,7 @@ impl FromStr for AuditTargetType {
             "lab_checklist_template" => Ok(Self::LabChecklistTemplate),
             "event_poll" => Ok(Self::EventPoll),
             "referral_code" => Ok(Self::ReferralCode),
+            "chatops_endpoint" => Ok(Self::ChatopsEndpoint),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -162,10 +166,14 @@ pub enum AuditAction {
     ReferralCodeCreated,
     ReferralCodeUpdated,
     ReferralCodeDeactivated,
+    ChatopsEndpointCreated,
+    ChatopsEndpointUpdated,
+    ChatopsEndpointDeleted,
+    ChatopsTestSent,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 52] = [
+    pub const ALL: [&'static str; 56] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -218,6 +226,10 @@ impl AuditAction {
         "referral_code.created",
         "referral_code.updated",
         "referral_code.deactivated",
+        "chatops.endpoint_created",
+        "chatops.endpoint_updated",
+        "chatops.endpoint_deleted",
+        "chatops.test_sent",
     ];
 
     #[must_use]
@@ -277,6 +289,10 @@ impl AuditAction {
             Self::ReferralCodeCreated => "referral_code.created",
             Self::ReferralCodeUpdated => "referral_code.updated",
             Self::ReferralCodeDeactivated => "referral_code.deactivated",
+            Self::ChatopsEndpointCreated => "chatops.endpoint_created",
+            Self::ChatopsEndpointUpdated => "chatops.endpoint_updated",
+            Self::ChatopsEndpointDeleted => "chatops.endpoint_deleted",
+            Self::ChatopsTestSent => "chatops.test_sent",
         }
     }
 
@@ -333,6 +349,10 @@ impl AuditAction {
             Self::ReferralCodeCreated
             | Self::ReferralCodeUpdated
             | Self::ReferralCodeDeactivated => AuditTargetType::ReferralCode,
+            Self::ChatopsEndpointCreated
+            | Self::ChatopsEndpointUpdated
+            | Self::ChatopsEndpointDeleted
+            | Self::ChatopsTestSent => AuditTargetType::ChatopsEndpoint,
         }
     }
 }
@@ -406,6 +426,10 @@ impl FromStr for AuditAction {
             "referral_code.created" => Ok(Self::ReferralCodeCreated),
             "referral_code.updated" => Ok(Self::ReferralCodeUpdated),
             "referral_code.deactivated" => Ok(Self::ReferralCodeDeactivated),
+            "chatops.endpoint_created" => Ok(Self::ChatopsEndpointCreated),
+            "chatops.endpoint_updated" => Ok(Self::ChatopsEndpointUpdated),
+            "chatops.endpoint_deleted" => Ok(Self::ChatopsEndpointDeleted),
+            "chatops.test_sent" => Ok(Self::ChatopsTestSent),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -692,6 +716,31 @@ pub enum AuditPayload {
         code: String,
         event_id: Option<Uuid>,
     },
+    ChatopsEndpointCreated {
+        endpoint_pid: Uuid,
+        provider: String,
+        event_id: Option<Uuid>,
+        is_enabled: bool,
+        trigger_count: usize,
+    },
+    ChatopsEndpointUpdated {
+        endpoint_pid: Uuid,
+        provider: String,
+        event_id: Option<Uuid>,
+        is_enabled: bool,
+        trigger_count: usize,
+        secret_rotated: bool,
+    },
+    ChatopsEndpointDeleted {
+        endpoint_pid: Uuid,
+        provider: String,
+        event_id: Option<Uuid>,
+    },
+    ChatopsTestSent {
+        endpoint_pid: Uuid,
+        provider: String,
+        delivery_pid: Uuid,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -802,6 +851,10 @@ impl AuditPayload {
             Self::ReferralCodeCreated { .. } => AuditAction::ReferralCodeCreated,
             Self::ReferralCodeUpdated { .. } => AuditAction::ReferralCodeUpdated,
             Self::ReferralCodeDeactivated { .. } => AuditAction::ReferralCodeDeactivated,
+            Self::ChatopsEndpointCreated { .. } => AuditAction::ChatopsEndpointCreated,
+            Self::ChatopsEndpointUpdated { .. } => AuditAction::ChatopsEndpointUpdated,
+            Self::ChatopsEndpointDeleted { .. } => AuditAction::ChatopsEndpointDeleted,
+            Self::ChatopsTestSent { .. } => AuditAction::ChatopsTestSent,
         }
     }
 
@@ -1388,6 +1441,52 @@ impl AuditPayload {
                 "code": code,
                 "event_id": event_id.map(|id| id.to_string()),
             }),
+            Self::ChatopsEndpointCreated {
+                endpoint_pid,
+                provider,
+                event_id,
+                is_enabled,
+                trigger_count,
+            } => json!({
+                "endpoint_pid": endpoint_pid.to_string(),
+                "provider": provider,
+                "event_id": event_id.map(|id| id.to_string()),
+                "is_enabled": is_enabled,
+                "trigger_count": trigger_count,
+            }),
+            Self::ChatopsEndpointUpdated {
+                endpoint_pid,
+                provider,
+                event_id,
+                is_enabled,
+                trigger_count,
+                secret_rotated,
+            } => json!({
+                "endpoint_pid": endpoint_pid.to_string(),
+                "provider": provider,
+                "event_id": event_id.map(|id| id.to_string()),
+                "is_enabled": is_enabled,
+                "trigger_count": trigger_count,
+                "secret_rotated": secret_rotated,
+            }),
+            Self::ChatopsEndpointDeleted {
+                endpoint_pid,
+                provider,
+                event_id,
+            } => json!({
+                "endpoint_pid": endpoint_pid.to_string(),
+                "provider": provider,
+                "event_id": event_id.map(|id| id.to_string()),
+            }),
+            Self::ChatopsTestSent {
+                endpoint_pid,
+                provider,
+                delivery_pid,
+            } => json!({
+                "endpoint_pid": endpoint_pid.to_string(),
+                "provider": provider,
+                "delivery_pid": delivery_pid.to_string(),
+            }),
         }
     }
 }
@@ -1797,6 +1896,31 @@ mod tests {
                 code: "dut-aws-club".to_string(),
                 event_id: None,
             },
+            AuditPayload::ChatopsEndpointCreated {
+                endpoint_pid: audit_pid,
+                provider: "discord".to_string(),
+                event_id: Some(event_pid),
+                is_enabled: true,
+                trigger_count: 3,
+            },
+            AuditPayload::ChatopsEndpointUpdated {
+                endpoint_pid: audit_pid,
+                provider: "discord".to_string(),
+                event_id: None,
+                is_enabled: true,
+                trigger_count: 4,
+                secret_rotated: true,
+            },
+            AuditPayload::ChatopsEndpointDeleted {
+                endpoint_pid: audit_pid,
+                provider: "slack".to_string(),
+                event_id: None,
+            },
+            AuditPayload::ChatopsTestSent {
+                endpoint_pid: audit_pid,
+                provider: "telegram".to_string(),
+                delivery_pid: audit_pid,
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -1890,6 +2014,10 @@ mod tests {
             ("referral_code.created", AuditTargetType::ReferralCode),
             ("referral_code.updated", AuditTargetType::ReferralCode),
             ("referral_code.deactivated", AuditTargetType::ReferralCode),
+            ("chatops.endpoint_created", AuditTargetType::ChatopsEndpoint),
+            ("chatops.endpoint_updated", AuditTargetType::ChatopsEndpoint),
+            ("chatops.endpoint_deleted", AuditTargetType::ChatopsEndpoint),
+            ("chatops.test_sent", AuditTargetType::ChatopsEndpoint),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -1910,7 +2038,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 52);
+        assert_eq!(AuditAction::ALL.len(), 56);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

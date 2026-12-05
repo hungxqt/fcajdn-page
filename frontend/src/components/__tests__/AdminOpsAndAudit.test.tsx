@@ -64,6 +64,12 @@ function makeHealth(overrides: Partial<AdminOpsHealthView> = {}): AdminOpsHealth
       last_backup_size_bytes: 102400,
       healthy: true,
     },
+    chatops: {
+      pending: 0,
+      failed_1h: 0,
+      expired_leases_5m: 0,
+      auto_disabled_endpoints: 0,
+    },
     ...overrides,
   };
 }
@@ -402,10 +408,11 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     expect(screen.getByText('Published')).toBeInTheDocument();
 
     const actions = within(screen.getByLabelText('Filter by action')).getAllByRole('option');
-    expect(actions).toHaveLength(32);
+    expect(actions).toHaveLength(36);
     expect(actions).toContainEqual(expect.objectContaining({ value: 'check_in.recorded', textContent: 'Check-in recorded' }));
     expect(actions).toContainEqual(expect.objectContaining({ value: 'lucky_draw.executed', textContent: 'Lucky draw executed' }));
     expect(actions).toContainEqual(expect.objectContaining({ value: 'venue_map.updated', textContent: 'Venue map updated' }));
+    expect(actions).toContainEqual(expect.objectContaining({ value: 'chatops.endpoint_created', textContent: 'ChatOps webhook created' }));
 
     const filters = within(screen.getByRole('region', { name: 'Filters' }));
     const apply = filters.getByRole('button', { name: 'Apply filters' });
