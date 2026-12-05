@@ -405,6 +405,9 @@ settings:
     live_poll_read:
       per_minute: 1200
       burst: 240
+    admin_prep_mutation:
+      per_minute: 60
+      burst: 20
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:

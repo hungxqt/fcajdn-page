@@ -11,4 +11,5 @@ mod event_tickets;
 
 mod attendance_insights;
 mod event_check_ins;
+mod event_prep;
 mod totp_mfa;

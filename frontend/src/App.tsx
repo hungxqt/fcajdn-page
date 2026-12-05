@@ -167,6 +167,10 @@ const AdminEventDetailPage = lazyNamed(
   () => import('./pages/admin/AdminEventDetailPage'),
   'AdminEventDetailPage',
 );
+const AdminPrepTemplatesPage = lazyNamed(
+  () => import('./pages/admin/AdminPrepTemplatesPage'),
+  'AdminPrepTemplatesPage',
+);
 const AdminCheckInPage = lazyNamed(
   () => import('./pages/admin/AdminCheckInPage'),
   'AdminCheckInPage',
@@ -316,6 +320,7 @@ const pageRoutes: RouteObject[] = [
       { path: '/admin/topic-bank', element: <RequireAdmin><AdminTopicBankPage /></RequireAdmin> },
       { path: '/admin/analytics', element: <RequireAdmin><AdminAnalyticsPage /></RequireAdmin> },
       { path: '/admin/events/new', element: <RequireAdmin><AdminEventFormPage mode="create" /></RequireAdmin> },
+      { path: '/admin/events/prep-templates', element: <RequireAdmin><AdminPrepTemplatesPage /></RequireAdmin> },
       { path: '/admin/events/:eventId', element: <RequireAdmin><AdminEventDetailPage /></RequireAdmin> },
       {
         path: '/admin/events/:eventId/lucky-draw/present',

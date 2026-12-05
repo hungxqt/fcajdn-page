@@ -1,0 +1,66 @@
+/* Internal Organizer Event Prep Checklist (`P3-F04`) styling.
+   Strict CSP safe: static CSS only, zero inline `style={{...}}`, native `<progress>` styling
+   via `appearance: none` and separate browser pseudo-element rules. */
+
+.prep-progress-bar {
+  appearance: none;
+  border: 0 solid;
+  overflow: clip;
+  display: block;
+  inline-size: 100%;
+  block-size: 0.625rem;
+  border-radius: var(--radius-pill, 9999px);
+  background: var(--color-surface-muted);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+.prep-progress-bar::-webkit-progress-bar {
+  background: transparent;
+}
+
+.prep-progress-bar::-webkit-progress-value {
+  background: var(--color-action-primary);
+  border-radius: var(--radius-pill, 9999px);
+  transition: inline-size 220ms ease;
+}
+
+.prep-progress-bar::-moz-progress-bar {
+  background: var(--color-action-primary);
+  border-radius: var(--radius-pill, 9999px);
+  transition: inline-size 220ms ease;
+}
+
+.prep-progress-bar[data-complete='true']::-webkit-progress-value {
+  background: var(--color-status-success-text);
+}
+
+.prep-progress-bar[data-complete='true']::-moz-progress-bar {
+  background: var(--color-status-success-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prep-progress-bar::-webkit-progress-value {
+    transition: none;
+  }
+
+  .prep-progress-bar::-moz-progress-bar {
+    transition: none;
+  }
+}
+
+.prep-task-toggle {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}
+
+.prep-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@media (min-width: 768px) {
+  .prep-kpi-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

@@ -454,6 +454,48 @@ pub async fn revoke_staff(
         am.revoked_by = Set(Some(admin_row.id));
         am.revoked_at = Set(Some(Utc::now().into()));
         let updated = am.update(&tx).await?;
+        if target_user.role()? != Role::Admin {
+            let now_fixed = Utc::now().fixed_offset();
+            let open_prep_task_ids: Vec<i64> =
+                crate::models::_entities::event_prep_tasks::Entity::find()
+                    .select_only()
+                    .column(crate::models::_entities::event_prep_tasks::Column::Id)
+                    .filter(crate::models::_entities::event_prep_tasks::Column::EventId.eq(event.id))
+                    .filter(
+                        crate::models::_entities::event_prep_tasks::Column::AssigneeUserId
+                            .eq(target_user.id),
+                    )
+                    .filter(
+                        crate::models::_entities::event_prep_tasks::Column::Status
+                            .is_in(["todo", "in_progress"]),
+                    )
+                    .order_by_asc(crate::models::_entities::event_prep_tasks::Column::Id)
+                    .lock(sea_orm::sea_query::LockType::Update)
+                    .into_tuple()
+                    .all(&tx)
+                    .await?;
+            if !open_prep_task_ids.is_empty() {
+                crate::models::_entities::event_prep_tasks::Entity::update_many()
+                    .col_expr(
+                        crate::models::_entities::event_prep_tasks::Column::AssigneeUserId,
+                        Expr::value(Option::<i64>::None),
+                    )
+                    .col_expr(
+                        crate::models::_entities::event_prep_tasks::Column::UpdatedBy,
+                        Expr::value(Some(admin_row.id)),
+                    )
+                    .col_expr(
+                        crate::models::_entities::event_prep_tasks::Column::UpdatedAt,
+                        Expr::value(now_fixed),
+                    )
+                    .filter(
+                        crate::models::_entities::event_prep_tasks::Column::Id
+                            .is_in(open_prep_task_ids),
+                    )
+                    .exec(&tx)
+                    .await?;
+            }
+        }
         AdminAuditModel::record_in_tx(
             &tx,
             admin_row.id,

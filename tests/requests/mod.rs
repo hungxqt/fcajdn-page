@@ -42,6 +42,7 @@ mod vietnamese_search;
 pub mod tickets;
 
 pub mod admin_check_ins;
+pub mod admin_event_prep;
 pub mod admin_lucky_draw;
 pub mod admin_user_attendance;
 pub mod batch_registrations_review;

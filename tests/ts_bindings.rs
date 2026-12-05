@@ -11,6 +11,8 @@ use event_platform::{
     models::event_polls::{
         PollEligibilityMode, PollKind, PollOptionInput, PollResultsVisibility, PollStatus,
     },
+    models::event_prep_tasks::PrepTaskStatus,
+    models::event_prep_templates::PrepCategory,
     views::{
         admin::{
             AdminAuditActorView, AdminAuditLogView, AdminAuditTargetView,
@@ -27,6 +29,14 @@ use event_platform::{
         attribution::{
             AttributionCampaignRowView, AttributionFunnelRowView, AttributionSummaryView,
             EventAttributionOverviewView, ReferralCodeListResponse, ReferralCodeView,
+        },
+        event_prep::{
+            ApplyPrepTemplateRequest, ArchivePrepTemplateRequest, CreatePrepTaskRequest,
+            CreatePrepTemplateRequest, EventPrepChecklistResponse, PrepAssigneeOptionView,
+            PrepAssigneeRoleLabel, PrepChecklistSummaryView, PrepTaskView, PrepTemplateDetailView,
+            PrepTemplateItemInput, PrepTemplateItemView, PrepTemplateListResponse,
+            PrepTemplateSummaryView, ReorderPrepTasksRequest, UpdatePrepTaskRequest,
+            UpdatePrepTemplateRequest,
         },
         auth::{
             AuthBootstrapResponse, CsrfTokenResponse, LinkedOAuthIdentityView,
@@ -649,6 +659,27 @@ fn export_bindings() {
     export_type::<EventAttributionOverviewView>(&cfg, &mut expected_files);
     export_type::<ReferralCodeView>(&cfg, &mut expected_files);
     export_type::<ReferralCodeListResponse>(&cfg, &mut expected_files);
+
+    // Phase 3 Feature P3-F04: Event Prep Checklist DTOs
+    export_type::<PrepCategory>(&cfg, &mut expected_files);
+    export_type::<PrepTaskStatus>(&cfg, &mut expected_files);
+    export_type::<PrepAssigneeRoleLabel>(&cfg, &mut expected_files);
+    export_type::<PrepAssigneeOptionView>(&cfg, &mut expected_files);
+    export_type::<PrepTemplateItemView>(&cfg, &mut expected_files);
+    export_type::<PrepTemplateSummaryView>(&cfg, &mut expected_files);
+    export_type::<PrepTemplateDetailView>(&cfg, &mut expected_files);
+    export_type::<PrepTemplateListResponse>(&cfg, &mut expected_files);
+    export_type::<PrepTaskView>(&cfg, &mut expected_files);
+    export_type::<PrepChecklistSummaryView>(&cfg, &mut expected_files);
+    export_type::<EventPrepChecklistResponse>(&cfg, &mut expected_files);
+    export_type::<PrepTemplateItemInput>(&cfg, &mut expected_files);
+    export_type::<CreatePrepTemplateRequest>(&cfg, &mut expected_files);
+    export_type::<UpdatePrepTemplateRequest>(&cfg, &mut expected_files);
+    export_type::<ArchivePrepTemplateRequest>(&cfg, &mut expected_files);
+    export_type::<ApplyPrepTemplateRequest>(&cfg, &mut expected_files);
+    export_type::<CreatePrepTaskRequest>(&cfg, &mut expected_files);
+    export_type::<UpdatePrepTaskRequest>(&cfg, &mut expected_files);
+    export_type::<ReorderPrepTasksRequest>(&cfg, &mut expected_files);
 
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();

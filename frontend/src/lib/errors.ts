@@ -260,6 +260,13 @@ const ERROR_MESSAGES: Record<string, string> = {
   lab_checklist_ineligible: 'Only confirmed event attendees and approved speakers can update lab checklist progress.',
   lab_checklist_locked: 'Lab checklist progress cannot be modified after an event has completed or been cancelled.',
 
+  prep_template_not_found: 'That prep checklist template could not be found.',
+  prep_template_archived: 'Archived prep checklist templates cannot be applied to an event.',
+  prep_template_already_applied: 'This prep template has already been applied to this event.',
+  prep_task_not_found: 'That prep checklist task could not be found.',
+  prep_task_limit_reached: 'This event has reached the maximum number of prep checklist tasks (150).',
+  invalid_prep_assignee: 'Selected assignee must be an active admin or assigned event staff member.',
+
   http_408: 'The request timed out before confirmation was received.',
   http_413: 'The image exceeds the 2 MiB size limit.',
   http_415: 'Select a JPEG, PNG, or WebP image.',

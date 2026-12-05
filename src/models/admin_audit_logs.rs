@@ -49,10 +49,11 @@ pub enum AuditTargetType {
     LabChecklistTemplate,
     EventPoll,
     ReferralCode,
+    PrepTemplate,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 12] = [
+    pub const ALL: [&'static str; 13] = [
         "user",
         "event",
         "registration",
@@ -65,6 +66,7 @@ impl AuditTargetType {
         "lab_checklist_template",
         "event_poll",
         "referral_code",
+        "prep_template",
     ];
 
     #[must_use]
@@ -82,6 +84,7 @@ impl AuditTargetType {
             Self::LabChecklistTemplate => "lab_checklist_template",
             Self::EventPoll => "event_poll",
             Self::ReferralCode => "referral_code",
+            Self::PrepTemplate => "prep_template",
         }
     }
 }
@@ -103,6 +106,7 @@ impl FromStr for AuditTargetType {
             "lab_checklist_template" => Ok(Self::LabChecklistTemplate),
             "event_poll" => Ok(Self::EventPoll),
             "referral_code" => Ok(Self::ReferralCode),
+            "prep_template" => Ok(Self::PrepTemplate),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -162,10 +166,19 @@ pub enum AuditAction {
     ReferralCodeCreated,
     ReferralCodeUpdated,
     ReferralCodeDeactivated,
+    EventPrepTemplateApplied,
+    EventPrepTaskCreated,
+    EventPrepTaskUpdated,
+    EventPrepTaskDeleted,
+    EventPrepTasksReordered,
+    PrepTemplateCreated,
+    PrepTemplateUpdated,
+    PrepTemplateArchived,
+    PrepTemplateRestored,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 52] = [
+    pub const ALL: [&'static str; 61] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -218,6 +231,15 @@ impl AuditAction {
         "referral_code.created",
         "referral_code.updated",
         "referral_code.deactivated",
+        "event.prep_template_applied",
+        "event.prep_task_created",
+        "event.prep_task_updated",
+        "event.prep_task_deleted",
+        "event.prep_tasks_reordered",
+        "prep_template.created",
+        "prep_template.updated",
+        "prep_template.archived",
+        "prep_template.restored",
     ];
 
     #[must_use]
@@ -277,6 +299,15 @@ impl AuditAction {
             Self::ReferralCodeCreated => "referral_code.created",
             Self::ReferralCodeUpdated => "referral_code.updated",
             Self::ReferralCodeDeactivated => "referral_code.deactivated",
+            Self::EventPrepTemplateApplied => "event.prep_template_applied",
+            Self::EventPrepTaskCreated => "event.prep_task_created",
+            Self::EventPrepTaskUpdated => "event.prep_task_updated",
+            Self::EventPrepTaskDeleted => "event.prep_task_deleted",
+            Self::EventPrepTasksReordered => "event.prep_tasks_reordered",
+            Self::PrepTemplateCreated => "prep_template.created",
+            Self::PrepTemplateUpdated => "prep_template.updated",
+            Self::PrepTemplateArchived => "prep_template.archived",
+            Self::PrepTemplateRestored => "prep_template.restored",
         }
     }
 
@@ -294,6 +325,11 @@ impl AuditAction {
             | Self::EventStaffAssigned
             | Self::EventStaffRevoked
             | Self::EventRsvpReconfirmationPolicyUpdated
+            | Self::EventPrepTemplateApplied
+            | Self::EventPrepTaskCreated
+            | Self::EventPrepTaskUpdated
+            | Self::EventPrepTaskDeleted
+            | Self::EventPrepTasksReordered
             | Self::EventFinalized
             | Self::ParticipationRestrictionLifted
             | Self::QaModerated
@@ -333,6 +369,10 @@ impl AuditAction {
             Self::ReferralCodeCreated
             | Self::ReferralCodeUpdated
             | Self::ReferralCodeDeactivated => AuditTargetType::ReferralCode,
+            Self::PrepTemplateCreated
+            | Self::PrepTemplateUpdated
+            | Self::PrepTemplateArchived
+            | Self::PrepTemplateRestored => AuditTargetType::PrepTemplate,
         }
     }
 }
@@ -406,6 +446,15 @@ impl FromStr for AuditAction {
             "referral_code.created" => Ok(Self::ReferralCodeCreated),
             "referral_code.updated" => Ok(Self::ReferralCodeUpdated),
             "referral_code.deactivated" => Ok(Self::ReferralCodeDeactivated),
+            "event.prep_template_applied" => Ok(Self::EventPrepTemplateApplied),
+            "event.prep_task_created" => Ok(Self::EventPrepTaskCreated),
+            "event.prep_task_updated" => Ok(Self::EventPrepTaskUpdated),
+            "event.prep_task_deleted" => Ok(Self::EventPrepTaskDeleted),
+            "event.prep_tasks_reordered" => Ok(Self::EventPrepTasksReordered),
+            "prep_template.created" => Ok(Self::PrepTemplateCreated),
+            "prep_template.updated" => Ok(Self::PrepTemplateUpdated),
+            "prep_template.archived" => Ok(Self::PrepTemplateArchived),
+            "prep_template.restored" => Ok(Self::PrepTemplateRestored),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -692,6 +741,48 @@ pub enum AuditPayload {
         code: String,
         event_id: Option<Uuid>,
     },
+    EventPrepTemplateApplied {
+        event_id: Uuid,
+        template_id: Uuid,
+        created_count: usize,
+        allow_duplicate: bool,
+    },
+    EventPrepTaskCreated {
+        event_id: Uuid,
+        task_id: Uuid,
+        category: String,
+        assigned: bool,
+    },
+    EventPrepTaskUpdated {
+        event_id: Uuid,
+        task_id: Uuid,
+        status: String,
+        assignee_changed: bool,
+    },
+    EventPrepTaskDeleted {
+        event_id: Uuid,
+        task_id: Uuid,
+        category: String,
+    },
+    EventPrepTasksReordered {
+        event_id: Uuid,
+        task_count: usize,
+    },
+    PrepTemplateCreated {
+        template_id: Uuid,
+        item_count: usize,
+        duplicated_from: Option<Uuid>,
+    },
+    PrepTemplateUpdated {
+        template_id: Uuid,
+        item_count: usize,
+    },
+    PrepTemplateArchived {
+        template_id: Uuid,
+    },
+    PrepTemplateRestored {
+        template_id: Uuid,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -802,6 +893,15 @@ impl AuditPayload {
             Self::ReferralCodeCreated { .. } => AuditAction::ReferralCodeCreated,
             Self::ReferralCodeUpdated { .. } => AuditAction::ReferralCodeUpdated,
             Self::ReferralCodeDeactivated { .. } => AuditAction::ReferralCodeDeactivated,
+            Self::EventPrepTemplateApplied { .. } => AuditAction::EventPrepTemplateApplied,
+            Self::EventPrepTaskCreated { .. } => AuditAction::EventPrepTaskCreated,
+            Self::EventPrepTaskUpdated { .. } => AuditAction::EventPrepTaskUpdated,
+            Self::EventPrepTaskDeleted { .. } => AuditAction::EventPrepTaskDeleted,
+            Self::EventPrepTasksReordered { .. } => AuditAction::EventPrepTasksReordered,
+            Self::PrepTemplateCreated { .. } => AuditAction::PrepTemplateCreated,
+            Self::PrepTemplateUpdated { .. } => AuditAction::PrepTemplateUpdated,
+            Self::PrepTemplateArchived { .. } => AuditAction::PrepTemplateArchived,
+            Self::PrepTemplateRestored { .. } => AuditAction::PrepTemplateRestored,
         }
     }
 
@@ -1388,6 +1488,77 @@ impl AuditPayload {
                 "code": code,
                 "event_id": event_id.map(|id| id.to_string()),
             }),
+            Self::EventPrepTemplateApplied {
+                event_id,
+                template_id,
+                created_count,
+                allow_duplicate,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "template_id": template_id.to_string(),
+                "created_count": created_count,
+                "allow_duplicate": allow_duplicate,
+            }),
+            Self::EventPrepTaskCreated {
+                event_id,
+                task_id,
+                category,
+                assigned,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "task_id": task_id.to_string(),
+                "category": category,
+                "assigned": assigned,
+            }),
+            Self::EventPrepTaskUpdated {
+                event_id,
+                task_id,
+                status,
+                assignee_changed,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "task_id": task_id.to_string(),
+                "status": status,
+                "assignee_changed": assignee_changed,
+            }),
+            Self::EventPrepTaskDeleted {
+                event_id,
+                task_id,
+                category,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "task_id": task_id.to_string(),
+                "category": category,
+            }),
+            Self::EventPrepTasksReordered {
+                event_id,
+                task_count,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "task_count": task_count,
+            }),
+            Self::PrepTemplateCreated {
+                template_id,
+                item_count,
+                duplicated_from,
+            } => json!({
+                "template_id": template_id.to_string(),
+                "item_count": item_count,
+                "duplicated_from": duplicated_from.map(|id| id.to_string()),
+            }),
+            Self::PrepTemplateUpdated {
+                template_id,
+                item_count,
+            } => json!({
+                "template_id": template_id.to_string(),
+                "item_count": item_count,
+            }),
+            Self::PrepTemplateArchived { template_id } => json!({
+                "template_id": template_id.to_string(),
+            }),
+            Self::PrepTemplateRestored { template_id } => json!({
+                "template_id": template_id.to_string(),
+            }),
         }
     }
 }
@@ -1797,6 +1968,48 @@ mod tests {
                 code: "dut-aws-club".to_string(),
                 event_id: None,
             },
+            AuditPayload::EventPrepTemplateApplied {
+                event_id: event_pid,
+                template_id: audit_pid,
+                created_count: 15,
+                allow_duplicate: false,
+            },
+            AuditPayload::EventPrepTaskCreated {
+                event_id: event_pid,
+                task_id: audit_pid,
+                category: "venue".to_string(),
+                assigned: true,
+            },
+            AuditPayload::EventPrepTaskUpdated {
+                event_id: event_pid,
+                task_id: audit_pid,
+                status: "done".to_string(),
+                assignee_changed: false,
+            },
+            AuditPayload::EventPrepTaskDeleted {
+                event_id: event_pid,
+                task_id: audit_pid,
+                category: "venue".to_string(),
+            },
+            AuditPayload::EventPrepTasksReordered {
+                event_id: event_pid,
+                task_count: 4,
+            },
+            AuditPayload::PrepTemplateCreated {
+                template_id: audit_pid,
+                item_count: 15,
+                duplicated_from: None,
+            },
+            AuditPayload::PrepTemplateUpdated {
+                template_id: audit_pid,
+                item_count: 12,
+            },
+            AuditPayload::PrepTemplateArchived {
+                template_id: audit_pid,
+            },
+            AuditPayload::PrepTemplateRestored {
+                template_id: audit_pid,
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -1890,6 +2103,15 @@ mod tests {
             ("referral_code.created", AuditTargetType::ReferralCode),
             ("referral_code.updated", AuditTargetType::ReferralCode),
             ("referral_code.deactivated", AuditTargetType::ReferralCode),
+            ("event.prep_template_applied", AuditTargetType::Event),
+            ("event.prep_task_created", AuditTargetType::Event),
+            ("event.prep_task_updated", AuditTargetType::Event),
+            ("event.prep_task_deleted", AuditTargetType::Event),
+            ("event.prep_tasks_reordered", AuditTargetType::Event),
+            ("prep_template.created", AuditTargetType::PrepTemplate),
+            ("prep_template.updated", AuditTargetType::PrepTemplate),
+            ("prep_template.archived", AuditTargetType::PrepTemplate),
+            ("prep_template.restored", AuditTargetType::PrepTemplate),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -1910,7 +2132,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 52);
+        assert_eq!(AuditAction::ALL.len(), 61);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

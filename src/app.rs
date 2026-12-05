@@ -122,6 +122,7 @@ impl Hooks for App {
             .add_route(controllers::admin_notifications::routes())
             .add_route(controllers::notification_preferences::routes())
             .add_route(controllers::admin_events::routes())
+            .add_route(controllers::admin_event_prep::routes())
             .add_route(controllers::admin_lucky_draw::routes())
             .add_route(controllers::lab_checklists::admin_routes())
             .add_route(controllers::admin_registrations::routes())
@@ -422,6 +423,24 @@ impl Hooks for App {
             &ctx.db,
             "event_photos",
             crate::models::_entities::event_photos::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_prep_tasks",
+            crate::models::_entities::event_prep_tasks::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_prep_template_items",
+            crate::models::_entities::event_prep_template_items::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_prep_templates",
+            crate::models::_entities::event_prep_templates::Entity,
         )
         .await?;
         truncate_if_exists(

@@ -173,6 +173,10 @@ const fn default_live_poll_vote() -> BucketRule {
 const fn default_live_poll_read() -> BucketRule {
     BucketRule::new(1_200, 240)
 }
+
+const fn default_admin_prep_mutation() -> BucketRule {
+    BucketRule::new(60, 20)
+}
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -241,6 +245,8 @@ pub struct HttpRateLimitSettings {
     pub live_poll_vote: BucketRule,
     #[serde(default = "default_live_poll_read")]
     pub live_poll_read: BucketRule,
+    #[serde(default = "default_admin_prep_mutation")]
+    pub admin_prep_mutation: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -278,6 +284,7 @@ impl Default for HttpRateLimitSettings {
             directory_consent: default_directory_consent(),
             live_poll_vote: default_live_poll_vote(),
             live_poll_read: default_live_poll_read(),
+            admin_prep_mutation: default_admin_prep_mutation(),
         }
     }
 }
@@ -329,6 +336,7 @@ impl HttpRateLimitSettings {
         self.directory_consent.validate("directory_consent")?;
         self.live_poll_vote.validate("live_poll_vote")?;
         self.live_poll_read.validate("live_poll_read")?;
+        self.admin_prep_mutation.validate("admin_prep_mutation")?;
         Ok(())
     }
 }
@@ -352,6 +360,7 @@ mod tests {
         assert_eq!(s.lucky_draw_mutate, BucketRule::new(30, 10));
         assert_eq!(s.live_poll_vote, BucketRule::new(20, 10));
         assert_eq!(s.live_poll_read, BucketRule::new(1_200, 240));
+        assert_eq!(s.admin_prep_mutation, BucketRule::new(60, 20));
         assert!(s.validate().is_ok());
 
         s.purge_batch_size = 0;
