@@ -9,6 +9,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { CancelRegistrationModal } from '../../components/participations/CancelRegistrationModal';
 import { EventBannerImage } from '../../components/events/EventBannerImage';
 import { EventLiveInteractionSection } from '../../components/events/EventLiveInteractionSection';
+import { EventLabPrerequisitesPreview } from '../../components/lab/EventLabPrerequisitesPreview';
 import { EventVenueMapSection } from '../../components/events/EventVenueMapSection';
 import { EventParticipationSidebar } from '../../components/events/EventParticipationSidebar';
 import { ProgramTab } from '../../components/events/ProgramTab';
@@ -612,6 +613,7 @@ function EventDetail({ eventId }: { eventId?: string }) {
               </div>
             </section>
           ) : null}
+          <EventLabPrerequisitesPreview eventId={event.id} />
           <EventVenueMapSection eventId={event.id} />
           <EventLiveInteractionSection
             eventId={event.id}

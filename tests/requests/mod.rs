@@ -61,6 +61,7 @@ pub mod event_qa;
 pub mod event_staff;
 pub mod http_rate_limits;
 pub mod intake_questions;
+pub mod lab_checklists;
 pub mod metrics;
 pub mod seo;
 pub mod series_and_feeds;

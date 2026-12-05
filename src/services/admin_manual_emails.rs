@@ -420,6 +420,7 @@ fn build_preview_email(
                         reconfirmation_confirm_url: None,
                         reconfirmation_release_url: None,
                         auto_release_deadline_at: None,
+                        lab_checklist: None,
                     },
                 )
             }

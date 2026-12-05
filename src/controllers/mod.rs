@@ -40,6 +40,7 @@ pub mod ui_hints;
 pub mod admin_check_ins;
 pub mod admin_feedback;
 pub mod feedback;
+pub mod lab_checklists;
 
 pub mod announcements;
 pub mod seo;

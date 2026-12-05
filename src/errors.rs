@@ -345,6 +345,14 @@ pub enum AppError {
     TakedownAlreadyPending,
     /// 409 `takedown_already_resolved`: Takedown request has already been resolved.
     TakedownAlreadyResolved,
+    /// 404 `lab_checklist_item_not_found`: Lab checklist item does not exist for this event.
+    LabChecklistItemNotFound,
+    /// 404 `lab_checklist_template_not_found`: Lab checklist template does not exist or is archived.
+    LabChecklistTemplateNotFound,
+    /// 403 `lab_checklist_ineligible`: Caller is not a confirmed participant of this event.
+    LabChecklistIneligible,
+    /// 409 `lab_checklist_locked`: Checklist progress is read-only for completed or cancelled events.
+    LabChecklistLocked,
     /// 403 `step_up_required`: Caller must complete a step-up verification challenge first.
     StepUpRequired {
         action: &'static str,
@@ -411,7 +419,8 @@ impl AppError {
             | Self::AttendanceRequiredForFeedback
             | Self::AnnouncementIneligible
             | Self::QaDisabled
-            | Self::QaCheckInRequired => StatusCode::FORBIDDEN,
+            | Self::QaCheckInRequired
+            | Self::LabChecklistIneligible => StatusCode::FORBIDDEN,
             Self::NotFound
             | Self::AvatarUnavailable
             | Self::TicketNotFound
@@ -424,7 +433,9 @@ impl AppError {
             | Self::VenueMapNotFound
             | Self::RecapNotFound
             | Self::OAuthProviderDisabled
-            | Self::OAuthIdentityNotLinked => StatusCode::NOT_FOUND,
+            | Self::OAuthIdentityNotLinked
+            | Self::LabChecklistItemNotFound
+            | Self::LabChecklistTemplateNotFound => StatusCode::NOT_FOUND,
             Self::AvatarVersionConflict => StatusCode::PRECONDITION_FAILED,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -531,7 +542,8 @@ impl AppError {
             | Self::WinnerAlreadyForfeited
             | Self::PhotoQuotaExceeded { .. }
             | Self::TakedownAlreadyPending
-            | Self::TakedownAlreadyResolved => StatusCode::CONFLICT,
+            | Self::TakedownAlreadyResolved
+            | Self::LabChecklistLocked => StatusCode::CONFLICT,
             Self::RateLimited { .. }
             | Self::TooManyRequests { .. }
             | Self::AnnouncementRateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
@@ -700,6 +712,10 @@ impl AppError {
             Self::PhotoQuotaExceeded { .. } => "photo_quota_exceeded",
             Self::TakedownAlreadyPending => "takedown_already_pending",
             Self::TakedownAlreadyResolved => "takedown_already_resolved",
+            Self::LabChecklistItemNotFound => "lab_checklist_item_not_found",
+            Self::LabChecklistTemplateNotFound => "lab_checklist_template_not_found",
+            Self::LabChecklistIneligible => "lab_checklist_ineligible",
+            Self::LabChecklistLocked => "lab_checklist_locked",
             Self::StepUpRequired { .. } => "step_up_required",
             Self::StepUpInvalid => "step_up_invalid",
             Self::RateLimited { .. } => "rate_limited",
@@ -1733,6 +1749,150 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "Forfeit reason must not exceed 200 characters.",
         )
     }),
+    ("23505", "uq_lab_checklist_templates_pid", || {
+        AppError::Internal("duplicate lab_checklist_templates pid".into())
+    }),
+    ("23514", "ck_lab_checklist_templates_status", || {
+        AppError::Internal("lab_checklist_templates status invariant violated".into())
+    }),
+    ("23514", "ck_lab_checklist_templates_name", || {
+        AppError::validation(
+            "name",
+            "length",
+            "Template name must be between 2 and 120 characters.",
+        )
+    }),
+    ("23514", "ck_lab_checklist_templates_description", || {
+        AppError::validation(
+            "description",
+            "length",
+            "Template description must not exceed 500 characters.",
+        )
+    }),
+    ("23505", "uq_lab_checklist_template_items_pid", || {
+        AppError::Internal("duplicate lab_checklist_template_items pid".into())
+    }),
+    ("23505", "uq_lab_checklist_template_items_order", || {
+        AppError::Internal("duplicate lab_checklist_template_items display_order".into())
+    }),
+    ("23514", "ck_lab_checklist_template_items_title", || {
+        AppError::validation(
+            "title",
+            "length",
+            "Checklist item title must be between 3 and 160 characters.",
+        )
+    }),
+    (
+        "23514",
+        "ck_lab_checklist_template_items_description",
+        || {
+            AppError::validation(
+                "description",
+                "length",
+                "Checklist item description must not exceed 1,000 characters.",
+            )
+        },
+    ),
+    ("23514", "ck_lab_checklist_template_items_category", || {
+        AppError::validation("category", "invalid", "Invalid lab checklist item category.")
+    }),
+    (
+        "23514",
+        "ck_lab_checklist_template_items_resource_url",
+        || {
+            AppError::validation(
+                "resource_url",
+                "url",
+                "Resource URL must be a valid https:// URL.",
+            )
+        },
+    ),
+    (
+        "23514",
+        "ck_lab_checklist_template_items_resource_label",
+        || {
+            AppError::validation(
+                "resource_label",
+                "length",
+                "Resource label must not exceed 80 characters.",
+            )
+        },
+    ),
+    (
+        "23514",
+        "ck_lab_checklist_template_items_estimated_minutes",
+        || {
+            AppError::validation(
+                "estimated_minutes",
+                "range",
+                "Estimated minutes must be between 1 and 240.",
+            )
+        },
+    ),
+    (
+        "23514",
+        "ck_lab_checklist_template_items_display_order",
+        || {
+            AppError::Internal(
+                "lab_checklist_template_items display_order invariant violated".into(),
+            )
+        },
+    ),
+    ("23505", "uq_event_lab_checklist_items_pid", || {
+        AppError::Internal("duplicate event_lab_checklist_items pid".into())
+    }),
+    ("23514", "ck_event_lab_checklist_items_status", || {
+        AppError::Internal("event_lab_checklist_items status invariant violated".into())
+    }),
+    ("23514", "ck_event_lab_checklist_items_title", || {
+        AppError::validation(
+            "title",
+            "length",
+            "Checklist item title must be between 3 and 160 characters.",
+        )
+    }),
+    ("23514", "ck_event_lab_checklist_items_description", || {
+        AppError::validation(
+            "description",
+            "length",
+            "Checklist item description must not exceed 1,000 characters.",
+        )
+    }),
+    ("23514", "ck_event_lab_checklist_items_category", || {
+        AppError::validation("category", "invalid", "Invalid lab checklist item category.")
+    }),
+    ("23514", "ck_event_lab_checklist_items_resource_url", || {
+        AppError::validation(
+            "resource_url",
+            "url",
+            "Resource URL must be a valid https:// URL.",
+        )
+    }),
+    (
+        "23514",
+        "ck_event_lab_checklist_items_resource_label",
+        || {
+            AppError::validation(
+                "resource_label",
+                "length",
+                "Resource label must not exceed 80 characters.",
+            )
+        },
+    ),
+    (
+        "23514",
+        "ck_event_lab_checklist_items_estimated_minutes",
+        || {
+            AppError::validation(
+                "estimated_minutes",
+                "range",
+                "Estimated minutes must be between 1 and 240.",
+            )
+        },
+    ),
+    ("23514", "ck_event_lab_checklist_items_display_order", || {
+        AppError::Internal("event_lab_checklist_items display_order invariant violated".into())
+    }),
 ];
 
 /// Pool exhaustion, closed or unreachable database: temporary from the client's point of view.
@@ -2474,7 +2634,15 @@ mod tests {
                 | "ck_lucky_draw_winners_pool_size"
                 | "ck_lucky_draw_winners_status"
                 | "ck_lucky_draw_winners_claimed_pair"
-                | "ck_lucky_draw_winners_forfeited_pair" => StatusCode::INTERNAL_SERVER_ERROR,
+                | "ck_lucky_draw_winners_forfeited_pair"
+                | "uq_lab_checklist_templates_pid"
+                | "ck_lab_checklist_templates_status"
+                | "uq_lab_checklist_template_items_pid"
+                | "uq_lab_checklist_template_items_order"
+                | "ck_lab_checklist_template_items_display_order"
+                | "uq_event_lab_checklist_items_pid"
+                | "ck_event_lab_checklist_items_status"
+                | "ck_event_lab_checklist_items_display_order" => StatusCode::INTERNAL_SERVER_ERROR,
                 "ck_attendee_applications_reason"
                 | "ck_attendee_applications_note"
                 | "ck_account_verification_audits_reason"
@@ -2537,7 +2705,21 @@ mod tests {
                 | "ck_lucky_draw_prizes_description"
                 | "ck_lucky_draw_prizes_quantity"
                 | "ck_lucky_draw_prizes_display_order"
-                | "ck_lucky_draw_winners_forfeit_reason" => StatusCode::BAD_REQUEST,
+                | "ck_lucky_draw_winners_forfeit_reason"
+                | "ck_lab_checklist_templates_name"
+                | "ck_lab_checklist_templates_description"
+                | "ck_lab_checklist_template_items_title"
+                | "ck_lab_checklist_template_items_description"
+                | "ck_lab_checklist_template_items_category"
+                | "ck_lab_checklist_template_items_resource_url"
+                | "ck_lab_checklist_template_items_resource_label"
+                | "ck_lab_checklist_template_items_estimated_minutes"
+                | "ck_event_lab_checklist_items_title"
+                | "ck_event_lab_checklist_items_description"
+                | "ck_event_lab_checklist_items_category"
+                | "ck_event_lab_checklist_items_resource_url"
+                | "ck_event_lab_checklist_items_resource_label"
+                | "ck_event_lab_checklist_items_estimated_minutes" => StatusCode::BAD_REQUEST,
                 "uq_user_step_up_proofs_token_hash" => StatusCode::UNAUTHORIZED,
                 _ => StatusCode::CONFLICT,
             };

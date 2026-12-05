@@ -240,3 +240,74 @@ async fn event_reminder_24h_fans_out_to_confirmed_participants_and_enforces_stal
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn event_reminder_24h_renders_lab_checklist_readiness_only_when_items_exist() {
+    let w = world().await;
+    within(&w.ctx, async {
+        let att = create_user(&w.ctx, "rem-lab@example.test", TEST_PASSWORD, true).await;
+        seed_participation(&w, att.id, "attendee", "registered").await;
+
+        // Seed 3 required active lab items and check off 1 for this attendee.
+        sql(
+            &w.ctx,
+            &format!(
+                "INSERT INTO event_lab_checklist_items \
+                 (id, pid, event_id, title, category, is_required, display_order, status) VALUES \
+                 (7001, gen_random_uuid(), {eid}, 'Install AWS CLI', 'cli_tools', true, 0, 'active'), \
+                 (7002, gen_random_uuid(), {eid}, 'Configure SSO', 'aws_account', true, 1, 'active'), \
+                 (7003, gen_random_uuid(), {eid}, 'Install Docker', 'cli_tools', true, 2, 'active'); \
+                 INSERT INTO event_lab_checklist_progress (item_id, user_id, event_id) VALUES \
+                 (7001, {uid}, {eid})",
+                eid = w.event_id,
+                uid = att.id
+            ),
+        )
+        .await;
+
+        let ev_uuid = Uuid::parse_str(&w.event_pid).unwrap();
+        let ob_id = outbox::insert_event_reminder_24h(&w.ctx.db, w.event_id, ev_uuid)
+            .await
+            .unwrap()
+            .unwrap();
+        perform(&queue_down(&w.ctx), ob_id).await;
+
+        let email_id = int(
+            &w.ctx,
+            &format!(
+                "SELECT id FROM email_notifications WHERE event_id = {} AND user_id = {} LIMIT 1",
+                w.event_id, att.id
+            ),
+        )
+        .await;
+        let mail_with_lab = match prepare(&w.ctx, email_id).await {
+            Prepared::Ready(m) => m.email,
+            other => panic!("expected Ready, got {other:?}"),
+        };
+        let expected_link = format!("/me/events/{}#lab-checklist", w.event_pid);
+        assert!(mail_with_lab.html.contains("1 of 3"), "{}", mail_with_lab.html);
+        assert!(mail_with_lab.text.contains("1 of 3"), "{}", mail_with_lab.text);
+        assert!(mail_with_lab.html.contains(&expected_link));
+        assert!(mail_with_lab.text.contains(&expected_link));
+        assert!(!mail_with_lab.html.contains(ONLINE_URL));
+        assert!(!mail_with_lab.text.contains(ONLINE_URL));
+
+        // Archive all items -> re-rendering event_reminder_24h omits the lab block cleanly.
+        sql(
+            &w.ctx,
+            &format!(
+                "UPDATE event_lab_checklist_items SET status = 'archived' WHERE event_id = {}",
+                w.event_id
+            ),
+        )
+        .await;
+        let mail_without_lab = match prepare(&w.ctx, email_id).await {
+            Prepared::Ready(m) => m.email,
+            other => panic!("expected Ready, got {other:?}"),
+        };
+        assert!(!mail_without_lab.html.contains("#lab-checklist"));
+        assert!(!mail_without_lab.text.contains("#lab-checklist"));
+    })
+    .await;
+}

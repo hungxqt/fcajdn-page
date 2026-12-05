@@ -6,6 +6,7 @@ import { AdminEventAttendeesTab } from "../../../components/admin/AdminEventAtte
 import { AdminEventAgendaTab } from "../../../components/admin/AdminEventAgendaTab";
 import { AdminEventHeaderStats } from "../../../components/admin/AdminEventHeaderStats";
 import { AdminEventIntakeTab } from "../../../components/admin/AdminEventIntakeTab";
+import { AdminEventLabChecklistTab } from "../../../components/admin/AdminEventLabChecklistTab";
 import { AdminEventLifecycleModals } from "../../../components/admin/AdminEventLifecycleModals";
 import { AdminEventNotificationsTab } from "../../../components/admin/AdminEventNotificationsTab";
 import { AdminEventLiveOpsTab } from "../../../components/admin/AdminEventLiveOpsTab";
@@ -105,6 +106,9 @@ export function AdminEventDetailView({
     ["live", "Live Q&A & map"],
     ["lucky-draw", "Lucky Draw"],
     ["intake", "Intake questions"],
+    ...(model.user?.role === "admin" || event.viewer?.staff_role === "co_organizer"
+      ? ([["lab-checklist", "Lab checklist"] as const])
+      : []),
     ...(model.user?.role === "admin" ? [["staff", "Event staff"] as const] : []),
   ] as const;
   const canReviewAttendees = event.status === "published";
@@ -362,6 +366,14 @@ export function AdminEventDetailView({
             eventId={event.id}
             eventTitle={event.title}
             eventStatus={event.status}
+          />
+        ) : null}
+        {activeTab === "lab-checklist" ? (
+          <AdminEventLabChecklistTab
+            key={event.id}
+            eventId={event.id}
+            eventStatus={event.status}
+            isGlobalAdmin={model.user?.role === "admin"}
           />
         ) : null}
       </section>

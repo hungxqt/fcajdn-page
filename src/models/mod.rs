@@ -36,6 +36,7 @@ pub mod event_tickets;
 pub mod event_venue_maps;
 pub mod events;
 pub mod http_rate_limits;
+pub mod lab_checklists;
 pub mod notification_preferences;
 pub mod oauth_transactions;
 pub mod outbox_events;

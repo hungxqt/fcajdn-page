@@ -27,6 +27,7 @@ pub mod feedback;
 pub mod http_rate_limit;
 pub mod icalendar;
 pub mod identity;
+pub mod lab_checklists;
 pub mod live_interaction;
 pub mod lucky_draw;
 pub mod metrics;

@@ -60,6 +60,15 @@ use event_platform::{
             AdminIntakeQuestionView, AdminIntakeQuestionsResponse, ApplicationAnswerView,
             IntakeQuestionView,
         },
+        lab_checklists::{
+            AdminEventLabChecklistView, AdminEventLabReadinessView, AdminLabChecklistItemStatView,
+            ApplyLabChecklistTemplateRequest, ApplyLabTemplateMode,
+            CreateLabChecklistTemplateRequest, EventLabChecklistItemView, EventLabChecklistView,
+            LabChecklistCategoryDto, LabChecklistItemInput, LabChecklistTemplateItemView,
+            LabChecklistTemplateListResponse, LabChecklistTemplateView,
+            ReplaceEventLabChecklistRequest, ToggleLabChecklistProgressRequest,
+            UpdateLabChecklistTemplateRequest,
+        },
         notifications::{
             AdminEmailView, EmailEventView, NotificationSummaryView, PreferenceView,
             PreferencesResponse, UnsubscribeView,
@@ -564,6 +573,24 @@ fn export_bindings() {
         &cfg,
         &mut expected_files,
     );
+
+    // views::lab_checklists (P2-F03)
+    export_type::<LabChecklistCategoryDto>(&cfg, &mut expected_files);
+    export_type::<LabChecklistItemInput>(&cfg, &mut expected_files);
+    export_type::<ReplaceEventLabChecklistRequest>(&cfg, &mut expected_files);
+    export_type::<ApplyLabTemplateMode>(&cfg, &mut expected_files);
+    export_type::<ApplyLabChecklistTemplateRequest>(&cfg, &mut expected_files);
+    export_type::<ToggleLabChecklistProgressRequest>(&cfg, &mut expected_files);
+    export_type::<CreateLabChecklistTemplateRequest>(&cfg, &mut expected_files);
+    export_type::<UpdateLabChecklistTemplateRequest>(&cfg, &mut expected_files);
+    export_type::<EventLabChecklistItemView>(&cfg, &mut expected_files);
+    export_type::<EventLabChecklistView>(&cfg, &mut expected_files);
+    export_type::<AdminLabChecklistItemStatView>(&cfg, &mut expected_files);
+    export_type::<AdminEventLabReadinessView>(&cfg, &mut expected_files);
+    export_type::<AdminEventLabChecklistView>(&cfg, &mut expected_files);
+    export_type::<LabChecklistTemplateItemView>(&cfg, &mut expected_files);
+    export_type::<LabChecklistTemplateView>(&cfg, &mut expected_files);
+    export_type::<LabChecklistTemplateListResponse>(&cfg, &mut expected_files);
 
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();
