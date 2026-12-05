@@ -967,21 +967,18 @@ pub async fn cast_vote(
             .filter(|o| o.is_correct)
             .map(|o| o.id)
             .collect();
-        Some(is_quiz_selection_correct(&correct_ids, &selected_option_ids))
+        Some(is_quiz_selection_correct(
+            &correct_ids,
+            &selected_option_ids,
+        ))
     } else {
         None
     };
 
     let now = Utc::now().fixed_offset();
-    let inserted_sub_id = SubmissionModel::try_insert_in_tx(
-        &tx,
-        poll.id,
-        event.id,
-        actor.id,
-        quiz_is_correct,
-        now,
-    )
-    .await?;
+    let inserted_sub_id =
+        SubmissionModel::try_insert_in_tx(&tx, poll.id, event.id, actor.id, quiz_is_correct, now)
+            .await?;
 
     let (idempotent_replay, vote_updated) = if let Some(sub_id) = inserted_sub_id {
         SelectionModel::replace_selections_in_tx(&tx, sub_id, poll.id, &selected_option_ids)
@@ -1678,13 +1675,12 @@ pub async fn list_poll_voters(
                         .collect()
                 })
                 .unwrap_or_default();
-            let display_name = if AccountStatus::from_str(&row.user_status)
-                == Ok(AccountStatus::Active)
-            {
-                row.user_name
-            } else {
-                "Former member".to_string()
-            };
+            let display_name =
+                if AccountStatus::from_str(&row.user_status) == Ok(AccountStatus::Active) {
+                    row.user_name
+                } else {
+                    "Former member".to_string()
+                };
             PollIdentifiedVoterView {
                 user_id: row.user_pid,
                 name: display_name,
@@ -1791,7 +1787,10 @@ mod tests {
         assert_ne!(tag_a, tag_guest);
 
         assert!(etag_matches_header(&tag_a, &tag_a));
-        assert!(etag_matches_header(&format!("W/\"other\", {tag_a}"), &tag_a));
+        assert!(etag_matches_header(
+            &format!("W/\"other\", {tag_a}"),
+            &tag_a
+        ));
         assert!(etag_matches_header("*", &tag_a));
         assert!(!etag_matches_header(&tag_b, &tag_a));
     }
@@ -1860,8 +1859,11 @@ mod tests {
         let opts = sample_options();
         let counts = HashMap::from([((10, 100), 3), ((10, 101), 2)]);
 
-        let after_vote_poll =
-            sample_poll(PollKind::SingleChoice, PollResultsVisibility::AfterVote, false);
+        let after_vote_poll = sample_poll(
+            PollKind::SingleChoice,
+            PollResultsVisibility::AfterVote,
+            false,
+        );
         let not_voted_view = build_public_poll_view(
             Uuid::new_v4(),
             EventStatus::Published,
@@ -1882,8 +1884,11 @@ mod tests {
             .iter()
             .all(|o| o.vote_count.is_none() && o.vote_pct.is_none()));
 
-        let after_close_poll =
-            sample_poll(PollKind::SingleChoice, PollResultsVisibility::AfterClose, false);
+        let after_close_poll = sample_poll(
+            PollKind::SingleChoice,
+            PollResultsVisibility::AfterClose,
+            false,
+        );
         let voted_still_hidden = build_public_poll_view(
             Uuid::new_v4(),
             EventStatus::Published,

@@ -458,7 +458,8 @@ pub async fn list_referral_codes(
         .transpose()?
         .map(|c| c.as_str().to_string());
 
-    let scope = event_staff::resolve_cross_event_list_scope(&ctx.db, actor, filter.event_id).await?;
+    let scope =
+        event_staff::resolve_cross_event_list_scope(&ctx.db, actor, filter.event_id).await?;
     if actor.role == Role::Admin && filter.event_id.is_some() && scope.is_none() {
         return Err(AppError::NotFound);
     }
@@ -586,22 +587,18 @@ pub async fn create_referral_code(
     };
 
     let duplicate = match target_event.as_ref() {
-        Some(ev) => {
-            referral_codes::Entity::find()
-                .filter(referral_codes::Column::EventId.eq(ev.id))
-                .filter(referral_codes::Column::Code.eq(&code))
-                .one(&tx)
-                .await?
-                .is_some()
-        }
-        None => {
-            referral_codes::Entity::find()
-                .filter(referral_codes::Column::EventId.is_null())
-                .filter(referral_codes::Column::Code.eq(&code))
-                .one(&tx)
-                .await?
-                .is_some()
-        }
+        Some(ev) => referral_codes::Entity::find()
+            .filter(referral_codes::Column::EventId.eq(ev.id))
+            .filter(referral_codes::Column::Code.eq(&code))
+            .one(&tx)
+            .await?
+            .is_some(),
+        None => referral_codes::Entity::find()
+            .filter(referral_codes::Column::EventId.is_null())
+            .filter(referral_codes::Column::Code.eq(&code))
+            .one(&tx)
+            .await?
+            .is_some(),
     };
     if duplicate {
         return Err(AppError::ReferralCodeAlreadyExists);

@@ -14,14 +14,10 @@ use crate::{
     errors::AppError,
     models::{
         _entities::{events, users},
-        event_directory_opt_ins::{
-            self, DirectoryQueryFilter, MAX_DIRECTORY_PAGE_SIZE,
-        },
+        event_directory_opt_ins::{self, DirectoryQueryFilter, MAX_DIRECTORY_PAGE_SIZE},
         event_staff_assignments,
         events::EventStatus,
-        tags::{
-            normalize_tag_list_for_field, CANONICAL_AWS_FOCUS_TAGS, MAX_DIRECTORY_FOCUS_TAGS,
-        },
+        tags::{normalize_tag_list_for_field, CANONICAL_AWS_FOCUS_TAGS, MAX_DIRECTORY_FOCUS_TAGS},
         user_avatars,
     },
     services::{
@@ -50,7 +46,10 @@ pub struct UpsertConsentInput {
     pub save_tags_to_profile: bool,
 }
 
-async fn resolve_event_by_pid(ctx: &AppContext, event_id_raw: &str) -> Result<events::Model, AppError> {
+async fn resolve_event_by_pid(
+    ctx: &AppContext,
+    event_id_raw: &str,
+) -> Result<events::Model, AppError> {
     let pid = Uuid::parse_str(event_id_raw.trim()).map_err(|_| AppError::NotFound)?;
     events::Model::find_by_pid(&ctx.db, pid)
         .await?
@@ -69,7 +68,10 @@ async fn load_active_user(ctx: &AppContext, actor: &Actor) -> Result<users::Mode
     Ok(user)
 }
 
-fn ensure_non_draft_or_admin(event: &events::Model, actor: &Actor) -> Result<EventStatus, AppError> {
+fn ensure_non_draft_or_admin(
+    event: &events::Model,
+    actor: &Actor,
+) -> Result<EventStatus, AppError> {
     let status = event.status_enum()?;
     if status == EventStatus::Draft && actor.role != Role::Admin {
         return Err(AppError::NotFound);
@@ -91,8 +93,8 @@ async fn build_consent_view(
             .is_some();
     let role_badges =
         event_directory_opt_ins::Model::viewer_role_badges(&ctx.db, event.id, user.id).await?;
-    let directory_enabled =
-        event.networking_directory_enabled && !matches!(event_status, EventStatus::Draft | EventStatus::Cancelled);
+    let directory_enabled = event.networking_directory_enabled
+        && !matches!(event_status, EventStatus::Draft | EventStatus::Cancelled);
     let can_opt_in = directory_enabled && is_confirmed_participant;
     let preview = DirectoryProfilePreviewView::from_user(user, has_avatar, role_badges);
     Ok(DirectoryConsentView::from_opt_in(
@@ -164,9 +166,10 @@ pub async fn list_directory(
         return Err(AppError::DirectoryDisabled);
     }
 
-    let (rows, total_items) =
-        event_directory_opt_ins::Model::list_directory_page(&ctx.db, event.id, filter, page, per_page)
-            .await?;
+    let (rows, total_items) = event_directory_opt_ins::Model::list_directory_page(
+        &ctx.db, event.id, filter, page, per_page,
+    )
+    .await?;
     let (facet_summary, tag_rows) =
         event_directory_opt_ins::Model::directory_facets(&ctx.db, event.id).await?;
     let my_row =
@@ -254,12 +257,10 @@ pub async fn upsert_my_consent(
     input: UpsertConsentInput,
 ) -> Result<DirectoryConsentView, AppError> {
     let event_pid = Uuid::parse_str(event_id_raw.trim()).map_err(|_| AppError::NotFound)?;
-    let focus_tags = normalize_tag_list_for_field(
-        input.focus_tags,
-        MAX_DIRECTORY_FOCUS_TAGS,
-        "focus_tags",
-    )?;
-    let networking_note = event_directory_opt_ins::normalize_networking_note(input.networking_note)?;
+    let focus_tags =
+        normalize_tag_list_for_field(input.focus_tags, MAX_DIRECTORY_FOCUS_TAGS, "focus_tags")?;
+    let networking_note =
+        event_directory_opt_ins::normalize_networking_note(input.networking_note)?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
     let Some(event) = events::Entity::find()
@@ -272,7 +273,8 @@ pub async fn upsert_my_consent(
     };
     let event_status = ensure_non_draft_or_admin(&event, actor)?;
 
-    let Some(user) = crate::models::users::Model::find_by_id_for_update(&tx, actor.id).await? else {
+    let Some(user) = crate::models::users::Model::find_by_id_for_update(&tx, actor.id).await?
+    else {
         return Err(AppError::Unauthorized);
     };
     ensure_active_status(user.account_status()?)?;
@@ -296,8 +298,10 @@ pub async fn upsert_my_consent(
         }
         let locked_row = match existing {
             Some(row) => row,
-            None => event_directory_opt_ins::Model::ensure_row_locked_in_tx(&tx, event.id, user.id)
-                .await?,
+            None => {
+                event_directory_opt_ins::Model::ensure_row_locked_in_tx(&tx, event.id, user.id)
+                    .await?
+            }
         };
         event_directory_opt_ins::Model::apply_consent_in_tx(
             &tx,
@@ -314,7 +318,8 @@ pub async fn upsert_my_consent(
         let locked_row = match existing {
             Some(row) => row,
             None if is_confirmed => {
-                event_directory_opt_ins::Model::ensure_row_locked_in_tx(&tx, event.id, user.id).await?
+                event_directory_opt_ins::Model::ensure_row_locked_in_tx(&tx, event.id, user.id)
+                    .await?
             }
             None => return Err(AppError::DirectoryIneligible),
         };
@@ -374,7 +379,8 @@ pub async fn withdraw_my_consent(
     };
     let event_status = ensure_non_draft_or_admin(&event, actor)?;
 
-    let Some(user) = crate::models::users::Model::find_by_id_for_update(&tx, actor.id).await? else {
+    let Some(user) = crate::models::users::Model::find_by_id_for_update(&tx, actor.id).await?
+    else {
         return Err(AppError::Unauthorized);
     };
     ensure_active_status(user.account_status()?)?;

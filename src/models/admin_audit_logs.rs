@@ -1320,23 +1320,38 @@ impl AuditPayload {
                 "poll_kind": poll_kind,
                 "is_anonymous": is_anonymous,
             }),
-            Self::PollUpdated { event_pid, poll_pid } => json!({
+            Self::PollUpdated {
+                event_pid,
+                poll_pid,
+            } => json!({
                 "event_pid": event_pid.to_string(),
                 "poll_pid": poll_pid.to_string(),
             }),
-            Self::PollOpened { event_pid, poll_pid } => json!({
+            Self::PollOpened {
+                event_pid,
+                poll_pid,
+            } => json!({
                 "event_pid": event_pid.to_string(),
                 "poll_pid": poll_pid.to_string(),
             }),
-            Self::PollClosed { event_pid, poll_pid } => json!({
+            Self::PollClosed {
+                event_pid,
+                poll_pid,
+            } => json!({
                 "event_pid": event_pid.to_string(),
                 "poll_pid": poll_pid.to_string(),
             }),
-            Self::PollAnswerRevealed { event_pid, poll_pid } => json!({
+            Self::PollAnswerRevealed {
+                event_pid,
+                poll_pid,
+            } => json!({
                 "event_pid": event_pid.to_string(),
                 "poll_pid": poll_pid.to_string(),
             }),
-            Self::PollArchived { event_pid, poll_pid } => json!({
+            Self::PollArchived {
+                event_pid,
+                poll_pid,
+            } => json!({
                 "event_pid": event_pid.to_string(),
                 "poll_pid": poll_pid.to_string(),
             }),

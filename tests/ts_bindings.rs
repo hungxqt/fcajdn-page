@@ -83,14 +83,14 @@ use event_platform::{
             ReplaceEventLabChecklistRequest, ToggleLabChecklistProgressRequest,
             UpdateLabChecklistTemplateRequest,
         },
-        notifications::{
-            AdminEmailView, EmailEventView, NotificationSummaryView, PreferenceView,
-            PreferencesResponse, UnsubscribeView,
-        },
         networking_directory::{
             DirectoryConsentView, DirectoryFacetsView, DirectoryListResponse, DirectoryMemberView,
             DirectoryProfilePreviewView, DirectoryTagCountView, TagSuggestionView,
             TagSuggestionsResponse,
+        },
+        notifications::{
+            AdminEmailView, EmailEventView, NotificationSummaryView, PreferenceView,
+            PreferencesResponse, UnsubscribeView,
         },
         registrations::{
             AdminApplicantBrief, AdminApplicationDetailView, AdminRegistrationEventBrief,

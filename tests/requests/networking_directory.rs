@@ -78,11 +78,7 @@ fn build_multipart_avatar(filename: &str, bytes: &[u8]) -> Vec<u8> {
     body
 }
 
-async fn upload_test_avatar(
-    request: &loco_rs::TestServer,
-    session: &TestSession,
-    seed: u8,
-) {
+async fn upload_test_avatar(request: &loco_rs::TestServer, session: &TestSession, seed: u8) {
     const BOUNDARY: &str = "----F02DirAvatarBoundary8e7d6c";
     let attempt_id = Uuid::new_v4().to_string();
     let png = make_rgb_png(64, 64, seed);
@@ -508,7 +504,10 @@ async fn directory_opt_in_immediacy_pii_negative_and_profile_tags() {
             .with_session(&bob_sess)
             .await;
         assert_eq!(dir_b.status_code(), 200);
-        assert_eq!(json_body(&dir_b.text())["data"].as_array().unwrap().len(), 0);
+        assert_eq!(
+            json_body(&dir_b.text())["data"].as_array().unwrap().len(),
+            0
+        );
 
         // Suspended user disappears immediately.
         let mut sus_am = users::Entity::find_by_id(alice.id)
@@ -762,7 +761,10 @@ async fn directory_rate_limit_and_scoped_avatar_security() {
             .with_session(&outsider_sess)
             .await;
         assert_eq!(av_outsider.status_code(), 403);
-        assert_eq!(json_body(&av_outsider.text())["error"], "directory_ineligible");
+        assert_eq!(
+            json_body(&av_outsider.text())["error"],
+            "directory_ineligible"
+        );
 
         // Target opts in.
         let opt_res = request

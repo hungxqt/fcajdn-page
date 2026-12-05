@@ -456,6 +456,9 @@ mod tests {
         );
         assert_eq!(canonicalize_ref_code(Some("-bad-leading")), None);
         assert_eq!(canonicalize_ref_code(Some("a")), None);
-        assert_eq!(sanitize_token(Some("a".repeat(100).as_str()), 64).map(|s| s.len()), Some(64));
+        assert_eq!(
+            sanitize_token(Some("a".repeat(100).as_str()), 64).map(|s| s.len()),
+            Some(64)
+        );
     }
 }

@@ -358,7 +358,12 @@ pub fn validate_checklist_items(
                             .get("message")
                             .and_then(JsonValue::as_str)
                             .unwrap_or("Resource URL must use https://.");
-                        push_field_error(&mut errors, format!("items.{idx}.resource_url"), code, msg);
+                        push_field_error(
+                            &mut errors,
+                            format!("items.{idx}.resource_url"),
+                            code,
+                            msg,
+                        );
                     }
                 }
                 None
@@ -486,8 +491,8 @@ pub async fn compute_admin_readiness<C: ConnectionTrait>(
     }
 
     let total_items = i64::try_from(active_items.len()).unwrap_or(0);
-    let required_items = i64::try_from(active_items.iter().filter(|i| i.is_required).count())
-        .unwrap_or(0);
+    let required_items =
+        i64::try_from(active_items.iter().filter(|i| i.is_required).count()).unwrap_or(0);
 
     let summary = SummaryRow::find_by_statement(Statement::from_sql_and_values(
         DbBackend::Postgres,
@@ -547,7 +552,8 @@ pub async fn compute_admin_readiness<C: ConnectionTrait>(
         .collect();
 
     let not_started_count = (confirmed_attendee_count - summary.started_count).max(0);
-    let fully_ready_pct = percentage_one_decimal(summary.fully_ready_count, confirmed_attendee_count);
+    let fully_ready_pct =
+        percentage_one_decimal(summary.fully_ready_count, confirmed_attendee_count);
 
     Ok(AdminLabReadinessMetrics {
         confirmed_attendee_count,
@@ -652,9 +658,7 @@ pub async fn list_active_event_items<C: ConnectionTrait>(
 ) -> std::result::Result<Vec<event_lab_checklist_items::Model>, DbErr> {
     event_lab_checklist_items::Entity::find()
         .filter(event_lab_checklist_items::Column::EventId.eq(event_id))
-        .filter(
-            event_lab_checklist_items::Column::Status.eq(LabChecklistStatus::Active.as_str()),
-        )
+        .filter(event_lab_checklist_items::Column::Status.eq(LabChecklistStatus::Active.as_str()))
         .order_by_asc(event_lab_checklist_items::Column::DisplayOrder)
         .order_by_asc(event_lab_checklist_items::Column::Id)
         .all(db)
@@ -922,8 +926,9 @@ mod tests {
             "validation_failed"
         );
 
-        let too_many: Vec<LabChecklistItemInput> =
-            (0..=MAX_LAB_CHECKLIST_ITEMS).map(|_| sample_item()).collect();
+        let too_many: Vec<LabChecklistItemInput> = (0..=MAX_LAB_CHECKLIST_ITEMS)
+            .map(|_| sample_item())
+            .collect();
         assert_eq!(
             validate_checklist_items(&too_many, false)
                 .unwrap_err()

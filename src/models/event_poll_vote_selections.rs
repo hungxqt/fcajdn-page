@@ -56,7 +56,9 @@ impl Model {
             .await?;
         let mut map: HashMap<i64, Vec<i64>> = HashMap::new();
         for row in rows {
-            map.entry(row.submission_id).or_default().push(row.option_id);
+            map.entry(row.submission_id)
+                .or_default()
+                .push(row.option_id);
         }
         Ok(map)
     }

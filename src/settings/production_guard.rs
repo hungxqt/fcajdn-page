@@ -259,9 +259,8 @@ pub fn enforce_production(
     }
     findings.extend(production_google_oauth_findings(settings));
     if settings.feedback.min_responses_for_speaker_comments < 3 {
-        findings.push(
-            "feedback.min_responses_for_speaker_comments must be at least 3 in production",
-        );
+        findings
+            .push("feedback.min_responses_for_speaker_comments must be at least 3 in production");
     }
     if findings.is_empty() {
         return Ok(());

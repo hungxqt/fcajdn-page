@@ -53,7 +53,8 @@ struct ParsedFont<'a> {
 
 impl<'a> ParsedFont<'a> {
     fn parse(data: &'a [u8]) -> Result<Self, AppError> {
-        let num_tables = read_u16(data, 4).ok_or_else(|| AppError::Internal("invalid ttf header".into()))?;
+        let num_tables =
+            read_u16(data, 4).ok_or_else(|| AppError::Internal("invalid ttf header".into()))?;
         let mut tables: BTreeMap<[u8; 4], &'a [u8]> = BTreeMap::new();
         for i in 0..usize::from(num_tables) {
             let rec = 12 + i * 16;
@@ -148,7 +149,9 @@ impl<'a> ParsedFont<'a> {
 
     fn measure_text(&self, text: &str, font_size: f32) -> f32 {
         let norm = normalize_pdf_text(text);
-        norm.chars().map(|ch| self.measure_char(ch, font_size)).sum()
+        norm.chars()
+            .map(|ch| self.measure_char(ch, font_size))
+            .sum()
     }
 
     fn encode_hex_and_width(&self, text: &str, font_size: f32) -> (String, f32) {
@@ -228,7 +231,8 @@ fn parse_cmap_format4(cmap_tbl: &[u8]) -> Result<BTreeMap<u32, u16>, AppError> {
     let num_sub = read_u16(cmap_tbl, 2).unwrap_or(0);
     for i in 0..usize::from(num_sub) {
         let rec = 4 + i * 8;
-        let Some(sub_off) = read_u32(cmap_tbl, rec + 4).and_then(|v| usize::try_from(v).ok()) else {
+        let Some(sub_off) = read_u32(cmap_tbl, rec + 4).and_then(|v| usize::try_from(v).ok())
+        else {
             continue;
         };
         if read_u16(cmap_tbl, sub_off) != Some(4) {
@@ -258,7 +262,8 @@ fn parse_cmap_format4(cmap_tbl: &[u8]) -> Result<BTreeMap<u32, u16>, AppError> {
                     let sum = i32::from(cp) + i32::from(delta);
                     u16::try_from(sum.rem_euclid(65536)).unwrap_or(0)
                 } else {
-                    let entry_pos = range_off + s_idx * 2 + usize::from(ro) + usize::from(cp - start_c) * 2;
+                    let entry_pos =
+                        range_off + s_idx * 2 + usize::from(ro) + usize::from(cp - start_c) * 2;
                     let raw_gid = read_u16(cmap_tbl, entry_pos).unwrap_or(0);
                     if raw_gid == 0 {
                         0
@@ -274,7 +279,9 @@ fn parse_cmap_format4(cmap_tbl: &[u8]) -> Result<BTreeMap<u32, u16>, AppError> {
         }
         return Ok(map);
     }
-    Err(AppError::Internal("ttf missing cmap format 4 subtable".into()))
+    Err(AppError::Internal(
+        "ttf missing cmap format 4 subtable".into(),
+    ))
 }
 
 fn normalize_pdf_text(text: &str) -> String {
@@ -435,7 +442,10 @@ impl<'a> PdfCanvas<'a> {
 
     fn stroke_hline(&mut self, x1: f32, x2: f32, y: f32, lw: f32, gray: f32) {
         let buf = self.current_buf();
-        let _ = writeln!(buf, "{lw:.2} w {gray:.3} G {x1:.2} {y:.2} m {x2:.2} {y:.2} l S");
+        let _ = writeln!(
+            buf,
+            "{lw:.2} w {gray:.3} G {x1:.2} {y:.2} m {x2:.2} {y:.2} l S"
+        );
     }
 }
 
@@ -575,7 +585,13 @@ fn render_metrics_cards(canvas: &mut PdfCanvas<'_>, digest: &SpeakerDigestData) 
         0.08,
         "YOUR SESSION METRICS",
     );
-    canvas.stroke_hline(MARGIN_X + 12.0, MARGIN_X + col_w - 12.0, top - 22.0, 0.5, 0.86);
+    canvas.stroke_hline(
+        MARGIN_X + 12.0,
+        MARGIN_X + col_w - 12.0,
+        top - 22.0,
+        0.5,
+        0.86,
+    );
 
     let avg_s = sess
         .average_rating
@@ -589,7 +605,10 @@ fn render_metrics_cards(canvas: &mut PdfCanvas<'_>, digest: &SpeakerDigestData) 
         ("Check-In Response Rate", rate_s),
         (
             "Session Q&A",
-            format!("{} ({} answered)", sess.qa_questions_count, sess.qa_answered_count),
+            format!(
+                "{} ({} answered)",
+                sess.qa_questions_count, sess.qa_answered_count
+            ),
         ),
     ];
     let mut ly = top - 38.0;
@@ -620,7 +639,10 @@ fn render_metrics_cards(canvas: &mut PdfCanvas<'_>, digest: &SpeakerDigestData) 
         .checked_in_attendee_count
         .map_or_else(|| "Not tracked".to_string(), |v| v.to_string());
     let right_rows = [
-        ("Confirmed Attendees", ev.confirmed_attendee_count.to_string()),
+        (
+            "Confirmed Attendees",
+            ev.confirmed_attendee_count.to_string(),
+        ),
         ("Checked-In Attendees", chk_e),
         (
             "Overall Event Rating",
@@ -752,11 +774,25 @@ fn render_comments(canvas: &mut PdfCanvas<'_>, digest: &SpeakerDigestData) {
             canvas.stroke_rect(MARGIN_X, card_bottom, CONTENT_W, card_h, 0.5, 0.85);
         }
         let header = format!("Response {}  ·  Rating {}/5", idx + 1, item.rating);
-        canvas.draw_text_at(MARGIN_X + 12.0, canvas.y - 12.0, FontRole::Bold, 9.0, 0.16, &header);
+        canvas.draw_text_at(
+            MARGIN_X + 12.0,
+            canvas.y - 12.0,
+            FontRole::Bold,
+            9.0,
+            0.16,
+            &header,
+        );
         canvas.y -= 27.0;
         for line in lines {
             canvas.ensure_space(14.0);
-            canvas.draw_text_at(MARGIN_X + 12.0, canvas.y, FontRole::Regular, 9.5, 0.08, &line);
+            canvas.draw_text_at(
+                MARGIN_X + 12.0,
+                canvas.y,
+                FontRole::Regular,
+                9.5,
+                0.08,
+                &line,
+            );
             canvas.y -= 13.8;
         }
         canvas.y -= 14.0;
@@ -766,7 +802,8 @@ fn render_comments(canvas: &mut PdfCanvas<'_>, digest: &SpeakerDigestData) {
 fn stamp_footers(canvas: &mut PdfCanvas<'_>, digest: &SpeakerDigestData) {
     let total = canvas.pages.len();
     let gen = rfc3339(digest.generated_at);
-    let left_footer = format!("AWS Cloud Club Da Nang (FCAJ)  ·  Generated {gen}  ·  No Attendee PII");
+    let left_footer =
+        format!("AWS Cloud Club Da Nang (FCAJ)  ·  Generated {gen}  ·  No Attendee PII");
     let (left_hex, _) = canvas.regular.encode_hex_and_width(&left_footer, 8.0);
     let f_res = FontRole::Regular.res_name();
 
@@ -775,7 +812,11 @@ fn stamp_footers(canvas: &mut PdfCanvas<'_>, digest: &SpeakerDigestData) {
         let right_footer = format!("Page {page_num} of {total}");
         let (right_hex, right_w) = canvas.regular.encode_hex_and_width(&right_footer, 8.0);
         let right_x = (MARGIN_X + CONTENT_W - right_w).max(MARGIN_X);
-        let _ = writeln!(buf, "0.50 w 0.82 G {MARGIN_X:.2} 39.00 m {:.2} 39.00 l S", MARGIN_X + CONTENT_W);
+        let _ = writeln!(
+            buf,
+            "0.50 w 0.82 G {MARGIN_X:.2} 39.00 m {:.2} 39.00 l S",
+            MARGIN_X + CONTENT_W
+        );
         let _ = writeln!(
             buf,
             "BT 0.380 g /{f_res} 8.00 Tf 1 0 0 1 {MARGIN_X:.2} 26.00 Tm <{left_hex}> Tj ET"
@@ -833,7 +874,8 @@ fn assemble_pdf_document(
         let page_id = 14 + i * 2;
         let _ = write!(kids, "{page_id} 0 R");
     }
-    let pages_obj = format!("2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {page_count} >>\nendobj\n");
+    let pages_obj =
+        format!("2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {page_count} >>\nendobj\n");
     pdf.extend_from_slice(pages_obj.as_bytes());
 
     // 3: Info
@@ -861,7 +903,10 @@ fn assemble_pdf_document(
 
         offsets[content_id] = pdf.len();
         let bytes = content.as_bytes();
-        let hdr = format!("{content_id} 0 obj\n<< /Length {} >>\nstream\n", bytes.len());
+        let hdr = format!(
+            "{content_id} 0 obj\n<< /Length {} >>\nstream\n",
+            bytes.len()
+        );
         pdf.extend_from_slice(hdr.as_bytes());
         pdf.extend_from_slice(bytes);
         pdf.extend_from_slice(b"\nendstream\nendobj\n");
@@ -916,16 +961,18 @@ fn write_font_objects(
 
     let cmap_bytes = font.to_unicode_cmap();
     offsets[tounicode_id] = pdf.len();
-    let tounicode_hdr = format!("{tounicode_id} 0 obj\n<< /Length {} >>\nstream\n", cmap_bytes.len());
+    let tounicode_hdr = format!(
+        "{tounicode_id} 0 obj\n<< /Length {} >>\nstream\n",
+        cmap_bytes.len()
+    );
     pdf.extend_from_slice(tounicode_hdr.as_bytes());
     pdf.extend_from_slice(&cmap_bytes);
     pdf.extend_from_slice(b"\nendstream\nendobj\n");
 
     offsets[stream_id] = pdf.len();
     let ttf_len = font.data.len();
-    let stream_hdr = format!(
-        "{stream_id} 0 obj\n<< /Length {ttf_len} /Length1 {ttf_len} >>\nstream\n"
-    );
+    let stream_hdr =
+        format!("{stream_id} 0 obj\n<< /Length {ttf_len} /Length1 {ttf_len} >>\nstream\n");
     pdf.extend_from_slice(stream_hdr.as_bytes());
     pdf.extend_from_slice(font.data);
     pdf.extend_from_slice(b"\nendstream\nendobj\n");
@@ -938,8 +985,7 @@ mod tests {
 
     use super::*;
     use crate::models::{
-        event_feedbacks::RatingDistribution,
-        speaker_session_feedbacks::AnonymizedSpeakerCommentRow,
+        event_feedbacks::RatingDistribution, speaker_session_feedbacks::AnonymizedSpeakerCommentRow,
     };
     use crate::services::feedback_digest::{
         SpeakerDigestEventMetrics, SpeakerDigestSessionMetrics, SpeakerDigestTalkContext,
@@ -1001,7 +1047,11 @@ mod tests {
 
         let bytes = render_pdf(&digest).expect("pdf rendering must succeed");
         assert!(bytes.starts_with(b"%PDF-1.4"));
-        assert!(bytes.len() < 250 * 1024, "PDF size {} exceeds 250 KB", bytes.len());
+        assert!(
+            bytes.len() < 250 * 1024,
+            "PDF size {} exceeds 250 KB",
+            bytes.len()
+        );
         let text_lossy = String::from_utf8_lossy(&bytes);
         assert!(text_lossy.contains("/Subtype /Type0"));
         assert!(text_lossy.contains("/CIDFontType2"));

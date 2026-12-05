@@ -34,9 +34,7 @@ use crate::{
         valid_json::ValidJson,
     },
     services::{
-        event_polls::{
-            self, PollConditionalFetch, DEFAULT_VOTERS_PAGE_SIZE, MAX_VOTERS_PAGE_SIZE,
-        },
+        event_polls::{self, PollConditionalFetch, DEFAULT_VOTERS_PAGE_SIZE, MAX_VOTERS_PAGE_SIZE},
         http_rate_limit::{self, RateLimitScope},
     },
     views::{
@@ -163,8 +161,7 @@ async fn admin_index(
     Path(event_id): Path<String>,
 ) -> Result<Response> {
     let event_pid = parse_uuid_param(&event_id, "event_id")?;
-    let fetch =
-        event_polls::list_admin_polls(&ctx, &staff.actor, event_pid, &headers).await?;
+    let fetch = event_polls::list_admin_polls(&ctx, &staff.actor, event_pid, &headers).await?;
     build_conditional_response(fetch)
 }
 
@@ -305,15 +302,9 @@ async fn admin_voters(
         .per_page
         .unwrap_or(DEFAULT_VOTERS_PAGE_SIZE)
         .clamp(1, MAX_VOTERS_PAGE_SIZE);
-    let list = event_polls::list_poll_voters(
-        &ctx,
-        &staff.actor,
-        event_pid,
-        poll_pid,
-        page,
-        per_page,
-    )
-    .await?;
+    let list =
+        event_polls::list_poll_voters(&ctx, &staff.actor, event_pid, poll_pid, page, per_page)
+            .await?;
     format::json(list)
 }
 

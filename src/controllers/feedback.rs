@@ -152,8 +152,7 @@ async fn speaker_feedback_digest_markdown(
     {
         return Ok(resp);
     }
-    let digest =
-        feedback_digest::assemble_speaker_digest(&ctx, &current.actor, &id, true).await?;
+    let digest = feedback_digest::assemble_speaker_digest(&ctx, &current.actor, &id, true).await?;
     let filename = markdown::build_digest_filename(&digest, "md");
     let body = markdown::render_markdown(&digest);
     Ok((
@@ -191,8 +190,7 @@ async fn speaker_feedback_digest_pdf(
     {
         return Ok(resp);
     }
-    let digest =
-        feedback_digest::assemble_speaker_digest(&ctx, &current.actor, &id, true).await?;
+    let digest = feedback_digest::assemble_speaker_digest(&ctx, &current.actor, &id, true).await?;
     let filename = markdown::build_digest_filename(&digest, "pdf");
     let bytes = feedback_digest::render_pdf_blocking(digest).await?;
     Ok((

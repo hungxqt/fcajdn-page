@@ -49,12 +49,20 @@ async fn schema_sigs(db: &DatabaseConnection) -> (Vec<String>, Vec<String>) {
     (cols, constraints)
 }
 
-async fn expect_constraint_failure(db: &DatabaseConnection, sql: &str, expected_state: &str) -> String {
+async fn expect_constraint_failure(
+    db: &DatabaseConnection,
+    sql: &str,
+    expected_state: &str,
+) -> String {
     let err = db
         .execute_unprepared(sql)
         .await
         .expect_err(&format!("statement must fail constraint: {sql}"));
-    assert_eq!(db_sqlstate(&err).as_deref(), Some(expected_state), "{sql}: {err}");
+    assert_eq!(
+        db_sqlstate(&err).as_deref(),
+        Some(expected_state),
+        "{sql}: {err}"
+    );
     db_constraint(&err).unwrap_or_default()
 }
 

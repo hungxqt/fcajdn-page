@@ -49,7 +49,11 @@ pub struct EventDirectoryQueryParams {
     #[serde(default, deserialize_with = "single_line_opt")]
     pub tag: Option<String>,
     #[serde(default = "default_directory_page", deserialize_with = "lenient_u64")]
-    #[validate(range(min = 1, max = 1_000_000, message = "page must be between 1 and 1000000."))]
+    #[validate(range(
+        min = 1,
+        max = 1_000_000,
+        message = "page must be between 1 and 1000000."
+    ))]
     pub page: u64,
     #[serde(
         default = "default_directory_per_page",
@@ -208,17 +212,13 @@ pub async fn member_avatar(
         return Ok(resp);
     }
 
-    let download = match directory_service::fetch_member_avatar(
-        &ctx,
-        &current.actor,
-        &event_id,
-        &member_id,
-    )
-    .await
-    {
-        Ok(res) => res,
-        Err(err) => return Ok(private_no_store_error(err)),
-    };
+    let download =
+        match directory_service::fetch_member_avatar(&ctx, &current.actor, &event_id, &member_id)
+            .await
+        {
+            Ok(res) => res,
+            Err(err) => return Ok(private_no_store_error(err)),
+        };
 
     let mut response = (StatusCode::OK, download.bytes).into_response();
     let headers = response.headers_mut();

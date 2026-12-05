@@ -384,7 +384,10 @@ impl Model {
 /// Deterministically order anonymized speaker comments by
 /// `(rating DESC, sha256(submission_pid || ':' || comment))` so output never depends on database
 /// row IDs or submission timestamps (`P2-F04`).
-pub fn sort_anonymized_comments(comments: &mut [AnonymizedSpeakerCommentRow], submission_pid: Uuid) {
+pub fn sort_anonymized_comments(
+    comments: &mut [AnonymizedSpeakerCommentRow],
+    submission_pid: Uuid,
+) {
     use sha2::{Digest, Sha256};
 
     let pid_prefix = submission_pid.to_string();
@@ -434,12 +437,13 @@ mod tests {
         assert_eq!(a[1].rating, 5);
         assert_eq!(a[2].rating, 4);
         assert_eq!(a[3].rating, 4);
-        let ordered_a: Vec<(i16, &str)> = a.iter().map(|r| (r.rating, r.comment.as_str())).collect();
-        let ordered_b: Vec<(i16, &str)> = b.iter().map(|r| (r.rating, r.comment.as_str())).collect();
+        let ordered_a: Vec<(i16, &str)> =
+            a.iter().map(|r| (r.rating, r.comment.as_str())).collect();
+        let ordered_b: Vec<(i16, &str)> =
+            b.iter().map(|r| (r.rating, r.comment.as_str())).collect();
         assert_eq!(ordered_a, ordered_b);
     }
 }
-
 
 impl ActiveModel {}
 impl Entity {}

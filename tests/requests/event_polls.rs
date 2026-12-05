@@ -184,8 +184,8 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
         let co_org = create_named_user(&ctx, "polls-coorg@example.test", "Co Org", true).await;
         let scanner =
             create_named_user(&ctx, "polls-scanner@example.test", "CheckIn Staff", true).await;
-        let speaker = create_named_user(&ctx, "polls-speaker@example.test", "Lead Speaker", true)
-            .await;
+        let speaker =
+            create_named_user(&ctx, "polls-speaker@example.test", "Lead Speaker", true).await;
         let checked_in =
             create_named_user(&ctx, "polls-checked@example.test", "Minh Anh", true).await;
         let registered_only =
@@ -361,7 +361,9 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
         // Open all 3 polls.
         for pid in [&p1_pid, &p2_pid, &q3_pid] {
             let open_res = request
-                .post(&format!("/api/v1/admin/events/{event_pid}/polls/{pid}/open"))
+                .post(&format!(
+                    "/api/v1/admin/events/{event_pid}/polls/{pid}/open"
+                ))
                 .with_session(&co_org_session)
                 .json(&json!({}))
                 .await;
@@ -389,7 +391,9 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
         assert_eq!(order_ok.status_code(), 200);
 
         // 3. Quiz secrecy pre-reveal + guest ETag/304 + Cache-Control + Vary check.
-        let guest_list = request.get(&format!("/api/v1/events/{event_pid}/polls")).await;
+        let guest_list = request
+            .get(&format!("/api/v1/events/{event_pid}/polls"))
+            .await;
         assert_eq!(guest_list.status_code(), 200, "{}", guest_list.text());
         assert_eq!(
             guest_list
@@ -398,7 +402,9 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
             Some("private, no-cache")
         );
         assert_eq!(
-            guest_list.maybe_header("vary").and_then(|v| v.to_str().ok()),
+            guest_list
+                .maybe_header("vary")
+                .and_then(|v| v.to_str().ok()),
             Some("Cookie")
         );
         let guest_etag = guest_list
@@ -438,7 +444,10 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
             .json(&json!({ "option_ids": [q3_correct] }))
             .await;
         assert_eq!(unver_vote.status_code(), 403, "{}", unver_vote.text());
-        assert_eq!(unver_vote.json::<Value>()["errors"]["reason"], "email_not_verified");
+        assert_eq!(
+            unver_vote.json::<Value>()["errors"]["reason"],
+            "email_not_verified"
+        );
 
         let outsider_vote = request
             .post(&format!("/api/v1/events/{event_pid}/polls/{p1_pid}/vote"))
@@ -476,8 +485,16 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
             .with_session(&regonly_session)
             .json(&json!({ "option_ids": [p1_opt0] }))
             .await;
-        assert_eq!(regonly_p1_vote.status_code(), 201, "{}", regonly_p1_vote.text());
-        assert_eq!(regonly_p1_vote.json::<Value>()["poll"]["results_visible"], true);
+        assert_eq!(
+            regonly_p1_vote.status_code(),
+            201,
+            "{}",
+            regonly_p1_vote.text()
+        );
+        assert_eq!(
+            regonly_p1_vote.json::<Value>()["poll"]["results_visible"],
+            true
+        );
 
         // Idempotent retry on Poll 1 -> 200 OK; conflicting option -> 409 poll_already_voted.
         let p1_retry = request
@@ -531,7 +548,9 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
 
         // 6. Quiz reveal auto-closes Quiz 3, reveals answer key + explanation + accuracy, invalidates ETag.
         let reveal_non_quiz = request
-            .post(&format!("/api/v1/admin/events/{event_pid}/polls/{p1_pid}/reveal"))
+            .post(&format!(
+                "/api/v1/admin/events/{event_pid}/polls/{p1_pid}/reveal"
+            ))
             .with_session(&co_org_session)
             .json(&json!({}))
             .await;
@@ -539,7 +558,9 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
         assert_eq!(reveal_non_quiz.json::<Value>()["error"], "poll_not_quiz");
 
         let reveal_ok = request
-            .post(&format!("/api/v1/admin/events/{event_pid}/polls/{q3_pid}/reveal"))
+            .post(&format!(
+                "/api/v1/admin/events/{event_pid}/polls/{q3_pid}/reveal"
+            ))
             .with_session(&co_org_session)
             .json(&json!({}))
             .await;
@@ -574,7 +595,9 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
 
         // Cannot reopen revealed quiz; cannot vote on closed/revealed quiz.
         let reopen_revealed = request
-            .post(&format!("/api/v1/admin/events/{event_pid}/polls/{q3_pid}/open"))
+            .post(&format!(
+                "/api/v1/admin/events/{event_pid}/polls/{q3_pid}/open"
+            ))
             .with_session(&co_org_session)
             .json(&json!({}))
             .await;
@@ -648,9 +671,7 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
         assert_eq!(admin_304.status_code(), 304);
 
         let live_telemetry = request
-            .get(&format!(
-                "/api/v1/admin/events/{event_pid}/analytics/live"
-            ))
+            .get(&format!("/api/v1/admin/events/{event_pid}/analytics/live"))
             .with_session(&admin_session)
             .await;
         assert_eq!(live_telemetry.status_code(), 200);
@@ -662,7 +683,9 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
         // Close & archive Poll 1.
         assert_eq!(
             request
-                .post(&format!("/api/v1/admin/events/{event_pid}/polls/{p1_pid}/close"))
+                .post(&format!(
+                    "/api/v1/admin/events/{event_pid}/polls/{p1_pid}/close"
+                ))
                 .with_session(&co_org_session)
                 .json(&json!({}))
                 .await
@@ -715,9 +738,7 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
             .unwrap()
             .clone();
         assert_eq!(exported_votes.len(), 2);
-        assert!(exported_votes
-            .iter()
-            .all(|v| v["poll_id"] != json!(p1_pid)));
+        assert!(exported_votes.iter().all(|v| v["poll_id"] != json!(p1_pid)));
 
         // 11. f_hard_delete_event cleans everything with zero FK failures.
         let delete_res = ctx
@@ -730,7 +751,10 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
             .await;
         assert!(delete_res.is_ok(), "{delete_res:?}");
         assert_eq!(
-            events::Entity::find_by_id(ev.id).one(&ctx.db).await.unwrap(),
+            events::Entity::find_by_id(ev.id)
+                .one(&ctx.db)
+                .await
+                .unwrap(),
             None
         );
         assert_eq!(
@@ -795,16 +819,46 @@ async fn live_polls_concurrent_duplicate_votes_produce_single_submission_and_zer
 
         // 10 identical concurrent votes for voter_a -> 1 Created (201) + 9 idempotent OK (200).
         let (r0, r1, r2, r3, r4, r5, r6, r7, r8, r9) = tokio::join!(
-            request.post(&vote_url).with_session(&voter_a_session).json(&json!({ "option_ids": [&opt_a] })),
-            request.post(&vote_url).with_session(&voter_a_session).json(&json!({ "option_ids": [&opt_a] })),
-            request.post(&vote_url).with_session(&voter_a_session).json(&json!({ "option_ids": [&opt_a] })),
-            request.post(&vote_url).with_session(&voter_a_session).json(&json!({ "option_ids": [&opt_a] })),
-            request.post(&vote_url).with_session(&voter_a_session).json(&json!({ "option_ids": [&opt_a] })),
-            request.post(&vote_url).with_session(&voter_a_session).json(&json!({ "option_ids": [&opt_a] })),
-            request.post(&vote_url).with_session(&voter_a_session).json(&json!({ "option_ids": [&opt_a] })),
-            request.post(&vote_url).with_session(&voter_a_session).json(&json!({ "option_ids": [&opt_a] })),
-            request.post(&vote_url).with_session(&voter_a_session).json(&json!({ "option_ids": [&opt_a] })),
-            request.post(&vote_url).with_session(&voter_a_session).json(&json!({ "option_ids": [&opt_a] })),
+            request
+                .post(&vote_url)
+                .with_session(&voter_a_session)
+                .json(&json!({ "option_ids": [&opt_a] })),
+            request
+                .post(&vote_url)
+                .with_session(&voter_a_session)
+                .json(&json!({ "option_ids": [&opt_a] })),
+            request
+                .post(&vote_url)
+                .with_session(&voter_a_session)
+                .json(&json!({ "option_ids": [&opt_a] })),
+            request
+                .post(&vote_url)
+                .with_session(&voter_a_session)
+                .json(&json!({ "option_ids": [&opt_a] })),
+            request
+                .post(&vote_url)
+                .with_session(&voter_a_session)
+                .json(&json!({ "option_ids": [&opt_a] })),
+            request
+                .post(&vote_url)
+                .with_session(&voter_a_session)
+                .json(&json!({ "option_ids": [&opt_a] })),
+            request
+                .post(&vote_url)
+                .with_session(&voter_a_session)
+                .json(&json!({ "option_ids": [&opt_a] })),
+            request
+                .post(&vote_url)
+                .with_session(&voter_a_session)
+                .json(&json!({ "option_ids": [&opt_a] })),
+            request
+                .post(&vote_url)
+                .with_session(&voter_a_session)
+                .json(&json!({ "option_ids": [&opt_a] })),
+            request
+                .post(&vote_url)
+                .with_session(&voter_a_session)
+                .json(&json!({ "option_ids": [&opt_a] })),
         );
         let responses = [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9];
         let created_count = responses.iter().filter(|r| r.status_code() == 201).count();
@@ -814,13 +868,27 @@ async fn live_polls_concurrent_duplicate_votes_produce_single_submission_and_zer
 
         // 4 conflicting concurrent votes for voter_b -> 1 Created + 3 Conflicts (409 poll_already_voted).
         let (b0, b1, b2, b3) = tokio::join!(
-            request.post(&vote_url).with_session(&voter_b_session).json(&json!({ "option_ids": [&opt_a] })),
-            request.post(&vote_url).with_session(&voter_b_session).json(&json!({ "option_ids": [&opt_b] })),
-            request.post(&vote_url).with_session(&voter_b_session).json(&json!({ "option_ids": [&opt_a] })),
-            request.post(&vote_url).with_session(&voter_b_session).json(&json!({ "option_ids": [&opt_b] })),
+            request
+                .post(&vote_url)
+                .with_session(&voter_b_session)
+                .json(&json!({ "option_ids": [&opt_a] })),
+            request
+                .post(&vote_url)
+                .with_session(&voter_b_session)
+                .json(&json!({ "option_ids": [&opt_b] })),
+            request
+                .post(&vote_url)
+                .with_session(&voter_b_session)
+                .json(&json!({ "option_ids": [&opt_a] })),
+            request
+                .post(&vote_url)
+                .with_session(&voter_b_session)
+                .json(&json!({ "option_ids": [&opt_b] })),
         );
         let b_res = [b0, b1, b2, b3];
-        assert!(b_res.iter().all(|r| matches!(r.status_code().as_u16(), 201 | 200 | 409)));
+        assert!(b_res
+            .iter()
+            .all(|r| matches!(r.status_code().as_u16(), 201 | 200 | 409)));
         assert_eq!(b_res.iter().filter(|r| r.status_code() == 201).count(), 1);
 
         let poll_model = event_polls::Entity::find()

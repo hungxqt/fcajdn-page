@@ -317,16 +317,14 @@ impl HttpRateLimitSettings {
         self.oauth_callback_ip.validate("oauth_callback_ip")?;
         self.step_up_ip.validate("step_up_ip")?;
         self.lucky_draw_mutate.validate("lucky_draw_mutate")?;
-        self.referral_code_mutate
-            .validate("referral_code_mutate")?;
+        self.referral_code_mutate.validate("referral_code_mutate")?;
         self.rsvp_reconfirm_ip.validate("rsvp_reconfirm_ip")?;
         self.event_photo_upload.validate("event_photo_upload")?;
         self.photo_takedown_create
             .validate("photo_takedown_create")?;
         self.feedback_digest_export
             .validate("feedback_digest_export")?;
-        self.lab_checklist_toggle
-            .validate("lab_checklist_toggle")?;
+        self.lab_checklist_toggle.validate("lab_checklist_toggle")?;
         self.directory_browse.validate("directory_browse")?;
         self.directory_consent.validate("directory_consent")?;
         self.live_poll_vote.validate("live_poll_vote")?;

@@ -10,9 +10,7 @@ use uuid::Uuid;
 use crate::models::{
     _entities::event_directory_opt_ins,
     _entities::users,
-    event_directory_opt_ins::{
-        DirectoryFacetSummaryRow, DirectoryMemberRow, DirectoryTagCountRow,
-    },
+    event_directory_opt_ins::{DirectoryFacetSummaryRow, DirectoryMemberRow, DirectoryTagCountRow},
     tags::CANONICAL_AWS_FOCUS_TAGS,
 };
 use crate::views::common::{rfc3339, PageMeta};
@@ -122,8 +120,8 @@ impl From<DirectoryMemberRow> for DirectoryMemberView {
             row.is_co_speaker,
             row.is_attendee,
         );
-        let focus_tags = serde_json::from_value::<Vec<String>>(row.focus_tags_json)
-            .unwrap_or_default();
+        let focus_tags =
+            serde_json::from_value::<Vec<String>>(row.focus_tags_json).unwrap_or_default();
         Self {
             member_id: row.member_pid,
             name: row.name,

@@ -1468,8 +1468,7 @@ pub async fn update_profile(
         })
         .transpose()?;
 
-    if name.is_none() && profile.is_empty() && speaker.is_noop() && normalized_interests.is_none()
-    {
+    if name.is_none() && profile.is_empty() && speaker.is_noop() && normalized_interests.is_none() {
         let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
             return Err(AppError::Unauthorized);
         };

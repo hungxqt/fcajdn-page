@@ -2255,8 +2255,12 @@ mod tests {
         let admin = actor(1, Role::Admin, AccountStatus::Active);
 
         for status in [EventStatus::Published, EventStatus::Completed] {
-            assert!(can_access_event_directory(&user, false, status, true, true, None));
-            assert!(!can_access_event_directory(&user, true, status, true, false, None));
+            assert!(can_access_event_directory(
+                &user, false, status, true, true, None
+            ));
+            assert!(!can_access_event_directory(
+                &user, true, status, true, false, None
+            ));
             assert!(can_access_event_directory(
                 &user,
                 true,
@@ -2273,14 +2277,34 @@ mod tests {
                 false,
                 Some(EventStaffRole::CoOrganizer)
             ));
-            assert!(can_access_event_directory(&admin, false, status, true, false, None));
-            assert!(!can_access_event_directory(&user, true, status, false, true, None));
-            assert!(!can_access_event_directory(&admin, true, status, false, true, None));
+            assert!(can_access_event_directory(
+                &admin, false, status, true, false, None
+            ));
+            assert!(!can_access_event_directory(
+                &user, true, status, false, true, None
+            ));
+            assert!(!can_access_event_directory(
+                &admin, true, status, false, true, None
+            ));
         }
 
         for blocked_status in [EventStatus::Draft, EventStatus::Cancelled] {
-            assert!(!can_access_event_directory(&user, true, blocked_status, true, true, None));
-            assert!(!can_access_event_directory(&admin, true, blocked_status, true, true, None));
+            assert!(!can_access_event_directory(
+                &user,
+                true,
+                blocked_status,
+                true,
+                true,
+                None
+            ));
+            assert!(!can_access_event_directory(
+                &admin,
+                true,
+                blocked_status,
+                true,
+                true,
+                None
+            ));
         }
 
         assert!(!can_access_event_directory(

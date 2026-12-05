@@ -351,10 +351,15 @@ pub fn resolve_selection_bounds(
         return Ok((false, 1));
     }
 
-    let capped_options = i16::try_from(option_count.min(usize::try_from(POLL_MAX_SELECTIONS).unwrap_or(10)))
-        .map_err(|_| {
-            AppError::validation("options", "range", "Poll must have between 2 and 10 options.")
-        })?;
+    let capped_options =
+        i16::try_from(option_count.min(usize::try_from(POLL_MAX_SELECTIONS).unwrap_or(10)))
+            .map_err(|_| {
+                AppError::validation(
+                    "options",
+                    "range",
+                    "Poll must have between 2 and 10 options.",
+                )
+            })?;
     let max_selections = requested_max_selections.unwrap_or(capped_options);
     if !(POLL_MIN_MULTI_SELECTIONS..=capped_options).contains(&max_selections) {
         return Err(AppError::validation(
@@ -462,7 +467,10 @@ impl Model {
     /// Returns [`AppError::Internal`] if the database column holds an unexpected value.
     pub fn kind_enum(&self) -> Result<PollKind, AppError> {
         PollKind::from_str(&self.poll_kind).map_err(|_| {
-            AppError::Internal(format!("unexpected event_polls.poll_kind `{}`", self.poll_kind))
+            AppError::Internal(format!(
+                "unexpected event_polls.poll_kind `{}`",
+                self.poll_kind
+            ))
         })
     }
 

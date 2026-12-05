@@ -545,13 +545,8 @@ pub async fn get_speaker_own_feedback_summary(
     actor: &Actor,
     submission_pid_str: &str,
 ) -> Result<SpeakerOwnFeedbackSummary, AppError> {
-    crate::services::feedback_digest::assemble_speaker_digest(
-        ctx,
-        actor,
-        submission_pid_str,
-        false,
-    )
-    .await
+    crate::services::feedback_digest::assemble_speaker_digest(ctx, actor, submission_pid_str, false)
+        .await
 }
 
 /// Per-session breakdown item in `API-82`.

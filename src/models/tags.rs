@@ -38,10 +38,7 @@ pub fn normalize_topic_tag(raw: &str) -> Result<Option<String>, AppError> {
 }
 
 /// Same normalization as [`normalize_topic_tag`], attributing validation errors to `field`.
-pub fn normalize_topic_tag_for_field(
-    raw: &str,
-    field: &str,
-) -> Result<Option<String>, AppError> {
+pub fn normalize_topic_tag_for_field(raw: &str, field: &str) -> Result<Option<String>, AppError> {
     if raw.chars().any(char::is_control) {
         return Err(AppError::validation(
             field,
@@ -155,7 +152,9 @@ mod tests {
     fn normalizes_whitespace_case_and_separators() {
         assert_eq!(normalize_topic_tag("   ").unwrap(), None);
         assert_eq!(
-            normalize_topic_tag("  AWS_Serverless  ").unwrap().as_deref(),
+            normalize_topic_tag("  AWS_Serverless  ")
+                .unwrap()
+                .as_deref(),
             Some("aws-serverless")
         );
         assert_eq!(

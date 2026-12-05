@@ -160,7 +160,9 @@ async fn lab_checklists_templates_declarative_sync_clone_readiness_export_and_ha
         let sub_id = sub.json::<Value>()["id"].as_str().unwrap().to_string();
         assert_eq!(
             request
-                .post(&format!("/api/v1/admin/speaker-submissions/{sub_id}/approve"))
+                .post(&format!(
+                    "/api/v1/admin/speaker-submissions/{sub_id}/approve"
+                ))
                 .with_session(&admin_tok)
                 .json(&json!({}))
                 .await
@@ -252,7 +254,12 @@ async fn lab_checklists_templates_declarative_sync_clone_readiness_export_and_ha
                 ]
             }))
             .await;
-        assert_eq!(create_tpl_res.status_code(), 201, "{}", create_tpl_res.text());
+        assert_eq!(
+            create_tpl_res.status_code(),
+            201,
+            "{}",
+            create_tpl_res.text()
+        );
         assert_eq!(
             cache_control(&create_tpl_res).as_deref(),
             Some("private, no-store")
@@ -418,7 +425,10 @@ async fn lab_checklists_templates_declarative_sync_clone_readiness_export_and_ha
         assert!((readiness["readiness"]["fully_ready_pct"].as_f64().unwrap() - 50.0).abs() < 0.1);
         assert_eq!(readiness["readiness"]["started_count"], 1);
         assert_eq!(readiness["readiness"]["not_started_count"], 1);
-        assert_eq!(readiness["readiness"]["items"][0]["title"], "Install AWS CLI v2 (2.15+)");
+        assert_eq!(
+            readiness["readiness"]["items"][0]["title"],
+            "Install AWS CLI v2 (2.15+)"
+        );
         assert_eq!(readiness["readiness"]["items"][0]["completed_count"], 1);
 
         // Verify omitted item 3 is archived in DB (not deleted).
@@ -461,7 +471,10 @@ async fn lab_checklists_templates_declarative_sync_clone_readiness_export_and_ha
             .json(&json!({ "starts_at": clone_start.to_rfc3339_opts(SecondsFormat::Secs, true) }))
             .await;
         assert_eq!(clone_res.status_code(), 201, "{}", clone_res.text());
-        let cloned_pid = clone_res.json::<Value>()["id"].as_str().unwrap().to_string();
+        let cloned_pid = clone_res.json::<Value>()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
         assert_ne!(cloned_pid, pub_pid);
 
         let cloned_checklist = request
@@ -472,7 +485,14 @@ async fn lab_checklists_templates_declarative_sync_clone_readiness_export_and_ha
         let cloned_body = cloned_checklist.json::<Value>();
         assert_eq!(cloned_body["total_items"], 3);
         assert_eq!(cloned_body["readiness"]["confirmed_attendee_count"], 0);
-        assert!((cloned_body["readiness"]["fully_ready_pct"].as_f64().unwrap() - 0.0).abs() < 0.1);
+        assert!(
+            (cloned_body["readiness"]["fully_ready_pct"]
+                .as_f64()
+                .unwrap()
+                - 0.0)
+                .abs()
+                < 0.1
+        );
         let cloned_item1_id = cloned_body["readiness"]["items"][0]["id"].as_str().unwrap();
         assert_ne!(cloned_item1_id, item1_id);
 
@@ -486,7 +506,10 @@ async fn lab_checklists_templates_declarative_sync_clone_readiness_export_and_ha
             }))
             .await;
         assert_eq!(cloned_tpl.status_code(), 201, "{}", cloned_tpl.text());
-        let cloned_tpl_id = cloned_tpl.json::<Value>()["id"].as_str().unwrap().to_string();
+        let cloned_tpl_id = cloned_tpl.json::<Value>()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         // Co-organizer cannot archive templates (403); Admin archives cleanly.
         assert_eq!(
@@ -664,7 +687,10 @@ async fn lab_checklists_completed_event_locked_not_found_and_rate_limit() {
         .json(&json!({ "completed": true }))
         .await;
     assert_eq!(missing.status_code(), 404);
-    assert_eq!(missing.json::<Value>()["error"], "lab_checklist_item_not_found");
+    assert_eq!(
+        missing.json::<Value>()["error"],
+        "lab_checklist_item_not_found"
+    );
 
     // Burst limit = 2 -> 3rd rapid toggle gets 429 rate_limited + Retry-After.
     for completed in [true, false] {

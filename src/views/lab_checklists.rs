@@ -291,7 +291,10 @@ impl LabChecklistTemplateView {
             description: template.description.clone(),
             status: template.status.clone(),
             item_count: i32::try_from(items.len()).unwrap_or(i32::MAX),
-            items: items.iter().map(LabChecklistTemplateItemView::from).collect(),
+            items: items
+                .iter()
+                .map(LabChecklistTemplateItemView::from)
+                .collect(),
             created_at: rfc3339(template.created_at),
             updated_at: rfc3339(template.updated_at),
         }

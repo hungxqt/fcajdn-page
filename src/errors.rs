@@ -1851,7 +1851,11 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         },
     ),
     ("23514", "ck_lab_checklist_template_items_category", || {
-        AppError::validation("category", "invalid", "Invalid lab checklist item category.")
+        AppError::validation(
+            "category",
+            "invalid",
+            "Invalid lab checklist item category.",
+        )
     }),
     (
         "23514",
@@ -1916,7 +1920,11 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         )
     }),
     ("23514", "ck_event_lab_checklist_items_category", || {
-        AppError::validation("category", "invalid", "Invalid lab checklist item category.")
+        AppError::validation(
+            "category",
+            "invalid",
+            "Invalid lab checklist item category.",
+        )
     }),
     ("23514", "ck_event_lab_checklist_items_resource_url", || {
         AppError::validation(
@@ -1947,9 +1955,11 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             )
         },
     ),
-    ("23514", "ck_event_lab_checklist_items_display_order", || {
-        AppError::Internal("event_lab_checklist_items display_order invariant violated".into())
-    }),
+    (
+        "23514",
+        "ck_event_lab_checklist_items_display_order",
+        || AppError::Internal("event_lab_checklist_items display_order invariant violated".into()),
+    ),
     ("23505", "uq_event_directory_opt_ins_pid", || {
         AppError::Internal("duplicate event_directory_opt_ins pid".into())
     }),
@@ -2029,11 +2039,7 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         )
     }),
     ("23514", "ck_event_polls_eligibility", || {
-        AppError::validation(
-            "eligibility_mode",
-            "invalid",
-            "Invalid eligibility mode.",
-        )
+        AppError::validation("eligibility_mode", "invalid", "Invalid eligibility mode.")
     }),
     ("23514", "ck_event_polls_results_visibility", || {
         AppError::validation(
@@ -3672,10 +3678,22 @@ mod tests {
         assert_eq!(d.errors, Some(json!({ "limit": 100 })));
 
         for (err, expected_status, expected_code) in [
-            (AppError::PollNotFound, StatusCode::NOT_FOUND, "poll_not_found"),
-            (AppError::PollAnonymous, StatusCode::FORBIDDEN, "poll_anonymous"),
+            (
+                AppError::PollNotFound,
+                StatusCode::NOT_FOUND,
+                "poll_not_found",
+            ),
+            (
+                AppError::PollAnonymous,
+                StatusCode::FORBIDDEN,
+                "poll_anonymous",
+            ),
             (AppError::PollNotOpen, StatusCode::CONFLICT, "poll_not_open"),
-            (AppError::PollAlreadyVoted, StatusCode::CONFLICT, "poll_already_voted"),
+            (
+                AppError::PollAlreadyVoted,
+                StatusCode::CONFLICT,
+                "poll_already_voted",
+            ),
             (
                 AppError::PollAlreadyOpenedImmutable,
                 StatusCode::CONFLICT,
@@ -3876,8 +3894,14 @@ mod tests {
 
     #[test]
     fn attribution_errors_map_to_expected_statuses_and_codes() {
-        assert_eq!(AppError::ReferralCodeNotFound.status(), StatusCode::NOT_FOUND);
-        assert_eq!(AppError::ReferralCodeNotFound.code(), "referral_code_not_found");
+        assert_eq!(
+            AppError::ReferralCodeNotFound.status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            AppError::ReferralCodeNotFound.code(),
+            "referral_code_not_found"
+        );
         assert_eq!(
             AppError::ReferralCodeAlreadyExists.status(),
             StatusCode::CONFLICT

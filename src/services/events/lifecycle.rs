@@ -118,8 +118,7 @@ pub async fn clone_event(
         cloned.pid,
     )
     .await?;
-    crate::models::lab_checklists::clone_active_for_event(&tx, guarded.event.id, cloned.id)
-        .await?;
+    crate::models::lab_checklists::clone_active_for_event(&tx, guarded.event.id, cloned.id).await?;
     tx.commit().await?;
     tracing::info!(
         source_event_pid = %guarded.event.pid,

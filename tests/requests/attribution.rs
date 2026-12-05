@@ -3,7 +3,9 @@
 
 use event_platform::{
     app::App,
-    models::_entities::{admin_audit_logs, event_attributions, event_participations, event_tickets, referral_codes},
+    models::_entities::{
+        admin_audit_logs, event_attributions, event_participations, event_tickets, referral_codes,
+    },
 };
 use loco_rs::testing::prelude::*;
 use sea_orm::{ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Statement};
@@ -207,7 +209,12 @@ async fn attribution_precedence_dedup_scope_funnel_and_csv_formula_safety() {
                 "is_active": false
             }))
             .await;
-        assert_eq!(create_inactive.status_code(), 201, "{}", create_inactive.text());
+        assert_eq!(
+            create_inactive.status_code(),
+            201,
+            "{}",
+            create_inactive.text()
+        );
 
         // Duplicate code conflict returns 409 referral_code_already_exists.
         let dup = request
@@ -220,7 +227,10 @@ async fn attribution_precedence_dedup_scope_funnel_and_csv_formula_safety() {
             }))
             .await;
         assert_eq!(dup.status_code(), 409, "{}", dup.text());
-        assert_eq!(json_body(&dup.text())["error"], "referral_code_already_exists");
+        assert_eq!(
+            json_body(&dup.text())["error"],
+            "referral_code_already_exists"
+        );
 
         // Create 6 users to exercise all precedence tiers + dedup + 4/3/2 funnel math.
         let mut users_and_sessions = Vec::new();
@@ -262,12 +272,18 @@ async fn attribution_precedence_dedup_scope_funnel_and_csv_formula_safety() {
                 }))
                 .await;
             assert_eq!(resp.status_code(), 201, "{}", resp.text());
-            club_regs.push((u.id, json_body(&resp.text())["id"].as_str().unwrap().to_string()));
+            club_regs.push((
+                u.id,
+                json_body(&resp.text())["id"].as_str().unwrap().to_string(),
+            ));
         }
 
         // User 4 cancels and re-applies with `utm_source=linkedin` -> original `dut-aws-club` attribution MUST stay intact!
         let cancel_u4 = request
-            .post(&format!("/api/v1/me/registrations/{}/cancel", club_regs[3].1))
+            .post(&format!(
+                "/api/v1/me/registrations/{}/cancel",
+                club_regs[3].1
+            ))
             .with_session(&users_and_sessions[3].1)
             .json(&json!({ "reason": "Schedule shift" }))
             .await;
@@ -288,9 +304,39 @@ async fn attribution_precedence_dedup_scope_funnel_and_csv_formula_safety() {
         assert_eq!(reapply_u4.status_code(), 201, "{}", reapply_u4.text());
 
         // Approve users 1, 2, 3 (leaving user 4 pending); check in users 1, 2.
-        approve_and_optionally_check_in(&request, &ctx, &admin_sess, club_regs[0].0, ev_id, &ev_pid, &club_regs[0].1, true).await;
-        approve_and_optionally_check_in(&request, &ctx, &admin_sess, club_regs[1].0, ev_id, &ev_pid, &club_regs[1].1, true).await;
-        approve_and_optionally_check_in(&request, &ctx, &admin_sess, club_regs[2].0, ev_id, &ev_pid, &club_regs[2].1, false).await;
+        approve_and_optionally_check_in(
+            &request,
+            &ctx,
+            &admin_sess,
+            club_regs[0].0,
+            ev_id,
+            &ev_pid,
+            &club_regs[0].1,
+            true,
+        )
+        .await;
+        approve_and_optionally_check_in(
+            &request,
+            &ctx,
+            &admin_sess,
+            club_regs[1].0,
+            ev_id,
+            &ev_pid,
+            &club_regs[1].1,
+            true,
+        )
+        .await;
+        approve_and_optionally_check_in(
+            &request,
+            &ctx,
+            &admin_sess,
+            club_regs[2].0,
+            ev_id,
+            &ev_pid,
+            &club_regs[2].1,
+            false,
+        )
+        .await;
 
         // User 5 uses inactive ref code `paused-code` + valid UTM `=LinkedIn` -> falls through to `utm` sanitized cleanly.
         let r5 = request
@@ -353,7 +399,10 @@ async fn attribution_precedence_dedup_scope_funnel_and_csv_formula_safety() {
         assert_eq!(attr_u1.source_key, "dut-aws-club");
         assert_eq!(attr_u1.utm_source.as_deref(), Some("facebook"));
         assert_eq!(attr_u1.utm_campaign.as_deref(), Some("cmdccalca0"));
-        assert_eq!(attr_u1.self_reported_source.as_deref(), Some("university_club"));
+        assert_eq!(
+            attr_u1.self_reported_source.as_deref(),
+            Some("university_club")
+        );
 
         let attr_u4 = event_attributions::Entity::find()
             .filter(event_attributions::Column::EventId.eq(ev_id))
@@ -361,7 +410,11 @@ async fn attribution_precedence_dedup_scope_funnel_and_csv_formula_safety() {
             .all(&ctx.db)
             .await
             .unwrap();
-        assert_eq!(attr_u4.len(), 1, "single-touch dedup must prevent duplicates");
+        assert_eq!(
+            attr_u4.len(),
+            1,
+            "single-touch dedup must prevent duplicates"
+        );
         assert_eq!(attr_u4[0].source_channel, "referral_code");
         assert_eq!(attr_u4[0].source_key, "dut-aws-club");
 
@@ -434,15 +487,22 @@ async fn attribution_precedence_dedup_scope_funnel_and_csv_formula_safety() {
 
         // Verify community analytics overview + CSV formula safety.
         let overview_res = request
-            .get(&format!("/api/v1/admin/analytics/overview?months=12&series_id={series_pid}"))
+            .get(&format!(
+                "/api/v1/admin/analytics/overview?months=12&series_id={series_pid}"
+            ))
             .with_session(&admin_sess)
             .await;
         assert_eq!(overview_res.status_code(), 200, "{}", overview_res.text());
         let overview = json_body(&overview_res.text());
-        assert_eq!(overview["attribution_summary"]["total_attributed_applicants"], 8);
+        assert_eq!(
+            overview["attribution_summary"]["total_attributed_applicants"],
+            8
+        );
 
         let csv_res = request
-            .get(&format!("/api/v1/admin/analytics/overview.csv?months=12&series_id={series_pid}"))
+            .get(&format!(
+                "/api/v1/admin/analytics/overview.csv?months=12&series_id={series_pid}"
+            ))
             .with_session(&admin_sess)
             .await;
         assert_eq!(csv_res.status_code(), 200);
@@ -468,7 +528,9 @@ async fn attribution_precedence_dedup_scope_funnel_and_csv_formula_safety() {
 
         // Verify f_hard_delete_event cleans up event_attributions and event-scoped referral_codes while preserving global codes.
         ctx.db
-            .execute_unprepared(&format!("SELECT * FROM public.f_hard_delete_event({ev_id})"))
+            .execute_unprepared(&format!(
+                "SELECT * FROM public.f_hard_delete_event({ev_id})"
+            ))
             .await
             .expect("hard delete event");
         assert_eq!(

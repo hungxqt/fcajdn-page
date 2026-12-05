@@ -150,11 +150,9 @@ async fn tc_networking_directory_migration_constraints_hard_delete_and_roundtrip
         "{too_many_interests}"
     );
 
-    db.execute_unprepared(
-        "INSERT INTO event_directory_opt_ins (event_id, user_id) VALUES (10, 2)",
-    )
-    .await
-    .expect("insert opt-in using defaults");
+    db.execute_unprepared("INSERT INTO event_directory_opt_ins (event_id, user_id) VALUES (10, 2)")
+        .await
+        .expect("insert opt-in using defaults");
 
     let defaults = query_scalar_string(
         &db,
@@ -273,7 +271,10 @@ async fn tc_networking_directory_migration_constraints_hard_delete_and_roundtrip
         .await
         .expect("re-up m20261204_160200");
     let after = local_schema_sigs(&parity).await;
-    assert_eq!(before, after, "down(1) -> up(1) must restore identical schema");
+    assert_eq!(
+        before, after,
+        "down(1) -> up(1) must restore identical schema"
+    );
 
     drop(parity);
     drop(db);

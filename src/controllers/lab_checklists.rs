@@ -45,12 +45,9 @@ async fn get_event_checklist(
     OptionalUser(viewer): OptionalUser,
     Path(event_id): Path<String>,
 ) -> Result<Response> {
-    let view = lab_checklists::get_event_lab_checklist(
-        &ctx,
-        viewer.as_ref().map(|u| &u.actor),
-        &event_id,
-    )
-    .await?;
+    let view =
+        lab_checklists::get_event_lab_checklist(&ctx, viewer.as_ref().map(|u| &u.actor), &event_id)
+            .await?;
     format::json(view)
 }
 
@@ -86,8 +83,7 @@ async fn admin_get_event_checklist(
     StaffOrAdmin(staff): StaffOrAdmin,
     Path(event_id): Path<String>,
 ) -> Result<Response> {
-    let view =
-        lab_checklists::get_admin_event_lab_checklist(&ctx, &staff.actor, &event_id).await?;
+    let view = lab_checklists::get_admin_event_lab_checklist(&ctx, &staff.actor, &event_id).await?;
     format::json(view)
 }
 
@@ -146,13 +142,9 @@ async fn admin_create_template(
     StaffOrAdmin(staff): StaffOrAdmin,
     ValidJson(params): ValidJson<CreateLabChecklistTemplateRequest>,
 ) -> Result<Response> {
-    let view = lab_checklists::create_template(
-        &ctx,
-        &staff.actor,
-        staff.user.token_version,
-        params,
-    )
-    .await?;
+    let view =
+        lab_checklists::create_template(&ctx, &staff.actor, staff.user.token_version, params)
+            .await?;
     format::render().status(StatusCode::CREATED).json(view)
 }
 

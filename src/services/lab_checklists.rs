@@ -33,8 +33,8 @@ use crate::{
     views::{
         common::rfc3339,
         lab_checklists::{
-            AdminEventLabChecklistView, AdminEventLabReadinessView,
-            AdminLabChecklistItemStatView, ApplyLabChecklistTemplateRequest, ApplyLabTemplateMode,
+            AdminEventLabChecklistView, AdminEventLabReadinessView, AdminLabChecklistItemStatView,
+            ApplyLabChecklistTemplateRequest, ApplyLabTemplateMode,
             CreateLabChecklistTemplateRequest, EventLabChecklistItemView, EventLabChecklistView,
             LabChecklistTemplateView, ReplaceEventLabChecklistRequest,
             UpdateLabChecklistTemplateRequest,
@@ -121,8 +121,8 @@ async fn authorize_event_organizer_in_tx(
     if actor.role != authz::Role::Admin && event_status == EventStatus::Draft {
         return Err(AppError::NotFound);
     }
-    let staff_role = event_staff::lock_event_staff_role_in_tx(tx, event.id, event_status, actor)
-        .await?;
+    let staff_role =
+        event_staff::lock_event_staff_role_in_tx(tx, event.id, event_status, actor).await?;
     let (fresh_caller, email_verified) =
         load_active_actor_in_tx(tx, actor, Some(actor_token_version)).await?;
     if !policies::can_manage_lab_checklists(&fresh_caller, email_verified, staff_role) {
@@ -257,8 +257,7 @@ async fn build_public_event_checklist_view<C: ConnectionTrait>(
             unreachable!("active_viewer verified above");
         };
         let event_status = event.status_enum()?;
-        let can_track_progress =
-            policies::can_track_lab_checklist(actor, true, event_status);
+        let can_track_progress = policies::can_track_lab_checklist(actor, true, event_status);
 
         let progress_rows = event_lab_checklist_progress::Entity::find()
             .filter(event_lab_checklist_progress::Column::EventId.eq(event.id))
@@ -409,7 +408,8 @@ pub async fn toggle_participant_progress(
         return Err(AppError::Forbidden);
     }
     let event_pid = parse_pid(event_pid_raw)?;
-    let item_pid = Uuid::parse_str(item_pid_raw.trim()).map_err(|_| AppError::LabChecklistItemNotFound)?;
+    let item_pid =
+        Uuid::parse_str(item_pid_raw.trim()).map_err(|_| AppError::LabChecklistItemNotFound)?;
 
     let tx = ctx.db.begin().await?;
     let event = EventModel::find_by_pid_for_share(&tx, event_pid)
@@ -430,9 +430,7 @@ pub async fn toggle_participant_progress(
     let item = event_lab_checklist_items::Entity::find()
         .filter(event_lab_checklist_items::Column::EventId.eq(event.id))
         .filter(event_lab_checklist_items::Column::Pid.eq(item_pid))
-        .filter(
-            event_lab_checklist_items::Column::Status.eq(LabChecklistStatus::Active.as_str()),
-        )
+        .filter(event_lab_checklist_items::Column::Status.eq(LabChecklistStatus::Active.as_str()))
         .one(&tx)
         .await?
         .ok_or(AppError::LabChecklistItemNotFound)?;
@@ -444,7 +442,12 @@ pub async fn toggle_participant_progress(
             "INSERT INTO event_lab_checklist_progress (item_id, user_id, event_id, completed_at)
              VALUES ($1, $2, $3, $4)
              ON CONFLICT (item_id, user_id) DO NOTHING",
-            [item.id.into(), actor.id.into(), event.id.into(), Value::from(now)],
+            [
+                item.id.into(),
+                actor.id.into(),
+                event.id.into(),
+                Value::from(now),
+            ],
         ))
         .await?;
     } else {
@@ -493,8 +496,7 @@ pub async fn replace_event_lab_checklist(
     let validated = validate_checklist_items(&req.items, false)?;
 
     let tx = ctx.db.begin().await?;
-    let event =
-        authorize_event_organizer_in_tx(&tx, actor, actor_token_version, event_pid).await?;
+    let event = authorize_event_organizer_in_tx(&tx, actor, actor_token_version, event_pid).await?;
     let archived_count = sync_event_items_in_tx(&tx, event.id, &validated).await?;
 
     AuditLogModel::record_in_tx(
@@ -529,14 +531,11 @@ pub async fn apply_template_to_event(
 ) -> Result<AdminEventLabChecklistView, AppError> {
     let event_pid = parse_pid(event_pid_raw)?;
     let tx = ctx.db.begin().await?;
-    let event =
-        authorize_event_organizer_in_tx(&tx, actor, actor_token_version, event_pid).await?;
+    let event = authorize_event_organizer_in_tx(&tx, actor, actor_token_version, event_pid).await?;
 
     let template = lab_checklist_templates::Entity::find()
         .filter(lab_checklist_templates::Column::Pid.eq(req.template_id))
-        .filter(
-            lab_checklist_templates::Column::Status.eq(LabChecklistStatus::Active.as_str()),
-        )
+        .filter(lab_checklist_templates::Column::Status.eq(LabChecklistStatus::Active.as_str()))
         .one(&tx)
         .await?
         .ok_or(AppError::LabChecklistTemplateNotFound)?;
@@ -576,9 +575,7 @@ pub async fn list_templates(
 ) -> Result<Vec<LabChecklistTemplateView>, AppError> {
     event_staff::ensure_organizer_or_admin_candidate(&ctx.db, actor).await?;
     let templates = lab_checklist_templates::Entity::find()
-        .filter(
-            lab_checklist_templates::Column::Status.eq(LabChecklistStatus::Active.as_str()),
-        )
+        .filter(lab_checklist_templates::Column::Status.eq(LabChecklistStatus::Active.as_str()))
         .order_by_desc(lab_checklist_templates::Column::UpdatedAt)
         .order_by_desc(lab_checklist_templates::Column::Id)
         .all(&ctx.db)
@@ -627,8 +624,7 @@ pub async fn create_template(
     actor_token_version: i32,
     req: CreateLabChecklistTemplateRequest,
 ) -> Result<LabChecklistTemplateView, AppError> {
-    let (name, description) =
-        validate_template_metadata(&req.name, req.description.as_deref())?;
+    let (name, description) = validate_template_metadata(&req.name, req.description.as_deref())?;
 
     let explicit_validated = match req.items.as_ref() {
         Some(items) => Some(validate_checklist_items(items, true)?),
@@ -648,13 +644,9 @@ pub async fn create_template(
     let items_to_store = if let Some(validated) = explicit_validated {
         validated
     } else if let Some(source_event_pid) = req.clone_from_event_id {
-        let source_event = authorize_event_organizer_in_tx(
-            &tx,
-            &caller,
-            actor_token_version,
-            source_event_pid,
-        )
-        .await?;
+        let source_event =
+            authorize_event_organizer_in_tx(&tx, &caller, actor_token_version, source_event_pid)
+                .await?;
         let active_event_items = list_active_event_items(&tx, source_event.id).await?;
         if active_event_items.is_empty() {
             return Err(AppError::validation(
@@ -739,7 +731,10 @@ pub async fn create_template(
     .await?;
 
     tx.commit().await?;
-    Ok(LabChecklistTemplateView::from_models(&template, &stored_items))
+    Ok(LabChecklistTemplateView::from_models(
+        &template,
+        &stored_items,
+    ))
 }
 
 /// Update template metadata and items declaratively (`PUT /api/v1/admin/lab-checklist-templates/{template_id}`).
@@ -755,8 +750,7 @@ pub async fn update_template(
 ) -> Result<LabChecklistTemplateView, AppError> {
     let template_pid = Uuid::parse_str(template_pid_raw.trim())
         .map_err(|_| AppError::LabChecklistTemplateNotFound)?;
-    let (name, description) =
-        validate_template_metadata(&req.name, req.description.as_deref())?;
+    let (name, description) = validate_template_metadata(&req.name, req.description.as_deref())?;
     let validated_items = validate_checklist_items(&req.items, true)?;
 
     let tx = ctx.db.begin().await?;
@@ -764,9 +758,7 @@ pub async fn update_template(
 
     let template = lab_checklist_templates::Entity::find()
         .filter(lab_checklist_templates::Column::Pid.eq(template_pid))
-        .filter(
-            lab_checklist_templates::Column::Status.eq(LabChecklistStatus::Active.as_str()),
-        )
+        .filter(lab_checklist_templates::Column::Status.eq(LabChecklistStatus::Active.as_str()))
         .one(&tx)
         .await?
         .ok_or(AppError::LabChecklistTemplateNotFound)?;
@@ -819,7 +811,10 @@ pub async fn update_template(
     .await?;
 
     tx.commit().await?;
-    Ok(LabChecklistTemplateView::from_models(&updated_tpl, &stored_items))
+    Ok(LabChecklistTemplateView::from_models(
+        &updated_tpl,
+        &stored_items,
+    ))
 }
 
 /// Archive a reusable template in place (`POST /api/v1/admin/lab-checklist-templates/{template_id}/archive`).
@@ -837,8 +832,7 @@ pub async fn archive_template(
         .map_err(|_| AppError::LabChecklistTemplateNotFound)?;
 
     let tx = ctx.db.begin().await?;
-    let (fresh_caller, _) =
-        load_active_actor_in_tx(&tx, actor, Some(actor_token_version)).await?;
+    let (fresh_caller, _) = load_active_actor_in_tx(&tx, actor, Some(actor_token_version)).await?;
     if !policies::can_manage_events(fresh_caller.role, fresh_caller.status) {
         return Err(AppError::Forbidden);
     }
