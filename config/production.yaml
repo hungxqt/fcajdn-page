@@ -399,6 +399,12 @@ settings:
     photo_takedown_create:
       per_minute: 1
       burst: 5
+    live_poll_vote:
+      per_minute: 20
+      burst: 10
+    live_poll_read:
+      per_minute: 1200
+      burst: 240
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:

@@ -146,6 +146,14 @@ const fn default_photo_takedown_create() -> BucketRule {
     BucketRule::new(1, 5)
 }
 
+const fn default_live_poll_vote() -> BucketRule {
+    BucketRule::new(20, 10)
+}
+
+const fn default_live_poll_read() -> BucketRule {
+    BucketRule::new(1_200, 240)
+}
+
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -200,6 +208,10 @@ pub struct HttpRateLimitSettings {
     pub event_photo_upload: BucketRule,
     #[serde(default = "default_photo_takedown_create")]
     pub photo_takedown_create: BucketRule,
+    #[serde(default = "default_live_poll_vote")]
+    pub live_poll_vote: BucketRule,
+    #[serde(default = "default_live_poll_read")]
+    pub live_poll_read: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -230,6 +242,8 @@ impl Default for HttpRateLimitSettings {
             rsvp_reconfirm_ip: default_rsvp_reconfirm_ip(),
             event_photo_upload: default_event_photo_upload(),
             photo_takedown_create: default_photo_takedown_create(),
+            live_poll_vote: default_live_poll_vote(),
+            live_poll_read: default_live_poll_read(),
         }
     }
 }
@@ -273,6 +287,8 @@ impl HttpRateLimitSettings {
         self.event_photo_upload.validate("event_photo_upload")?;
         self.photo_takedown_create
             .validate("photo_takedown_create")?;
+        self.live_poll_vote.validate("live_poll_vote")?;
+        self.live_poll_read.validate("live_poll_read")?;
         Ok(())
     }
 }
@@ -294,6 +310,8 @@ mod tests {
         assert_eq!(s.auth_email, BucketRule::new(5, 3));
         assert_eq!(s.sensitive_account, BucketRule::new(5, 3));
         assert_eq!(s.lucky_draw_mutate, BucketRule::new(30, 10));
+        assert_eq!(s.live_poll_vote, BucketRule::new(20, 10));
+        assert_eq!(s.live_poll_read, BucketRule::new(1_200, 240));
         assert!(s.validate().is_ok());
 
         s.purge_batch_size = 0;

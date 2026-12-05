@@ -7,6 +7,7 @@ import { Badge, Card } from '../ui/Card';
 import { LoadingState } from '../ui/Feedback';
 import { TextInput } from '../ui/FormFields';
 import { NativeSelect } from '../ui/NativeSelect';
+import { AdminEventPollsManager } from './AdminEventPollsManager';
 import {
   deleteAdminEventVenueMap,
   getAdminLiveEventAnalytics,
@@ -179,9 +180,18 @@ export function AdminEventLiveOpsTab({ eventId, showTelemetry = true }: { eventI
               <div className="text-xs text-text-muted">Live reactions (1h)</div>
               <div className="mt-1 text-xl font-semibold tabular-nums">{live.reactions_total}</div>
             </ui-card>
+            <ui-card variant="muted">
+              <div className="text-xs text-text-muted">Live polls</div>
+              <div className="mt-1 text-xl font-semibold tabular-nums">
+                {live.open_polls_count} open · {live.unique_poll_voters_count} voters
+              </div>
+            </ui-card>
           </div>
         </Card>
       ) : null}
+
+      {/* P2-F01 Live Polls & Mini-Quizzes Management */}
+      <AdminEventPollsManager eventId={eventId} />
 
       {/* F32 Q&A Moderation Queue */}
       <Card compact>

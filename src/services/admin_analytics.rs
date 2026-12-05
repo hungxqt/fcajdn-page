@@ -552,6 +552,9 @@ pub async fn live_event_analytics(
         qa_total_count: i64,
         qa_open_count: i64,
         qa_answered_count: i64,
+        open_polls_count: i64,
+        total_polls_count: i64,
+        unique_poll_voters_count: i64,
     }
 
     let counts = LiveCounts::find_by_statement(Statement::from_sql_and_values(
@@ -560,7 +563,10 @@ pub async fn live_event_analytics(
            (SELECT COUNT(*) FROM event_check_ins WHERE event_id = $1::bigint) AS checked_in_count,
            (SELECT COUNT(*) FROM event_questions WHERE event_id = $1::bigint) AS qa_total_count,
            (SELECT COUNT(*) FROM event_questions WHERE event_id = $1::bigint AND status = 'open') AS qa_open_count,
-           (SELECT COUNT(*) FROM event_questions WHERE event_id = $1::bigint AND status = 'answered') AS qa_answered_count",
+           (SELECT COUNT(*) FROM event_questions WHERE event_id = $1::bigint AND status = 'answered') AS qa_answered_count,
+           (SELECT COUNT(*) FROM event_polls WHERE event_id = $1::bigint AND status = 'open') AS open_polls_count,
+           (SELECT COUNT(*) FROM event_polls WHERE event_id = $1::bigint AND status <> 'archived') AS total_polls_count,
+           (SELECT COUNT(DISTINCT user_id) FROM event_poll_vote_submissions WHERE event_id = $1::bigint) AS unique_poll_voters_count",
         vec![event.id.into()],
     ))
     .one(&ctx.db)
@@ -570,6 +576,9 @@ pub async fn live_event_analytics(
         qa_total_count: 0,
         qa_open_count: 0,
         qa_answered_count: 0,
+        open_polls_count: 0,
+        total_polls_count: 0,
+        unique_poll_voters_count: 0,
     });
 
     let reaction_rows = event_reactions::Model::counts_for_event(&ctx.db, event.id, 3_600).await?;
@@ -604,5 +613,8 @@ pub async fn live_event_analytics(
         qa_answered_count: counts.qa_answered_count,
         reactions_total,
         reactions_by_kind,
+        open_polls_count: counts.open_polls_count,
+        total_polls_count: counts.total_polls_count,
+        unique_poll_voters_count: counts.unique_poll_voters_count,
     })
 }

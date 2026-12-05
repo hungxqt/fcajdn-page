@@ -140,6 +140,8 @@ impl Hooks for App {
             .add_route(controllers::calendar_feeds::routes())
             .add_route(controllers::event_qa::public_routes())
             .add_route(controllers::event_qa::admin_routes())
+            .add_route(controllers::event_polls::public_routes())
+            .add_route(controllers::event_polls::admin_routes())
             .add_route(controllers::admin_analytics::routes())
             .add_route(controllers::badges::routes())
             .add_route(controllers::live_interaction::routes())
@@ -324,6 +326,30 @@ impl Hooks for App {
         truncate_table(&ctx.db, event_certificates::Entity).await?;
         truncate_table(&ctx.db, speaker_session_feedbacks::Entity).await?;
         truncate_table(&ctx.db, event_feedbacks::Entity).await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_poll_vote_selections",
+            crate::models::_entities::event_poll_vote_selections::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_poll_vote_submissions",
+            crate::models::_entities::event_poll_vote_submissions::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_poll_options",
+            crate::models::_entities::event_poll_options::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_polls",
+            crate::models::_entities::event_polls::Entity,
+        )
+        .await?;
         truncate_if_exists(
             &ctx.db,
             "event_lucky_draw_winners",

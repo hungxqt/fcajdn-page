@@ -345,6 +345,22 @@ pub enum AppError {
     TakedownAlreadyPending,
     /// 409 `takedown_already_resolved`: Takedown request has already been resolved.
     TakedownAlreadyResolved,
+    /// 404 `poll_not_found`: Poll does not exist on this event.
+    PollNotFound,
+    /// 403 `poll_ineligible`: Caller does not satisfy the poll's voter eligibility gate.
+    PollIneligible { reason: &'static str },
+    /// 403 `poll_anonymous`: Voter breakdown is strictly unavailable on anonymous polls.
+    PollAnonymous,
+    /// 409 `poll_not_open`: Poll is not currently open for voting.
+    PollNotOpen,
+    /// 409 `poll_already_voted`: User has already submitted a different vote and vote changes are disabled.
+    PollAlreadyVoted,
+    /// 409 `poll_already_opened_immutable`: Options, kind, or anonymity cannot be edited after open/votes.
+    PollAlreadyOpenedImmutable,
+    /// 409 `poll_not_quiz`: Only quiz polls support answer reveal.
+    PollNotQuiz,
+    /// 409 `poll_limit_reached`: Event reached `MAX_POLLS_PER_EVENT` (`50`).
+    PollLimitReached { limit: u64 },
     /// 403 `step_up_required`: Caller must complete a step-up verification challenge first.
     StepUpRequired {
         action: &'static str,
@@ -411,7 +427,9 @@ impl AppError {
             | Self::AttendanceRequiredForFeedback
             | Self::AnnouncementIneligible
             | Self::QaDisabled
-            | Self::QaCheckInRequired => StatusCode::FORBIDDEN,
+            | Self::QaCheckInRequired
+            | Self::PollIneligible { .. }
+            | Self::PollAnonymous => StatusCode::FORBIDDEN,
             Self::NotFound
             | Self::AvatarUnavailable
             | Self::TicketNotFound
@@ -423,6 +441,7 @@ impl AppError {
             | Self::SessionNotFound
             | Self::VenueMapNotFound
             | Self::RecapNotFound
+            | Self::PollNotFound
             | Self::OAuthProviderDisabled
             | Self::OAuthIdentityNotLinked => StatusCode::NOT_FOUND,
             Self::AvatarVersionConflict => StatusCode::PRECONDITION_FAILED,
@@ -531,7 +550,12 @@ impl AppError {
             | Self::WinnerAlreadyForfeited
             | Self::PhotoQuotaExceeded { .. }
             | Self::TakedownAlreadyPending
-            | Self::TakedownAlreadyResolved => StatusCode::CONFLICT,
+            | Self::TakedownAlreadyResolved
+            | Self::PollNotOpen
+            | Self::PollAlreadyVoted
+            | Self::PollAlreadyOpenedImmutable
+            | Self::PollNotQuiz
+            | Self::PollLimitReached { .. } => StatusCode::CONFLICT,
             Self::RateLimited { .. }
             | Self::TooManyRequests { .. }
             | Self::AnnouncementRateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
@@ -700,6 +724,14 @@ impl AppError {
             Self::PhotoQuotaExceeded { .. } => "photo_quota_exceeded",
             Self::TakedownAlreadyPending => "takedown_already_pending",
             Self::TakedownAlreadyResolved => "takedown_already_resolved",
+            Self::PollNotFound => "poll_not_found",
+            Self::PollIneligible { .. } => "poll_ineligible",
+            Self::PollAnonymous => "poll_anonymous",
+            Self::PollNotOpen => "poll_not_open",
+            Self::PollAlreadyVoted => "poll_already_voted",
+            Self::PollAlreadyOpenedImmutable => "poll_already_opened_immutable",
+            Self::PollNotQuiz => "poll_not_quiz",
+            Self::PollLimitReached { .. } => "poll_limit_reached",
             Self::StepUpRequired { .. } => "step_up_required",
             Self::StepUpInvalid => "step_up_invalid",
             Self::RateLimited { .. } => "rate_limited",
@@ -1027,6 +1059,8 @@ impl From<AppError> for loco_rs::Error {
                     } => Some(json!({
                         "active_winner_count": active_winner_count,
                     })),
+                    AppError::PollIneligible { reason } => Some(json!({ "reason": reason })),
+                    AppError::PollLimitReached { limit } => Some(json!({ "limit": limit })),
                     _ => None,
                 };
                 Self::CustomError(
@@ -1732,6 +1766,136 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "length",
             "Forfeit reason must not exceed 200 characters.",
         )
+    }),
+    ("23505", "uq_event_polls_pid", || {
+        AppError::Internal("duplicate event_polls pid".into())
+    }),
+    ("23505", "uq_event_polls_id_event", || {
+        AppError::Internal("duplicate event_polls id_event".into())
+    }),
+    ("23514", "ck_event_polls_question", || {
+        AppError::validation(
+            "question",
+            "length",
+            "Poll question must be between 3 and 300 characters.",
+        )
+    }),
+    ("23514", "ck_event_polls_description", || {
+        AppError::validation(
+            "description",
+            "length",
+            "Poll description must not exceed 600 characters.",
+        )
+    }),
+    ("23514", "ck_event_polls_kind", || {
+        AppError::validation("poll_kind", "invalid", "Invalid poll kind.")
+    }),
+    ("23514", "ck_event_polls_max_selections", || {
+        AppError::validation(
+            "max_selections",
+            "range",
+            "Maximum selections must be between 1 and 10.",
+        )
+    }),
+    ("23514", "ck_event_polls_selection_bounds", || {
+        AppError::validation(
+            "max_selections",
+            "range",
+            "Multi-choice polls must allow 2 to 10 selections; single-choice polls allow 1.",
+        )
+    }),
+    ("23514", "ck_event_polls_single_choice_flag", || {
+        AppError::validation(
+            "allow_multiple",
+            "invalid",
+            "Single-choice polls cannot allow multiple selections.",
+        )
+    }),
+    ("23514", "ck_event_polls_multi_choice_flag", || {
+        AppError::validation(
+            "allow_multiple",
+            "invalid",
+            "Multi-choice polls must allow multiple selections.",
+        )
+    }),
+    ("23514", "ck_event_polls_eligibility", || {
+        AppError::validation(
+            "eligibility_mode",
+            "invalid",
+            "Invalid eligibility mode.",
+        )
+    }),
+    ("23514", "ck_event_polls_results_visibility", || {
+        AppError::validation(
+            "results_visibility",
+            "invalid",
+            "Invalid results visibility mode.",
+        )
+    }),
+    ("23514", "ck_event_polls_explanation", || {
+        AppError::validation(
+            "explanation",
+            "length",
+            "Quiz explanation must not exceed 500 characters.",
+        )
+    }),
+    ("23514", "ck_event_polls_quiz_explanation", || {
+        AppError::validation(
+            "explanation",
+            "invalid",
+            "Explanations are only supported on quiz polls.",
+        )
+    }),
+    ("23514", "ck_event_polls_status", || {
+        AppError::Internal("event_polls status invariant violated".into())
+    }),
+    ("23514", "ck_event_polls_display_order", || {
+        AppError::validation(
+            "display_order",
+            "range",
+            "Display order must be zero or greater.",
+        )
+    }),
+    ("23514", "ck_event_polls_state_version", || {
+        AppError::Internal("event_polls state_version invariant violated".into())
+    }),
+    ("23514", "ck_event_polls_quiz_reveal", || {
+        AppError::PollNotQuiz
+    }),
+    ("23505", "uq_event_poll_options_pid", || {
+        AppError::Internal("duplicate event_poll_options pid".into())
+    }),
+    ("23505", "uq_event_poll_options_poll_order", || {
+        AppError::Internal("duplicate event_poll_options display_order".into())
+    }),
+    ("23505", "uq_event_poll_options_id_poll", || {
+        AppError::Internal("duplicate event_poll_options id_poll".into())
+    }),
+    ("23514", "ck_event_poll_options_label", || {
+        AppError::validation(
+            "options",
+            "length",
+            "Poll option labels must be between 1 and 160 characters.",
+        )
+    }),
+    ("23514", "ck_event_poll_options_display_order", || {
+        AppError::validation(
+            "options",
+            "range",
+            "Poll must have between 2 and 10 options.",
+        )
+    }),
+    ("23505", "uq_event_poll_vote_submissions_poll_user", || {
+        AppError::PollAlreadyVoted
+    }),
+    ("23505", "uq_event_poll_vote_submissions_id_poll", || {
+        AppError::Internal("duplicate event_poll_vote_submissions id_poll".into())
+    }),
+    ("23514", "ck_poll_vote_submissions_version", || {
+        AppError::Internal("event_poll_vote_submissions version invariant violated".into())
+    }),
+    ("23505", "pk_event_poll_vote_selections", || {
+        AppError::validation("option_ids", "duplicate", "Duplicate option selected.")
     }),
 ];
 
@@ -3176,6 +3340,38 @@ mod tests {
         let d = detail(pq);
         assert_eq!(d.error.as_deref(), Some("photo_quota_exceeded"));
         assert_eq!(d.errors, Some(json!({ "limit": 100 })));
+
+        for (err, expected_status, expected_code) in [
+            (AppError::PollNotFound, StatusCode::NOT_FOUND, "poll_not_found"),
+            (AppError::PollAnonymous, StatusCode::FORBIDDEN, "poll_anonymous"),
+            (AppError::PollNotOpen, StatusCode::CONFLICT, "poll_not_open"),
+            (AppError::PollAlreadyVoted, StatusCode::CONFLICT, "poll_already_voted"),
+            (
+                AppError::PollAlreadyOpenedImmutable,
+                StatusCode::CONFLICT,
+                "poll_already_opened_immutable",
+            ),
+            (AppError::PollNotQuiz, StatusCode::CONFLICT, "poll_not_quiz"),
+        ] {
+            assert_eq!(err.status(), expected_status);
+            assert_eq!(err.code(), expected_code);
+            let d = detail(err);
+            assert_eq!(d.error.as_deref(), Some(expected_code));
+            assert!(d.errors.is_none());
+        }
+
+        let ineligible = detail(AppError::PollIneligible {
+            reason: "check_in_required",
+        });
+        assert_eq!(ineligible.error.as_deref(), Some("poll_ineligible"));
+        assert_eq!(
+            ineligible.errors,
+            Some(json!({ "reason": "check_in_required" }))
+        );
+
+        let limit = detail(AppError::PollLimitReached { limit: 50 });
+        assert_eq!(limit.error.as_deref(), Some("poll_limit_reached"));
+        assert_eq!(limit.errors, Some(json!({ "limit": 50 })));
 
         let rl = AppError::RateLimited {
             retry_after_seconds: 42,

@@ -145,6 +145,15 @@ const ERROR_MESSAGES: Record<string, string> = {
   quantity_below_won_count: 'Prize quantity cannot be lowered below the number of active winners.',
   prize_has_winners: 'This prize already has winner records and cannot be archived.',
   winner_already_forfeited: 'This winner has already been marked absent and forfeited.',
+
+  poll_not_found: 'This live poll could not be found.',
+  poll_ineligible: 'You are not eligible to vote in this poll right now.',
+  poll_anonymous: 'Individual voter identities are not available for anonymous polls.',
+  poll_not_open: 'This poll is no longer accepting votes.',
+  poll_already_voted: 'Your vote has already been recorded for this poll.',
+  poll_already_opened_immutable: 'Questions, options, and anonymity cannot be changed after a poll has opened.',
+  poll_not_quiz: 'Answer keys can only be revealed on quiz polls.',
+  poll_limit_reached: 'This event has reached the maximum of 50 polls.',
   invalid_field_type: 'Select a valid question type.',
   question_type_immutable: 'Question type cannot be changed after answers have been submitted.',
 
@@ -282,6 +291,28 @@ export function formatRetryAfterSeconds(secs: number): string {
 
 function getContextualErrorMessage(err: ApiError): string | null {
   const reason = err.errors && typeof err.errors.reason === 'string' ? err.errors.reason : null;
+
+  if (err.code === 'poll_ineligible' && reason) {
+    switch (reason) {
+      case 'sign_in_required':
+        return 'Sign in to vote in this poll.';
+      case 'email_not_verified':
+        return 'Verify your email address before voting.';
+      case 'registration_required':
+        return 'An approved event registration is required to vote on this poll.';
+      case 'check_in_required':
+        return 'Check in at the event before voting on this poll.';
+      default:
+        break;
+    }
+  }
+
+  if (err.code === 'poll_limit_reached' && err.errors) {
+    const limit = Number(err.errors.limit);
+    if (Number.isFinite(limit) && limit > 0) {
+      return `This event has reached the maximum limit of ${limit} polls.`;
+    }
+  }
 
   if (err.code === 'event_not_open_for_registration' && reason) {
     switch (reason) {
@@ -464,7 +495,29 @@ export function getCheckInErrorMessage(err: unknown): string {
   return base;
 }
 
+const POLL_VALIDATION_FIELDS = new Set([
+  'question',
+  'options',
+  'max_selections',
+  'explanation',
+  'display_order',
+  'option_ids',
+  'poll_kind',
+  'eligibility_mode',
+  'results_visibility',
+  'allow_multiple',
+]);
+
 function mappedFieldMessage(field: string, first: Partial<FieldValidationError> | string): string {
+  if (
+    typeof first === 'object' &&
+    first &&
+    POLL_VALIDATION_FIELDS.has(field) &&
+    typeof first.message === 'string' &&
+    first.message.trim().length > 0
+  ) {
+    return first.message;
+  }
   if (typeof first === 'object' && first) {
     if (field === 'new_password' && first.code === 'same_as_current') {
       return 'The new password must differ from your current password.';

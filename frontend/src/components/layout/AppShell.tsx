@@ -12,6 +12,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const { isAdmin } = useAuth();
   const isLuckyDrawPresentRoute = /^\/admin\/events\/[^/]+\/lucky-draw\/present$/.test(pathname);
+  const isLivePollsPresentRoute = /^\/admin\/events\/[^/]+\/live-polls\/present$/.test(pathname);
   const inAdminArea = isAdmin && pathname.startsWith('/admin');
   const hasMobileBottomNav =
     new Set([
@@ -20,7 +21,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       '/me',
     ]).has(pathname) || isAccountPath(pathname) || /^\/me\/(?:submissions|events)\/[^/]+$/.test(pathname);
 
-  if (isLuckyDrawPresentRoute) {
+  if (isLuckyDrawPresentRoute || isLivePollsPresentRoute) {
     return (
       <div className="min-h-screen min-w-0 bg-surface-inverse text-text-inverse">
         <SkipLink />

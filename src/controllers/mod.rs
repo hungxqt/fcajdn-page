@@ -17,6 +17,7 @@ pub mod calendar_feeds;
 pub mod certificates;
 pub mod event_banners;
 pub mod event_photos;
+pub mod event_polls;
 pub mod event_qa;
 pub mod event_staff;
 pub mod events;

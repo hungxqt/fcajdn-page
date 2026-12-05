@@ -46,10 +46,11 @@ pub enum AuditTargetType {
     TopicRequest,
     LuckyDraw,
     EventPhoto,
+    EventPoll,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 9] = [
+    pub const ALL: [&'static str; 10] = [
         "user",
         "event",
         "registration",
@@ -59,6 +60,7 @@ impl AuditTargetType {
         "topic_request",
         "lucky_draw",
         "event_photo",
+        "event_poll",
     ];
 
     #[must_use]
@@ -73,6 +75,7 @@ impl AuditTargetType {
             Self::TopicRequest => "topic_request",
             Self::LuckyDraw => "lucky_draw",
             Self::EventPhoto => "event_photo",
+            Self::EventPoll => "event_poll",
         }
     }
 }
@@ -91,6 +94,7 @@ impl FromStr for AuditTargetType {
             "topic_request" => Ok(Self::TopicRequest),
             "lucky_draw" => Ok(Self::LuckyDraw),
             "event_photo" => Ok(Self::EventPhoto),
+            "event_poll" => Ok(Self::EventPoll),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -137,10 +141,16 @@ pub enum AuditAction {
     EventPhotoRetired,
     EventPhotoAlbumUpdated,
     EventPhotoTakedownResolved,
+    PollCreated,
+    PollUpdated,
+    PollOpened,
+    PollClosed,
+    PollAnswerRevealed,
+    PollArchived,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 39] = [
+    pub const ALL: [&'static str; 45] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -180,6 +190,12 @@ impl AuditAction {
         "event_photo.retired",
         "event_photo.album_updated",
         "event_photo.takedown_resolved",
+        "poll.created",
+        "poll.updated",
+        "poll.opened",
+        "poll.closed",
+        "poll.answer_revealed",
+        "poll.archived",
     ];
 
     #[must_use]
@@ -226,6 +242,12 @@ impl AuditAction {
             Self::EventPhotoRetired => "event_photo.retired",
             Self::EventPhotoAlbumUpdated => "event_photo.album_updated",
             Self::EventPhotoTakedownResolved => "event_photo.takedown_resolved",
+            Self::PollCreated => "poll.created",
+            Self::PollUpdated => "poll.updated",
+            Self::PollOpened => "poll.opened",
+            Self::PollClosed => "poll.closed",
+            Self::PollAnswerRevealed => "poll.answer_revealed",
+            Self::PollArchived => "poll.archived",
         }
     }
 
@@ -269,6 +291,12 @@ impl AuditAction {
             | Self::EventPhotoRetired
             | Self::EventPhotoAlbumUpdated
             | Self::EventPhotoTakedownResolved => AuditTargetType::EventPhoto,
+            Self::PollCreated
+            | Self::PollUpdated
+            | Self::PollOpened
+            | Self::PollClosed
+            | Self::PollAnswerRevealed
+            | Self::PollArchived => AuditTargetType::EventPoll,
         }
     }
 }
@@ -329,6 +357,12 @@ impl FromStr for AuditAction {
             "event_photo.retired" => Ok(Self::EventPhotoRetired),
             "event_photo.album_updated" => Ok(Self::EventPhotoAlbumUpdated),
             "event_photo.takedown_resolved" => Ok(Self::EventPhotoTakedownResolved),
+            "poll.created" => Ok(Self::PollCreated),
+            "poll.updated" => Ok(Self::PollUpdated),
+            "poll.opened" => Ok(Self::PollOpened),
+            "poll.closed" => Ok(Self::PollClosed),
+            "poll.answer_revealed" => Ok(Self::PollAnswerRevealed),
+            "poll.archived" => Ok(Self::PollArchived),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -553,6 +587,32 @@ pub enum AuditPayload {
         event_id: Uuid,
         decision: &'static str,
     },
+    PollCreated {
+        event_pid: Uuid,
+        poll_pid: Uuid,
+        poll_kind: String,
+        is_anonymous: bool,
+    },
+    PollUpdated {
+        event_pid: Uuid,
+        poll_pid: Uuid,
+    },
+    PollOpened {
+        event_pid: Uuid,
+        poll_pid: Uuid,
+    },
+    PollClosed {
+        event_pid: Uuid,
+        poll_pid: Uuid,
+    },
+    PollAnswerRevealed {
+        event_pid: Uuid,
+        poll_pid: Uuid,
+    },
+    PollArchived {
+        event_pid: Uuid,
+        poll_pid: Uuid,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -650,6 +710,12 @@ impl AuditPayload {
             Self::EventPhotoRetired { .. } => AuditAction::EventPhotoRetired,
             Self::EventPhotoAlbumUpdated { .. } => AuditAction::EventPhotoAlbumUpdated,
             Self::EventPhotoTakedownResolved { .. } => AuditAction::EventPhotoTakedownResolved,
+            Self::PollCreated { .. } => AuditAction::PollCreated,
+            Self::PollUpdated { .. } => AuditAction::PollUpdated,
+            Self::PollOpened { .. } => AuditAction::PollOpened,
+            Self::PollClosed { .. } => AuditAction::PollClosed,
+            Self::PollAnswerRevealed { .. } => AuditAction::PollAnswerRevealed,
+            Self::PollArchived { .. } => AuditAction::PollArchived,
         }
     }
 
@@ -1127,6 +1193,37 @@ impl AuditPayload {
                 "event_id": event_id,
                 "decision": decision,
             }),
+            Self::PollCreated {
+                event_pid,
+                poll_pid,
+                poll_kind,
+                is_anonymous,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "poll_pid": poll_pid.to_string(),
+                "poll_kind": poll_kind,
+                "is_anonymous": is_anonymous,
+            }),
+            Self::PollUpdated { event_pid, poll_pid } => json!({
+                "event_pid": event_pid.to_string(),
+                "poll_pid": poll_pid.to_string(),
+            }),
+            Self::PollOpened { event_pid, poll_pid } => json!({
+                "event_pid": event_pid.to_string(),
+                "poll_pid": poll_pid.to_string(),
+            }),
+            Self::PollClosed { event_pid, poll_pid } => json!({
+                "event_pid": event_pid.to_string(),
+                "poll_pid": poll_pid.to_string(),
+            }),
+            Self::PollAnswerRevealed { event_pid, poll_pid } => json!({
+                "event_pid": event_pid.to_string(),
+                "poll_pid": poll_pid.to_string(),
+            }),
+            Self::PollArchived { event_pid, poll_pid } => json!({
+                "event_pid": event_pid.to_string(),
+                "poll_pid": poll_pid.to_string(),
+            }),
         }
     }
 }
@@ -1474,6 +1571,32 @@ mod tests {
                 ticket_invalidated: true,
                 deadline_hours: 12,
             },
+            AuditPayload::PollCreated {
+                event_pid,
+                poll_pid: audit_pid,
+                poll_kind: "single_choice".to_string(),
+                is_anonymous: true,
+            },
+            AuditPayload::PollUpdated {
+                event_pid,
+                poll_pid: audit_pid,
+            },
+            AuditPayload::PollOpened {
+                event_pid,
+                poll_pid: audit_pid,
+            },
+            AuditPayload::PollClosed {
+                event_pid,
+                poll_pid: audit_pid,
+            },
+            AuditPayload::PollAnswerRevealed {
+                event_pid,
+                poll_pid: audit_pid,
+            },
+            AuditPayload::PollArchived {
+                event_pid,
+                poll_pid: audit_pid,
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -1545,6 +1668,12 @@ mod tests {
             ("event_photo.retired", AuditTargetType::EventPhoto),
             ("event_photo.album_updated", AuditTargetType::EventPhoto),
             ("event_photo.takedown_resolved", AuditTargetType::EventPhoto),
+            ("poll.created", AuditTargetType::EventPoll),
+            ("poll.updated", AuditTargetType::EventPoll),
+            ("poll.opened", AuditTargetType::EventPoll),
+            ("poll.closed", AuditTargetType::EventPoll),
+            ("poll.answer_revealed", AuditTargetType::EventPoll),
+            ("poll.archived", AuditTargetType::EventPoll),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -1565,7 +1694,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 39);
+        assert_eq!(AuditAction::ALL.len(), 45);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

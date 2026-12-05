@@ -2525,3 +2525,89 @@ export function respondMyRsvpReconfirmation(
     },
   );
 }
+
+export type ConditionalFetchResult<T> =
+  | { notModified: true; etag: string | null }
+  | { notModified: false; etag: string | null; data: T };
+
+export async function conditionalApiFetch<T>(
+  path: string,
+  options: {
+    etag?: string | null;
+    query?: ApiRequestOptions['query'];
+    signal?: AbortSignal;
+    skipAuthRedirect?: boolean;
+  } = {},
+): Promise<ConditionalFetchResult<T>> {
+  const url = buildUrl(path, options.query);
+  if (!isSafeSameOriginApiUrl(url)) {
+    throw new ApiError({
+      status: 400,
+      code: 'invalid_request',
+      description: 'The API request path is invalid.',
+    });
+  }
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (options.etag) {
+    headers['If-None-Match'] = options.etag;
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      headers,
+      signal: options.signal,
+    });
+  } catch (err) {
+    if (options.signal?.aborted || isAbortError(err)) {
+      throw err;
+    }
+    throw new ApiError({
+      status: 0,
+      code: 'network_error',
+      description: 'Network connection interrupted. Check your internet connection and try again.',
+    });
+  }
+
+  const responseEtag = res.headers.get('etag');
+  if (res.status === 304) {
+    return {
+      notModified: true,
+      etag: responseEtag ?? options.etag ?? null,
+    };
+  }
+
+  if (res.ok) {
+    const text = await res.text();
+    const data = (text ? JSON.parse(text) : undefined) as T;
+    return {
+      notModified: false,
+      etag: responseEtag,
+      data,
+    };
+  }
+
+  const requestId = res.headers.get('x-request-id');
+  const retryAfterHeader = parseRetryAfterSeconds(res.headers.get('retry-after'));
+  const body = await parseErrorBody(res);
+  const retryAfterSeconds = retryAfterHeader ?? extractBodyRetryAfterSeconds(body);
+  const code = body?.error || `http_${res.status}`;
+  const description = body?.description || `Request failed (${res.status})`;
+  if (res.status === 401 && !options.skipAuthRedirect) {
+    notifyUnauthorized();
+  }
+  throw new ApiError({
+    status: res.status,
+    code,
+    description,
+    errors: body?.errors,
+    requestId,
+    retryAfterSeconds,
+  });
+}

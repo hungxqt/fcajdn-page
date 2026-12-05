@@ -8,6 +8,9 @@ use event_platform::{
     authz::EventStaffRole,
     errors::BatchStateConflict,
     models::event_announcements::AnnouncementAudience,
+    models::event_polls::{
+        PollEligibilityMode, PollKind, PollOptionInput, PollResultsVisibility, PollStatus,
+    },
     views::{
         admin::{
             AdminAuditActorView, AdminAuditLogView, AdminAuditTargetView,
@@ -39,6 +42,12 @@ use event_platform::{
         email_suppressions::{
             EmailSuppressionListResponse, EmailSuppressionSummaryView, EmailSuppressionView,
             SuppressionActorView, WebhookIngestResultView,
+        },
+        event_polls::{
+            AdminEventPollOptionView, AdminEventPollView, AdminEventPollsAnalyticsSummaryView,
+            AdminEventPollsOverviewView, CastPollVoteParams, CastPollVoteResponseView,
+            CreateEventPollParams, EventPollsListView, PollIdentifiedVoterView, PollVotersListView,
+            PublicEventPollOptionView, PublicEventPollView, UpdateEventPollParams,
         },
         event_staff::{
             AdminEventStaffListResponse, AdminEventStaffSummaryView, AdminEventStaffUserView,
@@ -564,6 +573,24 @@ fn export_bindings() {
         &cfg,
         &mut expected_files,
     );
+    export_type::<PollKind>(&cfg, &mut expected_files);
+    export_type::<PollEligibilityMode>(&cfg, &mut expected_files);
+    export_type::<PollResultsVisibility>(&cfg, &mut expected_files);
+    export_type::<PollStatus>(&cfg, &mut expected_files);
+    export_type::<PollOptionInput>(&cfg, &mut expected_files);
+    export_type::<CreateEventPollParams>(&cfg, &mut expected_files);
+    export_type::<UpdateEventPollParams>(&cfg, &mut expected_files);
+    export_type::<CastPollVoteParams>(&cfg, &mut expected_files);
+    export_type::<PublicEventPollOptionView>(&cfg, &mut expected_files);
+    export_type::<PublicEventPollView>(&cfg, &mut expected_files);
+    export_type::<EventPollsListView>(&cfg, &mut expected_files);
+    export_type::<CastPollVoteResponseView>(&cfg, &mut expected_files);
+    export_type::<AdminEventPollOptionView>(&cfg, &mut expected_files);
+    export_type::<AdminEventPollView>(&cfg, &mut expected_files);
+    export_type::<AdminEventPollsAnalyticsSummaryView>(&cfg, &mut expected_files);
+    export_type::<AdminEventPollsOverviewView>(&cfg, &mut expected_files);
+    export_type::<PollIdentifiedVoterView>(&cfg, &mut expected_files);
+    export_type::<PollVotersListView>(&cfg, &mut expected_files);
 
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();
@@ -668,6 +695,18 @@ fn export_bindings() {
 
     let attendee_brief = read_gen("AttendeeBrief.ts");
     assert!(attendee_brief.contains("email: string | null"));
+
+    let poll_voter = read_gen("PollIdentifiedVoterView.ts");
+    assert!(!poll_voter.contains("email"));
+
+    let public_poll_opt = read_gen("PublicEventPollOptionView.ts");
+    assert!(public_poll_opt.contains("is_correct: boolean | null"));
+    assert!(public_poll_opt.contains("vote_count: number | null"));
+
+    let live_analytics = read_gen("AdminLiveEventAnalyticsView.ts");
+    assert!(live_analytics.contains("open_polls_count: number"));
+    assert!(live_analytics.contains("total_polls_count: number"));
+    assert!(live_analytics.contains("unique_poll_voters_count: number"));
 
     let _ = out_dir;
 }
