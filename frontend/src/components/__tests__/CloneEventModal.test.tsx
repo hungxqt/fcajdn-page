@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { CloneEventModal } from '../admin/CloneEventModal';
 import { AdminEventsPage } from '../../pages/admin/AdminEventsPage';
@@ -244,4 +244,62 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
       expect(await screen.findByRole('dialog', { name: /Duplicate event/i })).toBeInTheDocument();
     },
   );
+
+  it('defaults "Copy prep checklist (with shifted due dates)" to checked and allows opting out', async () => {
+    const src = makeEvent({ id: 'ev-prep-clone' });
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith(`/api/v1/admin/events/${src.id}/clone`) && init?.method === 'POST') {
+        bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return jsonResponse(makeEvent({ id: 'ev-prep-cloned-new', status: 'draft' }), 201);
+      }
+      return jsonResponse({ error: 'not_found' }, 404);
+    });
+
+    const onClose = vi.fn();
+    render(
+      <MemoryRouter initialEntries={['/admin/events']}>
+        <Routes>
+          <Route
+            path="/admin/events"
+            element={<CloneEventModal open source={src} onClose={onClose} />}
+          />
+          <Route path="/admin/events/:eventId/edit" element={<LocationEcho />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const checkbox = screen.getByRole('checkbox', {
+      name: /Copy prep checklist \(with shifted due dates\)/i,
+    });
+    expect(checkbox).toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: /Create copy/i }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ include_prep_checklist: true });
+
+    cleanup();
+    render(
+      <MemoryRouter initialEntries={['/admin/events']}>
+        <Routes>
+          <Route
+            path="/admin/events"
+            element={<CloneEventModal open source={src} onClose={onClose} />}
+          />
+          <Route path="/admin/events/:eventId/edit" element={<LocationEcho />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const checkbox2 = screen.getByRole('checkbox', {
+      name: /Copy prep checklist \(with shifted due dates\)/i,
+    });
+    fireEvent.click(checkbox2);
+    expect(checkbox2).not.toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: /Create copy/i }));
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1]).toMatchObject({ include_prep_checklist: false });
+  });
 });

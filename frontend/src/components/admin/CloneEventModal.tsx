@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type RefObject } from "react";
+import { useId, useState, type FormEvent, type RefObject } from "react";
 import { useNavigate } from "react-router-dom";
 import { Copy } from "lucide-react";
 import { Alert } from "../ui/Alert";
@@ -53,7 +53,9 @@ function CloneEventModalInner({
     suggestClonedStartsAt(source.starts_at, tz),
   );
   const [endsAt, setEndsAt] = useState("");
+  const [includePrepChecklist, setIncludePrepChecklist] = useState(true);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const prepCheckboxId = useId();
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -106,6 +108,7 @@ function CloneEventModalInner({
       starts_at: startsAtIso!,
       ...(trimmedTitle ? { title: trimmedTitle } : {}),
       ...(endsAtIso ? { ends_at: endsAtIso } : {}),
+      include_prep_checklist: includePrepChecklist,
     };
 
     setSubmitting(true);
@@ -208,6 +211,25 @@ function CloneEventModalInner({
           error={fieldErrors.ends_at || undefined}
           hint={`Leave blank to keep the original duration (${durationLabel}). Registration and speaker deadlines shift accordingly.`}
         />
+        <div className="ui-flex ui-items-start ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
+          <input
+            type="checkbox"
+            id={prepCheckboxId}
+            className="mt-0.5 size-5 min-w-5 shrink-0 cursor-pointer accent-action-primary"
+            checked={includePrepChecklist}
+            disabled={submitting}
+            onChange={(e) => setIncludePrepChecklist(e.target.checked)}
+          />
+          <div className="ui-flex-col ui-gap-1">
+            <label htmlFor={prepCheckboxId} className="text-sm font-medium text-text-strong cursor-pointer">
+              Copy prep checklist (with shifted due dates)
+            </label>
+            <p className="m-0 text-xs text-text-muted">
+              Clones internal organizer prep tasks as fresh &ldquo;To do&rdquo; items and shifts their
+              due dates relative to the new event start time.
+            </p>
+          </div>
+        </div>
       </form>
     </Modal>
   );

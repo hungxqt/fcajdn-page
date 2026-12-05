@@ -248,12 +248,17 @@ export function AdminEventsPage() {
           ) : undefined
         }
         actions={
-          <Button asChild size="lg">
-            <Link to="/admin/events/new">
-              <Plus className="size-4" aria-hidden="true" />
-              Create event
-            </Link>
-          </Button>
+          <div className="ui-flex ui-items-center ui-gap-2 flex-wrap">
+            <Button asChild variant="outline" size="lg">
+              <Link to="/admin/events/prep-templates">Prep templates</Link>
+            </Button>
+            <Button asChild size="lg">
+              <Link to="/admin/events/new">
+                <Plus className="size-4" aria-hidden="true" />
+                Create event
+              </Link>
+            </Button>
+          </div>
         }
       />
 

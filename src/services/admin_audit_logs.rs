@@ -338,7 +338,8 @@ pub async fn list_with_cursor(
                 | AuditTargetType::EventPhoto
                 | AuditTargetType::LabChecklistTemplate
                 | AuditTargetType::EventPoll
-                | AuditTargetType::ReferralCode,
+                | AuditTargetType::ReferralCode
+                | AuditTargetType::PrepTemplate,
             )
             | Err(_) => {}
         }
@@ -571,6 +572,10 @@ pub async fn list_with_cursor(
                             || "Referral code".to_string(),
                             |code| format!("Referral code ({code})"),
                         ),
+                    true,
+                ),
+                Ok(AuditTargetType::PrepTemplate) => (
+                    format!("Prep checklist template ({})", audit.target_pid),
                     true,
                 ),
                 Err(_) => (audit.target_pid.to_string(), false),

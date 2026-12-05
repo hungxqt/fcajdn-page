@@ -8,6 +8,7 @@ import { AdminEventAgendaTab } from "../../../components/admin/AdminEventAgendaT
 import { AdminEventHeaderStats } from "../../../components/admin/AdminEventHeaderStats";
 import { AdminEventIntakeTab } from "../../../components/admin/AdminEventIntakeTab";
 import { AdminEventLabChecklistTab } from "../../../components/admin/AdminEventLabChecklistTab";
+import { AdminEventPrepTab } from "../../../components/admin/prep/AdminEventPrepTab";
 import { AdminEventLifecycleModals } from "../../../components/admin/AdminEventLifecycleModals";
 import { AdminEventNotificationsTab } from "../../../components/admin/AdminEventNotificationsTab";
 import { AdminEventLiveOpsTab } from "../../../components/admin/AdminEventLiveOpsTab";
@@ -23,6 +24,7 @@ import { AdminEventFeedbackTab } from "../../../components/feedback/AdminEventFe
 import { CuratedRegistrationControls } from "./CuratedRegistrationControls";
 import { Alert } from "../../../components/ui/Alert";
 import { Button } from "../../../components/ui/Button";
+import { Badge } from "../../../components/ui/Card";
 import { Toggle } from "../../../components/ui/Toggle";
 
 import type { AdminEventDetailModel } from "./useAdminEventDetail";
@@ -108,7 +110,10 @@ export function AdminEventDetailView({
     ["lucky-draw", "Lucky Draw"],
     ["intake", "Intake questions"],
     ...(model.user?.role === "admin" || event.viewer?.staff_role === "co_organizer"
-      ? ([["lab-checklist", "Lab checklist"] as const])
+      ? ([
+          ["prep-checklist", "Prep checklist"] as const,
+          ["lab-checklist", "Lab checklist"] as const,
+        ])
       : []),
     ...(model.user?.role === "admin" ? [["staff", "Event staff"] as const] : []),
   ] as const;
@@ -187,7 +192,14 @@ export function AdminEventDetailView({
             tabIndex={activeTab === key ? 0 : -1}
             onClick={() => setActiveTab(key)}
           >
-            {label}
+            <span>{label}</span>
+            {key === "prep-checklist" &&
+            typeof model.prepOverdueCount === "number" &&
+            model.prepOverdueCount > 0 ? (
+              <Badge tone="destructive" aria-label={`${model.prepOverdueCount} overdue prep tasks`}>
+                {model.prepOverdueCount}
+              </Badge>
+            ) : null}
           </Toggle>
         ))}
       </div>
@@ -375,6 +387,18 @@ export function AdminEventDetailView({
             eventId={event.id}
             eventTitle={event.title}
             eventStatus={event.status}
+          />
+        ) : null}
+        {activeTab === "prep-checklist" ? (
+          <AdminEventPrepTab
+            key={event.id}
+            eventId={event.id}
+            eventStartsAt={event.starts_at}
+            eventTimezone={event.timezone}
+            eventStatus={event.status}
+            currentUserId={model.user?.id}
+            canManageTemplates={model.user?.role === "admin"}
+            onSummaryChange={(summary) => model.setPrepOverdueCount?.(summary.overdue_count)}
           />
         ) : null}
         {activeTab === "lab-checklist" ? (

@@ -379,6 +379,18 @@ pub enum AppError {
     PollNotQuiz,
     /// 409 `poll_limit_reached`: Event reached `MAX_POLLS_PER_EVENT` (`50`).
     PollLimitReached { limit: u64 },
+    /// 404 `prep_template_not_found`: Prep checklist template does not exist (`P3-F04`).
+    PrepTemplateNotFound,
+    /// 409 `prep_template_archived`: Archived prep templates cannot be applied to an event (`P3-F04`).
+    PrepTemplateArchived,
+    /// 409 `prep_template_already_applied`: Prep template was already applied to this event (`P3-F04`).
+    PrepTemplateAlreadyApplied,
+    /// 404 `prep_task_not_found`: Prep checklist task does not exist for this event (`P3-F04`).
+    PrepTaskNotFound,
+    /// 409 `prep_task_limit_reached`: Event reached `MAX_EVENT_PREP_TASKS` (`150`, `P3-F04`).
+    PrepTaskLimitReached { limit: u64 },
+    /// 422 `invalid_prep_assignee`: Prep task assignee is neither an active Admin nor active event staff (`P3-F04`).
+    InvalidPrepAssignee,
     /// 403 `step_up_required`: Caller must complete a step-up verification challenge first.
     StepUpRequired {
         action: &'static str,
@@ -467,12 +479,16 @@ impl AppError {
             | Self::OAuthProviderDisabled
             | Self::OAuthIdentityNotLinked
             | Self::LabChecklistItemNotFound
-            | Self::LabChecklistTemplateNotFound => StatusCode::NOT_FOUND,
+            | Self::LabChecklistTemplateNotFound
+            | Self::PrepTemplateNotFound
+            | Self::PrepTaskNotFound => StatusCode::NOT_FOUND,
             Self::AvatarVersionConflict => StatusCode::PRECONDITION_FAILED,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::PreconditionRequired => StatusCode::PRECONDITION_REQUIRED,
-            Self::InvalidIntakeQuestions { .. } => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::InvalidIntakeQuestions { .. } | Self::InvalidPrepAssignee => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             Self::AlreadySpeaker
             | Self::ApplicationAlreadyPending
             | Self::ApplicationNotPending
@@ -582,6 +598,9 @@ impl AppError {
             | Self::PollAlreadyOpenedImmutable
             | Self::PollNotQuiz
             | Self::PollLimitReached { .. }
+            | Self::PrepTemplateArchived
+            | Self::PrepTemplateAlreadyApplied
+            | Self::PrepTaskLimitReached { .. }
             | Self::ReferralCodeAlreadyExists => StatusCode::CONFLICT,
             Self::RateLimited { .. }
             | Self::TooManyRequests { .. }
@@ -768,6 +787,12 @@ impl AppError {
             Self::PollAlreadyOpenedImmutable => "poll_already_opened_immutable",
             Self::PollNotQuiz => "poll_not_quiz",
             Self::PollLimitReached { .. } => "poll_limit_reached",
+            Self::PrepTemplateNotFound => "prep_template_not_found",
+            Self::PrepTemplateArchived => "prep_template_archived",
+            Self::PrepTemplateAlreadyApplied => "prep_template_already_applied",
+            Self::PrepTaskNotFound => "prep_task_not_found",
+            Self::PrepTaskLimitReached { .. } => "prep_task_limit_reached",
+            Self::InvalidPrepAssignee => "invalid_prep_assignee",
             Self::StepUpRequired { .. } => "step_up_required",
             Self::StepUpInvalid => "step_up_invalid",
             Self::RateLimited { .. } => "rate_limited",
@@ -1099,7 +1124,8 @@ impl From<AppError> for loco_rs::Error {
                         "active_winner_count": active_winner_count,
                     })),
                     AppError::PollIneligible { reason } => Some(json!({ "reason": reason })),
-                    AppError::PollLimitReached { limit } => Some(json!({ "limit": limit })),
+                    AppError::PollLimitReached { limit }
+                    | AppError::PrepTaskLimitReached { limit } => Some(json!({ "limit": limit })),
                     _ => None,
                 };
                 Self::CustomError(
@@ -2164,6 +2190,84 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
     }),
     ("23514", "ck_event_attributions_ref_consistency", || {
         AppError::Internal("event_attributions referral_code consistency invariant violated".into())
+    }),
+    ("23505", "uq_event_prep_templates_slug", || {
+        AppError::Internal("duplicate event_prep_templates slug".into())
+    }),
+    ("23514", "ck_event_prep_templates_name", || {
+        AppError::validation(
+            "name",
+            "length",
+            "Template name must be between 2 and 120 characters.",
+        )
+    }),
+    ("23514", "ck_event_prep_templates_description", || {
+        AppError::validation(
+            "description",
+            "length",
+            "Template description must be between 1 and 500 characters.",
+        )
+    }),
+    ("23514", "ck_event_prep_template_items_category", || {
+        AppError::validation("category", "invalid_value", "Invalid prep checklist category.")
+    }),
+    ("23514", "ck_event_prep_template_items_title", || {
+        AppError::validation(
+            "title",
+            "length",
+            "Checklist item title must be between 3 and 160 characters.",
+        )
+    }),
+    ("23514", "ck_event_prep_template_items_notes", || {
+        AppError::validation(
+            "notes",
+            "length",
+            "Checklist item notes must be between 1 and 600 characters.",
+        )
+    }),
+    ("23514", "ck_event_prep_template_items_due_offset", || {
+        AppError::validation(
+            "due_offset_days",
+            "range",
+            "Due offset days must be between -180 and 60.",
+        )
+    }),
+    ("23514", "ck_event_prep_template_items_display_order", || {
+        AppError::validation(
+            "display_order",
+            "range",
+            "Display order must be between 0 and 10000.",
+        )
+    }),
+    ("23514", "ck_event_prep_tasks_category", || {
+        AppError::validation("category", "invalid_value", "Invalid prep checklist category.")
+    }),
+    ("23514", "ck_event_prep_tasks_title", || {
+        AppError::validation(
+            "title",
+            "length",
+            "Prep task title must be between 3 and 160 characters.",
+        )
+    }),
+    ("23514", "ck_event_prep_tasks_notes", || {
+        AppError::validation(
+            "notes",
+            "length",
+            "Prep task notes must be between 1 and 600 characters.",
+        )
+    }),
+    ("23514", "ck_event_prep_tasks_status", || {
+        AppError::validation("status", "invalid_value", "Invalid prep task status.")
+    }),
+    ("23514", "ck_event_prep_tasks_display_order", || {
+        AppError::validation(
+            "display_order",
+            "range",
+            "Display order must be between 0 and 10000.",
+        )
+    }),
+    ("23514", "ck_event_prep_tasks_completed", || {
+        AppError::Internal("event_prep_tasks completion invariant violated".into())
     }),
 ];
 
@@ -3910,5 +4014,43 @@ mod tests {
             AppError::ReferralCodeAlreadyExists.code(),
             "referral_code_already_exists"
         );
+    }
+
+    #[test]
+    fn event_prep_errors_map_to_expected_statuses_and_codes() {
+        for (err, expected_status, expected_code) in [
+            (
+                AppError::PrepTemplateNotFound,
+                StatusCode::NOT_FOUND,
+                "prep_template_not_found",
+            ),
+            (
+                AppError::PrepTemplateArchived,
+                StatusCode::CONFLICT,
+                "prep_template_archived",
+            ),
+            (
+                AppError::PrepTemplateAlreadyApplied,
+                StatusCode::CONFLICT,
+                "prep_template_already_applied",
+            ),
+            (
+                AppError::PrepTaskNotFound,
+                StatusCode::NOT_FOUND,
+                "prep_task_not_found",
+            ),
+            (
+                AppError::InvalidPrepAssignee,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_prep_assignee",
+            ),
+        ] {
+            assert_eq!(err.status(), expected_status);
+            assert_eq!(err.code(), expected_code);
+        }
+
+        let limit = detail(AppError::PrepTaskLimitReached { limit: 150 });
+        assert_eq!(limit.error.as_deref(), Some("prep_task_limit_reached"));
+        assert_eq!(limit.errors, Some(json!({ "limit": 150 })));
     }
 }

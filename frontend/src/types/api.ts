@@ -424,6 +424,7 @@ export interface CloneEventPayload {
   title?: string | null;
   starts_at: string;
   ends_at?: string | null;
+  include_prep_checklist?: boolean;
 }
 
 export interface IntakeAnswerInput {
@@ -805,6 +806,25 @@ import type {
   UserEventRecapView,
   MyEventRecapSummaryView,
   VenueMapZone,
+  PrepCategory,
+  PrepTaskStatus,
+  PrepAssigneeRoleLabel,
+  PrepAssigneeOptionView,
+  PrepTemplateItemView,
+  PrepTemplateSummaryView,
+  PrepTemplateDetailView,
+  PrepTemplateListResponse,
+  PrepTaskView,
+  PrepChecklistSummaryView,
+  EventPrepChecklistResponse,
+  PrepTemplateItemInput,
+  CreatePrepTemplateRequest,
+  UpdatePrepTemplateRequest,
+  ArchivePrepTemplateRequest,
+  ApplyPrepTemplateRequest,
+  CreatePrepTaskRequest,
+  UpdatePrepTaskRequest,
+  ReorderPrepTasksRequest,
 } from './generated';
 
 export type {
@@ -863,6 +883,25 @@ export type {
   UserEventRecapView,
   MyEventRecapSummaryView,
   VenueMapZone,
+  PrepCategory,
+  PrepTaskStatus,
+  PrepAssigneeRoleLabel,
+  PrepAssigneeOptionView,
+  PrepTemplateItemView,
+  PrepTemplateSummaryView,
+  PrepTemplateDetailView,
+  PrepTemplateListResponse,
+  PrepTaskView,
+  PrepChecklistSummaryView,
+  EventPrepChecklistResponse,
+  PrepTemplateItemInput,
+  CreatePrepTemplateRequest,
+  UpdatePrepTemplateRequest,
+  ArchivePrepTemplateRequest,
+  ApplyPrepTemplateRequest,
+  CreatePrepTaskRequest,
+  UpdatePrepTaskRequest,
+  ReorderPrepTasksRequest,
 };
 
 export type ReactionKind = 'applause' | 'insightful' | 'question' | 'fire' | 'heart';
