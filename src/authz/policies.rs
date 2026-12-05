@@ -644,6 +644,36 @@ pub fn can_manage_lucky_draw(
     )
 }
 
+/// Managing pre-event lab checklists (`P2-F03`): active global `Admin` on any event, or
+/// active email-verified `co_organizer` assigned to the event (`check_in_staff` and members
+/// are denied).
+#[must_use]
+pub fn can_manage_lab_checklists(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
+/// Tracking personal pre-event lab checklist progress (`P2-F03`): active confirmed participant
+/// (`attendee/registered`, `speaker/approved`, or `co_speaker/approved`) on a `published` event.
+#[must_use]
+pub fn can_track_lab_checklist(
+    viewer: &Actor,
+    is_confirmed_participant: bool,
+    event_status: EventStatus,
+) -> bool {
+    viewer.status == AccountStatus::Active
+        && is_confirmed_participant
+        && event_status == EventStatus::Published
+}
+
 /// Editing own speaker session `recording_url` / `repo_url` (`API-129`): strictly active owner
 /// (`BL-06`), `speaker/approved`, non-draft non-cancelled event (`published | completed`), and
 /// not locked by Admin moderation (`!resources_locked_by_admin`).

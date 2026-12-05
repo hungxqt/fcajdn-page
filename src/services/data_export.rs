@@ -74,6 +74,8 @@ pub struct PersonalDataExportView {
     pub lucky_draw_wins: Vec<Value>,
     #[ts(type = "Array<Record<string, unknown>>")]
     pub photo_takedown_requests: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub lab_checklist_progress: Vec<Value>,
     pub notification_preferences: Vec<ExportNotificationPreferenceView>,
     pub active_sessions: Vec<ActiveSessionView>,
     pub passkeys: Vec<PasskeyView>,
@@ -410,6 +412,27 @@ pub async fn export_personal_data(
     )
     .await?;
 
+    let lab_checklist_progress = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'event_id', e.pid,
+           'event_title', e.title,
+           'item_id', i.pid,
+           'item_title', i.title,
+           'category', i.category,
+           'is_required', i.is_required,
+           'item_status', i.status,
+           'completed_at', p.completed_at
+         ) AS item
+         FROM event_lab_checklist_progress p
+         JOIN event_lab_checklist_items i ON i.id = p.item_id
+         JOIN events e ON e.id = p.event_id
+         WHERE p.user_id = $1
+         ORDER BY p.completed_at DESC, p.item_id DESC",
+        user.id,
+    )
+    .await?;
+
     let pref_rows = ctx
         .db
         .query_all_raw(Statement::from_sql_and_values(
@@ -496,6 +519,7 @@ pub async fn export_personal_data(
         event_recaps,
         lucky_draw_wins,
         photo_takedown_requests,
+        lab_checklist_progress,
         notification_preferences: pref_views,
         active_sessions,
         passkeys,

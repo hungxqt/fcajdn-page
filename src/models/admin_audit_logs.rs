@@ -46,10 +46,11 @@ pub enum AuditTargetType {
     TopicRequest,
     LuckyDraw,
     EventPhoto,
+    LabChecklistTemplate,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 9] = [
+    pub const ALL: [&'static str; 10] = [
         "user",
         "event",
         "registration",
@@ -59,6 +60,7 @@ impl AuditTargetType {
         "topic_request",
         "lucky_draw",
         "event_photo",
+        "lab_checklist_template",
     ];
 
     #[must_use]
@@ -73,6 +75,7 @@ impl AuditTargetType {
             Self::TopicRequest => "topic_request",
             Self::LuckyDraw => "lucky_draw",
             Self::EventPhoto => "event_photo",
+            Self::LabChecklistTemplate => "lab_checklist_template",
         }
     }
 }
@@ -91,6 +94,7 @@ impl FromStr for AuditTargetType {
             "topic_request" => Ok(Self::TopicRequest),
             "lucky_draw" => Ok(Self::LuckyDraw),
             "event_photo" => Ok(Self::EventPhoto),
+            "lab_checklist_template" => Ok(Self::LabChecklistTemplate),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -137,10 +141,14 @@ pub enum AuditAction {
     EventPhotoRetired,
     EventPhotoAlbumUpdated,
     EventPhotoTakedownResolved,
+    LabChecklistUpdated,
+    LabChecklistTemplateCreated,
+    LabChecklistTemplateUpdated,
+    LabChecklistTemplateArchived,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 39] = [
+    pub const ALL: [&'static str; 43] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -180,6 +188,10 @@ impl AuditAction {
         "event_photo.retired",
         "event_photo.album_updated",
         "event_photo.takedown_resolved",
+        "lab_checklist.updated",
+        "lab_checklist_template.created",
+        "lab_checklist_template.updated",
+        "lab_checklist_template.archived",
     ];
 
     #[must_use]
@@ -226,6 +238,10 @@ impl AuditAction {
             Self::EventPhotoRetired => "event_photo.retired",
             Self::EventPhotoAlbumUpdated => "event_photo.album_updated",
             Self::EventPhotoTakedownResolved => "event_photo.takedown_resolved",
+            Self::LabChecklistUpdated => "lab_checklist.updated",
+            Self::LabChecklistTemplateCreated => "lab_checklist_template.created",
+            Self::LabChecklistTemplateUpdated => "lab_checklist_template.updated",
+            Self::LabChecklistTemplateArchived => "lab_checklist_template.archived",
         }
     }
 
@@ -247,7 +263,8 @@ impl AuditAction {
             | Self::ParticipationRestrictionLifted
             | Self::QaModerated
             | Self::VenueMapUpdated
-            | Self::CheckInRecorded => AuditTargetType::Event,
+            | Self::CheckInRecorded
+            | Self::LabChecklistUpdated => AuditTargetType::Event,
             Self::WaitlistPromoted
             | Self::AttendeeManuallyAdded
             | Self::AttendeeRejected
@@ -269,6 +286,9 @@ impl AuditAction {
             | Self::EventPhotoRetired
             | Self::EventPhotoAlbumUpdated
             | Self::EventPhotoTakedownResolved => AuditTargetType::EventPhoto,
+            Self::LabChecklistTemplateCreated
+            | Self::LabChecklistTemplateUpdated
+            | Self::LabChecklistTemplateArchived => AuditTargetType::LabChecklistTemplate,
         }
     }
 }
@@ -329,6 +349,10 @@ impl FromStr for AuditAction {
             "event_photo.retired" => Ok(Self::EventPhotoRetired),
             "event_photo.album_updated" => Ok(Self::EventPhotoAlbumUpdated),
             "event_photo.takedown_resolved" => Ok(Self::EventPhotoTakedownResolved),
+            "lab_checklist.updated" => Ok(Self::LabChecklistUpdated),
+            "lab_checklist_template.created" => Ok(Self::LabChecklistTemplateCreated),
+            "lab_checklist_template.updated" => Ok(Self::LabChecklistTemplateUpdated),
+            "lab_checklist_template.archived" => Ok(Self::LabChecklistTemplateArchived),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -553,6 +577,24 @@ pub enum AuditPayload {
         event_id: Uuid,
         decision: &'static str,
     },
+    LabChecklistUpdated {
+        event_id: Uuid,
+        active_count: usize,
+        archived_count: usize,
+        mode: &'static str,
+    },
+    LabChecklistTemplateCreated {
+        template_id: Uuid,
+        item_count: usize,
+        cloned_from_event_id: Option<Uuid>,
+    },
+    LabChecklistTemplateUpdated {
+        template_id: Uuid,
+        item_count: usize,
+    },
+    LabChecklistTemplateArchived {
+        template_id: Uuid,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -650,6 +692,10 @@ impl AuditPayload {
             Self::EventPhotoRetired { .. } => AuditAction::EventPhotoRetired,
             Self::EventPhotoAlbumUpdated { .. } => AuditAction::EventPhotoAlbumUpdated,
             Self::EventPhotoTakedownResolved { .. } => AuditAction::EventPhotoTakedownResolved,
+            Self::LabChecklistUpdated { .. } => AuditAction::LabChecklistUpdated,
+            Self::LabChecklistTemplateCreated { .. } => AuditAction::LabChecklistTemplateCreated,
+            Self::LabChecklistTemplateUpdated { .. } => AuditAction::LabChecklistTemplateUpdated,
+            Self::LabChecklistTemplateArchived { .. } => AuditAction::LabChecklistTemplateArchived,
         }
     }
 
@@ -1127,6 +1173,36 @@ impl AuditPayload {
                 "event_id": event_id,
                 "decision": decision,
             }),
+            Self::LabChecklistUpdated {
+                event_id,
+                active_count,
+                archived_count,
+                mode,
+            } => json!({
+                "event_id": event_id,
+                "active_count": active_count,
+                "archived_count": archived_count,
+                "mode": mode,
+            }),
+            Self::LabChecklistTemplateCreated {
+                template_id,
+                item_count,
+                cloned_from_event_id,
+            } => json!({
+                "template_id": template_id,
+                "item_count": item_count,
+                "cloned_from_event_id": cloned_from_event_id,
+            }),
+            Self::LabChecklistTemplateUpdated {
+                template_id,
+                item_count,
+            } => json!({
+                "template_id": template_id,
+                "item_count": item_count,
+            }),
+            Self::LabChecklistTemplateArchived { template_id } => json!({
+                "template_id": template_id,
+            }),
         }
     }
 }
@@ -1474,6 +1550,24 @@ mod tests {
                 ticket_invalidated: true,
                 deadline_hours: 12,
             },
+            AuditPayload::LabChecklistUpdated {
+                event_id: event_pid,
+                active_count: 3,
+                archived_count: 1,
+                mode: "replace",
+            },
+            AuditPayload::LabChecklistTemplateCreated {
+                template_id: audit_pid,
+                item_count: 3,
+                cloned_from_event_id: Some(event_pid),
+            },
+            AuditPayload::LabChecklistTemplateUpdated {
+                template_id: audit_pid,
+                item_count: 4,
+            },
+            AuditPayload::LabChecklistTemplateArchived {
+                template_id: audit_pid,
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -1545,6 +1639,19 @@ mod tests {
             ("event_photo.retired", AuditTargetType::EventPhoto),
             ("event_photo.album_updated", AuditTargetType::EventPhoto),
             ("event_photo.takedown_resolved", AuditTargetType::EventPhoto),
+            ("lab_checklist.updated", AuditTargetType::Event),
+            (
+                "lab_checklist_template.created",
+                AuditTargetType::LabChecklistTemplate,
+            ),
+            (
+                "lab_checklist_template.updated",
+                AuditTargetType::LabChecklistTemplate,
+            ),
+            (
+                "lab_checklist_template.archived",
+                AuditTargetType::LabChecklistTemplate,
+            ),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -1565,7 +1672,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 39);
+        assert_eq!(AuditAction::ALL.len(), 43);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

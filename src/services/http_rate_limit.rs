@@ -60,6 +60,7 @@ pub enum RateLimitScope {
     EventPhotoUpload,
     PhotoTakedownCreate,
     FeedbackDigestExport,
+    LabChecklistToggle,
 }
 
 impl RateLimitScope {
@@ -93,6 +94,7 @@ impl RateLimitScope {
             Self::EventPhotoUpload => "event_photo_upload",
             Self::PhotoTakedownCreate => "photo_takedown_create",
             Self::FeedbackDigestExport => "feedback_digest_export",
+            Self::LabChecklistToggle => "lab_checklist_toggle",
         }
     }
 
@@ -125,6 +127,7 @@ impl RateLimitScope {
             Self::EventPhotoUpload => settings.event_photo_upload,
             Self::PhotoTakedownCreate => settings.photo_takedown_create,
             Self::FeedbackDigestExport => settings.feedback_digest_export,
+            Self::LabChecklistToggle => settings.lab_checklist_toggle,
         }
     }
 }

@@ -160,6 +160,19 @@ REVOKE DELETE ON event_lucky_draw_prizes, event_lucky_draw_winners FROM app_runt
 GRANT USAGE, SELECT ON SEQUENCE event_lucky_draw_prizes_id_seq TO app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE event_lucky_draw_winners_id_seq TO app_runtime;
 
+GRANT SELECT, INSERT, UPDATE ON lab_checklist_templates TO app_runtime;
+REVOKE DELETE ON lab_checklist_templates FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE lab_checklist_templates_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON lab_checklist_template_items TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE lab_checklist_template_items_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, UPDATE ON event_lab_checklist_items TO app_runtime;
+REVOKE DELETE ON event_lab_checklist_items FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_lab_checklist_items_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, DELETE ON event_lab_checklist_progress TO app_runtime;
+
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;
 

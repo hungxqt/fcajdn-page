@@ -130,6 +130,14 @@ import type {
   UpsertNotificationSubscriptionPayload,
   UpsertVenueMapPayload,
   UserEventRecapView,
+  AdminEventLabChecklistView,
+  ApplyLabChecklistTemplateRequest,
+  CreateLabChecklistTemplateRequest,
+  EventLabChecklistView,
+  LabChecklistTemplateListResponse,
+  LabChecklistTemplateView,
+  ReplaceEventLabChecklistRequest,
+  UpdateLabChecklistTemplateRequest,
 } from '../types/api';
 
 type UnauthorizedHandler = () => void;
@@ -2558,5 +2566,118 @@ export function downloadSpeakerFeedbackDigestPdf(
     `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/feedback-digest.pdf`,
     `feedback-digest-${safeShort}.pdf`,
     { accept: 'application/pdf, */*', signal },
+  );
+}
+
+// ============================================================================
+// Phase 2 P2-F03: Pre-Event Lab / Setup Checklists
+// ============================================================================
+
+export function getEventLabChecklist(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<EventLabChecklistView> {
+  return apiFetch<EventLabChecklistView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/lab-checklist`,
+    { method: 'GET', signal },
+  );
+}
+
+export function toggleEventLabChecklistProgress(
+  eventId: string,
+  itemId: string,
+  completed: boolean,
+): Promise<EventLabChecklistView> {
+  return apiFetch<EventLabChecklistView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/lab-checklist/items/${encodeURIComponent(itemId)}/progress`,
+    {
+      method: 'PUT',
+      body: { completed },
+      retryOnTransient: false,
+    },
+  );
+}
+
+export function getAdminEventLabChecklist(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<AdminEventLabChecklistView> {
+  return apiFetch<AdminEventLabChecklistView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/lab-checklist`,
+    { method: 'GET', signal },
+  );
+}
+
+export function replaceAdminEventLabChecklist(
+  eventId: string,
+  payload: ReplaceEventLabChecklistRequest,
+): Promise<AdminEventLabChecklistView> {
+  return apiFetch<AdminEventLabChecklistView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/lab-checklist`,
+    {
+      method: 'PUT',
+      body: payload,
+      retryOnTransient: false,
+    },
+  );
+}
+
+export function applyAdminLabChecklistTemplate(
+  eventId: string,
+  payload: ApplyLabChecklistTemplateRequest,
+): Promise<AdminEventLabChecklistView> {
+  return apiFetch<AdminEventLabChecklistView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/lab-checklist/apply-template`,
+    {
+      method: 'POST',
+      body: payload,
+      retryOnTransient: false,
+    },
+  );
+}
+
+export function listAdminLabChecklistTemplates(
+  signal?: AbortSignal,
+): Promise<LabChecklistTemplateListResponse> {
+  return apiFetch<LabChecklistTemplateListResponse>('/api/v1/admin/lab-checklist-templates', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function createAdminLabChecklistTemplate(
+  payload: CreateLabChecklistTemplateRequest,
+): Promise<LabChecklistTemplateView> {
+  return apiFetch<LabChecklistTemplateView>('/api/v1/admin/lab-checklist-templates', {
+    method: 'POST',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function updateAdminLabChecklistTemplate(
+  templateId: string,
+  payload: UpdateLabChecklistTemplateRequest,
+): Promise<LabChecklistTemplateView> {
+  return apiFetch<LabChecklistTemplateView>(
+    `/api/v1/admin/lab-checklist-templates/${encodeURIComponent(templateId)}`,
+    {
+      method: 'PUT',
+      body: payload,
+      retryOnTransient: false,
+    },
+  );
+}
+
+export function archiveAdminLabChecklistTemplate(
+  templateId: string,
+): Promise<LabChecklistTemplateView> {
+  return apiFetch<LabChecklistTemplateView>(
+    `/api/v1/admin/lab-checklist-templates/${encodeURIComponent(templateId)}/archive`,
+    {
+      method: 'POST',
+      body: {},
+      retryOnTransient: false,
+    },
   );
 }

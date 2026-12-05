@@ -150,6 +150,10 @@ const fn default_feedback_digest_export() -> BucketRule {
     BucketRule::new(15, 5)
 }
 
+const fn default_lab_checklist_toggle() -> BucketRule {
+    BucketRule::new(60, 20)
+}
+
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -206,6 +210,8 @@ pub struct HttpRateLimitSettings {
     pub photo_takedown_create: BucketRule,
     #[serde(default = "default_feedback_digest_export")]
     pub feedback_digest_export: BucketRule,
+    #[serde(default = "default_lab_checklist_toggle")]
+    pub lab_checklist_toggle: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -237,6 +243,7 @@ impl Default for HttpRateLimitSettings {
             event_photo_upload: default_event_photo_upload(),
             photo_takedown_create: default_photo_takedown_create(),
             feedback_digest_export: default_feedback_digest_export(),
+            lab_checklist_toggle: default_lab_checklist_toggle(),
         }
     }
 }
@@ -282,6 +289,8 @@ impl HttpRateLimitSettings {
             .validate("photo_takedown_create")?;
         self.feedback_digest_export
             .validate("feedback_digest_export")?;
+        self.lab_checklist_toggle
+            .validate("lab_checklist_toggle")?;
         Ok(())
     }
 }

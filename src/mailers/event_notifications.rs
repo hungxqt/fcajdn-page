@@ -430,6 +430,7 @@ pub struct EventReminderMail<'a> {
     pub reconfirmation_confirm_url: Option<&'a str>,
     pub reconfirmation_release_url: Option<&'a str>,
     pub auto_release_deadline_at: Option<DateTimeWithTimeZone>,
+    pub lab_checklist: Option<crate::models::lab_checklists::ReminderChecklistCounts>,
 }
 
 /// Pre-event RSVP reconfirmation prompt email (`rsvp_reconfirmation_request`, `P1-F04`).
@@ -1135,6 +1136,25 @@ impl EventNotificationMailer {
             .map(|dt| format_starts_at_local(dt, input.timezone))
             .transpose()?;
         context.insert("auto_release_deadline_local", &auto_release_deadline_local);
+        let lab_checklist_ctx = input
+            .lab_checklist
+            .filter(|c| c.total_items > 0)
+            .map(|lab| {
+                let all_required_done = if lab.required_items > 0 {
+                    lab.completed_required_items >= lab.required_items
+                } else {
+                    lab.completed_items >= lab.total_items
+                };
+                serde_json::json!({
+                    "total_items": lab.total_items,
+                    "required_items": lab.required_items,
+                    "completed_items": lab.completed_items,
+                    "completed_required_items": lab.completed_required_items,
+                    "all_required_done": all_required_done,
+                    "checklist_url": format!("{frontend}/me/events/{}#lab-checklist", input.event_pid),
+                })
+            });
+        context.insert("lab_checklist", &lab_checklist_ctx);
         insert_my_event_urls(&mut context, frontend, input.event_pid);
 
         render_from_dir(
@@ -2055,6 +2075,7 @@ mod tests {
                         reconfirmation_confirm_url: None,
                         reconfirmation_release_url: None,
                         auto_release_deadline_at: None,
+                        lab_checklist: None,
                     },
                 )
                 .unwrap(),
@@ -3460,5 +3481,74 @@ mod tests {
             .email
             .text
             .contains("Generate your Personal Recap"));
+    }
+
+    #[test]
+    fn event_reminder_24h_includes_lab_checklist_only_when_items_exist() {
+        let s = settings();
+        let email_pid = Uuid::new_v4();
+        let event_pid = Uuid::new_v4();
+
+        let with_lab = EventNotificationMailer::build_event_reminder_24h(
+            &s,
+            &EventReminderMail {
+                to: "att@example.test",
+                recipient_name: "An",
+                email_pid,
+                event_pid,
+                event_title: "AWS Serverless Lab",
+                starts_at: starts(),
+                ends_at: ends(),
+                timezone: "Asia/Ho_Chi_Minh",
+                location_type: "in_person",
+                venue_name: Some("Room 101"),
+                venue_address: Some("100 Le Loi"),
+                reconfirmation_pending: false,
+                reconfirmation_confirmed: false,
+                reconfirmation_confirm_url: None,
+                reconfirmation_release_url: None,
+                auto_release_deadline_at: None,
+                lab_checklist: Some(crate::models::lab_checklists::ReminderChecklistCounts {
+                    total_items: 4,
+                    required_items: 3,
+                    completed_items: 1,
+                    completed_required_items: 1,
+                }),
+            },
+        )
+        .expect("build reminder with lab checklist");
+
+        let expected_url = format!("/me/events/{event_pid}#lab-checklist");
+        assert!(with_lab.email.html.contains("1 of 3"));
+        assert!(with_lab.email.text.contains("1 of 3"));
+        assert!(with_lab.email.html.contains(&expected_url));
+        assert!(with_lab.email.text.contains(&expected_url));
+
+        let without_lab = EventNotificationMailer::build_event_reminder_24h(
+            &s,
+            &EventReminderMail {
+                to: "att@example.test",
+                recipient_name: "An",
+                email_pid,
+                event_pid,
+                event_title: "Community Fireside",
+                starts_at: starts(),
+                ends_at: ends(),
+                timezone: "Asia/Ho_Chi_Minh",
+                location_type: "in_person",
+                venue_name: Some("Room 101"),
+                venue_address: Some("100 Le Loi"),
+                reconfirmation_pending: false,
+                reconfirmation_confirmed: false,
+                reconfirmation_confirm_url: None,
+                reconfirmation_release_url: None,
+                auto_release_deadline_at: None,
+                lab_checklist: None,
+            },
+        )
+        .expect("build reminder without lab checklist");
+
+        assert!(!without_lab.email.html.contains("#lab-checklist"));
+        assert!(!without_lab.email.text.contains("#lab-checklist"));
     }
 }

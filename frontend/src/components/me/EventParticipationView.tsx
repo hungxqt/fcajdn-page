@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { CancelRegistrationModal } from '../participations/CancelRegistrationModal';
 import { IntakeAnswersList } from '../events/IntakeAnswersList';
 import { EventPersonalRecapCard } from './EventPersonalRecapCard';
+import { AttendeeLabChecklistCard } from '../lab/AttendeeLabChecklistCard';
 import { ActiveTicketHero } from '../tickets/ActiveTicketHero';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
@@ -253,6 +254,10 @@ export function EventParticipationView() {
   const canCancel =
     attendeeStatus === 'registered' && registration?.status === 'registered' && published && cancelWindowOpen && ticketKnown && !checkedIn;
   const isRestricted = Boolean(detail?.viewer?.self_service_restricted);
+  const isConfirmedParticipant =
+    attendeeStatus === 'registered' ||
+    speaker?.submission.status === 'approved' ||
+    detail?.viewer?.co_speaker_participation?.status === 'approved';
   const canReapply =
     !isRestricted &&
     (attendeeStatus === 'canceled' || attendeeStatus === 'not_selected') &&
@@ -501,6 +506,14 @@ export function EventParticipationView() {
             ) : null}
           </div>
         </section>
+      ) : null}
+
+      {isConfirmedParticipant ? (
+        <AttendeeLabChecklistCard
+          eventId={event.id}
+          eventStatus={event.status}
+          scrollOnHash={location.hash === '#lab-checklist'}
+        />
       ) : null}
 
       {canExportIcs || canGiveFeedback ? (

@@ -236,6 +236,10 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_reconfirmation_status: 'That RSVP reconfirmation filter is not recognized.',
   deadline_too_close:
     'The auto-release cutoff must leave time after the confirmation request is sent before the event starts.',
+  lab_checklist_item_not_found: 'This checklist item is no longer available.',
+  lab_checklist_template_not_found: 'This checklist template could not be found or was archived.',
+  lab_checklist_ineligible: 'Only confirmed event attendees and approved speakers can update lab checklist progress.',
+  lab_checklist_locked: 'Lab checklist progress cannot be modified after an event has completed or been cancelled.',
 
   http_408: 'The request timed out before confirmation was received.',
   http_413: 'The image exceeds the 2 MiB size limit.',

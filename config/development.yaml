@@ -390,6 +390,9 @@ settings:
     feedback_digest_export:
       per_minute: 15
       burst: 5
+    lab_checklist_toggle:
+      per_minute: 60
+      burst: 20
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:

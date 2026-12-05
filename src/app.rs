@@ -123,9 +123,11 @@ impl Hooks for App {
             .add_route(controllers::notification_preferences::routes())
             .add_route(controllers::admin_events::routes())
             .add_route(controllers::admin_lucky_draw::routes())
+            .add_route(controllers::lab_checklists::admin_routes())
             .add_route(controllers::admin_registrations::routes())
             .add_route(controllers::admin_registrations::people_lookup_routes())
             .add_route(controllers::events::routes())
+            .add_route(controllers::lab_checklists::event_routes())
             .add_route(controllers::registrations::event_routes())
             .add_route(controllers::registrations::me_routes())
             .add_route(controllers::rsvp_reconfirmation::public_routes())
@@ -374,6 +376,30 @@ impl Hooks for App {
             &ctx.db,
             "event_photos",
             crate::models::_entities::event_photos::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_lab_checklist_progress",
+            crate::models::_entities::event_lab_checklist_progress::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_lab_checklist_items",
+            crate::models::_entities::event_lab_checklist_items::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "lab_checklist_template_items",
+            crate::models::_entities::lab_checklist_template_items::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "lab_checklist_templates",
+            crate::models::_entities::lab_checklist_templates::Entity,
         )
         .await?;
         truncate_table(&ctx.db, event_banners::Entity).await?;

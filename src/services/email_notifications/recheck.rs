@@ -1143,6 +1143,12 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                         reconfirmation_confirmed = true;
                     }
                 }
+                let lab_checklist = crate::models::lab_checklists::load_reminder_checklist_counts(
+                    db,
+                    event_id,
+                    row_user_id,
+                )
+                .await?;
                 EventNotificationMailer::build_event_reminder_24h(
                     settings,
                     &EventReminderMail {
@@ -1162,6 +1168,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                         reconfirmation_confirm_url: confirm_url.as_deref(),
                         reconfirmation_release_url: release_url.as_deref(),
                         auto_release_deadline_at,
+                        lab_checklist,
                     },
                 )
             }
