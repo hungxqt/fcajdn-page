@@ -2,6 +2,7 @@ import { Checkbox } from '../ui/Checkbox';
 import { Field, TextareaField } from '../ui/FormFields';
 import { Input } from '../ui/Input';
 import { NativeSelect } from '../ui/NativeSelect';
+import { SELF_REPORTED_SOURCE_OPTIONS } from '../../lib/attribution';
 import type { RegistrationAnswerDraft, RegistrationDraft } from '../../lib/registrationDraft';
 import {
   countChars,
@@ -26,6 +27,7 @@ export function RegistrationApplicationFields({
   onReasonChange,
   onReasonBlur,
   onAnswerChange,
+  onSelfReportedSourceChange,
   autoFocus,
 }: {
   idPrefix: string;
@@ -35,6 +37,7 @@ export function RegistrationApplicationFields({
   onReasonChange: (value: string) => void;
   onReasonBlur?: () => void;
   onAnswerChange: (id: string, value: RegistrationAnswerDraft) => void;
+  onSelfReportedSourceChange?: (value: string) => void;
   autoFocus?: boolean;
 }) {
   return (
@@ -145,6 +148,28 @@ export function RegistrationApplicationFields({
           </div>
         );
       })}
+
+      {onSelfReportedSourceChange ? (
+        <Field
+          id={registrationFieldId(idPrefix, 'self_reported_source')}
+          label="How did you hear about this event? (optional)"
+          hint="Helps community organizers understand which outreach channels reach builders best."
+        >
+          <NativeSelect
+            id={registrationFieldId(idPrefix, 'self_reported_source')}
+            className="w-full"
+            value={draft.self_reported_source ?? ''}
+            onChange={(event) => onSelfReportedSourceChange(event.target.value)}
+          >
+            <option value="">Select a source (optional)…</option>
+            {SELF_REPORTED_SOURCE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </NativeSelect>
+        </Field>
+      ) : null}
     </>
   );
 }

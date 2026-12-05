@@ -145,7 +145,6 @@ const ERROR_MESSAGES: Record<string, string> = {
   quantity_below_won_count: 'Prize quantity cannot be lowered below the number of active winners.',
   prize_has_winners: 'This prize already has winner records and cannot be archived.',
   winner_already_forfeited: 'This winner has already been marked absent and forfeited.',
-
   poll_not_found: 'This live poll could not be found.',
   poll_ineligible: 'You are not eligible to vote in this poll right now.',
   poll_anonymous: 'Individual voter identities are not available for anonymous polls.',
@@ -154,6 +153,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   poll_already_opened_immutable: 'Questions, options, and anonymity cannot be changed after a poll has opened.',
   poll_not_quiz: 'Answer keys can only be revealed on quiz polls.',
   poll_limit_reached: 'This event has reached the maximum of 50 polls.',
+  referral_code_not_found: 'That referral code could not be found.',
+  referral_code_already_exists: 'Another referral code in this scope already uses that code.',
   invalid_field_type: 'Select a valid question type.',
   question_type_immutable: 'Question type cannot be changed after answers have been submitted.',
 

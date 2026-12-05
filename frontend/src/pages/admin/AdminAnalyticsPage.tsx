@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download, Link2 } from 'lucide-react';
 import { AdminPage, AdminPageHeader } from '../../components/admin/AdminPage';
+import { AttributionFunnelSection } from '../../components/admin/AttributionFunnelSection';
+import { ReferralCodesManagerModal } from '../../components/admin/ReferralCodesManagerModal';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -8,13 +10,19 @@ import { LoadingState } from '../../components/ui/Feedback';
 import { NativeSelect } from '../../components/ui/NativeSelect';
 import { PaginatedList } from '../../components/ui/PaginatedList';
 import {
+  apiFetch,
   downloadAdminAnalyticsCsv,
   getAdminAnalyticsOverview,
   listAdminSeries,
 } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
-import type { AdminAnalyticsOverviewView, EventSeriesView } from '../../types/api';
+import type {
+  AdminAnalyticsOverviewView,
+  AdminEventSummaryView,
+  EventSeriesView,
+  ListResponse,
+} from '../../types/api';
 
 const PAGE_SIZE = 10;
 
@@ -25,9 +33,11 @@ export function AdminAnalyticsPage() {
   const [seriesPage, setSeriesPage] = useState(1);
   const [cohortPage, setCohortPage] = useState(1);
   const [seriesList, setSeriesList] = useState<EventSeriesView[]>([]);
+  const [availableEvents, setAvailableEvents] = useState<Array<{ id: string; title: string }>>([]);
   const [report, setReport] = useState<AdminAnalyticsOverviewView | null>(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [codesModalOpen, setCodesModalOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cohortHeadingId = useId();
   const seriesHeadingId = useId();
@@ -40,12 +50,18 @@ export function AdminAnalyticsPage() {
     setLoading(true);
     setError(null);
     try {
-      const [ov, sr] = await Promise.all([
+      const [ov, sr, ev] = await Promise.all([
         getAdminAnalyticsOverview({ months, series_id: seriesId || undefined, signal }),
         listAdminSeries(signal).catch(() => ({ data: [] as EventSeriesView[] })),
+        apiFetch<ListResponse<AdminEventSummaryView>>('/api/v1/admin/events?page=1&page_size=25', {
+          signal,
+        }).catch(() => ({ data: [] as AdminEventSummaryView[] })),
       ]);
       setReport(ov && typeof ov === 'object' && 'kpis' in ov ? ov : null);
       setSeriesList(Array.isArray(sr?.data) ? sr.data : []);
+      setAvailableEvents(
+        Array.isArray(ev?.data) ? ev.data.map((item) => ({ id: item.id, title: item.title })) : [],
+      );
     } catch (err) {
       if (!(err instanceof DOMException && err.name === 'AbortError')) {
         setError(getFriendlyErrorMessage(err));
@@ -93,10 +109,16 @@ export function AdminAnalyticsPage() {
         title="Longitudinal analytics"
         description="Cross-event attendance cohorts, retention rates, participation funnel, and formula-safe CSV export."
         actions={
-          <Button variant="outline" loading={exporting} onClick={() => void handleExportCsv()}>
-            <Download className="size-ext-16" aria-hidden="true" />
-            Export overview CSV
-          </Button>
+          <div className="ui-flex ui-flex-wrap ui-gap-2">
+            <Button variant="outline" onClick={() => setCodesModalOpen(true)}>
+              <Link2 className="size-ext-16" aria-hidden="true" />
+              Referral codes
+            </Button>
+            <Button variant="outline" loading={exporting} onClick={() => void handleExportCsv()}>
+              <Download className="size-ext-16" aria-hidden="true" />
+              Export overview CSV
+            </Button>
+          </div>
         }
       />
 
@@ -243,8 +265,22 @@ export function AdminAnalyticsPage() {
               </PaginatedList>
             </details>
           </Card>
+
+          {report.attribution_summary ? (
+            <AttributionFunnelSection
+              attributionSummary={report.attribution_summary}
+              onManageReferralCodes={() => setCodesModalOpen(true)}
+            />
+          ) : null}
         </>
       ) : null}
+
+      <ReferralCodesManagerModal
+        open={codesModalOpen}
+        onClose={() => setCodesModalOpen(false)}
+        availableEvents={availableEvents}
+        onCodesChanged={() => void loadData()}
+      />
     </AdminPage>
   );
 }

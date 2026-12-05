@@ -40,7 +40,11 @@ export function RegistrationApplicationModal({
   formError: string | null;
   fieldErrors: Record<string, string>;
   onClose: () => void;
-  onSubmit: (payload: { reason: string; answers: IntakeAnswerInput[] }) => Promise<void> | void;
+  onSubmit: (payload: {
+    reason: string;
+    answers: IntakeAnswerInput[];
+    selfReportedSource?: string;
+  }) => Promise<void> | void;
 }) {
   const [draft, setDraft] = useState<RegistrationDraft>(() =>
     (draftKey ? loadRegistrationDraft(user.id, draftKey) : null) ?? { reason: '', answers: {} },
@@ -74,7 +78,12 @@ export function RegistrationApplicationModal({
       document.getElementById(registrationFieldId('registration', first))?.focus();
       return;
     }
-    await onSubmit({ reason, answers });
+    const selfReportedSource = draft.self_reported_source?.trim();
+    await onSubmit(
+      selfReportedSource
+        ? { reason, answers, selfReportedSource }
+        : { reason, answers },
+    );
   };
 
   return (
@@ -140,6 +149,12 @@ export function RegistrationApplicationModal({
           onAnswerChange={(id, value) => {
             setDraft((current) => ({ ...current, answers: { ...current.answers, [id]: value } }));
             clearError(`answers.${id}`);
+          }}
+          onSelfReportedSourceChange={(value) => {
+            setDraft((current) => ({
+              ...current,
+              self_reported_source: value || undefined,
+            }));
           }}
         />
       </form>

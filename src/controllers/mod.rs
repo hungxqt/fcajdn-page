@@ -9,6 +9,7 @@ pub mod admin_registrations;
 pub mod admin_settings;
 pub mod admin_speaker_submissions;
 pub mod admin_users;
+pub mod attribution;
 pub mod auth;
 pub mod avatars;
 pub mod badges;

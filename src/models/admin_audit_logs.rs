@@ -48,10 +48,11 @@ pub enum AuditTargetType {
     EventPhoto,
     LabChecklistTemplate,
     EventPoll,
+    ReferralCode,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 11] = [
+    pub const ALL: [&'static str; 12] = [
         "user",
         "event",
         "registration",
@@ -63,6 +64,7 @@ impl AuditTargetType {
         "event_photo",
         "lab_checklist_template",
         "event_poll",
+        "referral_code",
     ];
 
     #[must_use]
@@ -79,6 +81,7 @@ impl AuditTargetType {
             Self::EventPhoto => "event_photo",
             Self::LabChecklistTemplate => "lab_checklist_template",
             Self::EventPoll => "event_poll",
+            Self::ReferralCode => "referral_code",
         }
     }
 }
@@ -99,6 +102,7 @@ impl FromStr for AuditTargetType {
             "event_photo" => Ok(Self::EventPhoto),
             "lab_checklist_template" => Ok(Self::LabChecklistTemplate),
             "event_poll" => Ok(Self::EventPoll),
+            "referral_code" => Ok(Self::ReferralCode),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -155,10 +159,13 @@ pub enum AuditAction {
     PollClosed,
     PollAnswerRevealed,
     PollArchived,
+    ReferralCodeCreated,
+    ReferralCodeUpdated,
+    ReferralCodeDeactivated,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 49] = [
+    pub const ALL: [&'static str; 52] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -208,6 +215,9 @@ impl AuditAction {
         "poll.closed",
         "poll.answer_revealed",
         "poll.archived",
+        "referral_code.created",
+        "referral_code.updated",
+        "referral_code.deactivated",
     ];
 
     #[must_use]
@@ -264,6 +274,9 @@ impl AuditAction {
             Self::PollClosed => "poll.closed",
             Self::PollAnswerRevealed => "poll.answer_revealed",
             Self::PollArchived => "poll.archived",
+            Self::ReferralCodeCreated => "referral_code.created",
+            Self::ReferralCodeUpdated => "referral_code.updated",
+            Self::ReferralCodeDeactivated => "referral_code.deactivated",
         }
     }
 
@@ -317,6 +330,9 @@ impl AuditAction {
             | Self::PollClosed
             | Self::PollAnswerRevealed
             | Self::PollArchived => AuditTargetType::EventPoll,
+            Self::ReferralCodeCreated
+            | Self::ReferralCodeUpdated
+            | Self::ReferralCodeDeactivated => AuditTargetType::ReferralCode,
         }
     }
 }
@@ -387,6 +403,9 @@ impl FromStr for AuditAction {
             "poll.closed" => Ok(Self::PollClosed),
             "poll.answer_revealed" => Ok(Self::PollAnswerRevealed),
             "poll.archived" => Ok(Self::PollArchived),
+            "referral_code.created" => Ok(Self::ReferralCodeCreated),
+            "referral_code.updated" => Ok(Self::ReferralCodeUpdated),
+            "referral_code.deactivated" => Ok(Self::ReferralCodeDeactivated),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -655,6 +674,24 @@ pub enum AuditPayload {
         event_pid: Uuid,
         poll_pid: Uuid,
     },
+    ReferralCodeCreated {
+        code_id: Uuid,
+        code: String,
+        event_id: Option<Uuid>,
+        partner_category: String,
+    },
+    ReferralCodeUpdated {
+        code_id: Uuid,
+        code: String,
+        event_id: Option<Uuid>,
+        partner_category: String,
+        is_active: bool,
+    },
+    ReferralCodeDeactivated {
+        code_id: Uuid,
+        code: String,
+        event_id: Option<Uuid>,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -762,6 +799,9 @@ impl AuditPayload {
             Self::PollClosed { .. } => AuditAction::PollClosed,
             Self::PollAnswerRevealed { .. } => AuditAction::PollAnswerRevealed,
             Self::PollArchived { .. } => AuditAction::PollArchived,
+            Self::ReferralCodeCreated { .. } => AuditAction::ReferralCodeCreated,
+            Self::ReferralCodeUpdated { .. } => AuditAction::ReferralCodeUpdated,
+            Self::ReferralCodeDeactivated { .. } => AuditAction::ReferralCodeDeactivated,
         }
     }
 
@@ -1300,6 +1340,39 @@ impl AuditPayload {
                 "event_pid": event_pid.to_string(),
                 "poll_pid": poll_pid.to_string(),
             }),
+            Self::ReferralCodeCreated {
+                code_id,
+                code,
+                event_id,
+                partner_category,
+            } => json!({
+                "code_id": code_id.to_string(),
+                "code": code,
+                "event_id": event_id.map(|id| id.to_string()),
+                "partner_category": partner_category,
+            }),
+            Self::ReferralCodeUpdated {
+                code_id,
+                code,
+                event_id,
+                partner_category,
+                is_active,
+            } => json!({
+                "code_id": code_id.to_string(),
+                "code": code,
+                "event_id": event_id.map(|id| id.to_string()),
+                "partner_category": partner_category,
+                "is_active": is_active,
+            }),
+            Self::ReferralCodeDeactivated {
+                code_id,
+                code,
+                event_id,
+            } => json!({
+                "code_id": code_id.to_string(),
+                "code": code,
+                "event_id": event_id.map(|id| id.to_string()),
+            }),
         }
     }
 }
@@ -1691,6 +1764,24 @@ mod tests {
                 event_pid,
                 poll_pid: audit_pid,
             },
+            AuditPayload::ReferralCodeCreated {
+                code_id: audit_pid,
+                code: "dut-aws-club".to_string(),
+                event_id: Some(event_pid),
+                partner_category: "university".to_string(),
+            },
+            AuditPayload::ReferralCodeUpdated {
+                code_id: audit_pid,
+                code: "dut-aws-club".to_string(),
+                event_id: Some(event_pid),
+                partner_category: "ambassador".to_string(),
+                is_active: true,
+            },
+            AuditPayload::ReferralCodeDeactivated {
+                code_id: audit_pid,
+                code: "dut-aws-club".to_string(),
+                event_id: None,
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -1781,6 +1872,9 @@ mod tests {
             ("poll.closed", AuditTargetType::EventPoll),
             ("poll.answer_revealed", AuditTargetType::EventPoll),
             ("poll.archived", AuditTargetType::EventPoll),
+            ("referral_code.created", AuditTargetType::ReferralCode),
+            ("referral_code.updated", AuditTargetType::ReferralCode),
+            ("referral_code.deactivated", AuditTargetType::ReferralCode),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -1801,7 +1895,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 49);
+        assert_eq!(AuditAction::ALL.len(), 52);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

@@ -11,6 +11,7 @@ export type RegistrationAnswerDraft = string | string[] | boolean;
 export interface RegistrationDraft {
   reason: string;
   answers: Record<string, RegistrationAnswerDraft>;
+  self_reported_source?: string;
 }
 
 const KEY_PREFIX = 'fcaj:registration-draft:';
@@ -54,14 +55,24 @@ export function loadRegistrationDraft(userId: string, eventId: string): Registra
     if (!raw || raw.length > MAX_DRAFT_CHARS) return null;
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return null;
-    const { reason, answers } = parsed as { reason?: unknown; answers?: unknown };
+    const { reason, answers, self_reported_source } = parsed as {
+      reason?: unknown;
+      answers?: unknown;
+      self_reported_source?: unknown;
+    };
     const safeAnswers: Record<string, RegistrationAnswerDraft> = {};
     if (answers && typeof answers === 'object' && !Array.isArray(answers)) {
       for (const [id, value] of Object.entries(answers)) {
         if (isAnswer(value)) safeAnswers[id] = value;
       }
     }
-    return { reason: typeof reason === 'string' ? reason : '', answers: safeAnswers };
+    return {
+      reason: typeof reason === 'string' ? reason : '',
+      answers: safeAnswers,
+      ...(typeof self_reported_source === 'string' && self_reported_source
+        ? { self_reported_source }
+        : {}),
+    };
   } catch {
     return null;
   }
@@ -71,7 +82,10 @@ export function saveRegistrationDraft(userId: string, eventId: string, draft: Re
   if (!userId || !eventId) return;
   try {
     const key = storageKey(userId, eventId);
-    const empty = !draft.reason.trim() && Object.keys(draft.answers).length === 0;
+    const empty =
+      !draft.reason.trim() &&
+      Object.keys(draft.answers).length === 0 &&
+      !draft.self_reported_source;
     if (empty) {
       window.sessionStorage.removeItem(key);
       return;

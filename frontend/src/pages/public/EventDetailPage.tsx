@@ -20,6 +20,7 @@ import { EventAnnouncementsTab } from '../../components/announcements/EventAnnou
 import { EventFeedbackPanel } from '../../components/feedback/EventFeedbackPanel';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError, apiFetch, listEventAnnouncements, respondMyRsvpReconfirmation } from '../../lib/api';
+import { buildRegistrationAttributionPayload, clearStoredAttribution } from '../../lib/attribution';
 import { downloadEventIcs } from '../../lib/calendarIcs';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { isProfileIncompleteError, missingProfileItems, missingProfileLabels, profileRedirectPath } from '../../lib/profile';
@@ -293,18 +294,26 @@ function EventDetail({ eventId }: { eventId?: string }) {
   const handleApplyAttendee = async ({
     reason,
     answers,
+    selfReportedSource,
   }: {
     reason: string;
     answers: IntakeAnswerInput[];
+    selfReportedSource?: string;
   }) => {
     if (!event || !user || actionBusy || awaitingApplicationRefresh) return;
     setApplyFormError(null); setApplyMissingProfile(null); setApplyFieldErrors({}); setActionError(null); setActionSuccess(null); setActionBusy(true);
     try {
+      const attribution = buildRegistrationAttributionPayload(selfReportedSource);
       const registration = await apiFetch<RegistrationView>(`/api/v1/events/${encodeURIComponent(event.id)}/registrations`, {
         method: 'POST',
-        body: answers.length > 0 ? { reason, answers } : { reason },
+        body: {
+          reason,
+          ...(answers.length > 0 ? { answers } : {}),
+          ...(attribution ? { attribution } : {}),
+        },
       });
       clearRegistrationDraft(user.id, event.id);
+      clearStoredAttribution();
       setApplyModalOpen(false);
       setSubmittedApplication({ registration, userId: user.id });
       await loadEvent();

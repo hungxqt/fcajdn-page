@@ -83,6 +83,8 @@ pub struct PersonalDataExportView {
     pub directory_opt_ins: Vec<Value>,
     #[ts(type = "Array<Record<string, unknown>>")]
     pub poll_votes: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub attributions: Vec<Value>,
     pub notification_preferences: Vec<ExportNotificationPreferenceView>,
     pub active_sessions: Vec<ActiveSessionView>,
     pub passkeys: Vec<PasskeyView>,
@@ -496,6 +498,32 @@ pub async fn export_personal_data(
         user.id,
     )
     .await?;
+
+    let attributions = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'id', ea.pid,
+           'event_id', e.pid,
+           'event_title', e.title,
+           'source_channel', ea.source_channel,
+           'source_key', ea.source_key,
+           'referral_code', rc.code,
+           'utm_source', ea.utm_source,
+           'utm_medium', ea.utm_medium,
+           'utm_campaign', ea.utm_campaign,
+           'utm_content', ea.utm_content,
+           'self_reported_source', ea.self_reported_source,
+           'captured_at', ea.captured_at,
+           'created_at', ea.created_at
+         ) AS item
+         FROM event_attributions ea
+         JOIN events e ON e.id = ea.event_id
+         LEFT JOIN referral_codes rc ON rc.id = ea.referral_code_id
+         WHERE ea.user_id = $1
+         ORDER BY ea.created_at DESC, ea.id DESC",
+        user.id,
+    )
+    .await?;
     let pref_rows = ctx
         .db
         .query_all_raw(Statement::from_sql_and_values(
@@ -585,6 +613,7 @@ pub async fn export_personal_data(
         lab_checklist_progress,
         directory_opt_ins,
         poll_votes,
+        attributions,
         notification_preferences: pref_views,
         active_sessions,
         passkeys,

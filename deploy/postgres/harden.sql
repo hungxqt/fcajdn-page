@@ -186,6 +186,13 @@ GRANT USAGE, SELECT ON SEQUENCE event_polls_id_seq TO app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE event_poll_options_id_seq TO app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE event_poll_vote_submissions_id_seq TO app_runtime;
 
+GRANT SELECT, INSERT, UPDATE ON referral_codes TO app_runtime;
+REVOKE DELETE ON referral_codes FROM app_runtime;
+GRANT SELECT, INSERT ON event_attributions TO app_runtime;
+REVOKE UPDATE, DELETE ON event_attributions FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE referral_codes_id_seq TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_attributions_id_seq TO app_runtime;
+
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;
 

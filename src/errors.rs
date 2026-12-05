@@ -97,6 +97,10 @@ pub enum AppError {
     VenueMapNotFound,
     /// 404 `recap_not_found` (`Finding 46`).
     RecapNotFound,
+    /// 404 `referral_code_not_found` (`P2-F05`).
+    ReferralCodeNotFound,
+    /// 409 `referral_code_already_exists` (`P2-F05`).
+    ReferralCodeAlreadyExists,
     /// 412 `avatar_version_conflict`.
     AvatarVersionConflict,
     /// 413 `payload_too_large`.
@@ -459,6 +463,7 @@ impl AppError {
             | Self::VenueMapNotFound
             | Self::RecapNotFound
             | Self::PollNotFound
+            | Self::ReferralCodeNotFound
             | Self::OAuthProviderDisabled
             | Self::OAuthIdentityNotLinked
             | Self::LabChecklistItemNotFound
@@ -576,7 +581,8 @@ impl AppError {
             | Self::PollAlreadyVoted
             | Self::PollAlreadyOpenedImmutable
             | Self::PollNotQuiz
-            | Self::PollLimitReached { .. } => StatusCode::CONFLICT,
+            | Self::PollLimitReached { .. }
+            | Self::ReferralCodeAlreadyExists => StatusCode::CONFLICT,
             Self::RateLimited { .. }
             | Self::TooManyRequests { .. }
             | Self::AnnouncementRateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
@@ -630,6 +636,8 @@ impl AppError {
             Self::SessionNotFound => "session_not_found",
             Self::VenueMapNotFound => "venue_map_not_found",
             Self::RecapNotFound => "recap_not_found",
+            Self::ReferralCodeNotFound => "referral_code_not_found",
+            Self::ReferralCodeAlreadyExists => "referral_code_already_exists",
             Self::AvatarVersionConflict => "avatar_version_conflict",
             Self::PayloadTooLarge => "payload_too_large",
             Self::UnsupportedMediaType => "unsupported_media_type",
@@ -2099,6 +2107,58 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
     ("23505", "pk_event_poll_vote_selections", || {
         AppError::validation("option_ids", "duplicate", "Duplicate option selected.")
     }),
+    ("23505", "uq_referral_codes_pid", || {
+        AppError::Internal("duplicate referral_codes pid".into())
+    }),
+    ("23505", "uq_referral_codes_global_code", || {
+        AppError::ReferralCodeAlreadyExists
+    }),
+    ("23505", "uq_referral_codes_event_code", || {
+        AppError::ReferralCodeAlreadyExists
+    }),
+    ("23514", "ck_referral_codes_code", || {
+        AppError::validation(
+            "code",
+            "invalid_format",
+            "Referral code must be 2-40 chars using lowercase letters, digits, '-' or '_', starting with a letter or digit.",
+        )
+    }),
+    ("23514", "ck_referral_codes_label", || {
+        AppError::validation(
+            "label",
+            "length",
+            "Label must be between 2 and 120 characters.",
+        )
+    }),
+    ("23514", "ck_referral_codes_partner_category", || {
+        AppError::validation(
+            "partner_category",
+            "invalid_value",
+            "Partner category is invalid.",
+        )
+    }),
+    ("23505", "uq_event_attributions_pid", || {
+        AppError::Internal("duplicate event_attributions pid".into())
+    }),
+    ("23505", "uq_event_attributions_event_user", || {
+        AppError::Internal("duplicate event attribution for user".into())
+    }),
+    ("23514", "ck_event_attributions_source_channel", || {
+        AppError::Internal("event_attributions source_channel invariant violated".into())
+    }),
+    ("23514", "ck_event_attributions_source_key", || {
+        AppError::Internal("event_attributions source_key invariant violated".into())
+    }),
+    ("23514", "ck_event_attributions_self_reported", || {
+        AppError::validation(
+            "self_reported_source",
+            "invalid_value",
+            "Self-reported discovery source is invalid.",
+        )
+    }),
+    ("23514", "ck_event_attributions_ref_consistency", || {
+        AppError::Internal("event_attributions referral_code consistency invariant violated".into())
+    }),
 ];
 
 /// Pool exhaustion, closed or unreachable database: temporary from the client's point of view.
@@ -2855,7 +2915,24 @@ mod tests {
                 | "ck_lab_checklist_template_items_display_order"
                 | "uq_event_lab_checklist_items_pid"
                 | "ck_event_lab_checklist_items_status"
-                | "ck_event_lab_checklist_items_display_order" => StatusCode::INTERNAL_SERVER_ERROR,
+                | "ck_event_lab_checklist_items_display_order"
+                | "uq_event_directory_opt_ins_pid"
+                | "uq_event_directory_opt_ins_event_user"
+                | "uq_event_polls_pid"
+                | "uq_event_polls_id_event"
+                | "ck_event_polls_status"
+                | "ck_event_polls_state_version"
+                | "uq_event_poll_options_pid"
+                | "uq_event_poll_options_poll_order"
+                | "uq_event_poll_options_id_poll"
+                | "uq_event_poll_vote_submissions_id_poll"
+                | "ck_poll_vote_submissions_version"
+                | "uq_referral_codes_pid"
+                | "uq_event_attributions_pid"
+                | "uq_event_attributions_event_user"
+                | "ck_event_attributions_source_channel"
+                | "ck_event_attributions_source_key"
+                | "ck_event_attributions_ref_consistency" => StatusCode::INTERNAL_SERVER_ERROR,
                 "ck_attendee_applications_reason"
                 | "ck_attendee_applications_note"
                 | "ck_account_verification_audits_reason"
@@ -2932,7 +3009,29 @@ mod tests {
                 | "ck_event_lab_checklist_items_category"
                 | "ck_event_lab_checklist_items_resource_url"
                 | "ck_event_lab_checklist_items_resource_label"
-                | "ck_event_lab_checklist_items_estimated_minutes" => StatusCode::BAD_REQUEST,
+                | "ck_event_lab_checklist_items_estimated_minutes"
+                | "ck_users_technical_interests_len"
+                | "ck_event_directory_opt_ins_tags_len"
+                | "ck_event_directory_opt_ins_note"
+                | "ck_event_polls_question"
+                | "ck_event_polls_description"
+                | "ck_event_polls_kind"
+                | "ck_event_polls_max_selections"
+                | "ck_event_polls_selection_bounds"
+                | "ck_event_polls_single_choice_flag"
+                | "ck_event_polls_multi_choice_flag"
+                | "ck_event_polls_eligibility"
+                | "ck_event_polls_results_visibility"
+                | "ck_event_polls_explanation"
+                | "ck_event_polls_quiz_explanation"
+                | "ck_event_polls_display_order"
+                | "ck_event_poll_options_label"
+                | "ck_event_poll_options_display_order"
+                | "pk_event_poll_vote_selections"
+                | "ck_referral_codes_code"
+                | "ck_referral_codes_label"
+                | "ck_referral_codes_partner_category"
+                | "ck_event_attributions_self_reported" => StatusCode::BAD_REQUEST,
                 "uq_user_step_up_proofs_token_hash" => StatusCode::UNAUTHORIZED,
                 _ => StatusCode::CONFLICT,
             };
@@ -3773,5 +3872,19 @@ mod tests {
         });
         assert_eq!(below_won.error.as_deref(), Some("quantity_below_won_count"));
         assert_eq!(below_won.errors, Some(json!({ "active_winner_count": 3 })));
+    }
+
+    #[test]
+    fn attribution_errors_map_to_expected_statuses_and_codes() {
+        assert_eq!(AppError::ReferralCodeNotFound.status(), StatusCode::NOT_FOUND);
+        assert_eq!(AppError::ReferralCodeNotFound.code(), "referral_code_not_found");
+        assert_eq!(
+            AppError::ReferralCodeAlreadyExists.status(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            AppError::ReferralCodeAlreadyExists.code(),
+            "referral_code_already_exists"
+        );
     }
 }

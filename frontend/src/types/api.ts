@@ -754,7 +754,11 @@ import type {
   ActiveSessionsListResponse,
   AdminAnalyticsOverviewView,
   AdminLiveEventAnalyticsView,
+  AttributionCampaignRowView,
+  AttributionFunnelRowView,
+  AttributionSummaryView,
   CoSpeakerInviteView,
+  EventAttributionOverviewView,
   EventPresenceSummaryView,
   EventQuestionListResponse,
   EventQuestionView,
@@ -789,6 +793,8 @@ import type {
   PasskeysListResponse,
   PersonalDataExportView,
   QuestionUpvoteResponseView,
+  ReferralCodeListResponse,
+  ReferralCodeView,
   SessionRenewResponse,
   SubscriptionPreferenceView,
   SubscriptionsResponse,
@@ -806,7 +812,11 @@ export type {
   ActiveSessionsListResponse,
   AdminAnalyticsOverviewView,
   AdminLiveEventAnalyticsView,
+  AttributionCampaignRowView,
+  AttributionFunnelRowView,
+  AttributionSummaryView,
   CoSpeakerInviteView,
+  EventAttributionOverviewView,
   EventPresenceSummaryView,
   EventQuestionListResponse,
   EventQuestionView,
@@ -841,6 +851,8 @@ export type {
   PasskeysListResponse,
   PersonalDataExportView,
   QuestionUpvoteResponseView,
+  ReferralCodeListResponse,
+  ReferralCodeView,
   SessionRenewResponse,
   SubscriptionPreferenceView,
   SubscriptionsResponse,
@@ -951,4 +963,18 @@ export interface DirectoryQueryParams {
   tag?: string;
   page?: number;
   per_page?: number;
+}
+
+export interface CreateReferralCodePayload {
+  code: string;
+  label: string;
+  partner_category?: string;
+  event_id?: string | null;
+  is_active?: boolean;
+}
+
+export interface UpdateReferralCodePayload {
+  label?: string;
+  partner_category?: string;
+  is_active?: boolean;
 }
