@@ -144,7 +144,9 @@ test.describe('Phase 1 Event Photo Gallery (organizer curation, lightbox, takedo
       await memberPage.locator('#photos button[aria-label^="Open photo 1"]').click();
       const lightboxDialog = memberPage.locator('dialog[open]').first();
       await expect(lightboxDialog).toBeVisible();
-      await expect(lightboxDialog.getByText('Photo 1 of 2')).toBeVisible();
+      await expect(
+        lightboxDialog.getByRole('heading', { name: 'Photo 1 of 2' }),
+      ).toBeVisible();
 
       const downloadHref = await lightboxDialog
         .getByRole('link', { name: /Download/i })
@@ -156,7 +158,9 @@ test.describe('Phase 1 Event Photo Gallery (organizer curation, lightbox, takedo
       expect(dlResp.headers()['content-disposition']).toContain('attachment');
 
       await lightboxDialog.press('ArrowRight');
-      await expect(lightboxDialog.getByText('Photo 2 of 2')).toBeVisible();
+      await expect(
+        lightboxDialog.getByRole('heading', { name: 'Photo 2 of 2' }),
+      ).toBeVisible();
 
       // Open removal request modal from lightbox
       await lightboxDialog.getByRole('button', { name: /Request removal/i }).click();

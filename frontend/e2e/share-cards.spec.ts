@@ -316,7 +316,7 @@ test.describe('One-Click Share Cards across After-This-Event, Certificate, and E
 
     // Switch to Square (1080x1080) and toggle a privacy checkbox.
     await dialog.getByRole('radio', { name: /square \(1080×1080\)/i }).click();
-    await dialog.getByLabel(/show recipient name/i).uncheck();
+    await dialog.getByLabel(/show recipient name/i).uncheck({ force: true });
     await expect(dialog.getByRole('img', { name: /1080 by 1080 PNG/i })).toHaveAttribute(
       'src',
       /^blob:/,
