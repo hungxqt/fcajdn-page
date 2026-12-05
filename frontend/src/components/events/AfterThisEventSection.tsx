@@ -254,7 +254,8 @@ export function AfterThisEventSection({
   );
   const isApprovedSpeakerOrCoSpeaker =
     speakerParticipation?.status === 'approved' || coSpeakerParticipation?.status === 'approved';
-  const primarySpeakerSubmissionId = speakerParticipation?.submission_id ?? null;
+  const primarySpeakerSubmissionId =
+    speakerParticipation?.submission_id ?? coSpeakerParticipation?.submission_id ?? null;
 
   // Certificate eligibility & inline issuance state (`API-130`).
   const isRestricted = Boolean(viewer?.self_service_restricted);

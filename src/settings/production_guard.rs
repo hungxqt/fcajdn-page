@@ -258,6 +258,11 @@ pub fn enforce_production(
         findings.push("RATE_LIMIT_KEY_SECRET is shorter than 32 bytes");
     }
     findings.extend(production_google_oauth_findings(settings));
+    if settings.feedback.min_responses_for_speaker_comments < 3 {
+        findings.push(
+            "feedback.min_responses_for_speaker_comments must be at least 3 in production",
+        );
+    }
     if findings.is_empty() {
         return Ok(());
     }
@@ -599,6 +604,7 @@ mod tests {
         strong.auth_session = good_auth_session();
         strong.submission_files.storage_public_origin = "https://storage.example.com".to_string();
         strong.google_oauth.allow_insecure_http_endpoints = false;
+        strong.feedback.min_responses_for_speaker_comments = 3;
         cfg.server.middlewares.cors = None;
         assert!(enforce_production(&Environment::Production, &cfg, &strong).is_ok());
 
@@ -647,6 +653,16 @@ mod tests {
             .expect_err("disabled http_rate_limit must be refused in production")
             .to_string();
         assert!(err.contains("http_rate_limit.enabled"), "{err}");
+        strong.http_rate_limit.enabled = true;
+
+        strong.feedback.min_responses_for_speaker_comments = 2;
+        let err = enforce_production(&Environment::Production, &cfg, &strong)
+            .expect_err("k-anonymity threshold < 3 must be refused in production")
+            .to_string();
+        assert!(
+            err.contains("feedback.min_responses_for_speaker_comments"),
+            "{err}"
+        );
     }
 
     #[test]

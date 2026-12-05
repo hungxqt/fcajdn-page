@@ -615,17 +615,51 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
 
   it('renders SpeakerFeedbackSummaryCard (API-81) on MySubmissionDetailPage with CSP-safe <progress> bars, empty/threshold states, and strictly anonymized comments', async () => {
     setCsrfToken('csrf-speaker');
-    let summaryPayload = {
+    let summaryPayload: import('../../types/api').SpeakerOwnFeedbackSummaryView = {
       submission_id: 'sub-spk-1',
       available: true,
+      viewer_role: 'speaker',
       rating_count: 12,
-      average_rating: 4.67 as number | null,
+      average_rating: 4.67,
       distribution: { '1': 0, '2': 0, '3': 1, '4': 2, '5': 9 },
+      min_responses_threshold: 3,
       comments_visible: true,
+      comments_suppressed_reason: null,
       comments: [
         { rating: 5, comment: 'Ví dụ thực tế về lock ordering rất dễ hiểu!' },
         { rating: 4, comment: 'Mong có thêm phần demo EXPLAIN ANALYZE.' },
       ],
+      talk_context: {
+        event_id: 'ev-done',
+        event_title: 'Completed Systems Conf',
+        event_starts_at: relativeIso(-10),
+        event_ends_at: relativeIso(-6),
+        event_timezone: 'Asia/Ho_Chi_Minh',
+        series_title: null,
+        location_display: 'Da Nang',
+        topic_title: 'Zero-Downtime Migrations in PostgreSQL 17',
+        primary_speaker_name: 'Speaker An',
+        co_speaker_names: [],
+        session_starts_at: relativeIso(-9),
+        session_ends_at: relativeIso(-8),
+        session_room: 'Hội trường A',
+      },
+      session_metrics: {
+        rating_count: 12,
+        average_rating: 4.67,
+        distribution: { '1': 0, '2': 0, '3': 1, '4': 2, '5': 9 },
+        qa_questions_count: 4,
+        qa_answered_count: 3,
+        response_rate_of_event_check_ins_pct: 50.0,
+      },
+      event_metrics: {
+        confirmed_attendee_count: 42,
+        checked_in_attendee_count: 24,
+        overall_rating_count: 18,
+        overall_average_rating: 4.5,
+        total_qa_questions_count: 9,
+      },
+      generated_at: relativeIso(-1),
     };
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -725,13 +759,19 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
 
     // Threshold hidden comments state (comments_visible === false)
     summaryPayload = {
-      submission_id: 'sub-spk-1',
-      available: true,
+      ...summaryPayload,
       rating_count: 1,
       average_rating: 5,
       distribution: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 1 },
       comments_visible: false,
+      comments_suppressed_reason: 'below_anonymity_threshold',
       comments: [],
+      session_metrics: {
+        ...summaryPayload.session_metrics,
+        rating_count: 1,
+        average_rating: 5,
+        distribution: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 1 },
+      },
     };
     const thresholdRender = render(
       <MemoryRouter initialEntries={['/me/submissions/sub-spk-1']}>
@@ -751,13 +791,19 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
 
     // Empty state when rating_count === 0
     summaryPayload = {
-      submission_id: 'sub-spk-1',
-      available: true,
+      ...summaryPayload,
       rating_count: 0,
       average_rating: null,
       distribution: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 },
       comments_visible: false,
+      comments_suppressed_reason: 'below_anonymity_threshold',
       comments: [],
+      session_metrics: {
+        ...summaryPayload.session_metrics,
+        rating_count: 0,
+        average_rating: null,
+        distribution: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 },
+      },
     };
     const emptyRender = render(
       <MemoryRouter initialEntries={['/me/submissions/sub-spk-1']}>

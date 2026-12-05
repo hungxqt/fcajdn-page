@@ -387,6 +387,9 @@ settings:
     photo_takedown_create:
       per_minute: 1
       burst: 5
+    feedback_digest_export:
+      per_minute: 15
+      burst: 5
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:

@@ -798,6 +798,21 @@ pub fn can_request_photo_takedown(
     actor_email_verified && (is_eligible_participant || staff_role.is_some())
 }
 
+/// Viewing a speaker submission's own feedback summary & digest
+/// (`GET /api/v1/me/speaker-submissions/{id}/feedback-*`).
+///
+/// Strictly preserves BL-06: only the primary speaker or an accepted (non-revoked) co-speaker
+/// may access the submission's feedback; unrelated users, including global Admins, receive `false`
+/// (mapped by the service to `404 NotFound`).
+#[must_use]
+pub const fn can_view_speaker_submission_feedback(
+    actor_id: i64,
+    primary_speaker_user_id: i64,
+    is_accepted_co_speaker: bool,
+) -> bool {
+    actor_id == primary_speaker_user_id || is_accepted_co_speaker
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2068,5 +2083,13 @@ mod tests {
             PhotoStatus::Active,
             false
         ));
+    }
+
+    #[test]
+    fn speaker_submission_feedback_allows_primary_and_accepted_co_speaker_only() {
+        assert!(can_view_speaker_submission_feedback(10, 10, false));
+        assert!(can_view_speaker_submission_feedback(10, 10, true));
+        assert!(can_view_speaker_submission_feedback(20, 10, true));
+        assert!(!can_view_speaker_submission_feedback(20, 10, false));
     }
 }

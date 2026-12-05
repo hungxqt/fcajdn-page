@@ -150,6 +150,7 @@ const ERROR_MESSAGES: Record<string, string> = {
 
   feedback_unavailable: 'Feedback is not available for this event.',
   feedback_window_closed: 'The deadline to submit or edit feedback has passed.',
+  feedback_digest_unavailable: 'Your feedback digest will be available once this talk is approved and the event ends.',
   feedback_ineligible: 'Only approved attendees can submit feedback for this event.',
   cannot_rate_own_session: 'You cannot rate your own session.',
   attendance_required_for_feedback: 'You must be checked in at the event before submitting feedback.',
@@ -363,6 +364,17 @@ function getContextualErrorMessage(err: ApiError): string | null {
       case 'cancelled': return 'Feedback is unavailable because the event was canceled.';
       case 'event_not_ended':
       case 'not_ended': return 'Feedback opens after the event ends.';
+      default: break;
+    }
+  }
+
+  if (err.code === 'feedback_digest_unavailable' && reason) {
+    switch (reason) {
+      case 'event_cancelled':
+      case 'cancelled': return 'Feedback digest is unavailable because the event was canceled.';
+      case 'event_not_ended':
+      case 'not_ended': return 'Feedback digest opens after the event ends.';
+      case 'submission_not_approved': return 'Feedback digest is available only for approved talks.';
       default: break;
     }
   }

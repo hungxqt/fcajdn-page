@@ -64,6 +64,7 @@ mod m20261204_150100_event_certificates_dual_role;
 mod m20261204_150200_add_event_photo_gallery;
 mod m20261204_150300_add_lucky_draw;
 mod m20261204_150400_add_rsvp_reconfirmation;
+mod m20261204_160100_add_speaker_digest_indexes;
 mod m20262101_000001_google_oidc_and_identity;
 mod m20262102_000001_unified_reject_and_revoke_lifecycle;
 mod m20262103_000001_add_guest_search_check_ins;
@@ -142,6 +143,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261204_150200_add_event_photo_gallery::Migration),
             Box::new(m20261204_150300_add_lucky_draw::Migration),
             Box::new(m20261204_150400_add_rsvp_reconfirmation::Migration),
+            Box::new(m20261204_160100_add_speaker_digest_indexes::Migration),
             // inject-above (do not remove this comment)
         ]
     }

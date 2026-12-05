@@ -54,7 +54,8 @@ use event_platform::{
             AdminFeedbackSubmissionBriefView, AdminOverallFeedbackStatsView,
             AdminSessionFeedbackStatsView, AnonymizedSpeakerCommentView, FeedbackDistributionView,
             MyEventFeedbackStateView, OwnEventFeedbackView, OwnSessionFeedbackView,
-            SpeakerOwnFeedbackSummaryView,
+            SpeakerDigestEventMetricsView, SpeakerDigestSessionMetricsView,
+            SpeakerDigestTalkContextView, SpeakerOwnFeedbackSummaryView,
         },
         intake_questions::{
             AdminIntakeQuestionView, AdminIntakeQuestionsResponse, ApplicationAnswerView,
@@ -334,6 +335,9 @@ fn export_bindings() {
     export_type::<OwnSessionFeedbackView>(&cfg, &mut expected_files);
     export_type::<MyEventFeedbackStateView>(&cfg, &mut expected_files);
     export_type::<AnonymizedSpeakerCommentView>(&cfg, &mut expected_files);
+    export_type::<SpeakerDigestTalkContextView>(&cfg, &mut expected_files);
+    export_type::<SpeakerDigestSessionMetricsView>(&cfg, &mut expected_files);
+    export_type::<SpeakerDigestEventMetricsView>(&cfg, &mut expected_files);
     export_type::<SpeakerOwnFeedbackSummaryView>(&cfg, &mut expected_files);
     export_type::<AdminOverallFeedbackStatsView>(&cfg, &mut expected_files);
     export_type::<AdminSessionFeedbackStatsView>(&cfg, &mut expected_files);
@@ -668,6 +672,14 @@ fn export_bindings() {
 
     let attendee_brief = read_gen("AttendeeBrief.ts");
     assert!(attendee_brief.contains("email: string | null"));
+
+    let spk_digest = read_gen("SpeakerOwnFeedbackSummaryView.ts");
+    assert!(spk_digest.contains("viewer_role: 'speaker' | 'co_speaker'"));
+    assert!(spk_digest.contains("talk_context: SpeakerDigestTalkContextView"));
+    assert!(spk_digest.contains("session_metrics: SpeakerDigestSessionMetricsView"));
+    assert!(spk_digest.contains("event_metrics: SpeakerDigestEventMetricsView"));
+    assert!(!spk_digest.contains("created_at"));
+    assert!(!spk_digest.contains("user_id"));
 
     let _ = out_dir;
 }

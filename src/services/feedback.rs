@@ -27,7 +27,7 @@ use crate::{
         _entities::{event_participations, speaker_submissions, users},
         event_feedbacks::{self, AdminEventFeedbackRow, RatingAggregate},
         events::{self, EventStatus},
-        speaker_session_feedbacks::{self, AdminSessionFeedbackRow, AnonymizedSpeakerCommentRow},
+        speaker_session_feedbacks::{self, AdminSessionFeedbackRow},
     },
     services::{begin_locking_tx, event_staff},
     settings::{AppSettings, FeedbackSettings},
@@ -530,19 +530,13 @@ pub async fn upsert_session_feedback(
     Ok((saved, submission.pid, inserted))
 }
 
-/// Strictly anonymized speaker feedback summary (`API-81`, `BL-06`).
-#[derive(Debug, Clone)]
-pub struct SpeakerOwnFeedbackSummary {
-    pub submission_pid: Uuid,
-    pub available: bool,
-    pub aggregate: RatingAggregate,
-    pub comments_visible: bool,
-    pub comments: Vec<AnonymizedSpeakerCommentRow>,
-}
+/// Strictly anonymized speaker feedback summary & digest (`API-81`, `BL-06`, `P2-F04`).
+pub type SpeakerOwnFeedbackSummary = crate::services::feedback_digest::SpeakerDigestData;
 
-/// `GET /api/v1/me/speaker-submissions/{id}/feedback-summary` (`API-81`, `BL-06` owner-only).
+/// `GET /api/v1/me/speaker-submissions/{id}/feedback-summary` (`API-81`, `BL-06` owner +
+/// accepted co-speaker only).
 ///
-/// Non-owners — **including active Admins** — receive `404 NotFound`.
+/// Unrelated callers — **including active Admins** — receive `404 NotFound`.
 ///
 /// # Errors
 /// Returns `AccountSuspended`, `NotFound`, or DB errors.
@@ -551,68 +545,13 @@ pub async fn get_speaker_own_feedback_summary(
     actor: &Actor,
     submission_pid_str: &str,
 ) -> Result<SpeakerOwnFeedbackSummary, AppError> {
-    if actor.status != AccountStatus::Active {
-        return Err(AppError::AccountSuspended);
-    }
-    let settings = AppSettings::get(ctx)?;
-    let submission_pid = parse_pid(submission_pid_str)?;
-
-    let (submission, part_opt) = speaker_submissions::Entity::find()
-        .filter(speaker_submissions::Column::Pid.eq(submission_pid))
-        .find_also_related(event_participations::Entity)
-        .one(&ctx.db)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    let part = part_opt.ok_or(AppError::NotFound)?;
-
-    // BL-06 strict owner-only check (`404` for non-owners including Admins!).
-    if !policies::can_view_own_participation(actor.id, part.user_id)
-        || part.participation_type != "speaker"
-    {
-        return Err(AppError::NotFound);
-    }
-
-    let event = events::Entity::find_by_id(part.event_id)
-        .one(&ctx.db)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    let event_status = event.status_enum()?;
-    if event_status == EventStatus::Draft {
-        return Err(AppError::NotFound);
-    }
-
-    let now = Utc::now();
-    if part.status != "approved"
-        || event_status == EventStatus::Cancelled
-        || now < event.ends_at.to_utc()
-    {
-        return Ok(SpeakerOwnFeedbackSummary {
-            submission_pid: submission.pid,
-            available: false,
-            aggregate: RatingAggregate::default(),
-            comments_visible: false,
-            comments: Vec::new(),
-        });
-    }
-
-    let aggregate =
-        speaker_session_feedbacks::Model::aggregate_for_submission(&ctx.db, submission.id).await?;
-    let threshold = settings.feedback.min_responses_for_speaker_comments;
-    let comments_visible = aggregate.rating_count >= threshold;
-    let comments = if comments_visible {
-        speaker_session_feedbacks::Model::anonymized_comments_for_submission(&ctx.db, submission.id)
-            .await?
-    } else {
-        Vec::new()
-    };
-
-    Ok(SpeakerOwnFeedbackSummary {
-        submission_pid: submission.pid,
-        available: true,
-        aggregate,
-        comments_visible,
-        comments,
-    })
+    crate::services::feedback_digest::assemble_speaker_digest(
+        ctx,
+        actor,
+        submission_pid_str,
+        false,
+    )
+    .await
 }
 
 /// Per-session breakdown item in `API-82`.

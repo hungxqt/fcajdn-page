@@ -146,6 +146,10 @@ const fn default_photo_takedown_create() -> BucketRule {
     BucketRule::new(1, 5)
 }
 
+const fn default_feedback_digest_export() -> BucketRule {
+    BucketRule::new(15, 5)
+}
+
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -200,6 +204,8 @@ pub struct HttpRateLimitSettings {
     pub event_photo_upload: BucketRule,
     #[serde(default = "default_photo_takedown_create")]
     pub photo_takedown_create: BucketRule,
+    #[serde(default = "default_feedback_digest_export")]
+    pub feedback_digest_export: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -230,6 +236,7 @@ impl Default for HttpRateLimitSettings {
             rsvp_reconfirm_ip: default_rsvp_reconfirm_ip(),
             event_photo_upload: default_event_photo_upload(),
             photo_takedown_create: default_photo_takedown_create(),
+            feedback_digest_export: default_feedback_digest_export(),
         }
     }
 }
@@ -273,6 +280,8 @@ impl HttpRateLimitSettings {
         self.event_photo_upload.validate("event_photo_upload")?;
         self.photo_takedown_create
             .validate("photo_takedown_create")?;
+        self.feedback_digest_export
+            .validate("feedback_digest_export")?;
         Ok(())
     }
 }
