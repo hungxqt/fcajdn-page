@@ -72,6 +72,7 @@ mod m20261204_160500_add_discovery_attribution;
 mod m20261205_070100_add_event_prep_checklists;
 mod m20261205_070200_add_sponsors_and_event_sponsors;
 mod m20261205_070300_add_kiosk_mode_and_badges;
+mod m20261205_070400_add_chatops_webhooks;
 mod m20262101_000001_google_oidc_and_identity;
 mod m20262102_000001_unified_reject_and_revoke_lifecycle;
 mod m20262103_000001_add_guest_search_check_ins;
@@ -158,6 +159,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261205_070100_add_event_prep_checklists::Migration),
             Box::new(m20261205_070200_add_sponsors_and_event_sponsors::Migration),
             Box::new(m20261205_070300_add_kiosk_mode_and_badges::Migration),
+            Box::new(m20261205_070400_add_chatops_webhooks::Migration),
             // inject-above (do not remove this comment)
         ]
     }

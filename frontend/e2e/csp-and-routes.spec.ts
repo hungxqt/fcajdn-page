@@ -110,6 +110,7 @@ test.describe('Strict CSP headers and zero violations across all routes', () => 
       '/admin/users',
       `/admin/check-in?event_id=${encodeURIComponent(eventId)}`,
       '/admin/notifications',
+      '/admin/chatops',
       '/admin/settings',
     ];
 

@@ -6,6 +6,8 @@ pub use super::attendee_application_answers::Entity as AttendeeApplicationAnswer
 pub use super::attendee_applications::Entity as AttendeeApplications;
 pub use super::backup_runs::Entity as BackupRuns;
 pub use super::badges::Entity as Badges;
+pub use super::chatops_deliveries::Entity as ChatopsDeliveries;
+pub use super::chatops_endpoints::Entity as ChatopsEndpoints;
 pub use super::community_topic_requests::Entity as CommunityTopicRequests;
 pub use super::community_topic_votes::Entity as CommunityTopicVotes;
 pub use super::email_delivery_events::Entity as EmailDeliveryEvents;

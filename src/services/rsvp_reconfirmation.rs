@@ -366,6 +366,17 @@ pub async fn respond_with_token(
     let outcome =
         apply_reconfirmation_action_in_tx(&tx, &mut event, part, action, false, now_utc).await?;
     tx.commit().await?;
+    if action == ReconfirmationAction::Release && !outcome.already_applied {
+        if let Err(err) =
+            crate::services::chatops::triggers::on_seat_released(ctx, unlocked_event.id).await
+        {
+            tracing::warn!(
+                event_id = unlocked_event.id,
+                error = %err,
+                "failed to evaluate ChatOps seat release trigger"
+            );
+        }
+    }
     Ok(outcome)
 }
 
@@ -411,6 +422,17 @@ pub async fn respond_as_owner(
     let outcome =
         apply_reconfirmation_action_in_tx(&tx, &mut event, part, action, true, now_utc).await?;
     tx.commit().await?;
+    if action == ReconfirmationAction::Release && !outcome.already_applied {
+        if let Err(err) =
+            crate::services::chatops::triggers::on_seat_released(ctx, owned.event_id).await
+        {
+            tracing::warn!(
+                event_id = owned.event_id,
+                error = %err,
+                "failed to evaluate ChatOps seat release trigger"
+            );
+        }
+    }
     Ok(outcome)
 }
 
@@ -590,6 +612,17 @@ pub async fn release_expired_batch(ctx: &AppContext) -> Result<ReleaseExpiredSum
                     email_notification_id = email_id,
                     error = %err,
                     "failed to enqueue auto-release email worker job; sweep will recover"
+                );
+            }
+        }
+        if event_released > 0 {
+            if let Err(err) =
+                crate::services::chatops::triggers::on_seat_released(ctx, event_id).await
+            {
+                tracing::warn!(
+                    event_id,
+                    error = %err,
+                    "failed to evaluate ChatOps seat release trigger on auto-release"
                 );
             }
         }

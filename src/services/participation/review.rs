@@ -363,6 +363,17 @@ pub async fn approve_confirmed(
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
+    if outcome.transitioned {
+        if let Err(err) =
+            crate::services::chatops::triggers::on_capacity_updated(ctx, &outcome.event).await
+        {
+            tracing::warn!(
+                event_pid = %outcome.event.pid,
+                error = %err,
+                "failed to evaluate ChatOps capacity threshold"
+            );
+        }
+    }
 
     tracing::info!(
         event_pid = %outcome.event.pid,
@@ -589,6 +600,17 @@ pub async fn reject_with_request_id(
     tx.commit().await?;
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
+    }
+    if outcome.transitioned {
+        if let Err(err) =
+            crate::services::chatops::triggers::on_capacity_updated(ctx, &outcome.event).await
+        {
+            tracing::warn!(
+                event_pid = %outcome.event.pid,
+                error = %err,
+                "failed to evaluate ChatOps capacity threshold"
+            );
+        }
     }
 
     tracing::info!(
@@ -1338,6 +1360,29 @@ pub async fn batch_review_with_request_id(
 
     for outbox_id in outbox_ids {
         outbox::enqueue_after_commit(ctx, outbox_id).await;
+    }
+    if outcome.approved_count > 0 {
+        match events::Model::find_by_pid(&ctx.db, outcome.event_pid).await {
+            Ok(Some(ev)) => {
+                if let Err(err) =
+                    crate::services::chatops::triggers::on_capacity_updated(ctx, &ev).await
+                {
+                    tracing::warn!(
+                        event_pid = %outcome.event_pid,
+                        error = %err,
+                        "failed to evaluate ChatOps capacity threshold after batch review"
+                    );
+                }
+            }
+            Ok(None) => {}
+            Err(err) => {
+                tracing::warn!(
+                    event_pid = %outcome.event_pid,
+                    error = %err,
+                    "failed to reload event for ChatOps capacity threshold check"
+                );
+            }
+        }
     }
 
     tracing::info!(

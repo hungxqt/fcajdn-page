@@ -254,6 +254,9 @@ function isNonRetryableMutation(method: string, path: string): boolean {
   if (method === 'POST' && cleanPath.startsWith('/api/v1/admin/emails/')) {
     return true;
   }
+  if (cleanPath.startsWith('/api/v1/admin/chatops/')) {
+    return true;
+  }
   if (
     method === 'POST' &&
     (cleanPath === '/api/v1/auth/login' ||

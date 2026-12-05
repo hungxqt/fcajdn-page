@@ -72,6 +72,8 @@ pub enum RateLimitScope {
     KioskPinVerify,
     KioskLookup,
     BadgeExport,
+    ChatopsMutation,
+    ChatopsTestPing,
 }
 
 impl RateLimitScope {
@@ -117,6 +119,8 @@ impl RateLimitScope {
             Self::KioskPinVerify => "kiosk_pin_verify",
             Self::KioskLookup => "kiosk_lookup",
             Self::BadgeExport => "badge_export",
+            Self::ChatopsMutation => "chatops_mutation",
+            Self::ChatopsTestPing => "chatops_test_ping",
         }
     }
 
@@ -161,6 +165,8 @@ impl RateLimitScope {
             Self::KioskPinVerify => settings.kiosk_pin_verify,
             Self::KioskLookup => settings.kiosk_lookup,
             Self::BadgeExport => settings.badge_export,
+            Self::ChatopsMutation => settings.chatops_mutation,
+            Self::ChatopsTestPing => settings.chatops_test_ping,
         }
     }
 }

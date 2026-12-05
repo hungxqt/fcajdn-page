@@ -625,5 +625,31 @@ pub fn format_prometheus(
         );
     }
 
+    // ChatOps webhook dispatch observability (P3-F03)
+    push_gauge_i64(
+        &mut out,
+        "event_platform_chatops_deliveries_pending",
+        "Pending ChatOps webhook deliveries awaiting dispatch or retry.",
+        snapshot.chatops_pending,
+    );
+    push_gauge_i64(
+        &mut out,
+        "event_platform_chatops_failed_1h",
+        "ChatOps webhook deliveries marked failed in the last hour.",
+        snapshot.chatops_failed_1h,
+    );
+    push_gauge_i64(
+        &mut out,
+        "event_platform_chatops_expired_leases_5m",
+        "Delivering ChatOps leases expired for more than 5 minutes.",
+        snapshot.chatops_expired_leases_5m,
+    );
+    push_gauge_i64(
+        &mut out,
+        "event_platform_chatops_auto_disabled_endpoints",
+        "ChatOps endpoints auto-disabled after consecutive permanent failures.",
+        snapshot.chatops_auto_disabled_endpoints,
+    );
+
     out
 }

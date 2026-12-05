@@ -343,7 +343,8 @@ pub async fn list_with_cursor(
                 | AuditTargetType::LabChecklistTemplate
                 | AuditTargetType::EventPoll
                 | AuditTargetType::ReferralCode
-                | AuditTargetType::PrepTemplate,
+                | AuditTargetType::PrepTemplate
+                | AuditTargetType::ChatopsEndpoint,
             )
             | Err(_) => {}
         }
@@ -608,6 +609,17 @@ pub async fn list_with_cursor(
                         false,
                     ),
                 },
+                Ok(AuditTargetType::ChatopsEndpoint) => (
+                    audit
+                        .metadata
+                        .get("provider")
+                        .and_then(Value::as_str)
+                        .map_or_else(
+                            || "ChatOps endpoint".to_string(),
+                            |provider| format!("ChatOps endpoint ({provider})"),
+                        ),
+                    true,
+                ),
                 Err(_) => (audit.target_pid.to_string(), false),
             };
 

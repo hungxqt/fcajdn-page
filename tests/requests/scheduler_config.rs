@@ -27,5 +27,13 @@ fn event_banner_and_session_cleanup_are_scheduled_in_development_and_production(
             runs.iter().any(|r| r == "session_cleanup"),
             "{path} does not schedule session_cleanup (expired and revoked sessions would never be purged)"
         );
+        assert!(
+            runs.iter().any(|r| r == "chatops_sweep"),
+            "{path} does not schedule chatops_sweep"
+        );
+        assert!(
+            runs.iter().any(|r| r == "chatops_threshold_sweep"),
+            "{path} does not schedule chatops_threshold_sweep"
+        );
     }
 }

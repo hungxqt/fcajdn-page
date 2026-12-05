@@ -104,6 +104,11 @@ pub struct OpsSnapshot {
     pub http_rate_limit_rejected_by_scope: BTreeMap<String, u64>,
     /// Q&A upvote counter reconciliation mismatch (`Wave 5 — Finding 32`).
     pub qa_upvote_count_mismatches: i64,
+    /// Organizer ChatOps webhook delivery & circuit-breaker counters (`P3-F03`).
+    pub chatops_pending: i64,
+    pub chatops_failed_1h: i64,
+    pub chatops_expired_leases_5m: i64,
+    pub chatops_auto_disabled_endpoints: i64,
 }
 
 /// Serialised `ops_report` output: the verdict, the breached threshold names and the counts.
@@ -221,6 +226,12 @@ impl OpsSnapshot {
         }
         if self.qa_upvote_count_mismatches > 0 {
             list.push("qa_upvote_count_mismatches_gt_0");
+        }
+        if self.chatops_expired_leases_5m > 0 {
+            list.push("chatops_expired_leases_gt_0");
+        }
+        if self.chatops_auto_disabled_endpoints > 0 {
+            list.push("chatops_auto_disabled_endpoints_gt_0");
         }
         list
     }
@@ -588,6 +599,32 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
     } else {
         0
     };
+    let (
+        chatops_pending,
+        chatops_failed_1h,
+        chatops_expired_leases_5m,
+        chatops_auto_disabled_endpoints,
+    ) = if table_exists(&ctx.db, "public.chatops_deliveries").await?
+        && table_exists(&ctx.db, "public.chatops_endpoints").await?
+    {
+        let row = query_one_row(
+            &ctx.db,
+            "SELECT
+               (SELECT COUNT(*) FROM chatops_deliveries WHERE status = 'pending') AS chatops_pending,
+               (SELECT COUNT(*) FROM chatops_deliveries WHERE status = 'failed' AND updated_at > now() - interval '1 hour') AS chatops_failed_1h,
+               (SELECT COUNT(*) FROM chatops_deliveries WHERE status = 'delivering' AND lease_expires_at < now() - interval '5 minutes') AS chatops_expired_leases_5m,
+               (SELECT COUNT(*) FROM chatops_endpoints WHERE is_enabled = false AND auto_disabled_reason = 'consecutive_permanent_failures') AS chatops_auto_disabled_endpoints",
+        )
+        .await?;
+        (
+            col_i64(&row, "chatops_pending")?,
+            col_i64(&row, "chatops_failed_1h")?,
+            col_i64(&row, "chatops_expired_leases_5m")?,
+            col_i64(&row, "chatops_auto_disabled_endpoints")?,
+        )
+    } else {
+        (0, 0, 0, 0)
+    };
 
     Ok(OpsSnapshot {
         outbox_pending: col_i64(&outbox_row, "outbox_pending")?,
@@ -641,5 +678,9 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
         http_rate_limit_active_buckets: http_rl_metrics.active_buckets,
         http_rate_limit_rejected_by_scope: http_rl_metrics.rejected_by_scope,
         qa_upvote_count_mismatches,
+        chatops_pending,
+        chatops_failed_1h,
+        chatops_expired_leases_5m,
+        chatops_auto_disabled_endpoints,
     })
 }

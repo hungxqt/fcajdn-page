@@ -12,6 +12,7 @@ import { AdminEventLabChecklistTab } from "../../../components/admin/AdminEventL
 import { AdminEventPrepTab } from "../../../components/admin/prep/AdminEventPrepTab";
 import { AdminEventLifecycleModals } from "../../../components/admin/AdminEventLifecycleModals";
 import { AdminEventNotificationsTab } from "../../../components/admin/AdminEventNotificationsTab";
+import { AdminEventChatopsCard } from "../../../components/admin/chatops/AdminEventChatopsCard";
 import { AdminEventLiveOpsTab } from "../../../components/admin/AdminEventLiveOpsTab";
 import { AdminEventLuckyDrawTab } from "../../../components/admin/AdminEventLuckyDrawTab";
 import { AdminEventPhotosTab } from "../../../components/admin/AdminEventPhotosTab";
@@ -364,6 +365,9 @@ export function AdminEventDetailView({
               onOpenManualEmail={() => setManualEmailOpen(true)}
             />
             <AdminEventAnnouncementsSection event={event} />
+            {model.user?.role === "admin" ? (
+              <AdminEventChatopsCard event={event} />
+            ) : null}
           </div>
         ) : null}
         {activeTab === "feedback" ? (

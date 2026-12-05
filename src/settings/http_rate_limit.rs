@@ -197,6 +197,13 @@ const fn default_kiosk_lookup() -> BucketRule {
 const fn default_badge_export() -> BucketRule {
     BucketRule::new(20, 10)
 }
+
+const fn default_chatops_mutation() -> BucketRule {
+    BucketRule::new(20, 10)
+}
+
+const fn default_chatops_test_ping() -> BucketRule {
+    BucketRule::new(5, 2)
 }
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
@@ -278,6 +285,10 @@ pub struct HttpRateLimitSettings {
     pub kiosk_lookup: BucketRule,
     #[serde(default = "default_badge_export")]
     pub badge_export: BucketRule,
+    #[serde(default = "default_chatops_mutation")]
+    pub chatops_mutation: BucketRule,
+    #[serde(default = "default_chatops_test_ping")]
+    pub chatops_test_ping: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -321,6 +332,8 @@ impl Default for HttpRateLimitSettings {
             kiosk_pin_verify: default_kiosk_pin_verify(),
             kiosk_lookup: default_kiosk_lookup(),
             badge_export: default_badge_export(),
+            chatops_mutation: default_chatops_mutation(),
+            chatops_test_ping: default_chatops_test_ping(),
         }
     }
 }
@@ -379,6 +392,8 @@ impl HttpRateLimitSettings {
         self.kiosk_pin_verify.validate("kiosk_pin_verify")?;
         self.kiosk_lookup.validate("kiosk_lookup")?;
         self.badge_export.validate("badge_export")?;
+        self.chatops_mutation.validate("chatops_mutation")?;
+        self.chatops_test_ping.validate("chatops_test_ping")?;
         Ok(())
     }
 }

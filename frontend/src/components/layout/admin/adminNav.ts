@@ -13,6 +13,7 @@ import {
   Settings,
   UserCheck,
   Users,
+  Webhook,
   ChartNoAxesCombined,
 } from 'lucide-react';
 
@@ -124,6 +125,12 @@ export const adminNavGroups: AdminNavGroup[] = [
         path: '/admin/settings',
         icon: Settings,
         match: matchesSection('settings'),
+      },
+      {
+        label: 'ChatOps webhooks',
+        path: '/admin/chatops',
+        icon: Webhook,
+        match: matchesSection('chatops'),
       },
       {
         label: 'System status',

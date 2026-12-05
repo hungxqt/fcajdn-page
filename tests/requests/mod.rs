@@ -1,3 +1,5 @@
+mod admin_chatops;
+mod admin_chatops_security;
 mod admin_manual_emails;
 mod admin_notifications;
 mod admin_registrations;

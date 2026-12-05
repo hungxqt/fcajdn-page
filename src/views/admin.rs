@@ -450,6 +450,18 @@ pub struct AdminOpsBackupHealthView {
     pub healthy: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AdminOpsChatopsHealthView {
+    #[ts(type = "number")]
+    pub pending: i64,
+    #[ts(type = "number")]
+    pub failed_1h: i64,
+    #[ts(type = "number")]
+    pub expired_leases_5m: i64,
+    #[ts(type = "number")]
+    pub auto_disabled_endpoints: i64,
+}
+
 /// `GET /api/v1/admin/ops/health` response (`API-101`, Finding 11).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct AdminOpsHealthView {
@@ -462,6 +474,7 @@ pub struct AdminOpsHealthView {
     pub invariants: AdminOpsInvariantsHealthView,
     pub storage_cleanup: AdminOpsStorageCleanupHealthView,
     pub backup: AdminOpsBackupHealthView,
+    pub chatops: AdminOpsChatopsHealthView,
 }
 
 impl AdminOpsHealthView {
@@ -525,6 +538,12 @@ impl AdminOpsHealthView {
                 last_backup_age_secs: s.last_backup_age_secs,
                 last_backup_size_bytes: s.last_backup_size_bytes,
                 healthy: !s.backup_stale && !s.backup_missing,
+            },
+            chatops: AdminOpsChatopsHealthView {
+                pending: s.chatops_pending,
+                failed_1h: s.chatops_failed_1h,
+                expired_leases_5m: s.chatops_expired_leases_5m,
+                auto_disabled_endpoints: s.chatops_auto_disabled_endpoints,
             },
         }
     }

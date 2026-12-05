@@ -51,10 +51,11 @@ pub enum AuditTargetType {
     ReferralCode,
     PrepTemplate,
     Sponsor,
+    ChatopsEndpoint,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 14] = [
+    pub const ALL: [&'static str; 15] = [
         "user",
         "event",
         "registration",
@@ -69,6 +70,7 @@ impl AuditTargetType {
         "referral_code",
         "prep_template",
         "sponsor",
+        "chatops_endpoint",
     ];
 
     #[must_use]
@@ -88,6 +90,7 @@ impl AuditTargetType {
             Self::ReferralCode => "referral_code",
             Self::PrepTemplate => "prep_template",
             Self::Sponsor => "sponsor",
+            Self::ChatopsEndpoint => "chatops_endpoint",
         }
     }
 }
@@ -111,6 +114,7 @@ impl FromStr for AuditTargetType {
             "referral_code" => Ok(Self::ReferralCode),
             "prep_template" => Ok(Self::PrepTemplate),
             "sponsor" => Ok(Self::Sponsor),
+            "chatops_endpoint" => Ok(Self::ChatopsEndpoint),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -189,10 +193,14 @@ pub enum AuditAction {
     KioskSessionLocked,
     KioskSessionUnlocked,
     BadgeRosterExported,
+    ChatopsEndpointCreated,
+    ChatopsEndpointUpdated,
+    ChatopsEndpointDeleted,
+    ChatopsTestSent,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 71] = [
+    pub const ALL: [&'static str; 75] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -264,6 +272,10 @@ impl AuditAction {
         "kiosk.session_locked",
         "kiosk.session_unlocked",
         "badge.roster_exported",
+        "chatops.endpoint_created",
+        "chatops.endpoint_updated",
+        "chatops.endpoint_deleted",
+        "chatops.test_sent",
     ];
 
     #[must_use]
@@ -342,6 +354,10 @@ impl AuditAction {
             Self::KioskSessionLocked => "kiosk.session_locked",
             Self::KioskSessionUnlocked => "kiosk.session_unlocked",
             Self::BadgeRosterExported => "badge.roster_exported",
+            Self::ChatopsEndpointCreated => "chatops.endpoint_created",
+            Self::ChatopsEndpointUpdated => "chatops.endpoint_updated",
+            Self::ChatopsEndpointDeleted => "chatops.endpoint_deleted",
+            Self::ChatopsTestSent => "chatops.test_sent",
         }
     }
 
@@ -417,6 +433,10 @@ impl AuditAction {
             | Self::SponsorArchived
             | Self::SponsorLogoUpdated
             | Self::SponsorLogoDeleted => AuditTargetType::Sponsor,
+            Self::ChatopsEndpointCreated
+            | Self::ChatopsEndpointUpdated
+            | Self::ChatopsEndpointDeleted
+            | Self::ChatopsTestSent => AuditTargetType::ChatopsEndpoint,
         }
     }
 }
@@ -509,6 +529,10 @@ impl FromStr for AuditAction {
             "kiosk.session_locked" => Ok(Self::KioskSessionLocked),
             "kiosk.session_unlocked" => Ok(Self::KioskSessionUnlocked),
             "badge.roster_exported" => Ok(Self::BadgeRosterExported),
+            "chatops.endpoint_created" => Ok(Self::ChatopsEndpointCreated),
+            "chatops.endpoint_updated" => Ok(Self::ChatopsEndpointUpdated),
+            "chatops.endpoint_deleted" => Ok(Self::ChatopsEndpointDeleted),
+            "chatops.test_sent" => Ok(Self::ChatopsTestSent),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -893,6 +917,31 @@ pub enum AuditPayload {
         layout: String,
         role_filter: Option<String>,
     },
+    ChatopsEndpointCreated {
+        endpoint_pid: Uuid,
+        provider: String,
+        event_id: Option<Uuid>,
+        is_enabled: bool,
+        trigger_count: usize,
+    },
+    ChatopsEndpointUpdated {
+        endpoint_pid: Uuid,
+        provider: String,
+        event_id: Option<Uuid>,
+        is_enabled: bool,
+        trigger_count: usize,
+        secret_rotated: bool,
+    },
+    ChatopsEndpointDeleted {
+        endpoint_pid: Uuid,
+        provider: String,
+        event_id: Option<Uuid>,
+    },
+    ChatopsTestSent {
+        endpoint_pid: Uuid,
+        provider: String,
+        delivery_pid: Uuid,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1022,6 +1071,10 @@ impl AuditPayload {
             Self::KioskSessionLocked { .. } => AuditAction::KioskSessionLocked,
             Self::KioskSessionUnlocked { .. } => AuditAction::KioskSessionUnlocked,
             Self::BadgeRosterExported { .. } => AuditAction::BadgeRosterExported,
+            Self::ChatopsEndpointCreated { .. } => AuditAction::ChatopsEndpointCreated,
+            Self::ChatopsEndpointUpdated { .. } => AuditAction::ChatopsEndpointUpdated,
+            Self::ChatopsEndpointDeleted { .. } => AuditAction::ChatopsEndpointDeleted,
+            Self::ChatopsTestSent { .. } => AuditAction::ChatopsTestSent,
         }
     }
 
@@ -1778,6 +1831,52 @@ impl AuditPayload {
                 "layout": layout,
                 "role_filter": role_filter,
             }),
+            Self::ChatopsEndpointCreated {
+                endpoint_pid,
+                provider,
+                event_id,
+                is_enabled,
+                trigger_count,
+            } => json!({
+                "endpoint_pid": endpoint_pid.to_string(),
+                "provider": provider,
+                "event_id": event_id.map(|id| id.to_string()),
+                "is_enabled": is_enabled,
+                "trigger_count": trigger_count,
+            }),
+            Self::ChatopsEndpointUpdated {
+                endpoint_pid,
+                provider,
+                event_id,
+                is_enabled,
+                trigger_count,
+                secret_rotated,
+            } => json!({
+                "endpoint_pid": endpoint_pid.to_string(),
+                "provider": provider,
+                "event_id": event_id.map(|id| id.to_string()),
+                "is_enabled": is_enabled,
+                "trigger_count": trigger_count,
+                "secret_rotated": secret_rotated,
+            }),
+            Self::ChatopsEndpointDeleted {
+                endpoint_pid,
+                provider,
+                event_id,
+            } => json!({
+                "endpoint_pid": endpoint_pid.to_string(),
+                "provider": provider,
+                "event_id": event_id.map(|id| id.to_string()),
+            }),
+            Self::ChatopsTestSent {
+                endpoint_pid,
+                provider,
+                delivery_pid,
+            } => json!({
+                "endpoint_pid": endpoint_pid.to_string(),
+                "provider": provider,
+                "delivery_pid": delivery_pid.to_string(),
+            }),
         }
     }
 }
@@ -2285,6 +2384,31 @@ mod tests {
                 layout: "a4_8up".to_string(),
                 role_filter: Some("speaker".to_string()),
             },
+            AuditPayload::ChatopsEndpointCreated {
+                endpoint_pid: audit_pid,
+                provider: "discord".to_string(),
+                event_id: Some(event_pid),
+                is_enabled: true,
+                trigger_count: 3,
+            },
+            AuditPayload::ChatopsEndpointUpdated {
+                endpoint_pid: audit_pid,
+                provider: "discord".to_string(),
+                event_id: None,
+                is_enabled: true,
+                trigger_count: 4,
+                secret_rotated: true,
+            },
+            AuditPayload::ChatopsEndpointDeleted {
+                endpoint_pid: audit_pid,
+                provider: "slack".to_string(),
+                event_id: None,
+            },
+            AuditPayload::ChatopsTestSent {
+                endpoint_pid: audit_pid,
+                provider: "telegram".to_string(),
+                delivery_pid: audit_pid,
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -2397,6 +2521,10 @@ mod tests {
             ("kiosk.session_locked", AuditTargetType::Event),
             ("kiosk.session_unlocked", AuditTargetType::Event),
             ("badge.roster_exported", AuditTargetType::Event),
+            ("chatops.endpoint_created", AuditTargetType::ChatopsEndpoint),
+            ("chatops.endpoint_updated", AuditTargetType::ChatopsEndpoint),
+            ("chatops.endpoint_deleted", AuditTargetType::ChatopsEndpoint),
+            ("chatops.test_sent", AuditTargetType::ChatopsEndpoint),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -2417,7 +2545,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 71);
+        assert_eq!(AuditAction::ALL.len(), 75);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

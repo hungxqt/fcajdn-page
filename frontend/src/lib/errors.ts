@@ -286,6 +286,15 @@ const ERROR_MESSAGES: Record<string, string> = {
   sponsor_already_attached: 'This sponsor is already attached to this event.',
   sponsor_logo_payload_too_large: 'The sponsor logo exceeds the 2 MiB size limit.',
 
+  chatops_egress_blocked:
+    'This webhook destination is blocked. Only HTTPS endpoints on Discord, Slack, or Telegram public hosts are allowed.',
+  chatops_endpoint_not_found: 'The requested ChatOps webhook endpoint could not be found.',
+  chatops_endpoint_limit_reached:
+    'The maximum limit of 20 ChatOps endpoints has been reached. Remove an unused endpoint first.',
+  chatops_endpoint_disabled: 'This ChatOps webhook endpoint is currently disabled.',
+  chatops_encryption_not_configured:
+    'ChatOps webhook encryption or feature flags are not configured on this server.',
+
   http_408: 'The request timed out before confirmation was received.',
   http_413: 'The image exceeds the 2 MiB size limit.',
   http_415: 'Select a JPEG, PNG, or WebP image.',

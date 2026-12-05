@@ -5,6 +5,7 @@ pub mod attribution;
 pub mod auth;
 pub mod badges;
 pub mod certificates;
+pub mod chatops;
 pub mod check_ins;
 pub mod common;
 pub mod email_suppressions;

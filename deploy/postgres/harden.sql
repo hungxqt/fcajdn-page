@@ -213,6 +213,11 @@ REVOKE DELETE ON sponsors, sponsor_logos FROM app_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON event_sponsors TO app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE sponsors_id_seq, sponsor_logos_id_seq, event_sponsors_id_seq TO app_runtime;
 
+-- P3-F03: Organizer ChatOps webhooks (chatops_endpoints, chatops_deliveries)
+GRANT SELECT, INSERT, UPDATE, DELETE ON chatops_endpoints TO app_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON chatops_deliveries TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE chatops_endpoints_id_seq, chatops_deliveries_id_seq TO app_runtime;
+
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;
 

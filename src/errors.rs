@@ -109,6 +109,16 @@ pub enum AppError {
     ReferralCodeNotFound,
     /// 409 `referral_code_already_exists` (`P2-F05`).
     ReferralCodeAlreadyExists,
+    /// 400 `chatops_egress_blocked` (`P3-F03`). Carries a safe, static egress validation reason.
+    ChatopsEgressBlocked(&'static str),
+    /// 404 `chatops_endpoint_not_found` (`P3-F03`).
+    ChatopsEndpointNotFound,
+    /// 409 `chatops_endpoint_limit_reached` (`P3-F03`). Carries `errors.limit`.
+    ChatopsEndpointLimitReached { limit: usize },
+    /// 409 `chatops_endpoint_disabled` (`P3-F03`).
+    ChatopsEndpointDisabled,
+    /// 503 `chatops_encryption_not_configured` (`P3-F03`).
+    ChatopsEncryptionNotConfigured,
     /// 412 `avatar_version_conflict`.
     AvatarVersionConflict,
     /// 413 `payload_too_large`.
@@ -457,7 +467,8 @@ impl AppError {
             | Self::ValidationFailed(_)
             | Self::InvalidToken
             | Self::InvalidWebAuthnResponse
-            | Self::OAuthStateInvalid => StatusCode::BAD_REQUEST,
+            | Self::OAuthStateInvalid
+            | Self::ChatopsEgressBlocked(_) => StatusCode::BAD_REQUEST,
             Self::Unauthorized
             | Self::InvalidCredentials
             | Self::InvalidMfaCode
@@ -516,7 +527,8 @@ impl AppError {
             | Self::PrepTaskNotFound
             | Self::SponsorNotFound
             | Self::SponsorLogoUnavailable
-            | Self::EventSponsorNotFound => StatusCode::NOT_FOUND,
+            | Self::EventSponsorNotFound
+            | Self::ChatopsEndpointNotFound => StatusCode::NOT_FOUND,
             Self::AvatarVersionConflict | Self::PreconditionFailed => {
                 StatusCode::PRECONDITION_FAILED
             }
@@ -643,14 +655,17 @@ impl AppError {
             | Self::SponsorNameTaken
             | Self::SponsorArchived
             | Self::SponsorAlreadyAttached
-            | Self::ConcurrentUploadInProgress => StatusCode::CONFLICT,
+            | Self::ConcurrentUploadInProgress
+            | Self::ChatopsEndpointLimitReached { .. }
+            | Self::ChatopsEndpointDisabled => StatusCode::CONFLICT,
             Self::RateLimited { .. }
             | Self::TooManyRequests { .. }
             | Self::AnnouncementRateLimited { .. }
             | Self::KioskUnlockCooldown { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::StoragePermissionDenied(_)
             | Self::ServiceUnavailableUploadRetired { .. }
-            | Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            | Self::ServiceUnavailable(_)
+            | Self::ChatopsEncryptionNotConfigured => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -704,6 +719,11 @@ impl AppError {
             Self::RecapNotFound => "recap_not_found",
             Self::ReferralCodeNotFound => "referral_code_not_found",
             Self::ReferralCodeAlreadyExists => "referral_code_already_exists",
+            Self::ChatopsEgressBlocked(_) => "chatops_egress_blocked",
+            Self::ChatopsEndpointNotFound => "chatops_endpoint_not_found",
+            Self::ChatopsEndpointLimitReached { .. } => "chatops_endpoint_limit_reached",
+            Self::ChatopsEndpointDisabled => "chatops_endpoint_disabled",
+            Self::ChatopsEncryptionNotConfigured => "chatops_encryption_not_configured",
             Self::AvatarVersionConflict => "avatar_version_conflict",
             Self::PayloadTooLarge => "payload_too_large",
             Self::UnsupportedMediaType => "unsupported_media_type",
@@ -1186,6 +1206,10 @@ impl From<AppError> for loco_rs::Error {
                     AppError::PollIneligible { reason } => Some(json!({ "reason": reason })),
                     AppError::PollLimitReached { limit }
                     | AppError::PrepTaskLimitReached { limit } => Some(json!({ "limit": limit })),
+                    AppError::ChatopsEgressBlocked(reason) => Some(json!({ "reason": reason })),
+                    AppError::ChatopsEndpointLimitReached { limit } => {
+                        Some(json!({ "limit": limit }))
+                    }
                     _ => None,
                 };
                 Self::CustomError(

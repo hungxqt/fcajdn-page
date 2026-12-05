@@ -388,6 +388,10 @@ export type AdminAuditAction =
   | 'lucky_draw.executed'
   | 'lucky_draw.winner_claimed'
   | 'lucky_draw.winner_forfeited'
+  | 'chatops.endpoint_created'
+  | 'chatops.endpoint_updated'
+  | 'chatops.endpoint_deleted'
+  | 'chatops.test_sent'
   | string;
 
 export type AdminAuditTargetType =
@@ -399,6 +403,7 @@ export type AdminAuditTargetType =
   | 'event_series'
   | 'topic_request'
   | 'lucky_draw'
+  | 'chatops_endpoint'
   | string;
 
 export type AdminAnnouncementAuthorView = ReviewerView;
@@ -778,10 +783,21 @@ import type {
   ActiveSessionsListResponse,
   AdminAnalyticsOverviewView,
   AdminLiveEventAnalyticsView,
+  AdminOpsChatopsHealthView,
   AttributionCampaignRowView,
   AttributionFunnelRowView,
   AttributionSummaryView,
+  ChatopsDeliveryListResponse,
+  ChatopsDeliveryStatus,
+  ChatopsDeliveryView,
+  ChatopsEndpointListResponse,
+  ChatopsEndpointView,
+  ChatopsProvider,
+  ChatopsTestPingResponse,
+  ChatopsThresholdConfig,
+  ChatopsTriggerType,
   CoSpeakerInviteView,
+  CreateChatopsEndpointRequest,
   EventAttributionOverviewView,
   EventPresenceSummaryView,
   EventQuestionListResponse,
@@ -808,6 +824,7 @@ import type {
   ReplaceEventLabChecklistRequest,
   ToggleLabChecklistProgressRequest,
   UpdateLabChecklistTemplateRequest,
+  UpdateChatopsEndpointRequest,
   MyBadgesResponse,
   MyCalendarFeedView,
   MyCoSpeakerInvitationView,
@@ -855,10 +872,21 @@ export type {
   ActiveSessionsListResponse,
   AdminAnalyticsOverviewView,
   AdminLiveEventAnalyticsView,
+  AdminOpsChatopsHealthView,
   AttributionCampaignRowView,
   AttributionFunnelRowView,
   AttributionSummaryView,
+  ChatopsDeliveryListResponse,
+  ChatopsDeliveryStatus,
+  ChatopsDeliveryView,
+  ChatopsEndpointListResponse,
+  ChatopsEndpointView,
+  ChatopsProvider,
+  ChatopsTestPingResponse,
+  ChatopsThresholdConfig,
+  ChatopsTriggerType,
   CoSpeakerInviteView,
+  CreateChatopsEndpointRequest,
   EventAttributionOverviewView,
   EventPresenceSummaryView,
   EventQuestionListResponse,
@@ -885,6 +913,7 @@ export type {
   ReplaceEventLabChecklistRequest,
   ToggleLabChecklistProgressRequest,
   UpdateLabChecklistTemplateRequest,
+  UpdateChatopsEndpointRequest,
   MyBadgesResponse,
   MyCalendarFeedView,
   MyCoSpeakerInvitationView,
@@ -1039,4 +1068,18 @@ export interface UpdateReferralCodePayload {
   label?: string;
   partner_category?: string;
   is_active?: boolean;
+}
+
+export interface ListChatopsEndpointsParams {
+  event_id?: string;
+  provider?: ChatopsProvider;
+}
+
+export interface ListChatopsDeliveriesParams {
+  endpoint_id?: string;
+  event_id?: string;
+  status?: ChatopsDeliveryStatus;
+  trigger_type?: ChatopsTriggerType;
+  page?: number;
+  page_size?: number;
 }
