@@ -93,6 +93,10 @@ pub enum AppError {
     VenueMapNotFound,
     /// 404 `recap_not_found` (`Finding 46`).
     RecapNotFound,
+    /// 404 `referral_code_not_found` (`P2-F05`).
+    ReferralCodeNotFound,
+    /// 409 `referral_code_already_exists` (`P2-F05`).
+    ReferralCodeAlreadyExists,
     /// 412 `avatar_version_conflict`.
     AvatarVersionConflict,
     /// 413 `payload_too_large`.
@@ -423,6 +427,7 @@ impl AppError {
             | Self::SessionNotFound
             | Self::VenueMapNotFound
             | Self::RecapNotFound
+            | Self::ReferralCodeNotFound
             | Self::OAuthProviderDisabled
             | Self::OAuthIdentityNotLinked => StatusCode::NOT_FOUND,
             Self::AvatarVersionConflict => StatusCode::PRECONDITION_FAILED,
@@ -531,7 +536,8 @@ impl AppError {
             | Self::WinnerAlreadyForfeited
             | Self::PhotoQuotaExceeded { .. }
             | Self::TakedownAlreadyPending
-            | Self::TakedownAlreadyResolved => StatusCode::CONFLICT,
+            | Self::TakedownAlreadyResolved
+            | Self::ReferralCodeAlreadyExists => StatusCode::CONFLICT,
             Self::RateLimited { .. }
             | Self::TooManyRequests { .. }
             | Self::AnnouncementRateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
@@ -583,6 +589,8 @@ impl AppError {
             Self::SessionNotFound => "session_not_found",
             Self::VenueMapNotFound => "venue_map_not_found",
             Self::RecapNotFound => "recap_not_found",
+            Self::ReferralCodeNotFound => "referral_code_not_found",
+            Self::ReferralCodeAlreadyExists => "referral_code_already_exists",
             Self::AvatarVersionConflict => "avatar_version_conflict",
             Self::PayloadTooLarge => "payload_too_large",
             Self::UnsupportedMediaType => "unsupported_media_type",
@@ -1733,6 +1741,58 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "Forfeit reason must not exceed 200 characters.",
         )
     }),
+    ("23505", "uq_referral_codes_pid", || {
+        AppError::Internal("duplicate referral_codes pid".into())
+    }),
+    ("23505", "uq_referral_codes_global_code", || {
+        AppError::ReferralCodeAlreadyExists
+    }),
+    ("23505", "uq_referral_codes_event_code", || {
+        AppError::ReferralCodeAlreadyExists
+    }),
+    ("23514", "ck_referral_codes_code", || {
+        AppError::validation(
+            "code",
+            "invalid_format",
+            "Referral code must be 2-40 chars using lowercase letters, digits, '-' or '_', starting with a letter or digit.",
+        )
+    }),
+    ("23514", "ck_referral_codes_label", || {
+        AppError::validation(
+            "label",
+            "length",
+            "Label must be between 2 and 120 characters.",
+        )
+    }),
+    ("23514", "ck_referral_codes_partner_category", || {
+        AppError::validation(
+            "partner_category",
+            "invalid_value",
+            "Partner category is invalid.",
+        )
+    }),
+    ("23505", "uq_event_attributions_pid", || {
+        AppError::Internal("duplicate event_attributions pid".into())
+    }),
+    ("23505", "uq_event_attributions_event_user", || {
+        AppError::Internal("duplicate event attribution for user".into())
+    }),
+    ("23514", "ck_event_attributions_source_channel", || {
+        AppError::Internal("event_attributions source_channel invariant violated".into())
+    }),
+    ("23514", "ck_event_attributions_source_key", || {
+        AppError::Internal("event_attributions source_key invariant violated".into())
+    }),
+    ("23514", "ck_event_attributions_self_reported", || {
+        AppError::validation(
+            "self_reported_source",
+            "invalid_value",
+            "Self-reported discovery source is invalid.",
+        )
+    }),
+    ("23514", "ck_event_attributions_ref_consistency", || {
+        AppError::Internal("event_attributions referral_code consistency invariant violated".into())
+    }),
 ];
 
 /// Pool exhaustion, closed or unreachable database: temporary from the client's point of view.
@@ -2474,7 +2534,13 @@ mod tests {
                 | "ck_lucky_draw_winners_pool_size"
                 | "ck_lucky_draw_winners_status"
                 | "ck_lucky_draw_winners_claimed_pair"
-                | "ck_lucky_draw_winners_forfeited_pair" => StatusCode::INTERNAL_SERVER_ERROR,
+                | "ck_lucky_draw_winners_forfeited_pair"
+                | "uq_referral_codes_pid"
+                | "uq_event_attributions_pid"
+                | "uq_event_attributions_event_user"
+                | "ck_event_attributions_source_channel"
+                | "ck_event_attributions_source_key"
+                | "ck_event_attributions_ref_consistency" => StatusCode::INTERNAL_SERVER_ERROR,
                 "ck_attendee_applications_reason"
                 | "ck_attendee_applications_note"
                 | "ck_account_verification_audits_reason"
@@ -2537,7 +2603,11 @@ mod tests {
                 | "ck_lucky_draw_prizes_description"
                 | "ck_lucky_draw_prizes_quantity"
                 | "ck_lucky_draw_prizes_display_order"
-                | "ck_lucky_draw_winners_forfeit_reason" => StatusCode::BAD_REQUEST,
+                | "ck_lucky_draw_winners_forfeit_reason"
+                | "ck_referral_codes_code"
+                | "ck_referral_codes_label"
+                | "ck_referral_codes_partner_category"
+                | "ck_event_attributions_self_reported" => StatusCode::BAD_REQUEST,
                 "uq_user_step_up_proofs_token_hash" => StatusCode::UNAUTHORIZED,
                 _ => StatusCode::CONFLICT,
             };
@@ -3346,5 +3416,19 @@ mod tests {
         });
         assert_eq!(below_won.error.as_deref(), Some("quantity_below_won_count"));
         assert_eq!(below_won.errors, Some(json!({ "active_winner_count": 3 })));
+    }
+
+    #[test]
+    fn attribution_errors_map_to_expected_statuses_and_codes() {
+        assert_eq!(AppError::ReferralCodeNotFound.status(), StatusCode::NOT_FOUND);
+        assert_eq!(AppError::ReferralCodeNotFound.code(), "referral_code_not_found");
+        assert_eq!(
+            AppError::ReferralCodeAlreadyExists.status(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            AppError::ReferralCodeAlreadyExists.code(),
+            "referral_code_already_exists"
+        );
     }
 }

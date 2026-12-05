@@ -45,6 +45,7 @@ import type {
   CheckInPackResponse,
   CloneEventPayload,
   CreateAnnouncementPayload,
+  CreateReferralCodePayload,
   EmailChangeRequestResponse,
   EmailOwnershipConfirmResponse,
   EmailOwnershipPolicyView,
@@ -53,6 +54,7 @@ import type {
   EmailSuppressionListResponse,
   EmailSuppressionView,
   ErrorDetailBody,
+  EventAttributionOverviewView,
   LiftEmailSuppressionPayload,
   LiftRestrictionResponse,
   ListEmailSuppressionsParams,
@@ -117,7 +119,10 @@ import type {
   PresenceSurface,
   QuestionUpvoteResponseView,
   ReactionKind,
+  ReferralCodeListResponse,
+  ReferralCodeView,
   SessionRenewResponse,
+  UpdateReferralCodePayload,
   SubscriptionPreferenceView,
   SubscriptionsResponse,
   TopicRequestStatus,
@@ -2523,5 +2528,53 @@ export function respondMyRsvpReconfirmation(
       body: { action },
       retryOnTransient: false,
     },
+  );
+}
+
+export function listAdminReferralCodes(params?: {
+  event_id?: string;
+  is_active?: boolean;
+  partner_category?: string;
+  signal?: AbortSignal;
+}): Promise<ReferralCodeListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.event_id) qs.set('event_id', params.event_id);
+  if (typeof params?.is_active === 'boolean') qs.set('is_active', String(params.is_active));
+  if (params?.partner_category) qs.set('partner_category', params.partner_category);
+  const query = qs.toString();
+  return apiFetch<ReferralCodeListResponse>(
+    query ? `/api/v1/admin/referral-codes?${query}` : '/api/v1/admin/referral-codes',
+    { signal: params?.signal },
+  );
+}
+
+export function createAdminReferralCode(
+  payload: CreateReferralCodePayload,
+): Promise<ReferralCodeView> {
+  return apiFetch<ReferralCodeView>('/api/v1/admin/referral-codes', {
+    method: 'POST',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function updateAdminReferralCode(
+  codeId: string,
+  payload: UpdateReferralCodePayload,
+): Promise<ReferralCodeView> {
+  return apiFetch<ReferralCodeView>(`/api/v1/admin/referral-codes/${encodeURIComponent(codeId)}`, {
+    method: 'PATCH',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function getAdminEventAttribution(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<EventAttributionOverviewView> {
+  return apiFetch<EventAttributionOverviewView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/attribution`,
+    { signal },
   );
 }

@@ -644,6 +644,44 @@ pub fn can_manage_lucky_draw(
     )
 }
 
+/// Managing community-wide (global) referral codes (`P2-F05`): active global Admin only.
+#[must_use]
+pub fn can_manage_global_referral_codes(actor: &Actor) -> bool {
+    can_manage_events(actor.role, actor.status)
+}
+
+/// Managing event-scoped referral codes or viewing event-level attribution (`P2-F05`):
+/// active global Admin or active email-verified `co_organizer` assigned to the event
+/// (`check_in_staff` and regular members are denied).
+#[must_use]
+pub fn can_manage_event_referral_codes(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
+/// Viewing event-level discovery/referral attribution breakdown (`P2-F05`).
+#[must_use]
+pub fn can_view_event_attribution(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
 /// Editing own speaker session `recording_url` / `repo_url` (`API-129`): strictly active owner
 /// (`BL-06`), `speaker/approved`, non-draft non-cancelled event (`published | completed`), and
 /// not locked by Admin moderation (`!resources_locked_by_admin`).

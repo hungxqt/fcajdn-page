@@ -53,6 +53,7 @@ pub mod program_agenda_and_slides;
 
 pub mod analytics_and_engagement;
 pub mod announcements;
+pub mod attribution;
 pub mod certificates;
 pub mod co_speakers;
 pub mod data_export_and_reclaim;

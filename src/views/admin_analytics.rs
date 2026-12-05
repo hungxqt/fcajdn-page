@@ -4,6 +4,8 @@ use serde::Serialize;
 use ts_rs::TS;
 use uuid::Uuid;
 
+use crate::views::attribution::AttributionSummaryView;
+
 #[derive(Debug, Clone, Serialize, TS)]
 pub struct AnalyticsKpiSummaryView {
     #[ts(type = "number")]
@@ -94,6 +96,7 @@ pub struct AdminAnalyticsOverviewView {
     pub funnel: AnalyticsFunnelView,
     pub series_breakdown: Vec<AnalyticsSeriesPerformanceView>,
     pub topic_tags_breakdown: Vec<AnalyticsTagPerformanceView>,
+    pub attribution_summary: AttributionSummaryView,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]

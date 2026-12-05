@@ -21,6 +21,10 @@ use event_platform::{
         announcements::{
             AdminAnnouncementView, AnnouncementDeliveryView, ParticipantAnnouncementView,
         },
+        attribution::{
+            AttributionCampaignRowView, AttributionFunnelRowView, AttributionSummaryView,
+            EventAttributionOverviewView, ReferralCodeListResponse, ReferralCodeView,
+        },
         auth::{
             AuthBootstrapResponse, CsrfTokenResponse, LinkedOAuthIdentityView,
             LoginOutcomeResponse, LoginResponse, MessageResponse, OAuthStartResponse,
@@ -565,6 +569,14 @@ fn export_bindings() {
         &mut expected_files,
     );
 
+    // Phase 2 Feature P2-F05: Discovery / Referral Attribution DTOs
+    export_type::<AttributionFunnelRowView>(&cfg, &mut expected_files);
+    export_type::<AttributionCampaignRowView>(&cfg, &mut expected_files);
+    export_type::<AttributionSummaryView>(&cfg, &mut expected_files);
+    export_type::<EventAttributionOverviewView>(&cfg, &mut expected_files);
+    export_type::<ReferralCodeView>(&cfg, &mut expected_files);
+    export_type::<ReferralCodeListResponse>(&cfg, &mut expected_files);
+
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();
     for entry in fs::read_dir(&out_dir).expect("read generated dir") {
@@ -668,6 +680,12 @@ fn export_bindings() {
 
     let attendee_brief = read_gen("AttendeeBrief.ts");
     assert!(attendee_brief.contains("email: string | null"));
+
+    let overview_view = read_gen("AdminAnalyticsOverviewView.ts");
+    assert!(overview_view.contains("attribution_summary: AttributionSummaryView"));
+
+    let export_view = read_gen("PersonalDataExportView.ts");
+    assert!(export_view.contains("attributions: Array<Record<string, unknown>>"));
 
     let _ = out_dir;
 }

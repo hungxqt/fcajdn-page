@@ -4,5 +4,6 @@ import type { AnalyticsFunnelView } from "./AnalyticsFunnelView";
 import type { AnalyticsKpiSummaryView } from "./AnalyticsKpiSummaryView";
 import type { AnalyticsSeriesPerformanceView } from "./AnalyticsSeriesPerformanceView";
 import type { AnalyticsTagPerformanceView } from "./AnalyticsTagPerformanceView";
+import type { AttributionSummaryView } from "./AttributionSummaryView";
 
-export type AdminAnalyticsOverviewView = { kpis: AnalyticsKpiSummaryView, cohorts: Array<AnalyticsCohortPointView>, funnel: AnalyticsFunnelView, series_breakdown: Array<AnalyticsSeriesPerformanceView>, topic_tags_breakdown: Array<AnalyticsTagPerformanceView>, };
+export type AdminAnalyticsOverviewView = { kpis: AnalyticsKpiSummaryView, cohorts: Array<AnalyticsCohortPointView>, funnel: AnalyticsFunnelView, series_breakdown: Array<AnalyticsSeriesPerformanceView>, topic_tags_breakdown: Array<AnalyticsTagPerformanceView>, attribution_summary: AttributionSummaryView, };

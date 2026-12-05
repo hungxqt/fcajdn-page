@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
+import { captureAttributionFromUrl } from '@/lib/attribution';
 import { isAccountPath } from '@/lib/redirect';
 import { useAuth } from '@/context/AuthContext';
 import AdminLayout from './admin/AdminLayout';
@@ -9,8 +10,11 @@ import { SkipLink } from './SkipLink';
 import { TopNav } from './TopNav';
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { isAdmin } = useAuth();
+  useEffect(() => {
+    captureAttributionFromUrl(pathname, search);
+  }, [pathname, search]);
   const isLuckyDrawPresentRoute = /^\/admin\/events\/[^/]+\/lucky-draw\/present$/.test(pathname);
   const inAdminArea = isAdmin && pathname.startsWith('/admin');
   const hasMobileBottomNav =

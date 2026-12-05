@@ -134,6 +134,10 @@ const fn default_lucky_draw_mutate() -> BucketRule {
     BucketRule::new(30, 10)
 }
 
+const fn default_referral_code_mutate() -> BucketRule {
+    BucketRule::new(30, 10)
+}
+
 const fn default_rsvp_reconfirm_ip() -> BucketRule {
     BucketRule::new(30, 10)
 }
@@ -194,6 +198,8 @@ pub struct HttpRateLimitSettings {
     pub step_up_ip: BucketRule,
     #[serde(default = "default_lucky_draw_mutate")]
     pub lucky_draw_mutate: BucketRule,
+    #[serde(default = "default_referral_code_mutate")]
+    pub referral_code_mutate: BucketRule,
     #[serde(default = "default_rsvp_reconfirm_ip")]
     pub rsvp_reconfirm_ip: BucketRule,
     #[serde(default = "default_event_photo_upload")]
@@ -227,6 +233,7 @@ impl Default for HttpRateLimitSettings {
             oauth_callback_ip: default_oauth_callback_ip(),
             step_up_ip: default_step_up_ip(),
             lucky_draw_mutate: default_lucky_draw_mutate(),
+            referral_code_mutate: default_referral_code_mutate(),
             rsvp_reconfirm_ip: default_rsvp_reconfirm_ip(),
             event_photo_upload: default_event_photo_upload(),
             photo_takedown_create: default_photo_takedown_create(),
@@ -269,6 +276,8 @@ impl HttpRateLimitSettings {
         self.oauth_callback_ip.validate("oauth_callback_ip")?;
         self.step_up_ip.validate("step_up_ip")?;
         self.lucky_draw_mutate.validate("lucky_draw_mutate")?;
+        self.referral_code_mutate
+            .validate("referral_code_mutate")?;
         self.rsvp_reconfirm_ip.validate("rsvp_reconfirm_ip")?;
         self.event_photo_upload.validate("event_photo_upload")?;
         self.photo_takedown_create

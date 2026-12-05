@@ -46,10 +46,11 @@ pub enum AuditTargetType {
     TopicRequest,
     LuckyDraw,
     EventPhoto,
+    ReferralCode,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 9] = [
+    pub const ALL: [&'static str; 10] = [
         "user",
         "event",
         "registration",
@@ -59,6 +60,7 @@ impl AuditTargetType {
         "topic_request",
         "lucky_draw",
         "event_photo",
+        "referral_code",
     ];
 
     #[must_use]
@@ -73,6 +75,7 @@ impl AuditTargetType {
             Self::TopicRequest => "topic_request",
             Self::LuckyDraw => "lucky_draw",
             Self::EventPhoto => "event_photo",
+            Self::ReferralCode => "referral_code",
         }
     }
 }
@@ -91,6 +94,7 @@ impl FromStr for AuditTargetType {
             "topic_request" => Ok(Self::TopicRequest),
             "lucky_draw" => Ok(Self::LuckyDraw),
             "event_photo" => Ok(Self::EventPhoto),
+            "referral_code" => Ok(Self::ReferralCode),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -137,10 +141,13 @@ pub enum AuditAction {
     EventPhotoRetired,
     EventPhotoAlbumUpdated,
     EventPhotoTakedownResolved,
+    ReferralCodeCreated,
+    ReferralCodeUpdated,
+    ReferralCodeDeactivated,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 39] = [
+    pub const ALL: [&'static str; 42] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -180,6 +187,9 @@ impl AuditAction {
         "event_photo.retired",
         "event_photo.album_updated",
         "event_photo.takedown_resolved",
+        "referral_code.created",
+        "referral_code.updated",
+        "referral_code.deactivated",
     ];
 
     #[must_use]
@@ -226,6 +236,9 @@ impl AuditAction {
             Self::EventPhotoRetired => "event_photo.retired",
             Self::EventPhotoAlbumUpdated => "event_photo.album_updated",
             Self::EventPhotoTakedownResolved => "event_photo.takedown_resolved",
+            Self::ReferralCodeCreated => "referral_code.created",
+            Self::ReferralCodeUpdated => "referral_code.updated",
+            Self::ReferralCodeDeactivated => "referral_code.deactivated",
         }
     }
 
@@ -269,6 +282,9 @@ impl AuditAction {
             | Self::EventPhotoRetired
             | Self::EventPhotoAlbumUpdated
             | Self::EventPhotoTakedownResolved => AuditTargetType::EventPhoto,
+            Self::ReferralCodeCreated
+            | Self::ReferralCodeUpdated
+            | Self::ReferralCodeDeactivated => AuditTargetType::ReferralCode,
         }
     }
 }
@@ -329,6 +345,9 @@ impl FromStr for AuditAction {
             "event_photo.retired" => Ok(Self::EventPhotoRetired),
             "event_photo.album_updated" => Ok(Self::EventPhotoAlbumUpdated),
             "event_photo.takedown_resolved" => Ok(Self::EventPhotoTakedownResolved),
+            "referral_code.created" => Ok(Self::ReferralCodeCreated),
+            "referral_code.updated" => Ok(Self::ReferralCodeUpdated),
+            "referral_code.deactivated" => Ok(Self::ReferralCodeDeactivated),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -553,6 +572,24 @@ pub enum AuditPayload {
         event_id: Uuid,
         decision: &'static str,
     },
+    ReferralCodeCreated {
+        code_id: Uuid,
+        code: String,
+        event_id: Option<Uuid>,
+        partner_category: String,
+    },
+    ReferralCodeUpdated {
+        code_id: Uuid,
+        code: String,
+        event_id: Option<Uuid>,
+        partner_category: String,
+        is_active: bool,
+    },
+    ReferralCodeDeactivated {
+        code_id: Uuid,
+        code: String,
+        event_id: Option<Uuid>,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -650,6 +687,9 @@ impl AuditPayload {
             Self::EventPhotoRetired { .. } => AuditAction::EventPhotoRetired,
             Self::EventPhotoAlbumUpdated { .. } => AuditAction::EventPhotoAlbumUpdated,
             Self::EventPhotoTakedownResolved { .. } => AuditAction::EventPhotoTakedownResolved,
+            Self::ReferralCodeCreated { .. } => AuditAction::ReferralCodeCreated,
+            Self::ReferralCodeUpdated { .. } => AuditAction::ReferralCodeUpdated,
+            Self::ReferralCodeDeactivated { .. } => AuditAction::ReferralCodeDeactivated,
         }
     }
 
@@ -1127,6 +1167,39 @@ impl AuditPayload {
                 "event_id": event_id,
                 "decision": decision,
             }),
+            Self::ReferralCodeCreated {
+                code_id,
+                code,
+                event_id,
+                partner_category,
+            } => json!({
+                "code_id": code_id.to_string(),
+                "code": code,
+                "event_id": event_id.map(|id| id.to_string()),
+                "partner_category": partner_category,
+            }),
+            Self::ReferralCodeUpdated {
+                code_id,
+                code,
+                event_id,
+                partner_category,
+                is_active,
+            } => json!({
+                "code_id": code_id.to_string(),
+                "code": code,
+                "event_id": event_id.map(|id| id.to_string()),
+                "partner_category": partner_category,
+                "is_active": is_active,
+            }),
+            Self::ReferralCodeDeactivated {
+                code_id,
+                code,
+                event_id,
+            } => json!({
+                "code_id": code_id.to_string(),
+                "code": code,
+                "event_id": event_id.map(|id| id.to_string()),
+            }),
         }
     }
 }
@@ -1474,6 +1547,24 @@ mod tests {
                 ticket_invalidated: true,
                 deadline_hours: 12,
             },
+            AuditPayload::ReferralCodeCreated {
+                code_id: audit_pid,
+                code: "dut-aws-club".to_string(),
+                event_id: Some(event_pid),
+                partner_category: "university".to_string(),
+            },
+            AuditPayload::ReferralCodeUpdated {
+                code_id: audit_pid,
+                code: "dut-aws-club".to_string(),
+                event_id: Some(event_pid),
+                partner_category: "ambassador".to_string(),
+                is_active: true,
+            },
+            AuditPayload::ReferralCodeDeactivated {
+                code_id: audit_pid,
+                code: "dut-aws-club".to_string(),
+                event_id: None,
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -1545,6 +1636,9 @@ mod tests {
             ("event_photo.retired", AuditTargetType::EventPhoto),
             ("event_photo.album_updated", AuditTargetType::EventPhoto),
             ("event_photo.takedown_resolved", AuditTargetType::EventPhoto),
+            ("referral_code.created", AuditTargetType::ReferralCode),
+            ("referral_code.updated", AuditTargetType::ReferralCode),
+            ("referral_code.deactivated", AuditTargetType::ReferralCode),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -1565,7 +1659,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 39);
+        assert_eq!(AuditAction::ALL.len(), 42);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

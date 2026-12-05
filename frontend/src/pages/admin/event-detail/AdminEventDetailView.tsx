@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { useId, useRef } from "react";
 import { ScrollText } from "lucide-react";
 import { AdminPage } from "../../../components/admin/AdminPage";
+import { AdminEventAttributionTab } from "../../../components/admin/AdminEventAttributionTab";
 import { AdminEventAttendeesTab } from "../../../components/admin/AdminEventAttendeesTab";
 import { AdminEventAgendaTab } from "../../../components/admin/AdminEventAgendaTab";
 import { AdminEventHeaderStats } from "../../../components/admin/AdminEventHeaderStats";
@@ -100,7 +101,7 @@ export function AdminEventDetailView({
     ["feedback", "Feedback"],
     ["recap", "Recap & recording"],
     ...(model.user?.role === "admin" || event.viewer?.staff_role === "co_organizer"
-      ? ([["photos", "Photos"] as const])
+      ? ([["photos", "Photos"], ["attribution", "Attribution"]] as const)
       : []),
     ["live", "Live Q&A & map"],
     ["lucky-draw", "Lucky Draw"],
@@ -336,6 +337,14 @@ export function AdminEventDetailView({
         {activeTab === "photos" &&
         (model.user?.role === "admin" || event.viewer?.staff_role === "co_organizer") ? (
           <AdminEventPhotosTab key={event.id} event={event} />
+        ) : null}
+        {activeTab === "attribution" &&
+        (model.user?.role === "admin" || event.viewer?.staff_role === "co_organizer") ? (
+          <AdminEventAttributionTab
+            key={event.id}
+            event={event}
+            isGlobalAdmin={model.user?.role === "admin"}
+          />
         ) : null}
         {activeTab === "live" ? (
           <AdminEventLiveOpsTab

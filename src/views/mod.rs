@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod admin_analytics;
 pub mod announcements;
+pub mod attribution;
 pub mod auth;
 pub mod badges;
 pub mod certificates;

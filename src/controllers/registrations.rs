@@ -41,6 +41,9 @@ pub struct ApplyRegistrationParams {
     pub reason: String,
     #[serde(default)]
     pub answers: Vec<crate::models::attendee_application_answers::IntakeAnswerInput>,
+    #[serde(default)]
+    #[validate(nested)]
+    pub attribution: Option<crate::views::attribution::RegistrationAttributionInput>,
 }
 
 /// Optional body of `POST /me/registrations/{registration_id}/cancel` (API-20).
@@ -104,12 +107,13 @@ async fn register(
     {
         return Ok(resp);
     }
-    let (registration, application, event) = registrations::apply_with_answers(
+    let (registration, application, event) = registrations::apply_with_answers_and_attribution(
         &ctx,
         &current.actor,
         &event_id,
         &params.reason,
         &params.answers,
+        params.attribution.as_ref(),
     )
     .await?;
     let answers =

@@ -368,6 +368,14 @@ pub async fn overview(
         })
         .collect();
 
+    let attribution_summary = crate::services::attribution::load_attribution_summary_scoped(
+        &ctx.db,
+        Some(months),
+        series_id_filter,
+        None,
+    )
+    .await?;
+
     Ok(AdminAnalyticsOverviewView {
         kpis: AnalyticsKpiSummaryView {
             total_events: kpi.total_events,
@@ -394,6 +402,7 @@ pub async fn overview(
         },
         series_breakdown,
         topic_tags_breakdown,
+        attribution_summary,
     })
 }
 
@@ -516,6 +525,51 @@ pub async fn overview_csv(
                 t.events_count.to_string(),
                 t.total_registered.to_string(),
                 t.total_checked_in.to_string(),
+                "".into(),
+            ],
+        );
+    }
+
+    for row in &report.attribution_summary.by_channel {
+        push_row(
+            &mut csv,
+            &[
+                "attribution_channel".into(),
+                row.source_channel.clone(),
+                row.applied_count.to_string(),
+                row.confirmed_count.to_string(),
+                row.checked_in_count.to_string(),
+                format!(
+                    "{:.1}% / {:.1}%",
+                    row.confirm_rate_pct, row.show_up_rate_pct
+                ),
+            ],
+        );
+    }
+
+    for row in &report.attribution_summary.top_sources {
+        push_row(
+            &mut csv,
+            &[
+                "attribution_source".into(),
+                row.source_key.clone(),
+                row.applied_count.to_string(),
+                row.confirmed_count.to_string(),
+                row.checked_in_count.to_string(),
+                row.source_channel.clone(),
+            ],
+        );
+    }
+
+    for row in &report.attribution_summary.top_campaigns {
+        push_row(
+            &mut csv,
+            &[
+                "attribution_campaign".into(),
+                format!("{}:{}", row.utm_source, row.utm_campaign),
+                row.applied_count.to_string(),
+                row.confirmed_count.to_string(),
+                row.checked_in_count.to_string(),
                 "".into(),
             ],
         );

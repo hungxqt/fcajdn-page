@@ -15,6 +15,7 @@ pub use super::email_ownership_policy_audits::Entity as EmailOwnershipPolicyAudi
 pub use super::email_suppressions::Entity as EmailSuppressions;
 pub use super::event_agenda_items::Entity as EventAgendaItems;
 pub use super::event_announcements::Entity as EventAnnouncements;
+pub use super::event_attributions::Entity as EventAttributions;
 pub use super::event_banners::Entity as EventBanners;
 pub use super::event_certificates::Entity as EventCertificates;
 pub use super::event_check_ins::Entity as EventCheckIns;
@@ -40,6 +41,7 @@ pub use super::http_rate_limits::Entity as HttpRateLimits;
 pub use super::notification_preferences::Entity as NotificationPreferences;
 pub use super::oauth_transactions::Entity as OauthTransactions;
 pub use super::outbox_events::Entity as OutboxEvents;
+pub use super::referral_codes::Entity as ReferralCodes;
 pub use super::smtp_rate_limits::Entity as SmtpRateLimits;
 pub use super::speaker_applications::Entity as SpeakerApplications;
 pub use super::speaker_profiles::Entity as SpeakerProfiles;

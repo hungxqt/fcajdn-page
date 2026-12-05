@@ -4,6 +4,7 @@ pub mod tc_mig_agenda_sharing;
 pub mod tc_mig_auth_resilience;
 pub mod tc_mig_curated_phase1;
 pub mod tc_mig_curated_phase2;
+pub mod tc_mig_discovery_attribution;
 pub mod tc_mig_event_photo_gallery;
 pub mod tc_mig_feedback;
 pub mod tc_mig_google_oidc;

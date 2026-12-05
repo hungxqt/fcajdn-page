@@ -141,6 +141,7 @@ impl Hooks for App {
             .add_route(controllers::event_qa::public_routes())
             .add_route(controllers::event_qa::admin_routes())
             .add_route(controllers::admin_analytics::routes())
+            .add_route(controllers::attribution::routes())
             .add_route(controllers::badges::routes())
             .add_route(controllers::live_interaction::routes())
             .add_route(controllers::venue_maps::public_routes())
@@ -334,6 +335,18 @@ impl Hooks for App {
             &ctx.db,
             "event_lucky_draw_prizes",
             crate::models::_entities::event_lucky_draw_prizes::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_attributions",
+            crate::models::_entities::event_attributions::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "referral_codes",
+            crate::models::_entities::referral_codes::Entity,
         )
         .await?;
         truncate_table(&ctx.db, event_check_ins::Entity).await?;
