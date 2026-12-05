@@ -42,6 +42,7 @@ function makeAdminUser(): UserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    technical_interests: [],
     profile: {
       occupation_status: null,
       school_name: null,
@@ -82,6 +83,7 @@ function makeUnprovenMember(overrides: Partial<UserView> = {}): UserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    technical_interests: [],
     profile: {
       occupation_status: null,
       school_name: null,

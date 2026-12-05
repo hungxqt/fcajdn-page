@@ -78,6 +78,8 @@ pub struct UpdateMeParams {
     pub linkedin_url: Option<Option<String>>,
     #[serde(default, deserialize_with = "single_line_double_option")]
     pub facebook_url: Option<Option<String>>,
+    #[serde(default)]
+    pub technical_interests: Option<Vec<String>>,
 }
 
 #[derive(Validate)]
@@ -292,6 +294,7 @@ async fn update(
             github_url: params.github_url,
             website_url: params.website_url,
         },
+        params.technical_interests,
     )
     .await?;
     let avatar = user_avatars::Model::find_active_for_user(&ctx.db, user.id).await?;

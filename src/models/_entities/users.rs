@@ -70,6 +70,7 @@ pub struct Model {
     pub mfa_challenge_binding_hash: Option<String>,
     pub mfa_challenge_oauth_identity_id: Option<i64>,
     pub mfa_challenge_token_version: Option<i32>,
+    pub technical_interests: Vec<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -94,6 +95,8 @@ pub enum Relation {
     EventBanners,
     #[sea_orm(has_many = "super::event_certificates::Entity")]
     EventCertificates,
+    #[sea_orm(has_many = "super::event_directory_opt_ins::Entity")]
+    EventDirectoryOptIns,
     #[sea_orm(has_many = "super::event_feedbacks::Entity")]
     EventFeedbacks,
     #[sea_orm(has_many = "super::event_participations::Entity")]
@@ -361,6 +364,12 @@ impl Related<super::user_ui_hint_dismissals::Entity> for Entity {
 impl Related<super::webauthn_challenges::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::WebauthnChallenges.def()
+    }
+}
+
+impl Related<super::event_directory_opt_ins::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventDirectoryOptIns.def()
     }
 }
 

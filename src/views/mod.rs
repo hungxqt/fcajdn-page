@@ -17,6 +17,7 @@ pub mod feedback;
 pub mod intake_questions;
 pub mod live_interaction;
 pub mod lucky_draw;
+pub mod networking_directory;
 pub mod notifications;
 pub mod recaps;
 pub mod registrations;

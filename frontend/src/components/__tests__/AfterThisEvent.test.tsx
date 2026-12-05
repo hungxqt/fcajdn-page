@@ -48,6 +48,7 @@ function buildUser(overrides: Partial<UserView> = {}): UserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    technical_interests: [],
     profile: {
       occupation_status: 'working',
       school_name: null,
@@ -106,6 +107,7 @@ function buildCompletedEvent(overrides: Partial<EventView> = {}): EventView {
     topic_tags: ['cloud', 'rust'],
     qa_enabled: true,
     qa_require_check_in: true,
+    networking_directory_enabled: true,
     intake_questions: [],
     created_at: relativeIso(-30),
     updated_at: relativeIso(-1),

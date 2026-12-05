@@ -29,6 +29,7 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    technical_interests: [],
     profile: {
       occupation_status: null,
       school_name: null,
@@ -236,7 +237,13 @@ describe('applicant profile lives in the account settings page', () => {
     fireEvent.click(changePhoto);
     expect(openPicker).toHaveBeenCalledOnce();
     const headings = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
-    expect(headings).toEqual(['Profile photo', 'Display name', 'Applicant profile', 'Default speaker profile']);
+    expect(headings).toEqual([
+      'Profile photo',
+      'Display name',
+      'Technical interests',
+      'Applicant profile',
+      'Default speaker profile',
+    ]);
     const shortcuts = within(screen.getByRole('navigation', { name: 'On this page' }));
     fireEvent.click(shortcuts.getByRole('link', { name: 'Speaker profile' }));
     expect(screen.getByRole('heading', { name: 'Default speaker profile' })).toHaveFocus();

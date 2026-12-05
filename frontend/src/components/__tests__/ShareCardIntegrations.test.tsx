@@ -39,6 +39,7 @@ function buildUser(): UserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    technical_interests: [],
     profile: {
       occupation_status: 'working',
       school_name: null,
@@ -246,6 +247,7 @@ describe('Share cards UI integrations across Certificate, After-This-Event, and 
       topic_tags: ['cloud'],
       qa_enabled: true,
       qa_require_check_in: true,
+      networking_directory_enabled: true,
       intake_questions: [],
       created_at: '2026-10-01T00:00:00Z',
       updated_at: '2026-10-10T06:00:00Z',

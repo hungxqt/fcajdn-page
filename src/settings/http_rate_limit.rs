@@ -146,6 +146,14 @@ const fn default_photo_takedown_create() -> BucketRule {
     BucketRule::new(1, 5)
 }
 
+const fn default_directory_browse() -> BucketRule {
+    BucketRule::new(30, 15)
+}
+
+const fn default_directory_consent() -> BucketRule {
+    BucketRule::new(20, 10)
+}
+
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -200,6 +208,10 @@ pub struct HttpRateLimitSettings {
     pub event_photo_upload: BucketRule,
     #[serde(default = "default_photo_takedown_create")]
     pub photo_takedown_create: BucketRule,
+    #[serde(default = "default_directory_browse")]
+    pub directory_browse: BucketRule,
+    #[serde(default = "default_directory_consent")]
+    pub directory_consent: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -230,6 +242,8 @@ impl Default for HttpRateLimitSettings {
             rsvp_reconfirm_ip: default_rsvp_reconfirm_ip(),
             event_photo_upload: default_event_photo_upload(),
             photo_takedown_create: default_photo_takedown_create(),
+            directory_browse: default_directory_browse(),
+            directory_consent: default_directory_consent(),
         }
     }
 }
@@ -273,6 +287,8 @@ impl HttpRateLimitSettings {
         self.event_photo_upload.validate("event_photo_upload")?;
         self.photo_takedown_create
             .validate("photo_takedown_create")?;
+        self.directory_browse.validate("directory_browse")?;
+        self.directory_consent.validate("directory_consent")?;
         Ok(())
     }
 }

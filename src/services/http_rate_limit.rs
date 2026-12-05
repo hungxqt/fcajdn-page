@@ -59,6 +59,8 @@ pub enum RateLimitScope {
     RsvpReconfirmIp,
     EventPhotoUpload,
     PhotoTakedownCreate,
+    DirectoryBrowse,
+    DirectoryConsent,
 }
 
 impl RateLimitScope {
@@ -91,6 +93,8 @@ impl RateLimitScope {
             Self::RsvpReconfirmIp => "rsvp_reconfirm_ip",
             Self::EventPhotoUpload => "event_photo_upload",
             Self::PhotoTakedownCreate => "photo_takedown_create",
+            Self::DirectoryBrowse => "directory_browse",
+            Self::DirectoryConsent => "directory_consent",
         }
     }
 
@@ -122,6 +126,8 @@ impl RateLimitScope {
             Self::RsvpReconfirmIp => settings.rsvp_reconfirm_ip,
             Self::EventPhotoUpload => settings.event_photo_upload,
             Self::PhotoTakedownCreate => settings.photo_takedown_create,
+            Self::DirectoryBrowse => settings.directory_browse,
+            Self::DirectoryConsent => settings.directory_consent,
         }
     }
 }

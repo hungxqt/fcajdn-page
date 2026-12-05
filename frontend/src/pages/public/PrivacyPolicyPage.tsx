@@ -121,6 +121,13 @@ export function PrivacyPolicyPage() {
                 only public event schedules and explicitly opted-in/approved speaker profiles.
               </li>
               <li>
+                <strong>Opt-In Attendee Networking Directory:</strong> Event networking directory visibility is
+                disabled by default for each event (<code className="font-mono">opted_in = false</code>). Only
+                confirmed participants who explicitly opt in appear in an event’s directory, which never exposes
+                email addresses, Facebook links, or personal notes outside that event. Members can adjust shared
+                links or withdraw visibility immediately at any time.
+              </li>
+              <li>
                 <strong>Self-Service Export &amp; Unlinking:</strong> Signed-in members can export a complete
                 machine-readable JSON copy of their personal data, unlink Google Sign-In, manage passkeys,
                 configure a password, or change email preferences from{' '}

@@ -71,6 +71,10 @@ pub enum AppError {
     QaDisabled,
     /// 403 `qa_check_in_required` (`Finding 32`).
     QaCheckInRequired,
+    /// 403 `directory_ineligible` (`P2-F02`).
+    DirectoryIneligible,
+    /// 403 `directory_disabled` (`P2-F02`).
+    DirectoryDisabled,
     /// 404 `not_found`.
     NotFound,
     /// 404 `avatar_unavailable`. Active avatar row exists, but object is missing in storage.
@@ -411,7 +415,9 @@ impl AppError {
             | Self::AttendanceRequiredForFeedback
             | Self::AnnouncementIneligible
             | Self::QaDisabled
-            | Self::QaCheckInRequired => StatusCode::FORBIDDEN,
+            | Self::QaCheckInRequired
+            | Self::DirectoryIneligible
+            | Self::DirectoryDisabled => StatusCode::FORBIDDEN,
             Self::NotFound
             | Self::AvatarUnavailable
             | Self::TicketNotFound
@@ -572,6 +578,8 @@ impl AppError {
             Self::AnnouncementIneligible => "announcement_ineligible",
             Self::QaDisabled => "qa_disabled",
             Self::QaCheckInRequired => "qa_check_in_required",
+            Self::DirectoryIneligible => "directory_ineligible",
+            Self::DirectoryDisabled => "directory_disabled",
             Self::NotFound => "not_found",
             Self::AvatarUnavailable => "avatar_unavailable",
             Self::TicketNotFound => "ticket_not_found",
@@ -1731,6 +1739,33 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "reason",
             "length",
             "Forfeit reason must not exceed 200 characters.",
+        )
+    }),
+    ("23505", "uq_event_directory_opt_ins_pid", || {
+        AppError::Internal("duplicate event_directory_opt_ins pid".into())
+    }),
+    ("23505", "uq_event_directory_opt_ins_event_user", || {
+        AppError::Internal("duplicate event_directory_opt_ins event_user".into())
+    }),
+    ("23514", "ck_users_technical_interests_len", || {
+        AppError::validation(
+            "technical_interests",
+            "too_many_tags",
+            "You can specify at most 8 tags.",
+        )
+    }),
+    ("23514", "ck_event_directory_opt_ins_tags_len", || {
+        AppError::validation(
+            "focus_tags",
+            "too_many_tags",
+            "You can specify at most 8 tags.",
+        )
+    }),
+    ("23514", "ck_event_directory_opt_ins_note", || {
+        AppError::validation(
+            "networking_note",
+            "length",
+            "Networking note must be between 1 and 140 characters.",
         )
     }),
 ];

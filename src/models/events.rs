@@ -944,6 +944,7 @@ impl Model {
                 self.rsvp_reconfirmation_auto_release_enabled
             ),
             rsvp_reconfirmation_deadline_hours: Set(self.rsvp_reconfirmation_deadline_hours),
+            networking_directory_enabled: Set(self.networking_directory_enabled),
             created_by: Set(actor_id),
             status: Set("draft".to_string()),
             ..Default::default()

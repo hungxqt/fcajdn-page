@@ -62,6 +62,7 @@ pub mod event_staff;
 pub mod http_rate_limits;
 pub mod intake_questions;
 pub mod metrics;
+pub mod networking_directory;
 pub mod seo;
 pub mod series_and_feeds;
 pub mod sessions_and_passkeys;

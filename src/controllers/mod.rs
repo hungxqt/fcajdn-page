@@ -23,6 +23,7 @@ pub mod events;
 pub mod live_interaction;
 pub mod me;
 pub mod metrics;
+pub mod networking_directory;
 pub mod notification_preferences;
 pub mod oauth;
 pub mod passkeys;

@@ -798,6 +798,45 @@ pub fn can_request_photo_takedown(
     actor_email_verified && (is_eligible_participant || staff_role.is_some())
 }
 
+/// Accessing an event's Attendee Networking Directory (browse, view member details, scoped avatars):
+/// caller must be `Active`, the event must be published/completed (never `Draft` or `Cancelled`) with
+/// `directory_enabled == true`, and the caller must be a confirmed participant (`attendee/registered`,
+/// `speaker/approved`, or `co_speaker/approved`), active global `Admin`, or active verified event staff
+/// (`check_in_staff` / `co_organizer`).
+#[must_use]
+pub fn can_access_event_directory(
+    actor: &Actor,
+    actor_email_verified: bool,
+    event_status: EventStatus,
+    directory_enabled: bool,
+    is_confirmed_participant: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    if actor.status != AccountStatus::Active
+        || matches!(event_status, EventStatus::Draft | EventStatus::Cancelled)
+        || !directory_enabled
+    {
+        return false;
+    }
+    if actor.role == Role::Admin {
+        return true;
+    }
+    is_confirmed_participant
+        || can_access_event_as_staff(
+            actor,
+            actor_email_verified,
+            staff_role,
+            EventStaffRole::CheckInStaff,
+        )
+}
+
+/// Opting into or appearing inside an event's Attendee Networking Directory requires an `Active`
+/// account and confirmed participant status on the event.
+#[must_use]
+pub fn can_participate_in_event_directory(actor: &Actor, is_confirmed_participant: bool) -> bool {
+    actor.status == AccountStatus::Active && is_confirmed_participant
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2068,5 +2107,62 @@ mod tests {
             PhotoStatus::Active,
             false
         ));
+    }
+
+    #[test]
+    fn directory_access_truth_table() {
+        let user = actor(10, Role::User, AccountStatus::Active);
+        let suspended = actor(11, Role::User, AccountStatus::Suspended);
+        let deactivated = actor(12, Role::User, AccountStatus::Deactivated);
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+
+        for status in [EventStatus::Published, EventStatus::Completed] {
+            assert!(can_access_event_directory(&user, false, status, true, true, None));
+            assert!(!can_access_event_directory(&user, true, status, true, false, None));
+            assert!(can_access_event_directory(
+                &user,
+                true,
+                status,
+                true,
+                false,
+                Some(EventStaffRole::CheckInStaff)
+            ));
+            assert!(!can_access_event_directory(
+                &user,
+                false,
+                status,
+                true,
+                false,
+                Some(EventStaffRole::CoOrganizer)
+            ));
+            assert!(can_access_event_directory(&admin, false, status, true, false, None));
+            assert!(!can_access_event_directory(&user, true, status, false, true, None));
+            assert!(!can_access_event_directory(&admin, true, status, false, true, None));
+        }
+
+        for blocked_status in [EventStatus::Draft, EventStatus::Cancelled] {
+            assert!(!can_access_event_directory(&user, true, blocked_status, true, true, None));
+            assert!(!can_access_event_directory(&admin, true, blocked_status, true, true, None));
+        }
+
+        assert!(!can_access_event_directory(
+            &suspended,
+            true,
+            EventStatus::Published,
+            true,
+            true,
+            None
+        ));
+        assert!(!can_access_event_directory(
+            &deactivated,
+            true,
+            EventStatus::Published,
+            true,
+            true,
+            None
+        ));
+        assert!(can_participate_in_event_directory(&user, true));
+        assert!(!can_participate_in_event_directory(&user, false));
+        assert!(!can_participate_in_event_directory(&suspended, true));
     }
 }

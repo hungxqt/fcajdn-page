@@ -7,6 +7,7 @@ pub mod tc_mig_curated_phase2;
 pub mod tc_mig_event_photo_gallery;
 pub mod tc_mig_feedback;
 pub mod tc_mig_google_oidc;
+pub mod tc_mig_networking_directory;
 pub mod tc_mig_post_event_followup;
 pub mod tc_mig_rsvp_reconfirmation;
 mod tc_mig_unified_reject_revoke;

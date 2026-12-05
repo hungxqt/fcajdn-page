@@ -82,6 +82,11 @@ import type {
   UpdateEventRecapPayload,
   UpdateMeProfilePayload,
   UpdateSpeakerResourcesPayload,
+  DirectoryConsentView,
+  DirectoryListResponse,
+  DirectoryQueryParams,
+  TagSuggestionsResponse,
+  UpsertDirectoryConsentPayload,
   UserNotificationListResponse,
   UserView,
   AcceptCoSpeakerPayload,
@@ -2524,4 +2529,64 @@ export function respondMyRsvpReconfirmation(
       retryOnTransient: false,
     },
   );
+}
+
+export function getEventDirectory(
+  eventId: string,
+  params?: DirectoryQueryParams,
+  signal?: AbortSignal,
+): Promise<DirectoryListResponse> {
+  const query: Record<string, string | number | undefined> = {
+    q: params?.q?.trim() || undefined,
+    role: params?.role && params.role !== 'all' ? params.role : undefined,
+    experience: params?.experience && params.experience !== 'all' ? params.experience : undefined,
+    occupation: params?.occupation && params.occupation !== 'all' ? params.occupation : undefined,
+    tag: params?.tag?.trim() || undefined,
+    page: params?.page,
+    per_page: params?.per_page,
+  };
+  return apiFetch<DirectoryListResponse>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/directory`,
+    { query, signal },
+  );
+}
+
+export function getMyDirectoryConsent(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<DirectoryConsentView> {
+  return apiFetch<DirectoryConsentView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/directory/me`,
+    { signal },
+  );
+}
+
+export function upsertMyDirectoryConsent(
+  eventId: string,
+  payload: UpsertDirectoryConsentPayload,
+): Promise<DirectoryConsentView> {
+  return apiFetch<DirectoryConsentView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/directory/me`,
+    {
+      method: 'PUT',
+      body: payload,
+      retryOnTransient: false,
+    },
+  );
+}
+
+export function withdrawMyDirectoryConsent(
+  eventId: string,
+): Promise<DirectoryConsentView> {
+  return apiFetch<DirectoryConsentView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/directory/me`,
+    {
+      method: 'DELETE',
+      retryOnTransient: false,
+    },
+  );
+}
+
+export function getTagSuggestions(signal?: AbortSignal): Promise<TagSuggestionsResponse> {
+  return apiFetch<TagSuggestionsResponse>('/api/v1/tags/suggestions', { signal });
 }
