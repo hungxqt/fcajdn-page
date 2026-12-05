@@ -162,6 +162,7 @@ impl Hooks for App {
             .add_route(controllers::passkeys::me_routes())
             .add_route(controllers::avatars::routes(ctx))
             .add_route(controllers::brand::routes())
+            .add_route(controllers::networking_directory::routes())
             .add_route(api_fallback_routes())
     }
 
@@ -357,6 +358,12 @@ impl Hooks for App {
             &ctx.db,
             "event_participation_restrictions",
             event_participation_restrictions::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_directory_opt_ins",
+            crate::models::_entities::event_directory_opt_ins::Entity,
         )
         .await?;
         truncate_table(&ctx.db, event_participations::Entity).await?;

@@ -258,6 +258,7 @@ pub struct UserView {
     pub github_url: Option<String>,
     pub linkedin_url: Option<String>,
     pub website_url: Option<String>,
+    pub technical_interests: Vec<String>,
     #[serde(default)]
     pub profile: ProfileView,
 }
@@ -312,6 +313,7 @@ impl UserView {
             github_url: user.github_url.clone(),
             linkedin_url: user.linkedin_url.clone(),
             website_url: user.website_url.clone(),
+            technical_interests: user.technical_interests.clone(),
             profile: ProfileView::from_user(user),
         }
     }

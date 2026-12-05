@@ -417,6 +417,7 @@ export interface UpdateMeProfilePayload {
   github_url?: string | null;
   linkedin_url?: string | null;
   website_url?: string | null;
+  technical_interests?: string[];
 }
 
 export interface CloneEventPayload {
@@ -504,6 +505,7 @@ export interface EventMutationPayload {
   topic_tags?: string[];
   qa_enabled?: boolean;
   qa_require_check_in?: boolean;
+  networking_directory_enabled?: boolean;
   rsvp_reconfirmation_enabled?: boolean;
   rsvp_reconfirmation_lead_hours?: number | null;
   rsvp_reconfirmation_auto_release_enabled?: boolean;
@@ -930,4 +932,23 @@ export interface UpsertVenueMapPayload {
   width: number;
   height: number;
   zones: VenueMapZone[];
+}
+
+export interface UpsertDirectoryConsentPayload {
+  opted_in: boolean;
+  show_linkedin: boolean;
+  show_github: boolean;
+  focus_tags: string[];
+  networking_note?: string | null;
+  save_tags_to_profile?: boolean;
+}
+
+export interface DirectoryQueryParams {
+  q?: string;
+  role?: string;
+  experience?: string;
+  occupation?: string;
+  tag?: string;
+  page?: number;
+  per_page?: number;
 }

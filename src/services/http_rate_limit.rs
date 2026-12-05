@@ -61,6 +61,8 @@ pub enum RateLimitScope {
     PhotoTakedownCreate,
     FeedbackDigestExport,
     LabChecklistToggle,
+    DirectoryBrowse,
+    DirectoryConsent,
 }
 
 impl RateLimitScope {
@@ -95,6 +97,8 @@ impl RateLimitScope {
             Self::PhotoTakedownCreate => "photo_takedown_create",
             Self::FeedbackDigestExport => "feedback_digest_export",
             Self::LabChecklistToggle => "lab_checklist_toggle",
+            Self::DirectoryBrowse => "directory_browse",
+            Self::DirectoryConsent => "directory_consent",
         }
     }
 
@@ -128,6 +132,8 @@ impl RateLimitScope {
             Self::PhotoTakedownCreate => settings.photo_takedown_create,
             Self::FeedbackDigestExport => settings.feedback_digest_export,
             Self::LabChecklistToggle => settings.lab_checklist_toggle,
+            Self::DirectoryBrowse => settings.directory_browse,
+            Self::DirectoryConsent => settings.directory_consent,
         }
     }
 }

@@ -30,6 +30,10 @@ const EventDetailPage = lazyNamed(
   () => import('./pages/public/EventDetailPage'),
   'EventDetailPage',
 );
+const EventDirectoryPage = lazyNamed(
+  () => import('./pages/events/EventDirectoryPage'),
+  'EventDirectoryPage',
+);
 const SpeakerPortfolioPage = lazyNamed(
   () => import('./pages/public/SpeakerPortfolioPage'),
   'SpeakerPortfolioPage',
@@ -291,6 +295,7 @@ const pageRoutes: RouteObject[] = [
       { path: '/me/email-change', element: <RequireAuth><EmailChangeConfirmPage /></RequireAuth> },
       { path: LEGACY_ACCOUNT_PATH, element: <AccountRoute /> },
       { path: '/events/:eventId/apply', element: <RequireAuth><ApplyToSpeakPage /></RequireAuth> },
+      { path: '/events/:eventId/directory', element: <RequireAuth><EventDirectoryPage /></RequireAuth> },
       { path: '/me/events/:eventId', element: <RequireAuth><EventParticipationView /></RequireAuth> },
       { path: '/me/participations', element: <RequireAuth><LegacyParticipationsRedirect /></RequireAuth> },
       { path: '/me/registrations', element: <RequireAuth><LegacyParticipationsRedirect /></RequireAuth> },

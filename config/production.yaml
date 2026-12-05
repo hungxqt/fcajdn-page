@@ -405,6 +405,12 @@ settings:
     lab_checklist_toggle:
       per_minute: 60
       burst: 20
+    directory_browse:
+      per_minute: 30
+      burst: 15
+    directory_consent:
+      per_minute: 20
+      burst: 10
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:

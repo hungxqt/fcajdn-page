@@ -33,6 +33,7 @@ pub mod live_interaction;
 pub mod lucky_draw;
 pub mod metrics;
 pub mod moderation;
+pub mod networking_directory;
 pub mod notification_preferences;
 pub mod oidc;
 pub mod ops;

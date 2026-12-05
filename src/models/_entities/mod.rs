@@ -20,6 +20,7 @@ pub mod event_announcements;
 pub mod event_banners;
 pub mod event_certificates;
 pub mod event_check_ins;
+pub mod event_directory_opt_ins;
 pub mod event_feedbacks;
 pub mod event_intake_questions;
 pub mod event_lab_checklist_items;

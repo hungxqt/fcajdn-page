@@ -128,6 +128,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
   const [topicTagsRaw, setTopicTagsRaw] = useState("");
   const [qaEnabled, setQaEnabled] = useState(true);
   const [qaRequireCheckIn, setQaRequireCheckIn] = useState(false);
+  const [networkingDirectoryEnabled, setNetworkingDirectoryEnabled] = useState(true);
   const [rsvpReconfirmationEnabled, setRsvpReconfirmationEnabled] = useState(true);
   const [rsvpReconfirmationLeadHours, setRsvpReconfirmationLeadHours] = useState("48");
   const [rsvpReconfirmationAutoReleaseEnabled, setRsvpReconfirmationAutoReleaseEnabled] =
@@ -185,6 +186,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
     topicTagsRaw,
     qaEnabled,
     qaRequireCheckIn,
+    networkingDirectoryEnabled,
     rsvpReconfirmationEnabled,
     rsvpReconfirmationLeadHours,
     rsvpReconfirmationAutoReleaseEnabled,
@@ -216,6 +218,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
           topicTagsRaw: "",
           qaEnabled: true,
           qaRequireCheckIn: false,
+          networkingDirectoryEnabled: true,
           rsvpReconfirmationEnabled: true,
           rsvpReconfirmationLeadHours: "48",
           rsvpReconfirmationAutoReleaseEnabled: false,
@@ -291,6 +294,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
         const loadedTagsRaw = (ev.topic_tags ?? []).join(", ");
         const loadedQaEnabled = ev.qa_enabled ?? true;
         const loadedQaRequireCheckIn = ev.qa_require_check_in ?? false;
+        const loadedDirectoryEnabled = ev.networking_directory_enabled ?? true;
         const loadedReconfirmEnabled = ev.rsvp_reconfirmation_enabled ?? true;
         const loadedLeadHours = String(ev.rsvp_reconfirmation_lead_hours ?? 48);
         const loadedAutoRelease = ev.rsvp_reconfirmation_auto_release_enabled ?? false;
@@ -302,6 +306,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
         setTopicTagsRaw(loadedTagsRaw);
         setQaEnabled(loadedQaEnabled);
         setQaRequireCheckIn(loadedQaRequireCheckIn);
+        setNetworkingDirectoryEnabled(loadedDirectoryEnabled);
         setRsvpReconfirmationEnabled(loadedReconfirmEnabled);
         setRsvpReconfirmationLeadHours(loadedLeadHours);
         setRsvpReconfirmationAutoReleaseEnabled(loadedAutoRelease);
@@ -336,6 +341,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
             topicTagsRaw: loadedTagsRaw,
             qaEnabled: loadedQaEnabled,
             qaRequireCheckIn: loadedQaRequireCheckIn,
+            networkingDirectoryEnabled: loadedDirectoryEnabled,
             rsvpReconfirmationEnabled: loadedReconfirmEnabled,
             rsvpReconfirmationLeadHours: loadedLeadHours,
             rsvpReconfirmationAutoReleaseEnabled: loadedAutoRelease,
@@ -656,6 +662,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
       ),
       qa_enabled: qaEnabled,
       qa_require_check_in: qaEnabled ? qaRequireCheckIn : false,
+      networking_directory_enabled: networkingDirectoryEnabled,
       ...(reconfirmationPolicyLocked
         ? {}
         : {
@@ -980,6 +987,16 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
                 Require event check-in before posting Q&amp;A questions
               </label>
             ) : null}
+            <label className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
+              <input
+                type="checkbox"
+                data-slot="checkbox"
+                className="size-7 shrink-0 appearance-none rounded-xs border border-solid border-border-default bg-surface-base shadow-ring outline-none checked:border-action-primary checked:bg-action-primary focus-visible:shadow-focus"
+                checked={networkingDirectoryEnabled}
+                onChange={(e) => setNetworkingDirectoryEnabled(e.target.checked)}
+              />
+              Enable opt-in Attendee Networking Directory
+            </label>
           </div>
 
           <hr className="m-0 border-0 border-t border-solid border-border-hairline" />

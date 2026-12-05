@@ -15,7 +15,10 @@ use crate::{
     authz::{AccountStatus, Actor},
     errors::AppError,
     models::{
-        _entities::{notification_preferences, user_avatars, user_passkeys, user_sessions},
+        _entities::{
+            event_directory_opt_ins, notification_preferences, user_avatars, user_passkeys,
+            user_sessions,
+        },
         user_oauth_identities,
         user_passkeys::Model as PasskeyModel,
         users::Model as UserModel,
@@ -76,6 +79,8 @@ pub struct PersonalDataExportView {
     pub photo_takedown_requests: Vec<Value>,
     #[ts(type = "Array<Record<string, unknown>>")]
     pub lab_checklist_progress: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub directory_opt_ins: Vec<Value>,
     pub notification_preferences: Vec<ExportNotificationPreferenceView>,
     pub active_sessions: Vec<ActiveSessionView>,
     pub passkeys: Vec<PasskeyView>,
@@ -433,6 +438,31 @@ pub async fn export_personal_data(
     )
     .await?;
 
+    let directory_opt_ins = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'id', o.pid,
+           'event_id', e.pid,
+           'event_title', e.title,
+           'opted_in', o.opted_in,
+           'show_linkedin', o.show_linkedin,
+           'show_github', o.show_github,
+           'focus_tags', to_jsonb(o.focus_tags),
+           'networking_note', o.networking_note,
+           'opted_in_at', o.opted_in_at,
+           'withdrawn_at', o.withdrawn_at,
+           'created_at', o.created_at,
+           'updated_at', o.updated_at
+         ) AS item
+         FROM event_directory_opt_ins o
+         JOIN events e ON e.id = o.event_id
+         WHERE o.user_id = $1
+         ORDER BY o.updated_at DESC, o.id DESC",
+        user.id,
+    )
+    .await?;
+    let _ = event_directory_opt_ins::Entity;
+
     let pref_rows = ctx
         .db
         .query_all_raw(Statement::from_sql_and_values(
@@ -520,6 +550,7 @@ pub async fn export_personal_data(
         lucky_draw_wins,
         photo_takedown_requests,
         lab_checklist_progress,
+        directory_opt_ins,
         notification_preferences: pref_views,
         active_sessions,
         passkeys,

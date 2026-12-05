@@ -39,6 +39,7 @@ const BASE_USER: UserView = {
   github_url: 'https://github.com/minh-rust',
   linkedin_url: 'https://www.linkedin.com/in/minh-rust',
   website_url: 'https://minh.dev',
+  technical_interests: [],
   profile: {
     occupation_status: null,
     school_name: null,

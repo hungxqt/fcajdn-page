@@ -74,6 +74,11 @@ use event_platform::{
             AdminEmailView, EmailEventView, NotificationSummaryView, PreferenceView,
             PreferencesResponse, UnsubscribeView,
         },
+        networking_directory::{
+            DirectoryConsentView, DirectoryFacetsView, DirectoryListResponse, DirectoryMemberView,
+            DirectoryProfilePreviewView, DirectoryTagCountView, TagSuggestionView,
+            TagSuggestionsResponse,
+        },
         registrations::{
             AdminApplicantBrief, AdminApplicationDetailView, AdminRegistrationEventBrief,
             AdminRegistrationView, AdminRegistrationsListResponse, AdminReviewHintsView,
@@ -577,6 +582,14 @@ fn export_bindings() {
         &cfg,
         &mut expected_files,
     );
+    export_type::<DirectoryTagCountView>(&cfg, &mut expected_files);
+    export_type::<DirectoryFacetsView>(&cfg, &mut expected_files);
+    export_type::<DirectoryMemberView>(&cfg, &mut expected_files);
+    export_type::<DirectoryProfilePreviewView>(&cfg, &mut expected_files);
+    export_type::<DirectoryConsentView>(&cfg, &mut expected_files);
+    export_type::<DirectoryListResponse>(&cfg, &mut expected_files);
+    export_type::<TagSuggestionView>(&cfg, &mut expected_files);
+    export_type::<TagSuggestionsResponse>(&cfg, &mut expected_files);
 
     // views::lab_checklists (P2-F03)
     export_type::<LabChecklistCategoryDto>(&cfg, &mut expected_files);
@@ -707,6 +720,14 @@ fn export_bindings() {
     assert!(spk_digest.contains("event_metrics: SpeakerDigestEventMetricsView"));
     assert!(!spk_digest.contains("created_at"));
     assert!(!spk_digest.contains("user_id"));
+
+    let dir_member = read_gen("DirectoryMemberView.ts");
+    assert!(!dir_member.contains("email"));
+    assert!(!dir_member.contains("facebook_url"));
+    assert!(!dir_member.contains("website_url"));
+    assert!(!dir_member.contains("school_name"));
+    assert!(!dir_member.contains("checked_in_at"));
+    assert!(!dir_member.contains("registration_id"));
 
     let _ = out_dir;
 }

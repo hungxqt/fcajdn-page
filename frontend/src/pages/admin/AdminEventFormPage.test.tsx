@@ -27,6 +27,7 @@ const event: AdminEventView = {
   rsvp_reconfirmation_sent_at: null,
   has_recap: false, has_recording: false, recap_markdown: null, recording_url: null,
   series: null, topic_tags: [], qa_enabled: true, qa_require_check_in: false,
+  networking_directory_enabled: true,
   intake_questions: [],
 };
 

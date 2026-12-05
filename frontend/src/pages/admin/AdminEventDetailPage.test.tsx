@@ -75,6 +75,7 @@ function makeEvent(status: EventStatus = 'draft'): EventView {
     topic_tags: [],
     qa_enabled: true,
     qa_require_check_in: false,
+    networking_directory_enabled: true,
     intake_questions: [],
     created_at: '2027-01-01T00:00:00Z',
     updated_at: '2027-01-05T00:00:00Z',

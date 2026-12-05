@@ -173,6 +173,11 @@ GRANT USAGE, SELECT ON SEQUENCE event_lab_checklist_items_id_seq TO app_runtime;
 
 GRANT SELECT, INSERT, DELETE ON event_lab_checklist_progress TO app_runtime;
 
+-- Phase 2 (P2-F02): event directory opt-ins toggle in place (`opted_in = false`), never deleted by runtime.
+GRANT SELECT, INSERT, UPDATE ON event_directory_opt_ins TO app_runtime;
+REVOKE DELETE ON event_directory_opt_ins FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_directory_opt_ins_id_seq TO app_runtime;
+
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;
 

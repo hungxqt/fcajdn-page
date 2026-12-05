@@ -154,6 +154,14 @@ const fn default_lab_checklist_toggle() -> BucketRule {
     BucketRule::new(60, 20)
 }
 
+const fn default_directory_browse() -> BucketRule {
+    BucketRule::new(30, 15)
+}
+
+const fn default_directory_consent() -> BucketRule {
+    BucketRule::new(20, 10)
+}
+
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -212,6 +220,10 @@ pub struct HttpRateLimitSettings {
     pub feedback_digest_export: BucketRule,
     #[serde(default = "default_lab_checklist_toggle")]
     pub lab_checklist_toggle: BucketRule,
+    #[serde(default = "default_directory_browse")]
+    pub directory_browse: BucketRule,
+    #[serde(default = "default_directory_consent")]
+    pub directory_consent: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -244,6 +256,8 @@ impl Default for HttpRateLimitSettings {
             photo_takedown_create: default_photo_takedown_create(),
             feedback_digest_export: default_feedback_digest_export(),
             lab_checklist_toggle: default_lab_checklist_toggle(),
+            directory_browse: default_directory_browse(),
+            directory_consent: default_directory_consent(),
         }
     }
 }
@@ -291,6 +305,8 @@ impl HttpRateLimitSettings {
             .validate("feedback_digest_export")?;
         self.lab_checklist_toggle
             .validate("lab_checklist_toggle")?;
+        self.directory_browse.validate("directory_browse")?;
+        self.directory_consent.validate("directory_consent")?;
         Ok(())
     }
 }

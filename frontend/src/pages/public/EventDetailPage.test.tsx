@@ -29,6 +29,7 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    technical_interests: [],
     profile: {
       occupation_status: null,
       school_name: null,
@@ -99,6 +100,7 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     topic_tags: [],
     qa_enabled: true,
     qa_require_check_in: false,
+    networking_directory_enabled: true,
     intake_questions: [],
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-17T08:00:00Z',

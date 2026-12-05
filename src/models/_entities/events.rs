@@ -58,6 +58,7 @@ pub struct Model {
     pub rsvp_reconfirmation_lead_hours: i32,
     pub rsvp_reconfirmation_auto_release_enabled: bool,
     pub rsvp_reconfirmation_deadline_hours: Option<i32>,
+    pub networking_directory_enabled: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -76,6 +77,8 @@ pub enum Relation {
     EventCertificates,
     #[sea_orm(has_many = "super::event_check_ins::Entity")]
     EventCheckIns,
+    #[sea_orm(has_many = "super::event_directory_opt_ins::Entity")]
+    EventDirectoryOptIns,
     #[sea_orm(has_many = "super::event_feedbacks::Entity")]
     EventFeedbacks,
     #[sea_orm(has_many = "super::event_intake_questions::Entity")]
@@ -259,6 +262,12 @@ impl Related<super::user_event_recaps::Entity> for Entity {
 impl Related<super::user_notifications::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::UserNotifications.def()
+    }
+}
+
+impl Related<super::event_directory_opt_ins::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventDirectoryOptIns.def()
     }
 }
 
