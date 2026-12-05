@@ -24,6 +24,7 @@ pub mod event_series;
 pub mod event_staff;
 pub mod events;
 pub mod feedback;
+pub mod feedback_digest;
 pub mod http_rate_limit;
 pub mod icalendar;
 pub mod identity;

@@ -118,6 +118,7 @@ import type {
   QuestionUpvoteResponseView,
   ReactionKind,
   SessionRenewResponse,
+  SpeakerOwnFeedbackSummaryView,
   SubscriptionPreferenceView,
   SubscriptionsResponse,
   TopicRequestStatus,
@@ -2523,5 +2524,39 @@ export function respondMyRsvpReconfirmation(
       body: { action },
       retryOnTransient: false,
     },
+  );
+}
+
+export function getMySpeakerFeedbackSummary(
+  submissionId: string,
+  signal?: AbortSignal,
+): Promise<SpeakerOwnFeedbackSummaryView> {
+  return apiFetch<SpeakerOwnFeedbackSummaryView>(
+    `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/feedback-summary`,
+    { method: 'GET', signal },
+  );
+}
+
+export function downloadSpeakerFeedbackDigestMarkdown(
+  submissionId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const safeShort = submissionId.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 8) || 'talk';
+  return downloadApiFile(
+    `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/feedback-digest.md`,
+    `feedback-digest-${safeShort}.md`,
+    { accept: 'text/markdown, text/plain, */*', signal },
+  );
+}
+
+export function downloadSpeakerFeedbackDigestPdf(
+  submissionId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const safeShort = submissionId.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 8) || 'talk';
+  return downloadApiFile(
+    `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/feedback-digest.pdf`,
+    `feedback-digest-${safeShort}.pdf`,
+    { accept: 'application/pdf, */*', signal },
   );
 }

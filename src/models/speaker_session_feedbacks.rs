@@ -206,28 +206,30 @@ impl Model {
         })
     }
 
-    /// Load strictly anonymized written comments (`rating` + `comment` ONLY, `ORDER BY sf.id ASC`)
-    /// for `submission_id` (`API-81`).
+    /// Load strictly anonymized written comments (`rating` + `comment` ONLY) for `submission_id`,
+    /// sorted deterministically by `(rating DESC, sha256(submission_pid || ':' || comment))` so
+    /// comment ordering never exposes submission timestamps or insertion IDs (`API-81`, P2-F04).
     ///
     /// # Errors
     /// Returns database errors.
     pub async fn anonymized_comments_for_submission<C: ConnectionTrait>(
         db: &C,
         submission_id: i64,
+        submission_pid: Uuid,
     ) -> Result<Vec<AnonymizedSpeakerCommentRow>, AppError> {
-        Ok(
+        let mut rows =
             AnonymizedSpeakerCommentRow::find_by_statement(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 r"SELECT sf.rating, sf.comment
                     FROM speaker_session_feedbacks sf
                    WHERE sf.submission_id = $1
-                     AND sf.comment IS NOT NULL
-                   ORDER BY sf.id ASC",
+                     AND sf.comment IS NOT NULL",
                 [submission_id.into()],
             ))
             .all(db)
-            .await?,
-        )
+            .await?;
+        sort_anonymized_comments(&mut rows, submission_pid);
+        Ok(rows)
     }
 
     /// Batch-compute `(rating_count, average_rating)` keyed by `submission_id` (`API-82`).
@@ -378,6 +380,66 @@ impl Model {
         })
     }
 }
+
+/// Deterministically order anonymized speaker comments by
+/// `(rating DESC, sha256(submission_pid || ':' || comment))` so output never depends on database
+/// row IDs or submission timestamps (`P2-F04`).
+pub fn sort_anonymized_comments(comments: &mut [AnonymizedSpeakerCommentRow], submission_pid: Uuid) {
+    use sha2::{Digest, Sha256};
+
+    let pid_prefix = submission_pid.to_string();
+    comments.sort_by_cached_key(|row| {
+        let mut hasher = Sha256::new();
+        hasher.update(pid_prefix.as_bytes());
+        hasher.update(b":");
+        hasher.update(row.comment.as_bytes());
+        let hash: [u8; 32] = hasher.finalize().into();
+        (std::cmp::Reverse(row.rating), hash, row.comment.clone())
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sort_anonymized_comments_orders_by_rating_desc_then_deterministic_hash() {
+        let pid = Uuid::from_u128(0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10);
+        let mut a = vec![
+            AnonymizedSpeakerCommentRow {
+                rating: 4,
+                comment: "Alpha comment".to_string(),
+            },
+            AnonymizedSpeakerCommentRow {
+                rating: 5,
+                comment: "Five star second".to_string(),
+            },
+            AnonymizedSpeakerCommentRow {
+                rating: 4,
+                comment: "Bravo comment".to_string(),
+            },
+            AnonymizedSpeakerCommentRow {
+                rating: 5,
+                comment: "Five star first".to_string(),
+            },
+        ];
+        let mut b = a.clone();
+        b.reverse();
+
+        sort_anonymized_comments(&mut a, pid);
+        sort_anonymized_comments(&mut b, pid);
+
+        assert_eq!(a.len(), 4);
+        assert_eq!(a[0].rating, 5);
+        assert_eq!(a[1].rating, 5);
+        assert_eq!(a[2].rating, 4);
+        assert_eq!(a[3].rating, 4);
+        let ordered_a: Vec<(i16, &str)> = a.iter().map(|r| (r.rating, r.comment.as_str())).collect();
+        let ordered_b: Vec<(i16, &str)> = b.iter().map(|r| (r.rating, r.comment.as_str())).collect();
+        assert_eq!(ordered_a, ordered_b);
+    }
+}
+
 
 impl ActiveModel {}
 impl Entity {}

@@ -13,7 +13,13 @@ import { TextInput } from '../../components/ui/FormFields';
 import { SubmissionForm } from '../../components/submissions/SubmissionForm';
 import { SlideUploader } from '../../components/submissions/SlideUploader';
 import { SpeakerFeedbackSummaryCard } from '../../components/feedback/SpeakerFeedbackSummaryCard';
-import { apiFetch, resubmitMySpeakerSubmission, updateMySubmissionResources } from '../../lib/api';
+import {
+  ApiError,
+  apiFetch,
+  getMySpeakerFeedbackSummary,
+  resubmitMySpeakerSubmission,
+  updateMySubmissionResources,
+} from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import {
   computeEffectiveSubmissionStatus,
@@ -29,7 +35,12 @@ import {
   validateOptionalHttpsUrl,
 } from '../../lib/validation';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
-import type { EventView, SpeakerSubmissionView, SubmissionPayload } from '../../types/api';
+import type {
+  EventView,
+  SpeakerOwnFeedbackSummaryView,
+  SpeakerSubmissionView,
+  SubmissionPayload,
+} from '../../types/api';
 
 function submissionStatusLabel(effectiveStatus: string): string {
   switch (effectiveStatus) {
@@ -49,8 +60,13 @@ export function MySubmissionDetailPage() {
   const { submissionId } = useParams<{ submissionId: string }>();
 
   const [submission, setSubmission] = useState<SpeakerSubmissionView | null>(null);
+  const [coSpeakerDigest, setCoSpeakerDigest] = useState<SpeakerOwnFeedbackSummaryView | null>(null);
   useDocumentTitle(
-    submission ? `${submission.topic_title} — My submission` : null,
+    submission
+      ? `${submission.topic_title} — My submission`
+      : coSpeakerDigest
+        ? `${coSpeakerDigest.talk_context.topic_title} — Co-speaker feedback`
+        : null,
     { fallbackTitle: 'My speaker submission' },
   );
   const [eventInfo, setEventInfo] = useState<EventView | null>(null);
@@ -91,6 +107,7 @@ export function MySubmissionDetailPage() {
     await Promise.resolve();
     setLoading(true);
     setLoadError(null);
+    setCoSpeakerDigest(null);
     try {
       const sub = await apiFetch<SpeakerSubmissionView>(
         `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}`,
@@ -109,6 +126,16 @@ export function MySubmissionDetailPage() {
         })
         .catch(() => undefined);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        try {
+          const digest = await getMySpeakerFeedbackSummary(submissionId);
+          setCoSpeakerDigest(digest);
+          setSubmission(null);
+          return;
+        } catch {
+          // Fall through to standard not-found error when neither primary nor accepted co-speaker.
+        }
+      }
       setLoadError(getFriendlyErrorMessage(err));
     } finally {
       setLoading(false);
@@ -247,8 +274,48 @@ export function MySubmissionDetailPage() {
     }
   };
 
-  if (loading && !submission) {
+  if (loading && !submission && !coSpeakerDigest) {
     return <LoadingState label="Loading speaker proposal details..." />;
+  }
+
+  if (coSpeakerDigest) {
+    const ctx = coSpeakerDigest.talk_context;
+    return (
+      <AccountFrame>
+        <div className="ui-flex-col [gap:var(--spacing-5)]">
+          <div className="ui-flex ui-items-center ui-justify-between ui-gap-3 ui-flex-wrap">
+            <Link
+              to="/me/engagement"
+              className="ui-flex min-h-7 ui-items-center text-sm text-subtle link-underline"
+            >
+              ← Back to my engagement
+            </Link>
+            <Button asChild variant="secondary" size="sm">
+              <Link to={`/events/${encodeURIComponent(ctx.event_id)}`}>View event page</Link>
+            </Button>
+          </div>
+
+          <Card>
+            <div className="ui-flex ui-items-start ui-justify-between ui-gap-3 ui-flex-wrap">
+              <div className="min-w-0 flex-1">
+                <div className="ui-flex ui-items-center ui-gap-2 ui-flex-wrap">
+                  <Badge tone="ink">Co-speaker</Badge>
+                </div>
+                <h1 className="page-title mt-3 mb-2">{ctx.topic_title}</h1>
+                <p className="text-sm text-subtle m-0">
+                  {ctx.event_title} · Primary speaker: {ctx.primary_speaker_name}
+                </p>
+              </div>
+            </div>
+          </Card>
+
+          <SpeakerFeedbackSummaryCard
+            submissionId={coSpeakerDigest.submission_id}
+            initialSummary={coSpeakerDigest}
+          />
+        </div>
+      </AccountFrame>
+    );
   }
 
   if (loadError || !submission) {

@@ -65,6 +65,7 @@ pub mod metrics;
 pub mod seo;
 pub mod series_and_feeds;
 pub mod sessions_and_passkeys;
+pub mod speaker_feedback_digest;
 pub mod speakers;
 pub mod topic_bank;
 pub mod unified_reject_revoke;

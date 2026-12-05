@@ -586,11 +586,22 @@ export function MyEngagementPage() {
                             Decline
                           </Button>
                         </div>
-                      ) : inv.participation_id ? (
-                        <Button asChild size="sm" variant="outline">
-                          <Link to={`/me/events/${inv.event_id}`}>View event pass</Link>
-                        </Button>
-                      ) : null}
+                      ) : (
+                        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+                          {inv.status === 'accepted' && inv.submission_status === 'approved' ? (
+                            <Button asChild size="sm" variant="secondary">
+                              <Link to={`/me/submissions/${encodeURIComponent(inv.submission_id)}`}>
+                                View feedback digest
+                              </Link>
+                            </Button>
+                          ) : null}
+                          {inv.participation_id ? (
+                            <Button asChild size="sm" variant="outline">
+                              <Link to={`/me/events/${inv.event_id}`}>View event pass</Link>
+                            </Button>
+                          ) : null}
+                        </div>
+                      )}
                     </Card>
                   ))}
                 </div>

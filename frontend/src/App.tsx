@@ -113,6 +113,10 @@ const MySubmissionDetailPage = lazyNamed(
   () => import('./pages/me/MySubmissionDetailPage'),
   'MySubmissionDetailPage',
 );
+const MySpeakerFeedbackDigestPrintPage = lazyNamed(
+  () => import('./pages/me/MySpeakerFeedbackDigestPrintPage'),
+  'MySpeakerFeedbackDigestPrintPage',
+);
 const MyStaffEventsPage = lazyNamed(
   () => import('./pages/me/MyStaffEventsPage'),
   'MyStaffEventsPage',
@@ -293,6 +297,7 @@ const pageRoutes: RouteObject[] = [
       { path: '/me/participations/:participationId/ticket', element: <RequireAuth><LegacyTicketRedirect /></RequireAuth> },
       { path: '/me/participations/:participationId/certificate', element: <RequireAuth><MyCertificatePage /></RequireAuth> },
       { path: '/me/submissions/:submissionId', element: <RequireAuth><MySubmissionDetailPage /></RequireAuth> },
+      { path: '/me/speaker-submissions/:submissionId/feedback-digest/print', element: <RequireAuth><MySpeakerFeedbackDigestPrintPage /></RequireAuth> },
       { path: '/me/staff-events', element: <RequireAuth><MyStaffEventsPage /></RequireAuth> },
       { path: '/me/notifications', element: <RequireAuth><NotificationsPage /></RequireAuth> },
 

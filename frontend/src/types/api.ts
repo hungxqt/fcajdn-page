@@ -41,6 +41,9 @@ import type {
   RegistrationEventBrief,
   ReviewerView,
   SharedSlideProgramView,
+  SpeakerDigestEventMetricsView,
+  SpeakerDigestSessionMetricsView,
+  SpeakerDigestTalkContextView,
   SubmissionEventView,
   SubmissionFileView,
   TicketEventView,
@@ -318,9 +321,13 @@ export type UserAttendanceListResponse = ListResponse<UserAttendanceHistoryItemV
 
 export type FeedbackStarRating = 1 | 2 | 3 | 4 | 5;
 export type FeedbackDistribution = FeedbackDistributionView;
+export type SpeakerDigestTalkContext = SpeakerDigestTalkContextView;
+export type SpeakerDigestSessionMetrics = SpeakerDigestSessionMetricsView;
+export type SpeakerDigestEventMetrics = SpeakerDigestEventMetricsView;
 export type FeedbackUnavailableReason =
   | 'event_cancelled'
   | 'event_not_ended'
+  | 'submission_not_approved'
   | 'window_closed'
   | 'feedback_window_closed'
   | 'feedback_ineligible'

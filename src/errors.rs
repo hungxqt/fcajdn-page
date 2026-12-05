@@ -227,6 +227,8 @@ pub enum AppError {
     FeedbackUnavailable { reason: &'static str },
     /// 409 `feedback_window_closed`. Feedback window `[ends_at, ends_at + window_days)` has closed.
     FeedbackWindowClosed,
+    /// 409 `feedback_digest_unavailable`. `reason` becomes `errors.reason` (`event_cancelled`, `event_not_ended`, `submission_not_approved`).
+    FeedbackDigestUnavailable { reason: &'static str },
     /// 409 `announcement_unavailable`. `reason` becomes `errors.reason` (`feature_disabled`, `event_cancelled`, `event_not_published`).
     AnnouncementUnavailable { reason: &'static str },
     /// 409 `capacity_exceeds_venue_limit` (`API-31`, `API-32`, `API-84`, `API-86`, v1.10 `FR-CAP-02`, `8.24.2`).
@@ -481,6 +483,7 @@ impl AppError {
             | Self::SlidesNotAvailable { .. }
             | Self::FeedbackUnavailable { .. }
             | Self::FeedbackWindowClosed
+            | Self::FeedbackDigestUnavailable { .. }
             | Self::AnnouncementUnavailable { .. }
             | Self::CapacityExceedsVenueLimit { .. }
             | Self::FileIntegrityMismatch
@@ -643,6 +646,7 @@ impl AppError {
             Self::SlidesNotAvailable { .. } => "slides_not_available",
             Self::FeedbackUnavailable { .. } => "feedback_unavailable",
             Self::FeedbackWindowClosed => "feedback_window_closed",
+            Self::FeedbackDigestUnavailable { .. } => "feedback_digest_unavailable",
             Self::AnnouncementUnavailable { .. } => "announcement_unavailable",
             Self::CapacityExceedsVenueLimit { .. } => "capacity_exceeds_venue_limit",
             Self::FileIntegrityMismatch => "file_integrity_mismatch",
@@ -905,6 +909,9 @@ impl From<AppError> for loco_rs::Error {
                     } => Some(json!({ "out_of_bounds_count": out_of_bounds_count })),
                     AppError::SlidesNotAvailable { reason } => Some(json!({ "reason": reason })),
                     AppError::FeedbackUnavailable { reason } => Some(json!({ "reason": reason })),
+                    AppError::FeedbackDigestUnavailable { reason } => {
+                        Some(json!({ "reason": reason }))
+                    }
                     AppError::AnnouncementUnavailable { reason } => {
                         Some(json!({ "reason": reason }))
                     }
@@ -2216,6 +2223,13 @@ mod tests {
                 AppError::FeedbackWindowClosed,
                 StatusCode::CONFLICT,
                 "feedback_window_closed",
+            ),
+            (
+                AppError::FeedbackDigestUnavailable {
+                    reason: "event_not_ended",
+                },
+                StatusCode::CONFLICT,
+                "feedback_digest_unavailable",
             ),
             (
                 AppError::AnnouncementIneligible,
