@@ -173,6 +173,19 @@ const BREACH_METADATA: Record<string, BreachMeta> = {
     linkTo: "/admin/events",
     linkLabel: "Manage events",
   },
+  sponsor_logos_stale_pending_gt_0: {
+    title: "Overdue pending sponsor logo upload not cleaned up",
+    description: "A pending sponsor logo upload session has not been cleaned up.",
+    linkTo: "/admin/sponsors",
+    linkLabel: "Manage sponsors",
+  },
+  sponsor_logos_retired_unpurged_24h_gt_0: {
+    title: "Old sponsor logo not removed from storage (>24h)",
+    description:
+      "A sponsor logo that was replaced or removed over 24 hours ago has not been removed from S3.",
+    linkTo: "/admin/sponsors",
+    linkLabel: "Manage sponsors",
+  },
 };
 
 function describeBreach(code: string): BreachMeta {
@@ -590,6 +603,19 @@ export function AdminHealthPage() {
                 <strong>
                   {data.storage_cleanup.event_banners_stale_pending ?? 0} /{" "}
                   {data.storage_cleanup.event_banners_retired_unpurged_24h ?? 0}
+                </strong>
+              </div>
+            ) : null}
+            {data.storage_cleanup.sponsor_logos_stale_pending !== undefined ||
+            data.storage_cleanup.sponsor_logos_retired_unpurged_24h !==
+              undefined ? (
+              <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
+                <span className="text-text-muted">
+                  Sponsor logos pending / not removed (24h)
+                </span>
+                <strong>
+                  {data.storage_cleanup.sponsor_logos_stale_pending ?? 0} /{" "}
+                  {data.storage_cleanup.sponsor_logos_retired_unpurged_24h ?? 0}
                 </strong>
               </div>
             ) : null}

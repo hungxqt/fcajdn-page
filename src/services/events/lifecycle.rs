@@ -107,6 +107,7 @@ pub async fn clone_event(
 ) -> Result<Model, AppError> {
     let tx = begin_locking_tx(&ctx.db).await?;
     let guarded = lock_and_guard(&tx, actor, source_pid).await?;
+    let include_sponsors = input.include_sponsors;
     let active_model = guarded
         .event
         .build_cloned_draft(actor.id, input, Utc::now())?;
@@ -119,6 +120,16 @@ pub async fn clone_event(
     )
     .await?;
     crate::models::lab_checklists::clone_active_for_event(&tx, guarded.event.id, cloned.id).await?;
+    if include_sponsors {
+        crate::services::sponsors::clone_active_event_sponsors_in_tx(
+            &tx,
+            guarded.event.id,
+            cloned.id,
+            cloned.pid,
+            actor.id,
+        )
+        .await?;
+    }
     tx.commit().await?;
     tracing::info!(
         source_event_pid = %guarded.event.pid,

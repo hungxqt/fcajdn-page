@@ -66,6 +66,8 @@ pub enum RateLimitScope {
     DirectoryConsent,
     LivePollVote,
     LivePollRead,
+    AdminSponsorMutation,
+    SponsorLogoUpload,
 }
 
 impl RateLimitScope {
@@ -105,6 +107,8 @@ impl RateLimitScope {
             Self::DirectoryConsent => "directory_consent",
             Self::LivePollVote => "live_poll_vote",
             Self::LivePollRead => "live_poll_read",
+            Self::AdminSponsorMutation => "admin_sponsor_mutation",
+            Self::SponsorLogoUpload => "sponsor_logo_upload",
         }
     }
 
@@ -143,6 +147,8 @@ impl RateLimitScope {
             Self::DirectoryConsent => settings.directory_consent,
             Self::LivePollVote => settings.live_poll_vote,
             Self::LivePollRead => settings.live_poll_read,
+            Self::AdminSponsorMutation => settings.admin_sponsor_mutation,
+            Self::SponsorLogoUpload => settings.sponsor_logo_upload,
         }
     }
 }

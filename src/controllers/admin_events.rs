@@ -321,6 +321,8 @@ pub struct CloneEventParams {
     pub starts_at: DateTime<FixedOffset>,
     #[serde(default)]
     pub ends_at: Option<DateTime<FixedOffset>>,
+    #[serde(default)]
+    pub include_sponsors: bool,
 }
 
 /// Body of `POST /api/v1/admin/events/{event_id}/registrations/batch-review` (`API-116`).
@@ -687,6 +689,7 @@ async fn clone_event(
         title: params.title,
         starts_at: params.starts_at.to_utc(),
         ends_at: params.ends_at.map(|d| d.to_utc()),
+        include_sponsors: params.include_sponsors,
     };
     let cloned = events::clone_event(&ctx, &admin.actor, &event_id, input).await?;
     let view = admin_event_view(&ctx, &admin.actor, &cloned).await?;

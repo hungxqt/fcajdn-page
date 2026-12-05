@@ -4,6 +4,7 @@ import { Copy } from "lucide-react";
 import { Alert } from "../ui/Alert";
 import { Button } from "../ui/Button";
 import { TextInput } from "../ui/FormFields";
+import { Label } from "../ui/Label";
 import { Modal } from "../ui/Modal";
 import { cloneAdminEvent } from "../../lib/api";
 import { extractFieldErrors, getFriendlyErrorMessage } from "../../lib/errors";
@@ -53,6 +54,7 @@ function CloneEventModalInner({
     suggestClonedStartsAt(source.starts_at, tz),
   );
   const [endsAt, setEndsAt] = useState("");
+  const [includeSponsors, setIncludeSponsors] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -106,6 +108,7 @@ function CloneEventModalInner({
       starts_at: startsAtIso!,
       ...(trimmedTitle ? { title: trimmedTitle } : {}),
       ...(endsAtIso ? { ends_at: endsAtIso } : {}),
+      ...(includeSponsors ? { include_sponsors: true } : {}),
     };
 
     setSubmitting(true);
@@ -208,6 +211,18 @@ function CloneEventModalInner({
           error={fieldErrors.ends_at || undefined}
           hint={`Leave blank to keep the original duration (${durationLabel}). Registration and speaker deadlines shift accordingly.`}
         />
+
+        <div className="ui-flex ui-items-center ui-gap-2.5">
+          <input
+            id="clone-ev-include-sponsors"
+            type="checkbox"
+            checked={includeSponsors}
+            disabled={submitting}
+            onChange={(e) => setIncludeSponsors(e.target.checked)}
+            className="size-5 shrink-0 cursor-pointer accent-action-primary disabled:cursor-not-allowed"
+          />
+          <Label htmlFor="clone-ev-include-sponsors">Copy event sponsors</Label>
+        </div>
       </form>
     </Modal>
   );

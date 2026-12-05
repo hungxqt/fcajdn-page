@@ -935,6 +935,45 @@ pub fn can_participate_in_event_directory(actor: &Actor, is_confirmed_participan
     actor.status == AccountStatus::Active && is_confirmed_participant
 }
 
+/// Global sponsor & community partner catalog management (`P3-F01`): active admin only.
+#[must_use]
+pub fn can_manage_sponsor_catalog(actor: &Actor) -> bool {
+    actor.role == Role::Admin && actor.status == AccountStatus::Active
+}
+
+/// Reading the admin sponsor catalog picker (`GET /api/v1/admin/sponsors`): active admin or
+/// active email-verified staff user holding `co_organizer` on at least one event.
+#[must_use]
+pub fn can_read_sponsor_catalog(
+    actor: &Actor,
+    actor_email_verified: bool,
+    has_co_organizer_assignment: bool,
+) -> bool {
+    if actor.status != AccountStatus::Active {
+        return false;
+    }
+    if actor.role == Role::Admin {
+        return true;
+    }
+    actor_email_verified && has_co_organizer_assignment
+}
+
+/// Attaching, editing, reordering, or detaching `event_sponsors` (`P3-F01`): active admin or
+/// active email-verified `co_organizer` assigned to the event (`check_in_staff` denied).
+#[must_use]
+pub fn can_manage_event_sponsors(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2326,5 +2365,39 @@ mod tests {
         assert!(can_participate_in_event_directory(&user, true));
         assert!(!can_participate_in_event_directory(&user, false));
         assert!(!can_participate_in_event_directory(&suspended, true));
+    }
+
+    #[test]
+    fn sponsor_catalog_and_event_sponsor_policies() {
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+        let susp_admin = actor(2, Role::Admin, AccountStatus::Suspended);
+        let member = actor(3, Role::User, AccountStatus::Active);
+
+        assert!(can_manage_sponsor_catalog(&admin));
+        assert!(!can_manage_sponsor_catalog(&susp_admin));
+        assert!(!can_manage_sponsor_catalog(&member));
+
+        assert!(can_read_sponsor_catalog(&admin, false, false));
+        assert!(can_read_sponsor_catalog(&member, true, true));
+        assert!(!can_read_sponsor_catalog(&member, false, true));
+        assert!(!can_read_sponsor_catalog(&member, true, false));
+
+        assert!(can_manage_event_sponsors(&admin, false, None));
+        assert!(can_manage_event_sponsors(
+            &member,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_event_sponsors(
+            &member,
+            false,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_event_sponsors(
+            &member,
+            true,
+            Some(EventStaffRole::CheckInStaff)
+        ));
+        assert!(!can_manage_event_sponsors(&member, true, None));
     }
 }

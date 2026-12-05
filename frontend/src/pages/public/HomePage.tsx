@@ -8,6 +8,7 @@ import { EventGridCard } from '@/components/events/EventGridCard';
 import { FeaturedMeetingCard } from '@/components/events/FeaturedMeetingCard';
 import { WhatWeDoSection } from '@/components/home/WhatWeDoSection';
 import { BecomeSpeakerSection } from '@/components/home/BecomeSpeakerSection';
+import { CommunityPartnersSection } from '@/components/sponsors/CommunityPartnersSection';
 import { FaqSection } from '@/components/events/FaqSection';
 import { faqItems } from '@/content/faq';
 import { Button } from '@/components/ui/Button';
@@ -122,6 +123,7 @@ export function HomePage() {
         )}
         <WhatWeDoSection />
         <BecomeSpeakerSection cfpEvent={cfpEvent} />
+        <CommunityPartnersSection />
         <FaqSection items={faqItems} />
       </div>
     </>

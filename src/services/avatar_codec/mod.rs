@@ -42,7 +42,7 @@ use webp::{resize_and_encode_webp, resize_and_encode_webp_variants};
 
 use crate::{
     errors::AppError,
-    settings::{AvatarsSettings, EventBannersSettings, EventPhotosSettings},
+    settings::{AvatarsSettings, EventBannersSettings, EventPhotosSettings, SponsorLogosSettings},
 };
 
 /// Process-wide decode semaphore cache keyed by configured concurrency so tests that override
@@ -212,6 +212,22 @@ impl ImageDecodeSpec {
             max_output_bytes: 20 * 1024 * 1024,
             dimensions_error_message:
                 "Event photos must be at least 200×200 and no larger than 8,192×8,192 pixels.",
+        }
+    }
+
+    #[must_use]
+    pub fn from_sponsor_logos(settings: &SponsorLogosSettings) -> Self {
+        Self {
+            min_width: settings.min_dimension,
+            min_height: settings.min_dimension,
+            max_dimension: settings.max_dimension,
+            max_pixels: settings.max_pixels,
+            output_max_width: settings.output_max_dimension,
+            output_max_height: settings.output_max_dimension,
+            decode_memory_bytes: settings.decode_memory_bytes,
+            max_output_bytes: usize::try_from(settings.max_size_bytes).unwrap_or(0),
+            dimensions_error_message:
+                "Sponsor logos must be between 32×32 and 4,096×4,096 pixels.",
         }
     }
 }

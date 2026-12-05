@@ -483,6 +483,7 @@ pub struct CloneEventInput {
     pub title: Option<String>,
     pub starts_at: DateTime<Utc>,
     pub ends_at: Option<DateTime<Utc>>,
+    pub include_sponsors: bool,
 }
 
 /// Requested status selection on an event listing query.

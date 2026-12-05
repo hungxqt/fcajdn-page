@@ -49,10 +49,11 @@ pub enum AuditTargetType {
     LabChecklistTemplate,
     EventPoll,
     ReferralCode,
+    Sponsor,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 12] = [
+    pub const ALL: [&'static str; 13] = [
         "user",
         "event",
         "registration",
@@ -65,6 +66,7 @@ impl AuditTargetType {
         "lab_checklist_template",
         "event_poll",
         "referral_code",
+        "sponsor",
     ];
 
     #[must_use]
@@ -82,6 +84,7 @@ impl AuditTargetType {
             Self::LabChecklistTemplate => "lab_checklist_template",
             Self::EventPoll => "event_poll",
             Self::ReferralCode => "referral_code",
+            Self::Sponsor => "sponsor",
         }
     }
 }
@@ -103,6 +106,7 @@ impl FromStr for AuditTargetType {
             "lab_checklist_template" => Ok(Self::LabChecklistTemplate),
             "event_poll" => Ok(Self::EventPoll),
             "referral_code" => Ok(Self::ReferralCode),
+            "sponsor" => Ok(Self::Sponsor),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -162,10 +166,16 @@ pub enum AuditAction {
     ReferralCodeCreated,
     ReferralCodeUpdated,
     ReferralCodeDeactivated,
+    EventSponsorsUpdated,
+    SponsorCreated,
+    SponsorUpdated,
+    SponsorArchived,
+    SponsorLogoUpdated,
+    SponsorLogoDeleted,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 52] = [
+    pub const ALL: [&'static str; 58] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -218,6 +228,12 @@ impl AuditAction {
         "referral_code.created",
         "referral_code.updated",
         "referral_code.deactivated",
+        "event.sponsors_updated",
+        "sponsor.created",
+        "sponsor.updated",
+        "sponsor.archived",
+        "sponsor.logo_updated",
+        "sponsor.logo_deleted",
     ];
 
     #[must_use]
@@ -277,6 +293,12 @@ impl AuditAction {
             Self::ReferralCodeCreated => "referral_code.created",
             Self::ReferralCodeUpdated => "referral_code.updated",
             Self::ReferralCodeDeactivated => "referral_code.deactivated",
+            Self::EventSponsorsUpdated => "event.sponsors_updated",
+            Self::SponsorCreated => "sponsor.created",
+            Self::SponsorUpdated => "sponsor.updated",
+            Self::SponsorArchived => "sponsor.archived",
+            Self::SponsorLogoUpdated => "sponsor.logo_updated",
+            Self::SponsorLogoDeleted => "sponsor.logo_deleted",
         }
     }
 
@@ -299,7 +321,8 @@ impl AuditAction {
             | Self::QaModerated
             | Self::VenueMapUpdated
             | Self::CheckInRecorded
-            | Self::LabChecklistUpdated => AuditTargetType::Event,
+            | Self::LabChecklistUpdated
+            | Self::EventSponsorsUpdated => AuditTargetType::Event,
             Self::WaitlistPromoted
             | Self::AttendeeManuallyAdded
             | Self::AttendeeRejected
@@ -333,6 +356,11 @@ impl AuditAction {
             Self::ReferralCodeCreated
             | Self::ReferralCodeUpdated
             | Self::ReferralCodeDeactivated => AuditTargetType::ReferralCode,
+            Self::SponsorCreated
+            | Self::SponsorUpdated
+            | Self::SponsorArchived
+            | Self::SponsorLogoUpdated
+            | Self::SponsorLogoDeleted => AuditTargetType::Sponsor,
         }
     }
 }
@@ -406,6 +434,12 @@ impl FromStr for AuditAction {
             "referral_code.created" => Ok(Self::ReferralCodeCreated),
             "referral_code.updated" => Ok(Self::ReferralCodeUpdated),
             "referral_code.deactivated" => Ok(Self::ReferralCodeDeactivated),
+            "event.sponsors_updated" => Ok(Self::EventSponsorsUpdated),
+            "sponsor.created" => Ok(Self::SponsorCreated),
+            "sponsor.updated" => Ok(Self::SponsorUpdated),
+            "sponsor.archived" => Ok(Self::SponsorArchived),
+            "sponsor.logo_updated" => Ok(Self::SponsorLogoUpdated),
+            "sponsor.logo_deleted" => Ok(Self::SponsorLogoDeleted),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -692,6 +726,39 @@ pub enum AuditPayload {
         code: String,
         event_id: Option<Uuid>,
     },
+    EventSponsorsUpdated {
+        event_pid: Uuid,
+        operation: &'static str,
+        sponsor_id: Option<Uuid>,
+        attachment_id: Option<Uuid>,
+        tier: Option<String>,
+        count: Option<usize>,
+    },
+    SponsorCreated {
+        sponsor_id: Uuid,
+        name: String,
+        is_community_partner: bool,
+    },
+    SponsorUpdated {
+        sponsor_id: Uuid,
+        name: String,
+        status: String,
+        is_community_partner: bool,
+    },
+    SponsorArchived {
+        sponsor_id: Uuid,
+        name: String,
+    },
+    SponsorLogoUpdated {
+        sponsor_id: Uuid,
+        logo_id: Uuid,
+        logo_version: i64,
+    },
+    SponsorLogoDeleted {
+        sponsor_id: Uuid,
+        logo_id: Uuid,
+        logo_version: i64,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -802,6 +869,12 @@ impl AuditPayload {
             Self::ReferralCodeCreated { .. } => AuditAction::ReferralCodeCreated,
             Self::ReferralCodeUpdated { .. } => AuditAction::ReferralCodeUpdated,
             Self::ReferralCodeDeactivated { .. } => AuditAction::ReferralCodeDeactivated,
+            Self::EventSponsorsUpdated { .. } => AuditAction::EventSponsorsUpdated,
+            Self::SponsorCreated { .. } => AuditAction::SponsorCreated,
+            Self::SponsorUpdated { .. } => AuditAction::SponsorUpdated,
+            Self::SponsorArchived { .. } => AuditAction::SponsorArchived,
+            Self::SponsorLogoUpdated { .. } => AuditAction::SponsorLogoUpdated,
+            Self::SponsorLogoDeleted { .. } => AuditAction::SponsorLogoDeleted,
         }
     }
 
@@ -1388,6 +1461,63 @@ impl AuditPayload {
                 "code": code,
                 "event_id": event_id.map(|id| id.to_string()),
             }),
+            Self::EventSponsorsUpdated {
+                event_pid,
+                operation,
+                sponsor_id,
+                attachment_id,
+                tier,
+                count,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "operation": operation,
+                "sponsor_id": sponsor_id.map(|id| id.to_string()),
+                "attachment_id": attachment_id.map(|id| id.to_string()),
+                "tier": tier,
+                "count": count,
+            }),
+            Self::SponsorCreated {
+                sponsor_id,
+                name,
+                is_community_partner,
+            } => json!({
+                "sponsor_id": sponsor_id.to_string(),
+                "name": name,
+                "is_community_partner": is_community_partner,
+            }),
+            Self::SponsorUpdated {
+                sponsor_id,
+                name,
+                status,
+                is_community_partner,
+            } => json!({
+                "sponsor_id": sponsor_id.to_string(),
+                "name": name,
+                "status": status,
+                "is_community_partner": is_community_partner,
+            }),
+            Self::SponsorArchived { sponsor_id, name } => json!({
+                "sponsor_id": sponsor_id.to_string(),
+                "name": name,
+            }),
+            Self::SponsorLogoUpdated {
+                sponsor_id,
+                logo_id,
+                logo_version,
+            } => json!({
+                "sponsor_id": sponsor_id.to_string(),
+                "logo_id": logo_id.to_string(),
+                "logo_version": logo_version,
+            }),
+            Self::SponsorLogoDeleted {
+                sponsor_id,
+                logo_id,
+                logo_version,
+            } => json!({
+                "sponsor_id": sponsor_id.to_string(),
+                "logo_id": logo_id.to_string(),
+                "logo_version": logo_version,
+            }),
         }
     }
 }
@@ -1797,6 +1927,39 @@ mod tests {
                 code: "dut-aws-club".to_string(),
                 event_id: None,
             },
+            AuditPayload::EventSponsorsUpdated {
+                event_pid,
+                operation: "attached",
+                sponsor_id: Some(audit_pid),
+                attachment_id: Some(audit_pid),
+                tier: Some("gold".to_string()),
+                count: None,
+            },
+            AuditPayload::SponsorCreated {
+                sponsor_id: audit_pid,
+                name: "Cloud Partner".to_string(),
+                is_community_partner: true,
+            },
+            AuditPayload::SponsorUpdated {
+                sponsor_id: audit_pid,
+                name: "Cloud Partner".to_string(),
+                status: "active".to_string(),
+                is_community_partner: true,
+            },
+            AuditPayload::SponsorArchived {
+                sponsor_id: audit_pid,
+                name: "Cloud Partner".to_string(),
+            },
+            AuditPayload::SponsorLogoUpdated {
+                sponsor_id: audit_pid,
+                logo_id: audit_pid,
+                logo_version: 1,
+            },
+            AuditPayload::SponsorLogoDeleted {
+                sponsor_id: audit_pid,
+                logo_id: audit_pid,
+                logo_version: 2,
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -1890,6 +2053,12 @@ mod tests {
             ("referral_code.created", AuditTargetType::ReferralCode),
             ("referral_code.updated", AuditTargetType::ReferralCode),
             ("referral_code.deactivated", AuditTargetType::ReferralCode),
+            ("event.sponsors_updated", AuditTargetType::Event),
+            ("sponsor.created", AuditTargetType::Sponsor),
+            ("sponsor.updated", AuditTargetType::Sponsor),
+            ("sponsor.archived", AuditTargetType::Sponsor),
+            ("sponsor.logo_updated", AuditTargetType::Sponsor),
+            ("sponsor.logo_deleted", AuditTargetType::Sponsor),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -1910,7 +2079,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 52);
+        assert_eq!(AuditAction::ALL.len(), 58);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

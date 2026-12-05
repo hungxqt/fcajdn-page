@@ -112,6 +112,8 @@ impl Hooks for App {
             .add_route(controllers::admin_participation_tracking::routes())
             .add_route(controllers::event_banners::routes(ctx))
             .add_route(controllers::event_photos::routes(ctx))
+            .add_route(controllers::sponsors::routes())
+            .add_route(controllers::admin_sponsors::routes(ctx))
             .add_route(controllers::admin_check_ins::routes())
             .add_route(controllers::admin_feedback::routes())
             .add_route(controllers::feedback::event_routes())
@@ -227,6 +229,7 @@ impl Hooks for App {
         tasks.register(tasks::avatar_cleanup::AvatarCleanup);
         tasks.register(tasks::event_banner_cleanup::EventBannerCleanup);
         tasks.register(tasks::event_photo_cleanup::EventPhotoCleanup);
+        tasks.register(tasks::sponsor_logo_cleanup::SponsorLogoCleanup);
         tasks.register(tasks::ops_report::OpsReport);
     }
     async fn truncate(ctx: &AppContext) -> Result<()> {
@@ -446,6 +449,24 @@ impl Hooks for App {
             &ctx.db,
             "lab_checklist_templates",
             crate::models::_entities::lab_checklist_templates::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_sponsors",
+            crate::models::_entities::event_sponsors::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "sponsor_logos",
+            crate::models::_entities::sponsor_logos::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "sponsors",
+            crate::models::_entities::sponsors::Entity,
         )
         .await?;
         truncate_table(&ctx.db, event_banners::Entity).await?;

@@ -11,6 +11,7 @@ use event_platform::{
     models::event_polls::{
         PollEligibilityMode, PollKind, PollOptionInput, PollResultsVisibility, PollStatus,
     },
+    models::sponsors::{CommunityPartnerTier, EventSponsorTier, SponsorStatus},
     views::{
         admin::{
             AdminAuditActorView, AdminAuditLogView, AdminAuditTargetView,
@@ -109,6 +110,13 @@ use event_platform::{
         speakers::{
             PublicSpeakerProfileView, SpeakerPortfolioEventView, SpeakerPortfolioTalkView,
             SpeakerPortfolioView,
+        },
+        sponsors::{
+            AdminEventSponsorView, AdminEventSponsorsListResponse, AdminSponsorView,
+            AttachEventSponsorRequest, CommunityPartnerView, CommunityPartnersListResponse,
+            CreateSponsorRequest, EventSponsorPublicView, EventSponsorsListResponse,
+            PublicSponsorView, ReorderEventSponsorItem, ReorderEventSponsorsRequest,
+            UpdateEventSponsorRequest, UpdateSponsorRequest,
         },
         tickets::{TicketEventView, TicketParticipantView, TicketView},
         user_notifications::{
@@ -649,6 +657,25 @@ fn export_bindings() {
     export_type::<EventAttributionOverviewView>(&cfg, &mut expected_files);
     export_type::<ReferralCodeView>(&cfg, &mut expected_files);
     export_type::<ReferralCodeListResponse>(&cfg, &mut expected_files);
+
+    // Phase 3 Feature P3-F01: Sponsors & Partners Management DTOs
+    export_type::<SponsorStatus>(&cfg, &mut expected_files);
+    export_type::<CommunityPartnerTier>(&cfg, &mut expected_files);
+    export_type::<EventSponsorTier>(&cfg, &mut expected_files);
+    export_type::<PublicSponsorView>(&cfg, &mut expected_files);
+    export_type::<CommunityPartnerView>(&cfg, &mut expected_files);
+    export_type::<CommunityPartnersListResponse>(&cfg, &mut expected_files);
+    export_type::<EventSponsorPublicView>(&cfg, &mut expected_files);
+    export_type::<EventSponsorsListResponse>(&cfg, &mut expected_files);
+    export_type::<AdminSponsorView>(&cfg, &mut expected_files);
+    export_type::<AdminEventSponsorView>(&cfg, &mut expected_files);
+    export_type::<AdminEventSponsorsListResponse>(&cfg, &mut expected_files);
+    export_type::<CreateSponsorRequest>(&cfg, &mut expected_files);
+    export_type::<UpdateSponsorRequest>(&cfg, &mut expected_files);
+    export_type::<AttachEventSponsorRequest>(&cfg, &mut expected_files);
+    export_type::<UpdateEventSponsorRequest>(&cfg, &mut expected_files);
+    export_type::<ReorderEventSponsorItem>(&cfg, &mut expected_files);
+    export_type::<ReorderEventSponsorsRequest>(&cfg, &mut expected_files);
 
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();

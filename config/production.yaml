@@ -164,6 +164,9 @@ scheduler:
     event_photo_cleanup:
       run: "event_photo_cleanup"
       schedule: "run every 10 minutes"
+    sponsor_logo_cleanup:
+      run: "sponsor_logo_cleanup"
+      schedule: "run every 10 minutes"
     avatar_inventory_sweep:
       run: "avatar_cleanup mode:inventory"
       schedule: "0 30 3 * * * *"
@@ -303,6 +306,22 @@ settings:
     handler_budget_ms: 14000
     cleanup_batch_size: 100
     object_prefix: "event-photos/"
+  sponsor_logos:
+    enabled: true
+    max_size_bytes: 2097152
+    max_body_bytes: 2162688
+    min_dimension: 32
+    max_dimension: 4096
+    max_pixels: 16777216
+    output_max_dimension: 512
+    decode_memory_bytes: 134217728
+    decode_concurrency: 2
+    storage_timeout_seconds: 10
+    pending_ttl_seconds: 300
+    purge_grace_seconds: 3600
+    handler_budget_ms: 14000
+    cleanup_batch_size: 100
+    object_prefix: "sponsor-logos/"
   account_verification:
     manual_enabled: true
   feedback:
@@ -417,6 +436,12 @@ settings:
     live_poll_read:
       per_minute: 1200
       burst: 240
+    admin_sponsor_mutation:
+      per_minute: 30
+      burst: 10
+    sponsor_logo_upload:
+      per_minute: 1
+      burst: 5
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:

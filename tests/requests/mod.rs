@@ -71,6 +71,7 @@ pub mod series_and_feeds;
 pub mod sessions_and_passkeys;
 pub mod speaker_feedback_digest;
 pub mod speakers;
+pub mod sponsors;
 pub mod topic_bank;
 pub mod unified_reject_revoke;
 pub mod user_notifications;

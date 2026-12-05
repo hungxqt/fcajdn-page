@@ -424,6 +424,7 @@ export interface CloneEventPayload {
   title?: string | null;
   starts_at: string;
   ends_at?: string | null;
+  include_sponsors?: boolean;
 }
 
 export interface IntakeAnswerInput {

@@ -58,6 +58,9 @@ function makeHealth(overrides: Partial<AdminOpsHealthView> = {}): AdminOpsHealth
       event_banners_stale_pending: 0,
       event_banners_retired_unpurged_1h: 0,
       event_banners_retired_unpurged_24h: 0,
+      sponsor_logos_stale_pending: 0,
+      sponsor_logos_retired_unpurged_1h: 0,
+      sponsor_logos_retired_unpurged_24h: 0,
     },
     backup: {
       last_backup_age_secs: 600,

@@ -379,6 +379,22 @@ pub enum AppError {
     PollNotQuiz,
     /// 409 `poll_limit_reached`: Event reached `MAX_POLLS_PER_EVENT` (`50`).
     PollLimitReached { limit: u64 },
+    /// 404 `sponsor_not_found`: Sponsor does not exist.
+    SponsorNotFound,
+    /// 404 `sponsor_logo_unavailable`: Sponsor has no matching active logo.
+    SponsorLogoUnavailable,
+    /// 404 `event_sponsor_not_found`: Event sponsor attachment does not exist on this event.
+    EventSponsorNotFound,
+    /// 409 `sponsor_name_taken`: An active catalog sponsor already uses this name.
+    SponsorNameTaken,
+    /// 409 `sponsor_archived`: Archived sponsors cannot be attached or mutated until restored.
+    SponsorArchived,
+    /// 409 `sponsor_already_attached`: Sponsor is already attached to this event.
+    SponsorAlreadyAttached,
+    /// 409 `concurrent_upload_in_progress`: Another sponsor logo upload is currently in flight.
+    ConcurrentUploadInProgress,
+    /// 412 `precondition_failed`: Optimistic concurrency `If-Match` version did not match.
+    PreconditionFailed,
     /// 403 `step_up_required`: Caller must complete a step-up verification challenge first.
     StepUpRequired {
         action: &'static str,
@@ -467,8 +483,13 @@ impl AppError {
             | Self::OAuthProviderDisabled
             | Self::OAuthIdentityNotLinked
             | Self::LabChecklistItemNotFound
-            | Self::LabChecklistTemplateNotFound => StatusCode::NOT_FOUND,
-            Self::AvatarVersionConflict => StatusCode::PRECONDITION_FAILED,
+            | Self::LabChecklistTemplateNotFound
+            | Self::SponsorNotFound
+            | Self::SponsorLogoUnavailable
+            | Self::EventSponsorNotFound => StatusCode::NOT_FOUND,
+            Self::AvatarVersionConflict | Self::PreconditionFailed => {
+                StatusCode::PRECONDITION_FAILED
+            }
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::PreconditionRequired => StatusCode::PRECONDITION_REQUIRED,
@@ -582,7 +603,11 @@ impl AppError {
             | Self::PollAlreadyOpenedImmutable
             | Self::PollNotQuiz
             | Self::PollLimitReached { .. }
-            | Self::ReferralCodeAlreadyExists => StatusCode::CONFLICT,
+            | Self::ReferralCodeAlreadyExists
+            | Self::SponsorNameTaken
+            | Self::SponsorArchived
+            | Self::SponsorAlreadyAttached
+            | Self::ConcurrentUploadInProgress => StatusCode::CONFLICT,
             Self::RateLimited { .. }
             | Self::TooManyRequests { .. }
             | Self::AnnouncementRateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
@@ -768,6 +793,14 @@ impl AppError {
             Self::PollAlreadyOpenedImmutable => "poll_already_opened_immutable",
             Self::PollNotQuiz => "poll_not_quiz",
             Self::PollLimitReached { .. } => "poll_limit_reached",
+            Self::SponsorNotFound => "sponsor_not_found",
+            Self::SponsorLogoUnavailable => "sponsor_logo_unavailable",
+            Self::EventSponsorNotFound => "event_sponsor_not_found",
+            Self::SponsorNameTaken => "sponsor_name_taken",
+            Self::SponsorArchived => "sponsor_archived",
+            Self::SponsorAlreadyAttached => "sponsor_already_attached",
+            Self::ConcurrentUploadInProgress => "concurrent_upload_in_progress",
+            Self::PreconditionFailed => "precondition_failed",
             Self::StepUpRequired { .. } => "step_up_required",
             Self::StepUpInvalid => "step_up_invalid",
             Self::RateLimited { .. } => "rate_limited",
@@ -2164,6 +2197,134 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
     }),
     ("23514", "ck_event_attributions_ref_consistency", || {
         AppError::Internal("event_attributions referral_code consistency invariant violated".into())
+    }),
+    ("23505", "uq_sponsors_pid", || {
+        AppError::Internal("duplicate sponsors pid".into())
+    }),
+    ("23505", "uq_sponsors_name_active", || AppError::SponsorNameTaken),
+    ("23514", "ck_sponsors_name", || {
+        AppError::validation(
+            "name",
+            "length",
+            "Sponsor name must be between 2 and 120 characters.",
+        )
+    }),
+    ("23514", "ck_sponsors_name_folded", || {
+        AppError::Internal("sponsors name_folded invariant violated".into())
+    }),
+    ("23514", "ck_sponsors_description", || {
+        AppError::validation(
+            "description",
+            "length",
+            "Description must not exceed 600 characters.",
+        )
+    }),
+    ("23514", "ck_sponsors_website_url", || {
+        AppError::validation(
+            "website_url",
+            "https_required",
+            "Website URL must use https:// and be at most 500 characters.",
+        )
+    }),
+    ("23514", "ck_sponsors_promo_url", || {
+        AppError::validation(
+            "promo_url",
+            "https_required",
+            "Promo URL must use https:// and be at most 500 characters.",
+        )
+    }),
+    ("23514", "ck_sponsors_promo_label", || {
+        AppError::validation(
+            "promo_label",
+            "length",
+            "Promo label must be between 2 and 60 characters.",
+        )
+    }),
+    ("23514", "ck_sponsors_promo_pair", || {
+        AppError::validation(
+            "promo_label",
+            "promo_url_required",
+            "Promo label requires a promo URL.",
+        )
+    }),
+    ("23514", "ck_sponsors_community_tier", || {
+        AppError::validation(
+            "community_partner_tier",
+            "invalid_value",
+            "Community partner tier is required when marked as a community partner.",
+        )
+    }),
+    ("23514", "ck_sponsors_community_display_order", || {
+        AppError::validation(
+            "community_display_order",
+            "range",
+            "Display order must be between 0 and 10000.",
+        )
+    }),
+    ("23514", "ck_sponsors_status", || {
+        AppError::Internal("sponsors status invariant violated".into())
+    }),
+    ("23514", "ck_sponsors_logo_version", || {
+        AppError::Internal("sponsors logo_version invariant violated".into())
+    }),
+    ("23514", "ck_sponsors_archived_consistency", || {
+        AppError::Internal("sponsors archived_at invariant violated".into())
+    }),
+    ("23505", "uq_sponsor_logos_pid", || {
+        AppError::Internal("duplicate sponsor_logos pid".into())
+    }),
+    ("23505", "uq_sponsor_logos_object_key", || {
+        AppError::Internal("duplicate sponsor_logos object_key".into())
+    }),
+    ("23505", "uq_sponsor_logos_active", || {
+        AppError::ConcurrentUploadInProgress
+    }),
+    ("23505", "uq_sponsor_logos_pending", || {
+        AppError::ConcurrentUploadInProgress
+    }),
+    ("23505", "uq_event_sponsors_pid", || {
+        AppError::Internal("duplicate event_sponsors pid".into())
+    }),
+    ("23505", "uq_event_sponsors_event_sponsor", || {
+        AppError::SponsorAlreadyAttached
+    }),
+    ("23514", "ck_event_sponsors_tier", || {
+        AppError::validation("tier", "invalid_value", "Invalid sponsor tier.")
+    }),
+    ("23514", "ck_event_sponsors_display_order", || {
+        AppError::validation(
+            "display_order",
+            "range",
+            "Display order must be between 0 and 10000.",
+        )
+    }),
+    ("23514", "ck_event_sponsors_custom_note", || {
+        AppError::validation(
+            "custom_note",
+            "length",
+            "Custom note must be between 1 and 240 characters.",
+        )
+    }),
+    ("23514", "ck_event_sponsors_override_promo_url", || {
+        AppError::validation(
+            "override_promo_url",
+            "https_required",
+            "Promo URL override must use https:// and be at most 500 characters.",
+        )
+    }),
+    ("23514", "ck_event_sponsors_override_promo_label", || {
+        AppError::validation(
+            "override_promo_label",
+            "length",
+            "Promo label override must be between 2 and 60 characters.",
+        )
+    }),
+    ("23514", "ck_event_sponsors_override_promo_pair", || {
+        AppError::validation(
+            "override_promo_label",
+            "promo_url_required",
+            "Promo label override requires an override promo URL.",
+        )
     }),
 ];
 
