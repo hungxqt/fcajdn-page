@@ -433,6 +433,12 @@ pub struct AdminOpsStorageCleanupHealthView {
     pub event_banners_retired_unpurged_1h: i64,
     #[ts(type = "number")]
     pub event_banners_retired_unpurged_24h: i64,
+    #[ts(type = "number")]
+    pub sponsor_logos_stale_pending: i64,
+    #[ts(type = "number")]
+    pub sponsor_logos_retired_unpurged_1h: i64,
+    #[ts(type = "number")]
+    pub sponsor_logos_retired_unpurged_24h: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -511,6 +517,9 @@ impl AdminOpsHealthView {
                 event_banners_stale_pending: s.event_banners_stale_pending,
                 event_banners_retired_unpurged_1h: s.event_banners_retired_unpurged_1h,
                 event_banners_retired_unpurged_24h: s.event_banners_retired_unpurged_24h,
+                sponsor_logos_stale_pending: s.sponsor_logos_stale_pending,
+                sponsor_logos_retired_unpurged_1h: s.sponsor_logos_retired_unpurged_1h,
+                sponsor_logos_retired_unpurged_24h: s.sponsor_logos_retired_unpurged_24h,
             },
             backup: AdminOpsBackupHealthView {
                 last_backup_age_secs: s.last_backup_age_secs,

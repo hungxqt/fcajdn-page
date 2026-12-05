@@ -1,6 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import {
   Activity,
+  Award,
   BarChart3,
   CalendarDays,
   ClipboardCheck,
@@ -106,6 +107,12 @@ export const adminNavGroups: AdminNavGroup[] = [
         path: '/admin/notifications',
         icon: Mail,
         match: matchesSection('notifications'),
+      },
+      {
+        label: 'Sponsors',
+        path: '/admin/sponsors',
+        icon: Award,
+        match: matchesSection('sponsors'),
       },
     ],
   },

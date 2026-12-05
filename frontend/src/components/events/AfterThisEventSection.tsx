@@ -30,6 +30,7 @@ import { StatusPill } from '../ui/StatusPill';
 import { EventFeedbackPanel } from '../feedback/EventFeedbackPanel';
 import { ShareCardDialog } from '../share/ShareCardDialog';
 import { EventPhotoGallerySection } from './EventPhotoGallerySection';
+import { EventSponsorsSection } from '../sponsors/EventSponsorsSection';
 import { useAuth } from '../../context/AuthContext';
 import {
   ApiError,
@@ -496,6 +497,8 @@ export function AfterThisEventSection({
           </a>
         </nav>
       </div>
+
+      <EventSponsorsSection eventId={event.id} variant="recap" />
 
       {/* 1. Event Materials */}
       <article

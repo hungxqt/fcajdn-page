@@ -359,6 +359,24 @@ server {
         proxy_pass http://api_upstream;
     }
 
+    # Sponsor logo upload route-scoped limit (P3-F01): 2 MiB image + 64 KiB multipart overhead.
+    location ~ ^/api/v1/admin/sponsors/[^/]+/logo$ {
+        client_max_body_size 2162688;
+        proxy_request_buffering on;
+        limit_req zone=api burst=${PROXY_API_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        include /etc/nginx/snippets/api-headers.conf;
+        proxy_pass http://api_upstream;
+    }
+
+    # Public sponsor logo binary (P3-F01): omit api-headers.conf so app's own
+    # `Cache-Control: public, max-age=86400, immutable` on 200 OK (and `no-store` on errors) passes through.
+    location ~ ^/api/v1/sponsors/[^/]+/logo/[^/]+$ {
+        limit_req zone=api burst=${PROXY_API_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        proxy_pass http://api_upstream;
+    }
+
     # Public certificate verification (`API-131`): throttle code enumeration on zone=auth.
     location /api/v1/certificates/ {
         limit_req zone=auth burst=${PROXY_AUTH_BURST} nodelay;

@@ -51,6 +51,8 @@ pub mod rsvp_reconfirmation_tokens;
 pub mod seo;
 pub mod speaker_submissions;
 pub mod speakers;
+pub mod sponsor_logos;
+pub mod sponsors;
 pub mod step_up;
 pub mod submission_files;
 pub mod ticket_qr;

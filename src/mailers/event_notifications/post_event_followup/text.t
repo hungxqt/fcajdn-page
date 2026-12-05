@@ -38,7 +38,10 @@ Event Recap: {{ event_recap_summary }}
 Personal Recap: {{ personal_recap_summary }}
 Open Personal Recap:
 {{ personal_recap_url }}
-
+{% if sponsors and sponsors | length > 0 %}
+Thank you to our event sponsors
+{% for sponsor in sponsors %}- {{ sponsor.name }} ({{ sponsor.tier_label }}){% if sponsor.custom_note %} - {{ sponsor.custom_note }}{% endif %}{% if sponsor.website_url %} | Website: {{ sponsor.website_url }}{% endif %}{% if sponsor.promo_url %} | {{ sponsor.promo_label }}: {{ sponsor.promo_url }}{% endif %}
+{% endfor %}{% endif %}
 Message us in the FCAJ Da Nang Facebook group: {{ contact_url }}
 
 FCAJ Da Nang Organizing Team - AWS First Cloud AI Journey, Da Nang

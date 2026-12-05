@@ -216,7 +216,8 @@ services:
                 "arn:aws:s3:::$${STORAGE_BUCKET}/submission-files/*",
                 "arn:aws:s3:::$${STORAGE_BUCKET}/avatars/*",
                 "arn:aws:s3:::$${STORAGE_BUCKET}/event-banners/*",
-                "arn:aws:s3:::$${STORAGE_BUCKET}/event-photos/*"
+                "arn:aws:s3:::$${STORAGE_BUCKET}/event-photos/*",
+                "arn:aws:s3:::$${STORAGE_BUCKET}/sponsor-logos/*"
               ]
             }
           ]

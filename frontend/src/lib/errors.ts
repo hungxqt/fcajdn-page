@@ -267,6 +267,14 @@ const ERROR_MESSAGES: Record<string, string> = {
   prep_task_limit_reached: 'This event has reached the maximum number of prep checklist tasks (150).',
   invalid_prep_assignee: 'Selected assignee must be an active admin or assigned event staff member.',
 
+  sponsor_not_found: 'This sponsor could not be found.',
+  sponsor_logo_unavailable: 'The sponsor logo is not available.',
+  event_sponsor_not_found: 'This event sponsor attachment could not be found.',
+  sponsor_name_taken: 'Another active catalog sponsor already uses this name.',
+  sponsor_archived: 'Archived sponsors must be restored before being edited or attached to an event.',
+  sponsor_already_attached: 'This sponsor is already attached to this event.',
+  sponsor_logo_payload_too_large: 'The sponsor logo exceeds the 2 MiB size limit.',
+
   http_408: 'The request timed out before confirmation was received.',
   http_413: 'The image exceeds the 2 MiB size limit.',
   http_415: 'Select a JPEG, PNG, or WebP image.',

@@ -129,6 +129,9 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
     const startsInput = screen.getByLabelText(/New start time/i) as HTMLInputElement;
     expect(startsInput.value).not.toBe('');
 
+    const copySponsorsCheckbox = screen.getByLabelText(/Copy event sponsors/i);
+    expect(copySponsorsCheckbox).not.toBeChecked();
+
     // CSP check: zero inline styles
     expect(container.querySelector('[style]')).toBeNull();
 
@@ -156,6 +159,7 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
     });
     expect(postedBody).toHaveProperty('starts_at', '2027-03-10T06:00:00.000Z');
     expect(postedBody).not.toHaveProperty('ends_at');
+    expect(postedBody).not.toHaveProperty('include_sponsors');
     expect(await screen.findByTestId('current-path')).toHaveTextContent(
       '/admin/events/ev-clone-99/edit',
     );
@@ -301,5 +305,41 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
     fireEvent.click(screen.getByRole('button', { name: /Create copy/i }));
     await waitFor(() => expect(bodies).toHaveLength(2));
     expect(bodies[1]).toMatchObject({ include_prep_checklist: false });
+  });
+
+  it('sends include_sponsors: true only when "Copy event sponsors" is opted in', async () => {
+    const src = makeEvent();
+    let postedBody: Record<string, unknown> | null = null;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith(`/api/v1/admin/events/${src.id}/clone`) && init?.method === 'POST') {
+        postedBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return jsonResponse(makeEvent({ id: 'ev-clone-sponsors', status: 'draft' }), 201);
+      }
+      return jsonResponse({ error: 'not_found' }, 404);
+    });
+
+    const onClose = vi.fn();
+    render(
+      <MemoryRouter initialEntries={['/admin/events']}>
+        <Routes>
+          <Route
+            path="/admin/events"
+            element={<CloneEventModal open source={src} onClose={onClose} />}
+          />
+          <Route path="/admin/events/:eventId/edit" element={<LocationEcho />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const checkbox = screen.getByLabelText(/Copy event sponsors/i);
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: /Create copy/i }));
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(postedBody).toMatchObject({ include_sponsors: true });
   });
 });

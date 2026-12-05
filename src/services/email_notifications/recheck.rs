@@ -3,8 +3,8 @@ use crate::{
         AdminFinalizeReminderMail, ApprovalQrDisplay, AttendeeApplicationReceivedMail,
         AttendeeApplicationReviewedMail, AttendeeRegistrationRevokedMail, EventAnnouncementMail,
         EventCancelledMail, EventNotificationMailer, EventPublishedMail, EventReminderMail,
-        EventScheduleChangedMail, OutboundEmail, PostEventFollowupMail, RenderedApprovalQr,
-        RsvpReconfirmationAutoReleasedMail, RsvpReconfirmationRequestMail,
+        EventScheduleChangedMail, OutboundEmail, PostEventFollowupMail, PostEventFollowupSponsor,
+        RenderedApprovalQr, RsvpReconfirmationAutoReleasedMail, RsvpReconfirmationRequestMail,
         SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
         SpeakerSubmissionRevisionRequestedMail, SpeakerSubmissionRevokedMail,
     },
@@ -17,6 +17,7 @@ use crate::{
             ApplicationDecision, EmailNotificationType, SpeakerReviewDecision,
         },
         event_announcements::AnnouncementAudience,
+        sponsors::EventSponsorTier,
     },
     services::{
         email_notifications::{stmt, Claimed},
@@ -623,6 +624,26 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
         let recap_markdown: Option<String> = r.try_get("", "event_recap_markdown")?;
         let recording_url: Option<String> = r.try_get("", "event_recording_url")?;
         let stats = load_post_event_followup_stats(db, event_id, row_user_id).await?;
+        let visible_sponsors =
+            crate::models::event_sponsors::load_for_event(db, event_id, true).await?;
+        let followup_sponsors: Vec<PostEventFollowupSponsor<'_>> = visible_sponsors
+            .iter()
+            .map(|row| {
+                let tier_label = row
+                    .attachment
+                    .tier
+                    .parse::<EventSponsorTier>()
+                    .map_or(row.attachment.tier.as_str(), EventSponsorTier::display_label);
+                PostEventFollowupSponsor {
+                    name: row.sponsor.name.as_str(),
+                    tier_label,
+                    custom_note: row.attachment.custom_note.as_deref(),
+                    website_url: row.sponsor.website_url.as_deref(),
+                    promo_url: row.effective_promo_url.as_deref(),
+                    promo_label: row.effective_promo_label.as_deref(),
+                }
+            })
+            .collect();
         let feedback_closes_at = ends_at + chrono::Duration::days(settings.feedback.window_days);
         let feedback_window_open = chrono::Utc::now() < feedback_closes_at.to_utc();
         EventNotificationMailer::build_post_event_followup_outbound(
@@ -656,6 +677,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                 has_personal_recap: stats.has_personal_recap,
                 feedback_closes_at,
                 feedback_window_open,
+                sponsors: followup_sponsors,
             },
         )
     } else {

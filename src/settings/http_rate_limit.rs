@@ -177,6 +177,14 @@ const fn default_live_poll_read() -> BucketRule {
 const fn default_admin_prep_mutation() -> BucketRule {
     BucketRule::new(60, 20)
 }
+
+const fn default_admin_sponsor_mutation() -> BucketRule {
+    BucketRule::new(30, 10)
+}
+
+const fn default_sponsor_logo_upload() -> BucketRule {
+    BucketRule::new(1, 5)
+}
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -247,6 +255,10 @@ pub struct HttpRateLimitSettings {
     pub live_poll_read: BucketRule,
     #[serde(default = "default_admin_prep_mutation")]
     pub admin_prep_mutation: BucketRule,
+    #[serde(default = "default_admin_sponsor_mutation")]
+    pub admin_sponsor_mutation: BucketRule,
+    #[serde(default = "default_sponsor_logo_upload")]
+    pub sponsor_logo_upload: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -285,6 +297,8 @@ impl Default for HttpRateLimitSettings {
             live_poll_vote: default_live_poll_vote(),
             live_poll_read: default_live_poll_read(),
             admin_prep_mutation: default_admin_prep_mutation(),
+            admin_sponsor_mutation: default_admin_sponsor_mutation(),
+            sponsor_logo_upload: default_sponsor_logo_upload(),
         }
     }
 }
@@ -337,6 +351,9 @@ impl HttpRateLimitSettings {
         self.live_poll_vote.validate("live_poll_vote")?;
         self.live_poll_read.validate("live_poll_read")?;
         self.admin_prep_mutation.validate("admin_prep_mutation")?;
+        self.admin_sponsor_mutation
+            .validate("admin_sponsor_mutation")?;
+        self.sponsor_logo_upload.validate("sponsor_logo_upload")?;
         Ok(())
     }
 }

@@ -46,13 +46,17 @@ pub use participation::{
 };
 pub use production_guard::{enforce_production, production_findings, production_storage_findings};
 pub use storage_assets::{
-    AvatarsSettings, EventBannersSettings, EventPhotosSettings, SubmissionFilesSettings,
-    AVATAR_DECODE_MEMORY_CAP, AVATAR_MAX_BODY_BYTES_CAP, AVATAR_MAX_DIMENSION_CAP,
-    AVATAR_MAX_PIXELS_CAP, AVATAR_MAX_SIZE_BYTES_CAP, AVATAR_MIN_DIMENSION_FLOOR,
-    AVATAR_OBJECT_PREFIX, AVATAR_OUTPUT_MAX_DIMENSION_CAP, AVATAR_REQUEST_TIMEOUT_MS,
-    EVENT_BANNER_MAX_BODY_BYTES_CAP, EVENT_BANNER_MAX_SIZE_BYTES_CAP,
+    AvatarsSettings, EventBannersSettings, EventPhotosSettings, SponsorLogosSettings,
+    SubmissionFilesSettings, AVATAR_DECODE_MEMORY_CAP, AVATAR_MAX_BODY_BYTES_CAP,
+    AVATAR_MAX_DIMENSION_CAP, AVATAR_MAX_PIXELS_CAP, AVATAR_MAX_SIZE_BYTES_CAP,
+    AVATAR_MIN_DIMENSION_FLOOR, AVATAR_OBJECT_PREFIX, AVATAR_OUTPUT_MAX_DIMENSION_CAP,
+    AVATAR_REQUEST_TIMEOUT_MS, EVENT_BANNER_MAX_BODY_BYTES_CAP, EVENT_BANNER_MAX_SIZE_BYTES_CAP,
     EVENT_PHOTO_DECODE_MEMORY_CAP, EVENT_PHOTO_MAX_BODY_BYTES_CAP, EVENT_PHOTO_MAX_DIMENSION_CAP,
     EVENT_PHOTO_MAX_PIXELS_CAP, EVENT_PHOTO_MAX_SIZE_BYTES_CAP, EVENT_PHOTO_OBJECT_PREFIX,
+    SPONSOR_LOGO_DECODE_MEMORY_CAP, SPONSOR_LOGO_MAX_BODY_BYTES_CAP,
+    SPONSOR_LOGO_MAX_DIMENSION_CAP, SPONSOR_LOGO_MAX_PIXELS_CAP, SPONSOR_LOGO_MAX_SIZE_BYTES_CAP,
+    SPONSOR_LOGO_MIN_DIMENSION_FLOOR, SPONSOR_LOGO_OBJECT_PREFIX,
+    SPONSOR_LOGO_OUTPUT_MAX_DIMENSION_CAP,
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -77,6 +81,8 @@ pub struct AppSettings {
     pub event_banners: EventBannersSettings,
     #[serde(default)]
     pub event_photos: EventPhotosSettings,
+    #[serde(default)]
+    pub sponsor_logos: SponsorLogosSettings,
     #[serde(default)]
     pub account_verification: AccountVerificationSettings,
     #[serde(default)]
@@ -573,6 +579,10 @@ impl AppSettings {
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
             .event_photos
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .sponsor_logos
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings

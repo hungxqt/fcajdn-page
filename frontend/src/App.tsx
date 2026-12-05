@@ -207,6 +207,10 @@ const AdminUsersPage = lazyNamed(
   () => import('./pages/admin/AdminUsersPage'),
   'AdminUsersPage',
 );
+const AdminSponsorsPage = lazyNamed(
+  () => import('./pages/admin/AdminSponsorsPage'),
+  'AdminSponsorsPage',
+);
 const AdminNotificationsPage = lazyNamed(
   () => import('./pages/admin/AdminNotificationsPage'),
   'AdminNotificationsPage',
@@ -345,6 +349,7 @@ const pageRoutes: RouteObject[] = [
       { path: '/admin/review', element: <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}><AdminReviewQueuePage /></RequireEventStaffOrAdmin> },
       { path: '/admin/submissions/:submissionId', element: <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}><AdminSubmissionDetailPage /></RequireEventStaffOrAdmin> },
       { path: '/admin/users', element: <RequireAdmin><AdminUsersPage /></RequireAdmin> },
+      { path: '/admin/sponsors', element: <RequireAdmin><AdminSponsorsPage /></RequireAdmin> },
       { path: '/admin/users/:userId', element: <RequireAdmin><AdminUserDetailPage /></RequireAdmin> },
       { path: '/admin/notifications', element: <RequireAdmin><AdminNotificationsPage /></RequireAdmin> },
       { path: '/admin/settings', element: <RequireAdmin><AdminSettingsPage /></RequireAdmin> },

@@ -175,6 +175,7 @@ In `v1.11` (Wave 2), event cover banner lifecycle metadata lives in `event_banne
    - Quarantine unindexed objects under `event-banners/` created after `T` for at least 24 hours before manual cleanup (never touch `submission-files/` or `avatars/` while reconciling `event-banners/`).
 4. **Run post-restore reconciliation queries & `event_banner_cleanup`**:
    - Run `deploy/monitoring/queries.sql` (including Wave 2 `v1.11` reconciliation checks, design `19.3.11`, and the curated Queries 16 and 18), run `api task event_banner_cleanup` (`--profile tools`), and verify `api task ops_report` (`healthy: true`) or `/admin/health` (`API-101`).
+   - Also verify any active `sponsor_logos` objects under `sponsor-logos/<sponsor_pid>/<logo_pid>.webp` exist before running `api task sponsor_logo_cleanup`, and quarantine post-`T` unindexed `sponsor-logos/` objects for at least 24 hours without touching `submission-files/`, `avatars/`, `event-banners/`, or `event-photos/`.
 
 ## 8. Curated Registration Migration and Restore Pairing
 

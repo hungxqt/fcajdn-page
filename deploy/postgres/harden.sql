@@ -203,6 +203,13 @@ GRANT USAGE, SELECT ON SEQUENCE event_prep_templates_id_seq TO app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE event_prep_template_items_id_seq TO app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE event_prep_tasks_id_seq TO app_runtime;
 
+-- Phase 3 (P3-F01): Sponsors & partners catalog (soft-archived in place; runtime DELETE revoked),
+-- two-phase sponsor_logos (retired + S3 purged, runtime DELETE revoked), and mutable event_sponsors attachments.
+GRANT SELECT, INSERT, UPDATE ON sponsors, sponsor_logos TO app_runtime;
+REVOKE DELETE ON sponsors, sponsor_logos FROM app_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON event_sponsors TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE sponsors_id_seq, sponsor_logos_id_seq, event_sponsors_id_seq TO app_runtime;
+
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;
 

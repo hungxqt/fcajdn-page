@@ -67,6 +67,8 @@ pub enum RateLimitScope {
     LivePollVote,
     LivePollRead,
     AdminPrepMutation,
+    AdminSponsorMutation,
+    SponsorLogoUpload,
 }
 
 impl RateLimitScope {
@@ -107,6 +109,8 @@ impl RateLimitScope {
             Self::LivePollVote => "live_poll_vote",
             Self::LivePollRead => "live_poll_read",
             Self::AdminPrepMutation => "admin_prep_mutation",
+            Self::AdminSponsorMutation => "admin_sponsor_mutation",
+            Self::SponsorLogoUpload => "sponsor_logo_upload",
         }
     }
 
@@ -146,6 +150,8 @@ impl RateLimitScope {
             Self::LivePollVote => settings.live_poll_vote,
             Self::LivePollRead => settings.live_poll_read,
             Self::AdminPrepMutation => settings.admin_prep_mutation,
+            Self::AdminSponsorMutation => settings.admin_sponsor_mutation,
+            Self::SponsorLogoUpload => settings.sponsor_logo_upload,
         }
     }
 }

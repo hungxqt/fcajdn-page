@@ -4,6 +4,7 @@ import { Copy } from "lucide-react";
 import { Alert } from "../ui/Alert";
 import { Button } from "../ui/Button";
 import { TextInput } from "../ui/FormFields";
+import { Label } from "../ui/Label";
 import { Modal } from "../ui/Modal";
 import { cloneAdminEvent } from "../../lib/api";
 import { extractFieldErrors, getFriendlyErrorMessage } from "../../lib/errors";
@@ -54,6 +55,7 @@ function CloneEventModalInner({
   );
   const [endsAt, setEndsAt] = useState("");
   const [includePrepChecklist, setIncludePrepChecklist] = useState(true);
+  const [includeSponsors, setIncludeSponsors] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const prepCheckboxId = useId();
   const [formError, setFormError] = useState<string | null>(null);
@@ -109,6 +111,7 @@ function CloneEventModalInner({
       ...(trimmedTitle ? { title: trimmedTitle } : {}),
       ...(endsAtIso ? { ends_at: endsAtIso } : {}),
       include_prep_checklist: includePrepChecklist,
+      ...(includeSponsors ? { include_sponsors: true } : {}),
     };
 
     setSubmitting(true);
@@ -229,6 +232,18 @@ function CloneEventModalInner({
               due dates relative to the new event start time.
             </p>
           </div>
+        </div>
+
+        <div className="ui-flex ui-items-center ui-gap-2.5">
+          <input
+            id="clone-ev-include-sponsors"
+            type="checkbox"
+            checked={includeSponsors}
+            disabled={submitting}
+            onChange={(e) => setIncludeSponsors(e.target.checked)}
+            className="size-5 shrink-0 cursor-pointer accent-action-primary disabled:cursor-not-allowed"
+          />
+          <Label htmlFor="clone-ev-include-sponsors">Copy event sponsors</Label>
         </div>
       </form>
     </Modal>

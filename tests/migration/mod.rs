@@ -14,6 +14,7 @@ pub mod tc_mig_lab_checklists;
 pub mod tc_mig_networking_directory;
 pub mod tc_mig_post_event_followup;
 pub mod tc_mig_rsvp_reconfirmation;
+pub mod tc_mig_sponsors;
 mod tc_mig_unified_reject_revoke;
 pub mod tc_mig_v110;
 pub mod tc_mig_v17;

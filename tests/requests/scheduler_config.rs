@@ -20,6 +20,10 @@ fn event_banner_and_session_cleanup_are_scheduled_in_development_and_production(
             "{path} does not schedule event_banner_cleanup (retired banner objects would never be purged)"
         );
         assert!(
+            runs.iter().any(|r| r == "sponsor_logo_cleanup"),
+            "{path} does not schedule sponsor_logo_cleanup (retired sponsor logo objects would never be purged)"
+        );
+        assert!(
             runs.iter().any(|r| r == "session_cleanup"),
             "{path} does not schedule session_cleanup (expired and revoked sessions would never be purged)"
         );

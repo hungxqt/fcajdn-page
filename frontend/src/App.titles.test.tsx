@@ -568,6 +568,7 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     ['/admin/users', 'Manage users — FCAJ Da Nang'],
     ['/admin/users/user-target-1', 'User: Nguyễn Minh Quân — FCAJ Da Nang'],
     ['/admin/notifications', 'Email notifications — FCAJ Da Nang'],
+    ['/admin/sponsors', 'Sponsors & partners — FCAJ Da Nang'],
     ['/admin/settings', 'Settings — FCAJ Da Nang'],
     ['/admin/health', 'System health — FCAJ Da Nang'],
     ['/admin/audit-logs', 'Admin audit logs — FCAJ Da Nang'],

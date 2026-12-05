@@ -286,6 +286,15 @@ else
   fi
 fi
 
+# 10b. Public community partners route (P3-F01)
+step "GET /api/v1/community-partners"
+request GET /api/v1/community-partners
+if [ "$status" = "200" ] && grep -q '"data"' "$body"; then
+  ok "200"
+else
+  bad "expected 200 with data, got $status"
+fi
+
 # 11. v1.4 approval-based registration check (V56: never auto-confirm 'registered')
 reg_target_event="${SMOKE_CHECK_REGISTRATION_EVENT_ID:-}"
 if [ -z "$reg_target_event" ] && [ "$registered" = 1 ] && [ -n "$first_event_id" ]; then
@@ -335,6 +344,15 @@ if [ "${SMOKE_RUN_STORAGE_PROBE:-0}" = "1" ]; then
       fi
     else
       bad "submission_file_cleanup failed to execute"
+    fi
+    if logo_out="$(docker compose --profile tools -f "$compose_file" --env-file "$env_file" run --rm --no-deps api task sponsor_logo_cleanup 2>&1)"; then
+      if printf '%s\n' "$logo_out" | grep -q 'storage_permission_denied'; then
+        bad "storage_permission_denied reported by sponsor_logo_cleanup"
+      else
+        ok "sponsor_logo_cleanup task passed"
+      fi
+    else
+      bad "sponsor_logo_cleanup failed to execute"
     fi
   else
     bad "SMOKE_RUN_STORAGE_PROBE=1 set, but docker or $compose_file / $env_file not available"

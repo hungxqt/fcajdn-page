@@ -29,6 +29,7 @@ pub mod roster_csv;
 pub mod rsvp_reconfirmation;
 pub mod speaker_submissions;
 pub mod speakers;
+pub mod sponsors;
 pub mod tickets;
 pub mod topic_bank;
 pub mod ui_hints;

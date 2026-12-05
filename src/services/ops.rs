@@ -89,6 +89,9 @@ pub struct OpsSnapshot {
     pub event_banners_stale_pending: i64,
     pub event_banners_retired_unpurged_1h: i64,
     pub event_banners_retired_unpurged_24h: i64,
+    pub sponsor_logos_stale_pending: i64,
+    pub sponsor_logos_retired_unpurged_1h: i64,
+    pub sponsor_logos_retired_unpurged_24h: i64,
     pub last_backup_age_secs: Option<i64>,
     pub last_backup_completed_at_unix: Option<i64>,
     pub last_backup_size_bytes: Option<i64>,
@@ -204,6 +207,12 @@ impl OpsSnapshot {
         if self.event_banners_retired_unpurged_24h > 0 {
             list.push("event_banners_retired_unpurged_24h_gt_0");
         }
+        if self.sponsor_logos_stale_pending > 0 {
+            list.push("sponsor_logos_stale_pending_gt_0");
+        }
+        if self.sponsor_logos_retired_unpurged_24h > 0 {
+            list.push("sponsor_logos_retired_unpurged_24h_gt_0");
+        }
         if self.backup_stale {
             list.push("backup_stale");
         }
@@ -297,6 +306,9 @@ struct StorageCleanupMetrics {
     event_banners_stale_pending: i64,
     event_banners_retired_unpurged_1h: i64,
     event_banners_retired_unpurged_24h: i64,
+    sponsor_logos_stale_pending: i64,
+    sponsor_logos_retired_unpurged_1h: i64,
+    sponsor_logos_retired_unpurged_24h: i64,
 }
 
 async fn table_exists<C: ConnectionTrait>(db: &C, qualified_name: &str) -> Result<bool> {
@@ -401,6 +413,34 @@ async fn collect_storage_cleanup_metrics(
         out.event_banners_retired_unpurged_1h = col_i64(&row, "event_banners_retired_unpurged_1h")?;
         out.event_banners_retired_unpurged_24h =
             col_i64(&row, "event_banners_retired_unpurged_24h")?;
+    }
+
+    if table_exists(&ctx.db, "public.sponsor_logos").await? {
+        let row = query_one_row(
+            &ctx.db,
+            "SELECT
+               COUNT(*) FILTER (
+                 WHERE status = 'pending'
+                   AND upload_expires_at < now() - interval '15 minutes'
+               ) AS sponsor_logos_stale_pending,
+               COUNT(*) FILTER (
+                 WHERE status = 'retired'
+                   AND purged_at IS NULL
+                   AND retired_at < now() - interval '1 hour'
+               ) AS sponsor_logos_retired_unpurged_1h,
+               COUNT(*) FILTER (
+                 WHERE status = 'retired'
+                   AND purged_at IS NULL
+                   AND retired_at < now() - interval '24 hours'
+               ) AS sponsor_logos_retired_unpurged_24h
+             FROM sponsor_logos",
+        )
+        .await?;
+        out.sponsor_logos_stale_pending = col_i64(&row, "sponsor_logos_stale_pending")?;
+        out.sponsor_logos_retired_unpurged_1h =
+            col_i64(&row, "sponsor_logos_retired_unpurged_1h")?;
+        out.sponsor_logos_retired_unpurged_24h =
+            col_i64(&row, "sponsor_logos_retired_unpurged_24h")?;
     }
 
     Ok(out)
@@ -589,6 +629,9 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
         event_banners_stale_pending: storage_metrics.event_banners_stale_pending,
         event_banners_retired_unpurged_1h: storage_metrics.event_banners_retired_unpurged_1h,
         event_banners_retired_unpurged_24h: storage_metrics.event_banners_retired_unpurged_24h,
+        sponsor_logos_stale_pending: storage_metrics.sponsor_logos_stale_pending,
+        sponsor_logos_retired_unpurged_1h: storage_metrics.sponsor_logos_retired_unpurged_1h,
+        sponsor_logos_retired_unpurged_24h: storage_metrics.sponsor_logos_retired_unpurged_24h,
         last_backup_age_secs: backup_metrics.last_backup_age_secs,
         last_backup_completed_at_unix: backup_metrics.last_backup_completed_at_unix,
         last_backup_size_bytes: backup_metrics.last_backup_size_bytes,

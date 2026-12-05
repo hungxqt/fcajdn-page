@@ -488,6 +488,19 @@ pub struct CoSpeakerInvitedMail<'a> {
 /// Post-event follow-up email (`post_event_followup`), sent once per eligible checked-in
 /// attendee or approved speaker/co-speaker after an event transitions to `completed`.
 /// Never includes `online_url`, presigned download URLs, or personal feedback data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostEventFollowupSponsor<'a> {
+    pub name: &'a str,
+    pub tier_label: &'a str,
+    pub custom_note: Option<&'a str>,
+    pub website_url: Option<&'a str>,
+    pub promo_url: Option<&'a str>,
+    pub promo_label: Option<&'a str>,
+}
+
+/// Post-event follow-up email (`post_event_followup`), sent once per eligible checked-in
+/// attendee or approved speaker/co-speaker after an event transitions to `completed`.
+/// Never includes `online_url`, presigned download URLs, or personal feedback data.
 #[derive(Debug)]
 pub struct PostEventFollowupMail<'a> {
     pub to: &'a str,
@@ -514,6 +527,7 @@ pub struct PostEventFollowupMail<'a> {
     pub has_personal_recap: bool,
     pub feedback_closes_at: DateTimeWithTimeZone,
     pub feedback_window_open: bool,
+    pub sponsors: Vec<PostEventFollowupSponsor<'a>>,
 }
 
 /// Transactional organizer announcement broadcast (`event_announcement`, Wave 3 Finding 15).
@@ -683,6 +697,34 @@ impl EventNotificationMailer {
             "unsubscribe_url",
             &format!("{frontend}/unsubscribe?token={token}"),
         );
+
+        #[derive(serde::Serialize)]
+        struct FollowupSponsorCtx<'a> {
+            name: &'a str,
+            tier_label: &'a str,
+            custom_note: Option<&'a str>,
+            website_url: Option<&'a str>,
+            promo_url: Option<&'a str>,
+            promo_label: &'a str,
+        }
+        let sponsors_ctx: Vec<FollowupSponsorCtx<'_>> = input
+            .sponsors
+            .iter()
+            .map(|s| FollowupSponsorCtx {
+                name: s.name,
+                tier_label: s.tier_label,
+                custom_note: s.custom_note.filter(|n| !n.trim().is_empty()),
+                website_url: s
+                    .website_url
+                    .filter(|u| u.starts_with("https://")),
+                promo_url: s.promo_url.filter(|u| u.starts_with("https://")),
+                promo_label: s
+                    .promo_label
+                    .filter(|l| !l.trim().is_empty())
+                    .unwrap_or("Partner link"),
+            })
+            .collect();
+        context.insert("sponsors", &sponsors_ctx);
 
         let email = render_from_dir(
             settings,
@@ -1528,6 +1570,34 @@ impl EventNotificationMailer {
             &format!("{frontend}/unsubscribe?token={token}"),
         );
 
+        #[derive(serde::Serialize)]
+        struct FollowupSponsorCtx<'a> {
+            name: &'a str,
+            tier_label: &'a str,
+            custom_note: Option<&'a str>,
+            website_url: Option<&'a str>,
+            promo_url: Option<&'a str>,
+            promo_label: &'a str,
+        }
+        let sponsors_ctx: Vec<FollowupSponsorCtx<'_>> = input
+            .sponsors
+            .iter()
+            .map(|s| FollowupSponsorCtx {
+                name: s.name,
+                tier_label: s.tier_label,
+                custom_note: s.custom_note.filter(|n| !n.trim().is_empty()),
+                website_url: s
+                    .website_url
+                    .filter(|u| u.starts_with("https://")),
+                promo_url: s.promo_url.filter(|u| u.starts_with("https://")),
+                promo_label: s
+                    .promo_label
+                    .filter(|l| !l.trim().is_empty())
+                    .unwrap_or("Partner link"),
+            })
+            .collect();
+        context.insert("sponsors", &sponsors_ctx);
+
         let email = render_from_dir(
             settings,
             &post_event_followup,
@@ -1918,6 +1988,7 @@ mod tests {
             feedback: Default::default(),
             event_banners: Default::default(),
             event_photos: Default::default(),
+            sponsor_logos: Default::default(),
             admin_manual_email: Default::default(),
             auth_session: Default::default(),
             seo: Default::default(),
@@ -2292,6 +2363,7 @@ mod tests {
                         has_personal_recap: false,
                         feedback_closes_at: ends() + chrono::Duration::days(30),
                         feedback_window_open: true,
+                        sponsors: Vec::new(),
                     },
                 )
                 .unwrap()
@@ -3406,6 +3478,7 @@ mod tests {
                 has_personal_recap: true,
                 feedback_closes_at: closes_at,
                 feedback_window_open: true,
+                sponsors: Vec::new(),
             },
         )
         .expect("build dual-role followup");
@@ -3472,6 +3545,7 @@ mod tests {
                 has_personal_recap: false,
                 feedback_closes_at: closes_at,
                 feedback_window_open: false,
+                sponsors: Vec::new(),
             },
         )
         .expect("build speaker-only followup");
@@ -3558,5 +3632,110 @@ mod tests {
 
         assert!(!without_lab.html.contains("#lab-checklist"));
         assert!(!without_lab.text.contains("#lab-checklist"));
+    }
+
+    #[test]
+    fn post_event_followup_renders_and_escapes_sponsors_only_when_present() {
+        let s = settings();
+        let email_pid = Uuid::new_v4();
+        let event_pid = Uuid::new_v4();
+        let user_pid = Uuid::new_v4();
+        let ends_at = ends();
+        let closes_at = ends_at + chrono::Duration::days(30);
+
+        let with_sponsors = EventNotificationMailer::build_post_event_followup_outbound(
+            &s,
+            &PostEventFollowupMail {
+                to: "lan@example.test",
+                recipient_name: "Lan",
+                user_pid,
+                email_pid,
+                event_pid,
+                event_title: "Summit 2026",
+                starts_at: starts(),
+                ends_at,
+                timezone: "Asia/Ho_Chi_Minh",
+                location_type: "in_person",
+                venue_name: Some("Hall A"),
+                venue_address: Some("100 Le Loi"),
+                attendee_checked_in: true,
+                attendee_participation_pid: Some(Uuid::new_v4()),
+                speaker_participation_pid: None,
+                primary_submission_pid: None,
+                has_event_recap: true,
+                has_event_recording: false,
+                shared_slides_count: 1,
+                session_recordings_count: 0,
+                session_repos_count: 0,
+                has_personal_recap: false,
+                feedback_closes_at: closes_at,
+                feedback_window_open: true,
+                sponsors: vec![PostEventFollowupSponsor {
+                    name: "Cloud <Acme> & Co",
+                    tier_label: "Platinum",
+                    custom_note: Some("Provided lunch & badges <script>"),
+                    website_url: Some("https://acme.example.test"),
+                    promo_url: Some("https://acme.example.test/careers"),
+                    promo_label: Some("We're hiring"),
+                }],
+            },
+        )
+        .expect("build followup with sponsors");
+
+        assert!(with_sponsors
+            .email
+            .html
+            .contains("Thank you to our event sponsors"));
+        assert!(with_sponsors.email.html.contains("Cloud &lt;Acme&gt; &amp; Co"));
+        assert!(!with_sponsors.email.html.contains("<script>"));
+        assert!(with_sponsors
+            .email
+            .html
+            .contains("https://acme.example.test/careers"));
+        assert!(with_sponsors
+            .email
+            .text
+            .contains("Cloud <Acme> & Co (Platinum)"));
+
+        let without_sponsors = EventNotificationMailer::build_post_event_followup_outbound(
+            &s,
+            &PostEventFollowupMail {
+                to: "lan@example.test",
+                recipient_name: "Lan",
+                user_pid,
+                email_pid,
+                event_pid,
+                event_title: "Summit 2026",
+                starts_at: starts(),
+                ends_at,
+                timezone: "Asia/Ho_Chi_Minh",
+                location_type: "in_person",
+                venue_name: Some("Hall A"),
+                venue_address: Some("100 Le Loi"),
+                attendee_checked_in: true,
+                attendee_participation_pid: Some(Uuid::new_v4()),
+                speaker_participation_pid: None,
+                primary_submission_pid: None,
+                has_event_recap: false,
+                has_event_recording: false,
+                shared_slides_count: 0,
+                session_recordings_count: 0,
+                session_repos_count: 0,
+                has_personal_recap: false,
+                feedback_closes_at: closes_at,
+                feedback_window_open: true,
+                sponsors: Vec::new(),
+            },
+        )
+        .expect("build followup without sponsors");
+
+        assert!(!without_sponsors
+            .email
+            .html
+            .contains("Thank you to our event sponsors"));
+        assert!(!without_sponsors
+            .email
+            .text
+            .contains("Thank you to our event sponsors"));
     }
 }

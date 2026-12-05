@@ -226,6 +226,9 @@ function isNonRetryableMutation(method: string, path: string): boolean {
   if (/^\/api\/v1\/admin\/events\/[^/]+\/banner$/.test(cleanPath) && (method === 'PUT' || method === 'DELETE')) {
     return true;
   }
+  if (/^\/api\/v1\/admin\/sponsors\/[^/]+\/logo$/.test(cleanPath) && (method === 'PUT' || method === 'DELETE')) {
+    return true;
+  }
   if (
     /^\/api\/v1\/admin\/events\/[^/]+\/photos(\/[^/]+)?$/.test(cleanPath) &&
     (method === 'POST' || method === 'DELETE')
