@@ -172,6 +172,8 @@ pub struct AuthBootstrapResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mfa_pending: Option<bool>,
+    #[serde(default)]
+    pub kiosk_locked_event_id: Option<uuid::Uuid>,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]

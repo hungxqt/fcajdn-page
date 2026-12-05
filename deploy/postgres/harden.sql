@@ -192,6 +192,9 @@ GRANT SELECT, INSERT ON event_attributions TO app_runtime;
 REVOKE UPDATE, DELETE ON event_attributions FROM app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE referral_codes_id_seq TO app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE event_attributions_id_seq TO app_runtime;
+GRANT SELECT, INSERT, UPDATE ON event_kiosk_configs TO app_runtime;
+REVOKE DELETE ON event_kiosk_configs FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_kiosk_configs_id_seq TO app_runtime;
 
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;

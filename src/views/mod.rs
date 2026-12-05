@@ -17,6 +17,7 @@ pub mod event_staff;
 pub mod events;
 pub mod feedback;
 pub mod intake_questions;
+pub mod kiosk;
 pub mod lab_checklists;
 pub mod live_interaction;
 pub mod lucky_draw;

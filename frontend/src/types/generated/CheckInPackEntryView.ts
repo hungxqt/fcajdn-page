@@ -4,4 +4,4 @@
  * One PII-minimized ticket verification entry (`API-134`). Intentionally omits `Debug`, emails,
  * and plaintext ticket codes so cached entries contain only SHA-256 hashes and display names.
  */
-export type CheckInPackEntryView = { ticket_code_hash: string, participant_name: string, type: 'attendee' | 'speaker' | 'co_speaker', checked_in_at: string | null, };
+export type CheckInPackEntryView = { ticket_code_hash: string, participant_name: string, masked_email: string, affiliation: string | null, type: 'attendee' | 'speaker' | 'co_speaker', checked_in_at: string | null, };

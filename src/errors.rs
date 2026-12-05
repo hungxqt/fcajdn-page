@@ -35,6 +35,8 @@ pub enum AppError {
     InvalidWebhookSignature,
     /// 401 `webauthn_challenge_invalid` (`Finding 35`).
     WebAuthnChallengeInvalid,
+    /// 401 `invalid_kiosk_pin` (`P3-F02`).
+    InvalidKioskPin,
     /// 403 `email_not_verified`.
     EmailNotVerified,
     /// 403 `account_suspended`.
@@ -53,6 +55,12 @@ pub enum AppError {
     CsrfOriginRejected,
     /// 403 `cannot_review_own_submission`.
     CannotReviewOwnSubmission,
+    /// 403 `kiosk_session_locked` (`P3-F02`). Session is locked to a single event's check-in kiosk.
+    KioskSessionLocked,
+    /// 403 `kiosk_manual_lookup_disabled` (`P3-F02`). Manual attendee lookup is disabled for kiosk mode.
+    KioskManualLookupDisabled,
+    /// 403 `kiosk_badge_print_disabled` (`P3-F02`). Kiosk badge printing is disabled for this event.
+    KioskBadgePrintDisabled,
     /// 403 `cannot_check_in_own_ticket` (`Finding 23`, `API-71`, `API-135`).
     CannotCheckInOwnTicket,
     /// 403 `attendance_not_verified` (`Finding 27`, `API-130`).
@@ -221,6 +229,8 @@ pub enum AppError {
     CheckInUnavailable { reason: &'static str },
     /// 409 `check_in_window_closed` (`Finding 30`, `API-134`, `API-135`).
     CheckInWindowClosed,
+    /// 409 `event_not_open_for_kiosk` (`P3-F02`). Draft or cancelled events cannot enter kiosk mode.
+    EventNotOpenForKiosk,
     /// 409 `submission_not_approved`.
     SubmissionNotApproved,
     /// 409 `submission_not_eligible_for_sharing`.
@@ -398,6 +408,8 @@ pub enum AppError {
         window_seconds: u64,
         retry_after_seconds: u64,
     },
+    /// 429 `kiosk_unlock_cooldown` (`P3-F02`). Too many failed exit PIN attempts on a kiosk session.
+    KioskUnlockCooldown { retry_after_seconds: u64 },
     /// 503 `service_unavailable` from storage HTTP 403 (`Retry-After: 5`).
     StoragePermissionDenied(String),
     /// 503 `service_unavailable` after definite post-insert avatar upload retirement.
@@ -423,6 +435,7 @@ impl AppError {
             | Self::InvalidMfaCode
             | Self::InvalidWebhookSignature
             | Self::WebAuthnChallengeInvalid
+            | Self::InvalidKioskPin
             | Self::OAuthTokenInvalid
             | Self::StepUpInvalid => StatusCode::UNAUTHORIZED,
             Self::EmailNotVerified
@@ -438,6 +451,9 @@ impl AppError {
             | Self::StepUpRequired { .. }
             | Self::CannotReviewOwnSubmission
             | Self::CannotCheckInOwnTicket
+            | Self::KioskSessionLocked
+            | Self::KioskManualLookupDisabled
+            | Self::KioskBadgePrintDisabled
             | Self::AttendanceNotVerified
             | Self::SpeakerResourcesLocked
             | Self::FeedbackIneligible
@@ -517,6 +533,7 @@ impl AppError {
             | Self::ParticipantSuspended
             | Self::CheckInUnavailable { .. }
             | Self::CheckInWindowClosed
+            | Self::EventNotOpenForKiosk
             | Self::SubmissionNotApproved
             | Self::SubmissionNotEligibleForSharing
             | Self::SessionScheduleOutOfBounds { .. }
@@ -585,7 +602,8 @@ impl AppError {
             | Self::ReferralCodeAlreadyExists => StatusCode::CONFLICT,
             Self::RateLimited { .. }
             | Self::TooManyRequests { .. }
-            | Self::AnnouncementRateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
+            | Self::AnnouncementRateLimited { .. }
+            | Self::KioskUnlockCooldown { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::StoragePermissionDenied(_)
             | Self::ServiceUnavailableUploadRetired { .. }
             | Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
@@ -603,6 +621,7 @@ impl AppError {
             Self::Unauthorized => "unauthorized",
             Self::InvalidCredentials => "invalid_credentials",
             Self::InvalidMfaCode => "invalid_mfa_code",
+            Self::InvalidKioskPin => "invalid_kiosk_pin",
             Self::InvalidWebhookSignature => "invalid_webhook_signature",
             Self::WebAuthnChallengeInvalid => "webauthn_challenge_invalid",
             Self::EmailNotVerified => "email_not_verified",
@@ -615,6 +634,9 @@ impl AppError {
             Self::CsrfOriginRejected => "csrf_origin_rejected",
             Self::CannotReviewOwnSubmission => "cannot_review_own_submission",
             Self::CannotCheckInOwnTicket => "cannot_check_in_own_ticket",
+            Self::KioskSessionLocked => "kiosk_session_locked",
+            Self::KioskManualLookupDisabled => "kiosk_manual_lookup_disabled",
+            Self::KioskBadgePrintDisabled => "kiosk_badge_print_disabled",
             Self::AttendanceNotVerified => "attendance_not_verified",
             Self::SpeakerResourcesLocked => "speaker_resources_locked",
             Self::FeedbackIneligible => "feedback_ineligible",
@@ -691,6 +713,7 @@ impl AppError {
             Self::ParticipantSuspended => "participant_suspended",
             Self::CheckInUnavailable { .. } => "check_in_unavailable",
             Self::CheckInWindowClosed => "check_in_window_closed",
+            Self::EventNotOpenForKiosk => "event_not_open_for_kiosk",
             Self::SubmissionNotApproved => "submission_not_approved",
             Self::SubmissionNotEligibleForSharing => "submission_not_eligible_for_sharing",
             Self::SessionScheduleOutOfBounds { .. } => "session_schedule_out_of_bounds",
@@ -773,6 +796,7 @@ impl AppError {
             Self::RateLimited { .. } => "rate_limited",
             Self::TooManyRequests { .. } => "too_many_requests",
             Self::AnnouncementRateLimited { .. } => "announcement_rate_limited",
+            Self::KioskUnlockCooldown { .. } => "kiosk_unlock_cooldown",
             Self::StoragePermissionDenied(_)
             | Self::ServiceUnavailableUploadRetired { .. }
             | Self::ServiceUnavailable(_) => "service_unavailable",
@@ -1042,6 +1066,9 @@ impl From<AppError> for loco_rs::Error {
                         retry_after_seconds,
                     }
                     | AppError::TooManyRequests {
+                        retry_after_seconds,
+                    }
+                    | AppError::KioskUnlockCooldown {
                         retry_after_seconds,
                     } => Some(json!({
                         "retry_after_seconds": retry_after_seconds,
@@ -2677,6 +2704,38 @@ mod tests {
                 },
                 StatusCode::TOO_MANY_REQUESTS,
                 "announcement_rate_limited",
+            ),
+            (
+                AppError::KioskSessionLocked,
+                StatusCode::FORBIDDEN,
+                "kiosk_session_locked",
+            ),
+            (
+                AppError::KioskManualLookupDisabled,
+                StatusCode::FORBIDDEN,
+                "kiosk_manual_lookup_disabled",
+            ),
+            (
+                AppError::KioskBadgePrintDisabled,
+                StatusCode::FORBIDDEN,
+                "kiosk_badge_print_disabled",
+            ),
+            (
+                AppError::InvalidKioskPin,
+                StatusCode::UNAUTHORIZED,
+                "invalid_kiosk_pin",
+            ),
+            (
+                AppError::KioskUnlockCooldown {
+                    retry_after_seconds: 180,
+                },
+                StatusCode::TOO_MANY_REQUESTS,
+                "kiosk_unlock_cooldown",
+            ),
+            (
+                AppError::EventNotOpenForKiosk,
+                StatusCode::CONFLICT,
+                "event_not_open_for_kiosk",
             ),
             (
                 AppError::ServiceUnavailableUploadRetired {

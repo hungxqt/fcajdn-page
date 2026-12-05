@@ -1,15 +1,19 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   CloudDownload,
   CloudOff,
   Info,
+  MonitorSmartphone,
+  Printer,
   ScanLine,
+  Settings,
   Trash2,
   UploadCloud,
   Volume2,
 } from 'lucide-react';
+import { BadgeExportModal } from '../../../components/admin/badges/BadgeExportModal';
 import { Badge } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import { Checkbox } from '../../../components/ui/Checkbox';
@@ -21,6 +25,7 @@ import { eventStatusBadgeTone, eventStatusLabel, formatDateRange, formatEventDat
 import { CheckInHistoryPanel } from './CheckInHistoryPanel';
 import { GuestSearchPanel } from './GuestSearchPanel';
 import { CheckInProgress } from './CheckInProgress';
+import { KioskSettingsModal } from './KioskSettingsModal';
 import { ManualEntryPanel } from './ManualEntryPanel';
 import type { AdminCheckInModel } from './useAdminCheckIn';
 
@@ -48,6 +53,14 @@ export function SelectedEventCheckIn({ model, changeEventButtonRef }: {
     removePack, syncPendingNow } = model;
   const resultRef = useRef<HTMLElement | null>(null);
   const scannerRegionRef = useRef<HTMLElement | null>(null);
+  const [badgesOpen, setBadgesOpen] = useState(false);
+  const [kioskSettingsOpen, setKioskSettingsOpen] = useState(false);
+
+  const canConfigureKiosk = Boolean(
+    selectedEvent &&
+      (isGlobalAdmin ||
+        ('staff_role' in selectedEvent && selectedEvent.staff_role === 'co_organizer')),
+  );
 
   const isExpressQr = scanMode === 'express' && currentOutcome?.credential.method === 'qr';
   const isExpressQrResponse = isExpressQr && currentOutcome?.kind === 'response';
@@ -174,6 +187,36 @@ export function SelectedEventCheckIn({ model, changeEventButtonRef }: {
               >
                 Change event
               </Button>
+              {selectedEvent.status !== 'draft' && selectedEvent.status !== 'cancelled' ? (
+                <Button asChild variant="outline" size="lg">
+                  <Link to={`/admin/check-in/kiosk?event=${encodeURIComponent(selectedEvent.id)}`}>
+                    <MonitorSmartphone className="size-4" aria-hidden="true" />
+                    Open Kiosk Mode
+                  </Link>
+                </Button>
+              ) : null}
+              {canConfigureKiosk ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="lg"
+                    onClick={() => setKioskSettingsOpen(true)}
+                  >
+                    <Settings className="size-4" aria-hidden="true" />
+                    Kiosk Settings
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="lg"
+                    onClick={() => setBadgesOpen(true)}
+                  >
+                    <Printer className="size-4" aria-hidden="true" />
+                    Print Name Badges
+                  </Button>
+                </>
+              ) : null}
             </div>
           </div>
           <dl className="ui-m-0 ui-mt-4 grid gap-x-6 gap-y-3 border-x-0 border-b-0 border-t border-solid border-border-hairline pt-4 @xl:grid-cols-2">
@@ -274,6 +317,23 @@ export function SelectedEventCheckIn({ model, changeEventButtonRef }: {
         </section>
         <CheckInHistoryPanel eventId={selectedEvent.id} model={model} />
       </div>
+
+      {canConfigureKiosk ? (
+        <>
+          <BadgeExportModal
+            open={badgesOpen}
+            eventId={selectedEvent.id}
+            eventTitle={selectedEvent.title}
+            onClose={() => setBadgesOpen(false)}
+          />
+          <KioskSettingsModal
+            open={kioskSettingsOpen}
+            eventId={selectedEvent.id}
+            eventTitle={selectedEvent.title}
+            onClose={() => setKioskSettingsOpen(false)}
+          />
+        </>
+      ) : null}
     </div>
   );
 }

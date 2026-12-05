@@ -1,6 +1,7 @@
 pub mod admin_analytics;
 pub mod admin_audit_logs;
 pub mod admin_events;
+pub mod admin_kiosk;
 pub mod admin_lucky_draw;
 pub mod admin_notifications;
 pub mod admin_ops;

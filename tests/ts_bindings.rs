@@ -8,9 +8,11 @@ use event_platform::{
     authz::EventStaffRole,
     errors::BatchStateConflict,
     models::event_announcements::AnnouncementAudience,
+    models::event_kiosk_configs::BadgeLayout,
     models::event_polls::{
         PollEligibilityMode, PollKind, PollOptionInput, PollResultsVisibility, PollStatus,
     },
+    services::name_badges::BadgeRoleKind,
     views::{
         admin::{
             AdminAuditActorView, AdminAuditLogView, AdminAuditTargetView,
@@ -73,6 +75,11 @@ use event_platform::{
         intake_questions::{
             AdminIntakeQuestionView, AdminIntakeQuestionsResponse, ApplicationAnswerView,
             IntakeQuestionView,
+        },
+        kiosk::{
+            BadgeItemView, BadgeRosterResponse, KioskConfigView, KioskEventSummaryView,
+            KioskLockResponse, KioskLookupItemView, KioskLookupResponse, UnlockKioskRequest,
+            UpsertKioskConfigRequest,
         },
         lab_checklists::{
             AdminEventLabChecklistView, AdminEventLabReadinessView, AdminLabChecklistItemStatView,
@@ -650,6 +657,19 @@ fn export_bindings() {
     export_type::<ReferralCodeView>(&cfg, &mut expected_files);
     export_type::<ReferralCodeListResponse>(&cfg, &mut expected_files);
 
+    // Phase 3 Feature P3-F02: Kiosk Mode & Name Badge Export DTOs
+    export_type::<BadgeLayout>(&cfg, &mut expected_files);
+    export_type::<BadgeRoleKind>(&cfg, &mut expected_files);
+    export_type::<KioskEventSummaryView>(&cfg, &mut expected_files);
+    export_type::<KioskConfigView>(&cfg, &mut expected_files);
+    export_type::<UpsertKioskConfigRequest>(&cfg, &mut expected_files);
+    export_type::<KioskLockResponse>(&cfg, &mut expected_files);
+    export_type::<UnlockKioskRequest>(&cfg, &mut expected_files);
+    export_type::<KioskLookupItemView>(&cfg, &mut expected_files);
+    export_type::<KioskLookupResponse>(&cfg, &mut expected_files);
+    export_type::<BadgeItemView>(&cfg, &mut expected_files);
+    export_type::<BadgeRosterResponse>(&cfg, &mut expected_files);
+
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();
     for entry in fs::read_dir(&out_dir).expect("read generated dir") {
@@ -787,6 +807,21 @@ fn export_bindings() {
 
     let export_view = read_gen("PersonalDataExportView.ts");
     assert!(export_view.contains("attributions: Array<Record<string, unknown>>"));
+
+    let auth_boot = read_gen("AuthBootstrapResponse.ts");
+    assert!(auth_boot.contains("kiosk_locked_event_id: string | null"));
+
+    let pack_entry = read_gen("CheckInPackEntryView.ts");
+    assert!(pack_entry.contains("masked_email: string"));
+    assert!(pack_entry.contains("affiliation: string | null"));
+    assert!(!pack_entry.contains("ticket_code:"));
+
+    let kiosk_cfg = read_gen("KioskConfigView.ts");
+    assert!(!kiosk_cfg.contains("exit_pin_hash"));
+
+    let kiosk_lookup = read_gen("KioskLookupItemView.ts");
+    assert!(!kiosk_lookup.contains("user_id"));
+    assert!(!kiosk_lookup.contains("ticket_code"));
 
     let _ = out_dir;
 }

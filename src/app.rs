@@ -113,6 +113,7 @@ impl Hooks for App {
             .add_route(controllers::event_banners::routes(ctx))
             .add_route(controllers::event_photos::routes(ctx))
             .add_route(controllers::admin_check_ins::routes())
+            .add_route(controllers::admin_kiosk::routes())
             .add_route(controllers::admin_feedback::routes())
             .add_route(controllers::feedback::event_routes())
             .add_route(controllers::feedback::me_routes())
@@ -448,6 +449,25 @@ impl Hooks for App {
             crate::models::_entities::lab_checklist_templates::Entity,
         )
         .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_kiosk_configs",
+            crate::models::_entities::event_kiosk_configs::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "user_step_up_proofs",
+            crate::models::_entities::user_step_up_proofs::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "oauth_transactions",
+            crate::models::_entities::oauth_transactions::Entity,
+        )
+        .await?;
+        truncate_if_exists(&ctx.db, "user_sessions", user_sessions::Entity).await?;
         truncate_table(&ctx.db, event_banners::Entity).await?;
         truncate_table(&ctx.db, events::Entity).await?;
         truncate_if_exists(
@@ -484,25 +504,12 @@ impl Hooks for App {
         .await?;
         truncate_if_exists(
             &ctx.db,
-            "user_step_up_proofs",
-            crate::models::_entities::user_step_up_proofs::Entity,
-        )
-        .await?;
-        truncate_if_exists(
-            &ctx.db,
-            "oauth_transactions",
-            crate::models::_entities::oauth_transactions::Entity,
-        )
-        .await?;
-        truncate_if_exists(
-            &ctx.db,
             "user_oauth_identities",
             crate::models::_entities::user_oauth_identities::Entity,
         )
         .await?;
         truncate_table(&ctx.db, email_suppressions::Entity).await?;
         truncate_table(&ctx.db, user_avatars::Entity).await?;
-        truncate_if_exists(&ctx.db, "user_sessions", user_sessions::Entity).await?;
         truncate_table(&ctx.db, admin_audit_logs::Entity).await?;
         truncate_table(&ctx.db, account_verification_audits::Entity).await?;
         truncate_table(&ctx.db, email_ownership_policy_audits::Entity).await?;

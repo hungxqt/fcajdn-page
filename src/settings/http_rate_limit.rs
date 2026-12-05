@@ -173,6 +173,18 @@ const fn default_live_poll_vote() -> BucketRule {
 const fn default_live_poll_read() -> BucketRule {
     BucketRule::new(1_200, 240)
 }
+
+const fn default_kiosk_pin_verify() -> BucketRule {
+    BucketRule::new(30, 15)
+}
+
+const fn default_kiosk_lookup() -> BucketRule {
+    BucketRule::new(60, 20)
+}
+
+const fn default_badge_export() -> BucketRule {
+    BucketRule::new(20, 10)
+}
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -241,6 +253,12 @@ pub struct HttpRateLimitSettings {
     pub live_poll_vote: BucketRule,
     #[serde(default = "default_live_poll_read")]
     pub live_poll_read: BucketRule,
+    #[serde(default = "default_kiosk_pin_verify")]
+    pub kiosk_pin_verify: BucketRule,
+    #[serde(default = "default_kiosk_lookup")]
+    pub kiosk_lookup: BucketRule,
+    #[serde(default = "default_badge_export")]
+    pub badge_export: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -278,6 +296,9 @@ impl Default for HttpRateLimitSettings {
             directory_consent: default_directory_consent(),
             live_poll_vote: default_live_poll_vote(),
             live_poll_read: default_live_poll_read(),
+            kiosk_pin_verify: default_kiosk_pin_verify(),
+            kiosk_lookup: default_kiosk_lookup(),
+            badge_export: default_badge_export(),
         }
     }
 }
@@ -329,6 +350,9 @@ impl HttpRateLimitSettings {
         self.directory_consent.validate("directory_consent")?;
         self.live_poll_vote.validate("live_poll_vote")?;
         self.live_poll_read.validate("live_poll_read")?;
+        self.kiosk_pin_verify.validate("kiosk_pin_verify")?;
+        self.kiosk_lookup.validate("kiosk_lookup")?;
+        self.badge_export.validate("badge_export")?;
         Ok(())
     }
 }

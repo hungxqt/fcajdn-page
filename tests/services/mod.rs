@@ -6,6 +6,7 @@ mod curated_concurrency;
 mod db_errors;
 pub(crate) mod event_concurrency;
 mod feedback_concurrency;
+mod kiosk_concurrency;
 mod notification_concurrency;
 mod registration_concurrency;
 mod role_concurrency;

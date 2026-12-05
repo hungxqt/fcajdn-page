@@ -45,6 +45,15 @@ export interface OfflinePackSummary {
   syncClosesAt: string;
 }
 
+export interface OfflineMaskedGuestMatch {
+  ticket_code_hash: string;
+  participant_name: string;
+  masked_email: string;
+  affiliation: string | null;
+  participation_type: ViewerParticipationType;
+  checked_in_at: string | null;
+}
+
 export type OfflineVerificationResult =
   | { kind: 'verified'; response: CheckInResponse; queued: QueuedOfflineCheckIn }
   | { kind: 'error'; code: string; message: string };
@@ -542,6 +551,69 @@ export async function getOfflinePackSummary(eventId: string): Promise<OfflinePac
     pendingSyncCount: outbox.length,
     syncClosesAt: envelope?.pack.event.sync_closes_at ?? '',
   };
+}
+
+function foldSearchText(raw: string): string {
+  return raw
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+/**
+ * Search the AES-GCM encrypted offline verification pack by guest name (`>= 3` folded chars),
+ * returning at most 5 PII-minimized matches (`masked_email` + optional `affiliation` only).
+ */
+export async function searchOfflinePackGuests(
+  eventId: string,
+  query: string,
+  nowMs = Date.now(),
+): Promise<OfflineMaskedGuestMatch[]> {
+  const folded = foldSearchText(query);
+  if (Array.from(folded).length < 3) {
+    return [];
+  }
+  const [loaded, outbox] = await Promise.all([
+    loadOfflinePack(eventId, nowMs),
+    loadOfflineOutbox(eventId),
+  ]);
+  if (!loaded) {
+    return [];
+  }
+  const queuedTimes = new Map<string, string>();
+  for (const item of outbox) {
+    if (!queuedTimes.has(item.ticket_code_hash)) {
+      queuedTimes.set(item.ticket_code_hash, item.scanned_at);
+    }
+  }
+
+  const matches: OfflineMaskedGuestMatch[] = [];
+  for (const entry of loaded.pack.entries) {
+    if (!foldSearchText(entry.participant_name).includes(folded)) {
+      continue;
+    }
+    matches.push({
+      ticket_code_hash: entry.ticket_code_hash,
+      participant_name: entry.participant_name,
+      masked_email: entry.masked_email,
+      affiliation: entry.affiliation ?? null,
+      participation_type: entry.type,
+      checked_in_at: entry.checked_in_at ?? queuedTimes.get(entry.ticket_code_hash) ?? null,
+    });
+    if (matches.length >= 5) {
+      break;
+    }
+  }
+  return matches;
+}
+
+/** Wipe cached verification pack and queued outbox entries for a single event. */
+export async function clearEventOfflinePack(eventId: string): Promise<void> {
+  await deleteOfflinePack(eventId);
+  await saveOfflineOutbox(eventId, []);
 }
 
 export async function clearOfflineCheckInState(): Promise<void> {

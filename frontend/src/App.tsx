@@ -203,6 +203,10 @@ const AdminUsersPage = lazyNamed(
   () => import('./pages/admin/AdminUsersPage'),
   'AdminUsersPage',
 );
+const AdminCheckInKioskPage = lazyNamed(
+  () => import('./pages/admin/AdminCheckInKioskPage'),
+  'AdminCheckInKioskPage',
+);
 const AdminNotificationsPage = lazyNamed(
   () => import('./pages/admin/AdminNotificationsPage'),
   'AdminNotificationsPage',
@@ -311,6 +315,7 @@ const pageRoutes: RouteObject[] = [
       { path: '/me/notifications', element: <RequireAuth><NotificationsPage /></RequireAuth> },
 
       { path: '/admin/check-in', element: <RequireEventStaffOrAdmin><AdminCheckInPage /></RequireEventStaffOrAdmin> },
+      { path: '/admin/check-in/kiosk', element: <RequireEventStaffOrAdmin><AdminCheckInKioskPage /></RequireEventStaffOrAdmin> },
       { path: '/admin/events', element: <RequireAdmin><AdminEventsPage /></RequireAdmin> },
       { path: '/admin/series', element: <RequireAdmin><AdminSeriesPage /></RequireAdmin> },
       { path: '/admin/topic-bank', element: <RequireAdmin><AdminTopicBankPage /></RequireAdmin> },

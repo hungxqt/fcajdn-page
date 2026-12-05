@@ -18,7 +18,7 @@ use crate::{
         valid_json::{normalized_email, ValidJson},
     },
     models::{
-        user_sessions,
+        _entities::events, user_sessions,
         users::{RegisterParams, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH},
     },
     services::{
@@ -243,6 +243,26 @@ async fn bootstrap(
                         .await
                         {
                             Ok(view) => {
+                                let kiosk_locked_event_id = match session.kiosk_locked_event_id {
+                                    Some(event_id) => {
+                                        match events::Entity::find_by_id(event_id).one(&ctx.db).await {
+                                            Ok(ev) => ev.map(|e| e.pid),
+                                            Err(err) => {
+                                                auth_metrics::record_bootstrap(
+                                                    started.elapsed(),
+                                                    BootstrapMetricOutcome::Error,
+                                                );
+                                                if attempt_hash.is_some() {
+                                                    auth_metrics::record_session_recovery(
+                                                        SessionRecoveryOutcome::Error,
+                                                    );
+                                                }
+                                                return Err(AppError::from(err).into());
+                                            }
+                                        }
+                                    }
+                                    None => None,
+                                };
                                 let csrf_token = csrf::issue_session_token(secret, session.pid);
                                 let attempt_matched = attempt_hash.as_deref().map(|ah| {
                                     let matched = session.login_attempt_hash.as_deref() == Some(ah);
@@ -264,6 +284,7 @@ async fn bootstrap(
                                     google_oauth_enabled: settings.google_oauth.enabled,
                                     attempt_matched,
                                     mfa_pending: None,
+                                    kiosk_locked_event_id,
                                 })
                                 .into_response();
                                 attach_no_store_vary_cookie(response.headers_mut());
@@ -358,6 +379,7 @@ async fn bootstrap(
         google_oauth_enabled: settings.google_oauth.enabled,
         attempt_matched,
         mfa_pending,
+        kiosk_locked_event_id: None,
     })
     .into_response();
     if should_clear_stale_session {

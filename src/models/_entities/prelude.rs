@@ -22,6 +22,7 @@ pub use super::event_check_ins::Entity as EventCheckIns;
 pub use super::event_directory_opt_ins::Entity as EventDirectoryOptIns;
 pub use super::event_feedbacks::Entity as EventFeedbacks;
 pub use super::event_intake_questions::Entity as EventIntakeQuestions;
+pub use super::event_kiosk_configs::Entity as EventKioskConfigs;
 pub use super::event_lab_checklist_items::Entity as EventLabChecklistItems;
 pub use super::event_lab_checklist_progress::Entity as EventLabChecklistProgress;
 pub use super::event_lucky_draw_prizes::Entity as EventLuckyDrawPrizes;

@@ -245,7 +245,7 @@ pub fn drain_argon2_permits() -> Vec<OwnedSemaphorePermit> {
     permits
 }
 
-async fn hash_blocking(password: String) -> Result<String, AppError> {
+pub(crate) async fn hash_blocking(password: String) -> Result<String, AppError> {
     let permit = acquire_permit(argon2_semaphore(), ARGON2_WAIT).await?;
     HASH_CALLS.fetch_add(1, Ordering::SeqCst);
     tokio::task::spawn_blocking(move || {

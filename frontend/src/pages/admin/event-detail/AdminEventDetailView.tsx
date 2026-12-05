@@ -1,7 +1,8 @@
 import { Link } from "react-router-dom";
-import { useId, useRef } from "react";
-import { ScrollText } from "lucide-react";
+import { useId, useRef, useState } from "react";
+import { MonitorSmartphone, Printer, ScrollText } from "lucide-react";
 import { AdminPage } from "../../../components/admin/AdminPage";
+import { BadgeExportModal } from "../../../components/admin/badges/BadgeExportModal";
 import { AdminEventAttributionTab } from "../../../components/admin/AdminEventAttributionTab";
 import { AdminEventAttendeesTab } from "../../../components/admin/AdminEventAttendeesTab";
 import { AdminEventAgendaTab } from "../../../components/admin/AdminEventAgendaTab";
@@ -85,6 +86,7 @@ export function AdminEventDetailView({
     refreshAfterBatchReview,
   } = model;
   const cloneTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [badgesModalOpen, setBadgesModalOpen] = useState(false);
   const sectionId = useId();
   if (!event) return null;
   const seatsAvailable = Math.max(0, event.capacity - (event.registered_count ?? 0));
@@ -124,6 +126,25 @@ export function AdminEventDetailView({
           <Link to="/admin/events">← Admin events</Link>
         </Button>
         <div className="ui-flex ui-flex-wrap ui-gap-2">
+          {event.status !== "draft" && event.status !== "cancelled" ? (
+            <>
+              <Button asChild variant="outline" size="sm">
+                <Link to={`/admin/check-in/kiosk?event=${encodeURIComponent(event.id)}`}>
+                  <MonitorSmartphone size={14} aria-hidden="true" />
+                  Kiosk Mode
+                </Link>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setBadgesModalOpen(true)}
+              >
+                <Printer size={14} aria-hidden="true" />
+                Print Name Badges
+              </Button>
+            </>
+          ) : null}
           <Button asChild variant="outline" size="sm">
             <Link
               to={`/admin/audit-logs?target_type=event&target_id=${encodeURIComponent(event.id)}`}
@@ -426,6 +447,13 @@ export function AdminEventDetailView({
             void loadNotificationSummary(event.id);
           }
         }}
+      />
+
+      <BadgeExportModal
+        open={badgesModalOpen}
+        eventId={event.id}
+        eventTitle={event.title}
+        onClose={() => setBadgesModalOpen(false)}
       />
     </AdminPage>
   );

@@ -935,6 +935,64 @@ pub fn can_participate_in_event_directory(actor: &Actor, is_confirmed_participan
     actor.status == AccountStatus::Active && is_confirmed_participant
 }
 
+/// Configuring Kiosk settings or exit PIN for an event (`P3-F02-T02`): active global `Admin`
+/// or active email-verified `co_organizer`.
+#[must_use]
+pub fn can_configure_kiosk(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
+/// Operating the check-in kiosk for an event (`P3-F02-T02`): active global `Admin` or active
+/// email-verified `check_in_staff` / `co_organizer`.
+#[must_use]
+pub fn can_use_kiosk(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CheckInStaff,
+    )
+}
+
+/// Exporting or printing name badges for an event (`P3-F02-T02`):
+/// - Batch roster (`is_single_badge_query == false`) requires an unlocked session and
+///   `Admin` or email-verified `co_organizer`.
+/// - Single badge (`is_single_badge_query == true`) is allowed for `check_in_staff`+ when
+///   unlocked, or when kiosk-locked only if `allow_kiosk_single_badge` is enabled.
+#[must_use]
+pub fn can_export_badges(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+    is_kiosk_locked: bool,
+    allow_kiosk_single_badge: bool,
+    is_single_badge_query: bool,
+) -> bool {
+    if !can_use_kiosk(actor, actor_email_verified, staff_role) {
+        return false;
+    }
+    if is_kiosk_locked {
+        return is_single_badge_query && allow_kiosk_single_badge;
+    }
+    if is_single_badge_query {
+        return true;
+    }
+    can_configure_kiosk(actor, actor_email_verified, staff_role)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2326,5 +2384,81 @@ mod tests {
         assert!(can_participate_in_event_directory(&user, true));
         assert!(!can_participate_in_event_directory(&user, false));
         assert!(!can_participate_in_event_directory(&suspended, true));
+    }
+
+    #[test]
+    fn kiosk_and_badge_policies_enforce_roles_and_lock_state() {
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+        let staff_user = actor(2, Role::User, AccountStatus::Active);
+        let suspended = actor(3, Role::User, AccountStatus::Suspended);
+
+        assert!(can_configure_kiosk(&admin, false, None));
+        assert!(can_configure_kiosk(
+            &staff_user,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_configure_kiosk(
+            &staff_user,
+            true,
+            Some(EventStaffRole::CheckInStaff)
+        ));
+        assert!(!can_configure_kiosk(
+            &staff_user,
+            false,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+
+        assert!(can_use_kiosk(
+            &staff_user,
+            true,
+            Some(EventStaffRole::CheckInStaff)
+        ));
+        assert!(!can_use_kiosk(&staff_user, true, None));
+        assert!(!can_use_kiosk(
+            &suspended,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+
+        // Unlocked batch export requires CoOrganizer or Admin; single badge works for CheckInStaff+.
+        assert!(can_export_badges(&admin, false, None, false, false, false));
+        assert!(can_export_badges(
+            &staff_user,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            false,
+            false,
+            false
+        ));
+        assert!(!can_export_badges(
+            &staff_user,
+            true,
+            Some(EventStaffRole::CheckInStaff),
+            false,
+            false,
+            false
+        ));
+        assert!(can_export_badges(
+            &staff_user,
+            true,
+            Some(EventStaffRole::CheckInStaff),
+            false,
+            false,
+            true
+        ));
+
+        // Kiosk-locked blocks ALL batch exports (even for Admin) and respects allow_badge_print for single badges.
+        assert!(!can_export_badges(&admin, false, None, true, true, false));
+        assert!(!can_export_badges(&admin, false, None, true, false, true));
+        assert!(can_export_badges(&admin, false, None, true, true, true));
+        assert!(can_export_badges(
+            &staff_user,
+            true,
+            Some(EventStaffRole::CheckInStaff),
+            true,
+            true,
+            true
+        ));
     }
 }

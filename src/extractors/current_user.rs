@@ -12,7 +12,10 @@ use loco_rs::{app::AppContext, Error};
 use crate::{
     authz::{AccountStatus, Actor, Role},
     errors::AppError,
-    middleware::auth_security::{AuthenticatedSession, InvalidSessionCookie},
+    middleware::auth_security::{
+        is_kiosk_locked_request_allowed, AuthenticatedSession, InvalidSessionCookie,
+        KioskLockChecked,
+    },
     models::{
         _entities::{user_sessions, users},
         email_ownership_policies, user_sessions as session_model,
@@ -103,6 +106,22 @@ impl CurrentUser {
             AccountStatus::Active => {}
             AccountStatus::Suspended => return reject(AppError::AccountSuspended),
             AccountStatus::Deactivated => return reject(AppError::AccountDeactivated),
+        }
+        if parts.extensions.get::<KioskLockChecked>().is_none() {
+            if let Some(locked_event_id) = session.kiosk_locked_event_id {
+                let allowed = is_kiosk_locked_request_allowed(
+                    &ctx.db,
+                    &parts.method,
+                    parts.uri.path(),
+                    parts.uri.query(),
+                    locked_event_id,
+                )
+                .await
+                .map_err(Error::from)?;
+                if !allowed {
+                    return Err(AppError::KioskSessionLocked.into());
+                }
+            }
         }
         let actor = user.to_actor().map_err(Error::from)?;
         Ok(Some(Self {

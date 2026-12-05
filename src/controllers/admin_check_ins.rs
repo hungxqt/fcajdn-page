@@ -241,6 +241,12 @@ async fn admit_participation(
 ) -> Result<Response> {
     let started = Instant::now();
     let event_pid = parse_event_pid(&event_id)?;
+    crate::models::event_kiosk_configs::Model::ensure_manual_lookup_allowed_when_locked(
+        &ctx.db,
+        event_pid,
+        admin.session.kiosk_locked_event_id,
+    )
+    .await?;
     if let Some(resp) =
         http_rate_limit::peek_check_in_invalid_gate(&ctx, event_pid, admin.actor.id).await?
     {

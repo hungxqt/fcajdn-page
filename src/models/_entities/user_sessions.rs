@@ -22,10 +22,22 @@ pub struct Model {
     pub device_label: Option<String>,
     pub max_expires_at: DateTimeWithTimeZone,
     pub login_attempt_hash: Option<String>,
+    pub kiosk_locked_event_id: Option<i64>,
+    pub kiosk_locked_at: Option<DateTimeWithTimeZone>,
+    pub kiosk_unlock_failed_attempts: i16,
+    pub kiosk_unlock_locked_until: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::events::Entity",
+        from = "Column::KioskLockedEventId",
+        to = "super::events::Column::Id",
+        on_update = "NoAction",
+        on_delete = "SetNull"
+    )]
+    Events,
     #[sea_orm(
         belongs_to = "super::users::Entity",
         from = "Column::UserId",
@@ -39,5 +51,11 @@ pub enum Relation {
 impl Related<super::users::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Users.def()
+    }
+}
+
+impl Related<super::events::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Events.def()
     }
 }

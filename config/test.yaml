@@ -299,6 +299,15 @@ settings:
     live_poll_read:
       per_minute: 10000
       burst: 10000
+    kiosk_pin_verify:
+      per_minute: 10000
+      burst: 10000
+    kiosk_lookup:
+      per_minute: 10000
+      burst: 10000
+    badge_export:
+      per_minute: 10000
+      burst: 10000
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:

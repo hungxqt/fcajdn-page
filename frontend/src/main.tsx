@@ -17,6 +17,7 @@ import './styles/lucky-draw.css';
 import './styles/lab-checklist.css';
 import './styles/directory.css';
 import './styles/polls.css';
+import './styles/badge-print.css';
 import { registerWave5WebComponents } from './web-components';
 import { appRoutes } from './App';
 
