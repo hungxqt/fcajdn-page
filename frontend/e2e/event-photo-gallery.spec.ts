@@ -187,7 +187,9 @@ test.describe('Phase 1 Event Photo Gallery (organizer curation, lightbox, takedo
 
       // 4. Organizer sees takedown badge, approves removal, switches album visibility to public
       await adminPage.reload();
-      await expect(adminPage.getByText('Pending review')).toBeVisible();
+      await expect(
+        adminPage.locator('[data-slot="status-pill"]', { hasText: 'Pending review' }),
+      ).toBeVisible();
       await adminPage.getByRole('button', { name: /Approve & remove/i }).click();
       await expect(adminPage.getByText(/Removal request approved/i)).toBeVisible();
       await expect(adminPage.getByText('Curated photos (1)')).toBeVisible();

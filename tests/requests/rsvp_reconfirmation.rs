@@ -695,6 +695,14 @@ async fn concurrent_double_release_and_token_security_bl06_rate_limit_and_policy
         assert_eq!(json_body(&cross_res.text())["error"], "invalid_token");
 
         // Concurrent double-release (token + owner session in parallel) decrements registered_count ONCE.
+        // Move event inside the 24h reconfirmation window so both token-based and authenticated
+        // owner endpoints are eligible to race concurrently regardless of future scheduling order.
+        execute(
+            &ctx,
+            "UPDATE events SET starts_at = now() + interval '18 hours', ends_at = now() + interval '20 hours' WHERE pid = $1::uuid",
+            vec![event_pid.clone().into()],
+        )
+        .await;
         let valid_tok = rsvp_reconfirmation_tokens::issue(
             secret,
             ev_uuid,
