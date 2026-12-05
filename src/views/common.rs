@@ -1,7 +1,7 @@
 //! Shared response shapes (design 8.1): lists are `{"data": [...], "meta": {...}}`.
 
 use loco_rs::{controller::views::pagination::PagerMeta, model::query::PageResponse};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// RFC 3339 in UTC with a `Z` suffix and whole seconds (design 8.1).
@@ -11,7 +11,7 @@ pub fn rfc3339(t: chrono::DateTime<chrono::FixedOffset>) -> String {
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct PageMeta {
     #[ts(type = "number")]
     pub page: u64,
@@ -23,14 +23,14 @@ pub struct PageMeta {
     pub total_items: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct CursorPageMeta {
     #[ts(type = "number")]
     pub page_size: u64,
     pub has_more: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(untagged)]
 pub enum ListMeta {
     Page(PageMeta),

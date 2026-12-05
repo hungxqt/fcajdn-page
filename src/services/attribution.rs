@@ -17,7 +17,7 @@ use crate::{
     errors::AppError,
     models::{
         _entities::users,
-        admin_audit_logs::{AuditPayload, AuditTargetType, Model as AuditModel},
+        admin_audit_logs::{AuditPayload, Model as AuditModel},
         attribution::{canonicalize_ref_code, resolve_attribution, RawAttributionSignals},
         events::{self, EventStatus},
         referral_codes::{
@@ -628,7 +628,6 @@ pub async fn create_referral_code(
     AuditModel::record_in_tx(
         &tx,
         actor.id,
-        AuditTargetType::ReferralCode,
         inserted.pid,
         AuditPayload::ReferralCodeCreated {
             code_id: inserted.pid,
@@ -747,14 +746,7 @@ pub async fn update_referral_code(
         }
     };
 
-    AuditModel::record_in_tx(
-        &tx,
-        actor.id,
-        AuditTargetType::ReferralCode,
-        updated.pid,
-        payload,
-    )
-    .await?;
+    AuditModel::record_in_tx(&tx, actor.id, updated.pid, payload).await?;
 
     tx.commit().await?;
 
@@ -779,7 +771,7 @@ pub async fn event_attribution_summary(
         event.id,
         event_status,
         actor,
-        crate::models::event_staff_assignments::EventStaffRole::CoOrganizer,
+        crate::authz::EventStaffRole::CoOrganizer,
     )
     .await?;
 

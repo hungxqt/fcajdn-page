@@ -2,4 +2,7 @@
 import type { AttributionCampaignRowView } from "./AttributionCampaignRowView";
 import type { AttributionFunnelRowView } from "./AttributionFunnelRowView";
 
+/**
+ * Community-level attribution breakdown embedded in `AdminAnalyticsOverviewView`.
+ */
 export type AttributionSummaryView = { total_attributed_applicants: number, by_channel: Array<AttributionFunnelRowView>, top_sources: Array<AttributionFunnelRowView>, top_campaigns: Array<AttributionCampaignRowView>, };

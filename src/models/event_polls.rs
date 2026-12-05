@@ -436,14 +436,12 @@ pub fn validate_poll_options(
         });
     }
 
-    if kind == PollKind::Quiz {
-        if correct_count == 0 || correct_count >= normalized.len() {
-            return Err(AppError::validation(
-                "options",
-                "quiz_answer_key",
-                "Quiz polls must mark at least one, and not all, options as correct.",
-            ));
-        }
+    if kind == PollKind::Quiz && (correct_count == 0 || correct_count >= normalized.len()) {
+        return Err(AppError::validation(
+            "options",
+            "quiz_answer_key",
+            "Quiz polls must mark at least one, and not all, options as correct.",
+        ));
     }
 
     Ok(normalized)
@@ -600,7 +598,7 @@ impl Model {
         poll_id: i64,
         now: DateTimeWithTimeZone,
     ) -> Result<(), AppError> {
-        tx.execute(Statement::from_sql_and_values(
+        tx.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "UPDATE event_polls SET state_version = state_version + 1, updated_at = $2 WHERE id = $1",
             vec![poll_id.into(), now.into()],

@@ -39,6 +39,7 @@ function makeAdminMe(): AdminUserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    technical_interests: [],
     profile: {
       occupation_status: null,
       school_name: null,
@@ -80,6 +81,7 @@ function makeUnverifiedUser(overrides: Partial<AdminUserView> = {}): AdminUserVi
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    technical_interests: [],
     profile: {
       occupation_status: null,
       school_name: null,
@@ -126,6 +128,7 @@ function makeLegacyVerifiedUser(overrides: Partial<AdminUserView> = {}): AdminUs
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    technical_interests: [],
     profile: {
       occupation_status: null,
       school_name: null,
@@ -761,6 +764,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
       github_url: null,
       linkedin_url: null,
       website_url: null,
+      technical_interests: [],
       profile: {
         occupation_status: null,
         school_name: null,

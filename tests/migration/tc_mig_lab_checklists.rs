@@ -184,7 +184,51 @@ async fn tc_mig_lab_checklists_constraints_cascade_and_roundtrip() {
             "ck_admin_audit_logs_action_target_pair"
         );
 
-        // 3. Apply harden.sql using ephemeral roles and verify privilege invariants.
+        // 3. public.f_hard_delete_event cleans up lab checklist progress and items.
+        db.execute_unprepared("SELECT * FROM public.f_hard_delete_event(10)")
+            .await
+            .expect("f_hard_delete_event must delete lab checklist progress & items cleanly");
+        assert!(!query_scalar_bool(&db, "SELECT EXISTS (SELECT 1 FROM events WHERE id = 10)").await);
+        assert!(
+            !query_scalar_bool(
+                &db,
+                "SELECT EXISTS (SELECT 1 FROM event_lab_checklist_items WHERE event_id = 10)"
+            )
+            .await
+        );
+        assert!(
+            !query_scalar_bool(
+                &db,
+                "SELECT EXISTS (SELECT 1 FROM event_lab_checklist_progress WHERE event_id = 10)"
+            )
+            .await
+        );
+
+        // 4. down(1) -> up(1) roundtrip and parity with fresh migrate-up at lab_checklists.
+        let before = schema_sigs(&db).await;
+        Migrator::down(&db, Some(1))
+            .await
+            .expect("down lab_checklists");
+        Migrator::up(&db, Some(1))
+            .await
+            .expect("re-up lab_checklists");
+        let after = schema_sigs(&db).await;
+        assert_eq!(before, after, "down(1) -> up(1) must restore identical schema");
+
+        let mut guard = DbCleanupGuard::new(admin_url.clone(), PARITY_DB);
+        let fresh = create_fresh_db(&admin_url, PARITY_DB).await;
+        Migrator::up(&fresh, Some(idx as u32 + 1))
+            .await
+            .expect("fresh migrate up");
+        assert_eq!(after, schema_sigs(&fresh).await);
+        drop(fresh);
+        guard.cleanup_now().await;
+
+        // 5. Advance through any subsequent migrations so harden.sql covers the complete schema,
+        //    then apply harden.sql using ephemeral roles and verify privilege invariants.
+        Migrator::up(&db, None)
+            .await
+            .expect("advance through remaining migrations for harden.sql");
         let suffix = std::process::id();
         let runtime_role = format!("tc_mig_lab_rt_{suffix}");
         let owner_role = format!("tc_mig_lab_own_{suffix}");
@@ -240,46 +284,6 @@ async fn tc_mig_lab_checklists_constraints_cascade_and_roundtrip() {
             )
             .await
         );
-
-        // 4. public.f_hard_delete_event cleans up lab checklist progress and items.
-        db.execute_unprepared("SELECT * FROM public.f_hard_delete_event(10)")
-            .await
-            .expect("f_hard_delete_event must delete lab checklist progress & items cleanly");
-        assert!(!query_scalar_bool(&db, "SELECT EXISTS (SELECT 1 FROM events WHERE id = 10)").await);
-        assert!(
-            !query_scalar_bool(
-                &db,
-                "SELECT EXISTS (SELECT 1 FROM event_lab_checklist_items WHERE event_id = 10)"
-            )
-            .await
-        );
-        assert!(
-            !query_scalar_bool(
-                &db,
-                "SELECT EXISTS (SELECT 1 FROM event_lab_checklist_progress WHERE event_id = 10)"
-            )
-            .await
-        );
-
-        // 5. down(1) -> up(1) roundtrip and parity with fresh migrate-up.
-        let before = schema_sigs(&db).await;
-        Migrator::down(&db, Some(1))
-            .await
-            .expect("down lab_checklists");
-        Migrator::up(&db, Some(1))
-            .await
-            .expect("re-up lab_checklists");
-        let after = schema_sigs(&db).await;
-        assert_eq!(before, after, "down(1) -> up(1) must restore identical schema");
-
-        let mut guard = DbCleanupGuard::new(admin_url.clone(), PARITY_DB);
-        let fresh = create_fresh_db(&admin_url, PARITY_DB).await;
-        Migrator::up(&fresh, Some(idx as u32 + 1))
-            .await
-            .expect("fresh migrate up");
-        assert_eq!(after, schema_sigs(&fresh).await);
-        drop(fresh);
-        guard.cleanup_now().await;
 
         for role in [runtime_role, owner_role, queue_role] {
             let _ = db

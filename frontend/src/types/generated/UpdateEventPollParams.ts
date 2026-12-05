@@ -4,4 +4,7 @@ import type { PollKind } from "./PollKind";
 import type { PollOptionInput } from "./PollOptionInput";
 import type { PollResultsVisibility } from "./PollResultsVisibility";
 
+/**
+ * Request body for `PATCH /api/v1/admin/events/{event_id}/polls/{poll_id}`.
+ */
 export type UpdateEventPollParams = { question?: string, description?: string | null, submission_id?: string | null, poll_kind?: PollKind, allow_multiple?: boolean, max_selections?: number | null, eligibility_mode?: PollEligibilityMode, is_anonymous?: boolean, results_visibility?: PollResultsVisibility, allow_vote_change?: boolean, explanation?: string | null, display_order?: number, options?: Array<PollOptionInput>, };

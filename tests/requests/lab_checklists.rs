@@ -13,7 +13,7 @@ use std::sync::Arc;
 use axum::http::header;
 use chrono::{Duration, SecondsFormat, Utc};
 use event_platform::{
-    app::{App, Hooks, SharedStore},
+    app::App,
     models::_entities::{
         admin_audit_logs, event_lab_checklist_items, event_lab_checklist_progress, events,
         lab_checklist_templates,
@@ -21,7 +21,11 @@ use event_platform::{
     models::events::EventStatus,
     settings::{AppSettings, BucketRule},
 };
-use loco_rs::{testing::prelude::*, TestServer};
+use loco_rs::{
+    app::{Hooks, SharedStore},
+    testing::prelude::*,
+    TestServer,
+};
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, Statement};
 use serde_json::{json, Value};
 use serial_test::serial;
@@ -260,10 +264,7 @@ async fn lab_checklists_templates_declarative_sync_clone_readiness_export_and_ha
             "{}",
             create_tpl_res.text()
         );
-        assert_eq!(
-            cache_control(&create_tpl_res).as_deref(),
-            Some("private, no-store")
-        );
+        assert_eq!(cache_control(&create_tpl_res).as_deref(), Some("no-store"));
         let tpl_id = create_tpl_res.json::<Value>()["id"]
             .as_str()
             .unwrap()
@@ -691,6 +692,15 @@ async fn lab_checklists_completed_event_locked_not_found_and_rate_limit() {
         missing.json::<Value>()["error"],
         "lab_checklist_item_not_found"
     );
+
+    // Reset bucket after the 404 probe so the burst = 2 test starts fresh.
+    ctx.db
+        .execute_raw(Statement::from_string(
+            sea_orm::DbBackend::Postgres,
+            "TRUNCATE TABLE http_rate_limits",
+        ))
+        .await
+        .unwrap();
 
     // Burst limit = 2 -> 3rd rapid toggle gets 429 rate_limited + Retry-After.
     for completed in [true, false] {

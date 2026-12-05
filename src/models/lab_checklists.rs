@@ -19,6 +19,11 @@ pub use super::_entities::{
     event_lab_checklist_items, event_lab_checklist_progress, lab_checklist_template_items,
     lab_checklist_templates,
 };
+
+impl sea_orm::ActiveModelBehavior for lab_checklist_templates::ActiveModel {}
+impl sea_orm::ActiveModelBehavior for lab_checklist_template_items::ActiveModel {}
+impl sea_orm::ActiveModelBehavior for event_lab_checklist_items::ActiveModel {}
+impl sea_orm::ActiveModelBehavior for event_lab_checklist_progress::ActiveModel {}
 use crate::{
     errors::AppError,
     extractors::valid_json::{
@@ -227,7 +232,7 @@ pub fn validate_checklist_resource_url(
     match normalize_https_resource_url_patch("resource_url", Some(raw))? {
         Some(Some(normalized)) => {
             let len = normalized.chars().count();
-            if len < LAB_ITEM_RESOURCE_URL_MIN_CHARS || len > LAB_ITEM_RESOURCE_URL_MAX_CHARS {
+            if !(LAB_ITEM_RESOURCE_URL_MIN_CHARS..=LAB_ITEM_RESOURCE_URL_MAX_CHARS).contains(&len) {
                 return Err(AppError::validation(
                     "resource_url",
                     "url",
@@ -806,7 +811,7 @@ pub async fn apply_template_items_in_tx(
                 return Err(AppError::validation(
                     "items",
                     "max_items",
-                    format!(
+                    &format!(
                         "Event cannot exceed {MAX_LAB_CHECKLIST_ITEMS} active lab checklist items."
                     ),
                 ));

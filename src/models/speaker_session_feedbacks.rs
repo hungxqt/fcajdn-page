@@ -401,6 +401,9 @@ pub fn sort_anonymized_comments(
     });
 }
 
+impl ActiveModel {}
+impl Entity {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,6 +447,3 @@ mod tests {
         assert_eq!(ordered_a, ordered_b);
     }
 }
-
-impl ActiveModel {}
-impl Entity {}

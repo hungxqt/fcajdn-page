@@ -18,7 +18,8 @@ use chrono::Utc;
 use loco_rs::app::AppContext;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseTransaction,
-    DbBackend, EntityTrait, FromQueryResult, IntoActiveModel, QueryFilter, Statement, Value,
+    DbBackend, EntityTrait, FromQueryResult, IntoActiveModel, QueryFilter, QuerySelect, Statement,
+    Value,
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -29,9 +30,9 @@ use crate::{
     models::{
         _entities::{event_participations, speaker_submissions},
         admin_audit_logs::{AuditPayload, Model as AuditModel},
-        event_poll_options::{self, Model as OptionModel},
-        event_poll_vote_selections::{self, Model as SelectionModel},
-        event_poll_vote_submissions::{self, Model as SubmissionModel},
+        event_poll_options::Model as OptionModel,
+        event_poll_vote_selections::Model as SelectionModel,
+        event_poll_vote_submissions::Model as SubmissionModel,
         event_polls::{
             self, is_quiz_selection_correct, resolve_selection_bounds, validate_poll_description,
             validate_poll_display_order, validate_poll_explanation, validate_poll_options,
@@ -178,7 +179,7 @@ pub fn compute_poll_list_etag(
     hasher.update(b"fcaj-live-polls-etag-v1:");
     hasher.update(event_id.to_be_bytes());
     hasher.update(event_status.as_bytes());
-    hasher.update(&[0u8]);
+    hasher.update([0u8]);
     hasher.update(viewer_id_or_0.to_be_bytes());
     hasher.update([viewer_flags_mask, u8::from(viewer_is_organizer)]);
     hasher.update((tuples.len() as u64).to_be_bytes());
@@ -186,7 +187,7 @@ pub fn compute_poll_list_etag(
         hasher.update(t.id.to_be_bytes());
         hasher.update(t.state_version.to_be_bytes());
         hasher.update(t.status.as_bytes());
-        hasher.update(&[0u8]);
+        hasher.update([0u8]);
         hasher.update(t.answer_revealed_at_micros.unwrap_or(-1).to_be_bytes());
         hasher.update(t.viewer_vote_version.to_be_bytes());
     }
@@ -415,7 +416,7 @@ async fn load_session_briefs<C: ConnectionTrait>(
 }
 
 #[must_use]
-pub fn compute_viewer_vote_gate(
+fn compute_viewer_vote_gate(
     event_status: EventStatus,
     poll_status: PollStatus,
     eligibility_mode: PollEligibilityMode,
@@ -468,6 +469,7 @@ pub fn compute_results_visible(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_public_poll_view(
     event_pid: Uuid,
     event_status: EventStatus,
@@ -1135,7 +1137,11 @@ pub async fn create_poll(
     let question = validate_poll_question(&params.question)?;
     let description = validate_poll_description(params.description.as_deref())?;
     let explanation = validate_poll_explanation(params.explanation.as_deref(), params.poll_kind)?;
-    let display_order = validate_poll_display_order(params.display_order)?;
+    let eligibility_mode = params.eligibility_mode.unwrap_or_default();
+    let is_anonymous = params.is_anonymous.unwrap_or(true);
+    let results_visibility = params.results_visibility.unwrap_or_default();
+    let allow_vote_change = params.allow_vote_change.unwrap_or(false);
+    let display_order = validate_poll_display_order(params.display_order.unwrap_or(0))?;
     let normalized_options = validate_poll_options(params.poll_kind, &params.options)?;
     let (allow_multiple, max_selections) = resolve_selection_bounds(
         params.poll_kind,
@@ -1161,10 +1167,10 @@ pub async fn create_poll(
         poll_kind: Set(params.poll_kind.as_str().to_string()),
         allow_multiple: Set(allow_multiple),
         max_selections: Set(max_selections),
-        eligibility_mode: Set(params.eligibility_mode.as_str().to_string()),
-        is_anonymous: Set(params.is_anonymous),
-        results_visibility: Set(params.results_visibility.as_str().to_string()),
-        allow_vote_change: Set(params.allow_vote_change),
+        eligibility_mode: Set(eligibility_mode.as_str().to_string()),
+        is_anonymous: Set(is_anonymous),
+        results_visibility: Set(results_visibility.as_str().to_string()),
+        allow_vote_change: Set(allow_vote_change),
         explanation: Set(explanation),
         status: Set(PollStatus::Draft.as_str().to_string()),
         display_order: Set(display_order),
@@ -1675,12 +1681,14 @@ pub async fn list_poll_voters(
                         .collect()
                 })
                 .unwrap_or_default();
-            let display_name =
-                if AccountStatus::from_str(&row.user_status) == Ok(AccountStatus::Active) {
-                    row.user_name
-                } else {
-                    "Former member".to_string()
-                };
+            let display_name = if matches!(
+                AccountStatus::from_str(&row.user_status),
+                Ok(AccountStatus::Active)
+            ) {
+                row.user_name
+            } else {
+                "Former member".to_string()
+            };
             PollIdentifiedVoterView {
                 user_id: row.user_pid,
                 name: display_name,

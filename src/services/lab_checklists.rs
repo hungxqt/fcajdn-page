@@ -6,12 +6,12 @@ use chrono::{DateTime, FixedOffset, Utc};
 use loco_rs::prelude::*;
 use sea_orm::{
     ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait,
-    IntoActiveModel, QueryFilter, QueryOrder, Statement, TransactionTrait, Value,
+    IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait, Value,
 };
 use uuid::Uuid;
 
 use crate::{
-    authz::{self, policies, Actor},
+    authz::{self, policies, AccountStatus, Actor},
     errors::AppError,
     models::{
         _entities::{
@@ -27,7 +27,6 @@ use crate::{
             validate_checklist_items, validate_template_metadata, LabChecklistStatus,
             MAX_LAB_CHECKLIST_ITEMS,
         },
-        users::AccountStatus,
     },
     services::event_staff,
     views::{
@@ -88,7 +87,8 @@ async fn authorize_event_organizer_read(
     if actor.role != authz::Role::Admin && event_status == EventStatus::Draft {
         return Err(AppError::NotFound);
     }
-    let caller = crate::models::users::Model::find_by_id(&ctx.db, actor.id)
+    let caller = users::Entity::find_by_id(actor.id)
+        .one(&ctx.db)
         .await?
         .ok_or(AppError::Unauthorized)?;
     let staff_role = if actor.role == authz::Role::Admin {
@@ -412,7 +412,10 @@ pub async fn toggle_participant_progress(
         Uuid::parse_str(item_pid_raw.trim()).map_err(|_| AppError::LabChecklistItemNotFound)?;
 
     let tx = ctx.db.begin().await?;
-    let event = EventModel::find_by_pid_for_share(&tx, event_pid)
+    let event = events::Entity::find()
+        .filter(events::Column::Pid.eq(event_pid))
+        .lock_shared()
+        .one(&tx)
         .await?
         .ok_or(AppError::NotFound)?;
     let status = event.status_enum()?;

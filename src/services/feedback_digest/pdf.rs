@@ -327,7 +327,6 @@ fn wrap_lines(font: &ParsedFont<'_>, text: &str, font_size: f32, max_width: f32)
             }
             if !current.is_empty() {
                 lines.push(current);
-                current = String::new();
             }
             if font.measure_text(word, font_size) <= max_width {
                 current = word.to_string();

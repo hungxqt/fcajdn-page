@@ -4,4 +4,7 @@ import type { DirectoryFacetsView } from "./DirectoryFacetsView";
 import type { DirectoryMemberView } from "./DirectoryMemberView";
 import type { PageMeta } from "./PageMeta";
 
+/**
+ * Paginated response of `GET /api/v1/events/{event_id}/directory`.
+ */
 export type DirectoryListResponse = { event_id: string, directory_enabled: boolean, data: Array<DirectoryMemberView>, meta: PageMeta, facets: DirectoryFacetsView, my_consent: DirectoryConsentView, };

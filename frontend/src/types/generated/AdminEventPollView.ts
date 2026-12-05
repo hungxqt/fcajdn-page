@@ -5,4 +5,7 @@ import type { PollKind } from "./PollKind";
 import type { PollResultsVisibility } from "./PollResultsVisibility";
 import type { PollStatus } from "./PollStatus";
 
+/**
+ * Full organizer poll view with analytics and lifecycle timestamps.
+ */
 export type AdminEventPollView = { id: string, event_id: string, submission_id: string | null, session_title: string | null, question: string, description: string | null, poll_kind: PollKind, allow_multiple: boolean, max_selections: number, eligibility_mode: PollEligibilityMode, is_anonymous: boolean, results_visibility: PollResultsVisibility, allow_vote_change: boolean, explanation: string | null, status: PollStatus, display_order: number, state_version: number, opened_at: string | null, closed_at: string | null, answer_revealed_at: string | null, created_at: string, updated_at: string, total_voters: number, participation_rate_pct: number, quiz_correct_voters: number | null, quiz_accuracy_pct: number | null, options: Array<AdminEventPollOptionView>, };

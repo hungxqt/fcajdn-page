@@ -2,4 +2,7 @@
 import type { AttributionCampaignRowView } from "./AttributionCampaignRowView";
 import type { AttributionFunnelRowView } from "./AttributionFunnelRowView";
 
+/**
+ * Per-event attribution summary for `GET /api/v1/admin/events/{event_id}/attribution`.
+ */
 export type EventAttributionOverviewView = { event_id: string, event_title: string, total_applicants: number, total_attributed_applicants: number, by_channel: Array<AttributionFunnelRowView>, top_sources: Array<AttributionFunnelRowView>, top_campaigns: Array<AttributionCampaignRowView>, };

@@ -3064,8 +3064,16 @@ mod tests {
                         let end = rest[at..].find("}}").unwrap() + at;
                         let expr = &rest[at + 2..end];
                         // Numbers cannot carry markup and `escape_html` rejects non-strings.
-                        let numeric =
-                            ["ttl_hours", "ttl_minutes", "pending_count"].contains(&expr.trim());
+                        let numeric = [
+                            "ttl_hours",
+                            "ttl_minutes",
+                            "pending_count",
+                            "lab_checklist.required_items",
+                            "lab_checklist.completed_required_items",
+                            "lab_checklist.completed_items",
+                            "lab_checklist.total_items",
+                        ]
+                        .contains(&expr.trim());
                         if !expr.contains("| escape_html") && !numeric {
                             bad.push(format!("{}: {{{{{expr}}}}}", path.display()));
                         }
@@ -3519,10 +3527,10 @@ mod tests {
         .expect("build reminder with lab checklist");
 
         let expected_url = format!("/me/events/{event_pid}#lab-checklist");
-        assert!(with_lab.email.html.contains("1 of 3"));
-        assert!(with_lab.email.text.contains("1 of 3"));
-        assert!(with_lab.email.html.contains(&expected_url));
-        assert!(with_lab.email.text.contains(&expected_url));
+        assert!(with_lab.html.contains("1 of 3"));
+        assert!(with_lab.text.contains("1 of 3"));
+        assert!(with_lab.html.contains(&expected_url));
+        assert!(with_lab.text.contains(&expected_url));
 
         let without_lab = EventNotificationMailer::build_event_reminder_24h(
             &s,
@@ -3548,7 +3556,7 @@ mod tests {
         )
         .expect("build reminder without lab checklist");
 
-        assert!(!without_lab.email.html.contains("#lab-checklist"));
-        assert!(!without_lab.email.text.contains("#lab-checklist"));
+        assert!(!without_lab.html.contains("#lab-checklist"));
+        assert!(!without_lab.text.contains("#lab-checklist"));
     }
 }

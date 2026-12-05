@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::support::mock_oidc::{MockIdTokenClaimsSpec, MockOidcServer};
 use crate::support::{
     all_set_cookies, create_admin, create_user, event_insert_sql, execute, extract_cookie_value,
-    guest_post, insert_event, login, reload, TestRequestSessionExt, TestSession, TEST_ORIGIN,
+    guest_post, insert_event, login, reload, row, TestRequestSessionExt, TestSession, TEST_ORIGIN,
     TEST_PASSWORD,
 };
 
@@ -52,6 +52,7 @@ async fn assign_event_staff(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn approve_and_optionally_check_in(
     request: &axum_test::TestServer,
     ctx: &loco_rs::app::AppContext,
@@ -139,8 +140,8 @@ async fn attribution_precedence_dedup_scope_funnel_and_csv_formula_safety() {
                             ("status", "'published'"),
                             ("published_at", "now()"),
                             ("series_id", &series_id.to_string()),
-                            ("starts_at", "now() + interval '5 days'"),
-                            ("ends_at", "now() + interval '5 days 3 hours'"),
+                            ("starts_at", "now() + interval '15 minutes'"),
+                            ("ends_at", "now() + interval '3 hours'"),
                             ("capacity", "50"),
                         ],
                     )
@@ -580,8 +581,10 @@ async fn attribution_rbac_audit_and_oauth_redirect_roundtrip() {
         let member_sess = login(&request, "attr-member@example.test", TEST_PASSWORD).await;
         let _ = member;
 
-        let ev1 = insert_event(&ctx, admin.id, "published").await;
-        let ev2 = insert_event(&ctx, admin.id, "published").await;
+        let ev1_pid = insert_event(&ctx, admin.id, "published", &[]).await;
+        let ev1 = row(&ctx, &ev1_pid).await;
+        let ev2_pid = insert_event(&ctx, admin.id, "published", &[]).await;
+        let ev2 = row(&ctx, &ev2_pid).await;
         assign_event_staff(&request, &admin_sess, &ev1.pid.to_string(), co_org.pid, "co_organizer").await;
         assign_event_staff(&request, &admin_sess, &ev1.pid.to_string(), scanner.pid, "check_in_staff").await;
 

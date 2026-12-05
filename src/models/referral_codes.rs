@@ -1,6 +1,8 @@
 //! Referral / ambassador code domain model (`referral_codes`, `P2-F05`).
 
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::{
+    ColumnTrait, Condition, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+};
 use uuid::Uuid;
 
 pub use super::_entities::referral_codes::{self, ActiveModel, Column, Entity, Model};
@@ -124,7 +126,11 @@ impl Model {
         let mut candidates = Entity::find()
             .filter(Column::Code.eq(canonical_code))
             .filter(Column::IsActive.eq(true))
-            .filter(Column::EventId.eq(event_id).or(Column::EventId.is_null()))
+            .filter(
+                Condition::any()
+                    .add(Column::EventId.eq(event_id))
+                    .add(Column::EventId.is_null()),
+            )
             .order_by_asc(Column::Id)
             .limit(2)
             .all(db)

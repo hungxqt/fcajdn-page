@@ -5,4 +5,7 @@ import type { PollResultsVisibility } from "./PollResultsVisibility";
 import type { PollStatus } from "./PollStatus";
 import type { PublicEventPollOptionView } from "./PublicEventPollOptionView";
 
+/**
+ * Participant/public poll view returned by `GET /api/v1/events/{event_id}/polls` and `vote`.
+ */
 export type PublicEventPollView = { id: string, event_id: string, submission_id: string | null, session_title: string | null, question: string, description: string | null, poll_kind: PollKind, allow_multiple: boolean, max_selections: number, eligibility_mode: PollEligibilityMode, is_anonymous: boolean, results_visibility: PollResultsVisibility, allow_vote_change: boolean, status: PollStatus, opened_at: string | null, closed_at: string | null, answer_revealed_at: string | null, explanation: string | null, viewer_can_vote: boolean, viewer_ineligible_reason: string | null, my_selected_option_ids: Array<string>, my_vote_is_correct: boolean | null, results_visible: boolean, total_voters: number | null, options: Array<PublicEventPollOptionView>, };

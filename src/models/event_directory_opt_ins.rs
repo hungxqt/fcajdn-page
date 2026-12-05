@@ -698,6 +698,7 @@ impl Model {
             })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn apply_consent_in_tx(
         tx: &DatabaseTransaction,
         row: Self,
@@ -722,7 +723,7 @@ impl Model {
             am.withdrawn_at = Set(Some(now));
         }
         am.updated_at = Set(now);
-        sea_orm::ActiveModelTrait::update(am, tx).await
+        Ok(sea_orm::ActiveModelTrait::update(am, tx).await?)
     }
 
     pub async fn withdraw_consent_in_tx(
@@ -734,6 +735,6 @@ impl Model {
         am.opted_in = Set(false);
         am.withdrawn_at = Set(Some(now));
         am.updated_at = Set(now);
-        sea_orm::ActiveModelTrait::update(am, tx).await
+        Ok(sea_orm::ActiveModelTrait::update(am, tx).await?)
     }
 }

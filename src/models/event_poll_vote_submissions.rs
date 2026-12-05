@@ -120,7 +120,7 @@ impl Model {
         is_correct: Option<bool>,
         now: DateTimeWithTimeZone,
     ) -> Result<(), AppError> {
-        tx.execute(Statement::from_sql_and_values(
+        tx.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "UPDATE event_poll_vote_submissions
                 SET vote_version = vote_version + 1,
@@ -142,7 +142,7 @@ impl Model {
         tx: &DatabaseTransaction,
         poll_id: i64,
     ) -> Result<(), AppError> {
-        tx.execute(Statement::from_sql_and_values(
+        tx.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "WITH correct_opts AS (
                  SELECT COALESCE(array_agg(id ORDER BY id), ARRAY[]::bigint[]) AS ids

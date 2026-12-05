@@ -4,4 +4,7 @@ import type { PollKind } from "./PollKind";
 import type { PollOptionInput } from "./PollOptionInput";
 import type { PollResultsVisibility } from "./PollResultsVisibility";
 
+/**
+ * Request body for `POST /api/v1/admin/events/{event_id}/polls`.
+ */
 export type CreateEventPollParams = { question: string, description?: string, submission_id?: string | null, poll_kind: PollKind, allow_multiple?: boolean, max_selections?: number, eligibility_mode?: PollEligibilityMode, is_anonymous?: boolean, results_visibility?: PollResultsVisibility, allow_vote_change?: boolean, explanation?: string, display_order?: number, options: Array<PollOptionInput>, };

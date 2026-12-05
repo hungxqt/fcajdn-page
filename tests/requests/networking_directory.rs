@@ -22,7 +22,9 @@ use event_platform::{
 };
 use image::{codecs::png::PngEncoder, ColorType, ImageEncoder};
 use loco_rs::testing::prelude::*;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, IntoActiveModel, Statement};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ConnectionTrait, EntityTrait, IntoActiveModel, Statement,
+};
 use serde_json::{json, Value};
 use serial_test::serial;
 use uuid::Uuid;
@@ -86,7 +88,7 @@ async fn upload_test_avatar(request: &loco_rs::TestServer, session: &TestSession
     let resp = request
         .put("/api/v1/me/avatar")
         .with_session(session)
-        .add_header(header::IF_MATCH, HeaderValue::from_static("\"0\""))
+        .add_header(header::IF_MATCH, HeaderValue::from_static("\"avatar-0\""))
         .add_header(
             HeaderName::from_static("upload-attempt-id"),
             HeaderValue::from_str(&attempt_id).unwrap(),
@@ -144,6 +146,7 @@ async fn directory_authz_matrix_draft_cancelled_and_toggle_gates() {
         execute(
             &ctx,
             &registration_insert_sql(event.id, attendee.id, &[]),
+            vec![],
         )
         .await;
         execute(
@@ -153,6 +156,7 @@ async fn directory_authz_matrix_draft_cancelled_and_toggle_gates() {
                 speaker.id,
                 &[("participation_type", "'speaker'"), ("status", "'approved'")],
             ),
+            vec![],
         )
         .await;
         execute(
@@ -162,36 +166,64 @@ async fn directory_authz_matrix_draft_cancelled_and_toggle_gates() {
                 co_speaker.id,
                 &[("participation_type", "'co_speaker'"), ("status", "'approved'")],
             ),
+            vec![],
         )
         .await;
         execute(
             &ctx,
             &registration_insert_sql(event.id, pending.id, &[("status", "'pending'")]),
+            vec![],
         )
         .await;
         execute(
             &ctx,
-            &registration_insert_sql(event.id, waitlisted.id, &[("status", "'waitlisted'")]),
+            &registration_insert_sql(
+                event.id,
+                waitlisted.id,
+                &[
+                    ("participation_type", "'speaker'"),
+                    ("status", "'revision_requested'"),
+                ],
+            ),
+            vec![],
         )
         .await;
         execute(
             &ctx,
             &registration_insert_sql(event.id, rejected.id, &[("status", "'rejected'")]),
+            vec![],
         )
         .await;
         execute(
             &ctx,
-            &registration_insert_sql(event.id, revoked.id, &[("status", "'revoked'")]),
+            &registration_insert_sql(
+                event.id,
+                revoked.id,
+                &[
+                    ("status", "'revoked'"),
+                    ("cancelled_from_status", "'registered'"),
+                    ("cancelled_by", "'admin'"),
+                    ("cancelled_at", "now()"),
+                    ("cancel_reason", "'Revoked by admin'"),
+                ],
+            ),
+            vec![],
         )
         .await;
         execute(
             &ctx,
-            &registration_insert_sql(event.id, cancelled_user.id, &[("status", "'cancelled'")]),
+            &registration_insert_sql(
+                event.id,
+                cancelled_user.id,
+                &[("status", "'cancelled'"), ("cancelled_at", "now()")],
+            ),
+            vec![],
         )
         .await;
         execute(
             &ctx,
             &registration_insert_sql(draft_event.id, attendee.id, &[]),
+            vec![],
         )
         .await;
 
@@ -423,9 +455,24 @@ async fn directory_opt_in_immediacy_pii_negative_and_profile_tags() {
         let event_b_pid = insert_event(&ctx, admin.id, "published", &[]).await;
         let event_b = row(&ctx, &event_b_pid).await;
 
-        execute(&ctx, &registration_insert_sql(event_a.id, alice.id, &[])).await;
-        execute(&ctx, &registration_insert_sql(event_a.id, bob.id, &[])).await;
-        execute(&ctx, &registration_insert_sql(event_b.id, bob.id, &[])).await;
+        execute(
+            &ctx,
+            &registration_insert_sql(event_a.id, alice.id, &[]),
+            vec![],
+        )
+        .await;
+        execute(
+            &ctx,
+            &registration_insert_sql(event_a.id, bob.id, &[]),
+            vec![],
+        )
+        .await;
+        execute(
+            &ctx,
+            &registration_insert_sql(event_b.id, bob.id, &[]),
+            vec![],
+        )
+        .await;
 
         // Before opting in, default opt-in is false and directory returns 0 members.
         let initial_dir = request
@@ -517,6 +564,7 @@ async fn directory_opt_in_immediacy_pii_negative_and_profile_tags() {
             .unwrap()
             .into_active_model();
         sus_am.status = Set("suspended".to_string());
+        sus_am.status_reason = Set(Some("Moderation check".to_string()));
         sus_am.update(&ctx.db).await.unwrap();
 
         let dir_after_suspend = request
@@ -540,6 +588,7 @@ async fn directory_opt_in_immediacy_pii_negative_and_profile_tags() {
             .unwrap()
             .into_active_model();
         react_am.status = Set("active".to_string());
+        react_am.status_reason = Set(None);
         react_am.update(&ctx.db).await.unwrap();
 
         let withdraw = request
@@ -597,7 +646,7 @@ async fn directory_search_filters_facets_pagination_export_and_hard_delete() {
         let event_pid = insert_event(&ctx, admin.id, "published", &[]).await;
         let event = row(&ctx, &event_pid).await;
 
-        execute(&ctx, &registration_insert_sql(event.id, u1.id, &[])).await;
+        execute(&ctx, &registration_insert_sql(event.id, u1.id, &[]), vec![]).await;
         execute(
             &ctx,
             &registration_insert_sql(
@@ -605,9 +654,10 @@ async fn directory_search_filters_facets_pagination_export_and_hard_delete() {
                 u2.id,
                 &[("participation_type", "'speaker'"), ("status", "'approved'")],
             ),
+            vec![],
         )
         .await;
-        execute(&ctx, &registration_insert_sql(event.id, u3.id, &[])).await;
+        execute(&ctx, &registration_insert_sql(event.id, u3.id, &[]), vec![]).await;
 
         for (sess, tags) in [
             (&s1, json!(["aws-serverless"])),
@@ -691,7 +741,7 @@ async fn directory_search_filters_facets_pagination_export_and_hard_delete() {
 
         // Data export includes directory_opt_ins.
         let export_res = request
-            .post("/api/v1/me/export")
+            .post("/api/v1/me/data-export")
             .with_session(&s1)
             .json(&json!({ "current_password": TEST_PASSWORD }))
             .await;
@@ -726,8 +776,18 @@ async fn directory_rate_limit_and_scoped_avatar_security() {
 
         let event_pid = insert_event(&ctx, admin.id, "published", &[]).await;
         let event = row(&ctx, &event_pid).await;
-        execute(&ctx, &registration_insert_sql(event.id, target.id, &[])).await;
-        execute(&ctx, &registration_insert_sql(event.id, viewer.id, &[])).await;
+        execute(
+            &ctx,
+            &registration_insert_sql(event.id, target.id, &[]),
+            vec![],
+        )
+        .await;
+        execute(
+            &ctx,
+            &registration_insert_sql(event.id, viewer.id, &[]),
+            vec![],
+        )
+        .await;
 
         // Upload avatar only if MinIO test endpoint responds; regardless, verify scoped authz/404 guards.
         let avatar_uploaded = if reqwest::Client::new()

@@ -2,4 +2,7 @@
 import type { AdminEventPollView } from "./AdminEventPollView";
 import type { AdminEventPollsAnalyticsSummaryView } from "./AdminEventPollsAnalyticsSummaryView";
 
+/**
+ * Response of `GET /api/v1/admin/events/{event_id}/polls`.
+ */
 export type AdminEventPollsOverviewView = { event_id: string, event_title: string, event_status: string, recommended_poll_interval_ms: number, analytics: AdminEventPollsAnalyticsSummaryView, polls: Array<AdminEventPollView>, };

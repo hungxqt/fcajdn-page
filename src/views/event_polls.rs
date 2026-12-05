@@ -15,10 +15,6 @@ use crate::{
     },
 };
 
-const fn default_true() -> bool {
-    true
-}
-
 /// Request body for `POST /api/v1/admin/events/{event_id}/polls`.
 #[derive(Debug, Clone, Deserialize, Validate, TS)]
 #[serde(deny_unknown_fields)]
@@ -40,22 +36,22 @@ pub struct CreateEventPollParams {
     pub max_selections: Option<i16>,
     #[ts(optional)]
     #[serde(default)]
-    pub eligibility_mode: PollEligibilityMode,
-    #[ts(optional)]
-    #[serde(default = "default_true")]
-    pub is_anonymous: bool,
+    pub eligibility_mode: Option<PollEligibilityMode>,
     #[ts(optional)]
     #[serde(default)]
-    pub results_visibility: PollResultsVisibility,
+    pub is_anonymous: Option<bool>,
     #[ts(optional)]
     #[serde(default)]
-    pub allow_vote_change: bool,
+    pub results_visibility: Option<PollResultsVisibility>,
+    #[ts(optional)]
+    #[serde(default)]
+    pub allow_vote_change: Option<bool>,
     #[ts(optional)]
     #[serde(default, deserialize_with = "multi_line_nonempty_opt")]
     pub explanation: Option<String>,
     #[ts(optional)]
     #[serde(default)]
-    pub display_order: i16,
+    pub display_order: Option<i16>,
     pub options: Vec<PollOptionInput>,
 }
 
@@ -262,7 +258,7 @@ pub struct AdminEventPollsOverviewView {
     pub polls: Vec<AdminEventPollView>,
 }
 
-/// Individual voter entry for non-anonymous polls (`is_anonymous = false`). Never contains email.
+/// Individual voter entry for non-anonymous polls (`is_anonymous = false`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct PollIdentifiedVoterView {
     #[ts(type = "string")]

@@ -55,7 +55,7 @@ async fn get_event_checklist(
 #[debug_handler]
 async fn toggle_item_progress(
     State(ctx): State<AppContext>,
-    CurrentUser(user): CurrentUser,
+    user: CurrentUser,
     Path((event_id, item_id)): Path<(String, String)>,
     ValidJson(params): ValidJson<ToggleLabChecklistProgressRequest>,
 ) -> Result<Response> {

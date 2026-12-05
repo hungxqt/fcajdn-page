@@ -8,7 +8,7 @@
 
 use axum::{
     http::StatusCode,
-    routing::{get, patch, post},
+    routing::{get, patch},
 };
 use loco_rs::prelude::{debug_handler, format, AppContext, Path, Response, Result, Routes, State};
 use serde::Deserialize;
@@ -101,7 +101,7 @@ async fn list_referral_codes(
         },
     )
     .await?;
-    Ok(with_no_store(format::json(list)?))
+    format::json(list)
 }
 
 /// `POST /api/v1/admin/referral-codes`
@@ -131,7 +131,7 @@ async fn create_referral_code(
     )
     .await?;
     let resp = format::render().status(StatusCode::CREATED).json(created)?;
-    Ok(with_no_store(resp))
+    Ok(resp)
 }
 
 /// `PATCH /api/v1/admin/referral-codes/{code_id}`
@@ -161,7 +161,7 @@ async fn update_referral_code(
         },
     )
     .await?;
-    Ok(with_no_store(format::json(updated)?))
+    format::json(updated)
 }
 
 /// `GET /api/v1/admin/events/{event_id}/attribution`
@@ -173,14 +173,24 @@ async fn event_attribution(
 ) -> Result<Response> {
     let event_pid = parse_uuid_param(&event_id, "event_id")?;
     let summary = attribution::event_attribution_summary(&ctx, &staff.actor, event_pid).await?;
-    Ok(with_no_store(format::json(summary)?))
+    format::json(summary)
 }
 
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/admin")
-        .add("/referral-codes", get(list_referral_codes))
-        .add("/referral-codes", post(create_referral_code))
-        .add("/referral-codes/{code_id}", patch(update_referral_code))
-        .add("/events/{event_id}/attribution", get(event_attribution))
+        .add(
+            "/referral-codes",
+            get(list_referral_codes)
+                .post(create_referral_code)
+                .layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/referral-codes/{code_id}",
+            patch(update_referral_code).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/events/{event_id}/attribution",
+            get(event_attribution).layer(axum::middleware::map_response(with_no_store)),
+        )
 }

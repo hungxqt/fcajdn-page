@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    create_admin, create_user, execute, insert_event, login, row, TestRequestSessionExt,
+    create_admin, create_user, execute, insert_event, login, reload, row, TestRequestSessionExt,
     TEST_PASSWORD,
 };
 
@@ -70,12 +70,40 @@ async fn speaker_digest_bl06_k_anonymity_metrics_export_and_rate_limit() {
         let spk2_tok = login(&request, "digest-spk2@example.test", TEST_PASSWORD).await;
 
         let att1 = create_user(&ctx, "digest-att1@example.test", TEST_PASSWORD, true).await;
+        execute(
+            &ctx,
+            "UPDATE users SET name = 'Reviewer Alpha One' WHERE id = $1",
+            vec![att1.id.into()],
+        )
+        .await;
+        let att1 = reload(&ctx, att1.id).await;
         let att1_tok = login(&request, &att1.email, TEST_PASSWORD).await;
         let att2 = create_user(&ctx, "digest-att2@example.test", TEST_PASSWORD, true).await;
+        execute(
+            &ctx,
+            "UPDATE users SET name = 'Reviewer Bravo Two' WHERE id = $1",
+            vec![att2.id.into()],
+        )
+        .await;
+        let att2 = reload(&ctx, att2.id).await;
         let att2_tok = login(&request, &att2.email, TEST_PASSWORD).await;
         let att3 = create_user(&ctx, "digest-att3@example.test", TEST_PASSWORD, true).await;
+        execute(
+            &ctx,
+            "UPDATE users SET name = 'Reviewer Charlie Three' WHERE id = $1",
+            vec![att3.id.into()],
+        )
+        .await;
+        let att3 = reload(&ctx, att3.id).await;
         let att3_tok = login(&request, &att3.email, TEST_PASSWORD).await;
         let att4 = create_user(&ctx, "digest-att4@example.test", TEST_PASSWORD, true).await;
+        execute(
+            &ctx,
+            "UPDATE users SET name = 'Reviewer Delta Four' WHERE id = $1",
+            vec![att4.id.into()],
+        )
+        .await;
+        let att4 = reload(&ctx, att4.id).await;
         let att4_tok = login(&request, &att4.email, TEST_PASSWORD).await;
 
         let event_pid = insert_event(
@@ -86,8 +114,8 @@ async fn speaker_digest_bl06_k_anonymity_metrics_export_and_rate_limit() {
                 ("title", "'Hội thảo AWS Đà Nẵng 2026'"),
                 ("location_type", "'in_person'"),
                 ("venue_name", "'FPT Complex Đà Nẵng'"),
-                ("starts_at", "now() - interval '1 hour'"),
-                ("ends_at", "now() + interval '2 hours'"),
+                ("starts_at", "now() + interval '30 minutes'"),
+                ("ends_at", "now() + interval '3 hours'"),
                 ("capacity", "60"),
                 ("speaker_applications_enabled", "true"),
                 ("qa_enabled", "true"),
@@ -404,23 +432,28 @@ async fn speaker_digest_bl06_k_anonymity_metrics_export_and_rate_limit() {
         assert!(no_checkin_json["event_metrics"]["checked_in_attendee_count"].is_null());
         assert!(no_checkin_json["session_metrics"]["response_rate_of_event_check_ins_pct"].is_null());
 
-        // Check in att1, att2, att3 (3 of 4 attendees).
+        // Check in att1, att2, att3 (3 of 4 attendees) via historical event_check_ins rows once event completed.
         for (tok, rpid) in [(&att1_tok, &reg_pids[0]), (&att2_tok, &reg_pids[1]), (&att3_tok, &reg_pids[2])] {
             let tkt_resp = request
                 .get(&format!("/api/v1/me/participations/{rpid}/ticket"))
                 .with_session(tok)
                 .await;
             assert_eq!(tkt_resp.status_code(), 200, "{}", tkt_resp.text());
-            let ticket_id = json_body(&tkt_resp.text())["ticket_id"]
+            let _ticket_id = json_body(&tkt_resp.text())["ticket_id"]
                 .as_str()
                 .unwrap()
                 .to_string();
-            let ci = request
-                .post(&format!("/api/v1/admin/events/{event_pid}/check-ins"))
-                .with_session(&admin_tok)
-                .json(&json!({ "method": "manual", "ticket_id": ticket_id }))
-                .await;
-            assert_eq!(ci.status_code(), 201, "{}", ci.text());
+            let part_pid = uuid::Uuid::parse_str(rpid).unwrap();
+            execute(
+                &ctx,
+                "INSERT INTO event_check_ins (pid, ticket_id, event_id, user_id, method, checked_in_by)
+                 SELECT gen_random_uuid(), t.id, p.event_id, p.user_id, 'manual', $2::bigint
+                   FROM event_participations p
+                   JOIN event_tickets t ON t.participation_id = p.id
+                  WHERE p.pid = $1::uuid",
+                vec![part_pid.into(), admin.id.into()],
+            )
+            .await;
         }
 
         // BL-06 access matrix across summary, md, pdf!
@@ -645,7 +678,7 @@ async fn speaker_digest_bl06_k_anonymity_metrics_export_and_rate_limit() {
         // Cancelled event returns 409 feedback_digest_unavailable on exports.
         execute(
             &ctx,
-            "UPDATE events SET status = 'cancelled', cancelled_at = now() WHERE id = $1",
+            "UPDATE events SET status = 'cancelled', cancelled_at = now(), cancellation_reason = 'Test cancellation' WHERE id = $1",
             vec![ev.id.into()],
         )
         .await;
@@ -657,7 +690,7 @@ async fn speaker_digest_bl06_k_anonymity_metrics_export_and_rate_limit() {
         );
         execute(
             &ctx,
-            "UPDATE events SET status = 'completed', cancelled_at = NULL WHERE id = $1",
+            "UPDATE events SET status = 'completed', cancelled_at = NULL, cancellation_reason = NULL WHERE id = $1",
             vec![ev.id.into()],
         )
         .await;

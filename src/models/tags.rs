@@ -112,7 +112,7 @@ pub fn normalize_tag_list_for_field(
         return Err(AppError::validation(
             field,
             "too_many_tags",
-            format!("You can specify at most {max_items} tags."),
+            &format!("You can specify at most {max_items} tags."),
         ));
     }
 
@@ -125,7 +125,7 @@ pub fn normalize_tag_list_for_field(
                     return Err(AppError::validation(
                         field,
                         "too_many_tags",
-                        format!("You can specify at most {max_items} tags."),
+                        &format!("You can specify at most {max_items} tags."),
                     ));
                 }
             }

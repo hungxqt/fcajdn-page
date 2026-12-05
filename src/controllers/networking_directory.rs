@@ -244,7 +244,10 @@ pub async fn member_avatar(
 
 /// `GET /api/v1/tags/suggestions`
 #[debug_handler]
-pub async fn tag_suggestions(_viewer: OptionalUser) -> Result<Response> {
+pub async fn tag_suggestions(
+    State(_ctx): State<AppContext>,
+    _viewer: OptionalUser,
+) -> Result<Response> {
     format::render()
         .header("Cache-Control", "public, max-age=3600")
         .json(directory_service::list_tag_suggestions())

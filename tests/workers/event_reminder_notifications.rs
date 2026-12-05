@@ -245,7 +245,7 @@ async fn event_reminder_24h_fans_out_to_confirmed_participants_and_enforces_stal
 #[serial]
 async fn event_reminder_24h_renders_lab_checklist_readiness_only_when_items_exist() {
     let w = world().await;
-    within(&w.ctx, async {
+    within(async {
         let att = create_user(&w.ctx, "rem-lab@example.test", TEST_PASSWORD, true).await;
         seed_participation(&w, att.id, "attendee", "registered").await;
 

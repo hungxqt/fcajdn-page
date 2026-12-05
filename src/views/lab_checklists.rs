@@ -40,7 +40,7 @@ pub struct LabChecklistItemInput {
     )]
     pub description: Option<String>,
     #[serde(deserialize_with = "crate::extractors::valid_json::single_line")]
-    #[ts(type = "LabChecklistCategoryDto")]
+    #[ts(as = "LabChecklistCategoryDto")]
     pub category: String,
     #[serde(
         default,
@@ -123,7 +123,7 @@ pub struct EventLabChecklistItemView {
     pub id: Uuid,
     pub title: String,
     pub description: Option<String>,
-    #[ts(type = "LabChecklistCategoryDto")]
+    #[ts(as = "LabChecklistCategoryDto")]
     pub category: String,
     pub resource_url: Option<String>,
     pub resource_label: Option<String>,
@@ -155,7 +155,7 @@ pub struct AdminLabChecklistItemStatView {
     pub source_template_id: Option<Uuid>,
     pub title: String,
     pub description: Option<String>,
-    #[ts(type = "LabChecklistCategoryDto")]
+    #[ts(as = "LabChecklistCategoryDto")]
     pub category: String,
     pub resource_url: Option<String>,
     pub resource_label: Option<String>,
@@ -240,7 +240,7 @@ pub struct LabChecklistTemplateItemView {
     pub id: Uuid,
     pub title: String,
     pub description: Option<String>,
-    #[ts(type = "LabChecklistCategoryDto")]
+    #[ts(as = "LabChecklistCategoryDto")]
     pub category: String,
     pub resource_url: Option<String>,
     pub resource_label: Option<String>,

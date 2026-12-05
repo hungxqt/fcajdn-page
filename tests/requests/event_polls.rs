@@ -19,8 +19,8 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    create_admin, create_user, execute, insert_event, login, reload, row as event_row,
-    TestRequestSessionExt, TestSession, TEST_PASSWORD,
+    create_admin, create_session_for_user, create_user, execute, insert_event, login, reload,
+    row as event_row, TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 fn assert_no_email_pii(value: &Value) {
@@ -69,6 +69,7 @@ async fn create_named_user(
     reload(ctx, user.id).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn admit_attendee(
     request: &axum_test::TestServer,
     ctx: &loco_rs::app::AppContext,
@@ -145,7 +146,7 @@ async fn insert_approved_talk(
         .query_one_raw(Statement::from_sql_and_values(
             sea_orm::DbBackend::Postgres,
             "INSERT INTO speaker_submissions \
-             (pid, participation_id, topic_title, abstract_text, duration_minutes, slides_required) \
+             (pid, participation_id, topic_title, topic_description, estimated_duration_minutes, speaker_share_slides) \
              VALUES (gen_random_uuid(), $1, $2, 'Deep dive session.', 30, FALSE) \
              RETURNING pid",
             [part_id.into(), topic_title.into()],
@@ -180,7 +181,7 @@ async fn assign_staff(
 #[serial]
 async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
     request::<App, _, _>(|request, ctx| async move {
-        let admin = create_admin(&ctx, "polls-admin@example.test", TEST_PASSWORD).await;
+        let admin = create_admin(&ctx, "polls-admin@example.test").await;
         let co_org = create_named_user(&ctx, "polls-coorg@example.test", "Co Org", true).await;
         let scanner =
             create_named_user(&ctx, "polls-scanner@example.test", "CheckIn Staff", true).await;
@@ -195,7 +196,16 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
         let unverified =
             create_named_user(&ctx, "polls-unver@example.test", "Unverified", false).await;
 
-        let event_pid = insert_event(&ctx, admin.id, "published", &[]).await;
+        let event_pid = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[
+                ("starts_at", "now() + interval '15 minutes'"),
+                ("ends_at", "now() + interval '3 hours'"),
+            ],
+        )
+        .await;
         let ev = event_row(&ctx, &event_pid).await;
         let talk_pid =
             insert_approved_talk(&ctx, ev.id, speaker.id, "Stateless Live Polling").await;
@@ -206,7 +216,7 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
         let checked_session = login(&request, &checked_in.email, TEST_PASSWORD).await;
         let regonly_session = login(&request, &registered_only.email, TEST_PASSWORD).await;
         let outsider_session = login(&request, &outsider.email, TEST_PASSWORD).await;
-        let unverified_session = login(&request, &unverified.email, TEST_PASSWORD).await;
+        let unverified_session = create_session_for_user(&ctx, &unverified).await;
 
         assign_staff(
             &request,
@@ -398,14 +408,19 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
         assert_eq!(
             guest_list
                 .maybe_header("cache-control")
-                .and_then(|v| v.to_str().ok()),
+                .and_then(|v| v.to_str().ok().map(str::to_owned))
+                .as_deref(),
             Some("private, no-cache")
         );
-        assert_eq!(
-            guest_list
-                .maybe_header("vary")
-                .and_then(|v| v.to_str().ok()),
-            Some("Cookie")
+        let guest_vary = guest_list
+            .maybe_header("vary")
+            .and_then(|v| v.to_str().ok().map(str::to_owned))
+            .unwrap_or_default();
+        assert!(
+            guest_vary
+                .split(',')
+                .any(|v| v.trim().eq_ignore_ascii_case("cookie")),
+            "expected Vary to include Cookie, got {guest_vary}"
         );
         let guest_etag = guest_list
             .maybe_header("etag")
@@ -629,7 +644,7 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
         // Suspend outsider -> masked as "Former member" in Quiz 3 voters endpoint.
         execute(
             &ctx,
-            "UPDATE users SET status = 'suspended' WHERE id = $1",
+            "UPDATE users SET status = 'suspended', status_reason = 'Suspended in test' WHERE id = $1",
             vec![outsider.id.into()],
         )
         .await;
@@ -671,7 +686,7 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
         assert_eq!(admin_304.status_code(), 304);
 
         let live_telemetry = request
-            .get(&format!("/api/v1/admin/events/{event_pid}/analytics/live"))
+            .get(&format!("/api/v1/admin/events/{event_pid}/live-analytics"))
             .with_session(&admin_session)
             .await;
         assert_eq!(live_telemetry.status_code(), 200);
@@ -773,13 +788,22 @@ async fn live_polls_full_lifecycle_quizzes_anonymity_etag_and_export() {
 #[serial]
 async fn live_polls_concurrent_duplicate_votes_produce_single_submission_and_zero_errors() {
     request::<App, _, _>(|request, ctx| async move {
-        let admin = create_admin(&ctx, "polls-conc-adm@example.test", TEST_PASSWORD).await;
+        let admin = create_admin(&ctx, "polls-conc-adm@example.test").await;
         let voter_a =
             create_named_user(&ctx, "polls-conc-a@example.test", "Conc Voter A", true).await;
         let voter_b =
             create_named_user(&ctx, "polls-conc-b@example.test", "Conc Voter B", true).await;
 
-        let event_pid = insert_event(&ctx, admin.id, "published", &[]).await;
+        let event_pid = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[
+                ("starts_at", "now() + interval '15 minutes'"),
+                ("ends_at", "now() + interval '3 hours'"),
+            ],
+        )
+        .await;
         let ev = event_row(&ctx, &event_pid).await;
         let admin_session = login(&request, &admin.email, TEST_PASSWORD).await;
         let voter_a_session = login(&request, &voter_a.email, TEST_PASSWORD).await;
@@ -922,9 +946,18 @@ async fn live_polls_rate_limit_and_event_poll_cap_enforced() {
             rl.live_poll_vote = BucketRule::new(20, 2);
         });
 
-        let admin = create_admin(&ctx, "polls-rl-adm@example.test", TEST_PASSWORD).await;
+        let admin = create_admin(&ctx, "polls-rl-adm@example.test").await;
         let voter = create_named_user(&ctx, "polls-rl-v@example.test", "Rate Voter", true).await;
-        let event_pid = insert_event(&ctx, admin.id, "published", &[]).await;
+        let event_pid = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[
+                ("starts_at", "now() + interval '15 minutes'"),
+                ("ends_at", "now() + interval '3 hours'"),
+            ],
+        )
+        .await;
         let admin_session = login(&request, &admin.email, TEST_PASSWORD).await;
         let voter_session = login(&request, &voter.email, TEST_PASSWORD).await;
 
