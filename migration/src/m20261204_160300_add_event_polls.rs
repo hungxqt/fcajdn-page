@@ -339,6 +339,12 @@ BEGIN
    ORDER BY eptr.id
    FOR UPDATE;
 
+  PERFORM 1
+    FROM public.event_directory_opt_ins edo
+   WHERE edo.event_id = p_event_id
+   ORDER BY edo.id
+   FOR UPDATE;
+
   v_poll_ids := ARRAY(
     SELECT epoll.id
       FROM public.event_polls epoll
@@ -476,6 +482,9 @@ BEGIN
   DELETE FROM public.event_participation_restrictions
    WHERE event_id = p_event_id;
 
+  DELETE FROM public.event_directory_opt_ins
+   WHERE event_id = p_event_id;
+
   DELETE FROM public.event_participations
    WHERE id = ANY(v_participation_ids);
 
@@ -609,6 +618,12 @@ BEGIN
    ORDER BY eptr.id
    FOR UPDATE;
 
+  PERFORM 1
+    FROM public.event_directory_opt_ins edo
+   WHERE edo.event_id = p_event_id
+   ORDER BY edo.id
+   FOR UPDATE;
+
   RETURN QUERY
   SELECT f.pid, f.object_key::text
     FROM public.speaker_submission_files f
@@ -722,6 +737,9 @@ BEGIN
       OR (aggregate_type = 'co_speaker' AND aggregate_id = ANY(v_co_speaker_ids));
 
   DELETE FROM public.event_participation_restrictions
+   WHERE event_id = p_event_id;
+
+  DELETE FROM public.event_directory_opt_ins
    WHERE event_id = p_event_id;
 
   DELETE FROM public.event_participations

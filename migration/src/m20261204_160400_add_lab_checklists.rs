@@ -201,6 +201,7 @@ ALTER TABLE admin_audit_logs
       'topic_request',
       'event_photo',
       'lucky_draw',
+      'event_poll',
       'lab_checklist_template'
     )
   ) NOT VALID,
@@ -246,6 +247,12 @@ ALTER TABLE admin_audit_logs
       'lucky_draw.executed',
       'lucky_draw.winner_claimed',
       'lucky_draw.winner_forfeited',
+      'poll.created',
+      'poll.updated',
+      'poll.opened',
+      'poll.closed',
+      'poll.answer_revealed',
+      'poll.archived',
       'lab_checklist_template.created',
       'lab_checklist_template.updated',
       'lab_checklist_template.archived'
@@ -261,6 +268,7 @@ ALTER TABLE admin_audit_logs
     OR (action = 'topic_request.moderated' AND target_type = 'topic_request')
     OR (action IN ('event_photo.uploaded', 'event_photo.updated', 'event_photo.reordered', 'event_photo.retired', 'event_photo.album_updated', 'event_photo.takedown_resolved') AND target_type = 'event_photo')
     OR (action IN ('lucky_draw.prize_created', 'lucky_draw.prize_updated', 'lucky_draw.prize_archived', 'lucky_draw.executed', 'lucky_draw.winner_claimed', 'lucky_draw.winner_forfeited') AND target_type = 'lucky_draw')
+    OR (action IN ('poll.created', 'poll.updated', 'poll.opened', 'poll.closed', 'poll.answer_revealed', 'poll.archived') AND target_type = 'event_poll')
     OR (action IN ('lab_checklist_template.created', 'lab_checklist_template.updated', 'lab_checklist_template.archived') AND target_type = 'lab_checklist_template')
   ) NOT VALID;
 
@@ -284,6 +292,7 @@ DECLARE
   v_question_ids      bigint[];
   v_qa_question_ids   bigint[];
   v_co_speaker_ids    bigint[];
+  v_poll_ids          bigint[];
 BEGIN
   PERFORM 1 FROM public.events WHERE id = p_event_id FOR UPDATE;
   IF NOT FOUND THEN
@@ -378,6 +387,21 @@ BEGIN
    FOR UPDATE;
 
   PERFORM 1
+    FROM public.event_directory_opt_ins edo
+   WHERE edo.event_id = p_event_id
+   ORDER BY edo.id
+   FOR UPDATE;
+
+  v_poll_ids := ARRAY(
+    SELECT epoll.id
+      FROM public.event_polls epoll
+     WHERE epoll.event_id = p_event_id
+        OR epoll.submission_id = ANY(v_submission_ids)
+     ORDER BY epoll.id
+     FOR UPDATE
+  );
+
+  PERFORM 1
     FROM public.event_lab_checklist_items elci
    WHERE elci.event_id = p_event_id
    ORDER BY elci.id
@@ -420,6 +444,19 @@ BEGIN
 
   DELETE FROM public.event_questions
    WHERE id = ANY(v_qa_question_ids);
+
+  DELETE FROM public.event_poll_vote_selections
+   WHERE poll_id = ANY(v_poll_ids);
+
+  DELETE FROM public.event_poll_vote_submissions
+   WHERE event_id = p_event_id
+      OR poll_id = ANY(v_poll_ids);
+
+  DELETE FROM public.event_poll_options
+   WHERE poll_id = ANY(v_poll_ids);
+
+  DELETE FROM public.event_polls
+   WHERE id = ANY(v_poll_ids);
 
   DELETE FROM public.event_reactions
    WHERE event_id = p_event_id;
@@ -502,6 +539,9 @@ BEGIN
       OR (aggregate_type = 'co_speaker' AND aggregate_id = ANY(v_co_speaker_ids));
 
   DELETE FROM public.event_participation_restrictions
+   WHERE event_id = p_event_id;
+
+  DELETE FROM public.event_directory_opt_ins
    WHERE event_id = p_event_id;
 
   DELETE FROM public.event_participations
@@ -566,7 +606,8 @@ ALTER TABLE admin_audit_logs
       'event_series',
       'topic_request',
       'event_photo',
-      'lucky_draw'
+      'lucky_draw',
+      'event_poll'
     )
   ) NOT VALID,
   ADD CONSTRAINT ck_admin_audit_logs_action CHECK (
@@ -609,7 +650,13 @@ ALTER TABLE admin_audit_logs
       'lucky_draw.prize_archived',
       'lucky_draw.executed',
       'lucky_draw.winner_claimed',
-      'lucky_draw.winner_forfeited'
+      'lucky_draw.winner_forfeited',
+      'poll.created',
+      'poll.updated',
+      'poll.opened',
+      'poll.closed',
+      'poll.answer_revealed',
+      'poll.archived'
     )
   ) NOT VALID,
   ADD CONSTRAINT ck_admin_audit_logs_action_target_pair CHECK (
@@ -622,6 +669,7 @@ ALTER TABLE admin_audit_logs
     OR (action = 'topic_request.moderated' AND target_type = 'topic_request')
     OR (action IN ('event_photo.uploaded', 'event_photo.updated', 'event_photo.reordered', 'event_photo.retired', 'event_photo.album_updated', 'event_photo.takedown_resolved') AND target_type = 'event_photo')
     OR (action IN ('lucky_draw.prize_created', 'lucky_draw.prize_updated', 'lucky_draw.prize_archived', 'lucky_draw.executed', 'lucky_draw.winner_claimed', 'lucky_draw.winner_forfeited') AND target_type = 'lucky_draw')
+    OR (action IN ('poll.created', 'poll.updated', 'poll.opened', 'poll.closed', 'poll.answer_revealed', 'poll.archived') AND target_type = 'event_poll')
   ) NOT VALID;
 
 ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_target_type;
@@ -642,6 +690,7 @@ DECLARE
   v_question_ids      bigint[];
   v_qa_question_ids   bigint[];
   v_co_speaker_ids    bigint[];
+  v_poll_ids          bigint[];
 BEGIN
   PERFORM 1 FROM public.events WHERE id = p_event_id FOR UPDATE;
   IF NOT FOUND THEN
@@ -735,6 +784,21 @@ BEGIN
    ORDER BY eptr.id
    FOR UPDATE;
 
+  PERFORM 1
+    FROM public.event_directory_opt_ins edo
+   WHERE edo.event_id = p_event_id
+   ORDER BY edo.id
+   FOR UPDATE;
+
+  v_poll_ids := ARRAY(
+    SELECT epoll.id
+      FROM public.event_polls epoll
+     WHERE epoll.event_id = p_event_id
+        OR epoll.submission_id = ANY(v_submission_ids)
+     ORDER BY epoll.id
+     FOR UPDATE
+  );
+
   RETURN QUERY
   SELECT f.pid, f.object_key::text
     FROM public.speaker_submission_files f
@@ -766,6 +830,19 @@ BEGIN
 
   DELETE FROM public.event_questions
    WHERE id = ANY(v_qa_question_ids);
+
+  DELETE FROM public.event_poll_vote_selections
+   WHERE poll_id = ANY(v_poll_ids);
+
+  DELETE FROM public.event_poll_vote_submissions
+   WHERE event_id = p_event_id
+      OR poll_id = ANY(v_poll_ids);
+
+  DELETE FROM public.event_poll_options
+   WHERE poll_id = ANY(v_poll_ids);
+
+  DELETE FROM public.event_polls
+   WHERE id = ANY(v_poll_ids);
 
   DELETE FROM public.event_reactions
    WHERE event_id = p_event_id;
@@ -848,6 +925,9 @@ BEGIN
       OR (aggregate_type = 'co_speaker' AND aggregate_id = ANY(v_co_speaker_ids));
 
   DELETE FROM public.event_participation_restrictions
+   WHERE event_id = p_event_id;
+
+  DELETE FROM public.event_directory_opt_ins
    WHERE event_id = p_event_id;
 
   DELETE FROM public.event_participations

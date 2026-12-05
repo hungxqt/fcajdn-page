@@ -548,6 +548,7 @@ async fn login_returns_csrf_cookie_and_public_user_view() {
                 "profile",
                 "role",
                 "status",
+                "technical_interests",
                 "verification",
                 "website_url",
             ],

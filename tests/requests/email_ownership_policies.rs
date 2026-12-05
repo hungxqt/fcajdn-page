@@ -238,6 +238,7 @@ async fn api62_api63_api64_defaults_authz_and_cache_control() {
                 "profile",
                 "role",
                 "status",
+                "technical_interests",
                 "verification",
                 "website_url",
             ]

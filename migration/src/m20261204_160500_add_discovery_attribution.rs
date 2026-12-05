@@ -131,6 +131,8 @@ ALTER TABLE admin_audit_logs
       'topic_request',
       'event_photo',
       'lucky_draw',
+      'event_poll',
+      'lab_checklist_template',
       'referral_code'
     )
   ) NOT VALID,
@@ -148,6 +150,7 @@ ALTER TABLE admin_audit_logs
       'event.staff_assigned',
       'event.staff_revoked',
       'event.rsvp_reconfirmation_policy_updated',
+      'lab_checklist.updated',
       'waitlist.promoted',
       'attendee.manually_added',
       'attendee.rejected',
@@ -175,6 +178,15 @@ ALTER TABLE admin_audit_logs
       'lucky_draw.executed',
       'lucky_draw.winner_claimed',
       'lucky_draw.winner_forfeited',
+      'poll.created',
+      'poll.updated',
+      'poll.opened',
+      'poll.closed',
+      'poll.answer_revealed',
+      'poll.archived',
+      'lab_checklist_template.created',
+      'lab_checklist_template.updated',
+      'lab_checklist_template.archived',
       'referral_code.created',
       'referral_code.updated',
       'referral_code.deactivated'
@@ -182,7 +194,7 @@ ALTER TABLE admin_audit_logs
   ) NOT VALID,
   ADD CONSTRAINT ck_admin_audit_logs_action_target_pair CHECK (
     (action IN ('user.role_changed', 'user.suspended', 'user.reactivated', 'user.verified_by_admin') AND target_type = 'user')
-    OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.deleted', 'event.finalized', 'event.staff_assigned', 'event.staff_revoked', 'event.rsvp_reconfirmation_policy_updated', 'participation_restriction.lifted', 'qa.moderated', 'venue_map.updated', 'check_in.recorded') AND target_type = 'event')
+    OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.deleted', 'event.finalized', 'event.staff_assigned', 'event.staff_revoked', 'event.rsvp_reconfirmation_policy_updated', 'lab_checklist.updated', 'participation_restriction.lifted', 'qa.moderated', 'venue_map.updated', 'check_in.recorded') AND target_type = 'event')
     OR (action IN ('waitlist.promoted', 'attendee.manually_added', 'attendee.rejected', 'attendee.revoked', 'attendee.rsvp_auto_released') AND target_type = 'registration')
     OR (action IN ('speaker.rejected', 'speaker.revoked') AND target_type = 'speaker_submission')
     OR (action = 'policy.email_ownership_updated' AND target_type = 'policy')
@@ -190,6 +202,8 @@ ALTER TABLE admin_audit_logs
     OR (action = 'topic_request.moderated' AND target_type = 'topic_request')
     OR (action IN ('event_photo.uploaded', 'event_photo.updated', 'event_photo.reordered', 'event_photo.retired', 'event_photo.album_updated', 'event_photo.takedown_resolved') AND target_type = 'event_photo')
     OR (action IN ('lucky_draw.prize_created', 'lucky_draw.prize_updated', 'lucky_draw.prize_archived', 'lucky_draw.executed', 'lucky_draw.winner_claimed', 'lucky_draw.winner_forfeited') AND target_type = 'lucky_draw')
+    OR (action IN ('poll.created', 'poll.updated', 'poll.opened', 'poll.closed', 'poll.answer_revealed', 'poll.archived') AND target_type = 'event_poll')
+    OR (action IN ('lab_checklist_template.created', 'lab_checklist_template.updated', 'lab_checklist_template.archived') AND target_type = 'lab_checklist_template')
     OR (action IN ('referral_code.created', 'referral_code.updated', 'referral_code.deactivated') AND target_type = 'referral_code')
   ) NOT VALID;
 
@@ -197,7 +211,7 @@ ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_target_type
 ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_action;
 ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_action_target_pair;
 
--- 4. Update public.f_hard_delete_event(bigint) carrying forward all Phase 1 cleanup
+-- 4. Update public.f_hard_delete_event(bigint) carrying forward all Phase 1 + P2 cleanup
 --    plus deleting event_attributions and event-scoped referral_codes before event_participations/events.
 CREATE OR REPLACE FUNCTION public.f_hard_delete_event(p_event_id bigint)
 RETURNS TABLE(file_pid uuid, object_key text)
@@ -213,6 +227,7 @@ DECLARE
   v_question_ids      bigint[];
   v_qa_question_ids   bigint[];
   v_co_speaker_ids    bigint[];
+  v_poll_ids          bigint[];
 BEGIN
   PERFORM 1 FROM public.events WHERE id = p_event_id FOR UPDATE;
   IF NOT FOUND THEN
@@ -307,6 +322,33 @@ BEGIN
    FOR UPDATE;
 
   PERFORM 1
+    FROM public.event_directory_opt_ins edo
+   WHERE edo.event_id = p_event_id
+   ORDER BY edo.id
+   FOR UPDATE;
+
+  v_poll_ids := ARRAY(
+    SELECT epoll.id
+      FROM public.event_polls epoll
+     WHERE epoll.event_id = p_event_id
+        OR epoll.submission_id = ANY(v_submission_ids)
+     ORDER BY epoll.id
+     FOR UPDATE
+  );
+
+  PERFORM 1
+    FROM public.event_lab_checklist_items elci
+   WHERE elci.event_id = p_event_id
+   ORDER BY elci.id
+   FOR UPDATE;
+
+  PERFORM 1
+    FROM public.event_lab_checklist_progress elcp
+   WHERE elcp.event_id = p_event_id
+   ORDER BY elcp.item_id, elcp.user_id
+   FOR UPDATE;
+
+  PERFORM 1
     FROM public.event_attributions ea
    WHERE ea.event_id = p_event_id
       OR ea.participation_id = ANY(v_participation_ids)
@@ -350,6 +392,19 @@ BEGIN
 
   DELETE FROM public.event_questions
    WHERE id = ANY(v_qa_question_ids);
+
+  DELETE FROM public.event_poll_vote_selections
+   WHERE poll_id = ANY(v_poll_ids);
+
+  DELETE FROM public.event_poll_vote_submissions
+   WHERE event_id = p_event_id
+      OR poll_id = ANY(v_poll_ids);
+
+  DELETE FROM public.event_poll_options
+   WHERE poll_id = ANY(v_poll_ids);
+
+  DELETE FROM public.event_polls
+   WHERE id = ANY(v_poll_ids);
 
   DELETE FROM public.event_reactions
    WHERE event_id = p_event_id;
@@ -441,6 +496,9 @@ BEGIN
   DELETE FROM public.event_participation_restrictions
    WHERE event_id = p_event_id;
 
+  DELETE FROM public.event_directory_opt_ins
+   WHERE event_id = p_event_id;
+
   DELETE FROM public.event_participations
    WHERE id = ANY(v_participation_ids);
 
@@ -457,6 +515,17 @@ BEGIN
          event_id = NULL,
          updated_at = now()
    WHERE id = ANY(v_question_ids);
+
+  DELETE FROM public.event_lab_checklist_progress
+   WHERE event_id = p_event_id
+      OR item_id IN (
+        SELECT elci.id
+          FROM public.event_lab_checklist_items elci
+         WHERE elci.event_id = p_event_id
+      );
+
+  DELETE FROM public.event_lab_checklist_items
+   WHERE event_id = p_event_id;
 
   DELETE FROM public.events
    WHERE id = p_event_id;
@@ -481,6 +550,7 @@ DECLARE
   v_question_ids      bigint[];
   v_qa_question_ids   bigint[];
   v_co_speaker_ids    bigint[];
+  v_poll_ids          bigint[];
 BEGIN
   PERFORM 1 FROM public.events WHERE id = p_event_id FOR UPDATE;
   IF NOT FOUND THEN
@@ -574,6 +644,33 @@ BEGIN
    ORDER BY eptr.id
    FOR UPDATE;
 
+  PERFORM 1
+    FROM public.event_directory_opt_ins edo
+   WHERE edo.event_id = p_event_id
+   ORDER BY edo.id
+   FOR UPDATE;
+
+  v_poll_ids := ARRAY(
+    SELECT epoll.id
+      FROM public.event_polls epoll
+     WHERE epoll.event_id = p_event_id
+        OR epoll.submission_id = ANY(v_submission_ids)
+     ORDER BY epoll.id
+     FOR UPDATE
+  );
+
+  PERFORM 1
+    FROM public.event_lab_checklist_items elci
+   WHERE elci.event_id = p_event_id
+   ORDER BY elci.id
+   FOR UPDATE;
+
+  PERFORM 1
+    FROM public.event_lab_checklist_progress elcp
+   WHERE elcp.event_id = p_event_id
+   ORDER BY elcp.item_id, elcp.user_id
+   FOR UPDATE;
+
   RETURN QUERY
   SELECT f.pid, f.object_key::text
     FROM public.speaker_submission_files f
@@ -605,6 +702,19 @@ BEGIN
 
   DELETE FROM public.event_questions
    WHERE id = ANY(v_qa_question_ids);
+
+  DELETE FROM public.event_poll_vote_selections
+   WHERE poll_id = ANY(v_poll_ids);
+
+  DELETE FROM public.event_poll_vote_submissions
+   WHERE event_id = p_event_id
+      OR poll_id = ANY(v_poll_ids);
+
+  DELETE FROM public.event_poll_options
+   WHERE poll_id = ANY(v_poll_ids);
+
+  DELETE FROM public.event_polls
+   WHERE id = ANY(v_poll_ids);
 
   DELETE FROM public.event_reactions
    WHERE event_id = p_event_id;
@@ -689,6 +799,9 @@ BEGIN
   DELETE FROM public.event_participation_restrictions
    WHERE event_id = p_event_id;
 
+  DELETE FROM public.event_directory_opt_ins
+   WHERE event_id = p_event_id;
+
   DELETE FROM public.event_participations
    WHERE id = ANY(v_participation_ids);
 
@@ -705,6 +818,17 @@ BEGIN
          event_id = NULL,
          updated_at = now()
    WHERE id = ANY(v_question_ids);
+
+  DELETE FROM public.event_lab_checklist_progress
+   WHERE event_id = p_event_id
+      OR item_id IN (
+        SELECT elci.id
+          FROM public.event_lab_checklist_items elci
+         WHERE elci.event_id = p_event_id
+      );
+
+  DELETE FROM public.event_lab_checklist_items
+   WHERE event_id = p_event_id;
 
   DELETE FROM public.events
    WHERE id = p_event_id;
@@ -734,7 +858,9 @@ ALTER TABLE admin_audit_logs
       'event_series',
       'topic_request',
       'event_photo',
-      'lucky_draw'
+      'lucky_draw',
+      'event_poll',
+      'lab_checklist_template'
     )
   ) NOT VALID,
   ADD CONSTRAINT ck_admin_audit_logs_action CHECK (
@@ -751,6 +877,7 @@ ALTER TABLE admin_audit_logs
       'event.staff_assigned',
       'event.staff_revoked',
       'event.rsvp_reconfirmation_policy_updated',
+      'lab_checklist.updated',
       'waitlist.promoted',
       'attendee.manually_added',
       'attendee.rejected',
@@ -777,12 +904,21 @@ ALTER TABLE admin_audit_logs
       'lucky_draw.prize_archived',
       'lucky_draw.executed',
       'lucky_draw.winner_claimed',
-      'lucky_draw.winner_forfeited'
+      'lucky_draw.winner_forfeited',
+      'poll.created',
+      'poll.updated',
+      'poll.opened',
+      'poll.closed',
+      'poll.answer_revealed',
+      'poll.archived',
+      'lab_checklist_template.created',
+      'lab_checklist_template.updated',
+      'lab_checklist_template.archived'
     )
   ) NOT VALID,
   ADD CONSTRAINT ck_admin_audit_logs_action_target_pair CHECK (
     (action IN ('user.role_changed', 'user.suspended', 'user.reactivated', 'user.verified_by_admin') AND target_type = 'user')
-    OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.deleted', 'event.finalized', 'event.staff_assigned', 'event.staff_revoked', 'event.rsvp_reconfirmation_policy_updated', 'participation_restriction.lifted', 'qa.moderated', 'venue_map.updated', 'check_in.recorded') AND target_type = 'event')
+    OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.deleted', 'event.finalized', 'event.staff_assigned', 'event.staff_revoked', 'event.rsvp_reconfirmation_policy_updated', 'lab_checklist.updated', 'participation_restriction.lifted', 'qa.moderated', 'venue_map.updated', 'check_in.recorded') AND target_type = 'event')
     OR (action IN ('waitlist.promoted', 'attendee.manually_added', 'attendee.rejected', 'attendee.revoked', 'attendee.rsvp_auto_released') AND target_type = 'registration')
     OR (action IN ('speaker.rejected', 'speaker.revoked') AND target_type = 'speaker_submission')
     OR (action = 'policy.email_ownership_updated' AND target_type = 'policy')
@@ -790,6 +926,8 @@ ALTER TABLE admin_audit_logs
     OR (action = 'topic_request.moderated' AND target_type = 'topic_request')
     OR (action IN ('event_photo.uploaded', 'event_photo.updated', 'event_photo.reordered', 'event_photo.retired', 'event_photo.album_updated', 'event_photo.takedown_resolved') AND target_type = 'event_photo')
     OR (action IN ('lucky_draw.prize_created', 'lucky_draw.prize_updated', 'lucky_draw.prize_archived', 'lucky_draw.executed', 'lucky_draw.winner_claimed', 'lucky_draw.winner_forfeited') AND target_type = 'lucky_draw')
+    OR (action IN ('poll.created', 'poll.updated', 'poll.opened', 'poll.closed', 'poll.answer_revealed', 'poll.archived') AND target_type = 'event_poll')
+    OR (action IN ('lab_checklist_template.created', 'lab_checklist_template.updated', 'lab_checklist_template.archived') AND target_type = 'lab_checklist_template')
   ) NOT VALID;
 
 ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_target_type;
