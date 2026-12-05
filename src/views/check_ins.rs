@@ -259,12 +259,15 @@ pub struct CheckInPackEventView {
     pub sync_closes_at: String,
 }
 
-/// One PII-minimized ticket verification entry (`API-134`). Intentionally omits `Debug`, emails,
-/// and plaintext ticket codes so cached entries contain only SHA-256 hashes and display names.
+/// One PII-minimized ticket verification entry (`API-134`, `P3-F02`). Intentionally omits `Debug`,
+/// plaintext emails, and plaintext ticket codes so cached entries contain only SHA-256 hashes,
+/// display names, masked emails, and optional affiliation.
 #[derive(Serialize, TS)]
 pub struct CheckInPackEntryView {
     pub ticket_code_hash: String,
     pub participant_name: String,
+    pub masked_email: String,
+    pub affiliation: Option<String>,
     #[serde(rename = "type")]
     #[ts(type = "'attendee' | 'speaker' | 'co_speaker'")]
     pub participation_type: String,
@@ -276,6 +279,8 @@ impl From<CheckInPackEntry> for CheckInPackEntryView {
         Self {
             ticket_code_hash: entry.ticket_code_hash,
             participant_name: entry.participant_name,
+            masked_email: entry.masked_email,
+            affiliation: entry.affiliation,
             participation_type: entry.participation_type,
             checked_in_at: entry.checked_in_at.map(rfc3339),
         }

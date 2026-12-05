@@ -98,6 +98,8 @@ interface AuthContextValue {
   adminMfaEnrollmentRequired?: boolean;
   googleOAuthEnabled?: boolean;
   mfaPending?: boolean;
+  kioskLockedEventId: string | null;
+  setKioskLockedEventId: (eventId: string | null) => void;
   isAdmin: boolean;
   login: (email: string, password: string) => Promise<LoginFlowOutcome>;
   completeMfaLogin: (params: {
@@ -133,6 +135,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [adminMfaEnrollmentRequired, setAdminMfaEnrollmentRequired] = useState(false);
   const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState(false);
   const [mfaPendingFromBootstrap, setMfaPendingFromBootstrap] = useState(false);
+  const [kioskLockedEventId, setKioskLockedEventId] = useState<string | null>(null);
 
   const userRef = useRef<UserView | null>(null);
   const sessionErrorRef = useRef<string | null>(null);
@@ -176,6 +179,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     if (nextUser) {
       setMfaPendingFromBootstrap(false);
+    } else {
+      setKioskLockedEventId(null);
     }
     setStatus(nextUser ? 'authenticated' : 'unauthenticated');
     setAuthPhase(nextUser ? 'authenticated' : 'guest');
@@ -299,6 +304,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         updateSessionError(null);
         applyUserState(me);
+        setKioskLockedEventId(boot.kiosk_locked_event_id ?? null);
         setSuspendedReason(null);
         setDeactivatedReason(null);
         return me;
@@ -696,6 +702,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       adminMfaEnrollmentRequired,
       googleOAuthEnabled,
       mfaPending: mfaPendingFromBootstrap || authPhase === 'verifying_mfa',
+      kioskLockedEventId,
+      setKioskLockedEventId,
       isAdmin: user?.role === 'admin',
       login,
       completeMfaLogin,
@@ -719,6 +727,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       adminMfaEnrollmentRequired,
       googleOAuthEnabled,
       mfaPendingFromBootstrap,
+      kioskLockedEventId,
       login,
       completeMfaLogin,
       completePasskeyLogin,

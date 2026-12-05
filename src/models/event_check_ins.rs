@@ -282,12 +282,27 @@ struct RawUserAttendanceHistoryRow {
     event_ends_at: DateTime<FixedOffset>,
 }
 
-/// PII-free offline verification entry built for `GET /api/v1/admin/events/{event_id}/check-in-pack` (`API-134`).
-/// Intentionally omits `Debug` and any raw `ticket_code` / email fields.
+/// Format optional user job title + company into a compact badge/lookup affiliation string.
+#[must_use]
+pub fn format_affiliation(job_title: Option<&str>, company_name: Option<&str>) -> Option<String> {
+    let title = job_title.map(str::trim).filter(|s| !s.is_empty());
+    let company = company_name.map(str::trim).filter(|s| !s.is_empty());
+    match (title, company) {
+        (Some(t), Some(c)) => Some(format!("{t} · {c}")),
+        (Some(t), None) => Some(t.to_string()),
+        (None, Some(c)) => Some(c.to_string()),
+        (None, None) => None,
+    }
+}
+
+/// PII-minimized offline verification entry built for `GET /api/v1/admin/events/{event_id}/check-in-pack` (`API-134`, `P3-F02`).
+/// Intentionally omits `Debug` and any raw `ticket_code` / plaintext email fields.
 #[derive(Clone)]
 pub struct CheckInPackEntry {
     pub ticket_code_hash: String,
     pub participant_name: String,
+    pub masked_email: String,
+    pub affiliation: Option<String>,
     pub participation_type: String,
     pub checked_in_at: Option<DateTime<FixedOffset>>,
 }
@@ -340,6 +355,9 @@ pub struct SyncBatchOutcome {
 struct RawCheckInPackRow {
     ticket_code: String,
     participant_name: String,
+    email: String,
+    job_title: Option<String>,
+    company_name: Option<String>,
     participation_type: String,
     checked_in_at: Option<DateTime<FixedOffset>>,
 }
@@ -1833,6 +1851,9 @@ SELECT tu.user_id,
             DbBackend::Postgres,
             r"SELECT t.ticket_code,
                      u.name AS participant_name,
+                     u.email,
+                     u.job_title,
+                     u.company_name,
                      ep.participation_type,
                      ci.checked_in_at
                 FROM event_tickets t
@@ -1860,6 +1881,8 @@ SELECT tu.user_id,
             entries.push(CheckInPackEntry {
                 ticket_code_hash: hash_ticket_code(&row.ticket_code),
                 participant_name: row.participant_name,
+                masked_email: mask_email(&row.email),
+                affiliation: format_affiliation(row.job_title.as_deref(), row.company_name.as_deref()),
                 participation_type: role.as_str().to_string(),
                 checked_in_at: row.checked_in_at,
             });

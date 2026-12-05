@@ -192,6 +192,9 @@ GRANT SELECT, INSERT ON event_attributions TO app_runtime;
 REVOKE UPDATE, DELETE ON event_attributions FROM app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE referral_codes_id_seq TO app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE event_attributions_id_seq TO app_runtime;
+GRANT SELECT, INSERT, UPDATE ON event_kiosk_configs TO app_runtime;
+REVOKE DELETE ON event_kiosk_configs FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_kiosk_configs_id_seq TO app_runtime;
 
 -- Event Prep Checklist (P3-F04): templates are soft-archived only (`REVOKE DELETE`),
 -- while template items and per-event prep tasks support organizer editing and cleanup.

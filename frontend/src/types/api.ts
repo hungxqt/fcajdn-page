@@ -86,6 +86,17 @@ import type {
   CheckInPackEventView,
   SyncCheckInsResponse,
   SyncCheckInItemView,
+  BadgeItemView,
+  BadgeLayout,
+  BadgeRoleKind,
+  BadgeRosterResponse,
+  KioskConfigView,
+  KioskEventSummaryView,
+  KioskLockResponse,
+  KioskLookupItemView,
+  KioskLookupResponse,
+  UnlockKioskRequest,
+  UpsertKioskConfigRequest,
 } from './generated';
 
 // ============================================================================
@@ -676,6 +687,17 @@ export type {
   CheckInPackEventView,
   SyncCheckInsResponse,
   SyncCheckInItemView,
+  BadgeItemView,
+  BadgeLayout,
+  BadgeRoleKind,
+  BadgeRosterResponse,
+  KioskConfigView,
+  KioskEventSummaryView,
+  KioskLockResponse,
+  KioskLookupItemView,
+  KioskLookupResponse,
+  UnlockKioskRequest,
+  UpsertKioskConfigRequest,
 };
 
 export interface AssignEventStaffPayload {

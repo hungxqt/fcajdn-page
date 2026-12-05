@@ -185,10 +185,14 @@ pub enum AuditAction {
     SponsorArchived,
     SponsorLogoUpdated,
     SponsorLogoDeleted,
+    KioskConfigUpdated,
+    KioskSessionLocked,
+    KioskSessionUnlocked,
+    BadgeRosterExported,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 67] = [
+    pub const ALL: [&'static str; 71] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -256,6 +260,10 @@ impl AuditAction {
         "sponsor.archived",
         "sponsor.logo_updated",
         "sponsor.logo_deleted",
+        "kiosk.config_updated",
+        "kiosk.session_locked",
+        "kiosk.session_unlocked",
+        "badge.roster_exported",
     ];
 
     #[must_use]
@@ -330,6 +338,10 @@ impl AuditAction {
             Self::SponsorArchived => "sponsor.archived",
             Self::SponsorLogoUpdated => "sponsor.logo_updated",
             Self::SponsorLogoDeleted => "sponsor.logo_deleted",
+            Self::KioskConfigUpdated => "kiosk.config_updated",
+            Self::KioskSessionLocked => "kiosk.session_locked",
+            Self::KioskSessionUnlocked => "kiosk.session_unlocked",
+            Self::BadgeRosterExported => "badge.roster_exported",
         }
     }
 
@@ -358,7 +370,11 @@ impl AuditAction {
             | Self::VenueMapUpdated
             | Self::CheckInRecorded
             | Self::LabChecklistUpdated
-            | Self::EventSponsorsUpdated => AuditTargetType::Event,
+            | Self::EventSponsorsUpdated
+            | Self::KioskConfigUpdated
+            | Self::KioskSessionLocked
+            | Self::KioskSessionUnlocked
+            | Self::BadgeRosterExported => AuditTargetType::Event,
             Self::WaitlistPromoted
             | Self::AttendeeManuallyAdded
             | Self::AttendeeRejected
@@ -489,6 +505,10 @@ impl FromStr for AuditAction {
             "sponsor.archived" => Ok(Self::SponsorArchived),
             "sponsor.logo_updated" => Ok(Self::SponsorLogoUpdated),
             "sponsor.logo_deleted" => Ok(Self::SponsorLogoDeleted),
+            "kiosk.config_updated" => Ok(Self::KioskConfigUpdated),
+            "kiosk.session_locked" => Ok(Self::KioskSessionLocked),
+            "kiosk.session_unlocked" => Ok(Self::KioskSessionUnlocked),
+            "badge.roster_exported" => Ok(Self::BadgeRosterExported),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -850,6 +870,29 @@ pub enum AuditPayload {
         logo_id: Uuid,
         logo_version: i64,
     },
+    KioskConfigUpdated {
+        event_pid: Uuid,
+        pin_updated: bool,
+        auto_reset_seconds: i16,
+        allow_manual_lookup: bool,
+        allow_badge_print: bool,
+        default_badge_layout: String,
+    },
+    KioskSessionLocked {
+        event_pid: Uuid,
+        session_pid: Uuid,
+    },
+    KioskSessionUnlocked {
+        event_pid: Uuid,
+        session_pid: Uuid,
+        unlock_method: &'static str,
+    },
+    BadgeRosterExported {
+        event_pid: Uuid,
+        count: usize,
+        layout: String,
+        role_filter: Option<String>,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -975,6 +1018,10 @@ impl AuditPayload {
             Self::SponsorArchived { .. } => AuditAction::SponsorArchived,
             Self::SponsorLogoUpdated { .. } => AuditAction::SponsorLogoUpdated,
             Self::SponsorLogoDeleted { .. } => AuditAction::SponsorLogoDeleted,
+            Self::KioskConfigUpdated { .. } => AuditAction::KioskConfigUpdated,
+            Self::KioskSessionLocked { .. } => AuditAction::KioskSessionLocked,
+            Self::KioskSessionUnlocked { .. } => AuditAction::KioskSessionUnlocked,
+            Self::BadgeRosterExported { .. } => AuditAction::BadgeRosterExported,
         }
     }
 
@@ -1689,6 +1736,48 @@ impl AuditPayload {
                 "logo_id": logo_id.to_string(),
                 "logo_version": logo_version,
             }),
+            Self::KioskConfigUpdated {
+                event_pid,
+                pin_updated,
+                auto_reset_seconds,
+                allow_manual_lookup,
+                allow_badge_print,
+                default_badge_layout,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "pin_updated": pin_updated,
+                "auto_reset_seconds": auto_reset_seconds,
+                "allow_manual_lookup": allow_manual_lookup,
+                "allow_badge_print": allow_badge_print,
+                "default_badge_layout": default_badge_layout,
+            }),
+            Self::KioskSessionLocked {
+                event_pid,
+                session_pid,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "session_pid": session_pid.to_string(),
+            }),
+            Self::KioskSessionUnlocked {
+                event_pid,
+                session_pid,
+                unlock_method,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "session_pid": session_pid.to_string(),
+                "unlock_method": unlock_method,
+            }),
+            Self::BadgeRosterExported {
+                event_pid,
+                count,
+                layout,
+                role_filter,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "count": count,
+                "layout": layout,
+                "role_filter": role_filter,
+            }),
         }
     }
 }
@@ -2173,6 +2262,29 @@ mod tests {
                 logo_id: audit_pid,
                 logo_version: 2,
             },
+            AuditPayload::KioskConfigUpdated {
+                event_pid,
+                pin_updated: true,
+                auto_reset_seconds: 4,
+                allow_manual_lookup: true,
+                allow_badge_print: true,
+                default_badge_layout: "a4_8up".to_string(),
+            },
+            AuditPayload::KioskSessionLocked {
+                event_pid,
+                session_pid: audit_pid,
+            },
+            AuditPayload::KioskSessionUnlocked {
+                event_pid,
+                session_pid: audit_pid,
+                unlock_method: "pin",
+            },
+            AuditPayload::BadgeRosterExported {
+                event_pid,
+                count: 42,
+                layout: "a4_8up".to_string(),
+                role_filter: Some("speaker".to_string()),
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -2281,6 +2393,10 @@ mod tests {
             ("sponsor.archived", AuditTargetType::Sponsor),
             ("sponsor.logo_updated", AuditTargetType::Sponsor),
             ("sponsor.logo_deleted", AuditTargetType::Sponsor),
+            ("kiosk.config_updated", AuditTargetType::Event),
+            ("kiosk.session_locked", AuditTargetType::Event),
+            ("kiosk.session_unlocked", AuditTargetType::Event),
+            ("badge.roster_exported", AuditTargetType::Event),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -2301,7 +2417,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 67);
+        assert_eq!(AuditAction::ALL.len(), 71);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

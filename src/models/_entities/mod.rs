@@ -24,6 +24,7 @@ pub mod event_check_ins;
 pub mod event_directory_opt_ins;
 pub mod event_feedbacks;
 pub mod event_intake_questions;
+pub mod event_kiosk_configs;
 pub mod event_lab_checklist_items;
 pub mod event_lab_checklist_progress;
 pub mod event_lucky_draw_prizes;

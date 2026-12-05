@@ -185,6 +185,19 @@ const fn default_admin_sponsor_mutation() -> BucketRule {
 const fn default_sponsor_logo_upload() -> BucketRule {
     BucketRule::new(1, 5)
 }
+
+const fn default_kiosk_pin_verify() -> BucketRule {
+    BucketRule::new(30, 15)
+}
+
+const fn default_kiosk_lookup() -> BucketRule {
+    BucketRule::new(60, 20)
+}
+
+const fn default_badge_export() -> BucketRule {
+    BucketRule::new(20, 10)
+}
+}
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -259,6 +272,12 @@ pub struct HttpRateLimitSettings {
     pub admin_sponsor_mutation: BucketRule,
     #[serde(default = "default_sponsor_logo_upload")]
     pub sponsor_logo_upload: BucketRule,
+    #[serde(default = "default_kiosk_pin_verify")]
+    pub kiosk_pin_verify: BucketRule,
+    #[serde(default = "default_kiosk_lookup")]
+    pub kiosk_lookup: BucketRule,
+    #[serde(default = "default_badge_export")]
+    pub badge_export: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -299,6 +318,9 @@ impl Default for HttpRateLimitSettings {
             admin_prep_mutation: default_admin_prep_mutation(),
             admin_sponsor_mutation: default_admin_sponsor_mutation(),
             sponsor_logo_upload: default_sponsor_logo_upload(),
+            kiosk_pin_verify: default_kiosk_pin_verify(),
+            kiosk_lookup: default_kiosk_lookup(),
+            badge_export: default_badge_export(),
         }
     }
 }
@@ -354,6 +376,9 @@ impl HttpRateLimitSettings {
         self.admin_sponsor_mutation
             .validate("admin_sponsor_mutation")?;
         self.sponsor_logo_upload.validate("sponsor_logo_upload")?;
+        self.kiosk_pin_verify.validate("kiosk_pin_verify")?;
+        self.kiosk_lookup.validate("kiosk_lookup")?;
+        self.badge_export.validate("badge_export")?;
         Ok(())
     }
 }

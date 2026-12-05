@@ -238,7 +238,10 @@ function isNonRetryableMutation(method: string, path: string): boolean {
   if (
     method === 'POST' &&
     (/^\/api\/v1\/events\/[^/]+\/photos\/[^/]+\/takedown-requests$/.test(cleanPath) ||
-      /^\/api\/v1\/admin\/events\/[^/]+\/photo-takedown-requests\/[^/]+\/resolve$/.test(cleanPath))
+      /^\/api\/v1\/admin\/events\/[^/]+\/photo-takedown-requests\/[^/]+\/resolve$/.test(cleanPath) ||
+      /^\/api\/v1\/admin\/events\/[^/]+\/kiosk\/(lock|unlock)$/.test(cleanPath) ||
+      /^\/api\/v1\/admin\/events\/[^/]+\/check-ins(\/sync)?$/.test(cleanPath) ||
+      /^\/api\/v1\/admin\/events\/[^/]+\/check-in\/participations\/[^/]+$/.test(cleanPath))
   ) {
     return true;
   }

@@ -69,6 +69,9 @@ pub enum RateLimitScope {
     AdminPrepMutation,
     AdminSponsorMutation,
     SponsorLogoUpload,
+    KioskPinVerify,
+    KioskLookup,
+    BadgeExport,
 }
 
 impl RateLimitScope {
@@ -111,6 +114,9 @@ impl RateLimitScope {
             Self::AdminPrepMutation => "admin_prep_mutation",
             Self::AdminSponsorMutation => "admin_sponsor_mutation",
             Self::SponsorLogoUpload => "sponsor_logo_upload",
+            Self::KioskPinVerify => "kiosk_pin_verify",
+            Self::KioskLookup => "kiosk_lookup",
+            Self::BadgeExport => "badge_export",
         }
     }
 
@@ -152,6 +158,9 @@ impl RateLimitScope {
             Self::AdminPrepMutation => settings.admin_prep_mutation,
             Self::AdminSponsorMutation => settings.admin_sponsor_mutation,
             Self::SponsorLogoUpload => settings.sponsor_logo_upload,
+            Self::KioskPinVerify => settings.kiosk_pin_verify,
+            Self::KioskLookup => settings.kiosk_lookup,
+            Self::BadgeExport => settings.badge_export,
         }
     }
 }

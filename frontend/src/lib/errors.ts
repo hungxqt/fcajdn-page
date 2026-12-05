@@ -131,6 +131,17 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_ticket_id: 'Enter a valid 20-character hexadecimal ticket code using 0–9 and A–F.',
   invalid_qr_payload: 'The QR code is invalid.',
   invalid_outcome: 'Select a valid check-in result filter.',
+  kiosk_session_locked: 'This device is locked to check-in kiosk mode. Unlock it with the exit PIN to leave.',
+  kiosk_manual_lookup_disabled: 'Manual guest lookup is disabled on this kiosk.',
+  kiosk_badge_print_disabled: 'Badge printing is disabled on this kiosk.',
+  invalid_kiosk_pin: 'The exit PIN is incorrect.',
+  invalid_kiosk_pin_format: 'Enter a 6 to 8 numeric digit PIN.',
+  kiosk_not_configured: 'Configure a 6 to 8 digit kiosk exit PIN before locking this device.',
+  kiosk_unlock_cooldown: 'Too many incorrect unlock attempts. Wait before trying again.',
+  event_not_open_for_kiosk: 'Draft or canceled events cannot enter check-in kiosk mode.',
+  min_length: 'Enter at least 3 characters to search.',
+  invalid_badge_layout: 'Select a supported badge sheet or thermal label layout.',
+  invalid_badge_role: 'Select a valid badge role filter.',
   user_not_found: 'No account was found matching that identifier.',
   suppression_already_lifted: 'This email suppression has already been lifted.',
   recipient_email_suppressed: 'Email delivery to this address is suppressed due to a previous bounce or complaint.',
@@ -365,11 +376,15 @@ function getContextualErrorMessage(err: ApiError): string | null {
     }
   }
 
-  if (err.code === 'rate_limited' || err.code === 'too_many_requests') {
+  if (err.code === 'rate_limited' || err.code === 'too_many_requests' || err.code === 'kiosk_unlock_cooldown') {
     const secs = readErrorNumber(err.errors, 'retry_after_seconds') ??
       (typeof err.retryAfterSeconds === 'number' && Number.isFinite(err.retryAfterSeconds)
         ? err.retryAfterSeconds : null);
-    if (secs !== null && secs > 0) return `Too many requests. Try again in ${formatRetryAfterSeconds(secs)}.`;
+    if (secs !== null && secs > 0) {
+      return err.code === 'kiosk_unlock_cooldown'
+        ? `Too many failed unlock attempts. Try again in ${formatRetryAfterSeconds(secs)}.`
+        : `Too many requests. Try again in ${formatRetryAfterSeconds(secs)}.`;
+    }
   }
 
   if (err.code === 'application_limit_reached') {
