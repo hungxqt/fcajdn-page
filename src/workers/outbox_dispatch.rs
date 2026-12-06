@@ -17,7 +17,8 @@ use crate::{
         EVENT_POST_EVENT_FOLLOWUP, EVENT_PUBLISHED, EVENT_REMINDER_24H,
         EVENT_RSVP_RECONFIRMATION_OPEN, EVENT_SCHEDULE_CHANGED, SPEAKER_SUBMISSION_RECEIVED,
         SPEAKER_SUBMISSION_REVIEWED, SPEAKER_SUBMISSION_REVISION_REQUESTED,
-        SPEAKER_SUBMISSION_REVOKED,
+        SPEAKER_SUBMISSION_REVOKED, VOLUNTEER_APPLICATION_RECEIVED,
+        VOLUNTEER_ASSIGNMENT_COMPLETED, VOLUNTEER_ASSIGNMENT_REVIEWED, VOLUNTEER_REMINDER,
     },
     services::outbox::{self, Claimed, FanOutResult},
     settings::AppSettings,
@@ -191,6 +192,9 @@ impl BackgroundWorker<OutboxDispatchArgs> for OutboxDispatchWorker {
             ADMIN_FINALIZE_REMINDER => {
                 Some(outbox::fan_out_admin_finalize_reminder(&self.ctx, s, id, token).await)
             }
+            VOLUNTEER_REMINDER => {
+                Some(outbox::fan_out_volunteer_reminder(&self.ctx, s, id, token).await)
+            }
             ATTENDEE_APPLICATION_RECEIVED
             | ATTENDEE_APPLICATION_REVIEWED
             | ATTENDEE_REGISTRATION_REVOKED
@@ -198,7 +202,10 @@ impl BackgroundWorker<OutboxDispatchArgs> for OutboxDispatchWorker {
             | SPEAKER_SUBMISSION_REVIEWED
             | SPEAKER_SUBMISSION_REVOKED
             | SPEAKER_SUBMISSION_REVISION_REQUESTED
-            | CO_SPEAKER_INVITED => {
+            | CO_SPEAKER_INVITED
+            | VOLUNTEER_APPLICATION_RECEIVED
+            | VOLUNTEER_ASSIGNMENT_REVIEWED
+            | VOLUNTEER_ASSIGNMENT_COMPLETED => {
                 Some(outbox::dispatch_attendee_application(&self.ctx, s, id, token).await)
             }
             _ => None,

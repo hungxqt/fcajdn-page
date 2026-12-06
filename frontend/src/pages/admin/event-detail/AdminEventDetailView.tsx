@@ -19,6 +19,7 @@ import { AdminEventPhotosTab } from "../../../components/admin/AdminEventPhotosT
 import { AdminEventRecapTab } from "../../../components/admin/AdminEventRecapTab";
 import { AdminEventSponsorsTab } from "../../../components/admin/AdminEventSponsorsTab";
 import { AdminEventStaffTab } from "../../../components/admin/AdminEventStaffTab";
+import { AdminEventVolunteersTab } from "../../../components/admin/volunteers/AdminEventVolunteersTab";
 import { AdminEventSubmissionsTab } from "../../../components/admin/AdminEventSubmissionsTab";
 import { AdminEventAnnouncementsSection } from "../../../components/announcements/AdminEventAnnouncementsSection";
 import { CloneEventModal } from "../../../components/admin/CloneEventModal";
@@ -117,6 +118,7 @@ export function AdminEventDetailView({
       ? ([
           ["prep-checklist", "Prep checklist"] as const,
           ["lab-checklist", "Lab checklist"] as const,
+          ["volunteers", "Volunteers"] as const,
         ])
       : []),
     ...(model.user?.role === "admin" ? [["staff", "Event staff"] as const] : []),
@@ -441,6 +443,16 @@ export function AdminEventDetailView({
             eventId={event.id}
             eventStatus={event.status}
             isGlobalAdmin={model.user?.role === "admin"}
+          />
+        ) : null}
+        {activeTab === "volunteers" &&
+        (model.user?.role === "admin" || event.viewer?.staff_role === "co_organizer") ? (
+          <AdminEventVolunteersTab
+            key={event.id}
+            eventId={event.id}
+            eventStatus={event.status}
+            eventStartsAt={event.starts_at}
+            currentUserId={model.user?.id}
           />
         ) : null}
       </section>

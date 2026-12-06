@@ -761,6 +761,91 @@ fn build_preview_email(
                 )
                 .map(|o| o.email)
             }
+            EmailNotificationType::VolunteerApplicationReceived => {
+                EventNotificationMailer::build_volunteer_application_received(
+                    settings,
+                    &crate::mailers::event_notifications::VolunteerApplicationReceivedMail {
+                        to: to_address,
+                        recipient_name: &recipient_name,
+                        email_pid: sample_email_pid,
+                        event_pid,
+                        event_title,
+                        starts_at,
+                        ends_at,
+                        timezone,
+                        location_type,
+                        venue_name,
+                        venue_address,
+                        role_title: "Check-in Desk",
+                    },
+                )
+            }
+            EmailNotificationType::VolunteerAssignmentReviewed => {
+                let decision = if variant_obj
+                    .and_then(|v| v.get("decision"))
+                    .and_then(|v| v.as_str())
+                    == Some("decline")
+                {
+                    crate::models::event_volunteer_assignments::VolunteerReviewDecision::Decline
+                } else {
+                    crate::models::event_volunteer_assignments::VolunteerReviewDecision::Approve
+                };
+                EventNotificationMailer::build_volunteer_assignment_reviewed(
+                    settings,
+                    &crate::mailers::event_notifications::VolunteerAssignmentReviewedMail {
+                        to: to_address,
+                        recipient_name: &recipient_name,
+                        email_pid: sample_email_pid,
+                        event_pid,
+                        event_title,
+                        starts_at,
+                        ends_at,
+                        timezone,
+                        location_type,
+                        venue_name,
+                        venue_address,
+                        role_title: "Check-in Desk",
+                        decision,
+                        briefing_note: Some("Please arrive 30 minutes early for desk setup."),
+                    },
+                )
+            }
+            EmailNotificationType::VolunteerAssignmentCompleted => {
+                EventNotificationMailer::build_volunteer_assignment_completed_outbound(
+                    settings,
+                    &crate::mailers::event_notifications::VolunteerAssignmentCompletedMail {
+                        to: to_address,
+                        recipient_name: &recipient_name,
+                        user_pid: sample_user_pid,
+                        email_pid: sample_email_pid,
+                        event_title,
+                        role_title: "Check-in Desk",
+                    },
+                )
+                .map(|o| o.email)
+            }
+            EmailNotificationType::VolunteerReminder => {
+                EventNotificationMailer::build_volunteer_reminder_outbound(
+                    settings,
+                    &crate::mailers::event_notifications::VolunteerReminderMail {
+                        to: to_address,
+                        recipient_name: &recipient_name,
+                        user_pid: sample_user_pid,
+                        email_pid: sample_email_pid,
+                        event_pid,
+                        event_title,
+                        starts_at,
+                        ends_at,
+                        timezone,
+                        location_type,
+                        venue_name,
+                        venue_address,
+                        role_title: "Check-in Desk",
+                        briefing_note: Some("Bring your volunteer lanyard to the main lobby."),
+                    },
+                )
+                .map(|o| o.email)
+            }
         },
     }?;
 
@@ -1683,7 +1768,11 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
         }
         EmailNotificationType::AdminFinalizeReminder
         | EmailNotificationType::EventAnnouncement
-        | EmailNotificationType::CoSpeakerInvited => Err(AppError::validation(
+        | EmailNotificationType::CoSpeakerInvited
+        | EmailNotificationType::VolunteerApplicationReceived
+        | EmailNotificationType::VolunteerAssignmentReviewed
+        | EmailNotificationType::VolunteerAssignmentCompleted
+        | EmailNotificationType::VolunteerReminder => Err(AppError::validation(
             "email_type",
             "invalid_email_type",
             "This email type is managed automatically by the system.",

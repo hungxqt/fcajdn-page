@@ -52,10 +52,12 @@ pub enum AuditTargetType {
     PrepTemplate,
     Sponsor,
     ChatopsEndpoint,
+    VolunteerRole,
+    VolunteerAssignment,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 15] = [
+    pub const ALL: [&'static str; 17] = [
         "user",
         "event",
         "registration",
@@ -71,6 +73,8 @@ impl AuditTargetType {
         "prep_template",
         "sponsor",
         "chatops_endpoint",
+        "volunteer_role",
+        "volunteer_assignment",
     ];
 
     #[must_use]
@@ -91,6 +95,8 @@ impl AuditTargetType {
             Self::PrepTemplate => "prep_template",
             Self::Sponsor => "sponsor",
             Self::ChatopsEndpoint => "chatops_endpoint",
+            Self::VolunteerRole => "volunteer_role",
+            Self::VolunteerAssignment => "volunteer_assignment",
         }
     }
 }
@@ -115,6 +121,8 @@ impl FromStr for AuditTargetType {
             "prep_template" => Ok(Self::PrepTemplate),
             "sponsor" => Ok(Self::Sponsor),
             "chatops_endpoint" => Ok(Self::ChatopsEndpoint),
+            "volunteer_role" => Ok(Self::VolunteerRole),
+            "volunteer_assignment" => Ok(Self::VolunteerAssignment),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -197,10 +205,15 @@ pub enum AuditAction {
     ChatopsEndpointUpdated,
     ChatopsEndpointDeleted,
     ChatopsTestSent,
+    VolunteerRoleCreated,
+    VolunteerRoleUpdated,
+    VolunteerRoleArchived,
+    VolunteerAssignmentReviewed,
+    VolunteerAssignmentCompleted,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 75] = [
+    pub const ALL: [&'static str; 80] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -276,6 +289,11 @@ impl AuditAction {
         "chatops.endpoint_updated",
         "chatops.endpoint_deleted",
         "chatops.test_sent",
+        "volunteer_role.created",
+        "volunteer_role.updated",
+        "volunteer_role.archived",
+        "volunteer_assignment.reviewed",
+        "volunteer_assignment.completed",
     ];
 
     #[must_use]
@@ -358,6 +376,11 @@ impl AuditAction {
             Self::ChatopsEndpointUpdated => "chatops.endpoint_updated",
             Self::ChatopsEndpointDeleted => "chatops.endpoint_deleted",
             Self::ChatopsTestSent => "chatops.test_sent",
+            Self::VolunteerRoleCreated => "volunteer_role.created",
+            Self::VolunteerRoleUpdated => "volunteer_role.updated",
+            Self::VolunteerRoleArchived => "volunteer_role.archived",
+            Self::VolunteerAssignmentReviewed => "volunteer_assignment.reviewed",
+            Self::VolunteerAssignmentCompleted => "volunteer_assignment.completed",
         }
     }
 
@@ -437,6 +460,12 @@ impl AuditAction {
             | Self::ChatopsEndpointUpdated
             | Self::ChatopsEndpointDeleted
             | Self::ChatopsTestSent => AuditTargetType::ChatopsEndpoint,
+            Self::VolunteerRoleCreated
+            | Self::VolunteerRoleUpdated
+            | Self::VolunteerRoleArchived => AuditTargetType::VolunteerRole,
+            Self::VolunteerAssignmentReviewed | Self::VolunteerAssignmentCompleted => {
+                AuditTargetType::VolunteerAssignment
+            }
         }
     }
 }
@@ -533,6 +562,11 @@ impl FromStr for AuditAction {
             "chatops.endpoint_updated" => Ok(Self::ChatopsEndpointUpdated),
             "chatops.endpoint_deleted" => Ok(Self::ChatopsEndpointDeleted),
             "chatops.test_sent" => Ok(Self::ChatopsTestSent),
+            "volunteer_role.created" => Ok(Self::VolunteerRoleCreated),
+            "volunteer_role.updated" => Ok(Self::VolunteerRoleUpdated),
+            "volunteer_role.archived" => Ok(Self::VolunteerRoleArchived),
+            "volunteer_assignment.reviewed" => Ok(Self::VolunteerAssignmentReviewed),
+            "volunteer_assignment.completed" => Ok(Self::VolunteerAssignmentCompleted),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -942,6 +976,39 @@ pub enum AuditPayload {
         provider: String,
         delivery_pid: Uuid,
     },
+    VolunteerRoleCreated {
+        event_id: Uuid,
+        role_id: Uuid,
+        title: String,
+        capacity: i32,
+    },
+    VolunteerRoleUpdated {
+        event_id: Uuid,
+        role_id: Uuid,
+        title: String,
+        capacity: i32,
+        status: String,
+    },
+    VolunteerRoleArchived {
+        event_id: Uuid,
+        role_id: Uuid,
+        title: String,
+    },
+    VolunteerAssignmentReviewed {
+        event_id: Uuid,
+        role_id: Uuid,
+        assignment_id: Uuid,
+        volunteer_user_id: Uuid,
+        decision: String,
+        previous_status: String,
+    },
+    VolunteerAssignmentCompleted {
+        event_id: Uuid,
+        role_id: Uuid,
+        assignment_id: Uuid,
+        volunteer_user_id: Uuid,
+        outcome: String,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1075,6 +1142,11 @@ impl AuditPayload {
             Self::ChatopsEndpointUpdated { .. } => AuditAction::ChatopsEndpointUpdated,
             Self::ChatopsEndpointDeleted { .. } => AuditAction::ChatopsEndpointDeleted,
             Self::ChatopsTestSent { .. } => AuditAction::ChatopsTestSent,
+            Self::VolunteerRoleCreated { .. } => AuditAction::VolunteerRoleCreated,
+            Self::VolunteerRoleUpdated { .. } => AuditAction::VolunteerRoleUpdated,
+            Self::VolunteerRoleArchived { .. } => AuditAction::VolunteerRoleArchived,
+            Self::VolunteerAssignmentReviewed { .. } => AuditAction::VolunteerAssignmentReviewed,
+            Self::VolunteerAssignmentCompleted { .. } => AuditAction::VolunteerAssignmentCompleted,
         }
     }
 
@@ -1877,6 +1949,67 @@ impl AuditPayload {
                 "provider": provider,
                 "delivery_pid": delivery_pid.to_string(),
             }),
+            Self::VolunteerRoleCreated {
+                event_id,
+                role_id,
+                title,
+                capacity,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "role_id": role_id.to_string(),
+                "title": title,
+                "capacity": capacity,
+            }),
+            Self::VolunteerRoleUpdated {
+                event_id,
+                role_id,
+                title,
+                capacity,
+                status,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "role_id": role_id.to_string(),
+                "title": title,
+                "capacity": capacity,
+                "status": status,
+            }),
+            Self::VolunteerRoleArchived {
+                event_id,
+                role_id,
+                title,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "role_id": role_id.to_string(),
+                "title": title,
+            }),
+            Self::VolunteerAssignmentReviewed {
+                event_id,
+                role_id,
+                assignment_id,
+                volunteer_user_id,
+                decision,
+                previous_status,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "role_id": role_id.to_string(),
+                "assignment_id": assignment_id.to_string(),
+                "volunteer_user_id": volunteer_user_id.to_string(),
+                "decision": decision,
+                "previous_status": previous_status,
+            }),
+            Self::VolunteerAssignmentCompleted {
+                event_id,
+                role_id,
+                assignment_id,
+                volunteer_user_id,
+                outcome,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "role_id": role_id.to_string(),
+                "assignment_id": assignment_id.to_string(),
+                "volunteer_user_id": volunteer_user_id.to_string(),
+                "outcome": outcome,
+            }),
         }
     }
 }
@@ -2409,6 +2542,39 @@ mod tests {
                 provider: "telegram".to_string(),
                 delivery_pid: audit_pid,
             },
+            AuditPayload::VolunteerRoleCreated {
+                event_id: event_pid,
+                role_id: audit_pid,
+                title: "Check-in Desk".to_string(),
+                capacity: 4,
+            },
+            AuditPayload::VolunteerRoleUpdated {
+                event_id: event_pid,
+                role_id: audit_pid,
+                title: "Check-in Desk".to_string(),
+                capacity: 6,
+                status: "open".to_string(),
+            },
+            AuditPayload::VolunteerRoleArchived {
+                event_id: event_pid,
+                role_id: audit_pid,
+                title: "Check-in Desk".to_string(),
+            },
+            AuditPayload::VolunteerAssignmentReviewed {
+                event_id: event_pid,
+                role_id: audit_pid,
+                assignment_id: audit_pid,
+                volunteer_user_id: audit_pid,
+                decision: "approve".to_string(),
+                previous_status: "pending".to_string(),
+            },
+            AuditPayload::VolunteerAssignmentCompleted {
+                event_id: event_pid,
+                role_id: audit_pid,
+                assignment_id: audit_pid,
+                volunteer_user_id: audit_pid,
+                outcome: "completed".to_string(),
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -2525,6 +2691,11 @@ mod tests {
             ("chatops.endpoint_updated", AuditTargetType::ChatopsEndpoint),
             ("chatops.endpoint_deleted", AuditTargetType::ChatopsEndpoint),
             ("chatops.test_sent", AuditTargetType::ChatopsEndpoint),
+            ("volunteer_role.created", AuditTargetType::VolunteerRole),
+            ("volunteer_role.updated", AuditTargetType::VolunteerRole),
+            ("volunteer_role.archived", AuditTargetType::VolunteerRole),
+            ("volunteer_assignment.reviewed", AuditTargetType::VolunteerAssignment),
+            ("volunteer_assignment.completed", AuditTargetType::VolunteerAssignment),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

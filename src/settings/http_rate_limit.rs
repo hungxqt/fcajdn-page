@@ -205,6 +205,10 @@ const fn default_chatops_mutation() -> BucketRule {
 const fn default_chatops_test_ping() -> BucketRule {
     BucketRule::new(5, 2)
 }
+
+const fn default_volunteer_apply() -> BucketRule {
+    BucketRule::new(1, 10)
+}
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -289,6 +293,8 @@ pub struct HttpRateLimitSettings {
     pub chatops_mutation: BucketRule,
     #[serde(default = "default_chatops_test_ping")]
     pub chatops_test_ping: BucketRule,
+    #[serde(default = "default_volunteer_apply")]
+    pub volunteer_apply: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -334,6 +340,7 @@ impl Default for HttpRateLimitSettings {
             badge_export: default_badge_export(),
             chatops_mutation: default_chatops_mutation(),
             chatops_test_ping: default_chatops_test_ping(),
+            volunteer_apply: default_volunteer_apply(),
         }
     }
 }
@@ -394,6 +401,7 @@ impl HttpRateLimitSettings {
         self.badge_export.validate("badge_export")?;
         self.chatops_mutation.validate("chatops_mutation")?;
         self.chatops_test_ping.validate("chatops_test_ping")?;
+        self.volunteer_apply.validate("volunteer_apply")?;
         Ok(())
     }
 }

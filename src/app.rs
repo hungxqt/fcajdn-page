@@ -110,6 +110,9 @@ impl Hooks for App {
             .add_route(controllers::webhooks::routes())
             .add_route(controllers::admin_audit_logs::routes())
             .add_route(controllers::admin_chatops::routes())
+            .add_route(controllers::volunteers::event_routes())
+            .add_route(controllers::volunteers::me_routes())
+            .add_route(controllers::volunteers::admin_routes())
             .add_route(controllers::admin_ops::routes())
             .add_route(controllers::admin_participation_tracking::routes())
             .add_route(controllers::event_banners::routes(ctx))
@@ -398,6 +401,18 @@ impl Hooks for App {
             &ctx.db,
             "chatops_endpoints",
             crate::models::_entities::chatops_endpoints::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_volunteer_assignments",
+            crate::models::_entities::event_volunteer_assignments::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_volunteer_roles",
+            crate::models::_entities::event_volunteer_roles::Entity,
         )
         .await?;
         truncate_table(&ctx.db, event_check_ins::Entity).await?;

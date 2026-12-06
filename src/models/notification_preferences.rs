@@ -15,28 +15,34 @@ use crate::errors::AppError;
 pub enum NotificationType {
     EventPublished,
     PostEventFollowup,
+    VolunteerUpdates,
 }
 
 impl NotificationType {
     /// Every type in the catalogue, in a stable order.
-    pub const ALL: [Self; 2] = [Self::EventPublished, Self::PostEventFollowup];
+    pub const ALL: [Self; 3] = [
+        Self::EventPublished,
+        Self::PostEventFollowup,
+        Self::VolunteerUpdates,
+    ];
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::EventPublished => "event_published",
             Self::PostEventFollowup => "post_event_followup",
+            Self::VolunteerUpdates => "volunteer_updates",
         }
     }
 
     /// Whether users receive this notification type by default when no explicit preference row
     /// exists in `notification_preferences` (`event_published` is strict opt-in;
-    /// `post_event_followup` is enabled for eligible attendees/speakers until unsubscribed).
+    /// `post_event_followup` and `volunteer_updates` are enabled until unsubscribed).
     #[must_use]
     pub const fn default_email_enabled(self) -> bool {
         match self {
             Self::EventPublished => false,
-            Self::PostEventFollowup => true,
+            Self::PostEventFollowup | Self::VolunteerUpdates => true,
         }
     }
 }
@@ -48,6 +54,7 @@ impl FromStr for NotificationType {
         match s {
             "event_published" => Ok(Self::EventPublished),
             "post_event_followup" => Ok(Self::PostEventFollowup),
+            "volunteer_updates" => Ok(Self::VolunteerUpdates),
             _ => Err(AppError::validation(
                 "type",
                 "unknown_type",

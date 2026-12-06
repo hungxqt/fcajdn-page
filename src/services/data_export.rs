@@ -85,6 +85,8 @@ pub struct PersonalDataExportView {
     pub poll_votes: Vec<Value>,
     #[ts(type = "Array<Record<string, unknown>>")]
     pub attributions: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub volunteer_assignments: Vec<Value>,
     pub notification_preferences: Vec<ExportNotificationPreferenceView>,
     pub active_sessions: Vec<ActiveSessionView>,
     pub passkeys: Vec<PasskeyView>,
@@ -574,6 +576,9 @@ pub async fn export_personal_data(
         .collect();
     let _ = user_passkeys::Entity;
 
+    let volunteer_assignments =
+        crate::services::volunteers::list_for_data_export(&ctx.db, user.id).await?;
+
     let linked_oauth_identities: Vec<LinkedOAuthIdentityView> =
         user_oauth_identities::Model::list_active_for_user(&ctx.db, user.id)
             .await?
@@ -614,6 +619,7 @@ pub async fn export_personal_data(
         directory_opt_ins,
         poll_votes,
         attributions,
+        volunteer_assignments,
         notification_preferences: pref_views,
         active_sessions,
         passkeys,

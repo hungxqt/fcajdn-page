@@ -80,3 +80,4 @@ pub mod sponsors;
 pub mod topic_bank;
 pub mod unified_reject_revoke;
 pub mod user_notifications;
+pub mod volunteers;

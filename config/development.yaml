@@ -445,6 +445,9 @@ settings:
     chatops_test_ping:
       per_minute: 5
       burst: 2
+    volunteer_apply:
+      per_minute: 1
+      burst: 10
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:

@@ -49,7 +49,29 @@ pub async fn reconcile_user_badges<C: ConnectionTrait>(
                SELECT 1
                  FROM community_topic_requests tr
                 WHERE tr.author_user_id = $1::bigint
-             ) AS has_topic_request
+             ) AS has_topic_request,
+             (
+               SELECT count(DISTINCT eva.event_id)
+                 FROM event_volunteer_assignments eva
+                WHERE eva.user_id = $1::bigint
+                  AND eva.status = 'completed'
+             ) AS volunteer_events,
+             (
+               SELECT eva.event_id
+                 FROM event_volunteer_assignments eva
+                WHERE eva.user_id = $1::bigint
+                  AND eva.status = 'completed'
+                ORDER BY eva.confirmed_at ASC NULLS LAST, eva.id ASC
+                LIMIT 1
+             ) AS first_volunteer_event_id,
+             (
+               SELECT eva.event_id
+                 FROM event_volunteer_assignments eva
+                WHERE eva.user_id = $1::bigint
+                  AND eva.status = 'completed'
+                ORDER BY eva.confirmed_at DESC NULLS LAST, eva.id DESC
+                LIMIT 1
+             ) AS last_volunteer_event_id
          ),
          eligible AS (
            SELECT 'first-check-in'::text AS slug, COALESCE($2::bigint, stats.last_checkin_event_id) AS ev_id FROM stats WHERE stats.checkin_events >= 1
@@ -63,6 +85,10 @@ pub async fn reconcile_user_badges<C: ConnectionTrait>(
            SELECT 'qa-contributor'::text, COALESCE($2::bigint, stats.last_qa_event_id) FROM stats WHERE stats.last_qa_event_id IS NOT NULL
            UNION ALL
            SELECT 'topic-creator'::text, $2::bigint FROM stats WHERE stats.has_topic_request
+           UNION ALL
+           SELECT 'first-volunteer'::text, COALESCE($2::bigint, stats.first_volunteer_event_id) FROM stats WHERE stats.volunteer_events >= 1
+           UNION ALL
+           SELECT 'community-helper'::text, COALESCE($2::bigint, stats.last_volunteer_event_id) FROM stats WHERE stats.volunteer_events >= 3
          )
          INSERT INTO user_badges (pid, user_id, badge_id, event_id, awarded_at)
          SELECT gen_random_uuid(), $1::bigint, b.id, eligible.ev_id, now()

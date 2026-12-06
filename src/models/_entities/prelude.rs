@@ -50,6 +50,8 @@ pub use super::event_sponsors::Entity as EventSponsors;
 pub use super::event_staff_assignments::Entity as EventStaffAssignments;
 pub use super::event_tickets::Entity as EventTickets;
 pub use super::event_venue_maps::Entity as EventVenueMaps;
+pub use super::event_volunteer_assignments::Entity as EventVolunteerAssignments;
+pub use super::event_volunteer_roles::Entity as EventVolunteerRoles;
 pub use super::events::Entity as Events;
 pub use super::http_rate_limits::Entity as HttpRateLimits;
 pub use super::lab_checklist_template_items::Entity as LabChecklistTemplateItems;
