@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -258,7 +258,21 @@ export function AdminLuckyDrawPresentPage() {
     }
   };
 
-  useEffect(() => {
+  const keydownActionsRef = useRef({
+    handleDrawNext,
+    handleAbsentAndRedraw,
+    handleToggleFullscreen,
+  });
+
+  useLayoutEffect(() => {
+    keydownActionsRef.current = {
+      handleDrawNext,
+      handleAbsentAndRedraw,
+      handleToggleFullscreen,
+    };
+  });
+
+  useLayoutEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) {
         return;
@@ -268,22 +282,22 @@ export function AdminLuckyDrawPresentPage() {
       }
       if (event.code === 'Space') {
         event.preventDefault();
-        void handleDrawNext();
+        void keydownActionsRef.current.handleDrawNext();
         return;
       }
       if (event.key === 'r' || event.key === 'R') {
         event.preventDefault();
-        void handleAbsentAndRedraw();
+        void keydownActionsRef.current.handleAbsentAndRedraw();
         return;
       }
       if (event.key === 'f' || event.key === 'F') {
         event.preventDefault();
-        void handleToggleFullscreen();
+        void keydownActionsRef.current.handleToggleFullscreen();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleAbsentAndRedraw, handleDrawNext, handleToggleFullscreen]);
+  }, []);
 
   const exitHref = eventId
     ? isAdmin
