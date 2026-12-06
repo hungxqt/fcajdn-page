@@ -26,6 +26,7 @@ const attendeeUser: UserView = {
   linkedin_url: null,
   website_url: null,
   technical_interests: [],
+  personalization_enabled: true,
   profile: {
     occupation_status: null,
     school_name: null,

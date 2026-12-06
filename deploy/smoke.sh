@@ -328,6 +328,19 @@ else
   bad "expected 200 + ETag + Cache-Control: public, max-age=300 from /api/v1/community/impact, got status=$impact_status cc='$impact_cc'"
 fi
 
+# 10e. Recommendations fallback & privacy headers (P4-F06)
+step "GET /api/v1/events/recommendations?limit=3 (P4-F06 fallback + privacy headers)"
+rec_status="$(curl "${CURL_OPTS[@]}" -D "$hdrs" -o "$body" -w '%{http_code}' "$BASE/api/v1/events/recommendations?limit=3")" || rec_status=000
+tr -d '\r' < "$hdrs" > "${hdrs}.clean" && mv "${hdrs}.clean" "$hdrs"
+if [ "$rec_status" = "200" ] \
+  && grep -qi '^cache-control:.*private.*no-store' "$hdrs" \
+  && grep -qi '^vary:.*cookie' "$hdrs" \
+  && grep -qE '"mode":[[:space:]]*"popular_fallback"' "$body"; then
+  ok "200 popular_fallback + Cache-Control private, no-store + Vary: Cookie"
+else
+  bad "unexpected response from /api/v1/events/recommendations (status=$rec_status)"
+fi
+
 # 11. v1.4 approval-based registration check (V56: never auto-confirm 'registered')
 reg_target_event="${SMOKE_CHECK_REGISTRATION_EVENT_ID:-}"
 if [ -z "$reg_target_event" ] && [ "$registered" = 1 ] && [ -n "$first_event_id" ]; then

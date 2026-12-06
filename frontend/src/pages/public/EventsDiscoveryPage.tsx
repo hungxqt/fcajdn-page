@@ -7,6 +7,8 @@ import { normalizeCalendarSearchQuery } from '@/lib/eventCalendar';
 import { hasMinSearchTermLength, replaceControlCharsWithSpace } from '@/lib/search';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 import type { EventSeriesSummaryView, EventSummaryView, ListResponse, LocationType } from '@/types/api';
+import { useOptionalAuth } from '@/context/AuthContext';
+import { RecommendedEventsSection } from '@/components/events/RecommendedEventsSection';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
@@ -93,6 +95,7 @@ function ListSkeleton() {
 }
 
 export function EventsDiscoveryPage() {
+  const auth = useOptionalAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const view: DiscoveryView = searchParams.get('view') === 'calendar' ? 'calendar' : 'list';
   useDocumentTitle(view === 'calendar' ? 'Event calendar' : 'Browse events');
@@ -388,6 +391,13 @@ export function EventsDiscoveryPage() {
         ) : null}
 
         <div className="min-w-0 pt-7 md:pt-8">
+          <RecommendedEventsSection
+            variant="discovery"
+            authReady={Boolean(auth && auth.status !== 'loading')}
+            user={auth?.user ?? null}
+            limit={6}
+            hidden={view !== 'list' || search.trim().length > 0 || Boolean(month)}
+          />
           {view === 'calendar' ? (
             <Suspense fallback={<ListSkeleton />}>
               <EventsCalendar

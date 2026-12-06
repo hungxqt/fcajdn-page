@@ -249,6 +249,10 @@ const fn default_resource_track_ip() -> BucketRule {
 const fn default_resource_report() -> BucketRule {
     BucketRule::new(1, 10)
 }
+
+const fn default_event_recommendations_ip() -> BucketRule {
+    BucketRule::new(60, 20)
+}
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -355,6 +359,8 @@ pub struct HttpRateLimitSettings {
     pub public_member_profile_ip: BucketRule,
     #[serde(default = "default_public_impact_ip")]
     pub public_impact_ip: BucketRule,
+    #[serde(default = "default_event_recommendations_ip")]
+    pub event_recommendations_ip: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -411,6 +417,7 @@ impl Default for HttpRateLimitSettings {
             public_calendar_feed_ip: default_public_calendar_feed_ip(),
             public_member_profile_ip: default_public_member_profile_ip(),
             public_impact_ip: default_public_impact_ip(),
+            event_recommendations_ip: default_event_recommendations_ip(),
         }
     }
 }
@@ -485,6 +492,8 @@ impl HttpRateLimitSettings {
         self.public_member_profile_ip
             .validate("public_member_profile_ip")?;
         self.public_impact_ip.validate("public_impact_ip")?;
+        self.event_recommendations_ip
+            .validate("event_recommendations_ip")?;
         Ok(())
     }
 }
@@ -512,6 +521,7 @@ mod tests {
         assert_eq!(s.public_slide_download_ip, BucketRule::new(30, 15));
         assert_eq!(s.resource_track_ip, BucketRule::new(60, 20));
         assert_eq!(s.resource_report, BucketRule::new(1, 10));
+        assert_eq!(s.event_recommendations_ip, BucketRule::new(60, 20));
         assert!(s.validate().is_ok());
 
         s.purge_batch_size = 0;

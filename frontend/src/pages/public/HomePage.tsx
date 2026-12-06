@@ -6,6 +6,7 @@ import type { EventSummaryView, EventView, ListResponse } from '@/types/api';
 import { useAuth } from '@/context/AuthContext';
 import { EventGridCard } from '@/components/events/EventGridCard';
 import { FeaturedMeetingCard } from '@/components/events/FeaturedMeetingCard';
+import { RecommendedEventsSection } from '@/components/events/RecommendedEventsSection';
 import { WhatWeDoSection } from '@/components/home/WhatWeDoSection';
 import { BecomeSpeakerSection } from '@/components/home/BecomeSpeakerSection';
 import { CommunityPartnersSection } from '@/components/sponsors/CommunityPartnersSection';
@@ -36,7 +37,7 @@ export function HomePage() {
   /** Published meetings, soonest first: [0] is featured, the rest fill the Meetings grid. */
   const [upcoming, setUpcoming] = useState<EventSummaryView[] | null>(null);
   const [error, setError] = useState(false);
-  const { user } = useAuth();
+  const { user, status } = useAuth();
   // The public list carries no per-viewer data, so the featured card asks the detail endpoint who the viewer is.
   const [viewerState, setViewerState] = useState<{ id: string; viewer: EventView['viewer'] } | null>(null);
   const [retry, setRetry] = useState(0);
@@ -63,6 +64,7 @@ export function HomePage() {
   const featured = upcoming?.[0];
   const featuredId = featured?.id;
   const signedIn = Boolean(user);
+  const authReady = status !== 'loading';
 
   useEffect(() => {
     if (!signedIn || !featuredId) return undefined;
@@ -118,6 +120,15 @@ export function HomePage() {
                 </div>
               )}
             </section>
+
+            {signedIn ? (
+              <RecommendedEventsSection
+                variant="home"
+                authReady={authReady}
+                user={user}
+                limit={3}
+              />
+            ) : null}
 
           </>
         )}

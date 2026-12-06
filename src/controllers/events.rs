@@ -4,8 +4,11 @@
 //! and lives under `/api/v1/admin/events` (`admin_events` controller).
 
 use axum::{extract::Query, http::HeaderMap};
-use loco_rs::prelude::{
-    debug_handler, format, get, AppContext, Path, Response, Result, Routes, State,
+use loco_rs::{
+    controller::middleware::remote_ip::RemoteIP,
+    prelude::{
+        debug_handler, format, get, AppContext, Path, Response, Result, Routes, State,
+    },
 };
 use serde::Deserialize;
 use sha2::Digest;
@@ -21,8 +24,9 @@ use crate::{
     models::{event_banners, events::Model},
     services::{
         events::{self, EventFilter, ListScope, RawEventFilter},
+        http_rate_limit::{self, RateLimitScope},
         icalendar::compute_ics_etag,
-        submission_files,
+        recommendations, submission_files,
     },
     views::{
         common::{rfc3339, ListResponse},
@@ -168,6 +172,54 @@ async fn index(
     let (filter, page) = query.into_filter(ListScope::Public)?;
     let rows = events::list_public(&ctx, filter, &page).await?;
     format::json(summary_list(&ctx, rows).await?)
+}
+
+#[derive(Debug, Default, Deserialize, Validate)]
+#[serde(default)]
+struct EventRecommendationsQuery {
+    #[validate(range(min = 1, max = 12, message = "limit must be between 1 and 12."))]
+    limit: Option<u64>,
+    exclude_full: Option<bool>,
+}
+
+/// `GET /api/v1/events/recommendations` (`P4-F06`): deterministic personalized upcoming
+/// event recommendations (or `popular_fallback` for guests/cold-start, `opted_out` when disabled).
+#[debug_handler]
+async fn recommendations(
+    State(ctx): State<AppContext>,
+    ip: RemoteIP,
+    OptionalUser(viewer): OptionalUser,
+    ValidQuery(query): ValidQuery<EventRecommendationsQuery>,
+) -> Result<Response> {
+    if viewer.is_none() {
+        if let Some(resp) = http_rate_limit::check_ip_scope(
+            &ctx,
+            ip,
+            RateLimitScope::EventRecommendationsIp,
+        )
+        .await?
+        {
+            return Ok(resp);
+        }
+    }
+
+    let limit = query.limit.map_or(recommendations::DEFAULT_RECOMMENDATIONS_LIMIT, |n| {
+        usize::try_from(n).unwrap_or(recommendations::MAX_RECOMMENDATIONS_LIMIT)
+    });
+    let exclude_full = query.exclude_full.unwrap_or(true);
+    let payload = recommendations::list_recommended_events(
+        &ctx,
+        viewer.as_ref().map(|c| &c.user),
+        limit,
+        exclude_full,
+    )
+    .await?;
+
+    format::render()
+        .header("Cache-Control", "private, no-store")
+        .header("Vary", "Cookie")
+        .header("X-Content-Type-Options", "nosniff")
+        .json(payload)
 }
 
 /// `GET /api/v1/events/{event_id}` (API-15): event details.
@@ -405,6 +457,7 @@ pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/events")
         .add("", get(index))
+        .add("/recommendations", get(recommendations))
         .add("/{event_id}", get(show))
         .add("/{event_id}/program", get(program))
         .add("/{event_id}/agenda", get(agenda))

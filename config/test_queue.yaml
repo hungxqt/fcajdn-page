@@ -360,6 +360,9 @@ settings:
     public_impact_ip:
       per_minute: 10000
       burst: 10000
+    event_recommendations_ip:
+      per_minute: 10000
+      burst: 10000
   community_impact:
     cache_ttl_seconds: 30
     reporting_timezone: "Asia/Ho_Chi_Minh"

@@ -51,6 +51,7 @@ pub mod participation;
 pub mod participation_tracking;
 pub mod rate_limiter;
 pub mod recaps;
+pub mod recommendations;
 pub mod registrations;
 pub mod resources;
 pub mod rsvp_reconfirmation;

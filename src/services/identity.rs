@@ -1457,6 +1457,7 @@ pub async fn update_profile(
     profile: &ProfilePatch,
     speaker: &SpeakerProfilePatch,
     technical_interests: Option<Vec<String>>,
+    personalization_enabled: Option<bool>,
 ) -> Result<Model, AppError> {
     let normalized_interests = technical_interests
         .map(|tags| {
@@ -1468,7 +1469,12 @@ pub async fn update_profile(
         })
         .transpose()?;
 
-    if name.is_none() && profile.is_empty() && speaker.is_noop() && normalized_interests.is_none() {
+    if name.is_none()
+        && profile.is_empty()
+        && speaker.is_noop()
+        && normalized_interests.is_none()
+        && personalization_enabled.is_none()
+    {
         let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
             return Err(AppError::Unauthorized);
         };
@@ -1506,6 +1512,9 @@ pub async fn update_profile(
     }
     if let Some(tags) = normalized_interests {
         am.technical_interests = Set(tags);
+    }
+    if let Some(enabled) = personalization_enabled {
+        am.personalization_enabled = Set(enabled);
     }
 
     let updated = am.update(&tx).await?;

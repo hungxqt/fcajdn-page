@@ -84,6 +84,7 @@ pub struct Model {
     pub profile_show_certificates: bool,
     pub profile_show_badges: bool,
     pub profile_show_volunteering: bool,
+    pub personalization_enabled: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
