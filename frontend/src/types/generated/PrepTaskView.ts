@@ -3,4 +3,7 @@ import type { PrepAssigneeOptionView } from "./PrepAssigneeOptionView";
 import type { PrepCategory } from "./PrepCategory";
 import type { PrepTaskStatus } from "./PrepTaskStatus";
 
+/**
+ * Single event operational prep checklist task.
+ */
 export type PrepTaskView = { id: string, category: PrepCategory, title: string, notes: string | null, status: PrepTaskStatus, assignee: PrepAssigneeOptionView | null, due_at: string | null, is_overdue: boolean, display_order: number, completed_at: string | null, completed_by_name: string | null, updated_at: string, };

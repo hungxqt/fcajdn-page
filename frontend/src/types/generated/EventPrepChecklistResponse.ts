@@ -3,4 +3,7 @@ import type { PrepAssigneeOptionView } from "./PrepAssigneeOptionView";
 import type { PrepChecklistSummaryView } from "./PrepChecklistSummaryView";
 import type { PrepTaskView } from "./PrepTaskView";
 
+/**
+ * Full organizer prep checklist payload for an event (`GET .../prep-tasks`).
+ */
 export type EventPrepChecklistResponse = { event_id: string, summary: PrepChecklistSummaryView, tasks: Array<PrepTaskView>, eligible_assignees: Array<PrepAssigneeOptionView>, };

@@ -3,4 +3,4 @@
 /**
  * Request body of `POST /api/v1/admin/events/{event_id}/sponsors`.
  */
-export type AttachEventSponsorRequest = { sponsor_id: string, tier: string, display_order?: number | null, is_visible?: boolean | null, custom_note?: string | null, override_promo_url?: string | null, override_promo_label?: string | null, };
+export type AttachEventSponsorRequest = { sponsor_id: string, tier: string, display_order?: number, is_visible?: boolean, custom_note?: string, override_promo_url?: string, override_promo_label?: string, };

@@ -3,4 +3,4 @@
 /**
  * Request body of `POST /api/v1/admin/sponsors`.
  */
-export type CreateSponsorRequest = { name: string, description?: string | null, website_url?: string | null, promo_url?: string | null, promo_label?: string | null, is_community_partner?: boolean, community_partner_tier?: string | null, community_display_order?: number | null, };
+export type CreateSponsorRequest = { name: string, description?: string, website_url?: string, promo_url?: string, promo_label?: string, is_community_partner?: boolean, community_partner_tier?: string, community_display_order?: number, };

@@ -2,4 +2,7 @@
 import type { PrepCategory } from "./PrepCategory";
 import type { PrepTaskStatus } from "./PrepTaskStatus";
 
+/**
+ * Request payload for `PATCH /api/v1/admin/events/{event_id}/prep-tasks/{task_id}`.
+ */
 export type UpdatePrepTaskRequest = { category?: PrepCategory, title?: string, notes?: string | null, status?: PrepTaskStatus, assignee_user_id?: string | null, due_at?: string | null, display_order?: number, };
