@@ -4,4 +4,7 @@ import type { ResourceKindFacetView } from "./ResourceKindFacetView";
 import type { ResourceSeriesFacetView } from "./ResourceSeriesFacetView";
 import type { ResourceTagFacetView } from "./ResourceTagFacetView";
 
+/**
+ * Response of `GET /api/v1/resources/facets`.
+ */
 export type ResourceFacetsView = { kinds: Array<ResourceKindFacetView>, tags: Array<ResourceTagFacetView>, series: Array<ResourceSeriesFacetView>, events: Array<ResourceEventFacetView>, };

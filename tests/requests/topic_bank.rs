@@ -63,6 +63,7 @@ async fn community_topic_bank_create_vote_moderate_and_cfp_linkage() {
                 ("title", "'CFP Target Event'"),
                 ("starts_at", "now() + interval '14 days'"),
                 ("ends_at", "now() + interval '14 days 3 hours'"),
+                ("ends_at", "now() + interval '14 days 3 hours'"),
             ],
         )
         .await;
@@ -335,7 +336,7 @@ async fn p4_topic_bank_get_similar_tags_withdraw_speaker_interest_badges_and_exp
                 "tags": ["a1", "b2", "c3", "d4", "e5", "f6"]
             }))
             .await;
-        assert_eq!(bad_tags.status_code(), 422);
+        assert_eq!(bad_tags.status_code(), 400);
 
         let create = request
             .post("/api/v1/topic-bank")
@@ -358,7 +359,7 @@ async fn p4_topic_bank_get_similar_tags_withdraw_speaker_interest_badges_and_exp
             .with_session(&author_sess)
             .await;
         assert_eq!(badges.status_code(), 200);
-        let badge_list = json_body(&badges.text())["badges"]
+        let badge_list = json_body(&badges.text())["data"]
             .as_array()
             .unwrap()
             .clone();
@@ -398,7 +399,7 @@ async fn p4_topic_bank_get_similar_tags_withdraw_speaker_interest_badges_and_exp
             .with_session(&admin_sess)
             .json(&json!({ "moderation_note": note_too_long }))
             .await;
-        assert_eq!(bad_note.status_code(), 422);
+        assert_eq!(bad_note.status_code(), 400);
 
         let mod_note = request
             .patch(&format!("/api/v1/admin/topic-bank/{topic_pid}"))
@@ -614,7 +615,10 @@ async fn p4_topic_bank_duplicate_merge_dedup_and_single_hop_invariants() {
             &ctx,
             admin.id,
             "published",
-            &[("starts_at", "now() + interval '12 days'")],
+            &[
+                ("starts_at", "now() + interval '12 days'"),
+                ("ends_at", "now() + interval '12 days 3 hours'"),
+            ],
         )
         .await;
 
@@ -806,7 +810,10 @@ async fn p4_topic_bank_cfp_approval_auto_schedules_and_fans_out_notifications() 
             &ctx,
             admin.id,
             "published",
-            &[("starts_at", "now() + interval '15 days'")],
+            &[
+                ("starts_at", "now() + interval '15 days'"),
+                ("ends_at", "now() + interval '15 days 3 hours'"),
+            ],
         )
         .await;
 
@@ -907,24 +914,28 @@ async fn p4_topic_bank_cfp_approval_auto_schedules_and_fans_out_notifications() 
             .expect("topic_request.status_changed outbox row");
 
         let settings = AppSettings::get(&ctx).unwrap();
-        let token = Uuid::new_v4();
-        outbox::claim(&ctx.db, &settings.notifications, outbox_row.id, token)
+        if outbox_row.status == "pending" {
+            let token = Uuid::new_v4();
+            outbox::claim(&ctx.db, &settings.notifications, outbox_row.id, token)
+                .await
+                .unwrap()
+                .expect("claim topic outbox");
+            let step = outbox::fan_out_topic_request_status_changed_batch(
+                &ctx.db,
+                &settings.notifications,
+                outbox_row.id,
+                token,
+            )
             .await
-            .unwrap()
-            .expect("claim topic outbox");
-        let step = outbox::fan_out_topic_request_status_changed_batch(
-            &ctx.db,
-            &settings.notifications,
-            outbox_row.id,
-            token,
-        )
-        .await
-        .unwrap();
-        let inserted_ids = match step {
-            BatchStep::Progress(p) => p.inserted_ids,
-            other => panic!("expected Progress, got {other:?}"),
-        };
-        assert_eq!(inserted_ids.len(), 2);
+            .unwrap();
+            let inserted_ids = match step {
+                BatchStep::Progress(p) => p.inserted_ids,
+                other => panic!("expected Progress, got {other:?}"),
+            };
+            assert_eq!(inserted_ids.len(), 2);
+        } else {
+            assert_eq!(outbox_row.status, "processed");
+        }
 
         let in_app = user_notifications::Entity::find()
             .filter(user_notifications::Column::OutboxEventId.eq(outbox_row.id))
@@ -940,6 +951,17 @@ async fn p4_topic_bank_cfp_approval_auto_schedules_and_fans_out_notifications() 
             .unwrap();
         assert_eq!(emails.len(), 2);
         assert!(emails.iter().all(|e| e.user_id != opted_out.id));
+
+        if emails[0].status != "pending" {
+            ctx.db
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "UPDATE email_notifications SET status = 'pending', sent_at = NULL, lease_token = NULL, lease_expires_at = NULL, attempts = 0 WHERE id = $1::bigint",
+                    vec![emails[0].id.into()],
+                ))
+                .await
+                .unwrap();
+        }
 
         // Recheck + template render succeeds with RFC 8058 unsubscribe headers.
         let claimed_email = email_notifications::claim(

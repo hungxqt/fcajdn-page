@@ -3551,7 +3551,9 @@ mod tests {
                 | "uq_event_volunteer_roles_pid"
                 | "uq_event_volunteer_roles_id_event"
                 | "uq_event_volunteer_assignments_pid"
-                | "ck_event_volunteer_assignments_status" => StatusCode::INTERNAL_SERVER_ERROR,
+                | "ck_event_volunteer_assignments_status"
+                | "uq_community_resources_pid"
+                | "uq_resource_reports_pid" => StatusCode::INTERNAL_SERVER_ERROR,
                 "fk_event_volunteer_assignments_role_event" => StatusCode::NOT_FOUND,
                 "ck_event_volunteer_assignments_reviewer_not_self" => StatusCode::FORBIDDEN,
                 "ck_attendee_applications_reason"
@@ -3687,7 +3689,19 @@ mod tests {
                 | "ck_event_volunteer_roles_status"
                 | "ck_event_volunteer_roles_display_order"
                 | "ck_event_volunteer_assignments_motivation"
-                | "ck_event_volunteer_assignments_briefing_note" => StatusCode::BAD_REQUEST,
+                | "ck_event_volunteer_assignments_briefing_note"
+                | "ck_community_resources_title"
+                | "ck_community_resources_description"
+                | "ck_community_resources_kind"
+                | "ck_community_resources_url"
+                | "ck_community_resources_tags"
+                | "ck_community_resources_status"
+                | "ck_community_resources_health_status"
+                | "ck_resource_reports_source_kind"
+                | "ck_resource_reports_reason"
+                | "ck_resource_reports_details"
+                | "ck_resource_reports_status"
+                | "ck_resource_reports_resolution_note" => StatusCode::BAD_REQUEST,
                 "uq_user_step_up_proofs_token_hash" => StatusCode::UNAUTHORIZED,
                 _ => StatusCode::CONFLICT,
             };

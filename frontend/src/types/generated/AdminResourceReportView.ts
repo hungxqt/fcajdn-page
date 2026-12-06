@@ -4,4 +4,7 @@ import type { ResourceReportReason } from "./ResourceReportReason";
 import type { ResourceReportStatus } from "./ResourceReportStatus";
 import type { ResourceSourceKind } from "./ResourceSourceKind";
 
+/**
+ * Admin report queue entry (`GET /api/v1/admin/resources/reports`).
+ */
 export type AdminResourceReportView = { id: string, source_kind: ResourceSourceKind, target_pid: string, target_title: string | null, target_url: string | null, target_health_status: ResourceHealthStatus | null, reason: ResourceReportReason, details: string | null, status: ResourceReportStatus, reporter_id: string, reporter_name: string, resolved_by_id: string | null, resolved_by_name: string | null, resolved_at: string | null, resolution_note: string | null, created_at: string, updated_at: string, };

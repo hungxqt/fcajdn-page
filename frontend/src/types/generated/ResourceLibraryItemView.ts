@@ -7,4 +7,7 @@ import type { ResourceSourceKind } from "./ResourceSourceKind";
 import type { ResourceSpeakerRefView } from "./ResourceSpeakerRefView";
 import type { SlideAccessTier } from "./SlideAccessTier";
 
+/**
+ * Federated public item returned by `GET /api/v1/resources`.
+ */
 export type ResourceLibraryItemView = { id: string, source_kind: ResourceSourceKind, resource_kind: ResourceKind, title: string, description: string | null, url: string | null, slide_download_path: string | null, slide_access_tier: SlideAccessTier | null, can_download: boolean, tags: Array<string>, event: ResourceEventRefView | null, series: ResourceSeriesRefView | null, speaker: ResourceSpeakerRefView | null, is_featured: boolean, health_status: ResourceHealthStatus, access_count: number, published_at: string, };

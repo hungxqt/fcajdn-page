@@ -5,4 +5,7 @@ import type { ResourceHealthStatus } from "./ResourceHealthStatus";
 import type { ResourceSeriesRefView } from "./ResourceSeriesRefView";
 import type { ResourceStatus } from "./ResourceStatus";
 
+/**
+ * Organizer/Admin view of a curated `community_resources` entry.
+ */
 export type AdminCuratedResourceView = { id: string, title: string, description: string | null, resource_kind: CuratedResourceKind, url: string, tags: Array<string>, event: ResourceEventRefView | null, series: ResourceSeriesRefView | null, status: ResourceStatus, health_status: ResourceHealthStatus, is_featured: boolean, access_count: number, published_at: string, created_at: string, updated_at: string, };

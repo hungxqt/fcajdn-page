@@ -132,6 +132,7 @@ async fn tc_mig_volunteer_management_constraints_hard_delete_and_roundtrip() {
                 ("pid", "'00000000-0000-4000-8000-000000000010'"),
                 ("title", "'Event 10'"),
                 ("status", "'published'"),
+                ("published_at", "now()"),
             ],
         );
         let ev_11 = crate::support::event_insert_sql(
@@ -141,6 +142,7 @@ async fn tc_mig_volunteer_management_constraints_hard_delete_and_roundtrip() {
                 ("pid", "'00000000-0000-4000-8000-000000000011'"),
                 ("title", "'Event 11'"),
                 ("status", "'published'"),
+                ("published_at", "now()"),
             ],
         );
         db.execute_unprepared(&format!("{ev_10}; {ev_11};"))
@@ -149,6 +151,7 @@ async fn tc_mig_volunteer_management_constraints_hard_delete_and_roundtrip() {
 
         db.execute_unprepared(
             "INSERT INTO event_volunteer_roles (id, event_id, title, description, capacity, approved_count, status, display_order, created_by) \
+             OVERRIDING SYSTEM VALUE \
              VALUES (100, 10, 'Check-in Desk', 'Welcome guests', 2, 0, 'open', 0, 1), \
                     (101, 11, 'Stage Support', 'Run mic', 2, 0, 'open', 0, 1)",
         )
@@ -194,6 +197,7 @@ async fn tc_mig_volunteer_management_constraints_hard_delete_and_roundtrip() {
         // Declined/withdrawn rows allow new active application; duplicate active row fails partial unique index.
         db.execute_unprepared(
             "INSERT INTO event_volunteer_assignments (id, event_id, role_id, user_id, status, motivation) \
+             OVERRIDING SYSTEM VALUE \
              VALUES (200, 10, 100, 2, 'declined', 'First try'), \
                     (201, 10, 100, 2, 'approved', 'Approved try')",
         )
@@ -234,8 +238,8 @@ async fn tc_mig_volunteer_management_constraints_hard_delete_and_roundtrip() {
         .expect("volunteer_assignment_reviewed email accepted");
 
         db.execute_unprepared(
-            "INSERT INTO admin_audit_logs (pid, actor_id, actor_role, action, target_type, target_pid, metadata) \
-             VALUES (gen_random_uuid(), 1, 'admin', 'volunteer_role.created', 'volunteer_role', gen_random_uuid(), '{}'::jsonb)",
+            "INSERT INTO admin_audit_logs (pid, actor_user_id, action, target_type, target_pid, metadata) \
+             VALUES (gen_random_uuid(), 1, 'volunteer_role.created', 'volunteer_role', gen_random_uuid(), '{}'::jsonb)",
         )
         .await
         .expect("volunteer audit row accepted");
@@ -243,8 +247,8 @@ async fn tc_mig_volunteer_management_constraints_hard_delete_and_roundtrip() {
         assert_eq!(
             expect_constraint_failure(
                 &db,
-                "INSERT INTO admin_audit_logs (pid, actor_id, actor_role, action, target_type, target_pid, metadata) \
-                 VALUES (gen_random_uuid(), 1, 'admin', 'volunteer_role.created', 'event', gen_random_uuid(), '{}'::jsonb)",
+                "INSERT INTO admin_audit_logs (pid, actor_user_id, action, target_type, target_pid, metadata) \
+                 VALUES (gen_random_uuid(), 1, 'volunteer_role.created', 'event', gen_random_uuid(), '{}'::jsonb)",
                 "23514",
             )
             .await,

@@ -139,8 +139,8 @@ async fn tc_mig_topic_bank_p4_constraints_and_roundtrip() {
         .expect("topic outbox type allowed");
 
         db.execute_unprepared(
-            "INSERT INTO email_notifications (id, pid, user_id, notification_type, dedupe_key, subject, body_text, status) \
-             VALUES (100, gen_random_uuid(), 2, 'topic_request_status_changed', 'topic-email:10:2', 'Subject', 'Body', 'pending')",
+            "INSERT INTO email_notifications (id, pid, user_id, notification_type, recipient_email, dedupe_key, status) \
+             VALUES (100, gen_random_uuid(), 2, 'topic_request_status_changed', 'speaker@example.test', 'topic-email:10:2', 'pending')",
         )
         .await
         .expect("topic email type allowed");

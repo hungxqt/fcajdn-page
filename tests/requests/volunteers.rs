@@ -496,7 +496,7 @@ async fn volunteer_lifecycle_authz_concurrency_decoupling_badges_export_and_hard
         let reapply_after_decline = request
             .post(&format!("/api/v1/events/{pub_pid}/volunteer-applications"))
             .with_session(if r_a.status_code() == 200 { &pure_b_sess } else { &pure_a_sess })
-            .json(&json!({ "role_id": desk_role_id, "motivation": "Re-applying after decline" }))
+            .json(&json!({ "role_id": mic_role_id, "motivation": "Re-applying after decline" }))
             .await;
         assert_eq!(reapply_after_decline.status_code(), 201, "{}", reapply_after_decline.text());
 

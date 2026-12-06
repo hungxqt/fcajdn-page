@@ -2,4 +2,7 @@
 import type { ResourceReportReason } from "./ResourceReportReason";
 import type { ResourceSourceKind } from "./ResourceSourceKind";
 
+/**
+ * Request body of `POST /api/v1/resources/reports`.
+ */
 export type CreateResourceReportRequest = { source_kind: ResourceSourceKind, target_pid: string, reason: ResourceReportReason, details?: string, };

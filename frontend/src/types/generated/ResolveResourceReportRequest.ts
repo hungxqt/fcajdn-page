@@ -2,4 +2,7 @@
 import type { ResourceHealthStatus } from "./ResourceHealthStatus";
 import type { ResourceReportStatus } from "./ResourceReportStatus";
 
+/**
+ * Request body of `PATCH /api/v1/admin/resources/reports/{id}`.
+ */
 export type ResolveResourceReportRequest = { status: ResourceReportStatus, resolution_note?: string, health_status?: ResourceHealthStatus, updated_url?: string, };

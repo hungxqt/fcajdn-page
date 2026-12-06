@@ -995,8 +995,12 @@ fn export_bindings() {
     assert!(export_view.contains("calendar_feed: ExportCalendarFeedView | null"));
 
     let vol_applicant = read_gen("VolunteerApplicantBriefView.ts");
-    assert!(!vol_applicant.contains("email"));
-    assert!(!vol_applicant.contains("user_id"));
+    let vol_applicant_def = vol_applicant
+        .lines()
+        .find(|line| line.starts_with("export type "))
+        .expect("VolunteerApplicantBriefView export");
+    assert!(!vol_applicant_def.contains("email"));
+    assert!(!vol_applicant_def.contains("user_id"));
 
     let admin_vol_assignment = read_gen("AdminVolunteerAssignmentView.ts");
     assert!(!admin_vol_assignment.contains("email"));

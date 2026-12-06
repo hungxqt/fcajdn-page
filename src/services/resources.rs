@@ -1334,7 +1334,7 @@ pub async fn list_admin_curated_resources(
              FROM public.event_staff_assignments esa \
              WHERE esa.user_id = $1 \
                AND esa.status = 'active' \
-               AND esa.role = 'co_organizer' \
+               AND esa.staff_role = 'co_organizer' \
                AND esa.event_id IS NOT NULL \
              ORDER BY esa.event_id ASC",
             [actor.id.into()],

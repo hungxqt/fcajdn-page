@@ -79,7 +79,7 @@ async fn public_feed_conditional_etag_cancelled_events_timezone_and_alarm() {
                 ("title", "'Archived Old Cancelled Event'"),
                 ("published_at", "now() - interval '55 days'"),
                 ("starts_at", "now() - interval '50 days'"),
-                ("ends_at", "now() - interval '50 days'"),
+                ("ends_at", "now() - interval '50 days' + interval '2 hours'"),
                 ("cancelled_at", "now() - interval '45 days'"),
                 ("cancellation_reason", "'Expired retention window'"),
             ],
@@ -313,7 +313,7 @@ async fn personal_feed_preferences_soft_revoke_throttle_and_export() {
         let export_resp = request
             .post("/api/v1/me/data-export")
             .with_session(&member_tok)
-            .json(&json!({ "password": TEST_PASSWORD }))
+            .json(&json!({ "current_password": TEST_PASSWORD }))
             .await;
         assert_eq!(export_resp.status_code(), 200);
         let export_json = export_resp.json::<Value>();

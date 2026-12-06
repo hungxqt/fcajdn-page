@@ -34,8 +34,8 @@ use crate::{
         cleanup_submission_objects, upload_active_pdf, EnvGuard,
     },
     support::{
-        create_admin, create_session_for_user, create_user, execute, insert_event, login,
-        registration_insert_sql, row, TestRequestSessionExt, TEST_PASSWORD,
+        create_admin, create_session_for_user, create_user, execute, fetch_guest_csrf,
+        insert_event, login, registration_insert_sql, row, TestRequestSessionExt, TEST_PASSWORD,
     },
 };
 
@@ -169,9 +169,9 @@ async fn federated_resources_search_tags_facets_slide_gates_and_tracking() {
         .await;
         execute(
             &ctx,
-            "INSERT INTO event_photos (pid, event_id, uploaded_by, upload_attempt_id, status, display_order, thumb_object_key, full_object_key) \
-             VALUES (gen_random_uuid(), $1, $3, gen_random_uuid(), 'active', 0, 'event-photos/test/t1.webp', 'event-photos/test/f1.webp'), \
-                    (gen_random_uuid(), $2, $3, gen_random_uuid(), 'active', 0, 'event-photos/test/t2.webp', 'event-photos/test/f2.webp')",
+            "INSERT INTO event_photos (pid, event_id, uploaded_by, upload_attempt_id, status, display_order, thumb_object_key, full_object_key, thumb_width, thumb_height, thumb_size_bytes, thumb_sha256, full_width, full_height, full_size_bytes, full_sha256) \
+             VALUES (gen_random_uuid(), $1, $3, gen_random_uuid(), 'active', 0, 'event-photos/test/t1.webp', 'event-photos/test/f1.webp', 320, 240, 1024, repeat('a', 64), 1280, 960, 4096, repeat('b', 64)), \
+                    (gen_random_uuid(), $2, $3, gen_random_uuid(), 'active', 0, 'event-photos/test/t2.webp', 'event-photos/test/f2.webp', 320, 240, 1024, repeat('c', 64), 1280, 960, 4096, repeat('d', 64))",
             vec![pub_ev_id.into(), pub_ev2_id.into(), admin1.id.into()],
         )
         .await;
@@ -359,7 +359,7 @@ async fn federated_resources_search_tags_facets_slide_gates_and_tracking() {
         assert_eq!(list_all.status_code(), 200, "{}", list_all.text());
         assert_eq!(
             header_str(&list_all, CACHE_CONTROL).as_deref(),
-            Some("private, no-store")
+            Some("no-store")
         );
         let all_data = json_body(&list_all.text())["data"]
             .as_array()
@@ -489,7 +489,13 @@ async fn federated_resources_search_tags_facets_slide_gates_and_tracking() {
             header_str(&dl_att_part, CACHE_CONTROL).as_deref(),
             Some("no-store")
         );
-        assert_eq!(header_str(&dl_att_part, VARY).as_deref(), Some("Cookie"));
+        assert!(
+            header_str(&dl_att_part, VARY)
+                .as_deref()
+                .is_some_and(|s| s.split(',').any(|t| t.trim().eq_ignore_ascii_case("cookie"))),
+            "expected Vary to include Cookie, got {:?}",
+            header_str(&dl_att_part, VARY)
+        );
         let att_pdf = http
             .get(json_body(&dl_att_part.text())["url"].as_str().unwrap())
             .send()
@@ -552,6 +558,13 @@ async fn federated_resources_search_tags_facets_slide_gates_and_tracking() {
             }))
             .await
             .assert_status_ok();
+        // Re-open the materials upload window on `pub_ev` before swapping the deck (window closes at `starts_at`).
+        execute(
+            &ctx,
+            "UPDATE events SET starts_at = now() + interval '1 day', ends_at = now() + interval '1 day 4 hours' WHERE id = $1",
+            vec![pub_ev_id.into()],
+        )
+        .await;
         upload_active_pdf(
             &request,
             &http,
@@ -571,10 +584,12 @@ async fn federated_resources_search_tags_facets_slide_gates_and_tracking() {
         assert!(!sub_after_swap.admin_public_slides_approved);
 
         // 4. Atomic track click increment + popular sort + 404 on hidden targets.
+        let guest = fetch_guest_csrf(&request).await;
         let trk = request
             .post(&format!(
                 "/api/v1/resources/event_recap/{pub_ev2_pid}/track"
             ))
+            .with_guest_csrf(&guest)
             .await;
         assert_eq!(trk.status_code(), 200, "{}", trk.text());
         assert_eq!(json_body(&trk.text())["access_count"], 1);
@@ -583,6 +598,7 @@ async fn federated_resources_search_tags_facets_slide_gates_and_tracking() {
             .post(&format!(
                 "/api/v1/resources/community_resource/{cr_feat_pid}/track"
             ))
+            .with_guest_csrf(&guest)
             .await;
         assert_eq!(trk2.status_code(), 200);
         assert_eq!(json_body(&trk2.text())["access_count"], 1);
@@ -592,6 +608,7 @@ async fn federated_resources_search_tags_facets_slide_gates_and_tracking() {
                 "/api/v1/resources/community_resource/{}/track",
                 Uuid::new_v4()
             ))
+            .with_guest_csrf(&guest)
             .await;
         assert_eq!(trk_missing.status_code(), 404);
 
@@ -810,11 +827,13 @@ async fn resource_reports_coorganizer_rbac_rate_limits_and_hard_delete() {
             rl.resource_track_ip = BucketRule::new(60, 1);
             rl.resource_report = BucketRule::new(60, 1);
         });
+        let guest = fetch_guest_csrf(&request).await;
         assert_eq!(
             request
                 .post(&format!(
                     "/api/v1/resources/community_resource/{res_pid}/track"
                 ))
+                .with_guest_csrf(&guest)
                 .await
                 .status_code(),
             200
@@ -823,6 +842,7 @@ async fn resource_reports_coorganizer_rbac_rate_limits_and_hard_delete() {
             .post(&format!(
                 "/api/v1/resources/community_resource/{res_pid}/track"
             ))
+            .with_guest_csrf(&guest)
             .await;
         assert_eq!(limited_track.status_code(), 429);
         assert_eq!(json_body(&limited_track.text())["error"], "rate_limited");

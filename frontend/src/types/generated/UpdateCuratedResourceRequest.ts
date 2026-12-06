@@ -3,4 +3,7 @@ import type { CuratedResourceKind } from "./CuratedResourceKind";
 import type { ResourceHealthStatus } from "./ResourceHealthStatus";
 import type { ResourceStatus } from "./ResourceStatus";
 
+/**
+ * Request body of `PATCH /api/v1/admin/resources/{id}`.
+ */
 export type UpdateCuratedResourceRequest = { title?: string, description?: string | null, resource_kind?: CuratedResourceKind, url?: string, tags?: Array<string>, event_id?: string | null, series_id?: string | null, status?: ResourceStatus, health_status?: ResourceHealthStatus, is_featured?: boolean, };

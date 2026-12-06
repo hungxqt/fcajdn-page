@@ -3,4 +3,7 @@ import type { ResourceReportReason } from "./ResourceReportReason";
 import type { ResourceReportStatus } from "./ResourceReportStatus";
 import type { ResourceSourceKind } from "./ResourceSourceKind";
 
+/**
+ * Response of `POST /api/v1/resources/reports`.
+ */
 export type ResourceReportReceiptView = { id: string, source_kind: ResourceSourceKind, target_pid: string, reason: ResourceReportReason, status: ResourceReportStatus, created_at: string, };

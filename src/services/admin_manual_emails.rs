@@ -2592,7 +2592,7 @@ mod tests {
     #[test]
     fn preview_renders_every_notification_type_including_revoked_and_revision_requested() {
         let settings = test_settings();
-        assert_eq!(EmailNotificationType::ALL.len(), 17);
+        assert_eq!(EmailNotificationType::ALL.len(), 22);
         for retired in [
             "waitlist_joined",
             "waitlist_promoted",
