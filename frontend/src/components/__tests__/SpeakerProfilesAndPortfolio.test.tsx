@@ -40,6 +40,7 @@ const BASE_USER: UserView = {
   linkedin_url: 'https://www.linkedin.com/in/minh-rust',
   website_url: 'https://minh.dev',
   technical_interests: [],
+  personalization_enabled: true,
   profile: {
     occupation_status: null,
     school_name: null,

@@ -17,6 +17,7 @@ function makeUser(id: string, email: string): UserView {
     pending_email_change: null, avatar_version: '0', avatar: null, mfa_enabled: false, mfa_enabled_at: null, has_password: true,
     headline: null, default_speaker_bio: null, github_url: null, linkedin_url: null, website_url: null,
     technical_interests: [],
+    personalization_enabled: true,
     profile: {
       occupation_status: 'student', school_name: 'S', cloud_experience_band: 'lt_1', job_title: null, company_name: null,
       linkedin_url: 'https://www.linkedin.com/in/x', facebook_url: 'https://www.facebook.com/x', complete: true, missing_fields: [],

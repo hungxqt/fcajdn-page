@@ -513,6 +513,28 @@ fn export_bindings() {
         &mut expected_files,
     );
 
+    // P4-F06 Personalized Event Recommendations
+    export_type::<event_platform::views::recommendations::RecommendationMode>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::recommendations::RecommendationReasonKind>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::recommendations::RecommendationReasonView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::recommendations::RecommendedEventItemView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::recommendations::EventRecommendationsResponse>(
+        &cfg,
+        &mut expected_files,
+    );
+
     // Wave 5 Batch C DTOs (`F32`, `F33`, `F42`, `F43`, `F45`, `F46`, badges, presence, hints)
     export_type::<event_platform::views::event_qa::QuestionAuthorView>(&cfg, &mut expected_files);
     export_type::<event_platform::views::event_qa::QuestionSessionBriefView>(
@@ -949,6 +971,7 @@ fn export_bindings() {
 
     let user_view = read_gen("UserView.ts");
     assert!(user_view.contains("profile: ProfileView"));
+    assert!(user_view.contains("personalization_enabled: boolean"));
 
     let download_url = read_gen("DownloadUrlView.ts");
     assert!(download_url.contains("url: string"));
@@ -993,6 +1016,15 @@ fn export_bindings() {
     assert!(export_view.contains("attributions: Array<Record<string, unknown>>"));
     assert!(export_view.contains("volunteer_assignments: Array<Record<string, unknown>>"));
     assert!(export_view.contains("calendar_feed: ExportCalendarFeedView | null"));
+    assert!(export_view.contains("personalization_enabled: boolean"));
+
+    let rec_response = read_gen("EventRecommendationsResponse.ts");
+    assert!(rec_response.contains("mode: RecommendationMode"));
+    assert!(rec_response.contains("personalization_enabled: boolean"));
+    assert!(rec_response.contains("has_profile_interests: boolean"));
+    let rec_item = read_gen("RecommendedEventItemView.ts");
+    assert!(rec_item.contains("reasons: Array<RecommendationReasonView>"));
+    assert!(!rec_item.contains("score:"));
 
     let vol_applicant = read_gen("VolunteerApplicantBriefView.ts");
     let vol_applicant_def = vol_applicant

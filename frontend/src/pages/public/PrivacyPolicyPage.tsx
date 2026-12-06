@@ -164,6 +164,16 @@ export function PrivacyPolicyPage() {
                 </Link>
                 .
               </li>
+              <li>
+                <strong>Personalized Event Recommendations:</strong> Recommendation shelves are
+                computed strictly from your first-party interests, series or topic follows, Topic
+                Bank votes, attendance history, and speaker profile with zero third-party tracking or
+                clickstream sharing. You may disable personalization at any time in{' '}
+                <Link to="/me/profile#personalization" className="text-primary underline">
+                  Profile settings
+                </Link>
+                .
+              </li>
             </ul>
           </section>
 

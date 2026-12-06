@@ -80,6 +80,8 @@ pub struct UpdateMeParams {
     pub facebook_url: Option<Option<String>>,
     #[serde(default)]
     pub technical_interests: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "crate::extractors::valid_json::present")]
+    pub personalization_enabled: Option<bool>,
 }
 
 #[derive(Validate)]
@@ -295,6 +297,7 @@ async fn update(
             website_url: params.website_url,
         },
         params.technical_interests,
+        params.personalization_enabled,
     )
     .await?;
     let avatar = user_avatars::Model::find_active_for_user(&ctx.db, user.id).await?;

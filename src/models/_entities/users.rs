@@ -71,6 +71,7 @@ pub struct Model {
     pub mfa_challenge_oauth_identity_id: Option<i64>,
     pub mfa_challenge_token_version: Option<i32>,
     pub technical_interests: Vec<String>,
+    pub personalization_enabled: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

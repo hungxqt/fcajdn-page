@@ -21,6 +21,7 @@ pub mod tc_mig_rsvp_reconfirmation;
 pub mod tc_mig_sponsors;
 pub mod tc_mig_topic_bank_p4;
 mod tc_mig_unified_reject_revoke;
+pub mod tc_mig_user_personalization_preference;
 pub mod tc_mig_v110;
 pub mod tc_mig_v17;
 pub mod tc_mig_v18;

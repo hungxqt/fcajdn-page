@@ -105,6 +105,7 @@ pub struct PersonalDataExportView {
     pub active_sessions: Vec<ActiveSessionView>,
     pub passkeys: Vec<PasskeyView>,
     pub linked_oauth_identities: Vec<LinkedOAuthIdentityView>,
+    pub personalization_enabled: bool,
 }
 
 async fn query_json_rows(
@@ -676,5 +677,6 @@ pub async fn export_personal_data(
         active_sessions,
         passkeys,
         linked_oauth_identities,
+        personalization_enabled: user.personalization_enabled,
     })
 }

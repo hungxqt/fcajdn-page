@@ -86,6 +86,7 @@ import type {
   UpdateEventRecapPayload,
   UpdateMeProfilePayload,
   UpdateSpeakerResourcesPayload,
+  EventRecommendationsResponse,
   DirectoryConsentView,
   DirectoryListResponse,
   DirectoryQueryParams,
@@ -3011,5 +3012,27 @@ export function getAdminEventAttribution(
   return apiFetch<EventAttributionOverviewView>(
     `/api/v1/admin/events/${encodeURIComponent(eventId)}/attribution`,
     { signal },
+  );
+}
+
+export function getEventRecommendations(
+  params?: {
+    limit?: number;
+    exclude_full?: boolean;
+  },
+  signal?: AbortSignal,
+): Promise<EventRecommendationsResponse> {
+  const qs = new URLSearchParams();
+  if (typeof params?.limit === 'number') qs.set('limit', String(params.limit));
+  if (typeof params?.exclude_full === 'boolean') {
+    qs.set('exclude_full', String(params.exclude_full));
+  }
+  const query = qs.toString();
+  return apiFetch<EventRecommendationsResponse>(
+    query ? `/api/v1/events/recommendations?${query}` : '/api/v1/events/recommendations',
+    {
+      method: 'GET',
+      signal,
+    },
   );
 }

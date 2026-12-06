@@ -435,6 +435,7 @@ export interface UpdateMeProfilePayload {
   linkedin_url?: string | null;
   website_url?: string | null;
   technical_interests?: string[];
+  personalization_enabled?: boolean;
 }
 
 export interface CloneEventPayload {
@@ -839,6 +840,11 @@ import type {
   PasskeysListResponse,
   PersonalDataExportView,
   QuestionUpvoteResponseView,
+  EventRecommendationsResponse,
+  RecommendationMode,
+  RecommendationReasonKind,
+  RecommendationReasonView,
+  RecommendedEventItemView,
   ReferralCodeListResponse,
   ReferralCodeView,
   SessionRenewResponse,
@@ -929,6 +935,11 @@ export type {
   PasskeysListResponse,
   PersonalDataExportView,
   QuestionUpvoteResponseView,
+  EventRecommendationsResponse,
+  RecommendationMode,
+  RecommendationReasonKind,
+  RecommendationReasonView,
+  RecommendedEventItemView,
   ReferralCodeListResponse,
   ReferralCodeView,
   SessionRenewResponse,

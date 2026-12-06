@@ -27,6 +27,7 @@ pub mod lucky_draw;
 pub mod networking_directory;
 pub mod notifications;
 pub mod recaps;
+pub mod recommendations;
 pub mod registrations;
 pub mod resources;
 pub mod roster_csv;

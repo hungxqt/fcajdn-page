@@ -77,6 +77,7 @@ mod m20261206_060100_add_volunteer_management;
 mod m20261206_060200_extend_topic_bank_p4;
 mod m20261206_060300_add_community_resource_library;
 mod m20261206_060400_extend_user_calendar_feeds;
+mod m20261206_070300_user_personalization_preference;
 mod m20262101_000001_google_oidc_and_identity;
 mod m20262102_000001_unified_reject_and_revoke_lifecycle;
 mod m20262103_000001_add_guest_search_check_ins;
@@ -168,6 +169,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261206_060200_extend_topic_bank_p4::Migration),
             Box::new(m20261206_060300_add_community_resource_library::Migration),
             Box::new(m20261206_060400_extend_user_calendar_feeds::Migration),
+            Box::new(m20261206_070300_user_personalization_preference::Migration),
             // inject-above (do not remove this comment)
         ]
     }
