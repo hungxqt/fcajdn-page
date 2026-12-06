@@ -50,6 +50,7 @@ pub mod admin_kiosk;
 pub mod admin_lucky_draw;
 pub mod admin_user_attendance;
 pub mod batch_registrations_review;
+pub mod calendar_feeds;
 pub mod event_calendar_ics;
 pub mod feedback;
 pub mod google_oidc;

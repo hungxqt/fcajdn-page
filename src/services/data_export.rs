@@ -37,6 +37,17 @@ use crate::{
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ExportCalendarFeedView {
+    pub has_active_token: bool,
+    pub rotated_at: Option<String>,
+    pub revoked_at: Option<String>,
+    pub last_fetched_at: Option<String>,
+    pub include_volunteer_shifts: bool,
+    pub reminder_minutes: Option<i16>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ExportNotificationPreferenceView {
     pub notification_type: String,
     pub email_enabled: bool,
@@ -86,6 +97,7 @@ pub struct PersonalDataExportView {
     #[ts(type = "Array<Record<string, unknown>>")]
     pub attributions: Vec<Value>,
     pub notification_preferences: Vec<ExportNotificationPreferenceView>,
+    pub calendar_feed: Option<ExportCalendarFeedView>,
     pub active_sessions: Vec<ActiveSessionView>,
     pub passkeys: Vec<PasskeyView>,
     pub linked_oauth_identities: Vec<LinkedOAuthIdentityView>,
@@ -589,6 +601,21 @@ pub async fn export_personal_data(
             })
             .collect();
 
+    let calendar_feed = crate::models::user_calendar_feeds::Model::find_by_user_id(&ctx.db, user.id)
+        .await?
+        .map(|row| {
+            let active = row.has_active_token();
+            ExportCalendarFeedView {
+                has_active_token: active,
+                rotated_at: active.then(|| rfc3339(row.rotated_at)),
+                revoked_at: row.revoked_at.map(rfc3339),
+                last_fetched_at: row.last_fetched_at.map(rfc3339),
+                include_volunteer_shifts: row.include_volunteer_shifts,
+                reminder_minutes: row.reminder_minutes,
+                created_at: rfc3339(row.created_at),
+            }
+        });
+
     Ok(PersonalDataExportView {
         exported_at: rfc3339(Utc::now().fixed_offset()),
         schema_version: "wave5.v1".to_string(),
@@ -615,6 +642,7 @@ pub async fn export_personal_data(
         poll_votes,
         attributions,
         notification_preferences: pref_views,
+        calendar_feed,
         active_sessions,
         passkeys,
         linked_oauth_identities,

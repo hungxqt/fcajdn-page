@@ -120,18 +120,32 @@ const fn default_calendar_cache_ttl_seconds() -> u64 {
     300
 }
 
-/// `settings.calendar_feeds` (Finding 36).
+const fn default_calendar_refresh_interval_minutes() -> u32 {
+    60
+}
+
+const fn default_calendar_cancelled_retention_days() -> i64 {
+    30
+}
+
+/// `settings.calendar_feeds` (Finding 36 + `P4-F07`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct CalendarFeedSettings {
     #[serde(default = "default_calendar_cache_ttl_seconds")]
     pub cache_ttl_seconds: u64,
+    #[serde(default = "default_calendar_refresh_interval_minutes")]
+    pub refresh_interval_minutes: u32,
+    #[serde(default = "default_calendar_cancelled_retention_days")]
+    pub cancelled_retention_days: i64,
 }
 
 impl Default for CalendarFeedSettings {
     fn default() -> Self {
         Self {
             cache_ttl_seconds: default_calendar_cache_ttl_seconds(),
+            refresh_interval_minutes: default_calendar_refresh_interval_minutes(),
+            cancelled_retention_days: default_calendar_cancelled_retention_days(),
         }
     }
 }
@@ -140,11 +154,23 @@ impl CalendarFeedSettings {
     /// Validate `settings.calendar_feeds`.
     ///
     /// # Errors
-    /// Returns an error naming `settings.calendar_feeds.cache_ttl_seconds` when out of bounds.
+    /// Returns an error naming the invalid `settings.calendar_feeds.*` key when out of bounds.
     pub fn validate(&self) -> std::result::Result<(), String> {
         if !(10..=86_400).contains(&self.cache_ttl_seconds) {
             return Err(
                 "settings.calendar_feeds.cache_ttl_seconds must be between 10 and 86400"
+                    .to_string(),
+            );
+        }
+        if !(15..=1440).contains(&self.refresh_interval_minutes) {
+            return Err(
+                "settings.calendar_feeds.refresh_interval_minutes must be between 15 and 1440"
+                    .to_string(),
+            );
+        }
+        if !(7..=90).contains(&self.cancelled_retention_days) {
+            return Err(
+                "settings.calendar_feeds.cancelled_retention_days must be between 7 and 90"
                     .to_string(),
             );
         }
@@ -832,5 +858,32 @@ mod tests {
         }
         .validate()
         .is_err());
+    }
+
+    #[test]
+    fn calendar_feed_settings_default_and_validate() {
+        let s: AppSettings = serde_json::from_value(full()).unwrap();
+        assert_eq!(s.calendar_feeds.cache_ttl_seconds, 300);
+        assert_eq!(s.calendar_feeds.refresh_interval_minutes, 60);
+        assert_eq!(s.calendar_feeds.cancelled_retention_days, 30);
+        assert!(s.calendar_feeds.validate().is_ok());
+
+        let bad_refresh = CalendarFeedSettings {
+            refresh_interval_minutes: 14,
+            ..CalendarFeedSettings::default()
+        };
+        assert!(bad_refresh
+            .validate()
+            .unwrap_err()
+            .contains("settings.calendar_feeds.refresh_interval_minutes"));
+
+        let bad_retention = CalendarFeedSettings {
+            cancelled_retention_days: 91,
+            ..CalendarFeedSettings::default()
+        };
+        assert!(bad_retention
+            .validate()
+            .unwrap_err()
+            .contains("settings.calendar_feeds.cancelled_retention_days"));
     }
 }

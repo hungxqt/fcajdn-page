@@ -51,6 +51,7 @@ pub enum RateLimitScope {
     CheckInInvalid,
     LiveReaction,
     CalendarFeedIp,
+    PublicCalendarFeedIp,
     CalendarFeedRotate,
     OauthStartIp,
     OauthCallbackIp,
@@ -121,6 +122,7 @@ impl RateLimitScope {
             Self::BadgeExport => "badge_export",
             Self::ChatopsMutation => "chatops_mutation",
             Self::ChatopsTestPing => "chatops_test_ping",
+            Self::PublicCalendarFeedIp => "public_calendar_feed_ip",
         }
     }
 
@@ -167,6 +169,7 @@ impl RateLimitScope {
             Self::BadgeExport => settings.badge_export,
             Self::ChatopsMutation => settings.chatops_mutation,
             Self::ChatopsTestPing => settings.chatops_test_ping,
+            Self::PublicCalendarFeedIp => settings.public_calendar_feed_ip,
         }
     }
 }

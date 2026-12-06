@@ -295,6 +295,22 @@ else
   bad "expected 200 with data, got $status"
 fi
 
+# 10c. Public calendar feed conditional ETag/304 + VTIMEZONE check (P4-F07)
+step "GET /api/v1/events/feed.ics (ETag + VTIMEZONE + 304)"
+feed_status="$(curl "${CURL_OPTS[@]}" -D "$hdrs" -o "$body" -w '%{http_code}' "$BASE/api/v1/events/feed.ics")" || feed_status=000
+tr -d '\r' < "$hdrs" > "${hdrs}.clean" && mv "${hdrs}.clean" "$hdrs"
+feed_etag="$(awk 'tolower($1) == "etag:" { print $2; exit }' "$hdrs")"
+if [ "$feed_status" = "200" ] && grep -q 'BEGIN:VTIMEZONE' "$body" && grep -q 'TZID:Asia/Ho_Chi_Minh' "$body" && [ -n "$feed_etag" ]; then
+  feed_304="$(curl "${CURL_OPTS[@]}" -H "If-None-Match: $feed_etag" -o /dev/null -w '%{http_code}' "$BASE/api/v1/events/feed.ics")" || feed_304=000
+  if [ "$feed_304" = "304" ]; then
+    ok "200 VTIMEZONE + 304 ETag"
+  else
+    bad "expected 304 on If-None-Match for /api/v1/events/feed.ics, got $feed_304"
+  fi
+else
+  bad "expected 200 + ETag + VTIMEZONE from /api/v1/events/feed.ics, got $feed_status"
+fi
+
 # 11. v1.4 approval-based registration check (V56: never auto-confirm 'registered')
 reg_target_event="${SMOKE_CHECK_REGISTRATION_EVENT_ID:-}"
 if [ -z "$reg_target_event" ] && [ "$registered" = 1 ] && [ -n "$first_event_id" ]; then

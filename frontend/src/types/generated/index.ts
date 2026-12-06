@@ -173,6 +173,7 @@ export type { EventStaffRole } from './EventStaffRole';
 export type { EventSummaryView } from './EventSummaryView';
 export type { EventVenueMapView } from './EventVenueMapView';
 export type { EventView } from './EventView';
+export type { ExportCalendarFeedView } from './ExportCalendarFeedView';
 export type { ExportNotificationPreferenceView } from './ExportNotificationPreferenceView';
 export type { FeedbackDistributionView } from './FeedbackDistributionView';
 export type { ForfeitAndRedrawResultView } from './ForfeitAndRedrawResultView';
