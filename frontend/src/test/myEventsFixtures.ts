@@ -75,6 +75,8 @@ export function submission(
     display_order: 0,
     speaker_share_slides: false,
     admin_share_slides_approved: false,
+    speaker_allow_public_slides: false,
+    admin_public_slides_approved: false,
     slides_shared_publicly: false,
     recording_url: null,
     repo_url: null,

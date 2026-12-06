@@ -3,6 +3,8 @@ import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
 import { Badge, Card } from '../../../components/ui/Card';
 import { TextInput } from '../../../components/ui/FormFields';
+import { Input } from '../../../components/ui/Input';
+import { Label } from '../../../components/ui/Label';
 import { formatDateRange, formatSessionTimeSlot } from '../../../lib/format';
 import { SubmissionResourcesForm } from './SubmissionResourcesForm';
 import type { SubmissionDetailController } from './useSubmissionDetailPage';
@@ -18,18 +20,58 @@ export function SubmissionSchedulePanel({
   const { submission, eventTimezone, eventStartsAt, eventEndsAt, handleSaveSchedule, sessionStartsAt,
     setSessionStartsAt, sessionEndsAt, setSessionEndsAt, sessionRoom, setSessionRoom, displayOrderStr,
     setDisplayOrderStr, scheduleFieldErrors, savingSchedule, handleClearScheduleSlot,
-    savingSlideApproval, handleToggleAdminSlideApproval, markScheduleEdited } = c;
+    savingSlideApproval, handleToggleAdminSlideApproval, handleToggleAdminPublicSlideApproval, markScheduleEdited } = c;
   const {
     canClearSlot,
     speakerOptIn,
     adminSlideApproved,
+    speakerAllowPublicSlides,
+    adminPublicSlidesApproved,
     hasActiveFile,
     canApproveSlides,
+    canTogglePublicSlides,
     isEventPublished,
     isEventPublishedOrCompleted,
     isSelfSubmission,
   } = d;
   if (!submission || submission.status !== 'approved') return null;
+
+  const publicLibraryControls = (
+    <div className="mt-4 pt-3 border-t border-border">
+      <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2 mb-2">
+        <span className="text-xs font-semibold text-subtle uppercase">
+          Community Resource Library
+        </span>
+        <Badge tone={speakerAllowPublicSlides ? 'ink' : 'outline'}>
+          {speakerAllowPublicSlides
+            ? 'Speaker allowed public library'
+            : 'Speaker attendee-only'}
+        </Badge>
+        <Badge tone={adminPublicSlidesApproved ? 'ink' : 'outline'}>
+          {adminPublicSlidesApproved
+            ? 'Public library approved'
+            : 'Public library not approved'}
+        </Badge>
+      </div>
+      <div className="flex items-start gap-2">
+        <Input
+          type="checkbox"
+          id="admin-public-slides-approved"
+          className="size-7 min-w-7 shrink-0 p-0"
+          checked={adminPublicSlidesApproved}
+          disabled={!canTogglePublicSlides}
+          onChange={(event) => handleToggleAdminPublicSlideApproval(event.target.checked)}
+        />
+        <Label htmlFor="admin-public-slides-approved" className="text-sm leading-snug">
+          Also allow public post-event download in Community Resource Library
+        </Label>
+      </div>
+      <p className="text-xs text-subtle mt-1 m-0">
+        Requires speaker public consent, attendee slide approval, and a completed event before
+        public download opens.
+      </p>
+    </div>
+  );
 
   if (submission.event.status === 'completed') {
     const time = formatSessionTimeSlot(submission.session_starts_at, submission.session_ends_at, true);
@@ -43,6 +85,7 @@ export function SubmissionSchedulePanel({
             </>
           ) : 'Not scheduled'}
         </p>
+        {publicLibraryControls}
       </Card>
     );
   }
@@ -221,6 +264,8 @@ export function SubmissionSchedulePanel({
             </Button>
           )}
         </div>
+
+        {publicLibraryControls}
       </div>
 
       <hr className="divider" />

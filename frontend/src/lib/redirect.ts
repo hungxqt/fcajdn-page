@@ -155,6 +155,7 @@ const ALLOWED_RETURN_EXACT = new Set([
   '/',
   '/events',
   '/calendar',
+  '/resources',
   '/topics',
   '/speaker-apply',
   '/my/events',

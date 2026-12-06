@@ -205,6 +205,18 @@ const fn default_chatops_mutation() -> BucketRule {
 const fn default_chatops_test_ping() -> BucketRule {
     BucketRule::new(5, 2)
 }
+
+const fn default_public_slide_download_ip() -> BucketRule {
+    BucketRule::new(30, 15)
+}
+
+const fn default_resource_track_ip() -> BucketRule {
+    BucketRule::new(60, 20)
+}
+
+const fn default_resource_report() -> BucketRule {
+    BucketRule::new(1, 10)
+}
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -289,6 +301,12 @@ pub struct HttpRateLimitSettings {
     pub chatops_mutation: BucketRule,
     #[serde(default = "default_chatops_test_ping")]
     pub chatops_test_ping: BucketRule,
+    #[serde(default = "default_public_slide_download_ip")]
+    pub public_slide_download_ip: BucketRule,
+    #[serde(default = "default_resource_track_ip")]
+    pub resource_track_ip: BucketRule,
+    #[serde(default = "default_resource_report")]
+    pub resource_report: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -334,6 +352,9 @@ impl Default for HttpRateLimitSettings {
             badge_export: default_badge_export(),
             chatops_mutation: default_chatops_mutation(),
             chatops_test_ping: default_chatops_test_ping(),
+            public_slide_download_ip: default_public_slide_download_ip(),
+            resource_track_ip: default_resource_track_ip(),
+            resource_report: default_resource_report(),
         }
     }
 }
@@ -394,6 +415,10 @@ impl HttpRateLimitSettings {
         self.badge_export.validate("badge_export")?;
         self.chatops_mutation.validate("chatops_mutation")?;
         self.chatops_test_ping.validate("chatops_test_ping")?;
+        self.public_slide_download_ip
+            .validate("public_slide_download_ip")?;
+        self.resource_track_ip.validate("resource_track_ip")?;
+        self.resource_report.validate("resource_report")?;
         Ok(())
     }
 }
@@ -418,6 +443,9 @@ mod tests {
         assert_eq!(s.live_poll_vote, BucketRule::new(20, 10));
         assert_eq!(s.live_poll_read, BucketRule::new(1_200, 240));
         assert_eq!(s.admin_prep_mutation, BucketRule::new(60, 20));
+        assert_eq!(s.public_slide_download_ip, BucketRule::new(30, 15));
+        assert_eq!(s.resource_track_ip, BucketRule::new(60, 20));
+        assert_eq!(s.resource_report, BucketRule::new(1, 10));
         assert!(s.validate().is_ok());
 
         s.purge_batch_size = 0;

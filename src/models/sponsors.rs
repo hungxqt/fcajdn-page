@@ -388,13 +388,14 @@ fn is_disallowed_public_host(host: &str) -> bool {
 }
 
 /// Validate an optional external URL strictly (`https://` scheme via `Url::parse`, non-empty
-/// public domain host, no embedded credentials, no control/whitespace characters, `<= 500` chars).
+/// public domain host, no embedded credentials, no control/whitespace characters, `<= max_len` chars).
 ///
 /// # Errors
 /// Returns `400 validation_failed` on `field`.
-pub fn normalize_public_https_url(
+pub fn normalize_public_https_url_with_limit(
     field: &'static str,
     raw: Option<String>,
+    max_len: usize,
 ) -> Result<Option<String>, AppError> {
     let Some(val) = raw else {
         return Ok(None);
@@ -403,11 +404,11 @@ pub fn normalize_public_https_url(
     if trimmed.is_empty() {
         return Ok(None);
     }
-    if trimmed.chars().count() > SPONSOR_URL_MAX {
+    if trimmed.chars().count() > max_len {
         return Err(AppError::validation(
             field,
             "length",
-            "The URL must not exceed 500 characters.",
+            format!("The URL must not exceed {max_len} characters.").as_str(),
         ));
     }
     if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
@@ -454,6 +455,18 @@ pub fn normalize_public_https_url(
         format!("https://{}", &trimmed[8..])
     };
     Ok(Some(canonical))
+}
+
+/// Validate an optional external URL strictly (`https://` scheme via `Url::parse`, non-empty
+/// public domain host, no embedded credentials, no control/whitespace characters, `<= 500` chars).
+///
+/// # Errors
+/// Returns `400 validation_failed` on `field`.
+pub fn normalize_public_https_url(
+    field: &'static str,
+    raw: Option<String>,
+) -> Result<Option<String>, AppError> {
+    normalize_public_https_url_with_limit(field, raw, SPONSOR_URL_MAX)
 }
 
 /// Normalize a PATCH URL (`None` = unchanged, `Some(None)` / blank = clear).

@@ -488,6 +488,7 @@ export interface AdminSubmissionSchedulePatchPayload {
   session_room?: string | null;
   display_order?: number;
   admin_share_slides_approved?: boolean;
+  admin_public_slides_approved?: boolean;
   recording_url?: string | null;
   repo_url?: string | null;
   resources_locked_by_admin?: boolean;
@@ -538,6 +539,7 @@ export interface SubmissionPayload {
   estimated_duration_minutes?: number | null;
   notes_to_admin?: string | null;
   speaker_share_slides?: boolean;
+  speaker_allow_public_slides?: boolean;
   apply_as_attendee?: boolean;
   attendee_reason?: string | null;
   save_as_default_bio?: boolean;

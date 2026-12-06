@@ -84,16 +84,24 @@ export async function getProgramSharedSlideDownloadUrl(
   );
 }
 
-/** API-74: Speaker owner toggle for `speaker_share_slides`. */
+/** API-74: Speaker owner toggle for `speaker_share_slides` and optional `speaker_allow_public_slides`. */
 export async function updateMySubmissionSlideSharing(
   submissionId: string,
   speakerShareSlides: boolean,
+  speakerAllowPublicSlides?: boolean,
 ): Promise<SpeakerSubmissionView> {
+  const body: {
+    speaker_share_slides: boolean;
+    speaker_allow_public_slides?: boolean;
+  } = { speaker_share_slides: speakerShareSlides };
+  if (typeof speakerAllowPublicSlides === 'boolean') {
+    body.speaker_allow_public_slides = speakerAllowPublicSlides;
+  }
   return apiFetch<SpeakerSubmissionView>(
     `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/slide-sharing`,
     {
       method: 'PATCH',
-      body: { speaker_share_slides: speakerShareSlides },
+      body,
     },
   );
 }

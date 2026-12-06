@@ -35,6 +35,7 @@ pub mod oauth;
 pub mod passkeys;
 pub mod recaps;
 pub mod registrations;
+pub mod resources;
 pub mod rsvp_reconfirmation;
 pub mod series;
 pub mod speaker_submissions;

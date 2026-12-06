@@ -27,6 +27,7 @@ pub mod networking_directory;
 pub mod notifications;
 pub mod recaps;
 pub mod registrations;
+pub mod resources;
 pub mod roster_csv;
 pub mod rsvp_reconfirmation;
 pub mod speaker_submissions;

@@ -423,6 +423,10 @@ pub enum AppError {
     SponsorArchived,
     /// 409 `sponsor_already_attached`: Sponsor is already attached to this event.
     SponsorAlreadyAttached,
+    /// 404 `resource_not_found`: Community resource, target resource, or report does not exist (`P4-F02`).
+    ResourceNotFound,
+    /// 409 `duplicate_open_report`: Caller already has an open report on this resource (`P4-F02`).
+    DuplicateOpenReport,
     /// 409 `concurrent_upload_in_progress`: Another sponsor logo upload is currently in flight.
     ConcurrentUploadInProgress,
     /// 412 `precondition_failed`: Optimistic concurrency `If-Match` version did not match.
@@ -528,7 +532,8 @@ impl AppError {
             | Self::SponsorNotFound
             | Self::SponsorLogoUnavailable
             | Self::EventSponsorNotFound
-            | Self::ChatopsEndpointNotFound => StatusCode::NOT_FOUND,
+            | Self::ChatopsEndpointNotFound
+            | Self::ResourceNotFound => StatusCode::NOT_FOUND,
             Self::AvatarVersionConflict | Self::PreconditionFailed => {
                 StatusCode::PRECONDITION_FAILED
             }
@@ -655,6 +660,7 @@ impl AppError {
             | Self::SponsorNameTaken
             | Self::SponsorArchived
             | Self::SponsorAlreadyAttached
+            | Self::DuplicateOpenReport
             | Self::ConcurrentUploadInProgress
             | Self::ChatopsEndpointLimitReached { .. }
             | Self::ChatopsEndpointDisabled => StatusCode::CONFLICT,
@@ -867,6 +873,8 @@ impl AppError {
             Self::SponsorNameTaken => "sponsor_name_taken",
             Self::SponsorArchived => "sponsor_archived",
             Self::SponsorAlreadyAttached => "sponsor_already_attached",
+            Self::ResourceNotFound => "resource_not_found",
+            Self::DuplicateOpenReport => "duplicate_open_report",
             Self::ConcurrentUploadInProgress => "concurrent_upload_in_progress",
             Self::PreconditionFailed => "precondition_failed",
             Self::StepUpRequired { .. } => "step_up_required",
@@ -2493,6 +2501,83 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "override_promo_label",
             "promo_url_required",
             "Promo label override requires an override promo URL.",
+        )
+    }),
+    ("23505", "uq_community_resources_pid", || {
+        AppError::Internal("duplicate community_resources pid".into())
+    }),
+    ("23505", "uq_resource_reports_pid", || {
+        AppError::Internal("duplicate community_resource_reports pid".into())
+    }),
+    ("23505", "uq_resource_reports_open_per_user", || {
+        AppError::DuplicateOpenReport
+    }),
+    ("23514", "ck_community_resources_title", || {
+        AppError::validation("title", "length", "Title must be between 3 and 180 characters.")
+    }),
+    ("23514", "ck_community_resources_description", || {
+        AppError::validation(
+            "description",
+            "length",
+            "Description must not exceed 2000 characters.",
+        )
+    }),
+    ("23514", "ck_community_resources_kind", || {
+        AppError::validation(
+            "resource_kind",
+            "invalid_value",
+            "Resource kind must be guide or external_link.",
+        )
+    }),
+    ("23514", "ck_community_resources_url", || {
+        AppError::validation(
+            "url",
+            "https_required",
+            "Resource URL must use https:// and be at most 1024 characters.",
+        )
+    }),
+    ("23514", "ck_community_resources_tags", || {
+        AppError::validation("tags", "too_many_items", "A maximum of 8 tags is allowed.")
+    }),
+    ("23514", "ck_community_resources_status", || {
+        AppError::validation(
+            "status",
+            "invalid_value",
+            "Status must be published or archived.",
+        )
+    }),
+    ("23514", "ck_community_resources_health_status", || {
+        AppError::validation(
+            "health_status",
+            "invalid_value",
+            "Health status must be healthy, needs_review, outdated, or broken.",
+        )
+    }),
+    ("23514", "ck_resource_reports_source_kind", || {
+        AppError::validation(
+            "source_kind",
+            "invalid_value",
+            "Unsupported resource source kind.",
+        )
+    }),
+    ("23514", "ck_resource_reports_reason", || {
+        AppError::validation("reason", "invalid_value", "Invalid report reason.")
+    }),
+    ("23514", "ck_resource_reports_details", || {
+        AppError::validation(
+            "details",
+            "length",
+            "Report details must not exceed 500 characters.",
+        )
+    }),
+    ("23514", "ck_resource_reports_status", || {
+        AppError::validation("status", "invalid_value", "Invalid report status.")
+    }),
+    ("23514", "ck_resource_reports_resolution_note", || {
+        AppError::validation(
+            "resolution_note",
+            "length",
+            "Resolution note must not exceed 500 characters.",
         )
     }),
 ];

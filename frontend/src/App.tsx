@@ -50,6 +50,10 @@ const TopicBankPage = lazyNamed(
   () => import('./pages/public/TopicBankPage'),
   'TopicBankPage',
 );
+const ResourceLibraryPage = lazyNamed(
+  () => import('./pages/public/ResourceLibraryPage'),
+  'ResourceLibraryPage',
+);
 const MyEngagementPage = lazyNamed(
   () => import('./pages/me/MyEngagementPage'),
   'MyEngagementPage',
@@ -215,6 +219,10 @@ const AdminSponsorsPage = lazyNamed(
   () => import('./pages/admin/AdminSponsorsPage'),
   'AdminSponsorsPage',
 );
+const AdminResourcesPage = lazyNamed(
+  () => import('./pages/admin/AdminResourcesPage'),
+  'AdminResourcesPage',
+);
 const AdminCheckInKioskPage = lazyNamed(
   () => import('./pages/admin/AdminCheckInKioskPage'),
   'AdminCheckInKioskPage',
@@ -290,6 +298,7 @@ const pageRoutes: RouteObject[] = [
       { path: '/series', element: <SeriesDirectoryPage /> },
       { path: '/series/:seriesId', element: <SeriesDetailPage /> },
       { path: '/topic-bank', element: <TopicBankPage /> },
+      { path: '/resources', element: <ResourceLibraryPage /> },
       { path: '/speakers/:speakerId', element: <SpeakerPortfolioPage /> },
       { path: '/certificates/:certificateCode', element: <CertificateVerifyPage /> },
       { path: '/unsubscribe', element: <UnsubscribePage /> },
@@ -359,6 +368,14 @@ const pageRoutes: RouteObject[] = [
       { path: '/admin/submissions/:submissionId', element: <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}><AdminSubmissionDetailPage /></RequireEventStaffOrAdmin> },
       { path: '/admin/users', element: <RequireAdmin><AdminUsersPage /></RequireAdmin> },
       { path: '/admin/sponsors', element: <RequireAdmin><AdminSponsorsPage /></RequireAdmin> },
+      {
+        path: '/admin/resources',
+        element: (
+          <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}>
+            <AdminResourcesPage />
+          </RequireEventStaffOrAdmin>
+        ),
+      },
       { path: '/admin/users/:userId', element: <RequireAdmin><AdminUserDetailPage /></RequireAdmin> },
       { path: '/admin/notifications', element: <RequireAdmin><AdminNotificationsPage /></RequireAdmin> },
       { path: '/admin/chatops', element: <RequireAdmin><AdminChatopsPage /></RequireAdmin> },

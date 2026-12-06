@@ -52,10 +52,11 @@ pub enum AuditTargetType {
     PrepTemplate,
     Sponsor,
     ChatopsEndpoint,
+    CommunityResource,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 15] = [
+    pub const ALL: [&'static str; 16] = [
         "user",
         "event",
         "registration",
@@ -71,6 +72,7 @@ impl AuditTargetType {
         "prep_template",
         "sponsor",
         "chatops_endpoint",
+        "community_resource",
     ];
 
     #[must_use]
@@ -91,6 +93,7 @@ impl AuditTargetType {
             Self::PrepTemplate => "prep_template",
             Self::Sponsor => "sponsor",
             Self::ChatopsEndpoint => "chatops_endpoint",
+            Self::CommunityResource => "community_resource",
         }
     }
 }
@@ -115,6 +118,7 @@ impl FromStr for AuditTargetType {
             "prep_template" => Ok(Self::PrepTemplate),
             "sponsor" => Ok(Self::Sponsor),
             "chatops_endpoint" => Ok(Self::ChatopsEndpoint),
+            "community_resource" => Ok(Self::CommunityResource),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -197,10 +201,15 @@ pub enum AuditAction {
     ChatopsEndpointUpdated,
     ChatopsEndpointDeleted,
     ChatopsTestSent,
+    SlidePublicAccessUpdated,
+    CommunityResourceCreated,
+    CommunityResourceUpdated,
+    CommunityResourceArchived,
+    CommunityResourceReportResolved,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 75] = [
+    pub const ALL: [&'static str; 80] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -221,6 +230,7 @@ impl AuditAction {
         "attendee.rsvp_auto_released",
         "speaker.rejected",
         "speaker.revoked",
+        "slide.public_access_updated",
         "participation_restriction.lifted",
         "event_series.created",
         "event_series.updated",
@@ -276,6 +286,10 @@ impl AuditAction {
         "chatops.endpoint_updated",
         "chatops.endpoint_deleted",
         "chatops.test_sent",
+        "community_resource.created",
+        "community_resource.updated",
+        "community_resource.archived",
+        "community_resource.report_resolved",
     ];
 
     #[must_use]
@@ -358,6 +372,11 @@ impl AuditAction {
             Self::ChatopsEndpointUpdated => "chatops.endpoint_updated",
             Self::ChatopsEndpointDeleted => "chatops.endpoint_deleted",
             Self::ChatopsTestSent => "chatops.test_sent",
+            Self::SlidePublicAccessUpdated => "slide.public_access_updated",
+            Self::CommunityResourceCreated => "community_resource.created",
+            Self::CommunityResourceUpdated => "community_resource.updated",
+            Self::CommunityResourceArchived => "community_resource.archived",
+            Self::CommunityResourceReportResolved => "community_resource.report_resolved",
         }
     }
 
@@ -396,7 +415,9 @@ impl AuditAction {
             | Self::AttendeeRejected
             | Self::AttendeeRevoked
             | Self::AttendeeRsvpAutoReleased => AuditTargetType::Registration,
-            Self::SpeakerRejected | Self::SpeakerRevoked => AuditTargetType::SpeakerSubmission,
+            Self::SpeakerRejected
+            | Self::SpeakerRevoked
+            | Self::SlidePublicAccessUpdated => AuditTargetType::SpeakerSubmission,
             Self::PolicyEmailOwnershipUpdated => AuditTargetType::Policy,
             Self::EventSeriesCreated | Self::EventSeriesUpdated => AuditTargetType::EventSeries,
             Self::TopicRequestModerated => AuditTargetType::TopicRequest,
@@ -437,6 +458,10 @@ impl AuditAction {
             | Self::ChatopsEndpointUpdated
             | Self::ChatopsEndpointDeleted
             | Self::ChatopsTestSent => AuditTargetType::ChatopsEndpoint,
+            Self::CommunityResourceCreated
+            | Self::CommunityResourceUpdated
+            | Self::CommunityResourceArchived
+            | Self::CommunityResourceReportResolved => AuditTargetType::CommunityResource,
         }
     }
 }
@@ -533,6 +558,11 @@ impl FromStr for AuditAction {
             "chatops.endpoint_updated" => Ok(Self::ChatopsEndpointUpdated),
             "chatops.endpoint_deleted" => Ok(Self::ChatopsEndpointDeleted),
             "chatops.test_sent" => Ok(Self::ChatopsTestSent),
+            "slide.public_access_updated" => Ok(Self::SlidePublicAccessUpdated),
+            "community_resource.created" => Ok(Self::CommunityResourceCreated),
+            "community_resource.updated" => Ok(Self::CommunityResourceUpdated),
+            "community_resource.archived" => Ok(Self::CommunityResourceArchived),
+            "community_resource.report_resolved" => Ok(Self::CommunityResourceReportResolved),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -942,6 +972,37 @@ pub enum AuditPayload {
         provider: String,
         delivery_pid: Uuid,
     },
+    SlidePublicAccessUpdated {
+        submission_pid: Uuid,
+        event_id: Uuid,
+        admin_share_slides_approved: bool,
+        admin_public_slides_approved: bool,
+    },
+    CommunityResourceCreated {
+        resource_pid: Uuid,
+        resource_kind: String,
+        event_id: Option<Uuid>,
+        series_id: Option<Uuid>,
+        is_featured: bool,
+    },
+    CommunityResourceUpdated {
+        resource_pid: Uuid,
+        status: String,
+        health_status: String,
+        is_featured: bool,
+        event_id: Option<Uuid>,
+    },
+    CommunityResourceArchived {
+        resource_pid: Uuid,
+        event_id: Option<Uuid>,
+    },
+    CommunityResourceReportResolved {
+        report_pid: Uuid,
+        source_kind: String,
+        target_pid: Uuid,
+        outcome_status: String,
+        resolution_note: Option<String>,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1075,6 +1136,13 @@ impl AuditPayload {
             Self::ChatopsEndpointUpdated { .. } => AuditAction::ChatopsEndpointUpdated,
             Self::ChatopsEndpointDeleted { .. } => AuditAction::ChatopsEndpointDeleted,
             Self::ChatopsTestSent { .. } => AuditAction::ChatopsTestSent,
+            Self::SlidePublicAccessUpdated { .. } => AuditAction::SlidePublicAccessUpdated,
+            Self::CommunityResourceCreated { .. } => AuditAction::CommunityResourceCreated,
+            Self::CommunityResourceUpdated { .. } => AuditAction::CommunityResourceUpdated,
+            Self::CommunityResourceArchived { .. } => AuditAction::CommunityResourceArchived,
+            Self::CommunityResourceReportResolved { .. } => {
+                AuditAction::CommunityResourceReportResolved
+            }
         }
     }
 
@@ -1877,6 +1945,63 @@ impl AuditPayload {
                 "provider": provider,
                 "delivery_pid": delivery_pid.to_string(),
             }),
+            Self::SlidePublicAccessUpdated {
+                submission_pid,
+                event_id,
+                admin_share_slides_approved,
+                admin_public_slides_approved,
+            } => json!({
+                "submission_pid": submission_pid.to_string(),
+                "event_id": event_id.to_string(),
+                "admin_share_slides_approved": admin_share_slides_approved,
+                "admin_public_slides_approved": admin_public_slides_approved,
+            }),
+            Self::CommunityResourceCreated {
+                resource_pid,
+                resource_kind,
+                event_id,
+                series_id,
+                is_featured,
+            } => json!({
+                "resource_pid": resource_pid.to_string(),
+                "resource_kind": resource_kind,
+                "event_id": event_id.map(|id| id.to_string()),
+                "series_id": series_id.map(|id| id.to_string()),
+                "is_featured": is_featured,
+            }),
+            Self::CommunityResourceUpdated {
+                resource_pid,
+                status,
+                health_status,
+                is_featured,
+                event_id,
+            } => json!({
+                "resource_pid": resource_pid.to_string(),
+                "status": status,
+                "health_status": health_status,
+                "is_featured": is_featured,
+                "event_id": event_id.map(|id| id.to_string()),
+            }),
+            Self::CommunityResourceArchived {
+                resource_pid,
+                event_id,
+            } => json!({
+                "resource_pid": resource_pid.to_string(),
+                "event_id": event_id.map(|id| id.to_string()),
+            }),
+            Self::CommunityResourceReportResolved {
+                report_pid,
+                source_kind,
+                target_pid,
+                outcome_status,
+                resolution_note,
+            } => json!({
+                "report_pid": report_pid.to_string(),
+                "source_kind": source_kind,
+                "target_pid": target_pid.to_string(),
+                "outcome_status": outcome_status,
+                "resolution_note": resolution_note,
+            }),
         }
     }
 }
@@ -2409,6 +2534,37 @@ mod tests {
                 provider: "telegram".to_string(),
                 delivery_pid: audit_pid,
             },
+            AuditPayload::SlidePublicAccessUpdated {
+                submission_pid: audit_pid,
+                event_id: audit_pid,
+                admin_share_slides_approved: true,
+                admin_public_slides_approved: true,
+            },
+            AuditPayload::CommunityResourceCreated {
+                resource_pid: audit_pid,
+                resource_kind: "guide".to_string(),
+                event_id: Some(audit_pid),
+                series_id: None,
+                is_featured: true,
+            },
+            AuditPayload::CommunityResourceUpdated {
+                resource_pid: audit_pid,
+                status: "published".to_string(),
+                health_status: "healthy".to_string(),
+                is_featured: false,
+                event_id: None,
+            },
+            AuditPayload::CommunityResourceArchived {
+                resource_pid: audit_pid,
+                event_id: None,
+            },
+            AuditPayload::CommunityResourceReportResolved {
+                report_pid: audit_pid,
+                source_kind: "community_resource".to_string(),
+                target_pid: audit_pid,
+                outcome_status: "resolved".to_string(),
+                resolution_note: Some("Updated URL".to_string()),
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -2525,6 +2681,11 @@ mod tests {
             ("chatops.endpoint_updated", AuditTargetType::ChatopsEndpoint),
             ("chatops.endpoint_deleted", AuditTargetType::ChatopsEndpoint),
             ("chatops.test_sent", AuditTargetType::ChatopsEndpoint),
+            ("slide.public_access_updated", AuditTargetType::SpeakerSubmission),
+            ("community_resource.created", AuditTargetType::CommunityResource),
+            ("community_resource.updated", AuditTargetType::CommunityResource),
+            ("community_resource.archived", AuditTargetType::CommunityResource),
+            ("community_resource.report_resolved", AuditTargetType::CommunityResource),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -2545,7 +2706,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 75);
+        assert_eq!(AuditAction::ALL.len(), 80);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

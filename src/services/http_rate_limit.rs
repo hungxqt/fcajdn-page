@@ -74,6 +74,9 @@ pub enum RateLimitScope {
     BadgeExport,
     ChatopsMutation,
     ChatopsTestPing,
+    PublicSlideDownloadIp,
+    ResourceTrackIp,
+    ResourceReport,
 }
 
 impl RateLimitScope {
@@ -121,6 +124,9 @@ impl RateLimitScope {
             Self::BadgeExport => "badge_export",
             Self::ChatopsMutation => "chatops_mutation",
             Self::ChatopsTestPing => "chatops_test_ping",
+            Self::PublicSlideDownloadIp => "public_slide_download_ip",
+            Self::ResourceTrackIp => "resource_track_ip",
+            Self::ResourceReport => "resource_report",
         }
     }
 
@@ -167,6 +173,9 @@ impl RateLimitScope {
             Self::BadgeExport => settings.badge_export,
             Self::ChatopsMutation => settings.chatops_mutation,
             Self::ChatopsTestPing => settings.chatops_test_ping,
+            Self::PublicSlideDownloadIp => settings.public_slide_download_ip,
+            Self::ResourceTrackIp => settings.resource_track_ip,
+            Self::ResourceReport => settings.resource_report,
         }
     }
 }

@@ -36,6 +36,8 @@ pub struct NewProposalInput {
     pub attendee_reason: Option<String>,
     /// Wave 1 Feature 2: speaker opt-in for post-start attendee slide sharing (defaults `false`).
     pub speaker_share_slides: Option<bool>,
+    /// Phase 4 Feature P4-F02: optional post-event public Resource Library opt-in (requires `speaker_share_slides`).
+    pub speaker_allow_public_slides: Option<bool>,
     /// Wave 3 Finding 18: persist non-empty `speaker_bio` onto `users.default_speaker_bio`.
     pub save_as_default_bio: Option<bool>,
     /// Wave 5 Finding 37: optional community topic bank request linked to this proposal.
@@ -53,6 +55,8 @@ pub struct UpdateProposalInput {
     pub notes_to_admin: Option<Option<String>>,
     /// Wave 1 Feature 2: `None` leaves `speaker_share_slides` unchanged.
     pub speaker_share_slides: Option<bool>,
+    /// Phase 4 Feature P4-F02: `None` leaves `speaker_allow_public_slides` unchanged (unless auto-cleared).
+    pub speaker_allow_public_slides: Option<bool>,
 }
 
 /// Submit a speaker proposal for a published event (API-21).
@@ -245,6 +249,16 @@ pub(crate) async fn submit_proposal_with_attendee_answers(
         None
     };
 
+    let speaker_share_slides = input.speaker_share_slides.unwrap_or(false);
+    let speaker_allow_public_slides = input.speaker_allow_public_slides.unwrap_or(false);
+    if speaker_allow_public_slides && !speaker_share_slides {
+        return Err(AppError::validation(
+            "speaker_allow_public_slides",
+            "requires_slide_sharing",
+            "Enable slide sharing before allowing public post-event downloads.",
+        ));
+    }
+
     let submission = speaker_submissions::Model::insert_proposal(
         &tx,
         NewSubmissionRow {
@@ -255,7 +269,8 @@ pub(crate) async fn submit_proposal_with_attendee_answers(
             tags,
             estimated_duration_minutes: input.estimated_duration_minutes,
             notes_to_admin: input.notes_to_admin,
-            speaker_share_slides: input.speaker_share_slides.unwrap_or(false),
+            speaker_share_slides,
+            speaker_allow_public_slides,
             topic_request_id: resolved_topic_request_id,
             submitted_at: now,
         },
@@ -451,6 +466,15 @@ pub async fn edit_pending_proposal(
         .await?
         .ok_or(AppError::NotFound)?;
 
+    let effective_share_slides = patch.speaker_share_slides.unwrap_or(sub.speaker_share_slides);
+    if patch.speaker_allow_public_slides == Some(true) && !effective_share_slides {
+        return Err(AppError::validation(
+            "speaker_allow_public_slides",
+            "requires_slide_sharing",
+            "Enable slide sharing before allowing public post-event downloads.",
+        ));
+    }
+
     let updated_sub = sub
         .into_active_model()
         .apply_content_patch(
@@ -463,6 +487,7 @@ pub async fn edit_pending_proposal(
                 estimated_duration_minutes: patch.estimated_duration_minutes,
                 notes_to_admin: patch.notes_to_admin,
                 speaker_share_slides: patch.speaker_share_slides,
+                speaker_allow_public_slides: patch.speaker_allow_public_slides,
             },
             Utc::now().fixed_offset(),
         )
@@ -717,13 +742,14 @@ pub async fn resubmit_proposal(
     Ok((updated_sub, updated_part, event))
 }
 
-/// Speaker owner toggle for `speaker_share_slides` (`API-74`).
+/// Speaker owner toggle for `speaker_share_slides` (`API-74`) and `speaker_allow_public_slides` (`P4-F02`).
 /// Enforces `BL-06` owner-only isolation (`404` for non-owners, including Admins!).
 pub async fn update_owner_slide_sharing(
     ctx: &AppContext,
     actor: &Actor,
     submission_pid: &str,
-    speaker_share_slides: bool,
+    speaker_share_slides: Option<bool>,
+    speaker_allow_public_slides: Option<bool>,
 ) -> Result<
     (
         speaker_submissions::Model,
@@ -732,6 +758,13 @@ pub async fn update_owner_slide_sharing(
     ),
     AppError,
 > {
+    if speaker_share_slides.is_none() && speaker_allow_public_slides.is_none() {
+        return Err(AppError::validation(
+            "body",
+            "at_least_one_field_required",
+            "Provide at least one field to update.",
+        ));
+    }
     if actor.status == AccountStatus::Deactivated {
         return Err(AppError::AccountDeactivated);
     }
@@ -788,9 +821,23 @@ pub async fn update_owner_slide_sharing(
     let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, pid)
         .await?
         .ok_or(AppError::NotFound)?;
+    let next_share = speaker_share_slides.unwrap_or(sub.speaker_share_slides);
+    if !next_share && speaker_allow_public_slides == Some(true) {
+        return Err(AppError::validation(
+            "speaker_allow_public_slides",
+            "requires_slide_sharing",
+            "Enable slide sharing before allowing public post-event downloads.",
+        ));
+    }
+
     let updated_sub = sub
         .into_active_model()
-        .set_owner_slide_sharing(&tx, speaker_share_slides, Utc::now().fixed_offset())
+        .set_owner_slide_sharing(
+            &tx,
+            next_share,
+            speaker_allow_public_slides,
+            Utc::now().fixed_offset(),
+        )
         .await?;
 
     tx.commit().await?;
@@ -798,7 +845,8 @@ pub async fn update_owner_slide_sharing(
     tracing::info!(
         submission_pid = %updated_sub.pid,
         actor_pid = %actor.pid,
-        speaker_share_slides,
+        speaker_share_slides = updated_sub.speaker_share_slides,
+        speaker_allow_public_slides = updated_sub.speaker_allow_public_slides,
         "speaker slide sharing preference updated"
     );
 

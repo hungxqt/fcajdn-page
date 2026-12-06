@@ -218,6 +218,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON chatops_endpoints TO app_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON chatops_deliveries TO app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE chatops_endpoints_id_seq, chatops_deliveries_id_seq TO app_runtime;
 
+-- P4-F02: Community Resource Library (archived/preserved in place; runtime DELETE revoked)
+GRANT SELECT, INSERT, UPDATE ON community_resources, community_resource_reports, resource_access_counters TO app_runtime;
+REVOKE DELETE ON community_resources, community_resource_reports, resource_access_counters FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE community_resources_id_seq, community_resource_reports_id_seq TO app_runtime;
+
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;
 

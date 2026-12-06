@@ -50,6 +50,7 @@ export function TopNav() {
   const inAdminArea = isAdmin && (location.pathname === '/admin' || location.pathname.startsWith('/admin/'));
   const seriesPath = inAdminArea ? '/admin/series' : '/series';
   const topicBankPath = inAdminArea ? '/admin/topic-bank' : '/topic-bank';
+  const resourcesPath = inAdminArea ? '/admin/resources' : '/resources';
   // Guests come back to the page they were on after signing in or creating an account.
   const guestReturnPath = authReturnPathFor(location.pathname, location.search);
   const signInTo = withNextParam('/login', guestReturnPath);
@@ -65,10 +66,12 @@ export function TopNav() {
     { to: '/events', label: 'Events' },
     { to: seriesPath, label: 'Series' },
     { to: topicBankPath, label: 'Topic bank' },
+    { to: resourcesPath, label: 'Resources' },
   ];
 
   const seriesActive = currentFor(location.pathname, location.search, seriesPath);
   const topicBankActive = currentFor(location.pathname, location.search, topicBankPath);
+  const resourcesActive = currentFor(location.pathname, location.search, resourcesPath);
 
   return (
     <header className="glass sticky top-0 z-40 h-(--layout-header-height-mobile) border-0 border-b border-solid border-glass-border md:h-(--layout-header-height)">
@@ -97,6 +100,17 @@ export function TopNav() {
               )}
             >
               Topic bank
+            </Link>
+            <Link
+              to={resourcesPath}
+              data-slot="topnav-link"
+              aria-current={resourcesActive ? 'page' : undefined}
+              className={cn(
+                'ui-inline-flex min-h-control-lg ui-items-center ui-justify-center rounded-lg px-3 ui-text-sm font-medium text-text-muted outline-hidden transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none',
+                resourcesActive && 'bg-surface-muted font-semibold text-text-strong shadow-ring',
+              )}
+            >
+              Resources
             </Link>
           </nav>
         </div>
