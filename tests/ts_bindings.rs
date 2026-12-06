@@ -36,14 +36,6 @@ use event_platform::{
             AttributionCampaignRowView, AttributionFunnelRowView, AttributionSummaryView,
             EventAttributionOverviewView, ReferralCodeListResponse, ReferralCodeView,
         },
-        event_prep::{
-            ApplyPrepTemplateRequest, ArchivePrepTemplateRequest, CreatePrepTaskRequest,
-            CreatePrepTemplateRequest, EventPrepChecklistResponse, PrepAssigneeOptionView,
-            PrepAssigneeRoleLabel, PrepChecklistSummaryView, PrepTaskView, PrepTemplateDetailView,
-            PrepTemplateItemInput, PrepTemplateItemView, PrepTemplateListResponse,
-            PrepTemplateSummaryView, ReorderPrepTasksRequest, UpdatePrepTaskRequest,
-            UpdatePrepTemplateRequest,
-        },
         auth::{
             AuthBootstrapResponse, CsrfTokenResponse, LinkedOAuthIdentityView,
             LoginOutcomeResponse, LoginResponse, MessageResponse, OAuthStartResponse,
@@ -73,6 +65,14 @@ use event_platform::{
             AdminEventPollsOverviewView, CastPollVoteParams, CastPollVoteResponseView,
             CreateEventPollParams, EventPollsListView, PollIdentifiedVoterView, PollVotersListView,
             PublicEventPollOptionView, PublicEventPollView, UpdateEventPollParams,
+        },
+        event_prep::{
+            ApplyPrepTemplateRequest, ArchivePrepTemplateRequest, CreatePrepTaskRequest,
+            CreatePrepTemplateRequest, EventPrepChecklistResponse, PrepAssigneeOptionView,
+            PrepAssigneeRoleLabel, PrepChecklistSummaryView, PrepTaskView, PrepTemplateDetailView,
+            PrepTemplateItemInput, PrepTemplateItemView, PrepTemplateListResponse,
+            PrepTemplateSummaryView, ReorderPrepTasksRequest, UpdatePrepTaskRequest,
+            UpdatePrepTemplateRequest,
         },
         event_staff::{
             AdminEventStaffListResponse, AdminEventStaffSummaryView, AdminEventStaffUserView,

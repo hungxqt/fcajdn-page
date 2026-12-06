@@ -44,12 +44,20 @@ async fn schema_sigs(db: &DatabaseConnection) -> (Vec<String>, Vec<String>) {
     (cols, constraints)
 }
 
-async fn expect_constraint_failure(db: &DatabaseConnection, sql: &str, expected_sqlstate: &str) -> String {
+async fn expect_constraint_failure(
+    db: &DatabaseConnection,
+    sql: &str,
+    expected_sqlstate: &str,
+) -> String {
     let err = db
         .execute_unprepared(sql)
         .await
         .expect_err(&format!("statement must fail constraint: {sql}"));
-    assert_eq!(db_sqlstate(&err).as_deref(), Some(expected_sqlstate), "{sql}: {err}");
+    assert_eq!(
+        db_sqlstate(&err).as_deref(),
+        Some(expected_sqlstate),
+        "{sql}: {err}"
+    );
     db_constraint(&err).unwrap_or_default()
 }
 
@@ -204,7 +212,7 @@ async fn tc_mig_sponsors_constraints_hard_delete_and_roundtrip() {
             expect_constraint_failure(
                 &db,
                 "INSERT INTO sponsors (name, name_folded, created_by) \
-                 VALUES ('  acme cloud  ', 'acme cloud', 1)",
+                 VALUES ('acMe Cloud', 'acme cloud', 1)",
                 "23505",
             )
             .await,

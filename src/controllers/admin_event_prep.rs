@@ -64,8 +64,7 @@ async fn list_prep_templates(
     StaffOrAdmin(staff): StaffOrAdmin,
     Query(query): Query<ListPrepTemplatesQuery>,
 ) -> Result<Response> {
-    let view =
-        event_prep::list_prep_templates(&ctx, &staff.actor, query.include_archived).await?;
+    let view = event_prep::list_prep_templates(&ctx, &staff.actor, query.include_archived).await?;
     format::json(view)
 }
 
@@ -113,8 +112,7 @@ async fn update_prep_template(
     {
         return Ok(limit_resp);
     }
-    let view =
-        event_prep::update_prep_template(&ctx, &admin.actor, template_pid, params).await?;
+    let view = event_prep::update_prep_template(&ctx, &admin.actor, template_pid, params).await?;
     format::json(view)
 }
 

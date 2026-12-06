@@ -21,7 +21,7 @@ use loco_rs::{
 };
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseTransaction, EntityTrait,
-    IntoActiveModel, QueryFilter, TransactionTrait,
+    IntoActiveModel, QueryFilter, QuerySelect,
 };
 use uuid::Uuid;
 
@@ -29,7 +29,7 @@ use crate::{
     authz::{policies, AccountStatus, Actor, Role},
     errors::{db_constraint, AppError},
     models::{
-        admin_audit_logs::{record_in_tx, AuditPayload, AuditTargetType},
+        admin_audit_logs::{AuditPayload, Model as AdminAuditLog},
         sponsor_logos::{
             self, build_object_key, format_binary_etag, parse_if_match_logo_version,
             SponsorLogoRetiredReason, SponsorLogoStatus, SPONSOR_LOGO_CONTENT_TYPE,
@@ -218,9 +218,7 @@ async fn retire_expired_pending_in_tx(
     let mut live = Vec::with_capacity(rows.len());
     for row in rows {
         if row.status == SponsorLogoStatus::Pending.as_str()
-            && row
-                .upload_expires_at
-                .is_some_and(|exp| exp.to_utc() <= now)
+            && row.upload_expires_at.is_some_and(|exp| exp.to_utc() <= now)
         {
             let mut am = row.into_active_model();
             am.status = Set(SponsorLogoStatus::Retired.as_str().to_string());
@@ -269,8 +267,7 @@ pub async fn upload_logo(
     let normalized =
         normalize_image(multipart, &decode_spec, cfg.decode_concurrency, deadline).await?;
 
-    let size_bytes = i32::try_from(normalized.size_bytes)
-        .map_err(|_| AppError::PayloadTooLarge)?;
+    let size_bytes = i32::try_from(normalized.size_bytes).map_err(|_| AppError::PayloadTooLarge)?;
     let width = i32::try_from(normalized.width)
         .map_err(|_| AppError::Internal("normalized logo width overflow".into()))?;
     let height = i32::try_from(normalized.height)
@@ -337,8 +334,9 @@ pub async fn upload_logo(
     tx1.commit().await?;
 
     // Storage PUT outside DB locks.
-    let storage = resolve_logo_storage(ctx)
-        .map_err(|e| AppError::ServiceUnavailable(format!("sponsor logo storage init failed: {e}")))?;
+    let storage = resolve_logo_storage(ctx).map_err(|e| {
+        AppError::ServiceUnavailable(format!("sponsor logo storage init failed: {e}"))
+    })?;
     let put_timeout = Duration::from_secs(cfg.storage_timeout_seconds);
     match tokio::time::timeout(put_timeout, storage.put_webp(&object_key, normalized.bytes)).await {
         Ok(Ok(())) => {}
@@ -412,7 +410,9 @@ pub async fn upload_logo(
     {
         let mut am = prev.into_active_model();
         am.status = Set(SponsorLogoStatus::Retired.as_str().to_string());
-        am.retired_reason = Set(Some(SponsorLogoRetiredReason::Replaced.as_str().to_string()));
+        am.retired_reason = Set(Some(
+            SponsorLogoRetiredReason::Replaced.as_str().to_string(),
+        ));
         am.retired_at = Set(Some(finalize_now.into()));
         am.updated_at = Set(finalize_now.into());
         am.update(&tx2).await?;
@@ -433,10 +433,9 @@ pub async fn upload_logo(
     sp_am.updated_at = Set(finalize_now.into());
     let updated_sponsor = sp_am.update(&tx2).await?;
 
-    record_in_tx(
+    AdminAuditLog::record_in_tx(
         &tx2,
         actor.id,
-        AuditTargetType::Sponsor,
         updated_sponsor.pid,
         AuditPayload::SponsorLogoUpdated {
             sponsor_id: updated_sponsor.pid,
@@ -507,10 +506,9 @@ pub async fn delete_logo(
     sp_am.updated_at = Set(now.into());
     let updated_sponsor = sp_am.update(&tx).await?;
 
-    record_in_tx(
+    AdminAuditLog::record_in_tx(
         &tx,
         actor.id,
-        AuditTargetType::Sponsor,
         updated_sponsor.pid,
         AuditPayload::SponsorLogoDeleted {
             sponsor_id: updated_sponsor.pid,
@@ -561,15 +559,18 @@ pub async fn fetch_active_logo(
         return Ok(FetchLogoResult::NotModified { etag });
     }
 
-    let storage = resolve_logo_storage(ctx)
-        .map_err(|e| AppError::ServiceUnavailable(format!("sponsor logo storage init failed: {e}")))?;
+    let storage = resolve_logo_storage(ctx).map_err(|e| {
+        AppError::ServiceUnavailable(format!("sponsor logo storage init failed: {e}"))
+    })?;
     let timeout_dur = Duration::from_secs(settings.sponsor_logos.storage_timeout_seconds);
     let bytes = match tokio::time::timeout(timeout_dur, storage.get_bytes(&logo.object_key)).await {
         Ok(Ok(b)) => b,
         Ok(Err(err)) => {
             return Err(map_read_storage_error(
                 &err,
-                settings.submission_files.missing_object_reported_as_not_found,
+                settings
+                    .submission_files
+                    .missing_object_reported_as_not_found,
                 "download",
             ));
         }
@@ -595,7 +596,10 @@ mod tests {
     fn if_none_match_handles_exact_list_and_wildcard() {
         let etag = "\"0123456789abcdef\"";
         assert!(if_none_match_matches(Some(etag), etag));
-        assert!(if_none_match_matches(Some("\"other\", \"0123456789abcdef\""), etag));
+        assert!(if_none_match_matches(
+            Some("\"other\", \"0123456789abcdef\""),
+            etag
+        ));
         assert!(if_none_match_matches(Some("*"), etag));
         assert!(!if_none_match_matches(Some("W/\"0123456789abcdef\""), etag));
         assert!(!if_none_match_matches(None, etag));

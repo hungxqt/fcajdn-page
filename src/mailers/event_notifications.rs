@@ -698,34 +698,6 @@ impl EventNotificationMailer {
             &format!("{frontend}/unsubscribe?token={token}"),
         );
 
-        #[derive(serde::Serialize)]
-        struct FollowupSponsorCtx<'a> {
-            name: &'a str,
-            tier_label: &'a str,
-            custom_note: Option<&'a str>,
-            website_url: Option<&'a str>,
-            promo_url: Option<&'a str>,
-            promo_label: &'a str,
-        }
-        let sponsors_ctx: Vec<FollowupSponsorCtx<'_>> = input
-            .sponsors
-            .iter()
-            .map(|s| FollowupSponsorCtx {
-                name: s.name,
-                tier_label: s.tier_label,
-                custom_note: s.custom_note.filter(|n| !n.trim().is_empty()),
-                website_url: s
-                    .website_url
-                    .filter(|u| u.starts_with("https://")),
-                promo_url: s.promo_url.filter(|u| u.starts_with("https://")),
-                promo_label: s
-                    .promo_label
-                    .filter(|l| !l.trim().is_empty())
-                    .unwrap_or("Partner link"),
-            })
-            .collect();
-        context.insert("sponsors", &sponsors_ctx);
-
         let email = render_from_dir(
             settings,
             &event_published,
@@ -1586,9 +1558,7 @@ impl EventNotificationMailer {
                 name: s.name,
                 tier_label: s.tier_label,
                 custom_note: s.custom_note.filter(|n| !n.trim().is_empty()),
-                website_url: s
-                    .website_url
-                    .filter(|u| u.starts_with("https://")),
+                website_url: s.website_url.filter(|u| u.starts_with("https://")),
                 promo_url: s.promo_url.filter(|u| u.starts_with("https://")),
                 promo_label: s
                     .promo_label
@@ -2000,6 +1970,7 @@ mod tests {
             live_interaction: Default::default(),
             google_oauth: Default::default(),
             step_up: Default::default(),
+            chatops: Default::default(),
         }
     }
 
@@ -3686,7 +3657,10 @@ mod tests {
             .email
             .html
             .contains("Thank you to our event sponsors"));
-        assert!(with_sponsors.email.html.contains("Cloud &lt;Acme&gt; &amp; Co"));
+        assert!(with_sponsors
+            .email
+            .html
+            .contains("Cloud &lt;Acme&gt; &amp; Co"));
         assert!(!with_sponsors.email.html.contains("<script>"));
         assert!(with_sponsors
             .email

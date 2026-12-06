@@ -29,7 +29,8 @@ async fn kiosk_config_validation_argon2id_pin_and_role_permissions() {
     request::<App, _, _>(|request, ctx| async move {
         let admin = create_admin(&ctx, "kiosk-cfg-adm@example.test").await;
         let admin_sess = login(&request, &admin.email, TEST_PASSWORD).await;
-        let gate_staff = create_user(&ctx, "kiosk-cfg-gate@example.test", TEST_PASSWORD, true).await;
+        let gate_staff =
+            create_user(&ctx, "kiosk-cfg-gate@example.test", TEST_PASSWORD, true).await;
         let gate_sess = login(&request, &gate_staff.email, TEST_PASSWORD).await;
         let co_org = create_user(&ctx, "kiosk-cfg-coorg@example.test", TEST_PASSWORD, true).await;
         let co_org_sess = login(&request, &co_org.email, TEST_PASSWORD).await;

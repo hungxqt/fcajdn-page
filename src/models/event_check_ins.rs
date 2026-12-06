@@ -1882,7 +1882,10 @@ SELECT tu.user_id,
                 ticket_code_hash: hash_ticket_code(&row.ticket_code),
                 participant_name: row.participant_name,
                 masked_email: mask_email(&row.email),
-                affiliation: format_affiliation(row.job_title.as_deref(), row.company_name.as_deref()),
+                affiliation: format_affiliation(
+                    row.job_title.as_deref(),
+                    row.company_name.as_deref(),
+                ),
                 participation_type: role.as_str().to_string(),
                 checked_in_at: row.checked_in_at,
             });

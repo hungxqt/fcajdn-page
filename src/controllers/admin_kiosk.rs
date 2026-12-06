@@ -62,10 +62,7 @@ struct BadgeRosterQuery {
     layout: Option<String>,
     #[serde(default = "default_badge_page", deserialize_with = "lenient_u64")]
     page: u64,
-    #[serde(
-        default = "default_badge_page_size",
-        deserialize_with = "lenient_u64"
-    )]
+    #[serde(default = "default_badge_page_size", deserialize_with = "lenient_u64")]
     page_size: u64,
 }
 
@@ -79,7 +76,9 @@ fn parse_event_pid(raw: &str) -> std::result::Result<Uuid, AppError> {
     })
 }
 
-fn parse_unlock_credential(req: UnlockKioskRequest) -> std::result::Result<KioskUnlockCredential, AppError> {
+fn parse_unlock_credential(
+    req: UnlockKioskRequest,
+) -> std::result::Result<KioskUnlockCredential, AppError> {
     match req.method.as_str() {
         "pin" => {
             if req.password.is_some() {

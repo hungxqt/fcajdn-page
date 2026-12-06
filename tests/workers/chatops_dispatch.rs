@@ -18,7 +18,7 @@ use event_platform::{
         chatops::{
             crypto::{build_secret_hint, seal_secret, ChatopsEncryptionKey, ChatopsSecret},
             formatters::{ChatopsAlertPayload, ChatopsFact, ChatopsSeverity},
-            triggers::{self, evaluate_threshold_sweeps, on_capacity_updated, on_seat_released},
+            triggers::{evaluate_threshold_sweeps, on_capacity_updated, on_seat_released},
         },
         egress_guard::{ChatopsTestEndpointOverride, EgressProvider},
         ops,
@@ -29,7 +29,7 @@ use event_platform::{
 };
 use loco_rs::testing::prelude::*;
 use reqwest::Url;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait};
 use serde_json::json;
 use serial_test::serial;
 use tokio::{
@@ -478,13 +478,18 @@ async fn expired_lease_sweep_reclaim_threshold_sweeps_capacity_seat_release_and_
         }
 
         let target_u = create_user(&ctx, "failed-mail@example.test", TEST_PASSWORD, true).await;
-        execute(&ctx, &preference_insert_sql(target_u.id), vec![]).await;
+        execute(&ctx, &preference_insert_sql(target_u.id, &[]), vec![]).await;
         for i in 0..5 {
             execute(
                 &ctx,
-                "INSERT INTO email_notifications (event_id, user_id, notification_type, status, failed_at, dedupe_key)
-                 VALUES ($1::bigint, $2::bigint, 'event_reminder_24h', 'failed', now() - interval '10 minutes', $3::varchar)",
-                vec![ev.id.into(), target_u.id.into(), format!("fail-mail-{i}").into()],
+                "INSERT INTO email_notifications (pid, event_id, user_id, recipient_email, notification_type, status, failed_at, dedupe_key)
+                 VALUES (gen_random_uuid(), $1::bigint, $2::bigint, $3::varchar, 'event_reminder_24h', 'failed', now() - interval '10 minutes', $4::varchar)",
+                vec![
+                    ev.id.into(),
+                    target_u.id.into(),
+                    target_u.email.clone().into(),
+                    format!("fail-mail-{i}").into(),
+                ],
             )
             .await;
         }

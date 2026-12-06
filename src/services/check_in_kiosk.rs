@@ -3,8 +3,8 @@
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use loco_rs::prelude::*;
 use sea_orm::{
-    ActiveValue::Set, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, FromQueryResult,
-    QueryFilter, QuerySelect, Statement,
+    ActiveValue::Set, ColumnTrait, DbBackend, EntityTrait, FromQueryResult, QueryFilter,
+    QuerySelect, Statement,
 };
 use uuid::Uuid;
 
@@ -18,16 +18,17 @@ use crate::{
     models::{
         _entities::{event_kiosk_configs, event_staff_assignments, events, user_sessions, users},
         admin_audit_logs::{AuditPayload, Model as AdminAuditLog},
-        email_notifications::mask_email,
         event_check_ins::format_affiliation,
         event_kiosk_configs::{
-            validate_auto_reset_seconds, validate_exit_pin, BadgeLayout, AUTO_RESET_DEFAULT_SECONDS,
-            KIOSK_UNLOCK_COOLDOWN_SECONDS, KIOSK_UNLOCK_MAX_FAILED_ATTEMPTS,
+            validate_auto_reset_seconds, validate_exit_pin, BadgeLayout,
+            AUTO_RESET_DEFAULT_SECONDS, KIOSK_UNLOCK_COOLDOWN_SECONDS,
+            KIOSK_UNLOCK_MAX_FAILED_ATTEMPTS,
         },
         event_participations::ParticipationType,
-        event_tickets::{check_in_pack_window_bounds, EventStatus},
+        event_tickets::check_in_pack_window_bounds,
+        events::EventStatus,
     },
-    services::{begin_locking_tx, identity},
+    services::{begin_locking_tx, email_notifications::mask_email, identity},
 };
 
 /// Authenticated actor, staff assignment, and target event resolved for a kiosk operation.
@@ -255,7 +256,11 @@ pub async fn upsert_kiosk_config(
 
     let ctx = authorize_kiosk_caller(db, actor, actor_token_version, event_pid, true).await?;
     let auto_reset_seconds = validate_auto_reset_seconds(input.auto_reset_seconds)?;
-    let validated_pin = input.exit_pin.as_deref().map(validate_exit_pin).transpose()?;
+    let validated_pin = input
+        .exit_pin
+        .as_deref()
+        .map(validate_exit_pin)
+        .transpose()?;
 
     let existing_unlocked = event_kiosk_configs::Model::find_by_event_id(db, ctx.event.id).await?;
     if existing_unlocked.is_none() && validated_pin.is_none() {

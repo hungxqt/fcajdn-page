@@ -191,10 +191,10 @@ pub async fn manual_add(
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
-    if let Ok(Some(ev)) = events::Model::find_by_pid(&ctx.db, event_pid).await {
+    if let Ok(Some(ev)) = events::Model::find_by_pid(&ctx.db, event.pid).await {
         if let Err(err) = crate::services::chatops::triggers::on_capacity_updated(ctx, &ev).await {
             tracing::warn!(
-                event_pid = %event_pid,
+                event_pid = %event.pid,
                 error = %err,
                 "failed to evaluate ChatOps capacity threshold after manual attendee add"
             );
@@ -385,12 +385,12 @@ pub async fn revoke_with_request_id(
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
-    if let Ok(Some(ev)) = events::Model::find_by_pid(&ctx.db, event_pid).await {
+    if let Ok(Some(ev)) = events::Model::find_by_pid(&ctx.db, event.pid).await {
         if let Err(err) = crate::services::chatops::triggers::on_capacity_updated(ctx, &ev).await {
             tracing::warn!(
-                event_pid = %event_pid,
+                event_pid = %event.pid,
                 error = %err,
-                "failed to evaluate ChatOps capacity threshold after manual attendee add"
+                "failed to evaluate ChatOps capacity threshold after attendee revocation"
             );
         }
     }

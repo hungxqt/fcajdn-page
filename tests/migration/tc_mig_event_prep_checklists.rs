@@ -15,7 +15,7 @@ use std::fs;
 
 use event_platform::errors::{db_constraint, db_sqlstate};
 use migration::{Migrator, MigratorTrait};
-use sea_orm::{ConnectionTrait, DatabaseConnection};
+use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use serial_test::serial;
 
 use super::harness::{

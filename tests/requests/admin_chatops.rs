@@ -22,7 +22,7 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::support::{
-    create_admin, create_user, insert_event, login, reload, TestRequestSessionExt, TEST_PASSWORD,
+    create_admin, create_user, insert_event, login, TestRequestSessionExt, TEST_PASSWORD,
 };
 
 const VALID_DISCORD_WEBHOOK: &str =
@@ -96,7 +96,6 @@ async fn admin_crud_audit_logs_and_ops_health_zero_breaches() {
     request::<App, _, _>(|request, ctx| async move {
         let admin = create_admin(&ctx, "chatops-crud@example.test").await;
         let admin_session = login(&request, &admin.email, TEST_PASSWORD).await;
-        let event_pid = insert_event(&ctx, admin.id, "published", &[]).await;
 
         // Baseline /api/v1/admin/ops/health and /_metrics have zero ChatOps breaches when 0 endpoints exist.
         let health = request
@@ -115,6 +114,8 @@ async fn admin_crud_audit_logs_and_ops_health_zero_breaches() {
         assert!(metrics_text.contains("event_platform_chatops_deliveries_pending 0"));
         assert!(metrics_text.contains("event_platform_chatops_auto_disabled_endpoints 0"));
 
+        let event_pid = insert_event(&ctx, admin.id, "published", &[]).await;
+
         // Create community-level Discord endpoint and event-scoped Slack endpoint.
         let discord_res = request
             .post("/api/v1/admin/chatops/endpoints")
@@ -131,13 +132,17 @@ async fn admin_crud_audit_logs_and_ops_health_zero_breaches() {
             }))
             .await;
         assert_eq!(discord_res.status_code(), 201, "{}", discord_res.text());
+        let discord_cc = discord_res.maybe_header(header::CACHE_CONTROL);
         assert_eq!(
-            discord_res.maybe_header(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+            discord_cc.as_ref().and_then(|v| v.to_str().ok()),
             Some("no-store")
         );
         let discord_json = json_body(&discord_res.text());
         let discord_id = discord_json["id"].as_str().unwrap().to_string();
-        assert_eq!(discord_json["threshold_config"]["capacity_pcts"], json!([75, 90]));
+        assert_eq!(
+            discord_json["threshold_config"]["capacity_pcts"],
+            json!([75, 90])
+        );
 
         let slack_res = request
             .post("/api/v1/admin/chatops/endpoints")
@@ -164,17 +169,23 @@ async fn admin_crud_audit_logs_and_ops_health_zero_breaches() {
             .with_session(&admin_session)
             .await;
         assert_eq!(filtered.status_code(), 200);
-        let f_eps = json_body(&filtered.text())["endpoints"].as_array().unwrap().clone();
+        let f_eps = json_body(&filtered.text())["endpoints"]
+            .as_array()
+            .unwrap()
+            .clone();
         assert_eq!(f_eps.len(), 1);
         assert_eq!(f_eps[0]["id"], slack_id);
 
         // Send test ping against live mock HTTP receiver.
         let mock = start_mock_receiver().await;
-        ctx.shared_store.insert(Arc::new(ChatopsTestEndpointOverride {
-            base_url: mock.base_url.clone(),
-        }));
+        ctx.shared_store
+            .insert(Arc::new(ChatopsTestEndpointOverride {
+                base_url: mock.base_url.clone(),
+            }));
         let ping = request
-            .post(&format!("/api/v1/admin/chatops/endpoints/{discord_id}/test"))
+            .post(&format!(
+                "/api/v1/admin/chatops/endpoints/{discord_id}/test"
+            ))
             .with_session(&admin_session)
             .await;
         assert_eq!(ping.status_code(), 200, "{}", ping.text());
@@ -216,7 +227,10 @@ async fn admin_crud_audit_logs_and_ops_health_zero_breaches() {
             .all(&ctx.db)
             .await
             .unwrap();
-        assert!(audits.len() >= 4, "expected create/create/test/delete audit rows");
+        assert!(
+            audits.len() >= 4,
+            "expected create/create/test/delete audit rows"
+        );
 
         // Cancelling the event automatically disables its event-scoped Slack endpoint.
         let cancel_res = request
@@ -237,16 +251,14 @@ async fn admin_crud_audit_logs_and_ops_health_zero_breaches() {
             slack_row.auto_disabled_reason.as_deref(),
             Some("event_cancelled")
         );
-
-        // Suppress unused warnings if any helpers aren't hit directly in this test.
-        let _ = reload::<events::Model>;
     })
     .await;
 }
 
 #[tokio::test]
 #[serial]
-async fn speaker_submission_emits_zero_pii_chatops_alert_and_completes_endpoint_on_event_completion() {
+async fn speaker_submission_emits_zero_pii_chatops_alert_and_completes_endpoint_on_event_completion(
+) {
     request::<App, _, _>(|request, ctx| async move {
         let admin = create_admin(&ctx, "chatops-sub-admin@example.test").await;
         let admin_session = login(&request, &admin.email, TEST_PASSWORD).await;
@@ -314,7 +326,7 @@ async fn speaker_submission_emits_zero_pii_chatops_alert_and_completes_endpoint_
         assert!(!payload_str.contains("+84-905-000-111"));
         assert!(!payload_str.contains("Private bio details"));
 
-        let received = mock.bodies.lock().unwrap();
+        let received = mock.bodies.lock().unwrap().clone();
         assert_eq!(received.len(), 1);
         assert!(received[0].contains("Zero-Trust Egress in Rust Services"));
         assert!(!received[0].contains("speaker-pii-secret@example.test"));

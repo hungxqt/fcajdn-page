@@ -2293,7 +2293,11 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         )
     }),
     ("23514", "ck_event_prep_template_items_category", || {
-        AppError::validation("category", "invalid_value", "Invalid prep checklist category.")
+        AppError::validation(
+            "category",
+            "invalid_value",
+            "Invalid prep checklist category.",
+        )
     }),
     ("23514", "ck_event_prep_template_items_title", || {
         AppError::validation(
@@ -2316,15 +2320,23 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "Due offset days must be between -180 and 60.",
         )
     }),
-    ("23514", "ck_event_prep_template_items_display_order", || {
-        AppError::validation(
-            "display_order",
-            "range",
-            "Display order must be between 0 and 10000.",
-        )
-    }),
+    (
+        "23514",
+        "ck_event_prep_template_items_display_order",
+        || {
+            AppError::validation(
+                "display_order",
+                "range",
+                "Display order must be between 0 and 10000.",
+            )
+        },
+    ),
     ("23514", "ck_event_prep_tasks_category", || {
-        AppError::validation("category", "invalid_value", "Invalid prep checklist category.")
+        AppError::validation(
+            "category",
+            "invalid_value",
+            "Invalid prep checklist category.",
+        )
     }),
     ("23514", "ck_event_prep_tasks_title", || {
         AppError::validation(
@@ -2356,7 +2368,9 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
     ("23505", "uq_sponsors_pid", || {
         AppError::Internal("duplicate sponsors pid".into())
     }),
-    ("23505", "uq_sponsors_name_active", || AppError::SponsorNameTaken),
+    ("23505", "uq_sponsors_name_active", || {
+        AppError::SponsorNameTaken
+    }),
     ("23514", "ck_sponsors_name", || {
         AppError::validation(
             "name",
@@ -3286,7 +3300,17 @@ mod tests {
                 | "uq_event_attributions_event_user"
                 | "ck_event_attributions_source_channel"
                 | "ck_event_attributions_source_key"
-                | "ck_event_attributions_ref_consistency" => StatusCode::INTERNAL_SERVER_ERROR,
+                | "ck_event_attributions_ref_consistency"
+                | "uq_event_prep_templates_slug"
+                | "ck_event_prep_tasks_completed"
+                | "uq_sponsors_pid"
+                | "ck_sponsors_name_folded"
+                | "ck_sponsors_status"
+                | "ck_sponsors_logo_version"
+                | "ck_sponsors_archived_consistency"
+                | "uq_sponsor_logos_pid"
+                | "uq_sponsor_logos_object_key"
+                | "uq_event_sponsors_pid" => StatusCode::INTERNAL_SERVER_ERROR,
                 "ck_attendee_applications_reason"
                 | "ck_attendee_applications_note"
                 | "ck_account_verification_audits_reason"
@@ -3385,7 +3409,33 @@ mod tests {
                 | "ck_referral_codes_code"
                 | "ck_referral_codes_label"
                 | "ck_referral_codes_partner_category"
-                | "ck_event_attributions_self_reported" => StatusCode::BAD_REQUEST,
+                | "ck_event_attributions_self_reported"
+                | "ck_event_prep_templates_name"
+                | "ck_event_prep_templates_description"
+                | "ck_event_prep_template_items_category"
+                | "ck_event_prep_template_items_title"
+                | "ck_event_prep_template_items_notes"
+                | "ck_event_prep_template_items_due_offset"
+                | "ck_event_prep_template_items_display_order"
+                | "ck_event_prep_tasks_category"
+                | "ck_event_prep_tasks_title"
+                | "ck_event_prep_tasks_notes"
+                | "ck_event_prep_tasks_status"
+                | "ck_event_prep_tasks_display_order"
+                | "ck_sponsors_name"
+                | "ck_sponsors_description"
+                | "ck_sponsors_website_url"
+                | "ck_sponsors_promo_url"
+                | "ck_sponsors_promo_label"
+                | "ck_sponsors_promo_pair"
+                | "ck_sponsors_community_tier"
+                | "ck_sponsors_community_display_order"
+                | "ck_event_sponsors_tier"
+                | "ck_event_sponsors_display_order"
+                | "ck_event_sponsors_custom_note"
+                | "ck_event_sponsors_override_promo_url"
+                | "ck_event_sponsors_override_promo_label"
+                | "ck_event_sponsors_override_promo_pair" => StatusCode::BAD_REQUEST,
                 "uq_user_step_up_proofs_token_hash" => StatusCode::UNAUTHORIZED,
                 _ => StatusCode::CONFLICT,
             };
@@ -4262,6 +4312,12 @@ mod tests {
 
     #[test]
     fn event_prep_errors_map_to_expected_statuses_and_codes() {
+        fn detail(err: AppError) -> loco_rs::controller::ErrorDetail {
+            match loco_rs::Error::from(err) {
+                loco_rs::Error::CustomError(_, detail) => detail,
+                other => panic!("expected CustomError, got {other:?}"),
+            }
+        }
         for (err, expected_status, expected_code) in [
             (
                 AppError::PrepTemplateNotFound,

@@ -3,7 +3,10 @@
 
 use chrono::{DateTime, Utc};
 use loco_rs::model::ModelResult;
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter,
+    QueryOrder,
+};
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 use ts_rs::TS;
@@ -201,9 +204,18 @@ mod tests {
 
     #[test]
     fn overdue_excludes_done_skipped_and_missing_due_dates() {
-        let now = Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).single().unwrap();
-        let past = Utc.with_ymd_and_hms(2026, 12, 9, 12, 0, 0).single().unwrap();
-        let future = Utc.with_ymd_and_hms(2026, 12, 11, 12, 0, 0).single().unwrap();
+        let now = Utc
+            .with_ymd_and_hms(2026, 12, 10, 12, 0, 0)
+            .single()
+            .unwrap();
+        let past = Utc
+            .with_ymd_and_hms(2026, 12, 9, 12, 0, 0)
+            .single()
+            .unwrap();
+        let future = Utc
+            .with_ymd_and_hms(2026, 12, 11, 12, 0, 0)
+            .single()
+            .unwrap();
 
         assert!(is_task_overdue(PrepTaskStatus::Todo, Some(past), now));
         assert!(is_task_overdue(PrepTaskStatus::InProgress, Some(past), now));
@@ -216,7 +228,10 @@ mod tests {
 
     #[test]
     fn summarize_tasks_handles_empty_and_all_skipped_without_div_by_zero() {
-        let now = Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).single().unwrap();
+        let now = Utc
+            .with_ymd_and_hms(2026, 12, 10, 12, 0, 0)
+            .single()
+            .unwrap();
         let empty = summarize_tasks(Vec::new(), now);
         assert_eq!(empty.total_tasks, 0);
         assert_eq!(empty.actionable_tasks, 0);
@@ -237,9 +252,18 @@ mod tests {
 
     #[test]
     fn summarize_tasks_computes_floor_percentage_and_overdue_count() {
-        let now = Utc.with_ymd_and_hms(2026, 12, 10, 12, 0, 0).single().unwrap();
-        let past = Utc.with_ymd_and_hms(2026, 12, 8, 12, 0, 0).single().unwrap();
-        let future = Utc.with_ymd_and_hms(2026, 12, 12, 12, 0, 0).single().unwrap();
+        let now = Utc
+            .with_ymd_and_hms(2026, 12, 10, 12, 0, 0)
+            .single()
+            .unwrap();
+        let past = Utc
+            .with_ymd_and_hms(2026, 12, 8, 12, 0, 0)
+            .single()
+            .unwrap();
+        let future = Utc
+            .with_ymd_and_hms(2026, 12, 12, 12, 0, 0)
+            .single()
+            .unwrap();
 
         let summary = summarize_tasks(
             [
@@ -262,9 +286,18 @@ mod tests {
 
     #[test]
     fn shift_due_at_preserves_lead_time_relative_to_event_start() {
-        let src_start = Utc.with_ymd_and_hms(2026, 12, 10, 11, 0, 0).single().unwrap();
-        let dst_start = Utc.with_ymd_and_hms(2027, 1, 10, 11, 0, 0).single().unwrap();
-        let src_due = Utc.with_ymd_and_hms(2026, 12, 3, 11, 0, 0).single().unwrap();
+        let src_start = Utc
+            .with_ymd_and_hms(2026, 12, 10, 11, 0, 0)
+            .single()
+            .unwrap();
+        let dst_start = Utc
+            .with_ymd_and_hms(2027, 1, 10, 11, 0, 0)
+            .single()
+            .unwrap();
+        let src_due = Utc
+            .with_ymd_and_hms(2026, 12, 3, 11, 0, 0)
+            .single()
+            .unwrap();
 
         assert_eq!(shift_due_at(None, src_start, dst_start), None);
         assert_eq!(

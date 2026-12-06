@@ -8,7 +8,7 @@
 use std::{collections::BTreeMap, str::FromStr};
 
 use chrono::{DateTime, FixedOffset};
-use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, Statement};
+use sea_orm::{DbBackend, FromQueryResult, Statement};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -22,10 +22,7 @@ use crate::{
         event_kiosk_configs::{BadgeLayout, Model as KioskConfigModel},
         event_tickets::format_qr_payload,
     },
-    services::{
-        begin_locking_tx,
-        check_in_kiosk::authorize_kiosk_caller,
-    },
+    services::{begin_locking_tx, check_in_kiosk::authorize_kiosk_caller},
 };
 
 pub const MAX_BADGE_PAGE_SIZE: u64 = 500;
@@ -242,9 +239,7 @@ pub fn merge_badge_candidates(
 
         let primary = &list[0];
         let secondary_role = if include_secondary {
-            list.iter()
-                .map(|c| c.role)
-                .find(|r| *r != primary.role)
+            list.iter().map(|c| c.role).find(|r| *r != primary.role)
         } else {
             None
         };
@@ -563,11 +558,7 @@ pub async fn export_badges_with_provider(
 
     if !is_single_badge_query {
         let tx = begin_locking_tx(db).await?;
-        let layout_str = filter
-            .layout
-            .unwrap_or(default_layout)
-            .as_str()
-            .to_string();
+        let layout_str = filter.layout.unwrap_or(default_layout).as_str().to_string();
         AdminAuditLog::record_in_tx(
             &tx,
             ctx.actor.id,
@@ -696,8 +687,14 @@ mod tests {
         assert_eq!(alice.secondary_role, Some(BadgeRoleKind::Attendee));
         assert_eq!(alice.participation_id, Some(spk_pid));
         assert_eq!(alice.all_participation_pids, vec![spk_pid, att_pid]);
-        assert_eq!(alice.affiliation.as_deref(), Some("Solutions Architect · AWS"));
-        assert_eq!(alice.qr_payload.as_deref(), Some("EH1:AAAABBBBCCCCDDDDEEEE"));
+        assert_eq!(
+            alice.affiliation.as_deref(),
+            Some("Solutions Architect · AWS")
+        );
+        assert_eq!(
+            alice.qr_payload.as_deref(),
+            Some("EH1:AAAABBBBCCCCDDDDEEEE")
+        );
 
         let bob = &merged[1];
         assert_eq!(bob.role, BadgeRoleKind::Staff);

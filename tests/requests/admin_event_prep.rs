@@ -7,7 +7,7 @@ use axum::http::header;
 use chrono::{Duration, Utc};
 use event_platform::{
     app::App,
-    models::_entities::{admin_audit_logs, event_prep_tasks, event_prep_templates, events},
+    models::_entities::{admin_audit_logs, event_prep_tasks, event_prep_templates},
     settings::{AppSettings, BucketRule},
 };
 use loco_rs::testing::prelude::*;
@@ -81,7 +81,7 @@ async fn event_prep_authz_templates_tasks_revocation_clone_and_hard_delete() {
             create_named_user(&ctx, "prep-susp@example.test", "Suspended Admin", true).await;
         execute(
             &ctx,
-            "UPDATE users SET role = 'admin', status = 'suspended' WHERE id = $1",
+            "UPDATE users SET role = 'admin', status = 'suspended', status_reason = 'Suspended in test' WHERE id = $1",
             vec![suspended.id.into()],
         )
         .await;

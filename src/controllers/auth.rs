@@ -18,7 +18,8 @@ use crate::{
         valid_json::{normalized_email, ValidJson},
     },
     models::{
-        _entities::events, user_sessions,
+        _entities::events,
+        user_sessions,
         users::{RegisterParams, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH},
     },
     services::{
@@ -245,7 +246,10 @@ async fn bootstrap(
                             Ok(view) => {
                                 let kiosk_locked_event_id = match session.kiosk_locked_event_id {
                                     Some(event_id) => {
-                                        match events::Entity::find_by_id(event_id).one(&ctx.db).await {
+                                        match events::Entity::find_by_id(event_id)
+                                            .one(&ctx.db)
+                                            .await
+                                        {
                                             Ok(ev) => ev.map(|e| e.pid),
                                             Err(err) => {
                                                 auth_metrics::record_bootstrap(

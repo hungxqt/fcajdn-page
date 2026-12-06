@@ -33,7 +33,9 @@ use crate::{
             crypto::{build_secret_hint, seal_secret, ChatopsEncryptionKey, ChatopsSecret},
             formatters::{sanitize_alert_text, ChatopsAlertPayload, ChatopsFact, ChatopsSeverity},
         },
-        egress_guard::{build_telegram_send_url, validate_provider_url, validate_telegram_bot_token},
+        egress_guard::{
+            build_telegram_send_url, validate_provider_url, validate_telegram_bot_token,
+        },
     },
     settings::AppSettings,
     views::{
@@ -47,7 +49,7 @@ use crate::{
     workers::chatops_dispatch::{ChatOpsDispatchArgs, ChatOpsDispatchWorker},
 };
 
-const CREATE_ADVISORY_LOCK_KEY: i64 = 0x6368_6174_6f70_73;
+const CREATE_ADVISORY_LOCK_KEY: i64 = 0x0063_6861_746f_7073;
 
 #[derive(Debug, Default)]
 pub struct EndpointListFilter {
@@ -413,8 +415,7 @@ pub async fn create_endpoint(
     let enc_key = ChatopsEncryptionKey::from_settings(&settings.chatops)?;
 
     let name = validate_endpoint_name(&req.name)?;
-    let trigger_strings =
-        validate_enabled_triggers(&req.enabled_triggers, req.event_id.is_some())?;
+    let trigger_strings = validate_enabled_triggers(&req.enabled_triggers, req.event_id.is_some())?;
     let mut threshold_config = req.threshold_config.unwrap_or_default();
     threshold_config.normalize_and_validate()?;
     let threshold_json = serde_json::to_value(&threshold_config)
@@ -767,7 +768,9 @@ pub async fn send_test_ping(
             sanitize_alert_text(&endpoint.name, 80)
         ),
         event_pid: event_brief.as_ref().map(|(pid, _)| *pid),
-        event_title: event_brief.as_ref().map(|(_, title)| sanitize_alert_text(title, 120)),
+        event_title: event_brief
+            .as_ref()
+            .map(|(_, title)| sanitize_alert_text(title, 120)),
         deep_link_path: "/admin/chatops".to_string(),
         facts: vec![
             ChatopsFact {

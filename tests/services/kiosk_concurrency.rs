@@ -7,7 +7,9 @@ use event_platform::{
     app::App,
     models::{
         _entities::{event_check_ins, event_participations},
-        event_check_ins::{CheckInMethod, Model as CheckInModel, SyncCheckInItemInput, SyncOutcomeKind},
+        event_check_ins::{
+            CheckInMethod, Model as CheckInModel, SyncCheckInItemInput, SyncOutcomeKind,
+        },
         event_tickets::Model as TicketModel,
     },
     services::participation,
@@ -57,9 +59,14 @@ async fn multi_station_kiosk_check_in_race_and_offline_sync_reconciliation() {
         )
         .await
         .unwrap();
-        participation::approve(ctx, &station1.to_actor().unwrap(), &part.pid.to_string(), None)
-            .await
-            .unwrap();
+        participation::approve(
+            ctx,
+            &station1.to_actor().unwrap(),
+            &part.pid.to_string(),
+            None,
+        )
+        .await
+        .unwrap();
 
         let part_row = event_participations::Entity::find_by_id(part.id)
             .one(&ctx.db)
@@ -97,7 +104,10 @@ async fn multi_station_kiosk_check_in_race_and_offline_sync_reconciliation() {
         let r1 = h1.await.unwrap().expect("station 1 admit succeeds");
         let r2 = h2.await.unwrap().expect("station 2 admit succeeds");
         let new_count = usize::from(r1.outcome.is_new()) + usize::from(r2.outcome.is_new());
-        assert_eq!(new_count, 1, "uq_event_check_ins_person allows only one new check-in");
+        assert_eq!(
+            new_count, 1,
+            "uq_event_check_ins_person allows only one new check-in"
+        );
         assert_eq!(
             r1.outcome.model().checked_in_at,
             r2.outcome.model().checked_in_at

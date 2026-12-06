@@ -79,7 +79,7 @@ pub async fn enqueue_delivery(
     let args = ChatOpsDispatchArgs { delivery_id };
     let key = args.unique_key();
     match ChatOpsDispatchWorker::perform_later_unique(ctx, args, key).await {
-        Ok(()) => {
+        Ok(_) => {
             if let Err(err) = chatops_deliveries::mark_enqueued(&ctx.db, delivery_id).await {
                 tracing::warn!(
                     delivery_id,
@@ -176,7 +176,10 @@ pub async fn on_speaker_submission_received(
 ///
 /// # Errors
 /// Returns [`AppError`] on database error.
-pub async fn on_capacity_updated(ctx: &AppContext, event: &events::Model) -> Result<usize, AppError> {
+pub async fn on_capacity_updated(
+    ctx: &AppContext,
+    event: &events::Model,
+) -> Result<usize, AppError> {
     if event.capacity <= 0 || event.registered_count <= 0 {
         return Ok(0);
     }
@@ -308,7 +311,9 @@ pub async fn on_seat_released(ctx: &AppContext, event_id: i64) -> Result<usize, 
     let mut created = 0usize;
 
     for endpoint in &endpoints {
-        let threshold = endpoint.parsed_threshold_config().effective_seat_release_1h();
+        let threshold = endpoint
+            .parsed_threshold_config()
+            .effective_seat_release_1h();
         if released_1h < i64::from(threshold) {
             continue;
         }
@@ -362,7 +367,9 @@ struct EventQueueStat {
     oldest_hours: Option<i64>,
 }
 
-async fn query_published_pending_attendees(db: &impl ConnectionTrait) -> Result<Vec<EventQueueStat>, DbErr> {
+async fn query_published_pending_attendees(
+    db: &impl ConnectionTrait,
+) -> Result<Vec<EventQueueStat>, DbErr> {
     let rows = db
         .query_all_raw(Statement::from_string(
             DbBackend::Postgres,
@@ -392,7 +399,9 @@ async fn query_published_pending_attendees(db: &impl ConnectionTrait) -> Result<
         .collect()
 }
 
-async fn query_published_pending_cfp(db: &impl ConnectionTrait) -> Result<Vec<EventQueueStat>, DbErr> {
+async fn query_published_pending_cfp(
+    db: &impl ConnectionTrait,
+) -> Result<Vec<EventQueueStat>, DbErr> {
     let rows = db
         .query_all_raw(Statement::from_string(
             DbBackend::Postgres,
@@ -521,8 +530,7 @@ pub async fn evaluate_threshold_sweeps(ctx: &AppContext) -> Result<ThresholdSwee
                     ],
                     occurred_at: now_rfc3339.clone(),
                 };
-                let dedupe_key =
-                    format!("pending_reg:{}:{}:{bucket_6h}", ep.id, stat.event_id);
+                let dedupe_key = format!("pending_reg:{}:{}:{bucket_6h}", ep.id, stat.event_id);
                 if enqueue_delivery(
                     ctx,
                     ep,
@@ -543,11 +551,9 @@ pub async fn evaluate_threshold_sweeps(ctx: &AppContext) -> Result<ThresholdSwee
     }
 
     // 2. Pending CFP proposals threshold (12h dedupe bucket)
-    let cfp_endpoints = query_all_enabled_endpoints_for_trigger(
-        &ctx.db,
-        ChatopsTriggerType::PendingCfpThreshold,
-    )
-    .await?;
+    let cfp_endpoints =
+        query_all_enabled_endpoints_for_trigger(&ctx.db, ChatopsTriggerType::PendingCfpThreshold)
+            .await?;
     if !cfp_endpoints.is_empty() {
         let stats = query_published_pending_cfp(&ctx.db).await?;
         for ep in &cfp_endpoints {
@@ -582,8 +588,7 @@ pub async fn evaluate_threshold_sweeps(ctx: &AppContext) -> Result<ThresholdSwee
                     ],
                     occurred_at: now_rfc3339.clone(),
                 };
-                let dedupe_key =
-                    format!("pending_cfp:{}:{}:{bucket_12h}", ep.id, stat.event_id);
+                let dedupe_key = format!("pending_cfp:{}:{}:{bucket_12h}", ep.id, stat.event_id);
                 if enqueue_delivery(
                     ctx,
                     ep,
@@ -604,11 +609,9 @@ pub async fn evaluate_threshold_sweeps(ctx: &AppContext) -> Result<ThresholdSwee
     }
 
     // 3. Stalled pending attendee/speaker applications (24h dedupe bucket)
-    let stalled_endpoints = query_all_enabled_endpoints_for_trigger(
-        &ctx.db,
-        ChatopsTriggerType::StalledApplications,
-    )
-    .await?;
+    let stalled_endpoints =
+        query_all_enabled_endpoints_for_trigger(&ctx.db, ChatopsTriggerType::StalledApplications)
+            .await?;
     if !stalled_endpoints.is_empty() {
         let default_stale_hours =
             i32::try_from(settings.registration.default_stale_pending_hours).unwrap_or(48);
@@ -681,7 +684,8 @@ pub async fn evaluate_threshold_sweeps(ctx: &AppContext) -> Result<ThresholdSwee
             .map_err(|e| AppError::Internal(format!("ops snapshot failed: {e}")))?;
 
         for ep in &email_endpoints {
-            let failed_threshold = i64::from(ep.parsed_threshold_config().effective_email_failed_1h());
+            let failed_threshold =
+                i64::from(ep.parsed_threshold_config().effective_email_failed_1h());
             let mut spikes: Vec<(&'static str, String, String, Vec<ChatopsFact>)> = Vec::new();
             if snap.email_failed_1h >= failed_threshold {
                 spikes.push((

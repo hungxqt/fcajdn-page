@@ -448,8 +448,7 @@ async fn collect_storage_cleanup_metrics(
         )
         .await?;
         out.sponsor_logos_stale_pending = col_i64(&row, "sponsor_logos_stale_pending")?;
-        out.sponsor_logos_retired_unpurged_1h =
-            col_i64(&row, "sponsor_logos_retired_unpurged_1h")?;
+        out.sponsor_logos_retired_unpurged_1h = col_i64(&row, "sponsor_logos_retired_unpurged_1h")?;
         out.sponsor_logos_retired_unpurged_24h =
             col_i64(&row, "sponsor_logos_retired_unpurged_24h")?;
     }

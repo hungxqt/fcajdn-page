@@ -24,9 +24,7 @@ use event_platform::{
     settings::AppSettings,
     tasks::sponsor_logo_cleanup::run_cleanup,
 };
-use image::{
-    codecs::png::PngEncoder, ExtendedColorType, ImageEncoder, RgbaImage,
-};
+use image::{codecs::png::PngEncoder, ExtendedColorType, ImageEncoder, RgbaImage};
 use loco_rs::{
     app::{AppContext, Hooks, SharedStore},
     boot::BootResult,
@@ -109,23 +107,27 @@ async fn spawn_mock_s3() -> (String, Arc<MockLogoS3State>, tokio::task::JoinHand
                         break pos + 4;
                     }
                 };
-                let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
-                let mut lines = head.lines();
-                let req_line = lines.next().unwrap_or("");
-                let mut parts = req_line.split_whitespace();
-                let method = parts.next().unwrap_or("GET");
-                let raw_path = parts.next().unwrap_or("/");
-                let (path_only, _) = raw_path.split_once('?').unwrap_or((raw_path, ""));
+                let (method, path_only, content_len) = {
+                    let head = String::from_utf8_lossy(&buf[..header_end]);
+                    let mut lines = head.lines();
+                    let req_line = lines.next().unwrap_or("");
+                    let mut parts = req_line.split_whitespace();
+                    let method = parts.next().unwrap_or("GET").to_string();
+                    let raw_path = parts.next().unwrap_or("/");
+                    let (path_only, _) = raw_path.split_once('?').unwrap_or((raw_path, ""));
+                    let path_only = path_only.to_string();
 
-                let content_len: usize = lines
-                    .find_map(|l| {
-                        let (k, v) = l.split_once(':')?;
-                        k.trim()
-                            .eq_ignore_ascii_case("content-length")
-                            .then(|| v.trim().parse().ok())
-                            .flatten()
-                    })
-                    .unwrap_or(0);
+                    let content_len: usize = lines
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.trim()
+                                .eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    (method, path_only, content_len)
+                };
                 while buf.len() < header_end + content_len {
                     let Ok(n) = stream.read(&mut tmp).await else {
                         return;
@@ -142,7 +144,7 @@ async fn spawn_mock_s3() -> (String, Arc<MockLogoS3State>, tokio::task::JoinHand
                     .unwrap_or(trimmed)
                     .to_string();
 
-                let (status, content_type, resp_body) = match method {
+                let (status, content_type, resp_body) = match method.as_str() {
                     "PUT" => {
                         st.objects.lock().unwrap().insert(key, body);
                         ("200 OK", "application/octet-stream", Vec::new())
@@ -159,10 +161,10 @@ async fn spawn_mock_s3() -> (String, Arc<MockLogoS3State>, tokio::task::JoinHand
                         }
                     }
                     "HEAD" => {
-                        if let Some(obj) = st.objects.lock().unwrap().get(&key) {
+                        let obj_len = st.objects.lock().unwrap().get(&key).map(Vec::len);
+                        if let Some(len) = obj_len {
                             let hdr = format!(
-                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                                obj.len()
+                                "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
                             );
                             let _ = stream.write_all(hdr.as_bytes()).await;
                             return;
@@ -238,7 +240,10 @@ async fn sponsor_catalog_logo_lifecycle_cleanup_and_ops_health() {
     let member_tok = login(&server, &member.email, TEST_PASSWORD).await;
 
     // 1. Authz: 401 anonymous, 403 member.
-    assert_eq!(server.get("/api/v1/admin/sponsors").await.status_code(), 401);
+    assert_eq!(
+        server.get("/api/v1/admin/sponsors").await.status_code(),
+        401
+    );
     assert_eq!(
         server
             .get("/api/v1/admin/sponsors")
@@ -283,7 +288,10 @@ async fn sponsor_catalog_logo_lifecycle_cleanup_and_ops_health() {
         .with_session(&admin_tok)
         .await;
     assert_eq!(search.status_code(), 200);
-    assert_eq!(json_body(&search.text())["data"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        json_body(&search.text())["data"].as_array().unwrap().len(),
+        1
+    );
 
     // Public community partners endpoint returns the active partner.
     let cp = server.get("/api/v1/community-partners").await;
@@ -303,11 +311,19 @@ async fn sponsor_catalog_logo_lifecycle_cleanup_and_ops_health() {
     let stale_if_match = server
         .put(&format!("/api/v1/admin/sponsors/{sponsor_pid}/logo"))
         .with_session(&admin_tok)
-        .add_header(HeaderName::from_static("if-match"), HeaderValue::from_static("\"v9\""))
+        .add_header(
+            HeaderName::from_static("if-match"),
+            HeaderValue::from_static("\"v9\""),
+        )
         .content_type(&ct)
         .bytes(Bytes::from(png_body.clone()))
         .await;
-    assert_eq!(stale_if_match.status_code(), 412, "{}", stale_if_match.text());
+    assert_eq!(
+        stale_if_match.status_code(),
+        412,
+        "{}",
+        stale_if_match.text()
+    );
 
     let (svg_ct, svg_body) = multipart_logo(
         "bad.svg",
@@ -317,7 +333,10 @@ async fn sponsor_catalog_logo_lifecycle_cleanup_and_ops_health() {
     let svg_resp = server
         .put(&format!("/api/v1/admin/sponsors/{sponsor_pid}/logo"))
         .with_session(&admin_tok)
-        .add_header(HeaderName::from_static("if-match"), HeaderValue::from_static("\"v0\""))
+        .add_header(
+            HeaderName::from_static("if-match"),
+            HeaderValue::from_static("\"v0\""),
+        )
         .content_type(&svg_ct)
         .bytes(Bytes::from(svg_body))
         .await;
@@ -328,7 +347,10 @@ async fn sponsor_catalog_logo_lifecycle_cleanup_and_ops_health() {
     let big_resp = server
         .put(&format!("/api/v1/admin/sponsors/{sponsor_pid}/logo"))
         .with_session(&admin_tok)
-        .add_header(HeaderName::from_static("if-match"), HeaderValue::from_static("\"v0\""))
+        .add_header(
+            HeaderName::from_static("if-match"),
+            HeaderValue::from_static("\"v0\""),
+        )
         .content_type(&big_ct)
         .bytes(Bytes::from(big_body))
         .await;
@@ -338,7 +360,10 @@ async fn sponsor_catalog_logo_lifecycle_cleanup_and_ops_health() {
     let up = server
         .put(&format!("/api/v1/admin/sponsors/{sponsor_pid}/logo"))
         .with_session(&admin_tok)
-        .add_header(HeaderName::from_static("if-match"), HeaderValue::from_static("\"v0\""))
+        .add_header(
+            HeaderName::from_static("if-match"),
+            HeaderValue::from_static("\"v0\""),
+        )
         .content_type(&ct)
         .bytes(Bytes::from(png_body))
         .await;
@@ -353,15 +378,25 @@ async fn sponsor_catalog_logo_lifecycle_cleanup_and_ops_health() {
     // Public GET logo returns WebP with immutable cache headers and alpha preserved; If-None-Match -> 304.
     let get_logo = server.get(&logo_url).await;
     assert_eq!(get_logo.status_code(), 200);
-    assert_eq!(get_logo.header(header::CONTENT_TYPE).to_str().unwrap(), "image/webp");
+    assert_eq!(
+        get_logo.header(header::CONTENT_TYPE).to_str().unwrap(),
+        "image/webp"
+    );
     assert_eq!(
         get_logo.header(header::CACHE_CONTROL).to_str().unwrap(),
         "public, max-age=86400, immutable"
     );
     let bin_etag = get_logo.header(header::ETAG).to_str().unwrap().to_string();
     let decoded = image::load_from_memory(get_logo.as_bytes()).expect("valid WebP");
-    assert!(decoded.color().has_alpha(), "alpha channel must be preserved");
-    assert_eq!(decoded.to_rgba8().get_pixel(0, 0).0[3], 0, "transparent left half preserved");
+    assert!(
+        decoded.color().has_alpha(),
+        "alpha channel must be preserved"
+    );
+    assert_eq!(
+        decoded.to_rgba8().get_pixel(0, 0).0[3],
+        0,
+        "transparent left half preserved"
+    );
 
     let not_mod = server
         .get(&logo_url)
@@ -377,7 +412,10 @@ async fn sponsor_catalog_logo_lifecycle_cleanup_and_ops_health() {
         server
             .delete(&format!("/api/v1/admin/sponsors/{sponsor_pid}/logo"))
             .with_session(&admin_tok)
-            .add_header(HeaderName::from_static("if-match"), HeaderValue::from_static("\"v0\""))
+            .add_header(
+                HeaderName::from_static("if-match"),
+                HeaderValue::from_static("\"v0\"")
+            )
             .await
             .status_code(),
         412
@@ -385,7 +423,10 @@ async fn sponsor_catalog_logo_lifecycle_cleanup_and_ops_health() {
     let del = server
         .delete(&format!("/api/v1/admin/sponsors/{sponsor_pid}/logo"))
         .with_session(&admin_tok)
-        .add_header(HeaderName::from_static("if-match"), HeaderValue::from_static("\"v1\""))
+        .add_header(
+            HeaderName::from_static("if-match"),
+            HeaderValue::from_static("\"v1\""),
+        )
         .await;
     assert_eq!(del.status_code(), 200, "{}", del.text());
     assert_eq!(del.header(header::ETAG).to_str().unwrap(), "\"v2\"");
@@ -395,14 +436,18 @@ async fn sponsor_catalog_logo_lifecycle_cleanup_and_ops_health() {
     // 4. Stale pending + overdue retired logo -> ops/health gauge + cleanup sweep.
     let stale_pending = sponsor_logos::ActiveModel {
         pid: Set(Uuid::new_v4()),
-        sponsor_id: Set(
-            event_platform::models::sponsors::find_by_pid(&ctx.db, Uuid::parse_str(&sponsor_pid).unwrap())
-                .await
-                .unwrap()
-                .unwrap()
-                .id,
-        ),
-        object_key: Set(format!("sponsor-logos/{sponsor_pid}/{}.webp", Uuid::new_v4())),
+        sponsor_id: Set(event_platform::models::sponsors::find_by_pid(
+            &ctx.db,
+            Uuid::parse_str(&sponsor_pid).unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .id),
+        object_key: Set(format!(
+            "sponsor-logos/{sponsor_pid}/{}.webp",
+            Uuid::new_v4()
+        )),
         status: Set("pending".to_string()),
         content_type: Set("image/webp".to_string()),
         size_bytes: Set(128),
@@ -438,7 +483,10 @@ async fn sponsor_catalog_logo_lifecycle_cleanup_and_ops_health() {
     assert_eq!(health.status_code(), 200);
     let hbody = json_body(&health.text());
     assert_eq!(hbody["storage_cleanup"]["sponsor_logos_stale_pending"], 1);
-    assert_eq!(hbody["storage_cleanup"]["sponsor_logos_retired_unpurged_24h"], 1);
+    assert_eq!(
+        hbody["storage_cleanup"]["sponsor_logos_retired_unpurged_24h"],
+        1
+    );
     assert!(hbody["breaches"]
         .as_array()
         .unwrap()
@@ -477,14 +525,21 @@ async fn sponsor_catalog_logo_lifecycle_cleanup_and_ops_health() {
         .json(&json!({ "name": "Should Fail" }))
         .await;
     assert_eq!(edit_archived.status_code(), 409);
-    assert_eq!(json_body(&edit_archived.text())["error"], "sponsor_archived");
+    assert_eq!(
+        json_body(&edit_archived.text())["error"],
+        "sponsor_archived"
+    );
 
     let audits = admin_audit_logs::Entity::find()
         .filter(admin_audit_logs::Column::TargetType.eq("sponsor"))
         .all(&ctx.db)
         .await
         .unwrap();
-    assert!(audits.len() >= 4, "expected sponsor audit rows, found {}", audits.len());
+    assert!(
+        audits.len() >= 4,
+        "expected sponsor audit rows, found {}",
+        audits.len()
+    );
 
     s3_task.abort();
 }
@@ -494,7 +549,7 @@ async fn sponsor_catalog_logo_lifecycle_cleanup_and_ops_health() {
 async fn event_sponsors_authz_ordering_cloning_and_followup_email() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
-    let server = crate::support::mock_server(&boot.app_context).await;
+    let server = crate::support::mock_server(&boot);
 
     let admin = create_admin(ctx, "ev-sp-admin@example.test").await;
     let admin_tok = login(&server, &admin.email, TEST_PASSWORD).await;
@@ -503,9 +558,27 @@ async fn event_sponsors_authz_ordering_cloning_and_followup_email() {
     let checkin = create_user(ctx, "ev-sp-checkin@example.test", TEST_PASSWORD, true).await;
     let checkin_tok = login(&server, &checkin.email, TEST_PASSWORD).await;
 
-    let pub_pid = insert_event(ctx, admin.id, "published", &[("title", "'Sponsor Showcase'")]).await;
-    let other_pid = insert_event(ctx, admin.id, "published", &[("title", "'Unrelated Event'")]).await;
-    let cancel_pid = insert_event(ctx, admin.id, "cancelled", &[("title", "'Cancelled Event'")]).await;
+    let pub_pid = insert_event(
+        ctx,
+        admin.id,
+        "published",
+        &[("title", "'Sponsor Showcase'")],
+    )
+    .await;
+    let other_pid = insert_event(
+        ctx,
+        admin.id,
+        "published",
+        &[("title", "'Unrelated Event'")],
+    )
+    .await;
+    let cancel_pid = insert_event(
+        ctx,
+        admin.id,
+        "cancelled",
+        &[("title", "'Cancelled Event'")],
+    )
+    .await;
     let draft_pid = insert_event(ctx, admin.id, "draft", &[("title", "'Draft Event'")]).await;
 
     // Assign co_organizer & check_in_staff on pub_pid.
@@ -666,7 +739,12 @@ async fn event_sponsors_authz_ordering_cloning_and_followup_email() {
     assert_eq!(reordered.status_code(), 200, "{}", reordered.text());
 
     // Public list returns Platinum first, then Beta Gold, then Alpha Gold.
-    let pub_list = json_body(&server.get(&format!("/api/v1/events/{pub_pid}/sponsors")).await.text());
+    let pub_list = json_body(
+        &server
+            .get(&format!("/api/v1/events/{pub_pid}/sponsors"))
+            .await
+            .text(),
+    );
     let pub_names: Vec<&str> = pub_list["data"]
         .as_array()
         .unwrap()
@@ -696,7 +774,9 @@ async fn event_sponsors_authz_ordering_cloning_and_followup_email() {
     // Hide Beta Gold (`is_visible: false`) and archive Alpha Gold; Platinum Host remains only public visible active sponsor.
     assert_eq!(
         server
-            .patch(&format!("/api/v1/admin/events/{pub_pid}/sponsors/{att_gb_id}"))
+            .patch(&format!(
+                "/api/v1/admin/events/{pub_pid}/sponsors/{att_gb_id}"
+            ))
             .with_session(&coorg_tok)
             .json(&json!({ "is_visible": false }))
             .await
@@ -712,12 +792,18 @@ async fn event_sponsors_authz_ordering_cloning_and_followup_email() {
             .status_code(),
         200
     );
-    let pub_after = json_body(&server.get(&format!("/api/v1/events/{pub_pid}/sponsors")).await.text());
+    let pub_after = json_body(
+        &server
+            .get(&format!("/api/v1/events/{pub_pid}/sponsors"))
+            .await
+            .text(),
+    );
     assert_eq!(pub_after["data"].as_array().unwrap().len(), 1);
     assert_eq!(pub_after["data"][0]["sponsor"]["name"], "Platinum Host");
 
     // Clone event: default omits sponsors (`0`), `include_sponsors: true` clones active visible + hidden (skipping archived).
-    let future_start = (Utc::now() + Duration::days(30)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let future_start =
+        (Utc::now() + Duration::days(30)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let cloned_default = json_body(
         &server
             .post(&format!("/api/v1/admin/events/{pub_pid}/clone"))
@@ -743,7 +829,8 @@ async fn event_sponsors_authz_ordering_cloning_and_followup_email() {
         0
     );
 
-    let future_start_2 = (Utc::now() + Duration::days(35)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let future_start_2 =
+        (Utc::now() + Duration::days(35)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let cloned_with = json_body(
         &server
             .post(&format!("/api/v1/admin/events/{pub_pid}/clone"))
@@ -810,5 +897,8 @@ async fn event_sponsors_authz_ordering_cloning_and_followup_email() {
     assert!(outbound.email.html.contains("Platinum Host"));
     assert!(outbound.email.html.contains("Claim offer"));
     assert!(outbound.email.text.contains("Platinum Host"));
-    assert!(outbound.email.text.contains("https://plat.example.com/offer"));
+    assert!(outbound
+        .email
+        .text
+        .contains("https://plat.example.com/offer"));
 }

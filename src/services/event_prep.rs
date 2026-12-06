@@ -194,7 +194,7 @@ async fn lock_event_and_authorize_organizer(
         .lock(event_lock)
         .one(tx)
         .await?
-        .ok_or(AppError::EventNotFound)?;
+        .ok_or(AppError::NotFound)?;
 
     let event_status = event.status_enum()?;
     if actor.role != Role::Admin && event_status == EventStatus::Draft {
@@ -587,7 +587,13 @@ pub async fn set_prep_template_archived(
 async fn load_eligible_assignees(
     tx: &DatabaseTransaction,
     event_id: i64,
-) -> Result<(Vec<PrepAssigneeOptionView>, HashMap<i64, PrepAssigneeOptionView>), AppError> {
+) -> Result<
+    (
+        Vec<PrepAssigneeOptionView>,
+        HashMap<i64, PrepAssigneeOptionView>,
+    ),
+    AppError,
+> {
     let active_admins = users::Entity::find()
         .filter(users::Column::Status.eq(AccountStatus::Active.as_str()))
         .filter(users::Column::Role.eq(Role::Admin.as_str()))
@@ -799,8 +805,7 @@ async fn hydrate_event_prep_checklist(
     let metrics = summarize_tasks(summary_inputs, now);
 
     let (eligible_assignees, eligible_map) = load_eligible_assignees(tx, event.id).await?;
-    let (task_views, applied_template_ids) =
-        hydrate_tasks(tx, tasks, &eligible_map, now).await?;
+    let (task_views, applied_template_ids) = hydrate_tasks(tx, tasks, &eligible_map, now).await?;
 
     Ok(EventPrepChecklistResponse {
         event_id: event.pid,
@@ -828,7 +833,8 @@ async fn compact_task_orders_if_needed(
 ) -> Result<i32, AppError> {
     let max_existing = existing.iter().map(|t| t.display_order).max();
     let candidate_start = max_existing.map_or(0, |m| m + 10);
-    let last_needed = candidate_start + i32::try_from(incoming_count.saturating_sub(1) * 10).unwrap_or(MAX_PREP_DISPLAY_ORDER);
+    let last_needed = candidate_start
+        + i32::try_from(incoming_count.saturating_sub(1) * 10).unwrap_or(MAX_PREP_DISPLAY_ORDER);
     if candidate_start <= MAX_PREP_DISPLAY_ORDER && last_needed <= MAX_PREP_DISPLAY_ORDER {
         return Ok(candidate_start);
     }
@@ -855,7 +861,8 @@ pub async fn get_event_prep_checklist(
     event_pid: Uuid,
 ) -> Result<EventPrepChecklistResponse, AppError> {
     let tx = begin_locking_tx(&ctx.db).await?;
-    let auth = lock_event_and_authorize_organizer(&tx, actor, event_pid, LockType::Share, None).await?;
+    let auth =
+        lock_event_and_authorize_organizer(&tx, actor, event_pid, LockType::Share, None).await?;
     let res = hydrate_event_prep_checklist(&tx, &auth.event, Utc::now()).await?;
     tx.commit().await?;
     Ok(res)
@@ -869,7 +876,8 @@ pub async fn apply_prep_template(
     req: ApplyPrepTemplateRequest,
 ) -> Result<EventPrepChecklistResponse, AppError> {
     let tx = begin_locking_tx(&ctx.db).await?;
-    let auth = lock_event_and_authorize_organizer(&tx, actor, event_pid, LockType::Update, None).await?;
+    let auth =
+        lock_event_and_authorize_organizer(&tx, actor, event_pid, LockType::Update, None).await?;
     let event = auth.event;
     ensure_event_mutable_for_prep(&event)?;
 
@@ -891,7 +899,8 @@ pub async fn apply_prep_template(
         .all(&tx)
         .await?;
 
-    if !req.allow_duplicate
+    let allow_duplicate = req.allow_duplicate.unwrap_or(false);
+    if !allow_duplicate
         && existing_tasks
             .iter()
             .any(|t| t.source_template_id == Some(template.id))
@@ -954,7 +963,7 @@ pub async fn apply_prep_template(
             event_id: event.pid,
             template_id: template.pid,
             created_count,
-            allow_duplicate: req.allow_duplicate,
+            allow_duplicate,
         },
     )
     .await?;
@@ -1184,7 +1193,8 @@ pub async fn reorder_prep_tasks(
     req: ReorderPrepTasksRequest,
 ) -> Result<EventPrepChecklistResponse, AppError> {
     let tx = begin_locking_tx(&ctx.db).await?;
-    let auth = lock_event_and_authorize_organizer(&tx, actor, event_pid, LockType::Update, None).await?;
+    let auth =
+        lock_event_and_authorize_organizer(&tx, actor, event_pid, LockType::Update, None).await?;
     let event = auth.event;
     ensure_event_mutable_for_prep(&event)?;
 
@@ -1210,10 +1220,8 @@ pub async fn reorder_prep_tasks(
 
     let now = Utc::now();
     let now_fixed = now.fixed_offset();
-    let mut by_pid: HashMap<Uuid, event_prep_tasks::Model> = existing_tasks
-        .into_iter()
-        .map(|t| (t.pid, t))
-        .collect();
+    let mut by_pid: HashMap<Uuid, event_prep_tasks::Model> =
+        existing_tasks.into_iter().map(|t| (t.pid, t)).collect();
     let task_count = req.task_ids.len();
 
     for (idx, pid) in req.task_ids.into_iter().enumerate() {
@@ -1254,7 +1262,8 @@ pub async fn delete_prep_task(
     task_pid: Uuid,
 ) -> Result<(), AppError> {
     let tx = begin_locking_tx(&ctx.db).await?;
-    let auth = lock_event_and_authorize_organizer(&tx, actor, event_pid, LockType::Update, None).await?;
+    let auth =
+        lock_event_and_authorize_organizer(&tx, actor, event_pid, LockType::Update, None).await?;
     let event = auth.event;
     ensure_event_mutable_for_prep(&event)?;
 

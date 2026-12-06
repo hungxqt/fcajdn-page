@@ -3,9 +3,7 @@
 use std::{collections::HashMap, str::FromStr};
 
 use chrono::Utc;
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -111,7 +109,9 @@ pub fn parse_if_match_logo_version(raw: Option<&str>) -> Result<i64, AppError> {
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
         .ok_or_else(|| {
-            AppError::InvalidRequest("If-Match header must use quoted \"v<version>\" format.".into())
+            AppError::InvalidRequest(
+                "If-Match header must use quoted \"v<version>\" format.".into(),
+            )
         })?;
 
     let digits = inner.strip_prefix('v').ok_or_else(|| {
@@ -217,7 +217,10 @@ mod tests {
     #[test]
     fn if_match_parser_handles_valid_missing_and_malformed() {
         assert_eq!(parse_if_match_logo_version(Some("\"v0\"")).unwrap(), 0);
-        assert_eq!(parse_if_match_logo_version(Some("  \"v42\"  ")).unwrap(), 42);
+        assert_eq!(
+            parse_if_match_logo_version(Some("  \"v42\"  ")).unwrap(),
+            42
+        );
 
         assert!(matches!(
             parse_if_match_logo_version(None),

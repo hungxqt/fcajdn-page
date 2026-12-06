@@ -59,8 +59,7 @@ async fn show_logo(
     Path((sponsor_id, logo_id)): Path<(String, String)>,
 ) -> Result<Response> {
     let sponsor_pid = Uuid::parse_str(sponsor_id.trim()).map_err(|_| AppError::SponsorNotFound)?;
-    let logo_pid =
-        Uuid::parse_str(logo_id.trim()).map_err(|_| AppError::SponsorLogoUnavailable)?;
+    let logo_pid = Uuid::parse_str(logo_id.trim()).map_err(|_| AppError::SponsorLogoUnavailable)?;
     let if_none_match = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok());

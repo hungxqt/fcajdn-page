@@ -6,15 +6,11 @@ use uuid::Uuid;
 use validator::Validate;
 
 use crate::{
-    extractors::valid_json::{
-        double_option, single_line_opt, single_line_present, Validatable,
-    },
+    extractors::valid_json::{double_option, single_line_opt, single_line_present},
     models::{
         event_sponsors::ResolvedEventSponsorRow,
         sponsor_logos::{public_logo_url, Model as SponsorLogoModel},
-        sponsors::{
-            CommunityPartnerTier, EventSponsorTier, Model as SponsorModel, SponsorStatus,
-        },
+        sponsors::{CommunityPartnerTier, EventSponsorTier, Model as SponsorModel, SponsorStatus},
     },
     services::sponsors::HydratedSponsor,
     views::common::rfc3339,
@@ -118,7 +114,9 @@ impl EventSponsorPublicView {
     ///
     /// # Errors
     /// Returns `AppError::Internal` if a stored tier fails enum parsing.
-    pub fn try_from_resolved(row: &ResolvedEventSponsorRow) -> Result<Self, crate::errors::AppError> {
+    pub fn try_from_resolved(
+        row: &ResolvedEventSponsorRow,
+    ) -> Result<Self, crate::errors::AppError> {
         let tier: EventSponsorTier = row.attachment.tier.parse()?;
         Ok(Self {
             id: row.attachment.pid,
@@ -223,7 +221,9 @@ impl AdminEventSponsorView {
     ///
     /// # Errors
     /// Returns `AppError::Internal` if persisted enums fail parsing.
-    pub fn try_from_resolved(row: &ResolvedEventSponsorRow) -> Result<Self, crate::errors::AppError> {
+    pub fn try_from_resolved(
+        row: &ResolvedEventSponsorRow,
+    ) -> Result<Self, crate::errors::AppError> {
         let public = EventSponsorPublicView::try_from_resolved(row)?;
         let sponsor_status: SponsorStatus = row.sponsor.status.parse()?;
         Ok(Self {
@@ -267,7 +267,7 @@ pub struct CreateSponsorRequest {
     pub promo_label: Option<String>,
     #[ts(optional)]
     #[serde(default)]
-    pub is_community_partner: bool,
+    pub is_community_partner: Option<bool>,
     #[ts(optional)]
     #[serde(default)]
     pub community_partner_tier: Option<String>,
@@ -372,9 +372,3 @@ pub struct ReorderEventSponsorItem {
 pub struct ReorderEventSponsorsRequest {
     pub items: Vec<ReorderEventSponsorItem>,
 }
-
-impl Validatable for CreateSponsorRequest {}
-impl Validatable for UpdateSponsorRequest {}
-impl Validatable for AttachEventSponsorRequest {}
-impl Validatable for UpdateEventSponsorRequest {}
-impl Validatable for ReorderEventSponsorsRequest {}

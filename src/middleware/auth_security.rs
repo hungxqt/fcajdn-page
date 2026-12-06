@@ -13,7 +13,6 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use tower_http::cors::{AllowOrigin, CorsLayer};
 use uuid::Uuid;
 
 use crate::{
@@ -487,10 +486,7 @@ impl KioskSessionLockLayer {
     }
 }
 
-fn parse_distinct_single_uuid_param(
-    raw_query: &str,
-    target_key: &str,
-) -> Option<Uuid> {
+fn parse_distinct_single_uuid_param(raw_query: &str, target_key: &str) -> Option<Uuid> {
     let mut found_pid: Option<Uuid> = None;
     for pair in raw_query.split('&') {
         let Some((key, value)) = pair.split_once('=') else {
@@ -560,7 +556,9 @@ fn extract_kiosk_allowlisted_event_pid(
             | (&Method::GET, "check-in-pack")
             | (&Method::POST, "check-ins/sync")
             | (&Method::GET, "check-ins/progress")
-    ) || (*method == Method::GET && tail == "badges" && has_valid_participation_id_query(query))
+    ) || (*method == Method::GET
+        && tail == "badges"
+        && has_valid_participation_id_query(query))
         || (*method == Method::POST
             && tail
                 .strip_prefix("check-in/participations/")

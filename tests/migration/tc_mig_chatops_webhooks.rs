@@ -98,10 +98,14 @@ async fn tc_mig_chatops_webhooks_constraints_cascade_and_roundtrip() {
         .await
         .expect("seed users");
 
-        db.execute_unprepared(
-            "INSERT INTO events (id, pid, title, description, starts_at, ends_at, location_type, venue_name, capacity, created_by, status, venue_capacity_limit) \
-             VALUES (10, gen_random_uuid(), 'Event X', 'Desc', now() + interval '2 days', now() + interval '3 days', 'in_person', 'Room A', 100, 1, 'published', 100)",
-        )
+        db.execute_unprepared(&crate::support::event_insert_sql(
+            1,
+            &[
+                ("id", "10"),
+                ("status", "'published'"),
+                ("published_at", "now() - interval '1 day'"),
+            ],
+        ))
         .await
         .expect("seed event");
 

@@ -124,7 +124,7 @@ async fn tc_mig_kiosk_mode_constraints_hard_delete_harden_and_roundtrip() {
 
         db.execute_unprepared(
             "INSERT INTO user_sessions (pid, user_id, token_hash, expires_at, max_expires_at, auth_method, kiosk_locked_event_id, kiosk_locked_at, kiosk_unlock_failed_attempts) \
-             VALUES (gen_random_uuid(), 1, 'kiosk_mig_session_hash_1', now() + interval '1 hour', now() + interval '7 days', 'password', 10, now(), 2)",
+             VALUES (gen_random_uuid(), 1, '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', now() + interval '1 hour', now() + interval '7 days', 'password', 10, now(), 2)",
         )
         .await
         .expect("insert locked user_sessions row");
@@ -207,7 +207,7 @@ async fn tc_mig_kiosk_mode_constraints_hard_delete_harden_and_roundtrip() {
         assert!(
             query_scalar_bool(
                 &db,
-                "SELECT EXISTS (SELECT 1 FROM user_sessions WHERE token_hash = 'kiosk_mig_session_hash_1' AND kiosk_locked_event_id IS NULL AND kiosk_locked_at IS NULL)"
+                "SELECT EXISTS (SELECT 1 FROM user_sessions WHERE token_hash = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' AND kiosk_locked_event_id IS NULL AND kiosk_locked_at IS NULL)"
             )
             .await,
             "f_hard_delete_event must unlock kiosk-locked sessions before deleting event"

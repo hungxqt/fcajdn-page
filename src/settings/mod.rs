@@ -481,7 +481,7 @@ impl AuthSettings {
     }
 }
 
-fn wipe_bytes(buf: &mut [u8]) {
+pub(crate) fn wipe_bytes(buf: &mut [u8]) {
     for b in buf {
         // SAFETY: `b` is a valid, aligned, mutable reference within `buf`.
         unsafe { std::ptr::write_volatile(b, 0) };

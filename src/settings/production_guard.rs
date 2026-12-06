@@ -8,11 +8,12 @@ use reqwest::Url;
 
 use super::{
     auth_session::{CookieSameSite, MIN_PRODUCTION_CSRF_SECRET_LEN},
+    decode_chatops_key_raw,
     http_rate_limit::MIN_PRODUCTION_RATE_LIMIT_KEY_SECRET_LEN,
     metrics::MIN_PRODUCTION_METRICS_SCRAPE_TOKEN_LEN,
     notifications::MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN,
     storage_assets::{parse_endpoint_host_port, parse_origin},
-    wipe_bytes, AppSettings, AuthSessionSettings, ChatopsKeyParseError, decode_chatops_key_raw,
+    wipe_bytes, AppSettings, AuthSessionSettings, ChatopsKeyParseError,
     DEV_CHATOPS_ENCRYPTION_KEY_PLACEHOLDER, DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER,
     GOOGLE_DISCOVERY_URL, GOOGLE_ISSUER_URL, MFA_KEY_BYTES, MIN_PRODUCTION_WEBHOOK_SECRET_LEN,
     TEST_CHATOPS_ENCRYPTION_KEY_PLACEHOLDER, TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER,
@@ -314,7 +315,8 @@ pub fn production_chatops_findings(settings: &AppSettings) -> Vec<&'static str> 
             }
             if let Ok(mut mfa_key) = settings.auth.mfa_encryption_key_bytes() {
                 if mfa_key == key {
-                    findings.push("CHATOPS_ENCRYPTION_KEY shares key material with MFA_ENCRYPTION_KEY");
+                    findings
+                        .push("CHATOPS_ENCRYPTION_KEY shares key material with MFA_ENCRYPTION_KEY");
                 }
                 wipe_bytes(&mut mfa_key);
             }
@@ -849,7 +851,7 @@ mod tests {
             vec!["CHATOPS_ENCRYPTION_KEY uses a known dev or test placeholder key"]
         );
 
-        settings.chatops.encryption_key = Secret::new(&"aa".repeat(32));
+        settings.chatops.encryption_key = Secret::new("aa".repeat(32));
         assert_eq!(
             production_chatops_findings(&settings),
             vec!["CHATOPS_ENCRYPTION_KEY uses a trivial repeated-byte key"]

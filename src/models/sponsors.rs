@@ -3,9 +3,7 @@
 use std::{cmp::Ordering, str::FromStr};
 
 use reqwest::Url;
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -412,10 +410,7 @@ pub fn normalize_public_https_url(
             "The URL must not exceed 500 characters.",
         ));
     }
-    if trimmed
-        .chars()
-        .any(|c| c.is_control() || c.is_whitespace())
-    {
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(AppError::validation(
             field,
             "invalid_url",
@@ -432,10 +427,7 @@ pub fn normalize_public_https_url(
         ));
     }
     let raw_authority = trimmed[8..].split(['/', '?', '#']).next().unwrap_or("");
-    if !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || raw_authority.contains('@')
-    {
+    if !parsed.username().is_empty() || parsed.password().is_some() || raw_authority.contains('@') {
         return Err(AppError::validation(
             field,
             "invalid_url",
@@ -538,10 +530,7 @@ pub fn cmp_community_partner(a: &Model, b: &Model) -> Ordering {
 ///
 /// # Errors
 /// Returns `DbErr` on database failures.
-pub async fn find_by_pid<C: ConnectionTrait>(
-    db: &C,
-    pid: Uuid,
-) -> Result<Option<Model>, AppError> {
+pub async fn find_by_pid<C: ConnectionTrait>(db: &C, pid: Uuid) -> Result<Option<Model>, AppError> {
     Ok(Entity::find().filter(Column::Pid.eq(pid)).one(db).await?)
 }
 
@@ -603,19 +592,16 @@ mod tests {
 
     #[test]
     fn enum_round_trips_and_tier_ranks() {
-        for (raw, status) in [("active", SponsorStatus::Active), ("archived", SponsorStatus::Archived)] {
+        for (raw, status) in [
+            ("active", SponsorStatus::Active),
+            ("archived", SponsorStatus::Archived),
+        ] {
             assert_eq!(SponsorStatus::from_str(raw).unwrap(), status);
             assert_eq!(status.as_str(), raw);
         }
         assert!(SponsorStatus::from_str("deleted").is_err());
 
-        let cp_order = [
-            "principal",
-            "community",
-            "venue",
-            "media",
-            "ecosystem",
-        ];
+        let cp_order = ["principal", "community", "venue", "media", "ecosystem"];
         for (idx, raw) in cp_order.iter().enumerate() {
             let tier = CommunityPartnerTier::from_str(raw).unwrap();
             assert_eq!(tier.as_str(), *raw);

@@ -218,6 +218,7 @@ ALTER TABLE admin_audit_logs
       'event_poll',
       'lab_checklist_template',
       'referral_code',
+      'prep_template',
       'sponsor'
     )
   ) NOT VALID,
@@ -235,6 +236,11 @@ ALTER TABLE admin_audit_logs
       'event.staff_assigned',
       'event.staff_revoked',
       'event.rsvp_reconfirmation_policy_updated',
+      'event.prep_template_applied',
+      'event.prep_task_created',
+      'event.prep_task_updated',
+      'event.prep_task_deleted',
+      'event.prep_tasks_reordered',
       'event.sponsors_updated',
       'lab_checklist.updated',
       'waitlist.promoted',
@@ -276,6 +282,10 @@ ALTER TABLE admin_audit_logs
       'referral_code.created',
       'referral_code.updated',
       'referral_code.deactivated',
+      'prep_template.created',
+      'prep_template.updated',
+      'prep_template.archived',
+      'prep_template.restored',
       'sponsor.created',
       'sponsor.updated',
       'sponsor.archived',
@@ -285,7 +295,7 @@ ALTER TABLE admin_audit_logs
   ) NOT VALID,
   ADD CONSTRAINT ck_admin_audit_logs_action_target_pair CHECK (
     (action IN ('user.role_changed', 'user.suspended', 'user.reactivated', 'user.verified_by_admin') AND target_type = 'user')
-    OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.deleted', 'event.finalized', 'event.staff_assigned', 'event.staff_revoked', 'event.rsvp_reconfirmation_policy_updated', 'event.sponsors_updated', 'lab_checklist.updated', 'participation_restriction.lifted', 'qa.moderated', 'venue_map.updated', 'check_in.recorded') AND target_type = 'event')
+    OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.deleted', 'event.finalized', 'event.staff_assigned', 'event.staff_revoked', 'event.rsvp_reconfirmation_policy_updated', 'event.prep_template_applied', 'event.prep_task_created', 'event.prep_task_updated', 'event.prep_task_deleted', 'event.prep_tasks_reordered', 'event.sponsors_updated', 'lab_checklist.updated', 'participation_restriction.lifted', 'qa.moderated', 'venue_map.updated', 'check_in.recorded') AND target_type = 'event')
     OR (action IN ('waitlist.promoted', 'attendee.manually_added', 'attendee.rejected', 'attendee.revoked', 'attendee.rsvp_auto_released') AND target_type = 'registration')
     OR (action IN ('speaker.rejected', 'speaker.revoked') AND target_type = 'speaker_submission')
     OR (action = 'policy.email_ownership_updated' AND target_type = 'policy')
@@ -296,6 +306,7 @@ ALTER TABLE admin_audit_logs
     OR (action IN ('poll.created', 'poll.updated', 'poll.opened', 'poll.closed', 'poll.answer_revealed', 'poll.archived') AND target_type = 'event_poll')
     OR (action IN ('lab_checklist_template.created', 'lab_checklist_template.updated', 'lab_checklist_template.archived') AND target_type = 'lab_checklist_template')
     OR (action IN ('referral_code.created', 'referral_code.updated', 'referral_code.deactivated') AND target_type = 'referral_code')
+    OR (action IN ('prep_template.created', 'prep_template.updated', 'prep_template.archived', 'prep_template.restored') AND target_type = 'prep_template')
     OR (action IN ('sponsor.created', 'sponsor.updated', 'sponsor.archived', 'sponsor.logo_updated', 'sponsor.logo_deleted') AND target_type = 'sponsor')
   ) NOT VALID;
 
@@ -451,6 +462,12 @@ BEGIN
     FROM public.referral_codes rc
    WHERE rc.event_id = p_event_id
    ORDER BY rc.id
+   FOR UPDATE;
+
+  PERFORM 1
+    FROM public.event_prep_tasks ept
+   WHERE ept.event_id = p_event_id
+   ORDER BY ept.id
    FOR UPDATE;
 
   PERFORM 1
@@ -625,6 +642,9 @@ BEGIN
   DELETE FROM public.event_lab_checklist_items
    WHERE event_id = p_event_id;
 
+  DELETE FROM public.event_prep_tasks
+   WHERE event_id = p_event_id;
+
   DELETE FROM public.event_sponsors
    WHERE event_id = p_event_id;
 
@@ -783,6 +803,12 @@ BEGIN
     FROM public.referral_codes rc
    WHERE rc.event_id = p_event_id
    ORDER BY rc.id
+   FOR UPDATE;
+
+  PERFORM 1
+    FROM public.event_prep_tasks ept
+   WHERE ept.event_id = p_event_id
+   ORDER BY ept.id
    FOR UPDATE;
 
   RETURN QUERY
@@ -951,10 +977,24 @@ BEGIN
   DELETE FROM public.event_lab_checklist_items
    WHERE event_id = p_event_id;
 
+  DELETE FROM public.event_prep_tasks
+   WHERE event_id = p_event_id;
+
   DELETE FROM public.events
    WHERE id = p_event_id;
 END;
 $$;
+
+DELETE FROM admin_audit_logs
+ WHERE target_type = 'sponsor'
+    OR action IN (
+      'event.sponsors_updated',
+      'sponsor.created',
+      'sponsor.updated',
+      'sponsor.archived',
+      'sponsor.logo_updated',
+      'sponsor.logo_deleted'
+    );
 
 ALTER TABLE admin_audit_logs
   DROP CONSTRAINT ck_admin_audit_logs_action,
@@ -975,7 +1015,8 @@ ALTER TABLE admin_audit_logs
       'lucky_draw',
       'event_poll',
       'lab_checklist_template',
-      'referral_code'
+      'referral_code',
+      'prep_template'
     )
   ) NOT VALID,
   ADD CONSTRAINT ck_admin_audit_logs_action CHECK (
@@ -992,6 +1033,11 @@ ALTER TABLE admin_audit_logs
       'event.staff_assigned',
       'event.staff_revoked',
       'event.rsvp_reconfirmation_policy_updated',
+      'event.prep_template_applied',
+      'event.prep_task_created',
+      'event.prep_task_updated',
+      'event.prep_task_deleted',
+      'event.prep_tasks_reordered',
       'lab_checklist.updated',
       'waitlist.promoted',
       'attendee.manually_added',
@@ -1031,12 +1077,16 @@ ALTER TABLE admin_audit_logs
       'lab_checklist_template.archived',
       'referral_code.created',
       'referral_code.updated',
-      'referral_code.deactivated'
+      'referral_code.deactivated',
+      'prep_template.created',
+      'prep_template.updated',
+      'prep_template.archived',
+      'prep_template.restored'
     )
   ) NOT VALID,
   ADD CONSTRAINT ck_admin_audit_logs_action_target_pair CHECK (
     (action IN ('user.role_changed', 'user.suspended', 'user.reactivated', 'user.verified_by_admin') AND target_type = 'user')
-    OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.deleted', 'event.finalized', 'event.staff_assigned', 'event.staff_revoked', 'event.rsvp_reconfirmation_policy_updated', 'lab_checklist.updated', 'participation_restriction.lifted', 'qa.moderated', 'venue_map.updated', 'check_in.recorded') AND target_type = 'event')
+    OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.deleted', 'event.finalized', 'event.staff_assigned', 'event.staff_revoked', 'event.rsvp_reconfirmation_policy_updated', 'event.prep_template_applied', 'event.prep_task_created', 'event.prep_task_updated', 'event.prep_task_deleted', 'event.prep_tasks_reordered', 'lab_checklist.updated', 'participation_restriction.lifted', 'qa.moderated', 'venue_map.updated', 'check_in.recorded') AND target_type = 'event')
     OR (action IN ('waitlist.promoted', 'attendee.manually_added', 'attendee.rejected', 'attendee.revoked', 'attendee.rsvp_auto_released') AND target_type = 'registration')
     OR (action IN ('speaker.rejected', 'speaker.revoked') AND target_type = 'speaker_submission')
     OR (action = 'policy.email_ownership_updated' AND target_type = 'policy')
@@ -1047,6 +1097,7 @@ ALTER TABLE admin_audit_logs
     OR (action IN ('poll.created', 'poll.updated', 'poll.opened', 'poll.closed', 'poll.answer_revealed', 'poll.archived') AND target_type = 'event_poll')
     OR (action IN ('lab_checklist_template.created', 'lab_checklist_template.updated', 'lab_checklist_template.archived') AND target_type = 'lab_checklist_template')
     OR (action IN ('referral_code.created', 'referral_code.updated', 'referral_code.deactivated') AND target_type = 'referral_code')
+    OR (action IN ('prep_template.created', 'prep_template.updated', 'prep_template.archived', 'prep_template.restored') AND target_type = 'prep_template')
   ) NOT VALID;
 
 ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_target_type;

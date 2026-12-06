@@ -22,7 +22,7 @@ use crate::{
     errors::{db_constraint, AppError},
     extractors::listing::{parse_vn_search_patterns, PageParams},
     models::{
-        admin_audit_logs::{record_in_tx, AuditPayload, AuditTargetType},
+        admin_audit_logs::{AuditPayload, Model as AdminAuditLog},
         event_sponsors::{self, ResolvedEventSponsorRow},
         events::{self, EventStatus},
         sponsor_logos,
@@ -355,7 +355,7 @@ pub async fn list_catalog(
             Some(AccessMode::ReadOnly),
         )
         .await?;
-    let page_res = fetch_page(&tx, select, filter.page).await?;
+    let page_res = fetch_page(&tx, select, &filter.page).await?;
     let sponsor_ids: Vec<i64> = page_res.page.iter().map(|s| s.id).collect();
     let logos = sponsor_logos::find_active_map_for_sponsors(&tx, &sponsor_ids).await?;
     let counts = event_sponsors::count_events_by_sponsor(&tx, &sponsor_ids).await?;
@@ -480,10 +480,9 @@ pub async fn create_sponsor(
         AppError::from(err)
     })?;
 
-    record_in_tx(
+    AdminAuditLog::record_in_tx(
         &tx,
         actor.id,
-        AuditTargetType::Sponsor,
         model.pid,
         AuditPayload::SponsorCreated {
             sponsor_id: model.pid,
@@ -613,7 +612,9 @@ pub async fn update_sponsor(
             ));
         }
         (true, Some(Some(t))) => parse_optional_community_tier(true, Some(t))?,
-        (true, None) => parse_optional_community_tier(true, current.community_partner_tier.as_deref())?,
+        (true, None) => {
+            parse_optional_community_tier(true, current.community_partner_tier.as_deref())?
+        }
     };
     let final_cp_order = next_cp_order.unwrap_or(current.community_display_order);
 
@@ -646,21 +647,22 @@ pub async fn update_sponsor(
         AppError::from(err)
     })?;
 
-    let payload = if current_status == SponsorStatus::Active && target_status == SponsorStatus::Archived {
-        AuditPayload::SponsorArchived {
-            sponsor_id: updated.pid,
-            name: updated.name.clone(),
-        }
-    } else {
-        AuditPayload::SponsorUpdated {
-            sponsor_id: updated.pid,
-            name: updated.name.clone(),
-            status: updated.status.clone(),
-            is_community_partner: updated.is_community_partner,
-        }
-    };
+    let payload =
+        if current_status == SponsorStatus::Active && target_status == SponsorStatus::Archived {
+            AuditPayload::SponsorArchived {
+                sponsor_id: updated.pid,
+                name: updated.name.clone(),
+            }
+        } else {
+            AuditPayload::SponsorUpdated {
+                sponsor_id: updated.pid,
+                name: updated.name.clone(),
+                status: updated.status.clone(),
+                is_community_partner: updated.is_community_partner,
+            }
+        };
 
-    record_in_tx(&tx, actor.id, AuditTargetType::Sponsor, updated.pid, payload).await?;
+    AdminAuditLog::record_in_tx(&tx, actor.id, updated.pid, payload).await?;
 
     let active_logo = sponsor_logos::find_active_for_sponsor(&tx, updated.id).await?;
     let counts = event_sponsors::count_events_by_sponsor(&tx, &[updated.id]).await?;
@@ -721,7 +723,8 @@ pub async fn attach_event_sponsor(
     let ev_uuid = Uuid::parse_str(event_pid.trim()).map_err(|_| AppError::NotFound)?;
 
     let tier = EventSponsorTier::from_str(input.tier.trim())?;
-    let display_order = validate_display_order("display_order", input.display_order.unwrap_or(100))?;
+    let display_order =
+        validate_display_order("display_order", input.display_order.unwrap_or(100))?;
     let is_visible = input.is_visible.unwrap_or(true);
     let custom_note = normalize_custom_note(input.custom_note)?;
     let override_promo_url =
@@ -796,10 +799,9 @@ pub async fn attach_event_sponsor(
         AppError::from(err)
     })?;
 
-    record_in_tx(
+    AdminAuditLog::record_in_tx(
         &tx,
         actor.id,
-        AuditTargetType::Event,
         event.pid,
         AuditPayload::EventSponsorsUpdated {
             event_pid: event.pid,
@@ -914,10 +916,9 @@ pub async fn update_event_sponsor(
     am.updated_at = Set(now.into());
     let updated = am.update(&tx).await?;
 
-    record_in_tx(
+    AdminAuditLog::record_in_tx(
         &tx,
         actor.id,
-        AuditTargetType::Event,
         event.pid,
         AuditPayload::EventSponsorsUpdated {
             event_pid: event.pid,
@@ -1015,10 +1016,9 @@ pub async fn reorder_event_sponsors(
         }
     }
 
-    record_in_tx(
+    AdminAuditLog::record_in_tx(
         &tx,
         actor.id,
-        AuditTargetType::Event,
         event.pid,
         AuditPayload::EventSponsorsUpdated {
             event_pid: event.pid,
@@ -1071,10 +1071,9 @@ pub async fn detach_event_sponsor(
         .exec(&tx)
         .await?;
 
-    record_in_tx(
+    AdminAuditLog::record_in_tx(
         &tx,
         actor.id,
-        AuditTargetType::Event,
         event.pid,
         AuditPayload::EventSponsorsUpdated {
             event_pid: event.pid,
@@ -1148,10 +1147,9 @@ pub async fn clone_active_event_sponsors_in_tx(
     }
 
     if copied > 0 {
-        record_in_tx(
+        AdminAuditLog::record_in_tx(
             tx,
             actor_id,
-            AuditTargetType::Event,
             target_event_pid,
             AuditPayload::EventSponsorsUpdated {
                 event_pid: target_event_pid,

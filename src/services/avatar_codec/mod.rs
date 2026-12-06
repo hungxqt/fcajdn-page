@@ -226,8 +226,7 @@ impl ImageDecodeSpec {
             output_max_height: settings.output_max_dimension,
             decode_memory_bytes: settings.decode_memory_bytes,
             max_output_bytes: usize::try_from(settings.max_size_bytes).unwrap_or(0),
-            dimensions_error_message:
-                "Sponsor logos must be between 32×32 and 4,096×4,096 pixels.",
+            dimensions_error_message: "Sponsor logos must be between 32×32 and 4,096×4,096 pixels.",
         }
     }
 }

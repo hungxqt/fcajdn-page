@@ -110,9 +110,12 @@ async fn create_sponsor(
     RequireAdmin(admin): RequireAdmin,
     ValidJson(params): ValidJson<CreateSponsorRequest>,
 ) -> Result<Response> {
-    if let Some(resp) =
-        http_rate_limit::check_user_scope(&ctx, admin.actor.id, RateLimitScope::AdminSponsorMutation)
-            .await?
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        admin.actor.id,
+        RateLimitScope::AdminSponsorMutation,
+    )
+    .await?
     {
         return Ok(resp);
     }
@@ -126,7 +129,7 @@ async fn create_sponsor(
             website_url: params.website_url,
             promo_url: params.promo_url,
             promo_label: params.promo_label,
-            is_community_partner: params.is_community_partner,
+            is_community_partner: params.is_community_partner.unwrap_or(false),
             community_partner_tier: params.community_partner_tier,
             community_display_order: params.community_display_order,
         },
@@ -146,8 +149,7 @@ async fn get_sponsor(
     RequireAdmin(admin): RequireAdmin,
     Path(sponsor_id): Path<String>,
 ) -> Result<Response> {
-    let sponsor_pid =
-        Uuid::parse_str(sponsor_id.trim()).map_err(|_| AppError::SponsorNotFound)?;
+    let sponsor_pid = Uuid::parse_str(sponsor_id.trim()).map_err(|_| AppError::SponsorNotFound)?;
     let detail = sponsors::get_admin_detail(&ctx, &admin.actor, sponsor_pid).await?;
     let etag = format_logo_version_etag(detail.sponsor.logo_version);
     let view = AdminSponsorView::try_from_hydrated(&detail)?;
@@ -162,14 +164,16 @@ async fn update_sponsor(
     Path(sponsor_id): Path<String>,
     ValidJson(params): ValidJson<UpdateSponsorRequest>,
 ) -> Result<Response> {
-    if let Some(resp) =
-        http_rate_limit::check_user_scope(&ctx, admin.actor.id, RateLimitScope::AdminSponsorMutation)
-            .await?
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        admin.actor.id,
+        RateLimitScope::AdminSponsorMutation,
+    )
+    .await?
     {
         return Ok(resp);
     }
-    let sponsor_pid =
-        Uuid::parse_str(sponsor_id.trim()).map_err(|_| AppError::SponsorNotFound)?;
+    let sponsor_pid = Uuid::parse_str(sponsor_id.trim()).map_err(|_| AppError::SponsorNotFound)?;
     let updated = sponsors::update_sponsor(
         &ctx,
         &admin.actor,
@@ -209,8 +213,7 @@ async fn upload_logo(
     {
         return Ok(resp);
     }
-    let sponsor_pid =
-        Uuid::parse_str(sponsor_id.trim()).map_err(|_| AppError::SponsorNotFound)?;
+    let sponsor_pid = Uuid::parse_str(sponsor_id.trim()).map_err(|_| AppError::SponsorNotFound)?;
     let if_match = headers.get(header::IF_MATCH).and_then(|v| v.to_str().ok());
 
     let (sponsor, active_logo) = sponsor_logos::upload_logo(
@@ -244,14 +247,16 @@ async fn delete_logo(
     headers: HeaderMap,
     _body_limit: EnforceGlobalBodyLimit,
 ) -> Result<Response> {
-    if let Some(resp) =
-        http_rate_limit::check_user_scope(&ctx, admin.actor.id, RateLimitScope::AdminSponsorMutation)
-            .await?
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        admin.actor.id,
+        RateLimitScope::AdminSponsorMutation,
+    )
+    .await?
     {
         return Ok(resp);
     }
-    let sponsor_pid =
-        Uuid::parse_str(sponsor_id.trim()).map_err(|_| AppError::SponsorNotFound)?;
+    let sponsor_pid = Uuid::parse_str(sponsor_id.trim()).map_err(|_| AppError::SponsorNotFound)?;
     let if_match = headers.get(header::IF_MATCH).and_then(|v| v.to_str().ok());
 
     let sponsor = sponsor_logos::delete_logo(
@@ -302,9 +307,12 @@ async fn attach_event_sponsor(
     Path(event_id): Path<String>,
     ValidJson(params): ValidJson<AttachEventSponsorRequest>,
 ) -> Result<Response> {
-    if let Some(resp) =
-        http_rate_limit::check_user_scope(&ctx, staff.actor.id, RateLimitScope::AdminSponsorMutation)
-            .await?
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        staff.actor.id,
+        RateLimitScope::AdminSponsorMutation,
+    )
+    .await?
     {
         return Ok(resp);
     }
@@ -336,14 +344,17 @@ async fn update_event_sponsor(
     Path((event_id, attachment_id)): Path<(String, String)>,
     ValidJson(params): ValidJson<UpdateEventSponsorRequest>,
 ) -> Result<Response> {
-    if let Some(resp) =
-        http_rate_limit::check_user_scope(&ctx, staff.actor.id, RateLimitScope::AdminSponsorMutation)
-            .await?
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        staff.actor.id,
+        RateLimitScope::AdminSponsorMutation,
+    )
+    .await?
     {
         return Ok(resp);
     }
-    let attachment_pid = Uuid::parse_str(attachment_id.trim())
-        .map_err(|_| AppError::EventSponsorNotFound)?;
+    let attachment_pid =
+        Uuid::parse_str(attachment_id.trim()).map_err(|_| AppError::EventSponsorNotFound)?;
     let row = sponsors::update_event_sponsor(
         &ctx,
         &staff.actor,
@@ -372,9 +383,12 @@ async fn reorder_event_sponsors(
     Path(event_id): Path<String>,
     ValidJson(params): ValidJson<ReorderEventSponsorsRequest>,
 ) -> Result<Response> {
-    if let Some(resp) =
-        http_rate_limit::check_user_scope(&ctx, staff.actor.id, RateLimitScope::AdminSponsorMutation)
-            .await?
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        staff.actor.id,
+        RateLimitScope::AdminSponsorMutation,
+    )
+    .await?
     {
         return Ok(resp);
     }
@@ -413,14 +427,17 @@ async fn detach_event_sponsor(
     Path((event_id, attachment_id)): Path<(String, String)>,
     _body_limit: EnforceGlobalBodyLimit,
 ) -> Result<Response> {
-    if let Some(resp) =
-        http_rate_limit::check_user_scope(&ctx, staff.actor.id, RateLimitScope::AdminSponsorMutation)
-            .await?
+    if let Some(resp) = http_rate_limit::check_user_scope(
+        &ctx,
+        staff.actor.id,
+        RateLimitScope::AdminSponsorMutation,
+    )
+    .await?
     {
         return Ok(resp);
     }
-    let attachment_pid = Uuid::parse_str(attachment_id.trim())
-        .map_err(|_| AppError::EventSponsorNotFound)?;
+    let attachment_pid =
+        Uuid::parse_str(attachment_id.trim()).map_err(|_| AppError::EventSponsorNotFound)?;
     sponsors::detach_event_sponsor(
         &ctx,
         &staff.actor,
@@ -462,8 +479,7 @@ pub fn routes(ctx: &AppContext) -> Routes {
         .add("/sponsors/{sponsor_id}/logo", logo_upload_route)
         .add(
             "/sponsors/{sponsor_id}/logo",
-            axum::routing::delete(delete_logo)
-                .layer(axum::middleware::map_response(with_no_store)),
+            axum::routing::delete(delete_logo).layer(axum::middleware::map_response(with_no_store)),
         )
         .add(
             "/events/{event_id}/sponsors",

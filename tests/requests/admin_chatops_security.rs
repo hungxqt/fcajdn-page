@@ -19,7 +19,7 @@ use event_platform::{
     },
     settings::{AppSettings, BucketRule, Secret},
 };
-use loco_rs::testing::prelude::*;
+use loco_rs::{testing::prelude::*, TestServer};
 use reqwest::Url;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde_json::{json, Value};
@@ -51,6 +51,7 @@ fn json_body(text: &str) -> Value {
 
 struct ScriptedMockServer {
     base_url: Url,
+    #[allow(dead_code)]
     captured_requests: Arc<Mutex<Vec<String>>>,
     shutdown: Option<oneshot::Sender<()>>,
 }
@@ -63,7 +64,7 @@ impl Drop for ScriptedMockServer {
     }
 }
 
-async fn start_scripted_server(raw_http_response: &'static str) -> ScriptedMockServer {
+async fn start_scripted_server(raw_http_response: &str) -> ScriptedMockServer {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind loopback mock listener");
@@ -71,6 +72,7 @@ async fn start_scripted_server(raw_http_response: &'static str) -> ScriptedMockS
     let base_url = Url::parse(&format!("http://{addr}")).expect("mock url");
     let captured_requests = Arc::new(Mutex::new(Vec::new()));
     let captured_clone = Arc::clone(&captured_requests);
+    let resp_bytes: Arc<[u8]> = raw_http_response.as_bytes().into();
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
 
     tokio::spawn(async move {
@@ -80,12 +82,13 @@ async fn start_scripted_server(raw_http_response: &'static str) -> ScriptedMockS
                 accepted = listener.accept() => {
                     let Ok((mut sock, _)) = accepted else { break };
                     let cap = Arc::clone(&captured_clone);
+                    let resp = Arc::clone(&resp_bytes);
                     tokio::spawn(async move {
                         let mut buf = [0u8; 8192];
                         let n = sock.read(&mut buf).await.unwrap_or(0);
                         let req_text = String::from_utf8_lossy(&buf[..n]).into_owned();
                         cap.lock().expect("mock cap").push(req_text);
-                        let _ = sock.write_all(raw_http_response.as_bytes()).await;
+                        let _ = sock.write_all(&resp).await;
                         let _ = sock.shutdown().await;
                     });
                 }
@@ -137,7 +140,14 @@ async fn rbac_enforces_active_admin_only_for_all_chatops_routes() {
         let check_in_session = login(&request, &check_in.email, TEST_PASSWORD).await;
 
         let event_pid = insert_event(&ctx, admin.id, "published", &[]).await;
-        assign_event_staff(&request, &admin_session, &event_pid, co_org.pid, "co_organizer").await;
+        assign_event_staff(
+            &request,
+            &admin_session,
+            &event_pid,
+            co_org.pid,
+            "co_organizer",
+        )
+        .await;
         assign_event_staff(
             &request,
             &admin_session,
@@ -165,11 +175,17 @@ async fn rbac_enforces_active_admin_only_for_all_chatops_routes() {
 
         // Anonymous calls rejected with 401.
         assert_eq!(
-            request.get("/api/v1/admin/chatops/endpoints").await.status_code(),
+            request
+                .get("/api/v1/admin/chatops/endpoints")
+                .await
+                .status_code(),
             401
         );
         assert_eq!(
-            request.get("/api/v1/admin/chatops/deliveries").await.status_code(),
+            request
+                .get("/api/v1/admin/chatops/deliveries")
+                .await
+                .status_code(),
             401
         );
 
@@ -412,11 +428,12 @@ async fn telegram_token_redacted_from_logs_and_redirect_ssrf_blocked() {
 
         // 2. Echoed Telegram token error body and logs never contain raw bot token!
         let leaking_url = build_telegram_send_url(VALID_TG_TOKEN).unwrap();
-        let error_mock = start_scripted_server(&format!(
-            "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\nNot Found at {leaking_url}",
-            format!("Not Found at {leaking_url}").len()
-        ))
-        .await;
+        let err_payload = format!("Not Found at {leaking_url}");
+        let err_http = format!(
+            "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{err_payload}",
+            err_payload.len()
+        );
+        let error_mock = start_scripted_server(&err_http).await;
         ctx.shared_store.insert(Arc::new(ChatopsTestEndpointOverride {
             base_url: error_mock.base_url.clone(),
         }));
@@ -578,7 +595,9 @@ async fn rate_limit_endpoint_cap_disabled_ping_and_missing_key_guards() {
         assert_eq!(json_body(&limited.text())["error"], "rate_limited");
 
         // Missing encryption key yields 503 chatops_encryption_not_configured.
+        execute(&ctx, "DELETE FROM http_rate_limits", vec![]).await;
         let mut no_key = custom;
+        no_key.http_rate_limit.chatops_test_ping = BucketRule::new(50, 50);
         no_key.chatops.encryption_key = Secret::default();
         ctx.shared_store.insert(Arc::new(no_key));
         let unconfigured = request

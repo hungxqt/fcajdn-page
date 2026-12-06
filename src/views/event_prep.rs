@@ -183,7 +183,7 @@ pub struct ApplyPrepTemplateRequest {
     pub template_id: Uuid,
     #[ts(optional)]
     #[serde(default)]
-    pub allow_duplicate: bool,
+    pub allow_duplicate: Option<bool>,
 }
 
 /// Request payload for `POST /api/v1/admin/events/{event_id}/prep-tasks`.

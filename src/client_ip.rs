@@ -66,9 +66,7 @@ pub fn middleware_stack(ctx: &AppContext) -> Vec<Box<dyn MiddlewareLayer>> {
     );
     stack.insert_before(
         "csrf_protection",
-        Box::new(crate::middleware::auth_security::KioskSessionLockLayer::new(
-            ctx,
-        )),
+        Box::new(crate::middleware::auth_security::KioskSessionLockLayer::new(ctx)),
     );
     stack.insert_before("remote_ip", Box::new(ClientIpLog));
     // SEC-06: same slot and switch as Loco's `logger`, but the span has no query string and no UA.

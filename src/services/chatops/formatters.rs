@@ -81,12 +81,10 @@ pub fn sanitize_alert_text(raw: &str, max_chars: usize) -> String {
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let collapsed: String = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut count = 0usize;
-    for (idx, _) in collapsed.char_indices() {
+    for (count, (idx, _)) in collapsed.char_indices().enumerate() {
         if count == max_chars {
             return format!("{}…", &collapsed[..idx]);
         }
-        count += 1;
     }
     collapsed
 }

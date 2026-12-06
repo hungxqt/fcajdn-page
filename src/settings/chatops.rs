@@ -299,8 +299,10 @@ mod tests {
 
     #[test]
     fn supports_64_hex_and_32_byte_base64_keys() {
-        let mut s = ChatopsSettings::default();
-        s.encryption_key = Secret::new(DEV_CHATOPS_ENCRYPTION_KEY_PLACEHOLDER);
+        let mut s = ChatopsSettings {
+            encryption_key: Secret::new(DEV_CHATOPS_ENCRYPTION_KEY_PLACEHOLDER),
+            ..Default::default()
+        };
         let hex_key = s.encryption_key_bytes().expect("64-hex key should decode");
         assert_eq!(hex_key[0], 0x11);
         assert_eq!(hex_key[31], 0xff);

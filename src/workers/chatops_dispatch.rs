@@ -6,18 +6,19 @@
 //!   Loco queue retries remain disabled (`max_retries() == 0`).
 //! - Webhook URLs and Telegram bot tokens are decrypted solely inside this worker and never logged.
 
-use std::{sync::Arc, time::{Duration, Instant}};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use async_trait::async_trait;
 use loco_rs::{app::AppContext, bgworker::BackgroundWorker, Error, Result};
+use sea_orm::EntityTrait;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    models::{
-        chatops_deliveries,
-        chatops_endpoints,
-    },
+    models::{chatops_deliveries, chatops_endpoints},
     services::{
         chatops::{
             crypto::{open_secret, ChatopsEncryptionKey},
@@ -150,14 +151,10 @@ pub async fn dispatch_delivery_once(ctx: &AppContext, delivery_id: i64) -> Resul
     }
 
     let lease_token = Uuid::new_v4();
-    let Some(claimed) = chatops_deliveries::claim(
-        db,
-        delivery_id,
-        lease_token,
-        settings.chatops.lease_seconds,
-    )
-    .await
-    .map_err(|e| Error::Message(format!("chatops claim failed: {e}")))?
+    let Some(claimed) =
+        chatops_deliveries::claim(db, delivery_id, lease_token, settings.chatops.lease_seconds)
+            .await
+            .map_err(|e| Error::Message(format!("chatops claim failed: {e}")))?
     else {
         return Ok("noop_not_claimable");
     };
@@ -188,7 +185,8 @@ pub async fn dispatch_delivery_once(ctx: &AppContext, delivery_id: i64) -> Resul
         return Ok("failed");
     };
 
-    let Ok(alert) = serde_json::from_value::<ChatopsAlertPayload>(claimed.payload_json.clone()) else {
+    let Ok(alert) = serde_json::from_value::<ChatopsAlertPayload>(claimed.payload_json.clone())
+    else {
         let _ = chatops_deliveries::mark_permanent_failure(
             db,
             claimed.id,
@@ -257,7 +255,7 @@ pub async fn dispatch_delivery_once(ctx: &AppContext, delivery_id: i64) -> Resul
         &provider_payload,
         connect_timeout,
         request_timeout,
-        test_override.as_deref(),
+        test_override.as_ref(),
     )
     .await;
 

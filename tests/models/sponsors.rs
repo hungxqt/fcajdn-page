@@ -28,7 +28,10 @@ use crate::support::{create_admin, insert_event, row as event_row};
 
 #[test]
 fn sponsor_name_folding_url_guard_and_if_match_parsing() {
-    assert_eq!(normalize_sponsor_name("  VNG Cloud  ").unwrap(), "VNG Cloud");
+    assert_eq!(
+        normalize_sponsor_name("  VNG Cloud  ").unwrap(),
+        "VNG Cloud"
+    );
     assert!(normalize_sponsor_name("A").is_err());
     assert!(normalize_sponsor_name("Line1\nLine2").is_err());
 
@@ -57,7 +60,9 @@ fn sponsor_name_folding_url_guard_and_if_match_parsing() {
     }
 
     assert!(validate_promo_pair(None, Some("Claim"), "promo_label").is_err());
-    assert!(validate_promo_pair(Some("https://aws.amazon.com"), Some("Claim"), "promo_label").is_ok());
+    assert!(
+        validate_promo_pair(Some("https://aws.amazon.com"), Some("Claim"), "promo_label").is_ok()
+    );
 
     assert_eq!(parse_if_match_logo_version(Some("\"v0\"")).unwrap(), 0);
     assert_eq!(parse_if_match_logo_version(Some("\"v42\"")).unwrap(), 42);
@@ -74,17 +79,15 @@ fn sponsor_name_folding_url_guard_and_if_match_parsing() {
         Err(AppError::InvalidRequest(_))
     ));
 
-    assert_eq!(CommunityPartnerTier::from_str("principal").unwrap().rank(), 0);
+    assert_eq!(
+        CommunityPartnerTier::from_str("principal").unwrap().rank(),
+        0
+    );
     assert_eq!(EventSponsorTier::from_str("platinum").unwrap().rank(), 0);
     assert_eq!(EventSponsorTier::from_str("media").unwrap().rank(), 6);
 }
 
-fn dummy_row(
-    id: i64,
-    tier: &str,
-    display_order: i32,
-    name: &str,
-) -> ResolvedEventSponsorRow {
+fn dummy_row(id: i64, tier: &str, display_order: i32, name: &str) -> ResolvedEventSponsorRow {
     let now = Utc::now().fixed_offset();
     ResolvedEventSponsorRow {
         attachment: event_sponsors::Model {
@@ -131,7 +134,7 @@ fn dummy_row(
 
 #[test]
 fn canonical_event_sponsor_sort_respects_tier_order_and_name() {
-    let mut rows = vec![
+    let mut rows = [
         dummy_row(1, "media", 0, "Media Org"),
         dummy_row(2, "gold", 2, "Beta Corp"),
         dummy_row(3, "gold", 2, "Alpha Corp"),
@@ -151,7 +154,13 @@ async fn event_sponsor_loader_filters_visibility_and_batches_counts() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
     let admin = create_admin(ctx, "model-sponsor-admin@example.test").await;
-    let ev_pid = insert_event(ctx, admin.id, "published", &[("title", "'Sponsor Model Event'")]).await;
+    let ev_pid = insert_event(
+        ctx,
+        admin.id,
+        "published",
+        &[("title", "'Sponsor Model Event'")],
+    )
+    .await;
     let ev = event_row(ctx, &ev_pid).await;
     let now = Utc::now().fixed_offset();
 
@@ -257,7 +266,9 @@ async fn event_sponsor_loader_filters_visibility_and_batches_counts() {
         Some("Event Perk")
     );
 
-    let counts = count_events_by_sponsor(&ctx.db, &[s1.id, s2.id]).await.unwrap();
+    let counts = count_events_by_sponsor(&ctx.db, &[s1.id, s2.id])
+        .await
+        .unwrap();
     assert_eq!(counts.get(&s1.id).copied(), Some(1));
     assert_eq!(counts.get(&s2.id).copied(), Some(1));
 }

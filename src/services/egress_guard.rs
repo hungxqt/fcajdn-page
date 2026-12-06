@@ -233,7 +233,11 @@ pub fn validate_resolved_addrs(addrs: &[SocketAddr]) -> Result<Vec<SocketAddr>, 
 /// Returns [`EgressGuardError`] if the token format is invalid.
 pub fn validate_telegram_bot_token(raw_token: &str) -> Result<String, EgressGuardError> {
     let token = raw_token.trim();
-    if token.is_empty() || token.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control()) {
+    if token.is_empty()
+        || token
+            .bytes()
+            .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+    {
         return Err(EgressGuardError::blocked(
             "egress_blocked",
             "Telegram bot token contains invalid whitespace",
@@ -263,10 +267,15 @@ pub fn build_telegram_send_url(raw_token: &str) -> Result<Url, EgressGuardError>
 ///
 /// # Errors
 /// Returns [`EgressGuardError`] without revealing secret path components.
-pub fn validate_provider_url(provider: EgressProvider, raw_url: &str) -> Result<Url, EgressGuardError> {
+pub fn validate_provider_url(
+    provider: EgressProvider,
+    raw_url: &str,
+) -> Result<Url, EgressGuardError> {
     let trimmed = raw_url.trim();
     if trimmed.is_empty()
-        || trimmed.bytes().any(|b| b.is_ascii_control() || b == b'\\' || b == b' ')
+        || trimmed
+            .bytes()
+            .any(|b| b.is_ascii_control() || b == b'\\' || b == b' ')
     {
         return Err(EgressGuardError::blocked(
             "egress_blocked",
@@ -285,9 +294,7 @@ pub fn validate_provider_url(provider: EgressProvider, raw_url: &str) -> Result<
         ));
     }
 
-    if url.port_or_known_default() != Some(443)
-        || matches!(url.port(), Some(port) if port != 443)
-    {
+    if url.port_or_known_default() != Some(443) || matches!(url.port(), Some(port) if port != 443) {
         return Err(EgressGuardError::blocked(
             "egress_blocked",
             "Only HTTPS port 443 is permitted",
@@ -295,10 +302,9 @@ pub fn validate_provider_url(provider: EgressProvider, raw_url: &str) -> Result<
     }
 
     // Check both parsed userinfo and raw authority `@` so `https://@discord.com/...` is blocked.
-    let authority = url
-        .as_str()
-        .strip_prefix("https://")
-        .and_then(|rest| rest.split('/').next())
+    let authority = trimmed
+        .split_once("://")
+        .map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(""))
         .unwrap_or("");
     if !url.username().is_empty() || url.password().is_some() || authority.contains('@') {
         return Err(EgressGuardError::blocked(
@@ -351,7 +357,9 @@ pub fn validate_provider_url(provider: EgressProvider, raw_url: &str) -> Result<
                 && is_valid_discord_path(path)
         }
         EgressProvider::Slack => host_lower == "hooks.slack.com" && is_valid_slack_path(path),
-        EgressProvider::Telegram => host_lower == "api.telegram.org" && is_valid_telegram_path(path),
+        EgressProvider::Telegram => {
+            host_lower == "api.telegram.org" && is_valid_telegram_path(path)
+        }
     };
     if !valid_target {
         return Err(EgressGuardError::blocked(
@@ -395,9 +403,11 @@ fn is_valid_slack_path(path: &str) -> bool {
         return false;
     };
     (8..=20).contains(&t.len())
-        && t.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        && t.bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
         && (8..=20).contains(&b.len())
-        && b.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        && b.bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
         && (20..=64).contains(&secret.len())
         && secret.bytes().all(|c| c.is_ascii_alphanumeric())
 }
@@ -657,7 +667,9 @@ fn scrub_prefixed_tokens(input: &str, prefix: &str) -> String {
             continue;
         }
         let end = after
-            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')' | ',' | ';'))
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')' | ',' | ';')
+            })
             .unwrap_or(after.len());
         out.push_str(REDACTED_MARKER);
         rest = &after[end..];
@@ -667,12 +679,10 @@ fn scrub_prefixed_tokens(input: &str, prefix: &str) -> String {
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {
-    let mut count = 0usize;
-    for (idx, _) in s.char_indices() {
+    for (count, (idx, _)) in s.char_indices().enumerate() {
         if count == max_chars {
             return s[..idx].to_string();
         }
-        count += 1;
     }
     s.to_string()
 }
@@ -826,7 +836,10 @@ mod tests {
         );
         let redacted = redact_sensitive_substrings(&raw, &[VALID_TELEGRAM_TOKEN, VALID_SLACK]);
         assert!(!redacted.contains(VALID_TELEGRAM_TOKEN), "{redacted}");
-        assert!(!redacted.contains("AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"), "{redacted}");
+        assert!(
+            !redacted.contains("AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"),
+            "{redacted}"
+        );
         assert!(!redacted.contains("secretTokenValue"), "{redacted}");
         assert!(redacted.contains("[REDACTED]"), "{redacted}");
         assert!(redacted.chars().count() <= MAX_ERROR_SUMMARY_CHARS);

@@ -159,6 +159,15 @@ async fn badges_export_role_precedence_filtering_staff_without_ticket_and_volunt
                 .status_code(),
             201
         );
+        assert_eq!(
+            request
+                .post(&format!("/api/v1/admin/events/{ev_pid}/staff"))
+                .with_session(&admin_sess)
+                .json(&json!({ "email": dual_spk_att.email, "staff_role": "co_organizer" }))
+                .await
+                .status_code(),
+            201
+        );
 
         // Admit att_only to verify checked_in filtering.
         assert_eq!(
@@ -192,14 +201,15 @@ async fn badges_export_role_precedence_filtering_staff_without_ticket_and_volunt
             200
         );
 
-        // 3. Batch export deduplicates dual-role speaker+attendee to ONE primary Speaker badge with secondary_role = attendee.
+        // 3. Batch export deduplicates dual-role speaker+staff to ONE primary Speaker badge with secondary_role = staff.
         let batch = request
             .get(&format!("/api/v1/admin/events/{ev_pid}/badges"))
             .with_session(&admin_sess)
             .await;
         assert_eq!(batch.status_code(), 200, "{}", batch.text());
+        let cache_control = batch.maybe_header("cache-control");
         assert_eq!(
-            batch.maybe_header("cache-control").and_then(|v| v.to_str().ok()),
+            cache_control.as_ref().and_then(|v| v.to_str().ok()),
             Some("no-store")
         );
         let body = json_body(&batch.text());
@@ -209,7 +219,7 @@ async fn badges_export_role_precedence_filtering_staff_without_ticket_and_volunt
         let dual_uid = dual_spk_att.pid.to_string();
         let dual_badge = rows.iter().find(|r| r["user_id"] == dual_uid).unwrap();
         assert_eq!(dual_badge["role"], "speaker");
-        assert_eq!(dual_badge["secondary_role"], "attendee");
+        assert_eq!(dual_badge["secondary_role"], "staff");
         assert_eq!(dual_badge["affiliation"], "Principal Architect · AcmeCloud");
         assert!(dual_badge["qr_payload"].as_str().unwrap().starts_with("EH1:"));
 

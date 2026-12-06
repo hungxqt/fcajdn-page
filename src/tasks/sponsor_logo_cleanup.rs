@@ -115,7 +115,11 @@ async fn retire_expired_pending_batch(db: &DatabaseConnection) -> Result<u64, Ap
     Ok(expired_count)
 }
 
-async fn mark_purged(db: &DatabaseConnection, logo_id: i64, sponsor_id: i64) -> Result<(), AppError> {
+async fn mark_purged(
+    db: &DatabaseConnection,
+    logo_id: i64,
+    sponsor_id: i64,
+) -> Result<(), AppError> {
     let tx = begin_locking_tx(db).await?;
     let _ = sponsors::Entity::find_by_id(sponsor_id)
         .lock_exclusive()
@@ -183,10 +187,13 @@ pub async fn run_cleanup(ctx: &AppContext) -> Result<SponsorLogoCleanupSummary, 
         return Ok(summary);
     }
 
-    let storage = resolve_cleanup_storage(ctx)
-        .map_err(|e| AppError::ServiceUnavailable(format!("sponsor logo storage init failed: {e}")))?;
+    let storage = resolve_cleanup_storage(ctx).map_err(|e| {
+        AppError::ServiceUnavailable(format!("sponsor logo storage init failed: {e}"))
+    })?;
     let timeout_dur = Duration::from_secs(cfg.storage_timeout_seconds);
-    let missing_as_404 = settings.submission_files.missing_object_reported_as_not_found;
+    let missing_as_404 = settings
+        .submission_files
+        .missing_object_reported_as_not_found;
 
     for row in candidates {
         match tokio::time::timeout(timeout_dur, storage.delete_object(&row.object_key)).await {
@@ -243,8 +250,9 @@ impl Task for SponsorLogoCleanup {
     fn task(&self) -> TaskInfo {
         TaskInfo {
             name: "sponsor_logo_cleanup".to_string(),
-            detail: "Expire timed-out pending sponsor logos and purge retired logo objects from S3."
-                .to_string(),
+            detail:
+                "Expire timed-out pending sponsor logos and purge retired logo objects from S3."
+                    .to_string(),
         }
     }
 

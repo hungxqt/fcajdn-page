@@ -198,7 +198,11 @@ pub fn build_secret_hint(provider: EgressProvider, secret: &ChatopsSecret) -> St
             .ok()
             .and_then(|url| {
                 let host = url.host_str()?;
-                let id_seg = url.path().strip_prefix("/api/webhooks/")?.split('/').next()?;
+                let id_seg = url
+                    .path()
+                    .strip_prefix("/api/webhooks/")?
+                    .split('/')
+                    .next()?;
                 let prefix: String = id_seg.chars().take(4).collect();
                 Some(format!("https://{host}/api/webhooks/{prefix}…/••••"))
             })

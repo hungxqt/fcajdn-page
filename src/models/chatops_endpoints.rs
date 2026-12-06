@@ -259,12 +259,14 @@ impl ChatopsThresholdConfig {
 
     #[must_use]
     pub fn effective_email_failed_1h(&self) -> i32 {
-        self.email_failed_1h.unwrap_or(Self::DEFAULT_EMAIL_FAILED_1H)
+        self.email_failed_1h
+            .unwrap_or(Self::DEFAULT_EMAIL_FAILED_1H)
     }
 
     #[must_use]
     pub fn effective_seat_release_1h(&self) -> i32 {
-        self.seat_release_1h.unwrap_or(Self::DEFAULT_SEAT_RELEASE_1H)
+        self.seat_release_1h
+            .unwrap_or(Self::DEFAULT_SEAT_RELEASE_1H)
     }
 }
 

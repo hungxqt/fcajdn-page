@@ -11,7 +11,7 @@ use uuid::Uuid;
 pub use super::_entities::event_sponsors::{self, ActiveModel, Column, Entity, Model, Relation};
 use super::{
     sponsor_logos::{self, Model as SponsorLogoModel},
-    sponsors::{self, EventSponsorTier, Model as SponsorModel},
+    sponsors::{self, EventSponsorTier, Model as SponsorModel, SponsorStatus},
 };
 use crate::errors::AppError;
 
@@ -27,11 +27,12 @@ pub struct ResolvedEventSponsorRow {
 /// Canonical comparator for event sponsor attachments:
 /// tier precedence -> display_order ASC -> lowercase sponsor name ASC -> attachment id ASC.
 #[must_use]
-pub fn cmp_event_sponsor_rows(a: &ResolvedEventSponsorRow, b: &ResolvedEventSponsorRow) -> Ordering {
-    let rank_a = EventSponsorTier::from_str(&a.attachment.tier)
-        .map_or(99, EventSponsorTier::rank);
-    let rank_b = EventSponsorTier::from_str(&b.attachment.tier)
-        .map_or(99, EventSponsorTier::rank);
+pub fn cmp_event_sponsor_rows(
+    a: &ResolvedEventSponsorRow,
+    b: &ResolvedEventSponsorRow,
+) -> Ordering {
+    let rank_a = EventSponsorTier::from_str(&a.attachment.tier).map_or(99, EventSponsorTier::rank);
+    let rank_b = EventSponsorTier::from_str(&b.attachment.tier).map_or(99, EventSponsorTier::rank);
 
     rank_a
         .cmp(&rank_b)
@@ -123,6 +124,9 @@ pub async fn load_for_event<C: ConnectionTrait>(
                 att.id, att.sponsor_id
             )));
         };
+        if visible_only && sponsor.status != SponsorStatus::Active.as_str() {
+            continue;
+        }
         let effective_promo_url = att
             .override_promo_url
             .clone()

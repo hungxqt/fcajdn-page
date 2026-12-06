@@ -460,7 +460,9 @@ pub async fn revoke_staff(
                 crate::models::_entities::event_prep_tasks::Entity::find()
                     .select_only()
                     .column(crate::models::_entities::event_prep_tasks::Column::Id)
-                    .filter(crate::models::_entities::event_prep_tasks::Column::EventId.eq(event.id))
+                    .filter(
+                        crate::models::_entities::event_prep_tasks::Column::EventId.eq(event.id),
+                    )
                     .filter(
                         crate::models::_entities::event_prep_tasks::Column::AssigneeUserId
                             .eq(target_user.id),
