@@ -37,6 +37,22 @@ use crate::{
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ExportMemberProfileView {
+    pub member_bio: Option<String>,
+    pub interest_tags: Vec<String>,
+    pub expertise_tags: Vec<String>,
+    pub public_profile_enabled: bool,
+    pub profile_show_bio_and_tags: bool,
+    pub profile_show_professional_info: bool,
+    pub profile_show_links: bool,
+    pub profile_show_attendance_history: bool,
+    pub profile_show_speaking_history: bool,
+    pub profile_show_certificates: bool,
+    pub profile_show_badges: bool,
+    pub profile_show_volunteering: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ExportCalendarFeedView {
     pub has_active_token: bool,
     pub rotated_at: Option<String>,
@@ -102,6 +118,7 @@ pub struct PersonalDataExportView {
     pub volunteer_assignments: Vec<Value>,
     pub notification_preferences: Vec<ExportNotificationPreferenceView>,
     pub calendar_feed: Option<ExportCalendarFeedView>,
+    pub member_profile: ExportMemberProfileView,
     pub active_sessions: Vec<ActiveSessionView>,
     pub passkeys: Vec<PasskeyView>,
     pub linked_oauth_identities: Vec<LinkedOAuthIdentityView>,
@@ -644,6 +661,21 @@ pub async fn export_personal_data(
                 }
             });
 
+    let member_profile = ExportMemberProfileView {
+        member_bio: user.member_bio.clone(),
+        interest_tags: user.interest_tags.clone(),
+        expertise_tags: user.expertise_tags.clone(),
+        public_profile_enabled: user.public_profile_enabled,
+        profile_show_bio_and_tags: user.profile_show_bio_and_tags,
+        profile_show_professional_info: user.profile_show_professional_info,
+        profile_show_links: user.profile_show_links,
+        profile_show_attendance_history: user.profile_show_attendance_history,
+        profile_show_speaking_history: user.profile_show_speaking_history,
+        profile_show_certificates: user.profile_show_certificates,
+        profile_show_badges: user.profile_show_badges,
+        profile_show_volunteering: user.profile_show_volunteering,
+    };
+
     Ok(PersonalDataExportView {
         exported_at: rfc3339(Utc::now().fixed_offset()),
         schema_version: "wave5.v1".to_string(),
@@ -673,6 +705,7 @@ pub async fn export_personal_data(
         volunteer_assignments,
         notification_preferences: pref_views,
         calendar_feed,
+        member_profile,
         active_sessions,
         passkeys,
         linked_oauth_identities,

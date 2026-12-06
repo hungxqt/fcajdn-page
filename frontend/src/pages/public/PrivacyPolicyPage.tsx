@@ -136,6 +136,13 @@ export function PrivacyPolicyPage() {
                 links or withdraw visibility immediately at any time.
               </li>
               <li>
+                <strong>Opt-In Community Membership Profile:</strong> Public member profiles (
+                <code className="font-mono">/members/:memberId</code>) are disabled by default (
+                <code className="font-mono">public_profile_enabled = false</code>) and allow granular
+                per-section visibility controls. Profiles never expose email addresses, Facebook links, school
+                names, or personal event recaps.
+              </li>
+              <li>
                 <strong>Self-Service Export &amp; Unlinking:</strong> Signed-in members can export a complete
                 machine-readable JSON copy of their personal data, unlink Google Sign-In, manage passkeys,
                 configure a password, or change email preferences from{' '}

@@ -38,6 +38,10 @@ const SpeakerPortfolioPage = lazyNamed(
   () => import('./pages/public/SpeakerPortfolioPage'),
   'SpeakerPortfolioPage',
 );
+const MemberProfilePage = lazyNamed(
+  () => import('./pages/public/MemberProfilePage'),
+  'MemberProfilePage',
+);
 const SeriesDirectoryPage = lazyNamed(
   () => import('./pages/public/SeriesDirectoryPage'),
   'SeriesDirectoryPage',
@@ -300,6 +304,7 @@ const pageRoutes: RouteObject[] = [
       { path: '/topic-bank', element: <TopicBankPage /> },
       { path: '/topic-bank/:topicId', element: <TopicBankPage /> },
       { path: '/resources', element: <ResourceLibraryPage /> },
+      { path: '/members/:memberId', element: <MemberProfilePage /> },
       { path: '/speakers/:speakerId', element: <SpeakerPortfolioPage /> },
       { path: '/certificates/:certificateCode', element: <CertificateVerifyPage /> },
       { path: '/unsubscribe', element: <UnsubscribePage /> },

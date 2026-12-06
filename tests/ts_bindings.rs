@@ -135,6 +135,14 @@ use event_platform::{
             MyRegistrationApplicationView, ParticipationRestrictionView, RegistrationEventBrief,
             RegistrationView,
         },
+        members::{
+            LegacySpeakerImportSuggestionView, MemberActivityTab, MemberAttendanceItemView,
+            MemberBadgeItemView, MemberCertificateItemView, MemberLinksView,
+            MemberProfessionalInfoView, MemberProfileActivityPageView, MemberProfileSectionsView,
+            MemberProfileSettingsView, MemberProfileSummaryView, MemberProfileView,
+            MemberProfileVisibilityView, MemberTalkItemView, MemberVisibilityPatchParams,
+            MemberVolunteerItemView, UpdateMemberProfileParams,
+        },
         resources::{
             AdminCuratedResourceView, AdminResourceReportView, CreateCuratedResourceRequest,
             CreateResourceReportRequest, ResolveResourceReportRequest, ResourceEventFacetView,
@@ -260,6 +268,10 @@ fn export_bindings() {
     export_type::<PasskeyView>(&cfg, &mut expected_files);
     export_type::<PasskeysListResponse>(&cfg, &mut expected_files);
     export_type::<event_platform::services::data_export::ExportCalendarFeedView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::services::data_export::ExportMemberProfileView>(
         &cfg,
         &mut expected_files,
     );
@@ -854,6 +866,25 @@ fn export_bindings() {
     export_type::<AdminResourceReportView>(&cfg, &mut expected_files);
     export_type::<ResolveResourceReportRequest>(&cfg, &mut expected_files);
 
+    // Phase 4 Feature P4-F01: Community Membership Profile DTOs
+    export_type::<MemberProfileVisibilityView>(&cfg, &mut expected_files);
+    export_type::<LegacySpeakerImportSuggestionView>(&cfg, &mut expected_files);
+    export_type::<MemberProfileSettingsView>(&cfg, &mut expected_files);
+    export_type::<MemberVisibilityPatchParams>(&cfg, &mut expected_files);
+    export_type::<UpdateMemberProfileParams>(&cfg, &mut expected_files);
+    export_type::<MemberProfessionalInfoView>(&cfg, &mut expected_files);
+    export_type::<MemberLinksView>(&cfg, &mut expected_files);
+    export_type::<MemberProfileSummaryView>(&cfg, &mut expected_files);
+    export_type::<MemberAttendanceItemView>(&cfg, &mut expected_files);
+    export_type::<MemberTalkItemView>(&cfg, &mut expected_files);
+    export_type::<MemberVolunteerItemView>(&cfg, &mut expected_files);
+    export_type::<MemberCertificateItemView>(&cfg, &mut expected_files);
+    export_type::<MemberBadgeItemView>(&cfg, &mut expected_files);
+    export_type::<MemberProfileSectionsView>(&cfg, &mut expected_files);
+    export_type::<MemberProfileView>(&cfg, &mut expected_files);
+    export_type::<MemberActivityTab>(&cfg, &mut expected_files);
+    export_type::<MemberProfileActivityPageView>(&cfg, &mut expected_files);
+
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();
     for entry in fs::read_dir(&out_dir).expect("read generated dir") {
@@ -1029,6 +1060,26 @@ fn export_bindings() {
     let kiosk_lookup = read_gen("KioskLookupItemView.ts");
     assert!(!kiosk_lookup.contains("user_id"));
     assert!(!kiosk_lookup.contains("ticket_code"));
+
+    let member_view = read_gen("MemberProfileView.ts");
+    assert!(member_view.contains("summary: MemberProfileSummaryView"));
+    assert!(member_view.contains("sections: MemberProfileSectionsView"));
+    assert!(!member_view.contains("email"));
+    assert!(!member_view.contains("facebook_url"));
+    assert!(!member_view.contains("school_name"));
+    assert!(!member_view.contains("pending_email"));
+    assert!(!member_view.contains("api_key"));
+
+    let member_summary = read_gen("MemberProfileSummaryView.ts");
+    assert!(member_summary.contains("events_attended_count: number | null"));
+    assert!(member_summary.contains("badges_earned_count: number | null"));
+
+    let export_member = read_gen("ExportMemberProfileView.ts");
+    assert!(export_member.contains("public_profile_enabled: boolean"));
+    assert!(export_view.contains("member_profile: ExportMemberProfileView"));
+
+    let speaker_portfolio = read_gen("SpeakerPortfolioView.ts");
+    assert!(speaker_portfolio.contains("public_member_profile_url: string | null"));
 
     let _ = out_dir;
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApplicantProfileSection } from './ApplicantProfileSection';
 import { AvatarEditor } from './AvatarEditor';
+import { MemberProfileSettingsSection } from './MemberProfileSettingsSection';
 import { SpeakerProfileCard } from './SpeakerProfileCard';
 import { handleAccountSectionLink, useProfileErrorFocus } from './accountFocus';
 import { StatusPill } from '../ui/StatusPill';
@@ -139,6 +140,7 @@ export function ProfileSettings() {
         <a href="#technical-interests" onClick={handleAccountSectionLink}>Technical interests</a>
         <a href="#applicant-profile" onClick={handleAccountSectionLink}>Applicant profile</a>
         <a href="#speaker-profile" onClick={handleAccountSectionLink}>Speaker profile</a>
+        <a href="#member-profile" onClick={handleAccountSectionLink}>Community profile</a>
       </nav>
       <Card>
         <h2 className="section-title">Display name</h2>
@@ -218,6 +220,11 @@ export function ProfileSettings() {
         onDirtyChange={setSpeakerDirty}
         fieldFragmentKey={speakerFieldFragments.has(hash) ? key : undefined}
         saveProfile={saveProfile}
+        saveBlocked={saving}
+      />
+      <MemberProfileSettingsSection
+        user={user}
+        tagSuggestions={tagSuggestions}
         saveBlocked={saving}
       />
       {dialog}

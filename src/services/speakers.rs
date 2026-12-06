@@ -183,6 +183,9 @@ pub async fn get_public_portfolio(
     }
 
     let total_talks = talks.len();
+    let public_member_profile_url = speaker
+        .public_profile_enabled
+        .then(|| format!("/members/{}", speaker.pid));
     Ok(SpeakerPortfolioView {
         speaker: PublicSpeakerProfileView {
             id: speaker.pid,
@@ -196,6 +199,7 @@ pub async fn get_public_portfolio(
         },
         talks,
         total_talks,
+        public_member_profile_url,
     })
 }
 

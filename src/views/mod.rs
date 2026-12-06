@@ -24,6 +24,7 @@ pub mod kiosk;
 pub mod lab_checklists;
 pub mod live_interaction;
 pub mod lucky_draw;
+pub mod members;
 pub mod networking_directory;
 pub mod notifications;
 pub mod recaps;

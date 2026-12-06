@@ -70,6 +70,7 @@ pub mod event_staff;
 pub mod http_rate_limits;
 pub mod intake_questions;
 pub mod lab_checklists;
+pub mod members;
 pub mod metrics;
 pub mod networking_directory;
 pub mod resources;

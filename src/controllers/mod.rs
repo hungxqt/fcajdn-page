@@ -28,6 +28,7 @@ pub mod event_staff;
 pub mod events;
 pub mod live_interaction;
 pub mod me;
+pub mod members;
 pub mod metrics;
 pub mod networking_directory;
 pub mod notification_preferences;

@@ -138,11 +138,16 @@ export function SpeakerPortfolioPage() {
         <div className="flex flex-wrap items-start gap-5">
           <PublicSpeakerAvatar name={speaker.name} avatarUrl={speaker.avatar_url} size="lg" />
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <Badge tone="neutral">
                 <Mic size={12} aria-hidden="true" />
                 {total_talks} {total_talks === 1 ? 'public talk' : 'public talks'}
               </Badge>
+              {portfolio.public_member_profile_url ? (
+                <Button asChild variant="secondary" size="sm">
+                  <Link to={portfolio.public_member_profile_url}>View full community profile</Link>
+                </Button>
+              ) : null}
             </div>
             <h1 className="page-title mt-2">{speaker.name}</h1>
             {speaker.headline ? (

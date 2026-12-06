@@ -37,6 +37,7 @@ pub mod identity;
 pub mod lab_checklists;
 pub mod live_interaction;
 pub mod lucky_draw;
+pub mod members;
 pub mod metrics;
 pub mod moderation;
 pub mod name_badges;

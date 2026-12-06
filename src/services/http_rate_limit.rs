@@ -52,6 +52,7 @@ pub enum RateLimitScope {
     LiveReaction,
     CalendarFeedIp,
     PublicCalendarFeedIp,
+    PublicMemberProfileIp,
     CalendarFeedRotate,
     OauthStartIp,
     OauthCallbackIp,
@@ -139,6 +140,7 @@ impl RateLimitScope {
             Self::ResourceTrackIp => "resource_track_ip",
             Self::ResourceReport => "resource_report",
             Self::PublicCalendarFeedIp => "public_calendar_feed_ip",
+            Self::PublicMemberProfileIp => "public_member_profile_ip",
         }
     }
 
@@ -194,6 +196,7 @@ impl RateLimitScope {
             Self::ResourceTrackIp => settings.resource_track_ip,
             Self::ResourceReport => settings.resource_report,
             Self::PublicCalendarFeedIp => settings.public_calendar_feed_ip,
+            Self::PublicMemberProfileIp => settings.public_member_profile_ip,
         }
     }
 }

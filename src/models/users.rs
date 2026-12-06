@@ -22,6 +22,9 @@ pub const NAME_MIN_LENGTH: u64 = 2;
 pub const NAME_MAX_LENGTH: u64 = 100;
 pub const HEADLINE_MAX_LENGTH: u64 = 160;
 pub const DEFAULT_SPEAKER_BIO_MAX_LENGTH: u64 = 2000;
+pub const MEMBER_BIO_MAX_LENGTH: usize = 1000;
+pub const MEMBER_INTEREST_TAGS_MAX: usize = 10;
+pub const MEMBER_EXPERTISE_TAGS_MAX: usize = 8;
 pub const PROFILE_URL_MAX_LENGTH: u64 = 512;
 
 /// Purpose of the `email_verification_token` challenge on `users` (design 6.15, 7.14).
@@ -397,6 +400,161 @@ pub struct Validator {
         custom(function = "crate::extractors::valid_json::https_required")
     )]
     pub website_url: Option<String>,
+    #[validate(
+        length(
+            max = 1000,
+            message = "Member bio must be at most 1000 characters long."
+        ),
+        custom(function = "non_blank")
+    )]
+    pub member_bio: Option<String>,
+}
+
+/// Per-section visibility flags for a member's public community profile (`P4-F01`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MemberProfileVisibilityPatch {
+    pub show_bio_and_tags: Option<bool>,
+    pub show_professional_info: Option<bool>,
+    pub show_links: Option<bool>,
+    pub show_attendance_history: Option<bool>,
+    pub show_speaking_history: Option<bool>,
+    pub show_certificates: Option<bool>,
+    pub show_badges: Option<bool>,
+    pub show_volunteering: Option<bool>,
+}
+
+impl MemberProfileVisibilityPatch {
+    /// Returns `true` when no section visibility toggle was supplied.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.show_bio_and_tags.is_none()
+            && self.show_professional_info.is_none()
+            && self.show_links.is_none()
+            && self.show_attendance_history.is_none()
+            && self.show_speaking_history.is_none()
+            && self.show_certificates.is_none()
+            && self.show_badges.is_none()
+            && self.show_volunteering.is_none()
+    }
+}
+
+/// Normalized patch payload for `PATCH /api/v1/me/member-profile` (`P4-F01-T03`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct MemberProfilePatch {
+    pub public_profile_enabled: Option<bool>,
+    pub member_bio: Option<Option<String>>,
+    pub interest_tags: Option<Vec<String>>,
+    pub expertise_tags: Option<Vec<String>>,
+    pub visibility: MemberProfileVisibilityPatch,
+}
+
+impl MemberProfilePatch {
+    /// Returns `true` when the patch carries no changes.
+    #[must_use]
+    pub const fn is_noop(&self) -> bool {
+        self.public_profile_enabled.is_none()
+            && self.member_bio.is_none()
+            && self.interest_tags.is_none()
+            && self.expertise_tags.is_none()
+            && self.visibility.is_empty()
+    }
+
+    /// Trims/bounds `member_bio` and normalizes `interest_tags` / `expertise_tags`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::ValidationFailed`] when `member_bio` exceeds
+    /// [`MEMBER_BIO_MAX_LENGTH`] characters or tags fail normalization/bounds.
+    pub fn normalize(raw: Self) -> Result<Self, AppError> {
+        let member_bio = match raw.member_bio {
+            None => None,
+            Some(None) => Some(None),
+            Some(Some(bio)) => {
+                let trimmed = bio.trim();
+                if trimmed.is_empty() {
+                    Some(None)
+                } else if trimmed.chars().count() > MEMBER_BIO_MAX_LENGTH {
+                    return Err(AppError::validation(
+                        "member_bio",
+                        "length",
+                        "Member bio must be at most 1000 characters long.",
+                    ));
+                } else {
+                    Some(Some(trimmed.to_string()))
+                }
+            }
+        };
+
+        let interest_tags = raw
+            .interest_tags
+            .map(|tags| {
+                crate::models::tags::normalize_tag_list_for_field(
+                    tags,
+                    MEMBER_INTEREST_TAGS_MAX,
+                    "interest_tags",
+                )
+            })
+            .transpose()?;
+
+        let expertise_tags = raw
+            .expertise_tags
+            .map(|tags| {
+                crate::models::tags::normalize_tag_list_for_field(
+                    tags,
+                    MEMBER_EXPERTISE_TAGS_MAX,
+                    "expertise_tags",
+                )
+            })
+            .transpose()?;
+
+        Ok(Self {
+            public_profile_enabled: raw.public_profile_enabled,
+            member_bio,
+            interest_tags,
+            expertise_tags,
+            visibility: raw.visibility,
+        })
+    }
+
+    /// Applies this normalized patch onto a user `ActiveModel`.
+    pub fn apply_to(&self, am: &mut ActiveModel) {
+        if let Some(enabled) = self.public_profile_enabled {
+            am.public_profile_enabled = Set(enabled);
+        }
+        if let Some(bio) = &self.member_bio {
+            am.member_bio = Set(bio.clone());
+        }
+        if let Some(tags) = &self.interest_tags {
+            am.interest_tags = Set(tags.clone());
+        }
+        if let Some(tags) = &self.expertise_tags {
+            am.expertise_tags = Set(tags.clone());
+        }
+        if let Some(v) = self.visibility.show_bio_and_tags {
+            am.profile_show_bio_and_tags = Set(v);
+        }
+        if let Some(v) = self.visibility.show_professional_info {
+            am.profile_show_professional_info = Set(v);
+        }
+        if let Some(v) = self.visibility.show_links {
+            am.profile_show_links = Set(v);
+        }
+        if let Some(v) = self.visibility.show_attendance_history {
+            am.profile_show_attendance_history = Set(v);
+        }
+        if let Some(v) = self.visibility.show_speaking_history {
+            am.profile_show_speaking_history = Set(v);
+        }
+        if let Some(v) = self.visibility.show_certificates {
+            am.profile_show_certificates = Set(v);
+        }
+        if let Some(v) = self.visibility.show_badges {
+            am.profile_show_badges = Set(v);
+        }
+        if let Some(v) = self.visibility.show_volunteering {
+            am.profile_show_volunteering = Set(v);
+        }
+    }
 }
 
 impl Validatable for ActiveModel {
@@ -429,6 +587,11 @@ impl Validatable for ActiveModel {
                 .is_set()
                 .then(|| self.website_url.as_ref().clone())
                 .flatten(),
+            member_bio: self
+                .member_bio
+                .is_set()
+                .then(|| self.member_bio.as_ref().clone())
+                .flatten(),
         })
     }
 }
@@ -440,6 +603,20 @@ impl ActiveModelBehavior for super::_entities::users::ActiveModel {
         C: ConnectionTrait,
     {
         self.validate()?;
+        if self.interest_tags.is_set()
+            && self.interest_tags.as_ref().len() > MEMBER_INTEREST_TAGS_MAX
+        {
+            return Err(DbErr::Custom(format!(
+                "interest_tags cannot exceed {MEMBER_INTEREST_TAGS_MAX} items"
+            )));
+        }
+        if self.expertise_tags.is_set()
+            && self.expertise_tags.as_ref().len() > MEMBER_EXPERTISE_TAGS_MAX
+        {
+            return Err(DbErr::Custom(format!(
+                "expertise_tags cannot exceed {MEMBER_EXPERTISE_TAGS_MAX} items"
+            )));
+        }
         let mut this = self;
         if insert {
             this.pid = ActiveValue::Set(Uuid::new_v4());
@@ -1100,5 +1277,91 @@ mod profile_tests {
         p.linkedin_url = Some("http://x.test");
         let v = validate_profile(&p);
         assert_eq!(missing_profile_fields(&v), vec!["job_title"]);
+    }
+
+    #[test]
+    fn member_profile_patch_validation_and_bounds() {
+        let valid_bio = "b".repeat(MEMBER_BIO_MAX_LENGTH);
+        let patch = MemberProfilePatch::normalize(MemberProfilePatch {
+            public_profile_enabled: Some(true),
+            member_bio: Some(Some(format!("  {valid_bio}  "))),
+            interest_tags: Some(
+                (0..MEMBER_INTEREST_TAGS_MAX)
+                    .map(|i| format!("  Tag-{i} "))
+                    .collect(),
+            ),
+            expertise_tags: Some(
+                (0..MEMBER_EXPERTISE_TAGS_MAX)
+                    .map(|i| format!("Skill-{i}"))
+                    .collect(),
+            ),
+            visibility: MemberProfileVisibilityPatch {
+                show_links: Some(false),
+                ..Default::default()
+            },
+        })
+        .expect("valid member profile patch");
+
+        assert_eq!(patch.member_bio, Some(Some(valid_bio)));
+        assert_eq!(
+            patch.interest_tags.as_ref().map(Vec::len),
+            Some(MEMBER_INTEREST_TAGS_MAX)
+        );
+        assert_eq!(
+            patch.expertise_tags.as_ref().map(Vec::len),
+            Some(MEMBER_EXPERTISE_TAGS_MAX)
+        );
+        assert!(!patch.is_noop());
+
+        let cleared = MemberProfilePatch::normalize(MemberProfilePatch {
+            member_bio: Some(Some("   \n\t  ".to_string())),
+            ..Default::default()
+        })
+        .expect("blank bio clears");
+        assert_eq!(cleared.member_bio, Some(None));
+
+        let too_long = MemberProfilePatch::normalize(MemberProfilePatch {
+            member_bio: Some(Some("x".repeat(MEMBER_BIO_MAX_LENGTH + 1))),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(matches!(too_long, AppError::ValidationFailed(_)));
+
+        let too_many_interests = MemberProfilePatch::normalize(MemberProfilePatch {
+            interest_tags: Some(
+                (0..=MEMBER_INTEREST_TAGS_MAX)
+                    .map(|i| format!("int-{i}"))
+                    .collect(),
+            ),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(matches!(too_many_interests, AppError::ValidationFailed(_)));
+
+        let too_many_expertise = MemberProfilePatch::normalize(MemberProfilePatch {
+            expertise_tags: Some(
+                (0..=MEMBER_EXPERTISE_TAGS_MAX)
+                    .map(|i| format!("exp-{i}"))
+                    .collect(),
+            ),
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(matches!(too_many_expertise, AppError::ValidationFailed(_)));
+
+        let mut am = ActiveModel {
+            member_bio: Set(Some("   ".to_string())),
+            ..Default::default()
+        };
+        assert!(am.validate().is_err());
+
+        am.member_bio = Set(Some("a".repeat(MEMBER_BIO_MAX_LENGTH + 1)));
+        assert!(am.validate().is_err());
+
+        am.member_bio = Set(Some("a".repeat(MEMBER_BIO_MAX_LENGTH)));
+        assert!(am.validate().is_ok());
+
+        am.member_bio = Set(None);
+        assert!(am.validate().is_ok());
     }
 }
