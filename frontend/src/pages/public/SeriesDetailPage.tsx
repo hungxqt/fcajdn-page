@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Bell, Calendar, Copy, Layers } from 'lucide-react';
+import { Bell, Calendar, Layers } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
+import { CalendarSubscribeDialog } from '../../components/calendar/CalendarSubscribeDialog';
 import { DateGroupedEventList } from '../../components/events/DateGroupedEventList';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
@@ -24,7 +25,7 @@ export function SeriesDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [subscribedMsg, setSubscribedMsg] = useState<string | null>(null);
   const [subscribing, setSubscribing] = useState(false);
-  const [copiedFeed, setCopiedFeed] = useState(false);
+  const [subscribeDialogOpen, setSubscribeDialogOpen] = useState(false);
 
   useDocumentTitle(detail ? detail.title : 'Event series');
 
@@ -113,19 +114,24 @@ export function SeriesDetailPage() {
             ) : null}
             <Button
               variant="outline"
-              onClick={() => {
-                void navigator.clipboard?.writeText(feedUrl);
-                setCopiedFeed(true);
-                window.setTimeout(() => setCopiedFeed(false), 2000);
-              }}
+              onClick={() => setSubscribeDialogOpen(true)}
             >
-              {copiedFeed ? <Copy className="size-ext-16" aria-hidden="true" /> : <Calendar className="size-ext-16" aria-hidden="true" />}
-              {copiedFeed ? 'Copied .ics feed URL' : 'Subscribe .ics'}
+              <Calendar className="size-ext-16" aria-hidden="true" />
+              Subscribe .ics
             </Button>
           </div>
         </div>
         {subscribedMsg ? <Alert tone="success" className="mt-4">{subscribedMsg}</Alert> : null}
       </Card>
+
+      <CalendarSubscribeDialog
+        open={subscribeDialogOpen}
+        onClose={() => setSubscribeDialogOpen(false)}
+        title={`Subscribe to ${detail.title}`}
+        calendarName={`FCAJ Da Nang - ${detail.title}`}
+        feedUrl={feedUrl}
+        allowAlarmQuery
+      />
 
       {detail.events.length === 0 ? (
         <EmptyState

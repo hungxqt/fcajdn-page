@@ -202,6 +202,10 @@ const fn default_chatops_mutation() -> BucketRule {
     BucketRule::new(20, 10)
 }
 
+const fn default_public_calendar_feed_ip() -> BucketRule {
+    BucketRule::new(120, 40)
+}
+
 const fn default_chatops_test_ping() -> BucketRule {
     BucketRule::new(5, 2)
 }
@@ -337,6 +341,8 @@ pub struct HttpRateLimitSettings {
     pub resource_track_ip: BucketRule,
     #[serde(default = "default_resource_report")]
     pub resource_report: BucketRule,
+    #[serde(default = "default_public_calendar_feed_ip")]
+    pub public_calendar_feed_ip: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -390,6 +396,7 @@ impl Default for HttpRateLimitSettings {
             public_slide_download_ip: default_public_slide_download_ip(),
             resource_track_ip: default_resource_track_ip(),
             resource_report: default_resource_report(),
+            public_calendar_feed_ip: default_public_calendar_feed_ip(),
         }
     }
 }
@@ -459,6 +466,8 @@ impl HttpRateLimitSettings {
             .validate("public_slide_download_ip")?;
         self.resource_track_ip.validate("resource_track_ip")?;
         self.resource_report.validate("resource_report")?;
+        self.public_calendar_feed_ip
+            .validate("public_calendar_feed_ip")?;
         Ok(())
     }
 }

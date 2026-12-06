@@ -199,6 +199,8 @@ ALTER TABLE admin_audit_logs
       'prep_template',
       'sponsor',
       'chatops_endpoint',
+      'volunteer_role',
+      'volunteer_assignment',
       'community_resource'
     )
   ) NOT VALID,
@@ -236,6 +238,7 @@ ALTER TABLE admin_audit_logs
       'event_series.created',
       'event_series.updated',
       'topic_request.moderated',
+      'topic_request.merged',
       'qa.moderated',
       'venue_map.updated',
       'check_in.recorded',
@@ -280,6 +283,11 @@ ALTER TABLE admin_audit_logs
       'chatops.endpoint_updated',
       'chatops.endpoint_deleted',
       'chatops.test_sent',
+      'volunteer_role.created',
+      'volunteer_role.updated',
+      'volunteer_role.archived',
+      'volunteer_assignment.reviewed',
+      'volunteer_assignment.completed',
       'community_resource.created',
       'community_resource.updated',
       'community_resource.archived',
@@ -293,7 +301,7 @@ ALTER TABLE admin_audit_logs
     OR (action IN ('speaker.rejected', 'speaker.revoked', 'slide.public_access_updated') AND target_type = 'speaker_submission')
     OR (action = 'policy.email_ownership_updated' AND target_type = 'policy')
     OR (action IN ('event_series.created', 'event_series.updated') AND target_type = 'event_series')
-    OR (action = 'topic_request.moderated' AND target_type = 'topic_request')
+    OR (action IN ('topic_request.moderated', 'topic_request.merged') AND target_type = 'topic_request')
     OR (action IN ('event_photo.uploaded', 'event_photo.updated', 'event_photo.reordered', 'event_photo.retired', 'event_photo.album_updated', 'event_photo.takedown_resolved') AND target_type = 'event_photo')
     OR (action IN ('lucky_draw.prize_created', 'lucky_draw.prize_updated', 'lucky_draw.prize_archived', 'lucky_draw.executed', 'lucky_draw.winner_claimed', 'lucky_draw.winner_forfeited') AND target_type = 'lucky_draw')
     OR (action IN ('poll.created', 'poll.updated', 'poll.opened', 'poll.closed', 'poll.answer_revealed', 'poll.archived') AND target_type = 'event_poll')
@@ -302,6 +310,8 @@ ALTER TABLE admin_audit_logs
     OR (action IN ('prep_template.created', 'prep_template.updated', 'prep_template.archived', 'prep_template.restored') AND target_type = 'prep_template')
     OR (action IN ('sponsor.created', 'sponsor.updated', 'sponsor.archived', 'sponsor.logo_updated', 'sponsor.logo_deleted') AND target_type = 'sponsor')
     OR (action IN ('chatops.endpoint_created', 'chatops.endpoint_updated', 'chatops.endpoint_deleted', 'chatops.test_sent') AND target_type = 'chatops_endpoint')
+    OR (action IN ('volunteer_role.created', 'volunteer_role.updated', 'volunteer_role.archived') AND target_type = 'volunteer_role')
+    OR (action IN ('volunteer_assignment.reviewed', 'volunteer_assignment.completed') AND target_type = 'volunteer_assignment')
     OR (action IN ('community_resource.created', 'community_resource.updated', 'community_resource.archived', 'community_resource.report_resolved') AND target_type = 'community_resource')
   ) NOT VALID;
 
@@ -318,16 +328,17 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
-  v_event_pid         uuid;
-  v_participation_ids bigint[];
-  v_application_ids   bigint[];
-  v_submission_ids    bigint[];
-  v_submission_pids   uuid[];
-  v_announcement_ids  bigint[];
-  v_question_ids      bigint[];
-  v_qa_question_ids   bigint[];
-  v_co_speaker_ids    bigint[];
-  v_poll_ids          bigint[];
+  v_event_pid                 uuid;
+  v_participation_ids         bigint[];
+  v_application_ids           bigint[];
+  v_submission_ids            bigint[];
+  v_submission_pids           uuid[];
+  v_announcement_ids          bigint[];
+  v_question_ids              bigint[];
+  v_qa_question_ids           bigint[];
+  v_co_speaker_ids            bigint[];
+  v_poll_ids                  bigint[];
+  v_volunteer_assignment_ids  bigint[];
 BEGIN
   SELECT e.pid INTO v_event_pid
     FROM public.events e
@@ -520,6 +531,20 @@ BEGIN
    ORDER BY rac.source_kind, rac.target_pid
    FOR UPDATE;
 
+  PERFORM 1
+    FROM public.event_volunteer_roles evr
+   WHERE evr.event_id = p_event_id
+   ORDER BY evr.id
+   FOR UPDATE;
+
+  v_volunteer_assignment_ids := ARRAY(
+    SELECT eva.id
+      FROM public.event_volunteer_assignments eva
+     WHERE eva.event_id = p_event_id
+     ORDER BY eva.id
+     FOR UPDATE
+  );
+
   RETURN QUERY
   SELECT f.pid, f.object_key::text
     FROM public.speaker_submission_files f
@@ -667,7 +692,14 @@ BEGIN
       OR (aggregate_type = 'event_announcement' AND aggregate_id = ANY(v_announcement_ids))
       OR (aggregate_type = 'attendee_application' AND aggregate_id = ANY(v_application_ids))
       OR (aggregate_type = 'speaker_submission' AND aggregate_id = ANY(v_submission_ids))
-      OR (aggregate_type = 'co_speaker' AND aggregate_id = ANY(v_co_speaker_ids));
+      OR (aggregate_type = 'co_speaker' AND aggregate_id = ANY(v_co_speaker_ids))
+      OR (aggregate_type = 'volunteer_assignment' AND aggregate_id = ANY(v_volunteer_assignment_ids));
+
+  DELETE FROM public.event_volunteer_assignments
+   WHERE id = ANY(v_volunteer_assignment_ids);
+
+  DELETE FROM public.event_volunteer_roles
+   WHERE event_id = p_event_id;
 
   DELETE FROM public.event_participation_restrictions
    WHERE event_id = p_event_id;
@@ -735,14 +767,15 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
-  v_participation_ids bigint[];
-  v_application_ids   bigint[];
-  v_submission_ids    bigint[];
-  v_announcement_ids  bigint[];
-  v_question_ids      bigint[];
-  v_qa_question_ids   bigint[];
-  v_co_speaker_ids    bigint[];
-  v_poll_ids          bigint[];
+  v_participation_ids         bigint[];
+  v_application_ids           bigint[];
+  v_submission_ids            bigint[];
+  v_announcement_ids          bigint[];
+  v_question_ids              bigint[];
+  v_qa_question_ids           bigint[];
+  v_co_speaker_ids            bigint[];
+  v_poll_ids                  bigint[];
+  v_volunteer_assignment_ids  bigint[];
 BEGIN
   PERFORM 1 FROM public.events WHERE id = p_event_id FOR UPDATE;
   IF NOT FOUND THEN
@@ -912,6 +945,20 @@ BEGIN
    ORDER BY cd.id
    FOR UPDATE;
 
+  PERFORM 1
+    FROM public.event_volunteer_roles evr
+   WHERE evr.event_id = p_event_id
+   ORDER BY evr.id
+   FOR UPDATE;
+
+  v_volunteer_assignment_ids := ARRAY(
+    SELECT eva.id
+      FROM public.event_volunteer_assignments eva
+     WHERE eva.event_id = p_event_id
+     ORDER BY eva.id
+     FOR UPDATE
+  );
+
   RETURN QUERY
   SELECT f.pid, f.object_key::text
     FROM public.speaker_submission_files f
@@ -1050,7 +1097,14 @@ BEGIN
       OR (aggregate_type = 'event_announcement' AND aggregate_id = ANY(v_announcement_ids))
       OR (aggregate_type = 'attendee_application' AND aggregate_id = ANY(v_application_ids))
       OR (aggregate_type = 'speaker_submission' AND aggregate_id = ANY(v_submission_ids))
-      OR (aggregate_type = 'co_speaker' AND aggregate_id = ANY(v_co_speaker_ids));
+      OR (aggregate_type = 'co_speaker' AND aggregate_id = ANY(v_co_speaker_ids))
+      OR (aggregate_type = 'volunteer_assignment' AND aggregate_id = ANY(v_volunteer_assignment_ids));
+
+  DELETE FROM public.event_volunteer_assignments
+   WHERE id = ANY(v_volunteer_assignment_ids);
+
+  DELETE FROM public.event_volunteer_roles
+   WHERE event_id = p_event_id;
 
   DELETE FROM public.event_participation_restrictions
    WHERE event_id = p_event_id;
@@ -1129,7 +1183,9 @@ ALTER TABLE admin_audit_logs
       'referral_code',
       'prep_template',
       'sponsor',
-      'chatops_endpoint'
+      'chatops_endpoint',
+      'volunteer_role',
+      'volunteer_assignment'
     )
   ) NOT VALID,
   ADD CONSTRAINT ck_admin_audit_logs_action CHECK (
@@ -1165,6 +1221,7 @@ ALTER TABLE admin_audit_logs
       'event_series.created',
       'event_series.updated',
       'topic_request.moderated',
+      'topic_request.merged',
       'qa.moderated',
       'venue_map.updated',
       'check_in.recorded',
@@ -1208,7 +1265,12 @@ ALTER TABLE admin_audit_logs
       'chatops.endpoint_created',
       'chatops.endpoint_updated',
       'chatops.endpoint_deleted',
-      'chatops.test_sent'
+      'chatops.test_sent',
+      'volunteer_role.created',
+      'volunteer_role.updated',
+      'volunteer_role.archived',
+      'volunteer_assignment.reviewed',
+      'volunteer_assignment.completed'
     )
   ) NOT VALID,
   ADD CONSTRAINT ck_admin_audit_logs_action_target_pair CHECK (
@@ -1218,7 +1280,7 @@ ALTER TABLE admin_audit_logs
     OR (action IN ('speaker.rejected', 'speaker.revoked') AND target_type = 'speaker_submission')
     OR (action = 'policy.email_ownership_updated' AND target_type = 'policy')
     OR (action IN ('event_series.created', 'event_series.updated') AND target_type = 'event_series')
-    OR (action = 'topic_request.moderated' AND target_type = 'topic_request')
+    OR (action IN ('topic_request.moderated', 'topic_request.merged') AND target_type = 'topic_request')
     OR (action IN ('event_photo.uploaded', 'event_photo.updated', 'event_photo.reordered', 'event_photo.retired', 'event_photo.album_updated', 'event_photo.takedown_resolved') AND target_type = 'event_photo')
     OR (action IN ('lucky_draw.prize_created', 'lucky_draw.prize_updated', 'lucky_draw.prize_archived', 'lucky_draw.executed', 'lucky_draw.winner_claimed', 'lucky_draw.winner_forfeited') AND target_type = 'lucky_draw')
     OR (action IN ('poll.created', 'poll.updated', 'poll.opened', 'poll.closed', 'poll.answer_revealed', 'poll.archived') AND target_type = 'event_poll')
@@ -1227,6 +1289,8 @@ ALTER TABLE admin_audit_logs
     OR (action IN ('prep_template.created', 'prep_template.updated', 'prep_template.archived', 'prep_template.restored') AND target_type = 'prep_template')
     OR (action IN ('sponsor.created', 'sponsor.updated', 'sponsor.archived', 'sponsor.logo_updated', 'sponsor.logo_deleted') AND target_type = 'sponsor')
     OR (action IN ('chatops.endpoint_created', 'chatops.endpoint_updated', 'chatops.endpoint_deleted', 'chatops.test_sent') AND target_type = 'chatops_endpoint')
+    OR (action IN ('volunteer_role.created', 'volunteer_role.updated', 'volunteer_role.archived') AND target_type = 'volunteer_role')
+    OR (action IN ('volunteer_assignment.reviewed', 'volunteer_assignment.completed') AND target_type = 'volunteer_assignment')
   ) NOT VALID;
 
 ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_target_type;

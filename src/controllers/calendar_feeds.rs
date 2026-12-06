@@ -1,13 +1,16 @@
-//! Subscribable public & personal `.ics` calendar feeds (`Finding 36`).
+//! Subscribable public & personal `.ics` calendar feeds (`Finding 36` + `P4-F07`).
 
 use std::collections::{HashMap, HashSet};
 
 use axum::{
     extract::Query,
-    http::{header, StatusCode},
+    http::{
+        header::{self, HeaderValue},
+        HeaderMap, StatusCode,
+    },
     response::IntoResponse,
 };
-use chrono::Utc;
+use chrono::{DateTime, FixedOffset, TimeZone, Utc};
 use loco_rs::{
     controller::middleware::remote_ip::RemoteIP,
     prelude::{
@@ -15,56 +18,252 @@ use loco_rs::{
     },
 };
 use sea_orm::{
-    sea_query::Expr, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Value,
+    sea_query::Expr, ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait,
+    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, Statement, Value,
 };
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+use serde::Deserialize;
+use validator::Validate;
 
 use crate::{
     authz::{policies, AccountStatus},
     errors::AppError,
-    extractors::current_user::CurrentUser,
+    extractors::{
+        current_user::CurrentUser,
+        valid_json::{double_option, ValidJson},
+    },
     models::{
         _entities::{event_participations, events, users},
         event_series,
-        user_calendar_feeds::{self, generate_feed_token, hash_feed_token},
+        user_calendar_feeds::{
+            self, generate_feed_token, hash_feed_token, validate_reminder_minutes,
+        },
     },
     services::{
         begin_locking_tx,
         http_rate_limit::{self, RateLimitScope},
-        icalendar::{build_events_feed_ics, EventFeedEntry},
+        icalendar::{
+            build_events_feed_ics_with_options, compute_ics_etag, format_http_date,
+            if_none_match_matches, CalendarFeedOptions, EventFeedEntry, VolunteerShiftFeedEntry,
+        },
     },
     settings::AppSettings,
-    views::common::rfc3339,
 };
+
+pub use crate::views::calendar_feeds::MyCalendarFeedView;
 
 #[derive(Debug, Default, Deserialize)]
 pub struct PublicCalendarFeedQuery {
     pub series: Option<String>,
     pub tag: Option<String>,
+    pub alarm: Option<i16>,
 }
 
-#[derive(Debug, Serialize, TS)]
-pub struct MyCalendarFeedView {
-    pub has_token: bool,
-    pub public_feed_url: String,
-    pub feed_url: Option<String>,
-    pub rotated_at: Option<String>,
-    pub last_fetched_at: Option<String>,
+#[derive(Debug, Deserialize, Validate)]
+pub struct UpdateCalendarFeedPreferencesRequest {
+    pub include_volunteer_shifts: Option<bool>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub reminder_minutes: Option<Option<i16>>,
 }
 
-/// `GET /api/v1/events/feed.ics`: public directory calendar feed (never leaks `online_url` or drafts).
+#[derive(Debug, FromQueryResult)]
+struct TableExistsRow {
+    exists: bool,
+}
+
+#[derive(Debug, FromQueryResult)]
+struct VolunteerShiftRow {
+    assignment_pid: uuid::Uuid,
+    event_pid: uuid::Uuid,
+    event_title: String,
+    event_starts_at: DateTime<FixedOffset>,
+    event_ends_at: DateTime<FixedOffset>,
+    event_status: String,
+    event_location_type: String,
+    event_venue_name: Option<String>,
+    event_venue_address: Option<String>,
+    role_title: String,
+    review_note: Option<String>,
+    updated_at: DateTime<FixedOffset>,
+}
+
+pub(crate) struct IcsHttpSpec<'a> {
+    pub etag: &'a str,
+    pub last_modified: DateTime<Utc>,
+    pub content_disposition: &'a str,
+    pub cache_control: &'a str,
+    pub vary: Option<&'a str>,
+}
+
+fn insert_header(headers: &mut HeaderMap, name: header::HeaderName, value: &str) -> Result<()> {
+    let header_value = HeaderValue::from_str(value)
+        .map_err(|_| AppError::Internal("invalid calendar response header".to_string()))?;
+    headers.insert(name, header_value);
+    Ok(())
+}
+
+/// Shared RFC 5545 + conditional HTTP (`ETag` / `If-None-Match` -> `304`) response builder.
+pub(crate) fn render_ics_response(
+    request_headers: &HeaderMap,
+    spec: &IcsHttpSpec<'_>,
+    ics_body: String,
+) -> Result<Response> {
+    let not_modified = request_headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|raw| if_none_match_matches(raw, spec.etag));
+
+    let mut resp = if not_modified {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        (StatusCode::OK, ics_body).into_response()
+    };
+
+    let headers = resp.headers_mut();
+    insert_header(headers, header::ETAG, spec.etag)?;
+    insert_header(
+        headers,
+        header::LAST_MODIFIED,
+        &format_http_date(spec.last_modified),
+    )?;
+    insert_header(headers, header::CACHE_CONTROL, spec.cache_control)?;
+    insert_header(headers, header::X_CONTENT_TYPE_OPTIONS, "nosniff")?;
+    if let Some(vary_val) = spec.vary {
+        insert_header(headers, header::VARY, vary_val)?;
+    }
+
+    if !not_modified {
+        insert_header(headers, header::CONTENT_TYPE, "text/calendar; charset=utf-8")?;
+        insert_header(
+            headers,
+            header::CONTENT_DISPOSITION,
+            spec.content_disposition,
+        )?;
+    }
+
+    Ok(resp)
+}
+
+fn recent_cancelled_condition(cancelled_cutoff: DateTime<FixedOffset>) -> Condition {
+    Condition::all()
+        .add(events::Column::Status.eq("cancelled"))
+        .add(
+            Condition::any()
+                .add(events::Column::CancelledAt.gte(cancelled_cutoff))
+                .add(
+                    Condition::all()
+                        .add(events::Column::CancelledAt.is_null())
+                        .add(events::Column::UpdatedAt.gte(cancelled_cutoff)),
+                ),
+        )
+}
+
+fn unix_epoch_utc() -> DateTime<Utc> {
+    Utc.timestamp_opt(0, 0).single().unwrap_or_else(Utc::now)
+}
+
+async fn load_volunteer_shifts_if_available<C: ConnectionTrait>(
+    db: &C,
+    user_id: i64,
+    cancelled_cutoff: DateTime<FixedOffset>,
+) -> std::result::Result<Vec<VolunteerShiftFeedEntry>, AppError> {
+    let exists_stmt = Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT (
+           to_regclass('public.event_volunteer_assignments') IS NOT NULL
+           AND to_regclass('public.event_volunteer_roles') IS NOT NULL
+         ) AS exists",
+    );
+    let tables_exist = TableExistsRow::find_by_statement(exists_stmt)
+        .one(db)
+        .await?
+        .is_some_and(|r| r.exists);
+    if !tables_exist {
+        return Ok(Vec::new());
+    }
+
+    let stmt = Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT
+           a.pid AS assignment_pid,
+           e.pid AS event_pid,
+           e.title AS event_title,
+           e.starts_at AS event_starts_at,
+           e.ends_at AS event_ends_at,
+           e.status AS event_status,
+           e.location_type AS event_location_type,
+           e.venue_name AS event_venue_name,
+           e.venue_address AS event_venue_address,
+           r.title AS role_title,
+           a.review_note AS review_note,
+           GREATEST(a.updated_at, e.updated_at, r.updated_at) AS updated_at
+         FROM event_volunteer_assignments a
+         INNER JOIN event_volunteer_roles r ON r.id = a.role_id
+         INNER JOIN events e ON e.id = a.event_id
+         WHERE a.user_id = $1::bigint
+           AND a.status IN ('approved', 'completed')
+           AND r.status = 'active'
+           AND (
+             e.status IN ('published', 'completed')
+             OR (e.status = 'cancelled' AND COALESCE(e.cancelled_at, e.updated_at) >= $2)
+           )
+         ORDER BY e.starts_at ASC, a.id ASC
+         LIMIT 200",
+        vec![user_id.into(), cancelled_cutoff.into()],
+    );
+    let rows = VolunteerShiftRow::find_by_statement(stmt).all(db).await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| VolunteerShiftFeedEntry {
+            assignment_pid: row.assignment_pid,
+            event_pid: row.event_pid,
+            event_title: row.event_title,
+            event_starts_at: row.event_starts_at,
+            event_ends_at: row.event_ends_at,
+            event_status: row.event_status,
+            event_location_type: row.event_location_type,
+            event_venue_name: row.event_venue_name,
+            event_venue_address: row.event_venue_address,
+            role_title: row.role_title,
+            review_note: row.review_note,
+            updated_at: row.updated_at,
+        })
+        .collect())
+}
+
+/// `GET /api/v1/events/feed.ics`: public directory calendar feed
+/// (includes recently cancelled events with `STATUS:CANCELLED`; never leaks `online_url` or drafts).
 #[debug_handler]
 async fn public_feed(
     State(ctx): State<AppContext>,
+    ip: RemoteIP,
+    headers: HeaderMap,
     Query(query): Query<PublicCalendarFeedQuery>,
 ) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_ip_scope(&ctx, ip, RateLimitScope::PublicCalendarFeedIp).await?
+    {
+        return Ok(resp);
+    }
+    validate_reminder_minutes(query.alarm)?;
+
     let settings = AppSettings::get(&ctx)?;
-    let mut q = events::Entity::find()
-        .filter(events::Column::Status.eq("published"))
-        .filter(events::Column::EndsAt.gte(Utc::now().fixed_offset() - chrono::Duration::days(30)));
+    let now = Utc::now().fixed_offset();
+    let active_cutoff = now - chrono::Duration::days(30);
+    let cancelled_cutoff =
+        now - chrono::Duration::days(settings.calendar_feeds.cancelled_retention_days);
+
+    let mut q = events::Entity::find().filter(
+        Condition::any()
+            .add(
+                Condition::all()
+                    .add(events::Column::Status.is_in(["published", "completed"]))
+                    .add(events::Column::EndsAt.gte(active_cutoff)),
+            )
+            .add(recent_cancelled_condition(cancelled_cutoff)),
+    );
 
     let mut calendar_title = "FCAJ Da Nang Community Events".to_string();
+    let mut empty_series = false;
 
     if let Some(series_raw) = query
         .series
@@ -72,39 +271,12 @@ async fn public_feed(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        if let Some(series) = event_series::Model::find_by_pid_or_slug(&ctx.db, series_raw).await? {
+        if let Some(series) = event_series::Model::find_by_pid_or_slug(&ctx.db, series_raw).await?
+        {
             q = q.filter(events::Column::SeriesId.eq(series.id));
             calendar_title = format!("FCAJ Da Nang - {}", series.title);
         } else {
-            // Nonexistent series -> empty valid calendar
-            let empty_ics = build_events_feed_ics(
-                &calendar_title,
-                &[],
-                &settings.frontend_url,
-                &settings.mail.domain,
-                Utc::now(),
-            )?;
-            let cache_header = format!(
-                "public, max-age={}",
-                settings.calendar_feeds.cache_ttl_seconds
-            );
-            return Ok((
-                StatusCode::OK,
-                [
-                    (
-                        header::CONTENT_TYPE,
-                        "text/calendar; charset=utf-8".to_string(),
-                    ),
-                    (
-                        header::CONTENT_DISPOSITION,
-                        "inline; filename=\"fcaj-events.ics\"".to_string(),
-                    ),
-                    (header::CACHE_CONTROL, cache_header),
-                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-                ],
-                empty_ics,
-            )
-                .into_response());
+            empty_series = true;
         }
     }
 
@@ -122,11 +294,14 @@ async fn public_feed(
         calendar_title = format!("{calendar_title} (#{tag_lower})");
     }
 
-    let event_rows = q
-        .order_by_asc(events::Column::StartsAt)
-        .limit(200)
-        .all(&ctx.db)
-        .await?;
+    let event_rows = if empty_series {
+        Vec::new()
+    } else {
+        q.order_by_asc(events::Column::StartsAt)
+            .limit(200)
+            .all(&ctx.db)
+            .await?
+    };
 
     let entries: Vec<EventFeedEntry<'_>> = event_rows
         .iter()
@@ -136,35 +311,40 @@ async fn public_feed(
         })
         .collect();
 
-    let ics = build_events_feed_ics(
-        &calendar_title,
+    let ics = build_events_feed_ics_with_options(
+        &CalendarFeedOptions {
+            calendar_name: &calendar_title,
+            frontend_url: &settings.frontend_url,
+            mail_domain: &settings.mail.domain,
+            organizer_email: Some(&settings.mail.from),
+            refresh_interval_minutes: settings.calendar_feeds.refresh_interval_minutes,
+            reminder_minutes: query.alarm,
+        },
         &entries,
-        &settings.frontend_url,
-        &settings.mail.domain,
-        Utc::now(),
+        &[],
     )?;
+    let etag = compute_ics_etag(&ics);
+    let last_modified = event_rows
+        .iter()
+        .map(|ev| ev.updated_at)
+        .max()
+        .map_or_else(unix_epoch_utc, |dt| dt.with_timezone(&Utc));
     let cache_header = format!(
         "public, max-age={}",
         settings.calendar_feeds.cache_ttl_seconds
     );
 
-    Ok((
-        StatusCode::OK,
-        [
-            (
-                header::CONTENT_TYPE,
-                "text/calendar; charset=utf-8".to_string(),
-            ),
-            (
-                header::CONTENT_DISPOSITION,
-                "inline; filename=\"fcaj-events.ics\"".to_string(),
-            ),
-            (header::CACHE_CONTROL, cache_header),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-        ],
+    render_ics_response(
+        &headers,
+        &IcsHttpSpec {
+            etag: &etag,
+            last_modified,
+            content_disposition: "inline; filename=\"fcaj-events.ics\"",
+            cache_control: &cache_header,
+            vary: None,
+        },
         ics,
     )
-        .into_response())
 }
 
 /// `GET /api/v1/calendar/me/{token}.ics`: personal calendar feed authenticated solely by secret URL token.
@@ -172,6 +352,7 @@ async fn public_feed(
 async fn personal_feed(
     State(ctx): State<AppContext>,
     ip: RemoteIP,
+    headers: HeaderMap,
     Path(raw_file): Path<String>,
 ) -> Result<Response> {
     if let Some(resp) =
@@ -200,6 +381,11 @@ async fn personal_feed(
 
     let _ = user_calendar_feeds::Model::mark_fetched(&ctx.db, feed.id).await;
 
+    let settings = AppSettings::get(&ctx)?;
+    let now = Utc::now().fixed_offset();
+    let cancelled_cutoff =
+        now - chrono::Duration::days(settings.calendar_feeds.cancelled_retention_days);
+
     let participations = event_participations::Entity::find()
         .filter(event_participations::Column::UserId.eq(user.id))
         .filter(event_participations::Column::Status.is_in([
@@ -227,7 +413,11 @@ async fn personal_feed(
     } else {
         events::Entity::find()
             .filter(events::Column::Id.is_in(event_ids))
-            .filter(events::Column::Status.is_in(["published", "completed", "cancelled"]))
+            .filter(
+                Condition::any()
+                    .add(events::Column::Status.is_in(["published", "completed"]))
+                    .add(recent_cancelled_condition(cancelled_cutoff)),
+            )
             .order_by_asc(events::Column::StartsAt)
             .limit(200)
             .all(&ctx.db)
@@ -253,48 +443,58 @@ async fn personal_feed(
         })
         .collect();
 
-    let settings = AppSettings::get(&ctx)?;
-    let cal_name = format!("{} - My FCAJ Events", user.name);
-    let ics = build_events_feed_ics(
-        &cal_name,
-        &entries,
-        &settings.frontend_url,
-        &settings.mail.domain,
-        Utc::now(),
-    )?;
+    let volunteer_shifts = if feed.include_volunteer_shifts {
+        load_volunteer_shifts_if_available(&ctx.db, user.id, cancelled_cutoff).await?
+    } else {
+        Vec::new()
+    };
 
-    Ok((
-        StatusCode::OK,
-        [
-            (
-                header::CONTENT_TYPE,
-                "text/calendar; charset=utf-8".to_string(),
-            ),
-            (
-                header::CONTENT_DISPOSITION,
-                "inline; filename=\"my-fcaj-events.ics\"".to_string(),
-            ),
-            (header::CACHE_CONTROL, "private, no-store".to_string()),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-        ],
+    let cal_name = format!("{} - My FCAJ Events", user.name);
+    let ics = build_events_feed_ics_with_options(
+        &CalendarFeedOptions {
+            calendar_name: &cal_name,
+            frontend_url: &settings.frontend_url,
+            mail_domain: &settings.mail.domain,
+            organizer_email: Some(&settings.mail.from),
+            refresh_interval_minutes: settings.calendar_feeds.refresh_interval_minutes,
+            reminder_minutes: feed.reminder_minutes,
+        },
+        &entries,
+        &volunteer_shifts,
+    )?;
+    let etag = compute_ics_etag(&ics);
+
+    let mut latest = feed.rotated_at;
+    for ev in &event_rows {
+        if ev.updated_at > latest {
+            latest = ev.updated_at;
+        }
+    }
+    for shift in &volunteer_shifts {
+        if shift.updated_at > latest {
+            latest = shift.updated_at;
+        }
+    }
+
+    render_ics_response(
+        &headers,
+        &IcsHttpSpec {
+            etag: &etag,
+            last_modified: latest.with_timezone(&Utc),
+            content_disposition: "inline; filename=\"my-fcaj-events.ics\"",
+            cache_control: "private, no-cache",
+            vary: None,
+        },
         ics,
     )
-        .into_response())
 }
 
 /// `GET /api/v1/me/calendar-feed`: retrieve metadata about user's personal calendar feed.
 #[debug_handler]
 async fn show_me(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Response> {
     let settings = AppSettings::get(&ctx)?;
-    let frontend = settings.frontend_url.trim_end_matches('/');
     let row = user_calendar_feeds::Model::find_by_user_id(&ctx.db, current.actor.id).await?;
-    let view = MyCalendarFeedView {
-        has_token: row.is_some(),
-        public_feed_url: format!("{frontend}/api/v1/events/feed.ics"),
-        feed_url: None,
-        rotated_at: row.as_ref().map(|r| rfc3339(r.rotated_at)),
-        last_fetched_at: row.and_then(|r| r.last_fetched_at).map(rfc3339),
-    };
+    let view = MyCalendarFeedView::from_row(&settings.frontend_url, row.as_ref(), None);
     format::render()
         .header("Cache-Control", "no-store")
         .json(view)
@@ -323,13 +523,51 @@ async fn rotate_me(State(ctx): State<AppContext>, current: CurrentUser) -> Resul
             .await?;
     tx.commit().await?;
 
-    let view = MyCalendarFeedView {
-        has_token: true,
-        public_feed_url: format!("{frontend}/api/v1/events/feed.ics"),
-        feed_url: Some(format!("{frontend}/api/v1/calendar/me/{raw_token}.ics")),
-        rotated_at: Some(rfc3339(saved.rotated_at)),
-        last_fetched_at: saved.last_fetched_at.map(rfc3339),
-    };
+    let view = MyCalendarFeedView::from_row(
+        &settings.frontend_url,
+        Some(&saved),
+        Some(format!("{frontend}/api/v1/calendar/me/{raw_token}.ics")),
+    );
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(view)
+}
+
+/// `DELETE /api/v1/me/calendar-feed`: soft-revoke the caller's personal calendar feed token.
+#[debug_handler]
+async fn revoke_me(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let row = user_calendar_feeds::Model::revoke_in_tx(&tx, current.actor.id).await?;
+    tx.commit().await?;
+
+    let view = MyCalendarFeedView::from_row(&settings.frontend_url, row.as_ref(), None);
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(view)
+}
+
+/// `PATCH /api/v1/me/calendar-feed`: update caller's personal feed preferences.
+#[debug_handler]
+async fn update_me_preferences(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    ValidJson(payload): ValidJson<UpdateCalendarFeedPreferencesRequest>,
+) -> Result<Response> {
+    validate_reminder_minutes(payload.reminder_minutes.flatten())?;
+
+    let settings = AppSettings::get(&ctx)?;
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let saved = user_calendar_feeds::Model::update_preferences_in_tx(
+        &tx,
+        current.actor.id,
+        payload.include_volunteer_shifts,
+        payload.reminder_minutes,
+    )
+    .await?;
+    tx.commit().await?;
+
+    let view = MyCalendarFeedView::from_row(&settings.frontend_url, Some(&saved), None);
     format::render()
         .header("Cache-Control", "no-store")
         .json(view)
@@ -340,6 +578,11 @@ pub fn routes() -> Routes {
         .prefix("/api/v1")
         .add("/events/feed.ics", get(public_feed))
         .add("/calendar/me/{token}", get(personal_feed))
-        .add("/me/calendar-feed", get(show_me))
+        .add(
+            "/me/calendar-feed",
+            get(show_me)
+                .patch(update_me_preferences)
+                .delete(revoke_me),
+        )
         .add("/me/calendar-feed/rotate", post(rotate_me))
 }

@@ -3,10 +3,7 @@
 //! Event management (create, update, delete, publish, cancel) is restricted to Admins
 //! and lives under `/api/v1/admin/events` (`admin_events` controller).
 
-use axum::{
-    http::{header, StatusCode},
-    response::IntoResponse,
-};
+use axum::{extract::Query, http::HeaderMap};
 use loco_rs::prelude::{
     debug_handler, format, get, AppContext, Path, Response, Result, Routes, State,
 };
@@ -24,6 +21,7 @@ use crate::{
     models::{event_banners, events::Model},
     services::{
         events::{self, EventFilter, ListScope, RawEventFilter},
+        icalendar::compute_ics_etag,
         submission_files,
     },
     views::{
@@ -334,33 +332,73 @@ async fn program_slide_download_url(
     }
 }
 
-/// `GET /api/v1/events/{event_id}/calendar.ics` (API-76): RFC 5545 iCalendar export.
+#[derive(Debug, Default, Deserialize)]
+pub struct CalendarIcsQuery {
+    pub alarm: Option<i16>,
+}
+
+/// `GET /api/v1/events/{event_id}/calendar.ics` (`API-76` + `P4-F07`): RFC 5545 iCalendar export.
 #[debug_handler]
 async fn calendar_ics(
     State(ctx): State<AppContext>,
     OptionalUser(viewer): OptionalUser,
+    headers: HeaderMap,
     Path(event_id): Path<String>,
+    Query(query): Query<CalendarIcsQuery>,
 ) -> Result<Response> {
-    let (pid, ics) =
-        events::export_calendar_ics(&ctx, viewer.as_ref().map(|c| &c.actor), &event_id).await?;
-    Ok((
-        StatusCode::OK,
-        [
-            (
-                header::CONTENT_TYPE,
-                "text/calendar; charset=utf-8".to_string(),
-            ),
-            (
-                header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"event-{pid}.ics\""),
-            ),
-            (header::CACHE_CONTROL, "private, no-store".to_string()),
-            (header::VARY, "Cookie".to_string()),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-        ],
+    let (pid, last_modified, ics) = events::export_calendar_ics_with_options(
+        &ctx,
+        viewer.as_ref().map(|c| &c.actor),
+        &event_id,
+        query.alarm,
+    )
+    .await?;
+    let etag = compute_ics_etag(&ics);
+    let disposition = format!("attachment; filename=\"event-{pid}.ics\"");
+    crate::controllers::calendar_feeds::render_ics_response(
+        &headers,
+        &crate::controllers::calendar_feeds::IcsHttpSpec {
+            etag: &etag,
+            last_modified,
+            content_disposition: &disposition,
+            cache_control: "private, no-store",
+            vary: Some("Cookie"),
+        },
         ics,
     )
-        .into_response())
+}
+
+/// `GET /api/v1/events/{event_id}/sessions/{submission_id}/calendar.ics` (`P4-F07-T05`):
+/// single scheduled talk `.ics` download.
+#[debug_handler]
+async fn session_calendar_ics(
+    State(ctx): State<AppContext>,
+    OptionalUser(viewer): OptionalUser,
+    headers: HeaderMap,
+    Path((event_id, submission_id)): Path<(String, String)>,
+    Query(query): Query<CalendarIcsQuery>,
+) -> Result<Response> {
+    let (sub_pid, last_modified, ics) = events::export_session_calendar_ics(
+        &ctx,
+        viewer.as_ref().map(|c| &c.actor),
+        &event_id,
+        &submission_id,
+        query.alarm,
+    )
+    .await?;
+    let etag = compute_ics_etag(&ics);
+    let disposition = format!("attachment; filename=\"session-{sub_pid}.ics\"");
+    crate::controllers::calendar_feeds::render_ics_response(
+        &headers,
+        &crate::controllers::calendar_feeds::IcsHttpSpec {
+            etag: &etag,
+            last_modified,
+            content_disposition: &disposition,
+            cache_control: "private, no-store",
+            vary: Some("Cookie"),
+        },
+        ics,
+    )
 }
 
 pub fn routes() -> Routes {
@@ -375,4 +413,8 @@ pub fn routes() -> Routes {
             get(program_slide_download_url),
         )
         .add("/{event_id}/calendar.ics", get(calendar_ics))
+        .add(
+            "/{event_id}/sessions/{submission_id}/calendar.ics",
+            get(session_calendar_ics),
+        )
 }

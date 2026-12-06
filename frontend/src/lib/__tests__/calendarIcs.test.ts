@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, setUnauthorizedHandler } from '../api';
-import { downloadEventIcs } from '../calendarIcs';
+import { downloadEventIcs, downloadSessionIcs } from '../calendarIcs';
 import { clearCsrfToken } from '../csrf';
 
 describe('downloadEventIcs (Feature 3 API-76)', () => {
@@ -91,5 +91,45 @@ describe('downloadEventIcs (Feature 3 API-76)', () => {
     );
 
     await expect(downloadEventIcs('ev-html')).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('downloadSessionIcs requests per-talk endpoint with optional alarm and triggers download', async () => {
+    const createObjectUrlSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:http://localhost/session-ics-1');
+    const revokeObjectUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {});
+
+    let capturedHref = '';
+    let capturedDownload = '';
+    const origAppend = document.body.appendChild.bind(document.body);
+    vi.spyOn(document.body, 'appendChild').mockImplementation((node) => {
+      if (node instanceof HTMLAnchorElement) {
+        capturedHref = node.href;
+        capturedDownload = node.download;
+      }
+      return origAppend(node);
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n', {
+        status: 200,
+        headers: { 'Content-Type': 'text/calendar; charset=utf-8' },
+      }),
+    );
+
+    await downloadSessionIcs('ev-42', 'sub-77', undefined, { alarm: 30 });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe('/api/v1/events/ev-42/sessions/sub-77/calendar.ics?alarm=30');
+    expect(init?.credentials).toBe('include');
+    expect(capturedHref).toBe('blob:http://localhost/session-ics-1');
+    expect(capturedDownload).toBe('session-sub-77.ics');
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:http://localhost/session-ics-1');
   });
 });

@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { NativeSelect } from '@/components/ui/NativeSelect';
+import { CalendarSubscribeDialog } from '@/components/calendar/CalendarSubscribeDialog';
 import { DateGroupedEventList } from '@/components/events/DateGroupedEventList';
 
 const EventsCalendar = lazy(() =>
@@ -111,7 +112,7 @@ export function EventsDiscoveryPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [feedCopied, setFeedCopied] = useState(false);
+  const [subscribeDialogOpen, setSubscribeDialogOpen] = useState(false);
   const searchQuery = apiSearchQuery(search);
   const [apiQuery, setApiQuery] = useState(searchQuery);
 
@@ -251,23 +252,15 @@ export function EventsDiscoveryPage() {
     Boolean(seriesFilter) ||
     Boolean(tagFilter);
 
-  const handleCopyFeedUrl = async () => {
-    const relative = buildPublicCalendarFeedUrl({
-      series: seriesFilter || undefined,
-      tag: tagFilter || undefined,
-    });
-    const fullUrl =
-      typeof window !== 'undefined' && window.location?.origin
-        ? `${window.location.origin}${relative}`
-        : relative;
-    try {
-      await navigator.clipboard?.writeText(fullUrl);
-      setFeedCopied(true);
-      window.setTimeout(() => setFeedCopied(false), 2500);
-    } catch {
-      window.open(fullUrl, '_blank', 'noopener,noreferrer');
-    }
-  };
+  const publicFeedUrl = buildPublicCalendarFeedUrl({
+    series: seriesFilter || undefined,
+    tag: tagFilter || undefined,
+  });
+  const feedCalendarName = seriesFilter
+    ? `FCAJ Da Nang - ${seriesFilter}`
+    : tagFilter
+      ? `FCAJ Da Nang (#${tagFilter})`
+      : 'FCAJ Da Nang Community Events';
   const calendarMonth = MONTH_PATTERN.test(month) ? month : monthNow();
   const months = monthOptions(month);
 
@@ -287,10 +280,10 @@ export function EventsDiscoveryPage() {
               variant="outline"
               size="sm"
               className="min-h-ext-48"
-              onClick={() => void handleCopyFeedUrl()}
+              onClick={() => setSubscribeDialogOpen(true)}
             >
               <CalendarPlus className="size-ext-16" aria-hidden="true" />
-              {feedCopied ? 'Feed URL copied' : 'Subscribe (.ics)'}
+              Subscribe (.ics)
             </Button>
             <div className="view-toggle" role="group" aria-label="View mode" data-slot="view-toggle">
               <button type="button" className="view-toggle-option" data-slot="view-toggle-option" aria-pressed={view === 'list'} onClick={() => updateParams({ view: null })}>
@@ -449,6 +442,14 @@ export function EventsDiscoveryPage() {
           )}
         </div>
       </div>
+      <CalendarSubscribeDialog
+        open={subscribeDialogOpen}
+        onClose={() => setSubscribeDialogOpen(false)}
+        title="Subscribe to events calendar"
+        calendarName={feedCalendarName}
+        feedUrl={publicFeedUrl}
+        allowAlarmQuery
+      />
     </div>
   );
 }

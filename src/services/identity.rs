@@ -2426,10 +2426,7 @@ pub async fn deactivate_account(
             .filter(user_step_up_proofs::Column::UserId.eq(actor.id))
             .exec(&tx)
             .await?;
-        crate::models::_entities::user_calendar_feeds::Entity::delete_many()
-            .filter(crate::models::_entities::user_calendar_feeds::Column::UserId.eq(actor.id))
-            .exec(&tx)
-            .await?;
+        crate::models::user_calendar_feeds::Model::delete_for_user(&tx, actor.id).await?;
 
         tx.commit().await?;
         return Ok(());

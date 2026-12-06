@@ -259,6 +259,10 @@ fn export_bindings() {
     export_type::<ActiveSessionsListResponse>(&cfg, &mut expected_files);
     export_type::<PasskeyView>(&cfg, &mut expected_files);
     export_type::<PasskeysListResponse>(&cfg, &mut expected_files);
+    export_type::<event_platform::services::data_export::ExportCalendarFeedView>(
+        &cfg,
+        &mut expected_files,
+    );
     export_type::<event_platform::services::data_export::ExportNotificationPreferenceView>(
         &cfg,
         &mut expected_files,
@@ -504,7 +508,7 @@ fn export_bindings() {
         &cfg,
         &mut expected_files,
     );
-    export_type::<event_platform::controllers::calendar_feeds::MyCalendarFeedView>(
+    export_type::<event_platform::views::calendar_feeds::MyCalendarFeedView>(
         &cfg,
         &mut expected_files,
     );
@@ -988,6 +992,7 @@ fn export_bindings() {
     let export_view = read_gen("PersonalDataExportView.ts");
     assert!(export_view.contains("attributions: Array<Record<string, unknown>>"));
     assert!(export_view.contains("volunteer_assignments: Array<Record<string, unknown>>"));
+    assert!(export_view.contains("calendar_feed: ExportCalendarFeedView | null"));
 
     let vol_applicant = read_gen("VolunteerApplicantBriefView.ts");
     assert!(!vol_applicant.contains("email"));
@@ -996,6 +1001,15 @@ fn export_bindings() {
     let admin_vol_assignment = read_gen("AdminVolunteerAssignmentView.ts");
     assert!(!admin_vol_assignment.contains("email"));
     assert!(!admin_vol_assignment.contains("reviewer_user_id"));
+
+    let export_cal = read_gen("ExportCalendarFeedView.ts");
+    assert!(!export_cal.contains("token_hash"));
+    assert!(!export_cal.contains("feed_url"));
+
+    let my_cal = read_gen("MyCalendarFeedView.ts");
+    assert!(my_cal.contains("revoked_at: string | null"));
+    assert!(my_cal.contains("include_volunteer_shifts: boolean"));
+    assert!(my_cal.contains("reminder_minutes: number | null"));
 
     let auth_boot = read_gen("AuthBootstrapResponse.ts");
     assert!(auth_boot.contains("kiosk_locked_event_id: string | null"));

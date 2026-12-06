@@ -2078,11 +2078,38 @@ export function rotateMyCalendarFeed(): Promise<MyCalendarFeedView> {
   });
 }
 
-export function buildPublicCalendarFeedUrl(filters?: { series?: string; tag?: string }): string {
+export function revokeMyCalendarFeed(): Promise<MyCalendarFeedView> {
+  return apiFetch<MyCalendarFeedView>('/api/v1/me/calendar-feed', {
+    method: 'DELETE',
+    retryOnTransient: false,
+  });
+}
+
+export interface UpdateMyCalendarFeedPreferencesPayload {
+  include_volunteer_shifts?: boolean;
+  reminder_minutes?: 15 | 30 | 60 | 1440 | null;
+}
+
+export function updateMyCalendarFeedPreferences(
+  payload: UpdateMyCalendarFeedPreferencesPayload,
+): Promise<MyCalendarFeedView> {
+  return apiFetch<MyCalendarFeedView>('/api/v1/me/calendar-feed', {
+    method: 'PATCH',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function buildPublicCalendarFeedUrl(filters?: {
+  series?: string;
+  tag?: string;
+  alarm?: number | null;
+}): string {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const url = buildUrl('/api/v1/events/feed.ics', {
     series: filters?.series,
     tag: filters?.tag,
+    alarm: filters?.alarm ?? undefined,
   });
   return origin ? `${origin}${url}` : url;
 }
