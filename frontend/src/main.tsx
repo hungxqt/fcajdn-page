@@ -20,6 +20,7 @@ import './styles/directory.css';
 import './styles/polls.css';
 import './styles/members.css';
 import './styles/badge-print.css';
+import './styles/analytics.css';
 import { registerWave5WebComponents } from './web-components';
 import { appRoutes } from './App';
 

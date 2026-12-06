@@ -92,6 +92,9 @@ impl Hooks for App {
         ctx.shared_store.insert(std::sync::Arc::new(
             crate::services::resources::ResourceFacetsCache::default(),
         ));
+        ctx.shared_store.insert(std::sync::Arc::new(
+            crate::services::analytics::CommunityImpactCache::default(),
+        ));
         let spa_shell = crate::services::seo::SpaShellTemplate::load_for_boot(&ctx)?;
         ctx.shared_store.insert(std::sync::Arc::new(spa_shell));
         Ok(ctx)
@@ -158,6 +161,7 @@ impl Hooks for App {
             .add_route(controllers::event_polls::public_routes())
             .add_route(controllers::event_polls::admin_routes())
             .add_route(controllers::admin_analytics::routes())
+            .add_route(controllers::community_impact::routes())
             .add_route(controllers::attribution::routes())
             .add_route(controllers::badges::routes())
             .add_route(controllers::live_interaction::routes())

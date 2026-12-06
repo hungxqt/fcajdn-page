@@ -475,6 +475,13 @@ settings:
     public_member_profile_ip:
       per_minute: 120
       burst: 40
+    public_impact_ip:
+      per_minute: 60
+      burst: 20
+  community_impact:
+    cache_ttl_seconds: 30
+    reporting_timezone: "Asia/Ho_Chi_Minh"
+    min_public_feedback_responses: 5
   calendar_feeds:
     cache_ttl_seconds: 300
     refresh_interval_minutes: 60

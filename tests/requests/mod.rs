@@ -57,11 +57,13 @@ pub mod google_oidc;
 pub mod lifecycle_emails;
 pub mod program_agenda_and_slides;
 
+pub mod admin_analytics;
 pub mod analytics_and_engagement;
 pub mod announcements;
 pub mod attribution;
 pub mod certificates;
 pub mod co_speakers;
+pub mod community_impact;
 pub mod data_export_and_reclaim;
 pub mod email_suppressions;
 pub mod event_polls;

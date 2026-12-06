@@ -311,6 +311,23 @@ else
   bad "expected 200 + ETag + VTIMEZONE from /api/v1/events/feed.ics, got $feed_status"
 fi
 
+# 10d. Public Community Impact dashboard ETag/304 + public Cache-Control check (P4-F05)
+step "GET /api/v1/community/impact (public Cache-Control + ETag + 304)"
+impact_status="$(curl "${CURL_OPTS[@]}" -D "$hdrs" -o "$body" -w '%{http_code}' "$BASE/api/v1/community/impact?window=12m&granularity=monthly")" || impact_status=000
+tr -d '\r' < "$hdrs" > "${hdrs}.clean" && mv "${hdrs}.clean" "$hdrs"
+impact_etag="$(awk 'tolower($1) == "etag:" { print $2; exit }' "$hdrs")"
+impact_cc="$(awk 'tolower($1) == "cache-control:" { print substr($0, index($0,$2)); exit }' "$hdrs")"
+if [ "$impact_status" = "200" ] && [ -n "$impact_etag" ] && printf '%s' "$impact_cc" | grep -qi 'max-age=300'; then
+  impact_304="$(curl "${CURL_OPTS[@]}" -H "If-None-Match: $impact_etag" -o /dev/null -w '%{http_code}' "$BASE/api/v1/community/impact?window=12m&granularity=monthly")" || impact_304=000
+  if [ "$impact_304" = "304" ]; then
+    ok "200 public max-age=300 + 304 ETag"
+  else
+    bad "expected 304 on If-None-Match for /api/v1/community/impact, got $impact_304"
+  fi
+else
+  bad "expected 200 + ETag + Cache-Control: public, max-age=300 from /api/v1/community/impact, got status=$impact_status cc='$impact_cc'"
+fi
+
 # 11. v1.4 approval-based registration check (V56: never auto-confirm 'registered')
 reg_target_event="${SMOKE_CHECK_REGISTRATION_EVENT_ID:-}"
 if [ -z "$reg_target_event" ] && [ "$registered" = 1 ] && [ -n "$first_event_id" ]; then

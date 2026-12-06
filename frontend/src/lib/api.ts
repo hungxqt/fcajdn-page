@@ -97,6 +97,7 @@ import type {
   ActiveSessionsListResponse,
   AdminAnalyticsOverviewView,
   AdminLiveEventAnalyticsView,
+  PublicCommunityImpactView,
   CoSpeakerInviteView,
   CreateQuestionPayload,
   CreateSeriesPayload,
@@ -2323,13 +2324,41 @@ export function moderateAdminEventQuestion(
   );
 }
 
+export type ReportingGranularity = 'monthly' | 'quarterly' | 'yearly';
+export type PublicImpactWindow = '6m' | '12m' | 'all';
+
+export function getPublicCommunityImpact(
+  params?: {
+    window?: PublicImpactWindow;
+    granularity?: ReportingGranularity;
+    signal?: AbortSignal;
+  },
+): Promise<PublicCommunityImpactView> {
+  return apiFetch<PublicCommunityImpactView>('/api/v1/community/impact', {
+    method: 'GET',
+    query: {
+      window: params?.window,
+      granularity: params?.granularity,
+    },
+    signal: params?.signal,
+  });
+}
+
 export function getAdminAnalyticsOverview(
-  params?: { months?: number; series_id?: string; signal?: AbortSignal },
+  params?: {
+    months?: number;
+    all_time?: boolean;
+    granularity?: ReportingGranularity;
+    series_id?: string;
+    signal?: AbortSignal;
+  },
 ): Promise<AdminAnalyticsOverviewView> {
   return apiFetch<AdminAnalyticsOverviewView>('/api/v1/admin/analytics/overview', {
     method: 'GET',
     query: {
       months: params?.months,
+      all_time: params?.all_time,
+      granularity: params?.granularity,
       series_id: params?.series_id,
     },
     signal: params?.signal,
@@ -2337,7 +2366,13 @@ export function getAdminAnalyticsOverview(
 }
 
 export function downloadAdminAnalyticsCsv(
-  params?: { months?: number; series_id?: string; signal?: AbortSignal },
+  params?: {
+    months?: number;
+    all_time?: boolean;
+    granularity?: ReportingGranularity;
+    series_id?: string;
+    signal?: AbortSignal;
+  },
 ): Promise<void> {
   return downloadApiFile(
     '/api/v1/admin/analytics/overview.csv',
@@ -2345,6 +2380,8 @@ export function downloadAdminAnalyticsCsv(
     {
       query: {
         months: params?.months,
+        all_time: params?.all_time,
+        granularity: params?.granularity,
         series_id: params?.series_id,
       },
       accept: 'text/csv, application/json',

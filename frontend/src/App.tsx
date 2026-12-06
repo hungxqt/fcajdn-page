@@ -58,6 +58,10 @@ const ResourceLibraryPage = lazyNamed(
   () => import('./pages/public/ResourceLibraryPage'),
   'ResourceLibraryPage',
 );
+const CommunityImpactPage = lazyNamed(
+  () => import('./pages/public/CommunityImpactPage'),
+  'CommunityImpactPage',
+);
 const MyEngagementPage = lazyNamed(
   () => import('./pages/me/MyEngagementPage'),
   'MyEngagementPage',
@@ -305,6 +309,7 @@ const pageRoutes: RouteObject[] = [
       { path: '/topic-bank/:topicId', element: <TopicBankPage /> },
       { path: '/resources', element: <ResourceLibraryPage /> },
       { path: '/members/:memberId', element: <MemberProfilePage /> },
+      { path: '/impact', element: <CommunityImpactPage /> },
       { path: '/speakers/:speakerId', element: <SpeakerPortfolioPage /> },
       { path: '/certificates/:certificateCode', element: <CertificateVerifyPage /> },
       { path: '/unsubscribe', element: <UnsubscribePage /> },

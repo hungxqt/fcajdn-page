@@ -210,6 +210,10 @@ const fn default_public_member_profile_ip() -> BucketRule {
     BucketRule::new(120, 40)
 }
 
+const fn default_public_impact_ip() -> BucketRule {
+    BucketRule::new(60, 20)
+}
+
 const fn default_chatops_test_ping() -> BucketRule {
     BucketRule::new(5, 2)
 }
@@ -349,6 +353,8 @@ pub struct HttpRateLimitSettings {
     pub public_calendar_feed_ip: BucketRule,
     #[serde(default = "default_public_member_profile_ip")]
     pub public_member_profile_ip: BucketRule,
+    #[serde(default = "default_public_impact_ip")]
+    pub public_impact_ip: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -404,6 +410,7 @@ impl Default for HttpRateLimitSettings {
             resource_report: default_resource_report(),
             public_calendar_feed_ip: default_public_calendar_feed_ip(),
             public_member_profile_ip: default_public_member_profile_ip(),
+            public_impact_ip: default_public_impact_ip(),
         }
     }
 }
@@ -477,6 +484,7 @@ impl HttpRateLimitSettings {
             .validate("public_calendar_feed_ip")?;
         self.public_member_profile_ip
             .validate("public_member_profile_ip")?;
+        self.public_impact_ip.validate("public_impact_ip")?;
         Ok(())
     }
 }

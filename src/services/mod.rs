@@ -5,6 +5,7 @@ pub mod admin_audit_logs;
 pub mod admin_manual_emails;
 pub mod admin_notifications;
 pub mod admin_users;
+pub mod analytics;
 pub mod announcements;
 pub mod attribution;
 pub mod auth_email;

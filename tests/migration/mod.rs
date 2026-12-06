@@ -4,6 +4,7 @@ pub mod tc_mig_agenda_sharing;
 pub mod tc_mig_auth_resilience;
 pub mod tc_mig_calendar_feeds;
 pub mod tc_mig_chatops_webhooks;
+pub mod tc_mig_community_impact;
 pub mod tc_mig_community_resources;
 pub mod tc_mig_curated_phase1;
 pub mod tc_mig_curated_phase2;

@@ -20,6 +20,7 @@ pub mod badges;
 pub mod brand;
 pub mod calendar_feeds;
 pub mod certificates;
+pub mod community_impact;
 pub mod event_banners;
 pub mod event_photos;
 pub mod event_polls;

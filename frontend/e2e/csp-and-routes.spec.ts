@@ -54,6 +54,10 @@ test.describe('Strict CSP headers and zero violations across all routes', () => 
     await expect(publicPage.getByRole('heading', { name: 'Community topic bank' })).toBeVisible();
     await assertCleanPage(publicPage, '/topic-bank');
 
+    await publicPage.goto('/impact');
+    await expect(publicPage.getByRole('heading', { name: 'Community Impact Dashboard' })).toBeVisible();
+    await assertCleanPage(publicPage, '/impact');
+
     // English document lang attribute check with zero CSP violations
     await publicPage.locator('html').waitFor({ state: 'attached' });
     await expect(publicPage.locator('html')).toHaveAttribute('lang', 'en');

@@ -84,6 +84,7 @@ pub enum RateLimitScope {
     PublicSlideDownloadIp,
     ResourceTrackIp,
     ResourceReport,
+    PublicImpactIp,
 }
 
 impl RateLimitScope {
@@ -141,6 +142,7 @@ impl RateLimitScope {
             Self::ResourceReport => "resource_report",
             Self::PublicCalendarFeedIp => "public_calendar_feed_ip",
             Self::PublicMemberProfileIp => "public_member_profile_ip",
+            Self::PublicImpactIp => "public_impact_ip",
         }
     }
 
@@ -197,6 +199,7 @@ impl RateLimitScope {
             Self::ResourceReport => settings.resource_report,
             Self::PublicCalendarFeedIp => settings.public_calendar_feed_ip,
             Self::PublicMemberProfileIp => settings.public_member_profile_ip,
+            Self::PublicImpactIp => settings.public_impact_ip,
         }
     }
 }

@@ -10,6 +10,9 @@ export function SiteFooter() {
           <span>AWS First Cloud AI Journey Da Nang community events portal</span>
         </div>
         <nav aria-label="Legal and policy navigation" className="flex flex-wrap items-center gap-4">
+          <Link to="/impact" className="text-text-muted underline hover:text-text-strong">
+            Community Impact
+          </Link>
           <Link to="/privacy" className="text-text-muted underline hover:text-text-strong">
             Privacy Policy
           </Link>
