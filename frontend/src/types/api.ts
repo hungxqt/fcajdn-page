@@ -379,6 +379,7 @@ export type AdminAuditAction =
   | 'event_series.created'
   | 'event_series.updated'
   | 'topic_request.moderated'
+  | 'topic_request.merged'
   | 'qa.moderated'
   | 'venue_map.updated'
   | 'check_in.recorded'
@@ -1016,8 +1017,18 @@ export interface UpdateTopicRequestPayload {
 }
 
 export interface ModerateTopicRequestPayload {
-  status: TopicRequestStatus;
+  status?: TopicRequestStatus;
   target_event_id?: string | null;
+  moderation_note?: string | null;
+}
+
+export interface SpeakerInterestPayload {
+  note?: string | null;
+}
+
+export interface MergeTopicRequestPayload {
+  target_topic_id: string;
+  moderation_note?: string | null;
 }
 
 export interface CreateQuestionPayload {

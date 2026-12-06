@@ -70,6 +70,8 @@ pub struct PersonalDataExportView {
     #[ts(type = "Array<Record<string, unknown>>")]
     pub topic_votes: Vec<Value>,
     #[ts(type = "Array<Record<string, unknown>>")]
+    pub topic_speaker_interests: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
     pub badges: Vec<Value>,
     #[ts(type = "Array<Record<string, unknown>>")]
     pub event_recaps: Vec<Value>,
@@ -318,6 +320,9 @@ pub async fn export_personal_data(
            'tags', ctr.tags,
            'status', ctr.status,
            'vote_count', ctr.vote_count,
+           'speaker_interest_count', ctr.speaker_interest_count,
+           'moderation_note', ctr.moderation_note,
+           'withdrawn_at', ctr.withdrawn_at,
            'created_at', ctr.created_at
          ) AS item
          FROM community_topic_requests ctr
@@ -338,6 +343,23 @@ pub async fn export_personal_data(
          JOIN community_topic_requests ctr ON ctr.id = v.topic_request_id
          WHERE v.user_id = $1
          ORDER BY v.created_at DESC",
+        user.id,
+    )
+    .await?;
+
+    let topic_speaker_interests = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'topic_request_id', ctr.pid,
+           'title', ctr.title,
+           'note', si.note,
+           'created_at', si.created_at,
+           'updated_at', si.updated_at
+         ) AS item
+         FROM community_topic_speaker_interests si
+         JOIN community_topic_requests ctr ON ctr.id = si.topic_request_id
+         WHERE si.user_id = $1
+         ORDER BY si.created_at DESC",
         user.id,
     )
     .await?;
@@ -611,6 +633,7 @@ pub async fn export_personal_data(
         qa_questions,
         topic_requests,
         topic_votes,
+        topic_speaker_interests,
         badges,
         event_recaps,
         lucky_draw_wins,

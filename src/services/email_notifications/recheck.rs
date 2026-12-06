@@ -7,6 +7,7 @@ use crate::{
         RenderedApprovalQr, RsvpReconfirmationAutoReleasedMail, RsvpReconfirmationRequestMail,
         SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
         SpeakerSubmissionRevisionRequestedMail, SpeakerSubmissionRevokedMail,
+        TopicRequestStatusChangedMail,
     },
     models::{
         email_notifications::{
@@ -447,6 +448,8 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
        o.payload ->> 'decision' AS outbox_decision,
        COALESCE((o.payload ->> 'attendee_application_cancelled')::boolean, false) AS attendee_application_cancelled,
        (o.payload ->> 'schedule_revision')::integer AS outbox_schedule_revision,
+       o.payload ->> 'to_status' AS outbox_to_status,
+       o.payload ->> 'moderation_note' AS outbox_moderation_note,
        e.pid AS event_pid, e.title AS event_title, e.starts_at AS event_starts_at,
        e.ends_at AS event_ends_at, e.timezone AS event_timezone,
        e.location_type AS event_location_type, e.venue_name AS event_venue_name,
@@ -457,8 +460,12 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
        e.schedule_revision AS event_schedule_revision,
        e.rsvp_reconfirmation_auto_release_enabled AS event_rsvp_auto_release_enabled,
        e.rsvp_reconfirmation_deadline_hours AS event_rsvp_deadline_hours,
-       (e.starts_at <= now()) AS event_already_started,
+       COALESCE(e.starts_at <= now(), false) AS event_already_started,
        e.status AS event_status,
+       ctr.pid AS topic_pid,
+       ctr.title AS topic_title,
+       ctr.status AS topic_status,
+       ctr.moderation_note AS topic_moderation_note,
        u.pid AS user_pid, u.name AS user_name, u.email AS user_email, u.role AS user_role,
        u.status AS user_status, (u.email_verified_at IS NOT NULL) AS user_verified,
        (u.email_ownership_verified_at IS NOT NULL) AS user_ownership_verified,
@@ -492,11 +499,24 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                   OR (e.series_id IS NOT NULL AND p.series_id = e.series_id)
                   OR (p.topic_tag IS NOT NULL AND p.topic_tag = ANY(COALESCE(e.topic_tags, '{}'::text[])))
               )
-       ) AS pref_enabled
+       ) AS pref_enabled,
+       EXISTS (
+           SELECT 1
+             FROM notification_preferences p
+            WHERE p.user_id = n.user_id
+              AND p.notification_type = 'topic_request_status_changed'
+              AND p.series_id IS NULL
+              AND p.topic_tag IS NULL
+              AND p.email_enabled = false
+       ) AS topic_opted_out
   FROM email_notifications n
   JOIN users u ON u.id = n.user_id
   LEFT JOIN events e ON e.id = n.event_id
   LEFT JOIN outbox_events o ON o.id = n.outbox_event_id
+  LEFT JOIN community_topic_requests ctr
+         ON n.notification_type = 'topic_request_status_changed'
+        AND o.aggregate_type = 'topic_request'
+        AND ctr.id = o.aggregate_id
  WHERE n.id = $1::bigint",
             vec![claimed.id.into()],
         ))
@@ -547,6 +567,12 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                 return Ok(Prepared::Skip(SKIP_EVENT_STATUS_CHANGED));
             }
         }
+        EmailNotificationType::TopicRequestStatusChanged => {
+            let topic_status: Option<String> = r.try_get("", "topic_status")?;
+            if !matches!(topic_status.as_deref(), Some("accepted_for_cfp" | "scheduled")) {
+                return Ok(Prepared::Skip(SKIP_EVENT_STATUS_CHANGED));
+            }
+        }
         _ => {
             if event_status.as_deref() != Some("published") {
                 return Ok(Prepared::Skip(SKIP_EVENT_NOT_PUBLISHED));
@@ -573,11 +599,56 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
     let row_user_id: i64 = r.try_get("", "user_id")?;
     let row_event_id: Option<i64> = r.try_get("", "event_id")?;
     let event_already_started: bool = r.try_get("", "event_already_started")?;
-    let Some(event_title) = r.try_get::<Option<String>>("", "event_title")? else {
-        return Ok(Prepared::Permanent("render_error"));
-    };
 
-    let built = if notif_type == EmailNotificationType::EventPublished {
+    let built = if notif_type == EmailNotificationType::TopicRequestStatusChanged {
+        if r.try_get::<bool>("", "topic_opted_out")? {
+            return Ok(Prepared::Skip(SKIP_OPTED_OUT));
+        }
+        let (Some(topic_pid), Some(topic_title), Some(topic_status)) = (
+            r.try_get::<Option<Uuid>>("", "topic_pid")?,
+            r.try_get::<Option<String>>("", "topic_title")?,
+            r.try_get::<Option<String>>("", "topic_status")?,
+        ) else {
+            return Ok(Prepared::Permanent("render_error"));
+        };
+        let to_status = r
+            .try_get::<Option<String>>("", "outbox_to_status")?
+            .unwrap_or(topic_status);
+        let moderation_note = r
+            .try_get::<Option<String>>("", "topic_moderation_note")?
+            .or(r.try_get::<Option<String>>("", "outbox_moderation_note")?);
+        let event_visible = matches!(event_status.as_deref(), Some("published" | "completed"));
+        let linked_event_pid = if event_visible {
+            r.try_get::<Option<Uuid>>("", "event_pid")?
+        } else {
+            None
+        };
+        let linked_event_title = if event_visible {
+            r.try_get::<Option<String>>("", "event_title")?
+        } else {
+            None
+        };
+        EventNotificationMailer::build_topic_request_status_changed_outbound(
+            settings,
+            &TopicRequestStatusChangedMail {
+                to: &user_email,
+                recipient_name: &user_name,
+                user_pid,
+                email_pid: claimed.pid,
+                topic_pid,
+                topic_title: &topic_title,
+                status: &to_status,
+                event_pid: linked_event_pid,
+                event_title: linked_event_title.as_deref(),
+                moderation_note: moderation_note.as_deref(),
+            },
+        )
+    } else {
+        let Some(event_title) = r.try_get::<Option<String>>("", "event_title")? else {
+            return Ok(Prepared::Permanent("render_error"));
+        };
+
+        if notif_type == EmailNotificationType::EventPublished {
         if !r.try_get::<bool>("", "pref_enabled")? {
             return Ok(Prepared::Skip(SKIP_OPTED_OUT));
         }
@@ -1748,6 +1819,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
             }
             EmailNotificationType::EventPublished
             | EmailNotificationType::PostEventFollowup
+            | EmailNotificationType::TopicRequestStatusChanged
             | EmailNotificationType::AttendeeApplicationReceived
             | EmailNotificationType::AttendeeApplicationReviewed
             | EmailNotificationType::AttendeeRegistrationRevoked
@@ -1764,6 +1836,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
         }
         .map(OutboundEmail::plain)
         }
+    }
     };
     match built {
         Ok(mut outbound) => {

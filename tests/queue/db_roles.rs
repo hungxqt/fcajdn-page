@@ -270,6 +270,7 @@ fn compose_and_roles_sql_enforce_least_privilege_wiring() {
         "user_calendar_feeds",
         "community_topic_requests",
         "community_topic_votes",
+        "community_topic_speaker_interests",
         "badges",
         "user_badges",
         "event_reactions",

@@ -195,6 +195,9 @@ impl BackgroundWorker<OutboxDispatchArgs> for OutboxDispatchWorker {
             VOLUNTEER_REMINDER => {
                 Some(outbox::fan_out_volunteer_reminder(&self.ctx, s, id, token).await)
             }
+            TOPIC_REQUEST_STATUS_CHANGED => {
+                Some(outbox::fan_out_topic_request_status_changed(&self.ctx, s, id, token).await)
+            }
             ATTENDEE_APPLICATION_RECEIVED
             | ATTENDEE_APPLICATION_REVIEWED
             | ATTENDEE_REGISTRATION_REVOKED

@@ -16,14 +16,16 @@ pub enum NotificationType {
     EventPublished,
     PostEventFollowup,
     VolunteerUpdates,
+    TopicRequestStatusChanged,
 }
 
 impl NotificationType {
     /// Every type in the catalogue, in a stable order.
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 4] = [
         Self::EventPublished,
         Self::PostEventFollowup,
         Self::VolunteerUpdates,
+        Self::TopicRequestStatusChanged,
     ];
 
     #[must_use]
@@ -32,17 +34,20 @@ impl NotificationType {
             Self::EventPublished => "event_published",
             Self::PostEventFollowup => "post_event_followup",
             Self::VolunteerUpdates => "volunteer_updates",
+            Self::TopicRequestStatusChanged => "topic_request_status_changed",
         }
     }
 
     /// Whether users receive this notification type by default when no explicit preference row
     /// exists in `notification_preferences` (`event_published` is strict opt-in;
-    /// `post_event_followup` and `volunteer_updates` are enabled until unsubscribed).
+    /// `post_event_followup`, `volunteer_updates`, and `topic_request_status_changed` are enabled until unsubscribed).
     #[must_use]
     pub const fn default_email_enabled(self) -> bool {
         match self {
             Self::EventPublished => false,
-            Self::PostEventFollowup | Self::VolunteerUpdates => true,
+            Self::PostEventFollowup
+            | Self::VolunteerUpdates
+            | Self::TopicRequestStatusChanged => true,
         }
     }
 }
@@ -55,6 +60,7 @@ impl FromStr for NotificationType {
             "event_published" => Ok(Self::EventPublished),
             "post_event_followup" => Ok(Self::PostEventFollowup),
             "volunteer_updates" => Ok(Self::VolunteerUpdates),
+            "topic_request_status_changed" => Ok(Self::TopicRequestStatusChanged),
             _ => Err(AppError::validation(
                 "type",
                 "unknown_type",

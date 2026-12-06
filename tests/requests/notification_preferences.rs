@@ -212,7 +212,8 @@ async fn get_lists_every_type_with_defaults_where_there_is_no_row() {
             json!({"data": [
                 {"type": "event_published", "email_enabled": false, "consented_at": null},
                 {"type": "post_event_followup", "email_enabled": true, "consented_at": null},
-                {"type": "volunteer_updates", "email_enabled": true, "consented_at": null}
+                {"type": "volunteer_updates", "email_enabled": true, "consented_at": null},
+                {"type": "topic_request_status_changed", "email_enabled": true, "consented_at": null}
             ]})
         );
         assert!(
@@ -250,7 +251,7 @@ async fn get_shows_the_stored_row_and_only_my_own() {
             json!({"type": "event_published", "email_enabled": true,
                    "consented_at": "2026-01-02T03:04:05Z"})
         );
-        assert_eq!(body["data"].as_array().unwrap().len(), 3);
+        assert_eq!(body["data"].as_array().unwrap().len(), 4);
         assert_eq!(
             body["data"][1],
             json!({"type": "post_event_followup", "email_enabled": true, "consented_at": null})
@@ -258,6 +259,10 @@ async fn get_shows_the_stored_row_and_only_my_own() {
         assert_eq!(
             body["data"][2],
             json!({"type": "volunteer_updates", "email_enabled": true, "consented_at": null})
+        );
+        assert_eq!(
+            body["data"][3],
+            json!({"type": "topic_request_status_changed", "email_enabled": true, "consented_at": null})
         );
     })
     .await;
@@ -275,7 +280,7 @@ async fn put_enables_returns_the_full_list_and_stamps_consent_once() {
 
         let (status, body) = put_prefs(&request, &token, &enable(true)).await;
         assert_eq!(status, 200, "{body}");
-        assert_eq!(body["data"].as_array().unwrap().len(), 3);
+        assert_eq!(body["data"].as_array().unwrap().len(), 4);
         assert_eq!(body["data"][0]["type"], "event_published");
         assert_eq!(body["data"][0]["email_enabled"], true);
         assert!(body["data"][0]["consented_at"].is_string());
@@ -342,7 +347,8 @@ async fn put_empty_list_is_200_and_changes_nothing() {
             json!([
                 {"type": "event_published", "email_enabled": false, "consented_at": null},
                 {"type": "post_event_followup", "email_enabled": true, "consented_at": null},
-                {"type": "volunteer_updates", "email_enabled": true, "consented_at": null}
+                {"type": "volunteer_updates", "email_enabled": true, "consented_at": null},
+                {"type": "topic_request_status_changed", "email_enabled": true, "consented_at": null}
             ])
         );
         assert!(rows(&ctx, user.id).await.is_empty());

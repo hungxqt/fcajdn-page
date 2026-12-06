@@ -368,6 +368,7 @@ export function emailNotificationTypeLabel(type: EmailNotificationType | string)
   switch (type) {
     case 'event_published': return 'New event published';
     case 'post_event_followup': return 'Post-event follow-up';
+    case 'topic_request_status_changed': return 'Topic bank status update';
     case 'attendee_application_received': return 'Registration application received';
     case 'attendee_application_reviewed': return 'Registration decision';
     case 'attendee_registration_revoked': return 'Registration revoked';

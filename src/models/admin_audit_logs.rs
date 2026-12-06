@@ -154,6 +154,7 @@ pub enum AuditAction {
     EventSeriesCreated,
     EventSeriesUpdated,
     TopicRequestModerated,
+    TopicRequestMerged,
     QaModerated,
     VenueMapUpdated,
     CheckInRecorded,
@@ -213,7 +214,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 80] = [
+    pub const ALL: [&'static str; 81] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -238,6 +239,7 @@ impl AuditAction {
         "event_series.created",
         "event_series.updated",
         "topic_request.moderated",
+        "topic_request.merged",
         "qa.moderated",
         "venue_map.updated",
         "check_in.recorded",
@@ -325,6 +327,7 @@ impl AuditAction {
             Self::EventSeriesCreated => "event_series.created",
             Self::EventSeriesUpdated => "event_series.updated",
             Self::TopicRequestModerated => "topic_request.moderated",
+            Self::TopicRequestMerged => "topic_request.merged",
             Self::QaModerated => "qa.moderated",
             Self::VenueMapUpdated => "venue_map.updated",
             Self::CheckInRecorded => "check_in.recorded",
@@ -422,7 +425,9 @@ impl AuditAction {
             Self::SpeakerRejected | Self::SpeakerRevoked => AuditTargetType::SpeakerSubmission,
             Self::PolicyEmailOwnershipUpdated => AuditTargetType::Policy,
             Self::EventSeriesCreated | Self::EventSeriesUpdated => AuditTargetType::EventSeries,
-            Self::TopicRequestModerated => AuditTargetType::TopicRequest,
+            Self::TopicRequestModerated | Self::TopicRequestMerged => {
+                AuditTargetType::TopicRequest
+            }
             Self::LuckyDrawPrizeCreated
             | Self::LuckyDrawPrizeUpdated
             | Self::LuckyDrawPrizeArchived
@@ -511,6 +516,7 @@ impl FromStr for AuditAction {
             "event_series.created" => Ok(Self::EventSeriesCreated),
             "event_series.updated" => Ok(Self::EventSeriesUpdated),
             "topic_request.moderated" => Ok(Self::TopicRequestModerated),
+            "topic_request.merged" => Ok(Self::TopicRequestMerged),
             "qa.moderated" => Ok(Self::QaModerated),
             "venue_map.updated" => Ok(Self::VenueMapUpdated),
             "check_in.recorded" => Ok(Self::CheckInRecorded),
@@ -692,6 +698,12 @@ pub enum AuditPayload {
         from_status: String,
         to_status: String,
         target_event_pid: Option<Uuid>,
+    },
+    TopicRequestMerged {
+        target_topic_pid: Uuid,
+        merged_votes: i64,
+        merged_speaker_interests: i64,
+        repointed_submissions: i64,
     },
     QaModerated {
         question_pid: Uuid,
@@ -1087,6 +1099,7 @@ impl AuditPayload {
             Self::EventSeriesCreated { .. } => AuditAction::EventSeriesCreated,
             Self::EventSeriesUpdated { .. } => AuditAction::EventSeriesUpdated,
             Self::TopicRequestModerated { .. } => AuditAction::TopicRequestModerated,
+            Self::TopicRequestMerged { .. } => AuditAction::TopicRequestMerged,
             Self::QaModerated { .. } => AuditAction::QaModerated,
             Self::VenueMapUpdated { .. } => AuditAction::VenueMapUpdated,
             Self::CheckInRecorded { .. } => AuditAction::CheckInRecorded,
@@ -1433,6 +1446,17 @@ impl AuditPayload {
                 }
                 Value::Object(map)
             }
+            Self::TopicRequestMerged {
+                target_topic_pid,
+                merged_votes,
+                merged_speaker_interests,
+                repointed_submissions,
+            } => json!({
+                "target_topic_pid": target_topic_pid.to_string(),
+                "merged_votes": merged_votes,
+                "merged_speaker_interests": merged_speaker_interests,
+                "repointed_submissions": repointed_submissions,
+            }),
             Self::QaModerated {
                 question_pid,
                 operation,
@@ -2259,6 +2283,12 @@ mod tests {
                 to_status: "accepted_for_cfp".to_string(),
                 target_event_pid: Some(event_pid),
             },
+            AuditPayload::TopicRequestMerged {
+                target_topic_pid: audit_pid,
+                merged_votes: 3,
+                merged_speaker_interests: 1,
+                repointed_submissions: 2,
+            },
             AuditPayload::QaModerated {
                 question_pid: audit_pid,
                 operation: "pin",
@@ -2626,6 +2656,7 @@ mod tests {
             ("event_series.created", AuditTargetType::EventSeries),
             ("event_series.updated", AuditTargetType::EventSeries),
             ("topic_request.moderated", AuditTargetType::TopicRequest),
+            ("topic_request.merged", AuditTargetType::TopicRequest),
             ("qa.moderated", AuditTargetType::Event),
             ("venue_map.updated", AuditTargetType::Event),
             ("check_in.recorded", AuditTargetType::Event),
@@ -2716,7 +2747,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 75);
+        assert_eq!(AuditAction::ALL.len(), 81);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

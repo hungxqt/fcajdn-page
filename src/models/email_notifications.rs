@@ -33,6 +33,7 @@ pub const TYPE_VOLUNTEER_APPLICATION_RECEIVED: &str = "volunteer_application_rec
 pub const TYPE_VOLUNTEER_ASSIGNMENT_REVIEWED: &str = "volunteer_assignment_reviewed";
 pub const TYPE_VOLUNTEER_ASSIGNMENT_COMPLETED: &str = "volunteer_assignment_completed";
 pub const TYPE_VOLUNTEER_REMINDER: &str = "volunteer_reminder";
+pub const TYPE_TOPIC_REQUEST_STATUS_CHANGED: &str = "topic_request_status_changed";
 
 /// Catalogue of `email_notifications.notification_type` (`ck_email_notifications_type`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,10 +59,11 @@ pub enum EmailNotificationType {
     VolunteerAssignmentReviewed,
     VolunteerAssignmentCompleted,
     VolunteerReminder,
+    TopicRequestStatusChanged,
 }
 
 impl EmailNotificationType {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::EventPublished,
         Self::AttendeeApplicationReceived,
         Self::AttendeeApplicationReviewed,
@@ -83,6 +85,7 @@ impl EmailNotificationType {
         Self::VolunteerAssignmentReviewed,
         Self::VolunteerAssignmentCompleted,
         Self::VolunteerReminder,
+        Self::TopicRequestStatusChanged,
     ];
 
     #[must_use]
@@ -109,6 +112,7 @@ impl EmailNotificationType {
             Self::VolunteerAssignmentReviewed => TYPE_VOLUNTEER_ASSIGNMENT_REVIEWED,
             Self::VolunteerAssignmentCompleted => TYPE_VOLUNTEER_ASSIGNMENT_COMPLETED,
             Self::VolunteerReminder => TYPE_VOLUNTEER_REMINDER,
+            Self::TopicRequestStatusChanged => TYPE_TOPIC_REQUEST_STATUS_CHANGED,
         }
     }
 }
@@ -141,6 +145,7 @@ impl FromStr for EmailNotificationType {
             TYPE_VOLUNTEER_ASSIGNMENT_REVIEWED => Ok(Self::VolunteerAssignmentReviewed),
             TYPE_VOLUNTEER_ASSIGNMENT_COMPLETED => Ok(Self::VolunteerAssignmentCompleted),
             TYPE_VOLUNTEER_REMINDER => Ok(Self::VolunteerReminder),
+            TYPE_TOPIC_REQUEST_STATUS_CHANGED => Ok(Self::TopicRequestStatusChanged),
             other => Err(AppError::Internal(format!(
                 "unknown email notification type in database: {other}"
             ))),
@@ -422,6 +427,29 @@ pub fn parse_rsvp_reconfirmation_dedupe_key(dedupe_key: &str) -> Option<(i64, i3
         return None;
     }
     Some((event_id, rev, user_id))
+}
+
+/// `dedupe_key` for a recipient's topic request status-change email:
+/// `topic_request_status_changed:<outbox_event_id>:<user_id>`.
+#[must_use]
+pub fn topic_request_status_changed_recipient_dedupe_key(
+    outbox_event_id: i64,
+    user_id: i64,
+) -> String {
+    format!("{TYPE_TOPIC_REQUEST_STATUS_CHANGED}:{outbox_event_id}:{user_id}")
+}
+
+/// Parse `(outbox_event_id, user_id)` from `topic_request_status_changed:<outbox_event_id>:<user_id>`.
+#[must_use]
+pub fn parse_topic_request_status_changed_dedupe_key(dedupe_key: &str) -> Option<(i64, i64)> {
+    let rest = dedupe_key.strip_prefix("topic_request_status_changed:")?;
+    let (outbox_id_str, user_id_str) = rest.split_once(':')?;
+    let outbox_id = outbox_id_str.parse::<i64>().ok()?;
+    let user_id = user_id_str.parse::<i64>().ok()?;
+    if outbox_id <= 0 || user_id <= 0 {
+        return None;
+    }
+    Some((outbox_id, user_id))
 }
 
 /// `dedupe_key` for a recipient's opt-in RSVP auto-release notification:
@@ -791,7 +819,7 @@ mod tests {
         for t in EmailNotificationType::ALL {
             assert_eq!(t.as_str().parse::<EmailNotificationType>().unwrap(), t);
         }
-        assert_eq!(EmailNotificationType::ALL.len(), 21);
+        assert_eq!(EmailNotificationType::ALL.len(), 22);
         for retired in [
             "waitlist_joined",
             "waitlist_promoted",

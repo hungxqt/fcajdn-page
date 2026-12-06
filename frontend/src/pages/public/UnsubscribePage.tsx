@@ -68,6 +68,8 @@ export function UnsubscribePage() {
                 ? 'post-event follow-up'
                 : result?.type === 'volunteer_updates'
                   ? 'volunteer shift updates & reminders'
+                  : result?.type === 'topic_request_status_changed'
+                    ? 'topic bank status update'
                   : (result?.type ?? 'event_published')}
             </strong>{' '}
             notification emails. You can turn them back on at any time in account settings.

@@ -114,6 +114,7 @@ REVOKE DELETE ON community_topic_requests FROM app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE community_topic_requests_id_seq TO app_runtime;
 
 GRANT SELECT, INSERT, DELETE ON community_topic_votes TO app_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON community_topic_speaker_interests TO app_runtime;
 
 GRANT SELECT ON badges TO app_runtime;
 REVOKE INSERT, UPDATE, DELETE ON badges FROM app_runtime;

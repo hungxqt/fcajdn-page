@@ -15,6 +15,7 @@ pub mod reconfirmation_fanout;
 pub mod single_recipient;
 pub mod sweep;
 pub mod volunteer_fanout;
+pub mod topic_fanout;
 
 use sea_orm::{DbBackend, DbErr, Statement, Value};
 
@@ -29,6 +30,7 @@ use crate::{
             EVENT_REMINDER_24H, EVENT_RSVP_RECONFIRMATION_OPEN, EVENT_SCHEDULE_CHANGED,
             SPEAKER_SUBMISSION_RECEIVED, SPEAKER_SUBMISSION_REVIEWED,
             SPEAKER_SUBMISSION_REVISION_REQUESTED, SPEAKER_SUBMISSION_REVOKED,
+            TOPIC_REQUEST_STATUS_CHANGED,
         },
     },
 };
@@ -41,6 +43,7 @@ pub use reconfirmation_fanout::*;
 pub use single_recipient::*;
 pub use sweep::*;
 pub use volunteer_fanout::*;
+pub use topic_fanout::*;
 
 /// A claimed outbox row (the `RETURNING` list of (a)).
 #[derive(Debug, Clone)]

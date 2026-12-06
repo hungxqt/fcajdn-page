@@ -29,11 +29,13 @@ import type {
   AdminEmailView,
   AdminEventStaffListResponse,
   AdminEventStaffView,
+  AdminEventSummaryView,
   AdminEventView,
   AdminIntakeQuestionsResponse,
   AdminOpsHealthView,
   AdminRegistrationView,
   AdminSpeakerSubmissionView,
+  AdminTopicSpeakerInterestsResponse,
   AssignEventStaffPayload,
   AvatarUploadErrorPayload,
   AvatarUploadStatusView,
@@ -110,6 +112,8 @@ import type {
   FinishPasskeyAuthenticationPayload,
   FinishPasskeyRegistrationPayload,
   InviteCoSpeakerPayload,
+  MergeTopicRequestPayload,
+  MergeTopicResponseView,
   ModerateQuestionPayload,
   ModerateTopicRequestPayload,
   MyBadgesResponse,
@@ -127,12 +131,15 @@ import type {
   ReferralCodeListResponse,
   ReferralCodeView,
   SessionRenewResponse,
+  SimilarTopicsResponse,
+  SpeakerInterestPayload,
   SpeakerOwnFeedbackSummaryView,
   UpdateReferralCodePayload,
   SubscriptionPreferenceView,
   SubscriptionsResponse,
   TopicRequestStatus,
   TopicRequestView,
+  TopicSpeakerInterestMutationView,
   TopicVoteResponseView,
   UiHintsResponse,
   UpdateSeriesPayload,
@@ -2107,6 +2114,27 @@ export function listTopicRequests(
   });
 }
 
+export function getTopicRequest(
+  topicId: string,
+  signal?: AbortSignal,
+): Promise<TopicRequestView> {
+  return apiFetch<TopicRequestView>(`/api/v1/topic-bank/${encodeURIComponent(topicId)}`, {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function listSimilarTopics(
+  q: string,
+  signal?: AbortSignal,
+): Promise<SimilarTopicsResponse> {
+  return apiFetch<SimilarTopicsResponse>('/api/v1/topic-bank/similar', {
+    method: 'GET',
+    query: { q },
+    signal,
+  });
+}
+
 export function createTopicRequest(payload: CreateTopicRequestPayload): Promise<TopicRequestView> {
   return apiFetch<TopicRequestView>('/api/v1/topic-bank', {
     method: 'POST',
@@ -2125,10 +2153,36 @@ export function updateTopicRequest(
   });
 }
 
+export function withdrawTopicRequest(topicId: string): Promise<TopicRequestView> {
+  return apiFetch<TopicRequestView>(
+    `/api/v1/topic-bank/${encodeURIComponent(topicId)}/withdraw`,
+    { method: 'POST', retryOnTransient: false },
+  );
+}
+
 export function toggleTopicRequestVote(topicId: string): Promise<TopicVoteResponseView> {
   return apiFetch<TopicVoteResponseView>(
     `/api/v1/topic-bank/${encodeURIComponent(topicId)}/vote`,
     { method: 'POST', retryOnTransient: false },
+  );
+}
+
+export function upsertTopicSpeakerInterest(
+  topicId: string,
+  payload?: SpeakerInterestPayload,
+): Promise<TopicSpeakerInterestMutationView> {
+  return apiFetch<TopicSpeakerInterestMutationView>(
+    `/api/v1/topic-bank/${encodeURIComponent(topicId)}/speaker-interest`,
+    { method: 'POST', body: payload ?? {}, retryOnTransient: false },
+  );
+}
+
+export function removeTopicSpeakerInterest(
+  topicId: string,
+): Promise<TopicSpeakerInterestMutationView> {
+  return apiFetch<TopicSpeakerInterestMutationView>(
+    `/api/v1/topic-bank/${encodeURIComponent(topicId)}/speaker-interest`,
+    { method: 'DELETE', retryOnTransient: false },
   );
 }
 
@@ -2157,6 +2211,36 @@ export function moderateAdminTopicRequest(
   return apiFetch<TopicRequestView>(`/api/v1/admin/topic-bank/${encodeURIComponent(topicId)}`, {
     method: 'PATCH',
     body: payload,
+  });
+}
+
+export function mergeAdminTopicRequest(
+  sourceTopicId: string,
+  payload: MergeTopicRequestPayload,
+): Promise<MergeTopicResponseView> {
+  return apiFetch<MergeTopicResponseView>(
+    `/api/v1/admin/topic-bank/${encodeURIComponent(sourceTopicId)}/merge`,
+    { method: 'POST', body: payload, retryOnTransient: false },
+  );
+}
+
+export function listAdminTopicSpeakerInterests(
+  topicId: string,
+  signal?: AbortSignal,
+): Promise<AdminTopicSpeakerInterestsResponse> {
+  return apiFetch<AdminTopicSpeakerInterestsResponse>(
+    `/api/v1/admin/topic-bank/${encodeURIComponent(topicId)}/speaker-interests`,
+    { method: 'GET', signal },
+  );
+}
+
+export function listAdminEventsSummary(
+  signal?: AbortSignal,
+): Promise<ListResponse<AdminEventSummaryView>> {
+  return apiFetch<ListResponse<AdminEventSummaryView>>('/api/v1/admin/events', {
+    method: 'GET',
+    query: { page: 1, page_size: 50, sort: '-starts_at' },
+    signal,
   });
 }
 

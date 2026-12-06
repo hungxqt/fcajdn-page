@@ -777,8 +777,48 @@ pub async fn admin_approve_with_confirmation(
     )
     .await?;
 
+    let topic_outbox_id = if let Some(topic_id) = updated_sub.topic_request_id {
+        if let Some(topic) =
+            crate::models::community_topic_requests::Model::lock_by_id_for_update(&tx, topic_id)
+                .await?
+        {
+            if matches!(topic.status.as_str(), "open" | "accepted_for_cfp")
+                && topic.merged_into_topic_id.is_none()
+            {
+                let from_status = topic.status.clone();
+                let mut topic_am = topic.into_active_model();
+                topic_am.status =
+                    Set(crate::models::community_topic_requests::TopicRequestStatus::Scheduled
+                        .as_str()
+                        .to_string());
+                topic_am.target_event_id = Set(Some(event.id));
+                topic_am.updated_at = Set(now);
+                let updated_topic = sea_orm::ActiveModelTrait::update(topic_am, &tx).await?;
+                crate::models::outbox_events::insert_topic_request_status_changed(
+                    &tx,
+                    updated_topic.id,
+                    updated_topic.pid,
+                    &from_status,
+                    updated_topic.status.as_str(),
+                    updated_topic.target_event_id,
+                    updated_topic.moderation_note.as_deref(),
+                )
+                .await?
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     tx.commit().await?;
     if let Some(id) = outbox_id {
+        outbox::enqueue_after_commit(ctx, id).await;
+    }
+    if let Some(id) = topic_outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
 

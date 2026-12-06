@@ -116,6 +116,9 @@ static volunteer_assignment_completed: EmbeddedTemplates = EmbeddedTemplates::ne
 static volunteer_reminder: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
     "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/volunteer_reminder"
 ));
+static topic_request_status_changed: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/topic_request_status_changed"
+));
 
 pub struct EventNotificationMailer {}
 
@@ -606,6 +609,23 @@ pub struct VolunteerReminderMail<'a> {
     pub venue_address: Option<&'a str>,
     pub role_title: &'a str,
     pub briefing_note: Option<&'a str>,
+}
+
+/// Community topic status-change notification (`topic_request_status_changed`, `P4-F03`), sent
+/// when a topic moves to `accepted_for_cfp` or `scheduled`. Never includes unpublished draft event
+/// titles or `online_url`.
+#[derive(Debug)]
+pub struct TopicRequestStatusChangedMail<'a> {
+    pub to: &'a str,
+    pub recipient_name: &'a str,
+    pub user_pid: Uuid,
+    pub email_pid: Uuid,
+    pub topic_pid: Uuid,
+    pub topic_title: &'a str,
+    pub status: &'a str,
+    pub event_pid: Option<Uuid>,
+    pub event_title: Option<&'a str>,
+    pub moderation_note: Option<&'a str>,
 }
 
 /// Transactional organizer announcement broadcast (`event_announcement`, Wave 3 Finding 15).
@@ -1822,6 +1842,86 @@ impl EventNotificationMailer {
         let email = render_from_dir(
             settings,
             &volunteer_reminder,
+            &context,
+            input.to,
+            input.email_pid,
+        )?;
+        Ok(OutboundEmail {
+            email,
+            extra_headers: ExtraMailHeaders {
+                list_unsubscribe: Some(format!(
+                    "<{frontend}/api/v1/notification-preferences/unsubscribe-one-click?token={token}>"
+                )),
+                list_unsubscribe_post: Some("List-Unsubscribe=One-Click".to_string()),
+            },
+            inline_resources: Vec::new(),
+        })
+    }
+
+    /// Render the `topic_request_status_changed` email along with RFC 8058 one-click unsubscribe headers.
+    ///
+    /// # Errors
+    /// `AppError::Internal` when template rendering fails.
+    pub fn build_topic_request_status_changed_outbound(
+        settings: &AppSettings,
+        input: &TopicRequestStatusChangedMail<'_>,
+    ) -> Result<OutboundEmail, AppError> {
+        let frontend = settings.frontend_url.trim_end_matches('/');
+        let token = unsubscribe_tokens::issue(
+            settings.notifications.unsubscribe_token_secret.expose(),
+            input.user_pid,
+            crate::models::email_notifications::TYPE_TOPIC_REQUEST_STATUS_CHANGED,
+        );
+        let status_label = match input.status {
+            "accepted_for_cfp" => "Accepted for CFP",
+            "scheduled" => "Scheduled for an Event",
+            other => other,
+        };
+        let topic_url = format!("{frontend}/topic-bank/{}", input.topic_pid);
+        let event_url = input
+            .event_pid
+            .map(|pid| format!("{frontend}/events/{pid}"));
+        let (primary_cta_label, primary_cta_url) = match (input.status, input.event_pid) {
+            ("accepted_for_cfp", Some(pid)) => (
+                "Propose a talk for this topic",
+                format!("{frontend}/events/{pid}/apply?topic_request_id={}", input.topic_pid),
+            ),
+            (_, Some(_)) => (
+                "View linked event",
+                event_url.clone().unwrap_or_else(|| topic_url.clone()),
+            ),
+            _ => ("View topic in Topic Bank", topic_url.clone()),
+        };
+
+        let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
+        context.insert("recipient_name", input.recipient_name);
+        context.insert("topic_title", input.topic_title);
+        context.insert("status_label", status_label);
+        context.insert("event_title", &input.event_title);
+        context.insert("event_url", &event_url);
+        context.insert(
+            "moderation_note",
+            &input
+                .moderation_note
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        );
+        context.insert("topic_url", &topic_url);
+        context.insert("primary_cta_label", primary_cta_label);
+        context.insert("primary_cta_url", &primary_cta_url);
+        context.insert(
+            "preferences_url",
+            &format!("{frontend}/settings/notifications"),
+        );
+        context.insert(
+            "unsubscribe_url",
+            &format!("{frontend}/unsubscribe?token={token}"),
+        );
+
+        let email = render_from_dir(
+            settings,
+            &topic_request_status_changed,
             &context,
             input.to,
             input.email_pid,
@@ -4089,5 +4189,84 @@ mod tests {
             .as_deref()
             .expect("reminder List-Unsubscribe");
         assert!(unsub_rem.contains("token="));
+    }
+
+    #[test]
+    fn topic_request_status_changed_renders_escaped_and_sets_unsubscribe_headers() {
+        let s = settings();
+        let user_pid = Uuid::new_v4();
+        let email_pid = Uuid::new_v4();
+        let topic_pid = Uuid::new_v4();
+        let event_pid = Uuid::new_v4();
+
+        let with_event = EventNotificationMailer::build_topic_request_status_changed_outbound(
+            &s,
+            &TopicRequestStatusChangedMail {
+                to: "topic@example.test",
+                recipient_name: "Linh <script>",
+                user_pid,
+                email_pid,
+                topic_pid,
+                topic_title: "Bedrock Agents & Eval",
+                status: "accepted_for_cfp",
+                event_pid: Some(event_pid),
+                event_title: Some("GenAI Meetup <Q4>"),
+                moderation_note: Some("Great fit for <track 2>"),
+            },
+        )
+        .expect("build topic update mail with linked event");
+
+        assert!(with_event
+            .email
+            .subject
+            .contains("Bedrock Agents & Eval (Accepted for CFP)"));
+        assert!(with_event.email.html.contains("Linh &lt;script&gt;"));
+        assert!(with_event.email.html.contains("GenAI Meetup &lt;Q4&gt;"));
+        assert!(with_event
+            .email
+            .html
+            .contains("Great fit for &lt;track 2&gt;"));
+        assert!(!with_event.email.html.contains("<script>"));
+        assert!(with_event
+            .email
+            .text
+            .contains(&format!("/events/{event_pid}/apply?topic_request_id={topic_pid}")));
+        assert!(with_event
+            .extra_headers
+            .list_unsubscribe
+            .as_deref()
+            .is_some_and(|v| v.contains("/api/v1/notification-preferences/unsubscribe-one-click?token=")));
+        assert_eq!(
+            with_event.extra_headers.list_unsubscribe_post.as_deref(),
+            Some("List-Unsubscribe=One-Click")
+        );
+
+        let without_event = EventNotificationMailer::build_topic_request_status_changed_outbound(
+            &s,
+            &TopicRequestStatusChangedMail {
+                to: "topic@example.test",
+                recipient_name: "Linh",
+                user_pid,
+                email_pid,
+                topic_pid,
+                topic_title: "Bedrock Agents & Eval",
+                status: "scheduled",
+                event_pid: None,
+                event_title: None,
+                moderation_note: None,
+            },
+        )
+        .expect("build topic update mail without linked event");
+
+        assert!(without_event
+            .email
+            .subject
+            .contains("(Scheduled for an Event)"));
+        assert!(without_event
+            .email
+            .text
+            .contains(&format!("/topic-bank/{topic_pid}")));
+        assert!(!without_event.email.html.contains("Linked event:"));
+        assert!(!without_event.email.html.contains("Organizer note:"));
     }
 }

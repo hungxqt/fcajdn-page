@@ -457,12 +457,37 @@ fn export_bindings() {
         &cfg,
         &mut expected_files,
     );
+    export_type::<event_platform::views::topic_bank::TopicRequestMergedTargetView>(
+        &cfg,
+        &mut expected_files,
+    );
     export_type::<event_platform::views::topic_bank::TopicRequestTargetEventView>(
         &cfg,
         &mut expected_files,
     );
     export_type::<event_platform::views::topic_bank::TopicRequestView>(&cfg, &mut expected_files);
     export_type::<event_platform::views::topic_bank::TopicVoteResponseView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::topic_bank::SimilarTopicView>(&cfg, &mut expected_files);
+    export_type::<event_platform::views::topic_bank::SimilarTopicsResponse>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::topic_bank::TopicSpeakerInterestMutationView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::topic_bank::AdminTopicSpeakerInterestView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::topic_bank::AdminTopicSpeakerInterestsResponse>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::topic_bank::MergeTopicResponseView>(
         &cfg,
         &mut expected_files,
     );

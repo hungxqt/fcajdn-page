@@ -75,6 +75,10 @@ pub enum RateLimitScope {
     ChatopsMutation,
     ChatopsTestPing,
     VolunteerApply,
+    TopicBankCreate,
+    TopicBankMutate,
+    TopicBankVote,
+    TopicBankSimilar,
 }
 
 impl RateLimitScope {
@@ -123,6 +127,10 @@ impl RateLimitScope {
             Self::ChatopsMutation => "chatops_mutation",
             Self::ChatopsTestPing => "chatops_test_ping",
             Self::VolunteerApply => "volunteer_apply",
+            Self::TopicBankCreate => "topic_bank_create",
+            Self::TopicBankMutate => "topic_bank_mutate",
+            Self::TopicBankVote => "topic_bank_vote",
+            Self::TopicBankSimilar => "topic_bank_similar",
         }
     }
 
@@ -170,6 +178,10 @@ impl RateLimitScope {
             Self::ChatopsMutation => settings.chatops_mutation,
             Self::ChatopsTestPing => settings.chatops_test_ping,
             Self::VolunteerApply => settings.volunteer_apply,
+            Self::TopicBankCreate => settings.topic_bank_create,
+            Self::TopicBankMutate => settings.topic_bank_mutate,
+            Self::TopicBankVote => settings.topic_bank_vote,
+            Self::TopicBankSimilar => settings.topic_bank_similar,
         }
     }
 }
