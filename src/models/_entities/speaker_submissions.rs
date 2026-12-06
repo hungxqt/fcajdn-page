@@ -35,6 +35,8 @@ pub struct Model {
     pub display_order: i32,
     pub speaker_share_slides: bool,
     pub admin_share_slides_approved: bool,
+    pub speaker_allow_public_slides: bool,
+    pub admin_public_slides_approved: bool,
     pub revision_count: i32,
     #[sea_orm(column_type = "Text", nullable)]
     pub private_notes: Option<String>,

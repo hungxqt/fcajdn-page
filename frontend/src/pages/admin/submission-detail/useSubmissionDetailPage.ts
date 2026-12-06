@@ -326,6 +326,28 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
     }
   };
 
+  const handleToggleAdminPublicSlideApproval = async (approve: boolean) => {
+    if (!submission) return;
+    setSavingSlideApproval(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const updated = await updateAdminSubmissionSchedule(submission.id, {
+        admin_public_slides_approved: approve,
+      });
+      setSubmission(updated);
+      setActionSuccess(
+        approve
+          ? 'Public Resource Library slide sharing approved (published after event completion).'
+          : 'Public Resource Library slide sharing approval revoked.',
+      );
+    } catch (err) {
+      setActionError(getFriendlyErrorMessage(err));
+    } finally {
+      setSavingSlideApproval(false);
+    }
+  };
+
   const handleSaveResources = async (e: FormEvent) => {
     e.preventDefault();
     if (!submission) return;
@@ -362,7 +384,7 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
   return {
     handleDownloadSlide, handleApprove, handleRequestChanges, handleReject,
     handleRevokeSubmission, handleRestrictionLifted, handleSaveSchedule, handleClearScheduleSlot,
-    handleToggleAdminSlideApproval, handleSaveResources,
+    handleToggleAdminSlideApproval, handleToggleAdminPublicSlideApproval, handleSaveResources,
   };
 }
 

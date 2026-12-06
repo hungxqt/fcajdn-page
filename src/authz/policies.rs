@@ -351,6 +351,48 @@ pub fn can_download_shared_program_slide(
             ))
 }
 
+/// Public post-event library slide download gate (`P4-F02`): requires a `completed` event, an
+/// `approved` submission with an `active` slide file, two-party participant slide sharing
+/// (`speaker_share_slides` AND `admin_share_slides_approved`), AND explicit four-flag public
+/// library consent (`speaker_allow_public_slides` AND `admin_public_slides_approved`).
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn can_download_public_library_slide(
+    event_status: EventStatus,
+    submission_status: &str,
+    speaker_share_slides: bool,
+    admin_share_slides_approved: bool,
+    speaker_allow_public_slides: bool,
+    admin_public_slides_approved: bool,
+    file_status: Option<&str>,
+) -> bool {
+    event_status == EventStatus::Completed
+        && submission_status == "approved"
+        && speaker_share_slides
+        && admin_share_slides_approved
+        && speaker_allow_public_slides
+        && admin_public_slides_approved
+        && file_status == Some("active")
+}
+
+/// Curating community resources or moderating event-scoped resources (`P4-F02`): active `Admin`
+/// manages global and event-linked resources; active `CoOrganizer` (`event_staff`) manages only
+/// resources linked to their assigned event (`resource_has_event_id && staff_role == CoOrganizer`).
+#[must_use]
+pub fn can_manage_community_resource(
+    actor: &Actor,
+    resource_event_id: Option<i64>,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    if actor.status != AccountStatus::Active {
+        return false;
+    }
+    if actor.role == Role::Admin {
+        return true;
+    }
+    resource_event_id.is_some() && matches!(staff_role, Some(EventStaffRole::CoOrganizer))
+}
+
 /// Submitting or editing overall event feedback (`API-79`, `API-78` `can_submit`): requires an
 /// `active` user holding `attendee/registered` on a `published` or `completed` event within the
 /// open window `[event_ends_at, feedback_closes_at)`.
@@ -2704,5 +2746,96 @@ mod tests {
             Some(EventStaffRole::CoOrganizer),
             member.id
         ));
+    }
+
+    #[test]
+    fn public_library_slide_gate_checks_all_16_flag_combinations_and_event_status() {
+        let all_statuses = [
+            EventStatus::Draft,
+            EventStatus::Published,
+            EventStatus::Completed,
+            EventStatus::Cancelled,
+        ];
+        for event_status in all_statuses {
+            for mask in 0_u8..16 {
+                let speaker_share = (mask & 1) != 0;
+                let admin_share = (mask & 2) != 0;
+                let speaker_public = (mask & 4) != 0;
+                let admin_public = (mask & 8) != 0;
+                let expected = event_status == EventStatus::Completed && mask == 15;
+                assert_eq!(
+                    can_download_public_library_slide(
+                        event_status,
+                        "approved",
+                        speaker_share,
+                        admin_share,
+                        speaker_public,
+                        admin_public,
+                        Some("active"),
+                    ),
+                    expected,
+                    "status={event_status:?}, mask={mask:04b}"
+                );
+            }
+        }
+
+        // Reject non-approved submissions or non-active files even with all 4 flags enabled.
+        assert!(!can_download_public_library_slide(
+            EventStatus::Completed,
+            "revoked",
+            true,
+            true,
+            true,
+            true,
+            Some("active"),
+        ));
+        assert!(!can_download_public_library_slide(
+            EventStatus::Completed,
+            "approved",
+            true,
+            true,
+            true,
+            true,
+            Some("deleted"),
+        ));
+        assert!(!can_download_public_library_slide(
+            EventStatus::Completed,
+            "approved",
+            true,
+            true,
+            true,
+            true,
+            None,
+        ));
+    }
+
+    #[test]
+    fn manage_community_resource_scopes_co_organizers_and_blocks_inactive_users() {
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+        let co_org = actor(2, Role::User, AccountStatus::Active);
+        let suspended_admin = actor(3, Role::Admin, AccountStatus::Suspended);
+
+        assert!(can_manage_community_resource(&admin, None, None));
+        assert!(can_manage_community_resource(&admin, Some(42), None));
+
+        // CoOrganizer requires a concrete assigned event_id (`Some(...)` + CoOrganizer role).
+        assert!(!can_manage_community_resource(
+            &co_org,
+            None,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(can_manage_community_resource(
+            &co_org,
+            Some(42),
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_community_resource(
+            &co_org,
+            Some(42),
+            Some(EventStaffRole::CheckInStaff)
+        ));
+        assert!(!can_manage_community_resource(&co_org, Some(42), None));
+
+        assert!(!can_manage_community_resource(&suspended_admin, None, None));
     }
 }

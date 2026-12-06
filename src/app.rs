@@ -89,6 +89,9 @@ impl Hooks for App {
         ctx.shared_store.insert(std::sync::Arc::new(
             crate::services::metrics::MetricsSnapshotCache::default(),
         ));
+        ctx.shared_store.insert(std::sync::Arc::new(
+            crate::services::resources::ResourceFacetsCache::default(),
+        ));
         let spa_shell = crate::services::seo::SpaShellTemplate::load_for_boot(&ctx)?;
         ctx.shared_store.insert(std::sync::Arc::new(spa_shell));
         Ok(ctx)
@@ -161,6 +164,8 @@ impl Hooks for App {
             .add_route(controllers::venue_maps::admin_routes())
             .add_route(controllers::recaps::routes())
             .add_route(controllers::recaps::me_routes())
+            .add_route(controllers::resources::public_routes())
+            .add_route(controllers::resources::admin_routes())
             .add_route(controllers::ui_hints::routes())
             .add_route(controllers::speaker_submissions::alias_routes())
             .add_route(controllers::admin_speaker_submissions::routes())
@@ -277,6 +282,24 @@ impl Hooks for App {
             Ok(())
         }
 
+        truncate_if_exists(
+            &ctx.db,
+            "resource_access_counters",
+            crate::models::_entities::resource_access_counters::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "community_resource_reports",
+            crate::models::_entities::community_resource_reports::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "community_resources",
+            crate::models::_entities::community_resources::Entity,
+        )
+        .await?;
         truncate_if_exists(
             &ctx.db,
             "user_ui_hint_dismissals",

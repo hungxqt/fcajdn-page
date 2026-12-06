@@ -16,6 +16,7 @@ export interface SubmissionFormInitialValues {
   estimated_duration_minutes: string;
   notes_to_admin: string;
   speaker_share_slides: boolean;
+  speaker_allow_public_slides: boolean;
 }
 
 export function SubmissionForm({
@@ -51,6 +52,9 @@ export function SubmissionForm({
   const [speakerShareSlides, setSpeakerShareSlides] = useState(
     Boolean(initialValues?.speaker_share_slides),
   );
+  const [speakerAllowPublicSlides, setSpeakerAllowPublicSlides] = useState(
+    Boolean(initialValues?.speaker_share_slides && initialValues?.speaker_allow_public_slides),
+  );
   const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
   const mergedErrors = { ...fieldErrors, ...localErrors };
   const dirty =
@@ -61,6 +65,8 @@ export function SubmissionForm({
     durationStr !== (initialValues?.estimated_duration_minutes ?? '') ||
     notesToAdmin !== (initialValues?.notes_to_admin ?? '') ||
     speakerShareSlides !== Boolean(initialValues?.speaker_share_slides) ||
+    (speakerShareSlides && speakerAllowPublicSlides) !==
+      Boolean(initialValues?.speaker_share_slides && initialValues?.speaker_allow_public_slides) ||
     saveAsDefaultBio;
 
   useEffect(() => {
@@ -114,6 +120,7 @@ export function SubmissionForm({
       estimated_duration_minutes: durationNum,
       notes_to_admin: notesToAdmin.trim() || null,
       speaker_share_slides: speakerShareSlides,
+      speaker_allow_public_slides: speakerShareSlides && speakerAllowPublicSlides,
       ...(showSaveAsDefaultBio && saveAsDefaultBio && speakerBio.trim()
         ? { save_as_default_bio: true }
         : {}),
@@ -220,11 +227,29 @@ export function SubmissionForm({
             className="size-7 min-w-7 shrink-0 p-0"
             checked={speakerShareSlides}
             disabled={submitting}
-            onChange={(event) => setSpeakerShareSlides(event.target.checked)}
+            onChange={(event) => {
+              const next = event.target.checked;
+              setSpeakerShareSlides(next);
+              if (!next) setSpeakerAllowPublicSlides(false);
+            }}
           />
           <Label htmlFor="speaker_share_slides">
             Share slides with confirmed attendees after the event starts. Admin file approval is
             required.
+          </Label>
+        </div>
+        <div className="flex! items-start! gap-2!">
+          <Input
+            type="checkbox"
+            id="speaker_allow_public_slides"
+            className="size-7 min-w-7 shrink-0 p-0"
+            checked={speakerShareSlides && speakerAllowPublicSlides}
+            disabled={submitting || !speakerShareSlides}
+            onChange={(event) => setSpeakerAllowPublicSlides(event.target.checked)}
+          />
+          <Label htmlFor="speaker_allow_public_slides">
+            Also allow public post-event download in the Community Resource Library (requires
+            organizer approval after attendee sharing is approved).
           </Label>
         </div>
         <p id="share-slides-help" className="text-xs text-subtle m-0">

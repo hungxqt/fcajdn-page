@@ -84,6 +84,9 @@ pub struct CreateSubmissionParams {
     /// Wave 1 Feature 2: speaker opt-in for post-start attendee slide sharing.
     #[serde(default)]
     pub speaker_share_slides: Option<bool>,
+    /// Phase 4 P4-F02: optional post-event public download opt-in.
+    #[serde(default)]
+    pub speaker_allow_public_slides: Option<bool>,
     /// Wave 3 Finding 18: persist `speaker_bio` onto `users.default_speaker_bio` atomically.
     #[serde(default)]
     pub save_as_default_bio: Option<bool>,
@@ -114,12 +117,18 @@ pub struct UpdateSubmissionParams {
     /// Wave 1 Feature 2: speaker opt-in for post-start attendee slide sharing.
     #[serde(default)]
     pub speaker_share_slides: Option<bool>,
+    /// Phase 4 P4-F02: optional post-event public download opt-in.
+    #[serde(default)]
+    pub speaker_allow_public_slides: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateSlideSharingParams {
-    pub speaker_share_slides: bool,
+    #[serde(default, deserialize_with = "present")]
+    pub speaker_share_slides: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    pub speaker_allow_public_slides: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize, Validate)]
@@ -232,6 +241,7 @@ async fn create(
                 apply_as_attendee: params.apply_as_attendee,
                 attendee_reason: params.attendee_reason,
                 speaker_share_slides: params.speaker_share_slides,
+                speaker_allow_public_slides: params.speaker_allow_public_slides,
                 save_as_default_bio: params.save_as_default_bio,
                 topic_request_id: params.topic_request_id,
             },
@@ -356,6 +366,7 @@ async fn update(
             estimated_duration_minutes: params.estimated_duration_minutes,
             notes_to_admin: params.notes_to_admin,
             speaker_share_slides: params.speaker_share_slides,
+            speaker_allow_public_slides: params.speaker_allow_public_slides,
         },
     )
     .await?;
@@ -386,6 +397,7 @@ async fn update_slide_sharing(
         &current.actor,
         &id,
         params.speaker_share_slides,
+        params.speaker_allow_public_slides,
     )
     .await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;

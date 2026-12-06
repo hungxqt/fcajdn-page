@@ -79,6 +79,9 @@ pub enum RateLimitScope {
     TopicBankMutate,
     TopicBankVote,
     TopicBankSimilar,
+    PublicSlideDownloadIp,
+    ResourceTrackIp,
+    ResourceReport,
 }
 
 impl RateLimitScope {
@@ -131,6 +134,9 @@ impl RateLimitScope {
             Self::TopicBankMutate => "topic_bank_mutate",
             Self::TopicBankVote => "topic_bank_vote",
             Self::TopicBankSimilar => "topic_bank_similar",
+            Self::PublicSlideDownloadIp => "public_slide_download_ip",
+            Self::ResourceTrackIp => "resource_track_ip",
+            Self::ResourceReport => "resource_report",
         }
     }
 
@@ -182,6 +188,9 @@ impl RateLimitScope {
             Self::TopicBankMutate => settings.topic_bank_mutate,
             Self::TopicBankVote => settings.topic_bank_vote,
             Self::TopicBankSimilar => settings.topic_bank_similar,
+            Self::PublicSlideDownloadIp => settings.public_slide_download_ip,
+            Self::ResourceTrackIp => settings.resource_track_ip,
+            Self::ResourceReport => settings.resource_report,
         }
     }
 }

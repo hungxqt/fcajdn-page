@@ -71,6 +71,7 @@ pub mod intake_questions;
 pub mod lab_checklists;
 pub mod metrics;
 pub mod networking_directory;
+pub mod resources;
 pub mod seo;
 pub mod series_and_feeds;
 pub mod sessions_and_passkeys;

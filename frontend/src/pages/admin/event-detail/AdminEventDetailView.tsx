@@ -18,6 +18,7 @@ import { AdminEventLuckyDrawTab } from "../../../components/admin/AdminEventLuck
 import { AdminEventPhotosTab } from "../../../components/admin/AdminEventPhotosTab";
 import { AdminEventRecapTab } from "../../../components/admin/AdminEventRecapTab";
 import { AdminEventSponsorsTab } from "../../../components/admin/AdminEventSponsorsTab";
+import { AdminEventResourcesTab } from "../../../components/admin/AdminEventResourcesTab";
 import { AdminEventStaffTab } from "../../../components/admin/AdminEventStaffTab";
 import { AdminEventVolunteersTab } from "../../../components/admin/volunteers/AdminEventVolunteersTab";
 import { AdminEventSubmissionsTab } from "../../../components/admin/AdminEventSubmissionsTab";
@@ -109,7 +110,7 @@ export function AdminEventDetailView({
     ["feedback", "Feedback"],
     ["recap", "Recap & recording"],
     ...(model.user?.role === "admin" || event.viewer?.staff_role === "co_organizer"
-      ? ([["photos", "Photos"], ["sponsors", "Sponsors"], ["attribution", "Attribution"]] as const)
+      ? ([["photos", "Photos"], ["sponsors", "Sponsors"], ["resources", "Resources"], ["attribution", "Attribution"]] as const)
       : []),
     ["live", "Live Q&A & map"],
     ["lucky-draw", "Lucky Draw"],
@@ -385,6 +386,14 @@ export function AdminEventDetailView({
         {activeTab === "sponsors" &&
         (model.user?.role === "admin" || event.viewer?.staff_role === "co_organizer") ? (
           <AdminEventSponsorsTab
+            key={event.id}
+            event={event}
+            isGlobalAdmin={model.user?.role === "admin"}
+          />
+        ) : null}
+        {activeTab === "resources" &&
+        (model.user?.role === "admin" || event.viewer?.staff_role === "co_organizer") ? (
+          <AdminEventResourcesTab
             key={event.id}
             event={event}
             isGlobalAdmin={model.user?.role === "admin"}

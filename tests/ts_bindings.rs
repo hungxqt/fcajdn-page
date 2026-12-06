@@ -9,6 +9,11 @@ use event_platform::{
     errors::BatchStateConflict,
     models::chatops_deliveries::ChatopsDeliveryStatus,
     models::chatops_endpoints::{ChatopsProvider, ChatopsThresholdConfig, ChatopsTriggerType},
+    models::community_resource_reports::{ResourceReportReason, ResourceReportStatus},
+    models::community_resources::{
+        CuratedResourceKind, ResourceHealthStatus, ResourceKind, ResourceSourceKind,
+        ResourceStatus, SlideAccessTier,
+    },
     models::event_announcements::AnnouncementAudience,
     models::event_kiosk_configs::BadgeLayout,
     models::event_polls::{
@@ -129,6 +134,14 @@ use event_platform::{
             BatchReviewItemResultView, BatchReviewRegistrationsView, LiftRestrictionResponse,
             MyRegistrationApplicationView, ParticipationRestrictionView, RegistrationEventBrief,
             RegistrationView,
+        },
+        resources::{
+            AdminCuratedResourceView, AdminResourceReportView, CreateCuratedResourceRequest,
+            CreateResourceReportRequest, ResolveResourceReportRequest, ResourceEventFacetView,
+            ResourceEventRefView, ResourceFacetsView, ResourceKindFacetView,
+            ResourceLibraryItemView, ResourceReportReceiptView, ResourceSeriesFacetView,
+            ResourceSeriesRefView, ResourceSpeakerRefView, ResourceTagFacetView,
+            ResourceTrackResponseView, UpdateCuratedResourceRequest,
         },
         speaker_submissions::{
             AdminSpeakerSubmissionSummaryView, AdminSpeakerSubmissionView, ApplicantView,
@@ -809,6 +822,33 @@ fn export_bindings() {
     export_type::<ReviewVolunteerAssignmentRequest>(&cfg, &mut expected_files);
     export_type::<CompleteVolunteerAssignmentRequest>(&cfg, &mut expected_files);
     export_type::<BatchCompleteVolunteerAssignmentsRequest>(&cfg, &mut expected_files);
+
+    // Phase 4 Feature P4-F02: Community Resource Library DTOs
+    export_type::<ResourceSourceKind>(&cfg, &mut expected_files);
+    export_type::<ResourceKind>(&cfg, &mut expected_files);
+    export_type::<CuratedResourceKind>(&cfg, &mut expected_files);
+    export_type::<ResourceStatus>(&cfg, &mut expected_files);
+    export_type::<ResourceHealthStatus>(&cfg, &mut expected_files);
+    export_type::<SlideAccessTier>(&cfg, &mut expected_files);
+    export_type::<ResourceReportReason>(&cfg, &mut expected_files);
+    export_type::<ResourceReportStatus>(&cfg, &mut expected_files);
+    export_type::<ResourceEventRefView>(&cfg, &mut expected_files);
+    export_type::<ResourceSeriesRefView>(&cfg, &mut expected_files);
+    export_type::<ResourceSpeakerRefView>(&cfg, &mut expected_files);
+    export_type::<ResourceLibraryItemView>(&cfg, &mut expected_files);
+    export_type::<ResourceKindFacetView>(&cfg, &mut expected_files);
+    export_type::<ResourceTagFacetView>(&cfg, &mut expected_files);
+    export_type::<ResourceSeriesFacetView>(&cfg, &mut expected_files);
+    export_type::<ResourceEventFacetView>(&cfg, &mut expected_files);
+    export_type::<ResourceFacetsView>(&cfg, &mut expected_files);
+    export_type::<ResourceTrackResponseView>(&cfg, &mut expected_files);
+    export_type::<CreateResourceReportRequest>(&cfg, &mut expected_files);
+    export_type::<ResourceReportReceiptView>(&cfg, &mut expected_files);
+    export_type::<CreateCuratedResourceRequest>(&cfg, &mut expected_files);
+    export_type::<UpdateCuratedResourceRequest>(&cfg, &mut expected_files);
+    export_type::<AdminCuratedResourceView>(&cfg, &mut expected_files);
+    export_type::<AdminResourceReportView>(&cfg, &mut expected_files);
+    export_type::<ResolveResourceReportRequest>(&cfg, &mut expected_files);
 
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();

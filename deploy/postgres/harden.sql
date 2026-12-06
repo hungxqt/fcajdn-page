@@ -225,6 +225,11 @@ REVOKE DELETE, TRUNCATE ON event_volunteer_roles, event_volunteer_assignments FR
 GRANT SELECT, INSERT, UPDATE ON event_volunteer_roles, event_volunteer_assignments TO app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE event_volunteer_roles_id_seq, event_volunteer_assignments_id_seq TO app_runtime;
 
+-- P4-F02: Community Resource Library (archived/preserved in place; runtime DELETE revoked)
+GRANT SELECT, INSERT, UPDATE ON community_resources, community_resource_reports, resource_access_counters TO app_runtime;
+REVOKE DELETE ON community_resources, community_resource_reports, resource_access_counters FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE community_resources_id_seq, community_resource_reports_id_seq TO app_runtime;
+
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;
 

@@ -390,6 +390,7 @@ pub fn validate_safe_redirect_path(raw: Option<&str>, default_path: &str) -> Str
     let allowed_prefix = path_only == "/"
         || path_only == "/events"
         || path_only.starts_with("/events/")
+        || path_only == "/resources"
         || path_only == "/privacy"
         || path_only == "/terms"
         || path_only == "/me"

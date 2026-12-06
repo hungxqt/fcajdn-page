@@ -671,6 +671,15 @@ export function AfterThisEventSection({
             </p>
           </Card>
         ) : null}
+
+        <div className="ui-flex justify-end">
+          <Link
+            to={`/resources?event_id=${encodeURIComponent(event.id)}`}
+            className="text-xs font-medium text-text-strong underline underline-offset-4 hover:text-text-default"
+          >
+            Explore more in the Resource Library &rarr;
+          </Link>
+        </div>
       </article>
 
       <EventPhotoGallerySection

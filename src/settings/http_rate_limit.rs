@@ -225,6 +225,18 @@ const fn default_topic_bank_vote() -> BucketRule {
 const fn default_topic_bank_similar() -> BucketRule {
     BucketRule::new(60, 20)
 }
+
+const fn default_public_slide_download_ip() -> BucketRule {
+    BucketRule::new(30, 15)
+}
+
+const fn default_resource_track_ip() -> BucketRule {
+    BucketRule::new(60, 20)
+}
+
+const fn default_resource_report() -> BucketRule {
+    BucketRule::new(1, 10)
+}
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -319,6 +331,12 @@ pub struct HttpRateLimitSettings {
     pub topic_bank_vote: BucketRule,
     #[serde(default = "default_topic_bank_similar")]
     pub topic_bank_similar: BucketRule,
+    #[serde(default = "default_public_slide_download_ip")]
+    pub public_slide_download_ip: BucketRule,
+    #[serde(default = "default_resource_track_ip")]
+    pub resource_track_ip: BucketRule,
+    #[serde(default = "default_resource_report")]
+    pub resource_report: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -369,6 +387,9 @@ impl Default for HttpRateLimitSettings {
             topic_bank_mutate: default_topic_bank_mutate(),
             topic_bank_vote: default_topic_bank_vote(),
             topic_bank_similar: default_topic_bank_similar(),
+            public_slide_download_ip: default_public_slide_download_ip(),
+            resource_track_ip: default_resource_track_ip(),
+            resource_report: default_resource_report(),
         }
     }
 }
@@ -434,6 +455,10 @@ impl HttpRateLimitSettings {
         self.topic_bank_mutate.validate("topic_bank_mutate")?;
         self.topic_bank_vote.validate("topic_bank_vote")?;
         self.topic_bank_similar.validate("topic_bank_similar")?;
+        self.public_slide_download_ip
+            .validate("public_slide_download_ip")?;
+        self.resource_track_ip.validate("resource_track_ip")?;
+        self.resource_report.validate("resource_report")?;
         Ok(())
     }
 }
@@ -458,6 +483,9 @@ mod tests {
         assert_eq!(s.live_poll_vote, BucketRule::new(20, 10));
         assert_eq!(s.live_poll_read, BucketRule::new(1_200, 240));
         assert_eq!(s.admin_prep_mutation, BucketRule::new(60, 20));
+        assert_eq!(s.public_slide_download_ip, BucketRule::new(30, 15));
+        assert_eq!(s.resource_track_ip, BucketRule::new(60, 20));
+        assert_eq!(s.resource_report, BucketRule::new(1, 10));
         assert!(s.validate().is_ok());
 
         s.purge_batch_size = 0;

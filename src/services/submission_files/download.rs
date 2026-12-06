@@ -10,16 +10,17 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use crate::{
     authz::{
         policies::{
-            can_download_shared_program_slide, can_download_submission_file_for_event,
-            can_view_own_participation,
+            can_download_public_library_slide, can_download_shared_program_slide,
+            can_download_submission_file_for_event, can_view_own_participation,
         },
         AccountStatus, Actor, EventStaffRole, Role,
     },
     errors::AppError,
     models::{
         _entities::{event_participations, events, users},
+        community_resources::ResourceSourceKind,
         events::EventStatus,
-        speaker_submission_files, speaker_submissions,
+        resource_access_counters, speaker_submission_files, speaker_submissions,
     },
     services::event_staff,
     settings::AppSettings,
@@ -314,10 +315,145 @@ pub async fn presign_shared_program_slide(
         return Err(AppError::Forbidden);
     }
 
+    mint_verified_slide_download_url(ctx, &file, sub.pid, event.pid, Some(actor.pid), false).await
+}
+
+/// Issue a short-lived presigned GET URL (`300s`) for a Resource Library slide (`P4-F02`).
+///
+/// Public when `event.status == Completed` and all 4 slide flags (`speaker_share_slides`,
+/// `admin_share_slides_approved`, `speaker_allow_public_slides`, `admin_public_slides_approved`)
+/// are `true`. Otherwise falls back to strict participant-gated access
+/// (`can_download_shared_program_slide`), returning `401` to anonymous callers and `403` to
+/// non-participants. Atomically increments `resource_access_counters` only after S3 integrity
+/// verification and presign succeed.
+pub async fn presign_public_library_slide(
+    ctx: &AppContext,
+    viewer: Option<&Actor>,
+    submission_pid: &str,
+) -> Result<DownloadUrlResult, AppError> {
+    let sub_pid = parse_pid(submission_pid)?;
+
+    let sub = speaker_submissions::Model::find_by_pid(&ctx.db, sub_pid)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    let part = event_participations::Entity::find_by_id(sub.participation_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    if part.participation_type != "speaker" || part.status != "approved" {
+        return Err(AppError::ResourceNotFound);
+    }
+
+    let event = events::Entity::find_by_id(part.event_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    let event_status = event.status_enum()?;
+    if event_status == EventStatus::Draft {
+        return Err(AppError::ResourceNotFound);
+    }
+
+    let speaker = users::Entity::find_by_id(part.user_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    if speaker.account_status()? != AccountStatus::Active {
+        return Err(AppError::ResourceNotFound);
+    }
+
+    if event_status == EventStatus::Cancelled {
+        return Err(AppError::SlidesNotAvailable {
+            reason: "event_cancelled",
+        });
+    }
+
+    let active_file =
+        speaker_submission_files::Model::find_active_for_submission(&ctx.db, sub.id).await?;
+    let Some(file) = active_file else {
+        return Err(AppError::SlidesNotAvailable {
+            reason: "not_shared",
+        });
+    };
+
+    let public_allowed = can_download_public_library_slide(
+        event_status,
+        &part.status,
+        sub.speaker_share_slides,
+        sub.admin_share_slides_approved,
+        sub.speaker_allow_public_slides,
+        sub.admin_public_slides_approved,
+        Some(file.status.as_str()),
+    );
+
+    if !public_allowed {
+        if !sub.speaker_share_slides || !sub.admin_share_slides_approved {
+            return Err(AppError::SlidesNotAvailable {
+                reason: "not_shared",
+            });
+        }
+        let now = Utc::now();
+        let event_starts_utc = event.starts_at.to_utc();
+        if now < event_starts_utc {
+            return Err(AppError::SlidesNotAvailable {
+                reason: "event_not_started",
+            });
+        }
+
+        let Some(actor) = viewer else {
+            return Err(AppError::Unauthorized);
+        };
+        if actor.status != AccountStatus::Active {
+            return Err(AppError::Forbidden);
+        }
+
+        let viewer_part = if actor.role == Role::Admin {
+            None
+        } else {
+            event_participations::Model::find_viewer_admission_pair(&ctx.db, event.id, actor.id)
+                .await?
+        };
+        let viewer_part_pair = viewer_part
+            .as_ref()
+            .map(|(kind, status)| (kind.as_str(), status.as_str()));
+
+        if !can_download_shared_program_slide(
+            actor,
+            event_status,
+            now,
+            event_starts_utc,
+            viewer_part_pair,
+            &part.status,
+            sub.speaker_share_slides,
+            sub.admin_share_slides_approved,
+            Some(file.status.as_str()),
+        ) {
+            return Err(AppError::Forbidden);
+        }
+    }
+
+    mint_verified_slide_download_url(
+        ctx,
+        &file,
+        sub.pid,
+        event.pid,
+        viewer.map(|a| a.pid),
+        public_allowed,
+    )
+    .await
+}
+
+async fn mint_verified_slide_download_url(
+    ctx: &AppContext,
+    file: &speaker_submission_files::Model,
+    sub_pid: uuid::Uuid,
+    event_pid: uuid::Uuid,
+    viewer_pid: Option<uuid::Uuid>,
+    public_library_tier: bool,
+) -> Result<DownloadUrlResult, AppError> {
     let settings = AppSettings::get(ctx)?;
     let ttl_secs = settings.submission_files.download_url_ttl_seconds;
 
-    verify_active_file_object_integrity(ctx, &file).await?;
+    verify_active_file_object_integrity(ctx, file).await?;
 
     let presigned = ctx
         .storage
@@ -325,20 +461,24 @@ pub async fn presign_shared_program_slide(
         .await
         .map_err(|e| {
             AppError::Internal(format!(
-                "storage presign_get failed for shared program file_pid={}: {e}",
+                "storage presign_get failed for shared slide file_pid={}: {e}",
                 file.pid
             ))
         })?;
+
+    resource_access_counters::Model::increment(&ctx.db, ResourceSourceKind::SpeakerSlide, sub_pid)
+        .await?;
 
     let ttl_i64 = i64::try_from(ttl_secs).unwrap_or(300);
     let expires_at = Utc::now() + chrono::Duration::seconds(ttl_i64);
 
     tracing::info!(
         file_pid = %file.pid,
-        submission_pid = %sub.pid,
-        event_pid = %event.pid,
-        user_pid = %actor.pid,
-        "shared program slide download url issued"
+        submission_pid = %sub_pid,
+        event_pid = %event_pid,
+        viewer_pid = ?viewer_pid,
+        public_library_tier,
+        "shared slide download url issued"
     );
 
     Ok(DownloadUrlResult {

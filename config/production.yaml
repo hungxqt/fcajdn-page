@@ -472,6 +472,15 @@ settings:
     topic_bank_similar:
       per_minute: 60
       burst: 20
+    public_slide_download_ip:
+      per_minute: 30
+      burst: 15
+    resource_track_ip:
+      per_minute: 60
+      burst: 20
+    resource_report:
+      per_minute: 1
+      burst: 10
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:
