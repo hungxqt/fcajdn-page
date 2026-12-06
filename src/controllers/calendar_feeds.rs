@@ -194,14 +194,14 @@ async fn load_volunteer_shifts_if_available<C: ConnectionTrait>(
            e.venue_name AS event_venue_name,
            e.venue_address AS event_venue_address,
            r.title AS role_title,
-           a.review_note AS review_note,
+           a.briefing_note AS review_note,
            GREATEST(a.updated_at, e.updated_at, r.updated_at) AS updated_at
          FROM event_volunteer_assignments a
          INNER JOIN event_volunteer_roles r ON r.id = a.role_id
          INNER JOIN events e ON e.id = a.event_id
          WHERE a.user_id = $1::bigint
            AND a.status IN ('approved', 'completed')
-           AND r.status = 'active'
+           AND r.status <> 'archived'
            AND (
              e.status IN ('published', 'completed')
              OR (e.status = 'cancelled' AND COALESCE(e.cancelled_at, e.updated_at) >= $2)

@@ -530,3 +530,93 @@ async fn single_event_and_session_ics_support_etag_304_and_alarm() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn personal_feed_includes_approved_volunteer_shifts_and_briefing_note() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "cal-vol-adm@example.test").await;
+        let volunteer = create_user(&ctx, "cal-vol-mem@example.test", TEST_PASSWORD, true).await;
+        let admin_tok = login(&request, &admin.email, TEST_PASSWORD).await;
+        let vol_tok = login(&request, &volunteer.email, TEST_PASSWORD).await;
+
+        let ev_pid = insert_event(
+            &ctx,
+            admin.id,
+            EventStatus::Published.as_str(),
+            &[
+                ("title", "'Community Ops Summit'"),
+                ("starts_at", "now() + interval '5 days'"),
+                ("ends_at", "now() + interval '5 days 4 hours'"),
+            ],
+        )
+        .await;
+
+        let role_res = request
+            .post(&format!("/api/v1/admin/events/{ev_pid}/volunteer-roles"))
+            .with_session(&admin_tok)
+            .json(&json!({
+                "title": "Registration Desk",
+                "description": "Check in attendees",
+                "capacity": 2,
+                "display_order": 1
+            }))
+            .await;
+        assert_eq!(role_res.status_code(), 201, "{}", role_res.text());
+        let role_id = role_res.json::<Value>()["id"].as_str().unwrap().to_string();
+
+        let apply_res = request
+            .post(&format!("/api/v1/events/{ev_pid}/volunteer-applications"))
+            .with_session(&vol_tok)
+            .json(&json!({ "role_id": role_id, "motivation": "Happy to help" }))
+            .await;
+        assert_eq!(apply_res.status_code(), 201, "{}", apply_res.text());
+        let assign_id = apply_res.json::<Value>()["id"].as_str().unwrap().to_string();
+
+        let approve_res = request
+            .post(&format!(
+                "/api/v1/admin/events/{ev_pid}/volunteer-assignments/{assign_id}/review"
+            ))
+            .with_session(&admin_tok)
+            .json(&json!({
+                "decision": "approve",
+                "briefing_note": "Meet at Lobby Desk 08:30"
+            }))
+            .await;
+        assert_eq!(approve_res.status_code(), 200, "{}", approve_res.text());
+
+        let rotated = request
+            .post("/api/v1/me/calendar-feed/rotate")
+            .with_session(&vol_tok)
+            .await;
+        assert_eq!(rotated.status_code(), 200, "{}", rotated.text());
+        let feed_url = rotated.json::<Value>()["feed_url"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let feed_path = format!(
+            "/api/v1/calendar/me/{}",
+            feed_url.split("/api/v1/calendar/me/").nth(1).unwrap()
+        );
+
+        let feed_resp = request.get(&feed_path).await;
+        assert_eq!(feed_resp.status_code(), 200, "{}", feed_resp.text());
+        let body = unfold_ics(&feed_resp.text());
+        assert!(body.contains(&format!("UID:volunteer-{assign_id}@")), "{body}");
+        assert!(body.contains("Volunteer: Registration Desk"), "{body}");
+        assert!(body.contains("Meet at Lobby Desk 08:30"), "{body}");
+
+        // Disabling include_volunteer_shifts omits volunteer VEVENTs.
+        let toggle_off = request
+            .patch("/api/v1/me/calendar-feed")
+            .with_session(&vol_tok)
+            .json(&json!({ "include_volunteer_shifts": false }))
+            .await;
+        assert_eq!(toggle_off.status_code(), 200);
+        let feed_off = request.get(&feed_path).await;
+        assert_eq!(feed_off.status_code(), 200);
+        let body_off = unfold_ics(&feed_off.text());
+        assert!(!body_off.contains(&format!("UID:volunteer-{assign_id}@")), "{body_off}");
+    })
+    .await;
+}
