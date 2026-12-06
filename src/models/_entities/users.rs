@@ -71,6 +71,19 @@ pub struct Model {
     pub mfa_challenge_oauth_identity_id: Option<i64>,
     pub mfa_challenge_token_version: Option<i32>,
     pub technical_interests: Vec<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub member_bio: Option<String>,
+    pub interest_tags: Vec<String>,
+    pub expertise_tags: Vec<String>,
+    pub public_profile_enabled: bool,
+    pub profile_show_bio_and_tags: bool,
+    pub profile_show_professional_info: bool,
+    pub profile_show_links: bool,
+    pub profile_show_attendance_history: bool,
+    pub profile_show_speaking_history: bool,
+    pub profile_show_certificates: bool,
+    pub profile_show_badges: bool,
+    pub profile_show_volunteering: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

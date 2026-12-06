@@ -205,6 +205,31 @@ pub fn can_view_public_speaker_avatar(
     user_status == AccountStatus::Active && avatar_status == "active" && has_approved_non_draft_talk
 }
 
+/// Public member community profile (`P4-F01`): active account with opt-in
+/// `public_profile_enabled`, or authenticated owner preview. Suspended/deactivated accounts
+/// and non-owner callers when opted out are always denied (`404 not_found` at HTTP boundary).
+#[must_use]
+pub fn can_view_public_member_profile(
+    target_status: AccountStatus,
+    public_profile_enabled: bool,
+    is_owner: bool,
+) -> bool {
+    target_status == AccountStatus::Active && (public_profile_enabled || is_owner)
+}
+
+/// Public member avatar (`P4-F01`): active account, active avatar row, and opt-in
+/// `public_profile_enabled` (or authenticated owner preview).
+#[must_use]
+pub fn can_fetch_public_member_avatar(
+    target_status: AccountStatus,
+    avatar_status: &str,
+    public_profile_enabled: bool,
+    is_owner: bool,
+) -> bool {
+    can_view_public_member_profile(target_status, public_profile_enabled, is_owner)
+        && avatar_status == "active"
+}
+
 /// Managing presentation files (init, complete, delete): active owner while submission is
 /// `pending`, `revision_requested`, or `approved`, event is `published`, and `now < materials_deadline` (design 11.18.2).
 #[must_use]
@@ -1436,6 +1461,41 @@ mod tests {
                         expected,
                         "avatar {user_status:?} {avatar_status} {has_non_draft_talk}"
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn public_member_profile_visibility_truth_tables() {
+        for user_status in STATUSES {
+            for public_profile_enabled in [false, true] {
+                for is_owner in [false, true] {
+                    let expected_profile =
+                        user_status == AccountStatus::Active && (public_profile_enabled || is_owner);
+                    assert_eq!(
+                        can_view_public_member_profile(
+                            user_status,
+                            public_profile_enabled,
+                            is_owner
+                        ),
+                        expected_profile,
+                        "member profile {user_status:?} enabled={public_profile_enabled} owner={is_owner}"
+                    );
+
+                    for avatar_status in ["pending", "active", "retired"] {
+                        let expected_avatar = expected_profile && avatar_status == "active";
+                        assert_eq!(
+                            can_fetch_public_member_avatar(
+                                user_status,
+                                avatar_status,
+                                public_profile_enabled,
+                                is_owner
+                            ),
+                            expected_avatar,
+                            "member avatar {user_status:?} {avatar_status} enabled={public_profile_enabled} owner={is_owner}"
+                        );
+                    }
                 }
             }
         }

@@ -474,6 +474,7 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
         website_url: 'http://unsafe.example',
       },
       total_talks: 1,
+      public_member_profile_url: null,
       talks: [
         {
           submission_id: 'sub-slide-1',

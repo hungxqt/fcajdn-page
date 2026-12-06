@@ -4,6 +4,7 @@ import {
   Ban,
   Calendar,
   CalendarPlus,
+  ExternalLink,
   Check,
   Copy,
   Mic,
@@ -48,11 +49,13 @@ import {
 } from '../../lib/calendarSubscribe';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
+import { getMyMemberProfile } from '../../lib/membersApi';
 import type { ShareCardPayload } from '../../lib/shareCards';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { analyzeUploadedRehearsalAudio, type RehearsalAnalysisResult } from '../../lib/wasmAudio';
 import type {
   CertificateOwnerView,
+  MemberProfileSettingsView,
   MyCalendarFeedView,
   MyCoSpeakerInvitationView,
   MyEventRecapSummaryView,
@@ -106,6 +109,7 @@ export function MyEngagementPage() {
   const [recapsError, setRecapsError] = useState<string | null>(null);
 
   const [sharePayload, setSharePayload] = useState<ShareCardPayload | null>(null);
+  const [memberProfile, setMemberProfile] = useState<MemberProfileSettingsView | null>(null);
 
   const [audioBusy, setAudioBusy] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
@@ -214,6 +218,20 @@ export function MyEngagementPage() {
     });
     return () => controller.abort();
   }, [loadRecaps]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void getMyMemberProfile({ signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted && typeof res?.public_profile_enabled === 'boolean') {
+          setMemberProfile(res);
+        }
+      })
+      .catch(() => {
+        // Optional community profile summary card degrades cleanly if unavailable.
+      });
+    return () => controller.abort();
+  }, []);
 
   const milestones = useMemo<DerivedMilestone[]>(() => {
     const badgeMap = new Map(badges.map((b) => [b.slug, b]));
@@ -491,6 +509,42 @@ export function MyEngagementPage() {
               onRetry={() => void loadRecaps()}
             />
 
+            {/* Community Membership Profile Summary (`P4-F01`) */}
+            {user ? (
+              <Card data-slot="my-member-profile-summary">
+                <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
+                  <div>
+                    <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2 mb-1">
+                      <h2 className="section-title ui-m-0">Community member profile</h2>
+                      <Badge tone={memberProfile?.public_profile_enabled ? 'ink' : 'neutral'}>
+                        {memberProfile?.public_profile_enabled ? 'Public' : 'Private'}
+                      </Badge>
+                    </div>
+                    <p className="ui-m-0 text-sm text-text-muted">
+                      {memberProfile?.public_profile_enabled
+                        ? 'Your opt-in community profile showcases your chosen talks, badges, and certificates.'
+                        : 'Your profile is private by default. Preview it safely or enable public sharing in Account settings.'}
+                    </p>
+                  </div>
+                  <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+                    <Button asChild variant="secondary" size="sm">
+                      <Link to={memberProfile?.public_url || `/members/${user.id}`}>
+                        <ExternalLink size={14} aria-hidden="true" />
+                        <span>
+                          {memberProfile?.public_profile_enabled
+                            ? 'View public profile'
+                            : 'Preview profile'}
+                        </span>
+                      </Link>
+                    </Button>
+                    <Button asChild variant="outline" size="sm">
+                      <Link to="/me/account/profile#member-profile">Configure settings</Link>
+                    </Button>
+                  </div>
+                </div>
+              </Card>
+            ) : null}
+
             {/* Derived Community Milestones */}
             <Card data-slot="my-milestones-panel">
               <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 mb-4">
@@ -541,7 +595,10 @@ export function MyEngagementPage() {
                               recipientName: user?.name ?? null,
                               achievedAt: ms.achievedAt,
                               subtitle: ms.subtitle,
-                              profileUrl: '/me/engagement',
+                              profileUrl:
+                                memberProfile?.public_profile_enabled && user
+                                  ? `/members/${user.id}`
+                                  : '/me/engagement',
                             })
                           }
                         >
@@ -596,7 +653,10 @@ export function MyEngagementPage() {
                               iconKey: badge.icon_key,
                               recipientName: user?.name ?? null,
                               awardedAt: badge.awarded_at,
-                              profileUrl: '/me/engagement',
+                              profileUrl:
+                                memberProfile?.public_profile_enabled && user
+                                  ? `/members/${user.id}`
+                                  : '/me/engagement',
                             })
                           }
                         >

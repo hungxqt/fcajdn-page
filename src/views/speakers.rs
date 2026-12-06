@@ -55,4 +55,5 @@ pub struct SpeakerPortfolioView {
     pub talks: Vec<SpeakerPortfolioTalkView>,
     #[ts(type = "number")]
     pub total_talks: usize,
+    pub public_member_profile_url: Option<String>,
 }

@@ -2411,6 +2411,7 @@ pub async fn deactivate_account(
         am.reset_requested_at = Set(None);
         am.password_reset_generation = Set(next_reset_gen);
         am.mfa_enabled_at = Set(None);
+        am.public_profile_enabled = Set(false);
         Model::clear_email_change_challenge(&mut am, next_ec_gen);
         Model::clear_mfa_challenge(&mut am);
         am.update(&tx).await?;

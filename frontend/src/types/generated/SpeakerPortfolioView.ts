@@ -2,4 +2,4 @@
 import type { PublicSpeakerProfileView } from "./PublicSpeakerProfileView";
 import type { SpeakerPortfolioTalkView } from "./SpeakerPortfolioTalkView";
 
-export type SpeakerPortfolioView = { speaker: PublicSpeakerProfileView, talks: Array<SpeakerPortfolioTalkView>, total_talks: number, };
+export type SpeakerPortfolioView = { speaker: PublicSpeakerProfileView, talks: Array<SpeakerPortfolioTalkView>, total_talks: number, public_member_profile_url: string | null, };
