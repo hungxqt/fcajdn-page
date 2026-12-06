@@ -384,10 +384,15 @@ describe('Wave 5 components & accessibility workflows', () => {
 
   it('AdminAnalyticsPage pages series and expanded monthly cohorts independently', async () => {
     const overview: AdminAnalyticsOverviewView = {
+      granularity: 'monthly',
+      timezone: 'Asia/Ho_Chi_Minh',
+      all_time: false,
       kpis: {
         total_events: 12,
         published_events: 10,
         completed_events: 9,
+        draft_events: 0,
+        cancelled_events: 0,
         total_registrations: 420,
         total_check_ins: 336,
         overall_check_in_rate_pct: 80,
@@ -397,16 +402,35 @@ describe('Wave 5 components & accessibility workflows', () => {
         retention_rate_pct: 42.5,
         total_qa_questions: 64,
         avg_feedback_rating: 4.8,
+        total_community_members: 200,
+        total_accounts_all_statuses: 210,
+        active_community_members: 185,
+        unique_participants: 224,
+        window_repeat_rate_pct: 42.5,
+        lifetime_return_rate_pct: 55.0,
+        events_per_month: 1.0,
+        tracked_events_count: 9,
+        tracked_conversion_rate_pct: 80.0,
+        no_show_rate_pct: 20.0,
+        knowledge_sharing_hours: 18.0,
+        participant_learning_hours: 250.0,
+        reconfirmation_confirmed_rate_pct: 90.0,
+        seats_released_via_reconfirmation: 4,
       },
-      cohorts: Array.from({ length: 11 }, (_, index) => ({
-        month: '2026-' + String(11 - index).padStart(2, '0'),
-        events_count: 2,
-        unique_attendees: 88,
-        new_attendees: 52,
-        returning_attendees: 36,
-        registrations_count: 100,
-        check_ins_count: 84,
-      })),
+      cohorts: Array.from({ length: 11 }, (_, index) => {
+        const period = '2026-' + String(11 - index).padStart(2, '0');
+        return {
+          month: period,
+          period_key: period,
+          events_count: 2,
+          unique_attendees: 88,
+          new_attendees: 52,
+          returning_attendees: 36,
+          registrations_count: 100,
+          check_ins_count: 84,
+          knowledge_sharing_hours: 1.5,
+        };
+      }),
       funnel: {
         attendee_applied: 500,
         attendee_approved: 420,
@@ -444,6 +468,77 @@ describe('Wave 5 components & accessibility workflows', () => {
         top_sources: [],
         top_campaigns: [],
       },
+      speakers: {
+        total_submissions: 30,
+        approved_submissions: 18,
+        rejected_submissions: 4,
+        pending_submissions: 8,
+        approval_rate_pct: 60,
+        unique_approved_speakers: 14,
+        first_time_speakers: 8,
+        repeat_speakers: 6,
+        co_speakers_approved: 2,
+        submissions_with_slides: 10,
+        submissions_with_recording: 8,
+        submissions_with_repo: 6,
+      },
+      volunteers: {
+        total_roles: 4,
+        total_capacity: 12,
+        approved_assignments: 10,
+        completed_assignments: 8,
+        no_show_assignments: 1,
+        unique_volunteers: 8,
+        role_fill_rate_pct: 75,
+        completion_rate_pct: 88.9,
+        volunteer_hours: 16,
+      },
+      resources: {
+        published_curated_resources: 5,
+        total_federated_resources: 15,
+        curated_access_count: 40,
+        derived_access_count: 20,
+        total_resource_accesses: 60,
+        healthy_resources: 15,
+        broken_resources: 0,
+        top_categories: [],
+      },
+      topics: {
+        total_requests: 10,
+        open_requests: 5,
+        accepted_for_cfp_requests: 2,
+        scheduled_requests: 1,
+        delivered_requests: 2,
+        total_votes: 50,
+        unique_voters: 25,
+        delivery_rate_pct: 20,
+        top_topics: [],
+      },
+      engagement: {
+        total_qa_questions: 64,
+        answered_qa_questions: 50,
+        total_reactions: 180,
+        total_polls: 6,
+        total_poll_votes: 90,
+        total_feedback_responses: 150,
+        avg_feedback_rating: 4.8,
+        total_photo_albums: 2,
+        total_photos: 24,
+      },
+      attribution_channels: [],
+      ops_friction: {
+        pending_applications_count: 10,
+        rejected_applications_count: 5,
+        waitlisted_registrations_count: 0,
+        cancelled_registrations_count: 8,
+        reconfirmation_requested_count: 100,
+        reconfirmation_confirmed_count: 90,
+        reconfirmation_declined_count: 4,
+        reconfirmation_expired_count: 0,
+        no_show_count: 84,
+        no_show_rate_pct: 20,
+        median_approval_latency_hours: 2.5,
+      },
     };
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -467,7 +562,7 @@ describe('Wave 5 components & accessibility workflows', () => {
     expect(cohortSummary.closest('details')).not.toHaveAttribute('open');
     fireEvent.click(cohortSummary);
     expect(cohortSummary.closest('details')).toHaveAttribute('open');
-    expect(screen.getByText('2026-11')).toBeInTheDocument();
+    expect(screen.getAllByText('2026-11').length).toBeGreaterThan(0);
 
     expect(screen.getByText('42.5%')).toBeInTheDocument();
     const firstSeries = screen.getByText('Rust Da Nang');

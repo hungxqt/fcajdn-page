@@ -548,7 +548,79 @@ fn export_bindings() {
         &cfg,
         &mut expected_files,
     );
+    export_type::<event_platform::views::admin_analytics::AdminDistributionBucketView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminTopicHighlightView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminSpeakerAnalyticsView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminVolunteerAnalyticsView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminResourceAnalyticsView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminTopicAnalyticsView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminEngagementAnalyticsView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminAttributionChannelView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminOpsFrictionView>(
+        &cfg,
+        &mut expected_files,
+    );
     export_type::<event_platform::views::admin_analytics::AdminAnalyticsOverviewView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicImpactHeadlineView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicImpactPeriodPointView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicSpeakerImpactView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicVolunteerImpactView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicResourceImpactView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicTopicImpactView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicSeriesHighlightView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicTagImpactView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicCommunityImpactView>(
         &cfg,
         &mut expected_files,
     );
@@ -988,6 +1060,23 @@ fn export_bindings() {
 
     let overview_view = read_gen("AdminAnalyticsOverviewView.ts");
     assert!(overview_view.contains("attribution_summary: AttributionSummaryView"));
+    assert!(overview_view.contains("granularity: string"));
+    assert!(overview_view.contains("ops_friction: AdminOpsFrictionView"));
+    assert!(overview_view.contains("speakers: AdminSpeakerAnalyticsView"));
+    assert!(overview_view.contains("volunteers: AdminVolunteerAnalyticsView"));
+
+    let public_impact_view = read_gen("PublicCommunityImpactView.ts");
+    assert!(public_impact_view.contains("headline: PublicImpactHeadlineView"));
+    assert!(public_impact_view.contains("timeline: Array<PublicImpactPeriodPointView>"));
+    assert!(!public_impact_view.contains("no_show"));
+    assert!(!public_impact_view.contains("attribution"));
+    assert!(!public_impact_view.contains("pending_applications"));
+    assert!(!public_impact_view.contains("draft_events"));
+
+    let public_headline = read_gen("PublicImpactHeadlineView.ts");
+    assert!(!public_headline.contains("no_show"));
+    assert!(!public_headline.contains("email"));
+    assert!(!public_headline.contains("tracked_conversion"));
 
     let export_view = read_gen("PersonalDataExportView.ts");
     assert!(export_view.contains("attributions: Array<Record<string, unknown>>"));

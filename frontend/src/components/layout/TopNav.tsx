@@ -51,6 +51,7 @@ export function TopNav() {
   const seriesPath = inAdminArea ? '/admin/series' : '/series';
   const topicBankPath = inAdminArea ? '/admin/topic-bank' : '/topic-bank';
   const resourcesPath = inAdminArea ? '/admin/resources' : '/resources';
+  const impactPath = inAdminArea ? '/admin/analytics' : '/impact';
   // Guests come back to the page they were on after signing in or creating an account.
   const guestReturnPath = authReturnPathFor(location.pathname, location.search);
   const signInTo = withNextParam('/login', guestReturnPath);
@@ -67,11 +68,13 @@ export function TopNav() {
     { to: seriesPath, label: 'Series' },
     { to: topicBankPath, label: 'Topic bank' },
     { to: resourcesPath, label: 'Resources' },
+    { to: impactPath, label: 'Impact' },
   ];
 
   const seriesActive = currentFor(location.pathname, location.search, seriesPath);
   const topicBankActive = currentFor(location.pathname, location.search, topicBankPath);
   const resourcesActive = currentFor(location.pathname, location.search, resourcesPath);
+  const impactActive = currentFor(location.pathname, location.search, impactPath);
 
   return (
     <header className="glass sticky top-0 z-40 h-(--layout-header-height-mobile) border-0 border-b border-solid border-glass-border md:h-(--layout-header-height)">
@@ -111,6 +114,17 @@ export function TopNav() {
               )}
             >
               Resources
+            </Link>
+            <Link
+              to={impactPath}
+              data-slot="topnav-link"
+              aria-current={impactActive ? 'page' : undefined}
+              className={cn(
+                'ui-inline-flex min-h-control-lg ui-items-center ui-justify-center rounded-lg px-3 ui-text-sm font-medium text-text-muted outline-hidden transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none',
+                impactActive && 'bg-surface-muted font-semibold text-text-strong shadow-ring',
+              )}
+            >
+              Impact
             </Link>
           </nav>
         </div>

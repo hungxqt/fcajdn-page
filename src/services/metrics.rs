@@ -651,5 +651,21 @@ pub fn format_prometheus(
         snapshot.chatops_auto_disabled_endpoints,
     );
 
+    let (impact_hits, impact_misses) =
+        crate::services::analytics::cache_hit_and_miss_totals();
+    push_counter_header(
+        &mut out,
+        "event_platform_community_impact_cache_requests_total",
+        "Public community impact endpoint cache lookups by result.",
+    );
+    let _ = writeln!(
+        out,
+        "event_platform_community_impact_cache_requests_total{{result=\"hit\"}} {impact_hits}"
+    );
+    let _ = writeln!(
+        out,
+        "event_platform_community_impact_cache_requests_total{{result=\"miss\"}} {impact_misses}"
+    );
+
     out
 }
