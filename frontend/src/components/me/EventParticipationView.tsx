@@ -5,6 +5,7 @@ import { CancelRegistrationModal } from '../participations/CancelRegistrationMod
 import { DirectoryConsentModal } from '../directory/DirectoryConsentModal';
 import { IntakeAnswersList } from '../events/IntakeAnswersList';
 import { EventPersonalRecapCard } from './EventPersonalRecapCard';
+import { EventVolunteerSection } from '../volunteers/EventVolunteerSection';
 import { AttendeeLabChecklistCard } from '../lab/AttendeeLabChecklistCard';
 import { ActiveTicketHero } from '../tickets/ActiveTicketHero';
 import { Alert } from '../ui/Alert';
@@ -278,6 +279,13 @@ export function EventParticipationView() {
             </Button>
           </div>
         </div>
+        <EventVolunteerSection
+          eventId={eventId}
+          eventStatus={detail?.status ?? 'published'}
+          eventStartsAt={detail?.starts_at ?? ''}
+          locationPathWithSearch={`${location.pathname}${location.search}`}
+          isAuthenticated
+        />
       </AccountFrame>
     );
   }
@@ -583,6 +591,14 @@ export function EventParticipationView() {
           ) : null}
         </div>
       ) : null}
+
+      <EventVolunteerSection
+        eventId={event.id}
+        eventStatus={event.status}
+        eventStartsAt={event.starts_at}
+        locationPathWithSearch={`${location.pathname}${location.search}`}
+        isAuthenticated
+      />
 
       <EventPersonalRecapCard eventId={event.id} eventStatus={event.status} />
 

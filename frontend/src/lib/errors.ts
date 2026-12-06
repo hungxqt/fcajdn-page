@@ -294,6 +294,14 @@ const ERROR_MESSAGES: Record<string, string> = {
   chatops_endpoint_disabled: 'This ChatOps webhook endpoint is currently disabled.',
   chatops_encryption_not_configured:
     'ChatOps webhook encryption or feature flags are not configured on this server.',
+  volunteer_role_not_found: 'The requested volunteer role could not be found.',
+  volunteer_assignment_not_found: 'This volunteer application could not be found.',
+  volunteer_role_closed: 'This volunteer role is no longer accepting applications.',
+  volunteer_role_full: 'All volunteer slots for this role have been filled.',
+  volunteer_already_applied: 'You already have an active volunteer application or assignment for this event.',
+  capacity_below_approved_volunteers: 'Capacity cannot be lower than the number of already approved volunteers.',
+  volunteer_role_limit_reached: 'This event has reached the maximum number of volunteer roles.',
+  self_review_forbidden: 'You cannot approve, decline, or complete your own volunteer assignment.',
 
   http_408: 'The request timed out before confirmation was received.',
   http_413: 'The image exceeds the 2 MiB size limit.',

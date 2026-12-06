@@ -109,6 +109,7 @@ pub async fn clone_event(
     let guarded = lock_and_guard(&tx, actor, source_pid).await?;
     let include_prep_checklist = input.include_prep_checklist;
     let include_sponsors = input.include_sponsors;
+    let include_volunteer_roles = input.include_volunteer_roles;
     let active_model = guarded
         .event
         .build_cloned_draft(actor.id, input, Utc::now())?;
@@ -138,6 +139,16 @@ pub async fn clone_event(
             cloned.id,
             cloned.pid,
             actor.id,
+        )
+        .await?;
+    }
+    if include_volunteer_roles {
+        crate::models::event_volunteer_roles::clone_for_event(
+            &tx,
+            &guarded.event,
+            &cloned,
+            actor.id,
+            Utc::now(),
         )
         .await?;
     }

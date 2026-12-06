@@ -1,0 +1,1 @@
+[FCAJ] Volunteer shift reminder: {{ event.title }}

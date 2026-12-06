@@ -17,6 +17,10 @@ use event_platform::{
     models::event_prep_tasks::PrepTaskStatus,
     models::event_prep_templates::PrepCategory,
     models::sponsors::{CommunityPartnerTier, EventSponsorTier, SponsorStatus},
+    models::event_volunteer_assignments::{
+        VolunteerAssignmentStatus, VolunteerCompletionOutcome, VolunteerReviewDecision,
+    },
+    models::event_volunteer_roles::VolunteerRoleStatus,
     services::name_badges::BadgeRoleKind,
     views::{
         admin::{
@@ -153,6 +157,15 @@ use event_platform::{
             AvatarUploadStatusView, AvatarView, EmailChangeRequestResponse,
             EmailOwnershipConfirmResponse, EmailOwnershipPolicyView, EmailOwnershipView,
             PasskeyView, PasskeysListResponse, PendingEmailChangeView, ProfileView, UserView,
+        },
+        volunteers::{
+            AdminVolunteerAssignmentView, AdminVolunteerRoleView, AdminVolunteerRolesListResponse,
+            ApplyVolunteerRequest, BatchCompleteVolunteerAssignmentsRequest,
+            BatchVolunteerCompletionResponse, CompleteVolunteerAssignmentRequest,
+            CreateVolunteerRoleRequest, MyVolunteerAssignmentView, PublicVolunteerRolesResponse,
+            ReviewVolunteerAssignmentRequest, UpdateVolunteerRoleRequest,
+            VolunteerApplicantBriefView, VolunteerAssignmentEventBriefView,
+            VolunteerAssignmentView, VolunteerRoleView,
         },
     },
 };
@@ -750,6 +763,28 @@ fn export_bindings() {
     export_type::<ChatopsDeliveryListResponse>(&cfg, &mut expected_files);
     export_type::<ChatopsTestPingResponse>(&cfg, &mut expected_files);
 
+    // Phase 4 Feature P4-F04: Volunteer Management DTOs
+    export_type::<VolunteerRoleStatus>(&cfg, &mut expected_files);
+    export_type::<VolunteerAssignmentStatus>(&cfg, &mut expected_files);
+    export_type::<VolunteerReviewDecision>(&cfg, &mut expected_files);
+    export_type::<VolunteerCompletionOutcome>(&cfg, &mut expected_files);
+    export_type::<VolunteerRoleView>(&cfg, &mut expected_files);
+    export_type::<AdminVolunteerRoleView>(&cfg, &mut expected_files);
+    export_type::<VolunteerApplicantBriefView>(&cfg, &mut expected_files);
+    export_type::<VolunteerAssignmentEventBriefView>(&cfg, &mut expected_files);
+    export_type::<VolunteerAssignmentView>(&cfg, &mut expected_files);
+    export_type::<MyVolunteerAssignmentView>(&cfg, &mut expected_files);
+    export_type::<AdminVolunteerAssignmentView>(&cfg, &mut expected_files);
+    export_type::<PublicVolunteerRolesResponse>(&cfg, &mut expected_files);
+    export_type::<AdminVolunteerRolesListResponse>(&cfg, &mut expected_files);
+    export_type::<BatchVolunteerCompletionResponse>(&cfg, &mut expected_files);
+    export_type::<CreateVolunteerRoleRequest>(&cfg, &mut expected_files);
+    export_type::<UpdateVolunteerRoleRequest>(&cfg, &mut expected_files);
+    export_type::<ApplyVolunteerRequest>(&cfg, &mut expected_files);
+    export_type::<ReviewVolunteerAssignmentRequest>(&cfg, &mut expected_files);
+    export_type::<CompleteVolunteerAssignmentRequest>(&cfg, &mut expected_files);
+    export_type::<BatchCompleteVolunteerAssignmentsRequest>(&cfg, &mut expected_files);
+
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();
     for entry in fs::read_dir(&out_dir).expect("read generated dir") {
@@ -887,6 +922,15 @@ fn export_bindings() {
 
     let export_view = read_gen("PersonalDataExportView.ts");
     assert!(export_view.contains("attributions: Array<Record<string, unknown>>"));
+    assert!(export_view.contains("volunteer_assignments: Array<Record<string, unknown>>"));
+
+    let vol_applicant = read_gen("VolunteerApplicantBriefView.ts");
+    assert!(!vol_applicant.contains("email"));
+    assert!(!vol_applicant.contains("user_id"));
+
+    let admin_vol_assignment = read_gen("AdminVolunteerAssignmentView.ts");
+    assert!(!admin_vol_assignment.contains("email"));
+    assert!(!admin_vol_assignment.contains("reviewer_user_id"));
 
     let auth_boot = read_gen("AuthBootstrapResponse.ts");
     assert!(auth_boot.contains("kiosk_locked_event_id: string | null"));

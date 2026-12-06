@@ -218,6 +218,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON chatops_endpoints TO app_runtime;
 GRANT SELECT, INSERT, UPDATE, DELETE ON chatops_deliveries TO app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE chatops_endpoints_id_seq, chatops_deliveries_id_seq TO app_runtime;
 
+-- P4-F04: Event volunteer management (event_volunteer_roles, event_volunteer_assignments)
+REVOKE ALL ON event_volunteer_roles, event_volunteer_assignments FROM PUBLIC;
+REVOKE DELETE, TRUNCATE ON event_volunteer_roles, event_volunteer_assignments FROM app_runtime;
+GRANT SELECT, INSERT, UPDATE ON event_volunteer_roles, event_volunteer_assignments TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_volunteer_roles_id_seq, event_volunteer_assignments_id_seq TO app_runtime;
+
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;
 

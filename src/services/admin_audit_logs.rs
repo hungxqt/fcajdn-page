@@ -25,7 +25,8 @@ use crate::{
     },
     models::{
         _entities::{
-            admin_audit_logs, event_participations, events, speaker_submissions, sponsors, users,
+            admin_audit_logs, event_participations, event_volunteer_assignments,
+            event_volunteer_roles, events, speaker_submissions, sponsors, users,
         },
         admin_audit_logs::{AuditAction, AuditTargetType, EMAIL_OWNERSHIP_POLICY_TARGET_PID},
     },
@@ -327,6 +328,8 @@ pub async fn list_with_cursor(
     let mut reg_target_pids = Vec::new();
     let mut sub_target_pids = Vec::new();
     let mut sponsor_target_pids = Vec::new();
+    let mut vol_role_target_pids = Vec::new();
+    let mut vol_assign_target_pids = Vec::new();
     for row in &fetched_rows {
         match AuditTargetType::from_str(&row.target_type) {
             Ok(AuditTargetType::User) => user_target_pids.push(row.target_pid),
@@ -334,6 +337,8 @@ pub async fn list_with_cursor(
             Ok(AuditTargetType::Registration) => reg_target_pids.push(row.target_pid),
             Ok(AuditTargetType::SpeakerSubmission) => sub_target_pids.push(row.target_pid),
             Ok(AuditTargetType::Sponsor) => sponsor_target_pids.push(row.target_pid),
+            Ok(AuditTargetType::VolunteerRole) => vol_role_target_pids.push(row.target_pid),
+            Ok(AuditTargetType::VolunteerAssignment) => vol_assign_target_pids.push(row.target_pid),
             Ok(
                 AuditTargetType::Policy
                 | AuditTargetType::EventSeries
@@ -347,6 +352,71 @@ pub async fn list_with_cursor(
                 | AuditTargetType::ChatopsEndpoint,
             )
             | Err(_) => {}
+        }
+    }
+
+    let vol_roles_by_pid: HashMap<Uuid, event_volunteer_roles::Model> =
+        if vol_role_target_pids.is_empty() {
+            HashMap::new()
+        } else {
+            vol_role_target_pids.sort_unstable();
+            vol_role_target_pids.dedup();
+            event_volunteer_roles::Entity::find()
+                .filter(event_volunteer_roles::Column::Pid.is_in(vol_role_target_pids))
+                .all(&tx)
+                .await?
+                .into_iter()
+                .map(|r| (r.pid, r))
+                .collect()
+        };
+
+    let mut vol_assign_display_by_pid: HashMap<Uuid, String> = HashMap::new();
+    if !vol_assign_target_pids.is_empty() {
+        vol_assign_target_pids.sort_unstable();
+        vol_assign_target_pids.dedup();
+        let assigns = event_volunteer_assignments::Entity::find()
+            .filter(event_volunteer_assignments::Column::Pid.is_in(vol_assign_target_pids))
+            .all(&tx)
+            .await?;
+
+        let mut v_user_ids: Vec<i64> = assigns.iter().map(|a| a.user_id).collect();
+        v_user_ids.sort_unstable();
+        v_user_ids.dedup();
+        let v_users: HashMap<i64, String> = if v_user_ids.is_empty() {
+            HashMap::new()
+        } else {
+            users::Entity::find()
+                .filter(users::Column::Id.is_in(v_user_ids))
+                .all(&tx)
+                .await?
+                .into_iter()
+                .map(|u| (u.id, u.name))
+                .collect()
+        };
+
+        let mut v_role_ids: Vec<i64> = assigns.iter().map(|a| a.role_id).collect();
+        v_role_ids.sort_unstable();
+        v_role_ids.dedup();
+        let v_roles: HashMap<i64, String> = if v_role_ids.is_empty() {
+            HashMap::new()
+        } else {
+            event_volunteer_roles::Entity::find()
+                .filter(event_volunteer_roles::Column::Id.is_in(v_role_ids))
+                .all(&tx)
+                .await?
+                .into_iter()
+                .map(|r| (r.id, r.title))
+                .collect()
+        };
+
+        for a in assigns {
+            let user_name = v_users
+                .get(&a.user_id)
+                .map_or("Volunteer", String::as_str);
+            let role_title = v_roles
+                .get(&a.role_id)
+                .map_or("Role", String::as_str);
+            vol_assign_display_by_pid.insert(a.pid, format!("{user_name} — {role_title}"));
         }
     }
 
@@ -620,6 +690,24 @@ pub async fn list_with_cursor(
                         ),
                     true,
                 ),
+                Ok(AuditTargetType::VolunteerRole) => match vol_roles_by_pid.get(&audit.target_pid) {
+                    Some(r) => (r.title.clone(), true),
+                    None => (
+                        audit
+                            .metadata
+                            .get("title")
+                            .and_then(Value::as_str)
+                            .unwrap_or("Volunteer role no longer exists")
+                            .to_string(),
+                        false,
+                    ),
+                },
+                Ok(AuditTargetType::VolunteerAssignment) => {
+                    match vol_assign_display_by_pid.get(&audit.target_pid) {
+                        Some(label) => (label.clone(), true),
+                        None => ("Volunteer assignment no longer exists".to_string(), false),
+                    }
+                }
                 Err(_) => (audit.target_pid.to_string(), false),
             };
 

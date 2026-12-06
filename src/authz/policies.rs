@@ -1016,6 +1016,43 @@ pub fn can_manage_event_sponsors(
     )
 }
 
+/// Applying or withdrawing as an event volunteer (`P4-F04`): active account with verified email.
+/// Intentionally independent of `event_participations` (attendees/speakers may volunteer).
+#[must_use]
+pub fn can_apply_as_volunteer(actor: &Actor, actor_email_verified: bool) -> bool {
+    actor.is_active() && actor_email_verified
+}
+
+/// Managing volunteer roles, reviewing applications, and confirming volunteer completion (`P4-F04`):
+/// active global `Admin` or active email-verified `co_organizer` assigned to the event
+/// (`check_in_staff` and regular members denied).
+#[must_use]
+pub fn can_manage_event_volunteers(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
+/// Reviewing or confirming completion of a specific volunteer assignment (`P4-F04`):
+/// requires volunteer management authorization AND prohibits self-review (`actor.id != applicant_user_id`).
+#[must_use]
+pub fn can_review_volunteer_application(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+    applicant_user_id: i64,
+) -> bool {
+    can_manage_event_volunteers(actor, actor_email_verified, staff_role)
+        && actor.id != applicant_user_id
+}
+
 /// Configuring Kiosk settings or exit PIN for an event (`P3-F02-T02`): active global `Admin`
 /// or active email-verified `co_organizer`.
 #[must_use]
@@ -2614,6 +2651,58 @@ mod tests {
             true,
             true,
             true
+        ));
+    }
+
+    #[test]
+    fn volunteer_policies_isolate_co_organizers_and_forbid_self_review() {
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+        let co_org = actor(2, Role::User, AccountStatus::Active);
+        let checkin = actor(3, Role::User, AccountStatus::Active);
+        let member = actor(4, Role::User, AccountStatus::Active);
+        let suspended = actor(5, Role::Admin, AccountStatus::Suspended);
+
+        assert!(can_apply_as_volunteer(&member, true));
+        assert!(!can_apply_as_volunteer(&member, false));
+        assert!(!can_apply_as_volunteer(&suspended, true));
+
+        assert!(can_manage_event_volunteers(&admin, false, None));
+        assert!(can_manage_event_volunteers(
+            &co_org,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_event_volunteers(
+            &co_org,
+            false,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_event_volunteers(
+            &checkin,
+            true,
+            Some(EventStaffRole::CheckInStaff)
+        ));
+        assert!(!can_manage_event_volunteers(&member, true, None));
+        assert!(!can_manage_event_volunteers(
+            &suspended,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+
+        // Self-review blocked even for active Admin or CoOrganizer.
+        assert!(!can_review_volunteer_application(&admin, true, None, admin.id));
+        assert!(can_review_volunteer_application(&admin, true, None, member.id));
+        assert!(!can_review_volunteer_application(
+            &co_org,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            co_org.id
+        ));
+        assert!(can_review_volunteer_application(
+            &co_org,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            member.id
         ));
     }
 }

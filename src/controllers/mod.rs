@@ -2,6 +2,7 @@ pub mod admin_analytics;
 pub mod admin_audit_logs;
 pub mod admin_chatops;
 pub mod admin_event_prep;
+pub mod volunteers;
 pub mod admin_events;
 pub mod admin_kiosk;
 pub mod admin_lucky_draw;

@@ -38,3 +38,4 @@ pub mod ui_hints;
 pub mod user_notifications;
 pub mod users;
 pub mod venue_maps;
+pub mod volunteers;

@@ -356,6 +356,14 @@ export const EMAIL_NOTIFICATION_TYPES: readonly EmailNotificationType[] = [
   'admin_finalize_reminder',
 ];
 
+export const ADMIN_EMAIL_LOG_TYPES: readonly EmailNotificationType[] = [
+  ...EMAIL_NOTIFICATION_TYPES,
+  'volunteer_application_received',
+  'volunteer_assignment_reviewed',
+  'volunteer_assignment_completed',
+  'volunteer_reminder',
+];
+
 export function emailNotificationTypeLabel(type: EmailNotificationType | string): string {
   switch (type) {
     case 'event_published': return 'New event published';
@@ -372,6 +380,10 @@ export function emailNotificationTypeLabel(type: EmailNotificationType | string)
     case 'event_reminder_24h': return 'Event reminder (24 hr)';
     case 'event_announcement': return 'Organizer announcement';
     case 'admin_finalize_reminder': return 'Finalize event reminder (admin)';
+    case 'volunteer_application_received': return 'Volunteer application received';
+    case 'volunteer_assignment_reviewed': return 'Volunteer application decision';
+    case 'volunteer_assignment_completed': return 'Volunteer shift thank-you';
+    case 'volunteer_reminder': return 'Volunteer shift reminder (24 hr)';
     default: return type;
   }
 }

@@ -329,6 +329,8 @@ pub struct CloneEventParams {
     pub include_prep_checklist: bool,
     #[serde(default)]
     pub include_sponsors: bool,
+    #[serde(default = "default_true")]
+    pub include_volunteer_roles: bool,
 }
 
 /// Body of `POST /api/v1/admin/events/{event_id}/registrations/batch-review` (`API-116`).
@@ -697,6 +699,7 @@ async fn clone_event(
         ends_at: params.ends_at.map(|d| d.to_utc()),
         include_prep_checklist: params.include_prep_checklist,
         include_sponsors: params.include_sponsors,
+        include_volunteer_roles: params.include_volunteer_roles,
     };
     let cloned = events::clone_event(&ctx, &admin.actor, &event_id, input).await?;
     let view = admin_event_view(&ctx, &admin.actor, &cloned).await?;

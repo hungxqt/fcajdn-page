@@ -28,6 +28,7 @@ pub mod event_prep;
 pub mod event_qa;
 pub mod event_series;
 pub mod event_staff;
+pub mod volunteers;
 pub mod events;
 pub mod feedback;
 pub mod feedback_digest;

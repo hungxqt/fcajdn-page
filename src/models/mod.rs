@@ -47,6 +47,8 @@ pub mod event_sponsors;
 pub mod event_staff_assignments;
 pub mod event_tickets;
 pub mod event_venue_maps;
+pub mod event_volunteer_assignments;
+pub mod event_volunteer_roles;
 pub mod events;
 pub mod http_rate_limits;
 pub mod lab_checklists;

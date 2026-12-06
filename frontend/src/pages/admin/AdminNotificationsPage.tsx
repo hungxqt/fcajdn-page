@@ -29,7 +29,7 @@ import {
 import { apiFetch, resendAdminEmailNotification } from "../../lib/api";
 import { getFriendlyErrorMessage } from "../../lib/errors";
 import {
-  EMAIL_NOTIFICATION_TYPES,
+  ADMIN_EMAIL_LOG_TYPES,
   emailNotificationTypeLabel,
   emailSkippedReasonLabel,
   formatEventDateTime,
@@ -293,7 +293,7 @@ export function AdminNotificationsPage() {
             onChange={(e) => updateParam("notification_type", e.target.value)}
           >
             <option value="">All email types</option>
-            {EMAIL_NOTIFICATION_TYPES.map((type) => (
+            {ADMIN_EMAIL_LOG_TYPES.map((type) => (
               <option key={type} value={type}>
                 {emailNotificationTypeLabel(type)}
               </option>

@@ -14,6 +14,7 @@ pub mod published_fanout;
 pub mod reconfirmation_fanout;
 pub mod single_recipient;
 pub mod sweep;
+pub mod volunteer_fanout;
 
 use sea_orm::{DbBackend, DbErr, Statement, Value};
 
@@ -39,6 +40,7 @@ pub use published_fanout::*;
 pub use reconfirmation_fanout::*;
 pub use single_recipient::*;
 pub use sweep::*;
+pub use volunteer_fanout::*;
 
 /// A claimed outbox row (the `RETURNING` list of (a)).
 #[derive(Debug, Clone)]
@@ -234,6 +236,49 @@ pub async fn insert_admin_finalize_reminder<C: sea_orm::ConnectionTrait>(
     outbox_model::insert_admin_finalize_reminder(db, event_id, event_pid).await
 }
 
+/// Insert a `volunteer.application_received` outbox row inside the caller's transaction (`P4-F04`).
+pub async fn insert_volunteer_application_received<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    assignment_id: i64,
+    assignment_pid: uuid::Uuid,
+) -> Result<Option<i64>, DbErr> {
+    outbox_model::insert_volunteer_application_received(db, assignment_id, assignment_pid).await
+}
+
+/// Insert a `volunteer.assignment_reviewed` outbox row inside the caller's transaction (`P4-F04`).
+pub async fn insert_volunteer_assignment_reviewed<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    assignment_id: i64,
+    assignment_pid: uuid::Uuid,
+    decision: crate::models::event_volunteer_assignments::VolunteerReviewDecision,
+) -> Result<Option<i64>, DbErr> {
+    outbox_model::insert_volunteer_assignment_reviewed(
+        db,
+        assignment_id,
+        assignment_pid,
+        decision,
+    )
+    .await
+}
+
+/// Insert a `volunteer.assignment_completed` outbox row inside the caller's transaction (`P4-F04`).
+pub async fn insert_volunteer_assignment_completed<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    assignment_id: i64,
+    assignment_pid: uuid::Uuid,
+) -> Result<Option<i64>, DbErr> {
+    outbox_model::insert_volunteer_assignment_completed(db, assignment_id, assignment_pid).await
+}
+
+/// Insert a `volunteer.reminder` outbox row inside the caller's transaction (`P4-F04`).
+pub async fn insert_volunteer_reminder<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    event_id: i64,
+    event_pid: uuid::Uuid,
+) -> Result<Option<i64>, DbErr> {
+    outbox_model::insert_volunteer_reminder(db, event_id, event_pid).await
+}
+
 /// Event types the worker knows how to dispatch.
 #[must_use]
 pub fn is_known_event_type(event_type: &str) -> bool {
@@ -255,5 +300,9 @@ pub fn is_known_event_type(event_type: &str) -> bool {
             | SPEAKER_SUBMISSION_REVISION_REQUESTED
             | CO_SPEAKER_INVITED
             | EVENT_ANNOUNCEMENT
+            | VOLUNTEER_APPLICATION_RECEIVED
+            | VOLUNTEER_ASSIGNMENT_REVIEWED
+            | VOLUNTEER_ASSIGNMENT_COMPLETED
+            | VOLUNTEER_REMINDER
     )
 }

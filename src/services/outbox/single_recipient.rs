@@ -6,12 +6,16 @@ use crate::{
             TYPE_ATTENDEE_REGISTRATION_REVOKED, TYPE_CO_SPEAKER_INVITED,
             TYPE_SPEAKER_SUBMISSION_RECEIVED, TYPE_SPEAKER_SUBMISSION_REVIEWED,
             TYPE_SPEAKER_SUBMISSION_REVISION_REQUESTED, TYPE_SPEAKER_SUBMISSION_REVOKED,
+            TYPE_VOLUNTEER_APPLICATION_RECEIVED, TYPE_VOLUNTEER_ASSIGNMENT_COMPLETED,
+            TYPE_VOLUNTEER_ASSIGNMENT_REVIEWED,
         },
+        event_volunteer_assignments::VolunteerReviewDecision,
         outbox_events::{
             ATTENDEE_APPLICATION_RECEIVED, ATTENDEE_APPLICATION_REVIEWED,
             ATTENDEE_REGISTRATION_REVOKED, CO_SPEAKER_INVITED, SPEAKER_SUBMISSION_RECEIVED,
             SPEAKER_SUBMISSION_REVIEWED, SPEAKER_SUBMISSION_REVISION_REQUESTED,
-            SPEAKER_SUBMISSION_REVOKED,
+            SPEAKER_SUBMISSION_REVOKED, VOLUNTEER_APPLICATION_RECEIVED,
+            VOLUNTEER_ASSIGNMENT_COMPLETED, VOLUNTEER_ASSIGNMENT_REVIEWED,
         },
     },
     services::{
@@ -126,6 +130,25 @@ fn single_recipient_spec(st: &SingleRecipientRenewed) -> Result<(&'static str, S
             TYPE_CO_SPEAKER_INVITED,
             email_model::co_speaker_invited_dedupe_key(st.aggregate_id),
         )),
+        VOLUNTEER_APPLICATION_RECEIVED => Ok((
+            TYPE_VOLUNTEER_APPLICATION_RECEIVED,
+            email_model::volunteer_application_received_dedupe_key(st.aggregate_id),
+        )),
+        VOLUNTEER_ASSIGNMENT_REVIEWED => {
+            let decision = st
+                .decision
+                .as_deref()
+                .and_then(VolunteerReviewDecision::parse_token)
+                .ok_or_else(|| DbErr::Custom("outbox:invalid_decision_payload".to_string()))?;
+            Ok((
+                TYPE_VOLUNTEER_ASSIGNMENT_REVIEWED,
+                email_model::volunteer_assignment_reviewed_dedupe_key(st.aggregate_id, decision),
+            ))
+        }
+        VOLUNTEER_ASSIGNMENT_COMPLETED => Ok((
+            TYPE_VOLUNTEER_ASSIGNMENT_COMPLETED,
+            email_model::volunteer_assignment_completed_dedupe_key(st.aggregate_id),
+        )),
         _ => Err(DbErr::Custom("outbox:unknown_event_type".to_string())),
     }
 }
@@ -179,6 +202,22 @@ const TARGET_FROM_CO_SPEAKER: &str = r"SELECT cs.user_id, cs.event_id, u.email, 
       JOIN events e ON e.id = cs.event_id
       JOIN users u ON u.id = cs.user_id
      WHERE cs.id = $1::bigint";
+
+const TARGET_FROM_VOLUNTEER: &str = r"SELECT eva.user_id, eva.event_id, u.email, e.title AS event_title,
+           (u.status = 'active' AND u.email_verified_at IS NOT NULL) AS in_app_eligible,
+           (u.status = 'active'
+            AND u.email_verified_at IS NOT NULL
+            AND (NOT $5::boolean OR u.email_ownership_verified_at IS NOT NULL)
+            AND NOT EXISTS (
+                SELECT 1
+                  FROM email_suppressions es
+                 WHERE es.email_normalized = lower(btrim(u.email))
+                   AND es.active = true
+            )) AS email_eligible
+      FROM event_volunteer_assignments eva
+      JOIN events e ON e.id = eva.event_id
+      JOIN users u ON u.id = eva.user_id
+     WHERE eva.id = $1::bigint";
 
 fn in_app_copy_for_single_recipient(
     event_type: &str,
@@ -239,6 +278,28 @@ fn in_app_copy_for_single_recipient(
             "You have been invited as a co-speaker for ",
             ".",
         ),
+        VOLUNTEER_APPLICATION_RECEIVED => (
+            "Volunteer application received",
+            "Your volunteer application for ",
+            " has been received and is pending review.",
+        ),
+        VOLUNTEER_ASSIGNMENT_REVIEWED => match decision {
+            Some("approve") => (
+                "Volunteer application approved",
+                "Your volunteer application for ",
+                " has been approved.",
+            ),
+            _ => (
+                "Volunteer application update",
+                "Your volunteer application for ",
+                " was not approved.",
+            ),
+        },
+        VOLUNTEER_ASSIGNMENT_COMPLETED => (
+            "Thank you for volunteering",
+            "Your volunteer shift for ",
+            " has been confirmed as completed.",
+        ),
         _ => ("Event notification", "You have an update regarding ", "."),
     }
 }
@@ -264,8 +325,16 @@ pub async fn create_single_recipient_in_tx(
             | SPEAKER_SUBMISSION_REVISION_REQUESTED
     );
     let is_co_speaker = st.event_type.as_str() == CO_SPEAKER_INVITED;
+    let is_volunteer = matches!(
+        st.event_type.as_str(),
+        VOLUNTEER_APPLICATION_RECEIVED
+            | VOLUNTEER_ASSIGNMENT_REVIEWED
+            | VOLUNTEER_ASSIGNMENT_COMPLETED
+    );
     let target_sql = if is_co_speaker {
         TARGET_FROM_CO_SPEAKER
+    } else if is_volunteer {
+        TARGET_FROM_VOLUNTEER
     } else if is_submission {
         TARGET_FROM_SUBMISSION
     } else {
@@ -325,7 +394,9 @@ SELECT (SELECT count(*) FROM target) AS target_count,
 
     let target_count: i64 = row.try_get("", "target_count")?;
     if target_count == 0 {
-        return Err(DbErr::Custom(if is_submission {
+        return Err(DbErr::Custom(if is_volunteer {
+            "outbox:volunteer_assignment_not_found".to_string()
+        } else if is_submission {
             "outbox:submission_not_found".to_string()
         } else {
             "outbox:application_not_found".to_string()

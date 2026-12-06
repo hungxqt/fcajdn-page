@@ -55,9 +55,11 @@ function CloneEventModalInner({
   );
   const [endsAt, setEndsAt] = useState("");
   const [includePrepChecklist, setIncludePrepChecklist] = useState(true);
+  const [includeVolunteerRoles, setIncludeVolunteerRoles] = useState(true);
   const [includeSponsors, setIncludeSponsors] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const prepCheckboxId = useId();
+  const volunteerCheckboxId = useId();
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -111,6 +113,7 @@ function CloneEventModalInner({
       ...(trimmedTitle ? { title: trimmedTitle } : {}),
       ...(endsAtIso ? { ends_at: endsAtIso } : {}),
       include_prep_checklist: includePrepChecklist,
+      include_volunteer_roles: includeVolunteerRoles,
       ...(includeSponsors ? { include_sponsors: true } : {}),
     };
 
@@ -230,6 +233,25 @@ function CloneEventModalInner({
             <p className="m-0 text-xs text-text-muted">
               Clones internal organizer prep tasks as fresh &ldquo;To do&rdquo; items and shifts their
               due dates relative to the new event start time.
+            </p>
+          </div>
+        </div>
+
+        <div className="ui-flex ui-items-start ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
+          <input
+            type="checkbox"
+            id={volunteerCheckboxId}
+            className="mt-0.5 size-5 min-w-5 shrink-0 cursor-pointer accent-action-primary"
+            checked={includeVolunteerRoles}
+            disabled={submitting}
+            onChange={(e) => setIncludeVolunteerRoles(e.target.checked)}
+          />
+          <div className="ui-flex-col ui-gap-1">
+            <label htmlFor={volunteerCheckboxId} className="text-sm font-medium text-text-strong cursor-pointer">
+              Copy volunteer roles
+            </label>
+            <p className="m-0 text-xs text-text-muted">
+              Clones defined volunteer role titles, descriptions, and slot capacities with applicant counts reset to 0.
             </p>
           </div>
         </div>

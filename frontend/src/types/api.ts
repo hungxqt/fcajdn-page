@@ -442,6 +442,7 @@ export interface CloneEventPayload {
   ends_at?: string | null;
   include_prep_checklist?: boolean;
   include_sponsors?: boolean;
+  include_volunteer_roles?: boolean;
 }
 
 export interface IntakeAnswerInput {

@@ -119,7 +119,7 @@ pub trait VolunteerBadgeProvider: Send + Sync {
     ) -> Result<Vec<VolunteerBadgeInput>, AppError>;
 }
 
-/// Default Phase 3 provider returning no volunteer rows until Phase 4 (`P4-F04`) lands.
+/// Default Phase 3 provider returning no volunteer rows (kept for isolated tests).
 pub struct NoopVolunteerProvider;
 
 #[async_trait::async_trait]
@@ -130,6 +130,22 @@ impl VolunteerBadgeProvider for NoopVolunteerProvider {
         _event_id: i64,
     ) -> Result<Vec<VolunteerBadgeInput>, AppError> {
         Ok(Vec::new())
+    }
+}
+
+/// Database-backed Phase 4 (`P4-F04`) provider loading active users holding `approved` or
+/// `completed` volunteer assignments for the target event.
+#[derive(Debug, Clone, Default)]
+pub struct DbVolunteerBadgeProvider;
+
+#[async_trait::async_trait]
+impl VolunteerBadgeProvider for DbVolunteerBadgeProvider {
+    async fn list_for_event(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        event_id: i64,
+    ) -> Result<Vec<VolunteerBadgeInput>, AppError> {
+        crate::services::volunteers::list_approved_for_name_badges(db, event_id).await
     }
 }
 
@@ -431,7 +447,7 @@ pub async fn export_badges(
         event_pid,
         session_locked_event_id,
         filter,
-        &NoopVolunteerProvider,
+        &DbVolunteerBadgeProvider,
     )
     .await
 }

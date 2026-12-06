@@ -485,6 +485,7 @@ pub struct CloneEventInput {
     pub ends_at: Option<DateTime<Utc>>,
     pub include_prep_checklist: bool,
     pub include_sponsors: bool,
+    pub include_volunteer_roles: bool,
 }
 
 /// Requested status selection on an event listing query.

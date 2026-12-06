@@ -74,6 +74,7 @@ pub enum RateLimitScope {
     BadgeExport,
     ChatopsMutation,
     ChatopsTestPing,
+    VolunteerApply,
 }
 
 impl RateLimitScope {
@@ -121,6 +122,7 @@ impl RateLimitScope {
             Self::BadgeExport => "badge_export",
             Self::ChatopsMutation => "chatops_mutation",
             Self::ChatopsTestPing => "chatops_test_ping",
+            Self::VolunteerApply => "volunteer_apply",
         }
     }
 
@@ -167,6 +169,7 @@ impl RateLimitScope {
             Self::BadgeExport => settings.badge_export,
             Self::ChatopsMutation => settings.chatops_mutation,
             Self::ChatopsTestPing => settings.chatops_test_ping,
+            Self::VolunteerApply => settings.volunteer_apply,
         }
     }
 }
