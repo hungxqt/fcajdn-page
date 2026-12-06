@@ -164,10 +164,7 @@ async fn get_avatar(
 
 /// `GET /api/v1/me/member-profile` — Authenticated owner settings & import hints.
 #[debug_handler]
-async fn get_my_profile(
-    State(ctx): State<AppContext>,
-    current: CurrentUser,
-) -> Result<Response> {
+async fn get_my_profile(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Response> {
     let view = member_service::get_my_member_profile(&ctx, &current.actor).await?;
     Ok(with_no_store_vary_cookie(
         (StatusCode::OK, axum::Json(view)).into_response(),
@@ -196,7 +193,8 @@ pub fn routes() -> Routes {
 }
 
 pub fn me_routes() -> Routes {
-    Routes::new()
-        .prefix("/api/v1/me")
-        .add("/member-profile", get(get_my_profile).patch(update_my_profile))
+    Routes::new().prefix("/api/v1/me").add(
+        "/member-profile",
+        get(get_my_profile).patch(update_my_profile),
+    )
 }

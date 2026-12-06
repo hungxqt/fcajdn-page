@@ -244,6 +244,7 @@ describe('applicant profile lives in the account settings page', () => {
       'Technical interests',
       'Applicant profile',
       'Default speaker profile',
+      'Community membership profile',
     ]);
     const shortcuts = within(screen.getByRole('navigation', { name: 'On this page' }));
     fireEvent.click(shortcuts.getByRole('link', { name: 'Speaker profile' }));

@@ -118,6 +118,14 @@ use event_platform::{
             ReplaceEventLabChecklistRequest, ToggleLabChecklistProgressRequest,
             UpdateLabChecklistTemplateRequest,
         },
+        members::{
+            LegacySpeakerImportSuggestionView, MemberActivityTab, MemberAttendanceItemView,
+            MemberBadgeItemView, MemberCertificateItemView, MemberLinksView,
+            MemberProfessionalInfoView, MemberProfileActivityPageView, MemberProfileSectionsView,
+            MemberProfileSettingsView, MemberProfileSummaryView, MemberProfileView,
+            MemberProfileVisibilityView, MemberTalkItemView, MemberVisibilityPatchParams,
+            MemberVolunteerItemView, UpdateMemberProfileParams,
+        },
         networking_directory::{
             DirectoryConsentView, DirectoryFacetsView, DirectoryListResponse, DirectoryMemberView,
             DirectoryProfilePreviewView, DirectoryTagCountView, TagSuggestionView,
@@ -134,14 +142,6 @@ use event_platform::{
             BatchReviewItemResultView, BatchReviewRegistrationsView, LiftRestrictionResponse,
             MyRegistrationApplicationView, ParticipationRestrictionView, RegistrationEventBrief,
             RegistrationView,
-        },
-        members::{
-            LegacySpeakerImportSuggestionView, MemberActivityTab, MemberAttendanceItemView,
-            MemberBadgeItemView, MemberCertificateItemView, MemberLinksView,
-            MemberProfessionalInfoView, MemberProfileActivityPageView, MemberProfileSectionsView,
-            MemberProfileSettingsView, MemberProfileSummaryView, MemberProfileView,
-            MemberProfileVisibilityView, MemberTalkItemView, MemberVisibilityPatchParams,
-            MemberVolunteerItemView, UpdateMemberProfileParams,
         },
         resources::{
             AdminCuratedResourceView, AdminResourceReportView, CreateCuratedResourceRequest,

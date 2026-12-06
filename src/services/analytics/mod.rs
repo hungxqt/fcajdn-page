@@ -22,9 +22,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use crate::{
-    errors::AppError,
-    settings::AppSettings,
-    views::community_impact::PublicCommunityImpactView,
+    errors::AppError, settings::AppSettings, views::community_impact::PublicCommunityImpactView,
 };
 
 static COMMUNITY_IMPACT_CACHE_HITS: AtomicU64 = AtomicU64::new(0);

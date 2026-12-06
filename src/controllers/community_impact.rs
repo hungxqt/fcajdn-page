@@ -65,7 +65,10 @@ async fn get_impact(
             return Ok((
                 StatusCode::NOT_MODIFIED,
                 [
-                    (header::CACHE_CONTROL, PUBLIC_IMPACT_CACHE_CONTROL.to_string()),
+                    (
+                        header::CACHE_CONTROL,
+                        PUBLIC_IMPACT_CACHE_CONTROL.to_string(),
+                    ),
                     (header::ETAG, cached.etag),
                     (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
                 ],

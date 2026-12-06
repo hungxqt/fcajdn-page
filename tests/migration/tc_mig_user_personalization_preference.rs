@@ -9,8 +9,8 @@ use sea_orm::{ConnectionTrait, DatabaseConnection};
 use serial_test::serial;
 
 use super::harness::{
-    create_fresh_db, query_all, query_scalar_bool, query_scalar_string,
-    with_isolated_migration_db, DbCleanupGuard,
+    create_fresh_db, query_all, query_scalar_bool, query_scalar_string, with_isolated_migration_db,
+    DbCleanupGuard,
 };
 
 const MIGRATION_NAME: &str = "m20261206_070300_user_personalization_preference";
@@ -64,7 +64,7 @@ async fn tc_mig_user_personalization_preference_and_roundtrip() {
             .position(|m| m.name() == MIGRATION_NAME)
             .expect("target migration present");
 
-        Migrator::up(&db, u32::try_from(idx).unwrap())
+        Migrator::up(&db, Some(u32::try_from(idx).unwrap()))
             .await
             .expect("migrate up right before user_personalization_preference");
 

@@ -6,9 +6,7 @@
 use axum::{extract::Query, http::HeaderMap};
 use loco_rs::{
     controller::middleware::remote_ip::RemoteIP,
-    prelude::{
-        debug_handler, format, get, AppContext, Path, Response, Result, Routes, State,
-    },
+    prelude::{debug_handler, format, get, AppContext, Path, Response, Result, Routes, State},
 };
 use serde::Deserialize;
 use sha2::Digest;
@@ -192,20 +190,19 @@ async fn recommendations(
     ValidQuery(query): ValidQuery<EventRecommendationsQuery>,
 ) -> Result<Response> {
     if viewer.is_none() {
-        if let Some(resp) = http_rate_limit::check_ip_scope(
-            &ctx,
-            ip,
-            RateLimitScope::EventRecommendationsIp,
-        )
-        .await?
+        if let Some(resp) =
+            http_rate_limit::check_ip_scope(&ctx, ip, RateLimitScope::EventRecommendationsIp)
+                .await?
         {
             return Ok(resp);
         }
     }
 
-    let limit = query.limit.map_or(recommendations::DEFAULT_RECOMMENDATIONS_LIMIT, |n| {
-        usize::try_from(n).unwrap_or(recommendations::MAX_RECOMMENDATIONS_LIMIT)
-    });
+    let limit = query
+        .limit
+        .map_or(recommendations::DEFAULT_RECOMMENDATIONS_LIMIT, |n| {
+            usize::try_from(n).unwrap_or(recommendations::MAX_RECOMMENDATIONS_LIMIT)
+        });
     let exclude_full = query.exclude_full.unwrap_or(true);
     let payload = recommendations::list_recommended_events(
         &ctx,

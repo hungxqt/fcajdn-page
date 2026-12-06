@@ -157,7 +157,9 @@ pub fn is_seat_scarce(candidate: &CandidateEvent, now: DateTime<Utc>) -> bool {
     if !is_registration_open(candidate, now) || candidate.capacity <= 0 {
         return false;
     }
-    let remaining = candidate.capacity.saturating_sub(candidate.registered_count);
+    let remaining = candidate
+        .capacity
+        .saturating_sub(candidate.registered_count);
     if remaining <= 0 {
         return false;
     }
@@ -181,7 +183,8 @@ pub fn is_eligible_candidate(
     let reg_open = is_registration_open(candidate, now);
     let cfp_open = is_cfp_open(candidate, now);
     let is_full = candidate.registered_count >= candidate.capacity;
-    let speaker_eligible = viewer.is_some_and(|v| v.personalization_enabled && v.is_speaker_eligible);
+    let speaker_eligible =
+        viewer.is_some_and(|v| v.personalization_enabled && v.is_speaker_eligible);
 
     let can_attendee_register = reg_open && (!exclude_full || !is_full);
     let can_apply_cfp = cfp_open && (!exclude_full || !is_full || speaker_eligible);
@@ -203,7 +206,9 @@ const fn reason_priority(kind: RecommendationReasonKind) -> u8 {
     }
 }
 
-fn select_top_reasons(mut raw: Vec<(i32, RecommendationReasonKind, String)>) -> Vec<RecommendationReasonView> {
+fn select_top_reasons(
+    mut raw: Vec<(i32, RecommendationReasonKind, String)>,
+) -> Vec<RecommendationReasonView> {
     raw.sort_by(|a, b| {
         b.0.cmp(&a.0)
             .then_with(|| reason_priority(a.1).cmp(&reason_priority(b.1)))
@@ -341,8 +346,14 @@ fn score_personalized_candidate(
             s4_tag_points = s4_tag_points.saturating_add(weight);
         }
     }
-    let s4_series_points = if s4_series_match { WEIGHT_S4_SAME_SERIES } else { 0 };
-    let s4_score = s4_series_points.saturating_add(s4_tag_points).min(CAP_S4_PAST_ATTENDANCE);
+    let s4_series_points = if s4_series_match {
+        WEIGHT_S4_SAME_SERIES
+    } else {
+        0
+    };
+    let s4_score = s4_series_points
+        .saturating_add(s4_tag_points)
+        .min(CAP_S4_PAST_ATTENDANCE);
     if s4_score > 0 {
         let label = if s4_series_match && s1_score == 0 {
             match candidate.series_title.as_deref() {
@@ -392,7 +403,9 @@ fn score_personalized_candidate(
             .count();
         if focus_matches > 0 {
             let match_count = i32::try_from(focus_matches).unwrap_or(i32::MAX);
-            s6_score = match_count.saturating_mul(WEIGHT_S6_PER_MATCH).min(CAP_S6_CFP_MATCH);
+            s6_score = match_count
+                .saturating_mul(WEIGHT_S6_PER_MATCH)
+                .min(CAP_S6_CFP_MATCH);
             raw_reasons.push((
                 s6_score,
                 RecommendationReasonKind::CfpSpeakerMatch,
@@ -537,7 +550,11 @@ pub fn score_candidates(
     if let Some(signals) = viewer {
         if !signals.personalization_enabled {
             let mut chronological = eligible;
-            chronological.sort_by(|a, b| a.starts_at.cmp(&b.starts_at).then_with(|| a.pid.cmp(&b.pid)));
+            chronological.sort_by(|a, b| {
+                a.starts_at
+                    .cmp(&b.starts_at)
+                    .then_with(|| a.pid.cmp(&b.pid))
+            });
             let items = chronological
                 .into_iter()
                 .take(limit)
@@ -715,7 +732,8 @@ mod tests {
         cfp_full.event_topic_tags = vec!["serverless".to_string()];
 
         let non_speaker = personalized_viewer();
-        let res_non_speaker = score_candidates(&[cfp_full.clone()], Some(&non_speaker), now, 6, true);
+        let res_non_speaker =
+            score_candidates(&[cfp_full.clone()], Some(&non_speaker), now, 6, true);
         assert!(res_non_speaker.items.is_empty());
 
         let mut speaker = personalized_viewer();
@@ -736,11 +754,8 @@ mod tests {
         let now = fixed_now();
         let mut viewer = personalized_viewer();
         viewer.followed_series_ids.insert(7);
-        viewer.followed_topic_tags = vec![
-            "serverless".into(),
-            "containers".into(),
-            "databases".into(),
-        ]; // cap 70
+        viewer.followed_topic_tags =
+            vec!["serverless".into(), "containers".into(), "databases".into()]; // cap 70
         viewer.profile_interest_tags = vec![
             "serverless".into(),
             "security".into(),
@@ -790,9 +805,18 @@ mod tests {
         assert_eq!(scored.reasons.len(), 3);
         let kinds: HashSet<_> = scored.reasons.iter().map(|r| r.kind).collect();
         assert_eq!(kinds.len(), 3);
-        assert_eq!(scored.reasons[0].kind, RecommendationReasonKind::ProfileInterest);
-        assert_eq!(scored.reasons[1].kind, RecommendationReasonKind::FollowedTopic);
-        assert_eq!(scored.reasons[2].kind, RecommendationReasonKind::FollowedSeries);
+        assert_eq!(
+            scored.reasons[0].kind,
+            RecommendationReasonKind::ProfileInterest
+        );
+        assert_eq!(
+            scored.reasons[1].kind,
+            RecommendationReasonKind::FollowedTopic
+        );
+        assert_eq!(
+            scored.reasons[2].kind,
+            RecommendationReasonKind::FollowedSeries
+        );
     }
 
     #[test]
@@ -819,7 +843,12 @@ mod tests {
 
         // Note: e_later is within 14d (S7=+20, total=50); others within 7d (S7=+30, total=60).
         let out = score_candidates(
-            &[e_later, e_earlier_low_reg, e_earlier_high_reg, e_pid_tie_winner],
+            &[
+                e_later,
+                e_earlier_low_reg,
+                e_earlier_high_reg,
+                e_pid_tie_winner,
+            ],
             Some(&viewer),
             now,
             6,

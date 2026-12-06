@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use chrono::Utc;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
 
@@ -569,7 +569,7 @@ pub struct PublicProgramSpeakerView {
 
 /// Shared slide metadata exposed on `API-16` once unlocked (`now >= event.starts_at` and two-party
 /// opt-in on an active file). Never exposes `object_key` or presigned URLs.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct SharedSlideProgramView {
     pub original_filename: String,
     pub file_kind: String,

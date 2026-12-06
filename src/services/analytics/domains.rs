@@ -8,11 +8,11 @@ use crate::{
     services::analytics::{round_1, round_2, round_pct},
     views::{
         admin_analytics::{
-            AdminAttributionChannelView, AdminDistributionBucketView,
-            AdminEngagementAnalyticsView, AdminOpsFrictionView, AdminResourceAnalyticsView,
-            AdminSpeakerAnalyticsView, AdminTopicAnalyticsView, AdminTopicHighlightView,
-            AdminVolunteerAnalyticsView, AnalyticsFunnelView, AnalyticsKpiSummaryView,
-            AnalyticsSeriesPerformanceView, AnalyticsTagPerformanceView,
+            AdminAttributionChannelView, AdminDistributionBucketView, AdminEngagementAnalyticsView,
+            AdminOpsFrictionView, AdminResourceAnalyticsView, AdminSpeakerAnalyticsView,
+            AdminTopicAnalyticsView, AdminTopicHighlightView, AdminVolunteerAnalyticsView,
+            AnalyticsFunnelView, AnalyticsKpiSummaryView, AnalyticsSeriesPerformanceView,
+            AnalyticsTagPerformanceView,
         },
         community_impact::{
             PublicResourceImpactView, PublicSeriesHighlightView, PublicSpeakerImpactView,
@@ -22,7 +22,7 @@ use crate::{
 };
 
 #[derive(Debug, FromQueryResult)]
-struct RegclassFlags {
+pub struct RegclassFlags {
     has_volunteers: bool,
     has_resources: bool,
     has_resource_counters: bool,
@@ -240,7 +240,7 @@ pub async fn load_core_domain_snapshot(
                     2
                 )::double precision AS knowledge_sharing_hours,
                 ROUND(
-                    (COALESCE(SUM(
+                    COALESCE(SUM(
                         COALESCE(ccb.checked_in_users, 0.0::double precision) * (
                             CASE
                                 WHEN COALESCE(ctm.talk_minutes, 0.0::double precision) > 0.0::double precision
@@ -878,7 +878,9 @@ pub async fn load_resource_domain(
         Vec::new()
     };
 
-    if top_categories.is_empty() && (row.published_slides + row.published_recordings + row.published_repositories > 0) {
+    if top_categories.is_empty()
+        && (row.published_slides + row.published_recordings + row.published_repositories > 0)
+    {
         if row.published_slides > 0 {
             top_categories.push(AdminDistributionBucketView {
                 label: "slide".to_string(),
@@ -1445,5 +1447,3 @@ pub async fn load_tag_breakdown(
 pub async fn load_all_table_flags(db: &DatabaseConnection) -> Result<RegclassFlags, AppError> {
     load_table_flags(db).await
 }
-
-pub use RegclassFlags as AnalyticsTableFlags;

@@ -11,8 +11,8 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, FromQueryResult, QueryFilter,
-    QueryOrder, QuerySelect, Statement,
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, FromQueryResult, QueryFilter, QueryOrder,
+    QuerySelect, Statement,
 };
 
 use crate::{
@@ -87,7 +87,14 @@ pub async fn load_recommendation_inputs<C: ConnectionTrait>(
     db: &C,
     viewer: Option<&users::Model>,
     now: DateTime<Utc>,
-) -> Result<(Vec<events::Model>, Vec<CandidateEvent>, Option<ViewerSignals>), AppError> {
+) -> Result<
+    (
+        Vec<events::Model>,
+        Vec<CandidateEvent>,
+        Option<ViewerSignals>,
+    ),
+    AppError,
+> {
     let candidate_models = events::Entity::find()
         .filter(events::Column::Status.eq("published"))
         .filter(events::Column::EndsAt.gt(now))

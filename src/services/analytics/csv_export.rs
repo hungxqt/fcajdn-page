@@ -49,7 +49,11 @@ pub fn render_overview_csv(report: &AdminAnalyticsOverviewView) -> String {
             "metadata",
             report.granularity.clone(),
             report.timezone.clone(),
-            if report.all_time { "all_time" } else { "windowed" },
+            if report.all_time {
+                "all_time"
+            } else {
+                "windowed"
+            },
         ),
         (
             "total_events",
@@ -192,7 +196,10 @@ pub fn render_overview_csv(report: &AdminAnalyticsOverviewView) -> String {
         (
             "ops_pending_and_cancelled",
             report.ops_friction.pending_applications_count.to_string(),
-            report.ops_friction.cancelled_registrations_count.to_string(),
+            report
+                .ops_friction
+                .cancelled_registrations_count
+                .to_string(),
             "pending apps vs cancelled RSVPs",
         ),
         (
@@ -204,10 +211,7 @@ pub fn render_overview_csv(report: &AdminAnalyticsOverviewView) -> String {
     ];
 
     for (key, primary, secondary, note) in kpi_rows {
-        push_csv_row(
-            &mut out,
-            &["kpi", key, key, &primary, &secondary, note],
-        );
+        push_csv_row(&mut out, &["kpi", key, key, &primary, &secondary, note]);
     }
 
     for c in &report.cohorts {
@@ -265,6 +269,51 @@ pub fn render_overview_csv(report: &AdminAnalyticsOverviewView) -> String {
                 &ch.check_ins_count.to_string(),
                 &format!("{:.1}%", ch.check_in_rate_pct),
                 &format!("share:{:.1}%", ch.share_of_registrations_pct),
+            ],
+        );
+    }
+
+    for row in &report.attribution_summary.by_channel {
+        push_csv_row(
+            &mut out,
+            &[
+                "attribution_channel",
+                &row.source_channel,
+                &row.applied_count.to_string(),
+                &row.confirmed_count.to_string(),
+                &row.checked_in_count.to_string(),
+                &format!(
+                    "{:.1}% / {:.1}%",
+                    row.confirm_rate_pct, row.show_up_rate_pct
+                ),
+            ],
+        );
+    }
+
+    for row in &report.attribution_summary.top_sources {
+        push_csv_row(
+            &mut out,
+            &[
+                "attribution_source",
+                &row.source_key,
+                &row.applied_count.to_string(),
+                &row.confirmed_count.to_string(),
+                &row.checked_in_count.to_string(),
+                &row.source_channel,
+            ],
+        );
+    }
+
+    for row in &report.attribution_summary.top_campaigns {
+        push_csv_row(
+            &mut out,
+            &[
+                "attribution_campaign",
+                &format!("{}:{}", row.utm_source, row.utm_campaign),
+                &row.applied_count.to_string(),
+                &row.confirmed_count.to_string(),
+                &row.checked_in_count.to_string(),
+                "",
             ],
         );
     }

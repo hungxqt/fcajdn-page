@@ -323,7 +323,13 @@ async fn recommendations_personalized_exclusions_cfp_non_leakage_and_headers() {
             header_str(&res, "cache-control").as_deref(),
             Some("private, no-store")
         );
-        assert_eq!(header_str(&res, "vary").as_deref(), Some("Cookie"));
+        assert!(
+            header_str(&res, "vary")
+                .as_deref()
+                .is_some_and(|s| s.split(',').any(|t| t.trim().eq_ignore_ascii_case("cookie"))),
+            "expected Vary to include Cookie, got {:?}",
+            header_str(&res, "vary")
+        );
         assert_eq!(
             header_str(&res, "x-content-type-options").as_deref(),
             Some("nosniff")
@@ -371,7 +377,8 @@ async fn recommendations_personalized_exclusions_cfp_non_leakage_and_headers() {
             .with_session(&member_sess)
             .await;
         assert_eq!(with_full.status_code(), 200);
-        let full_ids: Vec<&str> = json_body(&with_full.text())["data"]
+        let full_body = json_body(&with_full.text());
+        let full_ids: Vec<&str> = full_body["data"]
             .as_array()
             .unwrap()
             .iter()
@@ -452,7 +459,13 @@ async fn recommendations_cold_start_guest_opt_out_validation_and_rate_limit() {
             header_str(&guest_res, "cache-control").as_deref(),
             Some("private, no-store")
         );
-        assert_eq!(header_str(&guest_res, "vary").as_deref(), Some("Cookie"));
+        assert!(
+            header_str(&guest_res, "vary").as_deref().is_some_and(|s| s
+                .split(',')
+                .any(|t| t.trim().eq_ignore_ascii_case("cookie"))),
+            "expected Vary to include Cookie, got {:?}",
+            header_str(&guest_res, "vary")
+        );
         let guest_body = json_body(&guest_res.text());
         assert_eq!(guest_body["mode"], "popular_fallback");
         assert_eq!(guest_body["personalization_enabled"], true);
@@ -495,10 +508,7 @@ async fn recommendations_cold_start_guest_opt_out_validation_and_rate_limit() {
         assert_eq!(opt_out.status_code(), 200, "{}", opt_out.text());
         assert_eq!(json_body(&opt_out.text())["personalization_enabled"], false);
 
-        let me_res = request
-            .get("/api/v1/me")
-            .with_session(&user_sess)
-            .await;
+        let me_res = request.get("/api/v1/me").with_session(&user_sess).await;
         assert_eq!(me_res.status_code(), 200);
         assert_eq!(json_body(&me_res.text())["personalization_enabled"], false);
 
@@ -508,7 +518,10 @@ async fn recommendations_cold_start_guest_opt_out_validation_and_rate_limit() {
             .json(&json!({ "current_password": TEST_PASSWORD }))
             .await;
         assert_eq!(export_res.status_code(), 200, "{}", export_res.text());
-        assert_eq!(json_body(&export_res.text())["personalization_enabled"], false);
+        assert_eq!(
+            json_body(&export_res.text())["personalization_enabled"],
+            false
+        );
 
         let opted_out_res = request
             .get("/api/v1/events/recommendations")

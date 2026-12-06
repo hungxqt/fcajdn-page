@@ -7,8 +7,7 @@
 use sea_orm::{DatabaseConnection, DbBackend, FromQueryResult, Statement};
 
 use crate::{
-    errors::AppError,
-    services::analytics::ReportingGranularity,
+    errors::AppError, services::analytics::ReportingGranularity,
     views::admin_analytics::AnalyticsCohortPointView,
 };
 

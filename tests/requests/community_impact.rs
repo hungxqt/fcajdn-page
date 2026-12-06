@@ -268,20 +268,20 @@ async fn public_community_impact_caches_etag_enforces_k_anonymity_and_zero_pii()
         assert_eq!(json2["headline"]["feedback_response_count"], 5);
         assert_eq!(json2["headline"]["avg_feedback_rating"], 4.2);
 
-        // Invalid query params rejected with 422.
+        // Invalid query params rejected with 400.
         assert_eq!(
             request
                 .get("/api/v1/community/impact?window=3m")
                 .await
                 .status_code(),
-            422
+            400
         );
         assert_eq!(
             request
                 .get("/api/v1/community/impact?granularity=daily")
                 .await
                 .status_code(),
-            422
+            400
         );
     })
     .await;

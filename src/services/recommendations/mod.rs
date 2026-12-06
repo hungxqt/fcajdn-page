@@ -10,7 +10,10 @@ use loco_rs::app::AppContext;
 
 use crate::{
     errors::AppError,
-    models::{_entities::users, event_banners, event_series},
+    models::{
+        _entities::{events, users},
+        event_banners, event_series,
+    },
     views::{
         event_series::EventSeriesSummaryView,
         events::EventSummaryView,

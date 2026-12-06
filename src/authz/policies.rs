@@ -1471,8 +1471,8 @@ mod tests {
         for user_status in STATUSES {
             for public_profile_enabled in [false, true] {
                 for is_owner in [false, true] {
-                    let expected_profile =
-                        user_status == AccountStatus::Active && (public_profile_enabled || is_owner);
+                    let expected_profile = user_status == AccountStatus::Active
+                        && (public_profile_enabled || is_owner);
                     assert_eq!(
                         can_view_public_member_profile(
                             user_status,

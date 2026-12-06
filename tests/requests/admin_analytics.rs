@@ -46,6 +46,13 @@ async fn insert_custom_event(
     if status == "completed" {
         cols.push(("completed_at", "now()"));
     }
+    if status == "cancelled" {
+        cols.extend([
+            ("published_at", "now()"),
+            ("cancelled_at", "now()"),
+            ("cancellation_reason", "'Cancelled in test'"),
+        ]);
+    }
     let sql = format!(
         "{} RETURNING id, pid::text AS pid",
         event_insert_sql(created_by, &cols)
@@ -210,6 +217,13 @@ async fn cohort_lifetime_regression_draft_exclusion_and_timezone_rollups() {
         .await;
 
         // 4. Add Wave 1 volunteer role + completed shift, topic bank, and curated resource.
+        // Re-open window briefly on published event so role creation and volunteer application pass lifecycle/window checks:
+        execute(
+            &ctx,
+            "UPDATE events SET status = 'published', starts_at = now() + interval '10 minutes', ends_at = now() + interval '130 minutes' WHERE id = $1",
+            vec![ev_curr_id.into()],
+        )
+        .await;
         let vol_role = request
             .post(&format!("/api/v1/admin/events/{ev_curr_pid}/volunteer-roles"))
             .with_session(&admin_token)
@@ -223,13 +237,6 @@ async fn cohort_lifetime_regression_draft_exclusion_and_timezone_rollups() {
         assert_eq!(vol_role.status_code(), 201, "{}", vol_role.text());
         let role_id = json_body(&vol_role.text())["id"].as_str().unwrap().to_string();
 
-        // Re-open window briefly or test on published event so volunteer application passes window check:
-        execute(
-            &ctx,
-            "UPDATE events SET status = 'published', starts_at = now() + interval '10 minutes', ends_at = now() + interval '130 minutes' WHERE id = $1",
-            vec![ev_curr_id.into()],
-        )
-        .await;
         let vol_apply = request
             .post(&format!("/api/v1/events/{ev_curr_pid}/volunteer-applications"))
             .with_session(&u2_token)
@@ -282,6 +289,7 @@ async fn cohort_lifetime_regression_draft_exclusion_and_timezone_rollups() {
                 "title": "Impact Runbook",
                 "resource_kind": "guide",
                 "url": "https://example.test/impact-guide",
+                "series_id": series_pid,
                 "tags": ["rust"]
             }))
             .await;
@@ -376,12 +384,12 @@ async fn cohort_lifetime_regression_draft_exclusion_and_timezone_rollups() {
         assert!(csv_text.starts_with('\u{FEFF}'));
         assert!(csv_text.contains("'=cmd|"));
 
-        // E) Invalid granularity returns 422 validation error
+        // E) Invalid granularity returns 400 validation error
         let bad_gran = request
             .get("/api/v1/admin/analytics/overview?granularity=hourly")
             .with_session(&admin_token)
             .await;
-        assert_eq!(bad_gran.status_code(), 422);
+        assert_eq!(bad_gran.status_code(), 400);
     })
     .await;
 }

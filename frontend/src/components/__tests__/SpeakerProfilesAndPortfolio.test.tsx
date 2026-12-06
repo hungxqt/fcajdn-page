@@ -167,7 +167,7 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
       ).toBeInTheDocument();
     });
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(githubInput).toHaveFocus();
+    await waitFor(() => expect(githubInput).toHaveFocus());
 
     // Server-side 422 field error surface
     fireEvent.change(githubInput, { target: { value: 'https://github.com/minh-rust' } });
@@ -175,9 +175,8 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
     fireEvent.click(screen.getByRole('button', { name: /Save speaker profile/i }));
     await waitFor(() => {
       expect(screen.getByText('Links must use https://.')).toBeInTheDocument();
+      expect(websiteInput).toHaveFocus();
     });
-
-    expect(websiteInput).toHaveFocus();
 
     // Save updated values and clear the website.
     fireEvent.change(headlineInput, { target: { value: 'Staff Rust Engineer' } });

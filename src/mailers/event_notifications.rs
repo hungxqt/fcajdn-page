@@ -2325,6 +2325,7 @@ mod tests {
             google_oauth: Default::default(),
             step_up: Default::default(),
             chatops: Default::default(),
+            community_impact: Default::default(),
         }
     }
 

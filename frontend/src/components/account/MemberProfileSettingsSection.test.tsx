@@ -41,6 +41,7 @@ const TEST_USER: UserView = {
   linkedin_url: 'https://www.linkedin.com/in/alice',
   website_url: 'https://alice.example.com',
   technical_interests: ['aws-lambda'],
+  personalization_enabled: true,
   profile: {
     occupation_status: 'working',
     school_name: null,

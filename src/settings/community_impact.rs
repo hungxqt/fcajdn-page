@@ -106,7 +106,13 @@ mod tests {
                 .contains("settings.community_impact.cache_ttl_seconds"));
         }
 
-        for bad_tz in ["", "   ", "Mars/Olympus_Mons", " Asia/Ho_Chi_Minh ", "UTC\n"] {
+        for bad_tz in [
+            "",
+            "   ",
+            "Mars/Olympus_Mons",
+            " Asia/Ho_Chi_Minh ",
+            "UTC\n",
+        ] {
             let bad = CommunityImpactSettings {
                 reporting_timezone: bad_tz.to_string(),
                 ..valid.clone()

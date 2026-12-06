@@ -5,8 +5,8 @@ use std::{collections::HashMap, str::FromStr};
 use chrono::{DateTime, FixedOffset, Utc};
 use loco_rs::prelude::AppContext;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, FromQueryResult, IntoActiveModel,
-    JsonValue, QueryFilter, Statement, Value,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, FromQueryResult,
+    IntoActiveModel, JsonValue, QueryFilter, Statement, Value,
 };
 use uuid::Uuid;
 
@@ -18,14 +18,9 @@ use crate::{
         speaker_submission_files::Model as SubmissionFileModel,
         tags::{MAX_TAG_LENGTH, MIN_TAG_LENGTH},
         user_avatars,
-        users::{
-            MemberProfilePatch, MemberProfileVisibilityPatch, MEMBER_EXPERTISE_TAGS_MAX,
-        },
+        users::{MemberProfilePatch, MemberProfileVisibilityPatch, MEMBER_EXPERTISE_TAGS_MAX},
     },
-    services::{
-        avatars, begin_locking_tx,
-        identity::ensure_active_status,
-    },
+    services::{avatars, begin_locking_tx, identity::ensure_active_status},
     settings::AppSettings,
     views::{
         common::{rfc3339, PageMeta},
@@ -196,10 +191,16 @@ async fn build_settings_view<C: ConnectionTrait>(
         .one(db)
         .await?;
 
-    let headline = non_empty_trimmed(user.headline.as_deref())
-        .or_else(|| legacy_sp.as_ref().and_then(|s| non_empty_trimmed(Some(&s.headline))));
-    let bio = non_empty_trimmed(user.default_speaker_bio.as_deref())
-        .or_else(|| legacy_sp.as_ref().and_then(|s| non_empty_trimmed(Some(&s.bio))));
+    let headline = non_empty_trimmed(user.headline.as_deref()).or_else(|| {
+        legacy_sp
+            .as_ref()
+            .and_then(|s| non_empty_trimmed(Some(&s.headline)))
+    });
+    let bio = non_empty_trimmed(user.default_speaker_bio.as_deref()).or_else(|| {
+        legacy_sp
+            .as_ref()
+            .and_then(|s| non_empty_trimmed(Some(&s.bio)))
+    });
     let expertise = legacy_sp
         .as_ref()
         .map(|s| suggest_tags_from_legacy(&s.expertise, MEMBER_EXPERTISE_TAGS_MAX))
@@ -221,13 +222,14 @@ async fn build_settings_view<C: ConnectionTrait>(
         None
     };
 
+    let visibility = visibility_view(&user);
     Ok(MemberProfileSettingsView {
         public_profile_enabled: user.public_profile_enabled,
         public_url: format!("/members/{}", user.pid),
         member_bio: non_empty_trimmed(user.member_bio.as_deref()),
         interest_tags: user.interest_tags,
         expertise_tags: user.expertise_tags,
-        visibility: visibility_view(&user),
+        visibility,
         technical_interests,
         legacy_import_suggestion,
     })
@@ -997,9 +999,8 @@ pub async fn get_public_member_profile(
         (None, None, None)
     };
 
-    let speaker_portfolio_url =
-        (target.profile_show_speaking_history && has_primary_speaker_talk)
-            .then(|| format!("/speakers/{}", target.pid));
+    let speaker_portfolio_url = (target.profile_show_speaking_history && has_primary_speaker_talk)
+        .then(|| format!("/speakers/{}", target.pid));
     let visibility = is_owner.then_some(visibility_view(&target));
     let is_owner_preview = is_owner && !target.public_profile_enabled;
     let public_profile_enabled = if is_owner {
@@ -1154,7 +1155,7 @@ pub async fn fetch_public_member_avatar(
 
     let download = avatars::read_stored_avatar_bytes(ctx, &settings, &target, &avatar).await?;
     Ok(MemberAvatarDownload {
-        bytes: download.bytes,
+        bytes: download.bytes.to_vec(),
         is_public: target.public_profile_enabled,
     })
 }

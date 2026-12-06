@@ -16,10 +16,7 @@ use std::sync::Arc;
 use axum::http::header;
 use event_platform::{
     app::App,
-    models::{
-        _entities::event_participations,
-        events::EventStatus,
-    },
+    models::{_entities::event_participations, events::EventStatus},
     settings::{AppSettings, BucketRule, HttpRateLimitSettings},
 };
 use loco_rs::{app::AppContext, testing::prelude::*};
@@ -46,7 +43,7 @@ fn overwrite_rate_limits(ctx: &AppContext, mutate: impl FnOnce(&mut HttpRateLimi
     ctx.shared_store.insert(Arc::new(custom));
 }
 
-fn assert_no_store_vary_cookie(res: &loco_rs::TestResponse) {
+fn assert_no_store_vary_cookie(res: &axum_test::TestResponse) {
     assert_eq!(
         res.headers()
             .get(header::CACHE_CONTROL)
@@ -535,8 +532,9 @@ async fn member_profile_aggregates_domains_paginates_links_speaker_portfolio_and
         for pid in [&ev_comp1, &ev_comp2] {
             execute(
                 &ctx,
-                "UPDATE events SET status = 'completed', starts_at = now() - interval '4 hours', \
-                 ends_at = now() - interval '2 hours' WHERE pid = $1::uuid",
+                "UPDATE events SET status = 'completed', completed_at = now(), \
+                 starts_at = now() - interval '4 hours', ends_at = now() - interval '2 hours' \
+                 WHERE pid = $1::uuid",
                 vec![pid.clone().into()],
             )
             .await;
