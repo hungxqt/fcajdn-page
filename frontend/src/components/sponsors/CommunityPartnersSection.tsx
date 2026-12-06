@@ -40,7 +40,17 @@ export function CommunityPartnersSection({
   }, [initialPartners]);
 
   const partners = initialPartners !== undefined ? initialPartners : fetchedPartners;
-  if (!partners || partners.length === 0) {
+  const validPartners = (partners ?? []).filter(
+    (p): p is CommunityPartnerView =>
+      Boolean(
+        p &&
+          typeof p.id === 'string' &&
+          typeof p.name === 'string' &&
+          typeof p.community_partner_tier === 'string' &&
+          p.community_partner_tier in COMMUNITY_PARTNER_TIER_META,
+      ),
+  );
+  if (validPartners.length === 0) {
     return null;
   }
 
@@ -63,7 +73,7 @@ export function CommunityPartnersSection({
       </div>
 
       <ul className="ui-m-0 grid list-none grid-cols-1 ui-gap-4 p-0 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        {partners.map((partner) => {
+        {validPartners.map((partner) => {
           const tierMeta = COMMUNITY_PARTNER_TIER_META[partner.community_partner_tier];
           const safeWebsite = toSafeHttpsHref(partner.website_url);
           const safePromo = toSafeHttpsHref(partner.promo_url);

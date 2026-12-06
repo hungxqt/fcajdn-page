@@ -27,6 +27,7 @@ function event(over: Partial<EventSummaryView> = {}): EventSummaryView {
 function mockApi(featured: EventSummaryView, viewer: EventView['viewer']) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = String(input);
+    if (url.includes('/api/v1/community-partners')) return new Response(JSON.stringify({ data: [] }), { status: 200 });
     if (url.includes('/api/v1/me/')) return new Response(JSON.stringify({ data: [], meta: { page: 1, page_size: 100, total_pages: 0, total_items: 0 } }), { status: 200 });
     if (url.includes('/api/v1/events/event-1')) return new Response(JSON.stringify({ ...featured, viewer }), { status: 200 });
     const list: ListResponse<EventSummaryView> = { data: [featured], meta: { page: 1, page_size: 4, total_pages: 1, total_items: 1 } };
