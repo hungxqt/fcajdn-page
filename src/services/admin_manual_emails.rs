@@ -2130,6 +2130,16 @@ async fn validate_existing_row_eligibility(
                 return Err(AppError::EventStatusMismatch);
             }
         }
+        EmailNotificationType::VolunteerAssignmentReviewed
+        | EmailNotificationType::VolunteerAssignmentCompleted => {
+            let Some(ev) = event_opt else {
+                return Err(AppError::EventStatusMismatch);
+            };
+            if !matches!(ev.status.as_str(), "published" | "completed") {
+                return Err(AppError::EventStatusMismatch);
+            }
+        }
+        EmailNotificationType::TopicRequestStatusChanged => {}
         _ => {
             let Some(ev) = event_opt else {
                 return Err(AppError::EventStatusMismatch);
@@ -2433,6 +2443,66 @@ async fn validate_existing_row_eligibility(
                 "pending" | "revision_requested" | "approved"
             ) {
                 return Err(AppError::ParticipationStatusMismatch);
+            }
+        }
+        EmailNotificationType::VolunteerReminder => {
+            let ev = event_opt.ok_or(AppError::EventStatusMismatch)?;
+            let exists = tx
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT 1 FROM event_volunteer_assignments WHERE event_id = $1::bigint AND user_id = $2::bigint AND status = 'approved' LIMIT 1",
+                    vec![ev.id.into(), user.id.into()],
+                ))
+                .await?;
+            if exists.is_none() {
+                return Err(AppError::ParticipationStatusMismatch);
+            }
+        }
+        EmailNotificationType::VolunteerApplicationReceived
+        | EmailNotificationType::VolunteerAssignmentReviewed
+        | EmailNotificationType::VolunteerAssignmentCompleted => {
+            let ev = event_opt.ok_or(AppError::EventStatusMismatch)?;
+            let Some((assignment_id, dec_opt)) =
+                crate::models::email_notifications::parse_volunteer_assignment_dedupe_key(
+                    &row.notification_type,
+                    &row.dedupe_key,
+                )
+            else {
+                return Err(AppError::ParticipationNotFound);
+            };
+            let eva = tx
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT status FROM event_volunteer_assignments WHERE id = $1::bigint AND event_id = $2::bigint AND user_id = $3::bigint",
+                    vec![assignment_id.into(), ev.id.into(), user.id.into()],
+                ))
+                .await?
+                .ok_or(AppError::ParticipationNotFound)?;
+            let status: String = eva.try_get("", "status")?;
+            let ok = match (notif_type, dec_opt) {
+                (EmailNotificationType::VolunteerApplicationReceived, _) => status == "pending",
+                (EmailNotificationType::VolunteerAssignmentReviewed, Some(dec)) => {
+                    status == dec.target_status().as_str()
+                }
+                (EmailNotificationType::VolunteerAssignmentCompleted, _) => status == "completed",
+                _ => false,
+            };
+            if !ok {
+                return Err(AppError::ParticipationStatusMismatch);
+            }
+        }
+        EmailNotificationType::TopicRequestStatusChanged => {
+            if let Some(outbox_id) = row.outbox_event_id {
+                let eligible = tx
+                    .query_one_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "SELECT 1 FROM outbox_events o JOIN community_topic_requests ctr ON ctr.id = o.aggregate_id WHERE o.id = $1::bigint AND ctr.status IN ('accepted_for_cfp', 'scheduled') LIMIT 1",
+                        vec![outbox_id.into()],
+                    ))
+                    .await?;
+                if eligible.is_none() {
+                    return Err(AppError::ParticipationStatusMismatch);
+                }
             }
         }
     }

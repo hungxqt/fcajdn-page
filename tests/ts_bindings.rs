@@ -21,11 +21,11 @@ use event_platform::{
     },
     models::event_prep_tasks::PrepTaskStatus,
     models::event_prep_templates::PrepCategory,
-    models::sponsors::{CommunityPartnerTier, EventSponsorTier, SponsorStatus},
     models::event_volunteer_assignments::{
         VolunteerAssignmentStatus, VolunteerCompletionOutcome, VolunteerReviewDecision,
     },
     models::event_volunteer_roles::VolunteerRoleStatus,
+    models::sponsors::{CommunityPartnerTier, EventSponsorTier, SponsorStatus},
     services::name_badges::BadgeRoleKind,
     views::{
         admin::{

@@ -175,7 +175,7 @@ async fn list_public(
         data,
         meta: build_pager_meta(query.page, per_page, outcome.total_items),
     };
-    Ok(with_no_store(axum::Json(body).into_response()))
+    Ok(with_no_store(axum::Json(body).into_response()).await)
 }
 
 /// `GET /api/v1/resources/facets`
@@ -266,12 +266,9 @@ async fn create_report(
     current: CurrentUser,
     ValidJson(params): ValidJson<CreateResourceReportRequest>,
 ) -> Result<Response> {
-    if let Some(resp) = http_rate_limit::check_user_scope(
-        &ctx,
-        current.actor.id,
-        RateLimitScope::ResourceReport,
-    )
-    .await?
+    if let Some(resp) =
+        http_rate_limit::check_user_scope(&ctx, current.actor.id, RateLimitScope::ResourceReport)
+            .await?
     {
         return Ok(resp);
     }
@@ -290,9 +287,7 @@ async fn create_report(
     .await?;
 
     let receipt = ResourceReportReceiptView::try_from_model(&report)?;
-    Ok(with_no_store(
-        (StatusCode::CREATED, axum::Json(receipt)).into_response(),
-    ))
+    Ok(with_no_store((StatusCode::CREATED, axum::Json(receipt)).into_response()).await)
 }
 
 /// `GET /api/v1/admin/resources`
@@ -332,7 +327,7 @@ async fn admin_list(
         data,
         meta: build_pager_meta(query.page.page, query.page.page_size, outcome.total_items),
     };
-    Ok(with_no_store(axum::Json(body).into_response()))
+    Ok(with_no_store(axum::Json(body).into_response()).await)
 }
 
 /// `POST /api/v1/admin/resources`
@@ -359,9 +354,7 @@ async fn admin_create(
     .await?;
 
     let view = AdminCuratedResourceView::try_from_item(item)?;
-    Ok(with_no_store(
-        (StatusCode::CREATED, axum::Json(view)).into_response(),
-    ))
+    Ok(with_no_store((StatusCode::CREATED, axum::Json(view)).into_response()).await)
 }
 
 /// `PATCH /api/v1/admin/resources/{id}`
@@ -401,7 +394,7 @@ async fn admin_update(
     .await?;
 
     let view = AdminCuratedResourceView::try_from_item(item)?;
-    Ok(with_no_store(axum::Json(view).into_response()))
+    Ok(with_no_store(axum::Json(view).into_response()).await)
 }
 
 /// `GET /api/v1/admin/resources/reports`
@@ -439,7 +432,7 @@ async fn admin_list_reports(
         data,
         meta: build_pager_meta(query.page.page, query.page.page_size, outcome.total_items),
     };
-    Ok(with_no_store(axum::Json(body).into_response()))
+    Ok(with_no_store(axum::Json(body).into_response()).await)
 }
 
 /// `PATCH /api/v1/admin/resources/reports/{id}`
@@ -465,7 +458,7 @@ async fn admin_resolve_report(
     .await?;
 
     let view = AdminResourceReportView::try_from_item(item)?;
-    Ok(with_no_store(axum::Json(view).into_response()))
+    Ok(with_no_store(axum::Json(view).into_response()).await)
 }
 
 pub fn public_routes() -> Routes {

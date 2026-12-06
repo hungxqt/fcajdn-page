@@ -39,10 +39,7 @@ pub struct VolunteerRoleView {
 
 impl VolunteerRoleView {
     #[must_use]
-    pub fn from_model(
-        event_pid: Uuid,
-        role: &crate::models::event_volunteer_roles::Model,
-    ) -> Self {
+    pub fn from_model(event_pid: Uuid, role: &crate::models::event_volunteer_roles::Model) -> Self {
         Self {
             id: role.pid,
             event_id: event_pid,
@@ -140,7 +137,9 @@ pub struct VolunteerAssignmentView {
 }
 
 impl VolunteerAssignmentView {
-    pub fn try_from_hydrated(h: &HydratedVolunteerAssignment) -> Result<Self, crate::errors::AppError> {
+    pub fn try_from_hydrated(
+        h: &HydratedVolunteerAssignment,
+    ) -> Result<Self, crate::errors::AppError> {
         Ok(Self {
             id: h.assignment.pid,
             event_id: h.event_pid,
@@ -176,7 +175,9 @@ pub struct MyVolunteerAssignmentView {
 }
 
 impl MyVolunteerAssignmentView {
-    pub fn try_from_hydrated(h: &HydratedVolunteerAssignment) -> Result<Self, crate::errors::AppError> {
+    pub fn try_from_hydrated(
+        h: &HydratedVolunteerAssignment,
+    ) -> Result<Self, crate::errors::AppError> {
         Ok(Self {
             id: h.assignment.pid,
             event: VolunteerAssignmentEventBriefView {
@@ -219,7 +220,9 @@ pub struct AdminVolunteerAssignmentView {
 }
 
 impl AdminVolunteerAssignmentView {
-    pub fn try_from_hydrated(h: &HydratedVolunteerAssignment) -> Result<Self, crate::errors::AppError> {
+    pub fn try_from_hydrated(
+        h: &HydratedVolunteerAssignment,
+    ) -> Result<Self, crate::errors::AppError> {
         Ok(Self {
             id: h.assignment.pid,
             event_id: h.event_pid,

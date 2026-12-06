@@ -1062,7 +1062,7 @@ pub fn can_manage_event_sponsors(
 /// Intentionally independent of `event_participations` (attendees/speakers may volunteer).
 #[must_use]
 pub fn can_apply_as_volunteer(actor: &Actor, actor_email_verified: bool) -> bool {
-    actor.is_active() && actor_email_verified
+    actor.status == AccountStatus::Active && actor_email_verified
 }
 
 /// Managing volunteer roles, reviewing applications, and confirming volunteer completion (`P4-F04`):
@@ -2732,8 +2732,12 @@ mod tests {
         ));
 
         // Self-review blocked even for active Admin or CoOrganizer.
-        assert!(!can_review_volunteer_application(&admin, true, None, admin.id));
-        assert!(can_review_volunteer_application(&admin, true, None, member.id));
+        assert!(!can_review_volunteer_application(
+            &admin, true, None, admin.id
+        ));
+        assert!(can_review_volunteer_application(
+            &admin, true, None, member.id
+        ));
         assert!(!can_review_volunteer_application(
             &co_org,
             true,

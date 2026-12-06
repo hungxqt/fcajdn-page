@@ -12,9 +12,7 @@
 use axum::http::{header, HeaderValue};
 use chrono::{Duration, SecondsFormat, Utc};
 use event_platform::{
-    app::App,
-    models::_entities::user_calendar_feeds,
-    models::events::EventStatus,
+    app::App, models::_entities::user_calendar_feeds, models::events::EventStatus,
 };
 use loco_rs::testing::prelude::*;
 use sea_orm::{ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Statement};
@@ -90,7 +88,7 @@ async fn public_feed_conditional_etag_cancelled_events_timezone_and_alarm() {
 
         // Backdate old cancelled event updated_at cleanly so ETag & retention stay realistic.
         ctx.db
-            .execute(Statement::from_sql_and_values(
+            .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 "UPDATE events SET updated_at = now() - interval '45 days' WHERE pid = $1::uuid",
                 vec![Uuid::parse_str(&old_cancelled_pid).unwrap().into()],
@@ -132,14 +130,14 @@ async fn public_feed_conditional_etag_cancelled_events_timezone_and_alarm() {
         // Deterministic ETag + If-None-Match -> 304 Not Modified.
         let not_modified = request
             .get("/api/v1/events/feed.ics")
-            .add_header(
-                header::IF_NONE_MATCH,
-                HeaderValue::from_str(&etag).unwrap(),
-            )
+            .add_header(header::IF_NONE_MATCH, HeaderValue::from_str(&etag).unwrap())
             .await;
         assert_eq!(not_modified.status_code(), 304);
         assert!(not_modified.text().is_empty());
-        assert_eq!(header_str(&not_modified, "etag").as_deref(), Some(etag.as_str()));
+        assert_eq!(
+            header_str(&not_modified, "etag").as_deref(),
+            Some(etag.as_str())
+        );
 
         // ?alarm=30 adds VALARM on confirmed events (and skips cancelled events).
         let alarm_resp = request.get("/api/v1/events/feed.ics?alarm=30").await;
@@ -200,7 +198,10 @@ async fn personal_feed_preferences_soft_revoke_throttle_and_export() {
         );
 
         // 1. Initial GET metadata without token.
-        assert_eq!(request.get("/api/v1/me/calendar-feed").await.status_code(), 401);
+        assert_eq!(
+            request.get("/api/v1/me/calendar-feed").await.status_code(),
+            401
+        );
         let initial = request
             .get("/api/v1/me/calendar-feed")
             .with_session(&member_tok)
@@ -411,7 +412,10 @@ async fn single_event_and_session_ics_support_etag_304_and_alarm() {
             }))
             .await;
         assert_eq!(sub_sched.status_code(), 201);
-        let sched_id = sub_sched.json::<Value>()["id"].as_str().unwrap().to_string();
+        let sched_id = sub_sched.json::<Value>()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
         assert_eq!(
             request
                 .post(&format!(
@@ -489,7 +493,8 @@ async fn single_event_and_session_ics_support_etag_304_and_alarm() {
         assert_eq!(ev_304.status_code(), 304);
 
         // Scheduled talk .ics returns 200, ETag, Hall Alpha, and supports 304 + ?alarm=1440.
-        let sess_url = format!("/api/v1/events/{ev_pid}/sessions/{sched_id}/calendar.ics?alarm=1440");
+        let sess_url =
+            format!("/api/v1/events/{ev_pid}/sessions/{sched_id}/calendar.ics?alarm=1440");
         let sess_resp = request.get(&sess_url).await;
         assert_eq!(sess_resp.status_code(), 200, "{}", sess_resp.text());
         let sess_etag = header_str(&sess_resp, "etag").unwrap();
@@ -571,7 +576,10 @@ async fn personal_feed_includes_approved_volunteer_shifts_and_briefing_note() {
             .json(&json!({ "role_id": role_id, "motivation": "Happy to help" }))
             .await;
         assert_eq!(apply_res.status_code(), 201, "{}", apply_res.text());
-        let assign_id = apply_res.json::<Value>()["id"].as_str().unwrap().to_string();
+        let assign_id = apply_res.json::<Value>()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         let approve_res = request
             .post(&format!(
@@ -602,7 +610,10 @@ async fn personal_feed_includes_approved_volunteer_shifts_and_briefing_note() {
         let feed_resp = request.get(&feed_path).await;
         assert_eq!(feed_resp.status_code(), 200, "{}", feed_resp.text());
         let body = unfold_ics(&feed_resp.text());
-        assert!(body.contains(&format!("UID:volunteer-{assign_id}@")), "{body}");
+        assert!(
+            body.contains(&format!("UID:volunteer-{assign_id}@")),
+            "{body}"
+        );
         assert!(body.contains("Volunteer: Registration Desk"), "{body}");
         assert!(body.contains("Meet at Lobby Desk 08:30"), "{body}");
 
@@ -616,7 +627,10 @@ async fn personal_feed_includes_approved_volunteer_shifts_and_briefing_note() {
         let feed_off = request.get(&feed_path).await;
         assert_eq!(feed_off.status_code(), 200);
         let body_off = unfold_ics(&feed_off.text());
-        assert!(!body_off.contains(&format!("UID:volunteer-{assign_id}@")), "{body_off}");
+        assert!(
+            !body_off.contains(&format!("UID:volunteer-{assign_id}@")),
+            "{body_off}"
+        );
     })
     .await;
 }

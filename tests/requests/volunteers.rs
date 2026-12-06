@@ -8,7 +8,10 @@ use chrono::{Duration, SecondsFormat, Utc};
 use event_platform::{
     app::App,
     models::{
-        _entities::{admin_audit_logs, event_volunteer_assignments, event_volunteer_roles, events, outbox_events},
+        _entities::{
+            admin_audit_logs, event_volunteer_assignments, event_volunteer_roles, events,
+            outbox_events,
+        },
         events::EventStatus,
         outbox_events::{
             AGGREGATE_VOLUNTEER_ASSIGNMENT, VOLUNTEER_APPLICATION_RECEIVED,
@@ -17,7 +20,7 @@ use event_platform::{
     },
     settings::{AppSettings, BucketRule, HttpRateLimitSettings},
 };
-use loco_rs::{boot::run_task, task, testing::prelude::*};
+use loco_rs::{boot::run_task, task, testing::prelude::*, TestServer};
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, Statement};
 use serde_json::{json, Value};
 use serial_test::serial;
@@ -34,7 +37,10 @@ fn assert_no_email_pii(value: &Value) {
             for (k, v) in map {
                 let lower = k.to_ascii_lowercase();
                 assert!(
-                    !matches!(lower.as_str(), "email" | "phone" | "password" | "reviewer_user_id"),
+                    !matches!(
+                        lower.as_str(),
+                        "email" | "phone" | "password" | "reviewer_user_id"
+                    ),
                     "forbidden PII/internal key `{k}` found in payload: {value}"
                 );
                 assert_no_email_pii(v);
@@ -92,7 +98,12 @@ async fn create_role_api(
             "display_order": display_order
         }))
         .await;
-    assert_eq!(res.status_code(), 201, "create role {title}: {}", res.text());
+    assert_eq!(
+        res.status_code(),
+        201,
+        "create role {title}: {}",
+        res.text()
+    );
     res.json::<Value>()["id"].as_str().unwrap().to_string()
 }
 

@@ -132,7 +132,11 @@ pub(crate) fn render_ics_response(
     }
 
     if !not_modified {
-        insert_header(headers, header::CONTENT_TYPE, "text/calendar; charset=utf-8")?;
+        insert_header(
+            headers,
+            header::CONTENT_TYPE,
+            "text/calendar; charset=utf-8",
+        )?;
         insert_header(
             headers,
             header::CONTENT_DISPOSITION,
@@ -271,8 +275,7 @@ async fn public_feed(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        if let Some(series) = event_series::Model::find_by_pid_or_slug(&ctx.db, series_raw).await?
-        {
+        if let Some(series) = event_series::Model::find_by_pid_or_slug(&ctx.db, series_raw).await? {
             q = q.filter(events::Column::SeriesId.eq(series.id));
             calendar_title = format!("FCAJ Da Nang - {}", series.title);
         } else {
@@ -580,9 +583,7 @@ pub fn routes() -> Routes {
         .add("/calendar/me/{token}", get(personal_feed))
         .add(
             "/me/calendar-feed",
-            get(show_me)
-                .patch(update_me_preferences)
-                .delete(revoke_me),
+            get(show_me).patch(update_me_preferences).delete(revoke_me),
         )
         .add("/me/calendar-feed/rotate", post(rotate_me))
 }

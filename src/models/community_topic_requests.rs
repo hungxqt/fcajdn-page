@@ -7,8 +7,8 @@ use loco_rs::{model::query::PageResponse, prelude::*};
 use sea_orm::{
     sea_query::{Expr, Func},
     ActiveValue::Set,
-    Condition, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, ExprTrait,
-    FromQueryResult, IntoActiveModel, QueryFilter, QueryOrder, Statement, Value,
+    Condition, ConnectionTrait, DatabaseBackend, DatabaseTransaction, DbBackend, EntityTrait,
+    ExprTrait, FromQueryResult, IntoActiveModel, QueryFilter, QueryOrder, Statement, Value,
 };
 use uuid::Uuid;
 
@@ -256,8 +256,8 @@ impl Model {
             }
         } else if filter.topic_id.is_some() {
             if !filter.include_withdrawn {
-                let mut cond = Condition::any()
-                    .add(Column::Status.ne(TopicRequestStatus::Withdrawn.as_str()));
+                let mut cond =
+                    Condition::any().add(Column::Status.ne(TopicRequestStatus::Withdrawn.as_str()));
                 if let Some(viewer_id) = filter.viewer_user_id {
                     cond = cond.add(Column::AuthorUserId.eq(viewer_id));
                 }

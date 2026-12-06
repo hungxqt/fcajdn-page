@@ -7,8 +7,7 @@ use uuid::Uuid;
 use super::{claim_lease::renew_lease, classify_fan_out_error, enqueue_emails, stmt, FanOutResult};
 use crate::{
     models::{
-        email_notifications::TYPE_VOLUNTEER_REMINDER,
-        notification_preferences::NotificationType,
+        email_notifications::TYPE_VOLUNTEER_REMINDER, notification_preferences::NotificationType,
     },
     services::{begin_locking_tx, email_ownership_policies},
     settings::NotificationSettings,

@@ -18,7 +18,7 @@ use sea_orm::{
     DatabaseConnection, DbBackend, EntityTrait, FromQueryResult, QueryFilter, QueryOrder,
     QuerySelect, Statement,
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
@@ -41,8 +41,7 @@ use crate::{
     },
     services::{
         badges, begin_locking_tx, event_staff, fetch_page, moderation,
-        name_badges::VolunteerBadgeInput,
-        outbox,
+        name_badges::VolunteerBadgeInput, outbox,
     },
 };
 
@@ -188,7 +187,7 @@ async fn hydrate_assignments<C: ConnectionTrait>(
     user_ids.sort_unstable();
     user_ids.dedup();
     let users_map: HashMap<i64, users::Model> = users::Entity::find()
-        .filter(users::Column::Id.is_in(user_ids.clone()))
+        .filter(crate::models::_entities::users::Column::Id.is_in(user_ids.clone()))
         .all(db)
         .await?
         .into_iter()
@@ -293,17 +292,15 @@ pub async fn list_public_roles(
 
         let preferred = rows
             .iter()
-            .find(|a| {
-                matches!(
-                    a.status.as_str(),
-                    "pending" | "approved" | "completed"
-                )
-            })
+            .find(|a| matches!(a.status.as_str(), "pending" | "approved" | "completed"))
             .cloned()
             .or_else(|| rows.into_iter().next());
 
         if let Some(a) = preferred {
-            hydrate_assignments(&ctx.db, vec![a]).await?.into_iter().next()
+            hydrate_assignments(&ctx.db, vec![a])
+                .await?
+                .into_iter()
+                .next()
         } else {
             None
         }
@@ -588,7 +585,10 @@ pub async fn create_role(
     authorize_event_volunteer_manager(&tx, actor, &event).await?;
 
     let event_status = event.status_enum()?;
-    if matches!(event_status, EventStatus::Cancelled | EventStatus::Completed) {
+    if matches!(
+        event_status,
+        EventStatus::Cancelled | EventStatus::Completed
+    ) {
         return Err(AppError::InvalidStateTransition {
             from: event_status.as_str().to_string(),
             to: "create_volunteer_role".to_string(),
@@ -666,7 +666,10 @@ pub async fn update_role(
         .map(normalize_description)
         .transpose()?;
     let capacity_patch = input.capacity.map(validate_capacity).transpose()?;
-    let order_patch = input.display_order.map(validate_display_order).transpose()?;
+    let order_patch = input
+        .display_order
+        .map(validate_display_order)
+        .transpose()?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
     let Some(event) = events::Model::find_by_pid_for_update(&tx, event_pid).await? else {
@@ -675,7 +678,10 @@ pub async fn update_role(
     authorize_event_volunteer_manager(&tx, actor, &event).await?;
 
     let event_status = event.status_enum()?;
-    if matches!(event_status, EventStatus::Cancelled | EventStatus::Completed) {
+    if matches!(
+        event_status,
+        EventStatus::Cancelled | EventStatus::Completed
+    ) {
         return Err(AppError::InvalidStateTransition {
             from: event_status.as_str().to_string(),
             to: "update_volunteer_role".to_string(),
@@ -806,7 +812,7 @@ pub async fn list_admin_assignments(
     ctx: &AppContext,
     actor: &Actor,
     event_pid_raw: &str,
-    filter: &AdminAssignmentsFilter,
+    filter: &AdminVolunteerAssignmentsFilter,
 ) -> Result<PageResponse<HydratedVolunteerAssignment>, AppError> {
     let event_pid = parse_event_pid(event_pid_raw)?;
     let tx = begin_locking_tx(&ctx.db).await?;
@@ -976,17 +982,9 @@ pub async fn complete_assignment(
     outcome: VolunteerCompletionOutcome,
 ) -> Result<HydratedVolunteerAssignment, AppError> {
     let assignment_pid = parse_assignment_pid(assignment_pid_raw)?;
-    let mut results = batch_complete_assignments(
-        ctx,
-        actor,
-        event_pid_raw,
-        &[assignment_pid],
-        outcome,
-    )
-    .await?;
-    results
-        .pop()
-        .ok_or(AppError::VolunteerAssignmentNotFound)
+    let mut results =
+        batch_complete_assignments(ctx, actor, event_pid_raw, &[assignment_pid], outcome).await?;
+    results.pop().ok_or(AppError::VolunteerAssignmentNotFound)
 }
 
 /// Atomic batch completion / no-show confirmation for approved volunteer assignments on an event.
@@ -1020,7 +1018,10 @@ pub async fn batch_complete_assignments(
     authorize_event_volunteer_manager(&tx, actor, &event).await?;
 
     let event_status = event.status_enum()?;
-    if !matches!(event_status, EventStatus::Published | EventStatus::Completed) {
+    if !matches!(
+        event_status,
+        EventStatus::Published | EventStatus::Completed
+    ) {
         return Err(AppError::InvalidStateTransition {
             from: event_status.as_str().to_string(),
             to: outcome.target_status().as_str().to_string(),
@@ -1067,11 +1068,12 @@ pub async fn batch_complete_assignments(
             .collect();
 
     let user_ids: Vec<i64> = locked.iter().map(|a| a.user_id).collect();
-    let users_by_id: HashMap<i64, users::Model> = users::Model::find_by_ids_for_share(&tx, &user_ids)
-        .await?
-        .into_iter()
-        .map(|u| (u.id, u))
-        .collect();
+    let users_by_id: HashMap<i64, users::Model> =
+        users::Model::find_by_ids_for_share(&tx, &user_ids)
+            .await?
+            .into_iter()
+            .map(|u| (u.id, u))
+            .collect();
 
     let now_fixed = Utc::now().fixed_offset();
     let target_status = outcome.target_status();
@@ -1237,10 +1239,14 @@ pub async fn list_for_data_export(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn parse_pid_errors_map_to_resource_not_found() {
-        assert!(matches!(parse_event_pid("not-a-uuid"), Err(AppError::NotFound)));
+        assert!(matches!(
+            parse_event_pid("not-a-uuid"),
+            Err(AppError::NotFound)
+        ));
         assert!(matches!(
             parse_role_pid("not-a-uuid"),
             Err(AppError::VolunteerRoleNotFound)

@@ -235,7 +235,6 @@ pub fn check_withdraw_allowed(
 }
 
 impl Model {
-    #[must_use]
     pub fn status_enum(&self) -> Result<VolunteerAssignmentStatus, AppError> {
         VolunteerAssignmentStatus::from_str(&self.status)
     }

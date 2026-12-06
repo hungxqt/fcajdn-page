@@ -27,8 +27,8 @@ pub use cleanup::{
     purge_deleted_event_objects, run_active_integrity_audit, run_cleanup, CleanupSummary,
 };
 pub use download::{
-    presign_download_for_admin, presign_download_for_author, presign_shared_program_slide,
-    verify_active_file_object_integrity, DownloadUrlResult,
+    presign_download_for_admin, presign_download_for_author, presign_public_library_slide,
+    presign_shared_program_slide, verify_active_file_object_integrity, DownloadUrlResult,
 };
 pub(crate) use storage_driver::build_raw_s3_operator;
 pub use storage_driver::{classify_storage_error, probe_storage, ProbeOutcome, StorageFailureKind};

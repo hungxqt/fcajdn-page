@@ -324,15 +324,12 @@ async fn complete_assignment(
     {
         return Ok(limit_resp);
     }
-    let outcome = params.outcome.unwrap_or(VolunteerCompletionOutcome::Completed);
-    let updated = volunteers::complete_assignment(
-        &ctx,
-        &staff.actor,
-        &event_id,
-        &assignment_id,
-        outcome,
-    )
-    .await?;
+    let outcome = params
+        .outcome
+        .unwrap_or(VolunteerCompletionOutcome::Completed);
+    let updated =
+        volunteers::complete_assignment(&ctx, &staff.actor, &event_id, &assignment_id, outcome)
+            .await?;
     format::json(AdminVolunteerAssignmentView::try_from_hydrated(&updated)?)
 }
 
@@ -350,7 +347,9 @@ async fn batch_complete_assignments(
     {
         return Ok(limit_resp);
     }
-    let outcome = params.outcome.unwrap_or(VolunteerCompletionOutcome::Completed);
+    let outcome = params
+        .outcome
+        .unwrap_or(VolunteerCompletionOutcome::Completed);
     let items = volunteers::batch_complete_assignments(
         &ctx,
         &staff.actor,

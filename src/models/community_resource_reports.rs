@@ -3,8 +3,8 @@
 use std::{fmt, str::FromStr};
 
 use sea_orm::{
-    prelude::DateTimeWithTimeZone, ActiveModelTrait, ActiveValue::Set, ColumnTrait,
-    ConnectionTrait, DbBackend, EntityTrait, LockType, QueryFilter, Statement,
+    prelude::DateTimeWithTimeZone, ActiveModelBehavior, ActiveModelTrait, ActiveValue::Set,
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QuerySelect, Statement,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -15,6 +15,8 @@ use super::community_resources::ResourceSourceKind;
 use crate::errors::AppError;
 
 pub type CommunityResourceReports = Entity;
+
+impl ActiveModelBehavior for ActiveModel {}
 
 pub const MAX_REPORT_TEXT_CHARS: usize = 500;
 
@@ -148,7 +150,7 @@ impl Model {
     pub async fn lock_by_pid<C: ConnectionTrait>(db: &C, pid: Uuid) -> Result<Self, AppError> {
         Entity::find()
             .filter(Column::Pid.eq(pid))
-            .lock(LockType::Update)
+            .lock_exclusive()
             .one(db)
             .await?
             .ok_or(AppError::ResourceNotFound)

@@ -7,7 +7,7 @@ use event_platform::{
     app::App,
     models::{
         _entities::{
-            admin_audit_logs, community_topic_requests, email_notifications, events, outbox_events,
+            admin_audit_logs, email_notifications as email_entity, events, outbox_events,
             user_notifications,
         },
         community_topic_requests::Model as TopicModel,
@@ -222,10 +222,7 @@ async fn admin_topic_bank_list_requires_admin_and_filters_before_paginating() {
             .json(&json!({"status": "archived", "target_event_id": draft_pid}))
             .await;
         assert_eq!(archived.status_code(), 200, "{}", archived.text());
-        assert_eq!(
-            json_body(&archived.text())["target_event"]["id"],
-            draft_pid
-        );
+        assert_eq!(json_body(&archived.text())["target_event"]["id"], draft_pid);
         assert_eq!(
             json_body(&archived.text())["target_event"]["title"],
             "Unpublished Cloud Day"
@@ -361,7 +358,10 @@ async fn p4_topic_bank_get_similar_tags_withdraw_speaker_interest_badges_and_exp
             .with_session(&author_sess)
             .await;
         assert_eq!(badges.status_code(), 200);
-        let badge_list = json_body(&badges.text())["badges"].as_array().unwrap().clone();
+        let badge_list = json_body(&badges.text())["badges"]
+            .as_array()
+            .unwrap()
+            .clone();
         assert!(badge_list
             .iter()
             .any(|b| b["slug"] == "topic-creator" && b["earned"] == true));
@@ -447,13 +447,17 @@ async fn p4_topic_bank_get_similar_tags_withdraw_speaker_interest_badges_and_exp
         assert_eq!(json_body(&spk_upd.text())["speaker_interest_count"], 1);
 
         let adm_spk_forbidden = request
-            .get(&format!("/api/v1/admin/topic-bank/{topic_pid}/speaker-interests"))
+            .get(&format!(
+                "/api/v1/admin/topic-bank/{topic_pid}/speaker-interests"
+            ))
             .with_session(&speaker_sess)
             .await;
         assert_eq!(adm_spk_forbidden.status_code(), 403);
 
         let adm_spk = request
-            .get(&format!("/api/v1/admin/topic-bank/{topic_pid}/speaker-interests"))
+            .get(&format!(
+                "/api/v1/admin/topic-bank/{topic_pid}/speaker-interests"
+            ))
             .with_session(&admin_sess)
             .await;
         assert_eq!(adm_spk.status_code(), 200, "{}", adm_spk.text());
@@ -512,7 +516,10 @@ async fn p4_topic_bank_get_similar_tags_withdraw_speaker_interest_badges_and_exp
             .json(&json!({ "title": "Unlinked Withdrawable Topic" }))
             .await;
         assert_eq!(topic2.status_code(), 201);
-        let topic2_pid = json_body(&topic2.text())["id"].as_str().unwrap().to_string();
+        let topic2_pid = json_body(&topic2.text())["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         // Set a target_event_id before withdraw to verify archive_for_completed_events preserves 'withdrawn'.
         let _ = request
@@ -926,8 +933,8 @@ async fn p4_topic_bank_cfp_approval_auto_schedules_and_fans_out_notifications() 
             .unwrap();
         assert_eq!(in_app.len(), 3);
 
-        let emails = email_notifications::Entity::find()
-            .filter(email_notifications::Column::OutboxEventId.eq(outbox_row.id))
+        let emails = email_entity::Entity::find()
+            .filter(email_entity::Column::OutboxEventId.eq(outbox_row.id))
             .all(&ctx.db)
             .await
             .unwrap();

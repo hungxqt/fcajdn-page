@@ -746,6 +746,121 @@ RETURNING id",
     .transpose()
 }
 
+/// `dedupe_key` of a volunteer application receipt outbox row.
+#[must_use]
+pub fn volunteer_application_received_dedupe_key(assignment_id: i64) -> String {
+    format!("{VOLUNTEER_APPLICATION_RECEIVED}:{assignment_id}")
+}
+
+/// `dedupe_key` of a volunteer assignment review outbox row.
+#[must_use]
+pub fn volunteer_assignment_reviewed_dedupe_key(
+    assignment_id: i64,
+    decision: crate::models::event_volunteer_assignments::VolunteerReviewDecision,
+) -> String {
+    format!(
+        "{VOLUNTEER_ASSIGNMENT_REVIEWED}:{assignment_id}:{}",
+        decision.as_str()
+    )
+}
+
+/// `dedupe_key` of a volunteer completion thank-you outbox row.
+#[must_use]
+pub fn volunteer_assignment_completed_dedupe_key(assignment_id: i64) -> String {
+    format!("{VOLUNTEER_ASSIGNMENT_COMPLETED}:{assignment_id}")
+}
+
+/// `dedupe_key` of a volunteer 24h reminder outbox row (`volunteer.reminder:<event_id>`).
+#[must_use]
+pub fn volunteer_reminder_dedupe_key(event_id: i64) -> String {
+    format!("{VOLUNTEER_REMINDER}:{event_id}")
+}
+
+/// Insert a `volunteer.application_received` outbox row inside the caller's transaction.
+pub async fn insert_volunteer_application_received<C: ConnectionTrait>(
+    db: &C,
+    assignment_id: i64,
+    assignment_pid: Uuid,
+) -> Result<Option<i64>, DbErr> {
+    let dedupe_key = volunteer_application_received_dedupe_key(assignment_id);
+    db.query_one_raw(stmt(
+        r"INSERT INTO outbox_events
+       (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
+VALUES ($1::text, $2::text, $3::bigint, $4::text,
+        jsonb_build_object('assignment_id', $5::uuid))
+ON CONFLICT (dedupe_key) DO NOTHING
+RETURNING id",
+        vec![
+            VOLUNTEER_APPLICATION_RECEIVED.into(),
+            AGGREGATE_VOLUNTEER_ASSIGNMENT.into(),
+            assignment_id.into(),
+            dedupe_key.into(),
+            assignment_pid.into(),
+        ],
+    ))
+    .await?
+    .map(|row| row.try_get::<i64>("", "id"))
+    .transpose()
+}
+
+/// Insert a `volunteer.assignment_reviewed` outbox row inside the caller's transaction.
+pub async fn insert_volunteer_assignment_reviewed<C: ConnectionTrait>(
+    db: &C,
+    assignment_id: i64,
+    assignment_pid: Uuid,
+    decision: crate::models::event_volunteer_assignments::VolunteerReviewDecision,
+) -> Result<Option<i64>, DbErr> {
+    let dedupe_key = volunteer_assignment_reviewed_dedupe_key(assignment_id, decision);
+    db.query_one_raw(stmt(
+        r"INSERT INTO outbox_events
+       (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
+VALUES ($1::text, $2::text, $3::bigint, $4::text,
+        jsonb_build_object('assignment_id', $5::uuid, 'decision', $6::text))
+ON CONFLICT (dedupe_key) DO NOTHING
+RETURNING id",
+        vec![
+            VOLUNTEER_ASSIGNMENT_REVIEWED.into(),
+            AGGREGATE_VOLUNTEER_ASSIGNMENT.into(),
+            assignment_id.into(),
+            dedupe_key.into(),
+            assignment_pid.into(),
+            decision.as_str().into(),
+        ],
+    ))
+    .await?
+    .map(|row| row.try_get::<i64>("", "id"))
+    .transpose()
+}
+
+/// Insert a `volunteer.assignment_completed` outbox row inside the caller's transaction.
+pub async fn insert_volunteer_assignment_completed<C: ConnectionTrait>(
+    db: &C,
+    assignment_id: i64,
+    assignment_pid: Uuid,
+) -> Result<Option<i64>, DbErr> {
+    let dedupe_key = volunteer_assignment_completed_dedupe_key(assignment_id);
+    db.query_one_raw(stmt(
+        r"INSERT INTO outbox_events
+       (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
+VALUES ($1::text, $2::text, $3::bigint, $4::text,
+        jsonb_build_object('assignment_id', $5::uuid))
+ON CONFLICT (dedupe_key) DO NOTHING
+RETURNING id",
+        vec![
+            VOLUNTEER_ASSIGNMENT_COMPLETED.into(),
+            AGGREGATE_VOLUNTEER_ASSIGNMENT.into(),
+            assignment_id.into(),
+            dedupe_key.into(),
+            assignment_pid.into(),
+        ],
+    ))
+    .await?
+    .map(|row| row.try_get::<i64>("", "id"))
+    .transpose()
+}
+
+/// Insert a `volunteer.reminder` outbox row inside the caller's transaction, bounding fanout
+/// over approved `event_volunteer_assignments.id`.
 pub async fn insert_volunteer_reminder<C: ConnectionTrait>(
     db: &C,
     event_id: i64,

@@ -14,8 +14,8 @@ pub mod published_fanout;
 pub mod reconfirmation_fanout;
 pub mod single_recipient;
 pub mod sweep;
-pub mod volunteer_fanout;
 pub mod topic_fanout;
+pub mod volunteer_fanout;
 
 use sea_orm::{DbBackend, DbErr, Statement, Value};
 
@@ -30,7 +30,8 @@ use crate::{
             EVENT_REMINDER_24H, EVENT_RSVP_RECONFIRMATION_OPEN, EVENT_SCHEDULE_CHANGED,
             SPEAKER_SUBMISSION_RECEIVED, SPEAKER_SUBMISSION_REVIEWED,
             SPEAKER_SUBMISSION_REVISION_REQUESTED, SPEAKER_SUBMISSION_REVOKED,
-            TOPIC_REQUEST_STATUS_CHANGED,
+            TOPIC_REQUEST_STATUS_CHANGED, VOLUNTEER_APPLICATION_RECEIVED,
+            VOLUNTEER_ASSIGNMENT_COMPLETED, VOLUNTEER_ASSIGNMENT_REVIEWED, VOLUNTEER_REMINDER,
         },
     },
 };
@@ -42,8 +43,8 @@ pub use published_fanout::*;
 pub use reconfirmation_fanout::*;
 pub use single_recipient::*;
 pub use sweep::*;
-pub use volunteer_fanout::*;
 pub use topic_fanout::*;
+pub use volunteer_fanout::*;
 
 /// A claimed outbox row (the `RETURNING` list of (a)).
 #[derive(Debug, Clone)]
@@ -255,13 +256,8 @@ pub async fn insert_volunteer_assignment_reviewed<C: sea_orm::ConnectionTrait>(
     assignment_pid: uuid::Uuid,
     decision: crate::models::event_volunteer_assignments::VolunteerReviewDecision,
 ) -> Result<Option<i64>, DbErr> {
-    outbox_model::insert_volunteer_assignment_reviewed(
-        db,
-        assignment_id,
-        assignment_pid,
-        decision,
-    )
-    .await
+    outbox_model::insert_volunteer_assignment_reviewed(db, assignment_id, assignment_pid, decision)
+        .await
 }
 
 /// Insert a `volunteer.assignment_completed` outbox row inside the caller's transaction (`P4-F04`).
@@ -307,5 +303,6 @@ pub fn is_known_event_type(event_type: &str) -> bool {
             | VOLUNTEER_ASSIGNMENT_REVIEWED
             | VOLUNTEER_ASSIGNMENT_COMPLETED
             | VOLUNTEER_REMINDER
+            | TOPIC_REQUEST_STATUS_CHANGED
     )
 }

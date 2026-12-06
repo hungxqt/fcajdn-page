@@ -394,14 +394,8 @@ async fn admin_merge(
     ValidJson(params): ValidJson<MergeTopicParams>,
 ) -> Result<Response> {
     let target_str = params.target_topic_id.to_string();
-    let res = topic_bank::admin_merge(
-        &ctx,
-        &admin.actor,
-        &id,
-        &target_str,
-        params.moderation_note,
-    )
-    .await?;
+    let res = topic_bank::admin_merge(&ctx, &admin.actor, &id, &target_str, params.moderation_note)
+        .await?;
     format::json(MergeTopicResponseView::from_result(&res))
 }
 

@@ -1796,19 +1796,27 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "Topic description must not exceed 2,000 characters.",
         )
     }),
-    ("23514", "ck_community_topic_requests_moderation_note", || {
-        AppError::validation(
-            "moderation_note",
-            "length",
-            "Moderation note must be between 1 and 500 characters.",
-        )
-    }),
-    ("23514", "ck_community_topic_requests_not_self_merged", || {
-        AppError::TopicMergeConflict
-    }),
-    ("23514", "ck_community_topic_requests_merged_archived", || {
-        AppError::TopicMergeConflict
-    }),
+    (
+        "23514",
+        "ck_community_topic_requests_moderation_note",
+        || {
+            AppError::validation(
+                "moderation_note",
+                "length",
+                "Moderation note must be between 1 and 500 characters.",
+            )
+        },
+    ),
+    (
+        "23514",
+        "ck_community_topic_requests_not_self_merged",
+        || AppError::TopicMergeConflict,
+    ),
+    (
+        "23514",
+        "ck_community_topic_requests_merged_archived",
+        || AppError::TopicMergeConflict,
+    ),
     ("23514", "ck_community_topic_speaker_interests_note", || {
         AppError::validation(
             "note",
@@ -2624,16 +2632,22 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "Motivation note must not exceed 2000 characters.",
         )
     }),
-    ("23514", "ck_event_volunteer_assignments_briefing_note", || {
-        AppError::validation(
-            "briefing_note",
-            "length",
-            "Briefing note must not exceed 2000 characters.",
-        )
-    }),
-    ("23514", "ck_event_volunteer_assignments_reviewer_not_self", || {
-        AppError::SelfReviewForbidden
-    }),
+    (
+        "23514",
+        "ck_event_volunteer_assignments_briefing_note",
+        || {
+            AppError::validation(
+                "briefing_note",
+                "length",
+                "Briefing note must not exceed 2000 characters.",
+            )
+        },
+    ),
+    (
+        "23514",
+        "ck_event_volunteer_assignments_reviewer_not_self",
+        || AppError::SelfReviewForbidden,
+    ),
     ("23505", "uq_event_volunteer_active_per_user", || {
         AppError::VolunteerAlreadyApplied
     }),
@@ -2647,7 +2661,11 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         AppError::DuplicateOpenReport
     }),
     ("23514", "ck_community_resources_title", || {
-        AppError::validation("title", "length", "Title must be between 3 and 180 characters.")
+        AppError::validation(
+            "title",
+            "length",
+            "Title must be between 3 and 180 characters.",
+        )
     }),
     ("23514", "ck_community_resources_description", || {
         AppError::validation(

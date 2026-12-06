@@ -1,6 +1,6 @@
 //! Keyed access counters for derived federated resources (`P4-F02`).
 
-use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use sea_orm::{ActiveModelBehavior, ConnectionTrait, DbBackend, Statement};
 use uuid::Uuid;
 
 pub use super::_entities::resource_access_counters::{self, ActiveModel, Column, Entity, Model};
@@ -8,6 +8,8 @@ use super::community_resources::ResourceSourceKind;
 use crate::errors::AppError;
 
 pub type ResourceAccessCounters = Entity;
+
+impl ActiveModelBehavior for ActiveModel {}
 
 impl Model {
     /// Atomically increment the counter for `(source_kind, target_pid)` via PostgreSQL upsert.

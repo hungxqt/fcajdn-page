@@ -1884,7 +1884,10 @@ impl EventNotificationMailer {
         let (primary_cta_label, primary_cta_url) = match (input.status, input.event_pid) {
             ("accepted_for_cfp", Some(pid)) => (
                 "Propose a talk for this topic",
-                format!("{frontend}/events/{pid}/apply?topic_request_id={}", input.topic_pid),
+                format!(
+                    "{frontend}/events/{pid}/apply?topic_request_id={}",
+                    input.topic_pid
+                ),
             ),
             (_, Some(_)) => (
                 "View linked event",
@@ -4094,9 +4097,7 @@ mod tests {
             .html
             .contains("Registration &lt;Lead&gt; &amp; Check-In"));
         assert!(!received.html.contains("<Volunteer>"));
-        assert!(received
-            .text
-            .contains(&format!("/me/events/{event_pid}")));
+        assert!(received.text.contains(&format!("/me/events/{event_pid}")));
 
         let reviewed = EventNotificationMailer::build_volunteer_assignment_reviewed(
             &s,
@@ -4113,7 +4114,8 @@ mod tests {
                 venue_name: Some("Main Hall"),
                 venue_address: Some("100 Le Loi"),
                 role_title: "Stage Coordinator",
-                decision: crate::models::event_volunteer_assignments::VolunteerReviewDecision::Approve,
+                decision:
+                    crate::models::event_volunteer_assignments::VolunteerReviewDecision::Approve,
                 briefing_note: Some("Arrive 30m early & check <script>alert(1)</script>"),
             },
         )
@@ -4227,15 +4229,16 @@ mod tests {
             .html
             .contains("Great fit for &lt;track 2&gt;"));
         assert!(!with_event.email.html.contains("<script>"));
-        assert!(with_event
-            .email
-            .text
-            .contains(&format!("/events/{event_pid}/apply?topic_request_id={topic_pid}")));
+        assert!(with_event.email.text.contains(&format!(
+            "/events/{event_pid}/apply?topic_request_id={topic_pid}"
+        )));
         assert!(with_event
             .extra_headers
             .list_unsubscribe
             .as_deref()
-            .is_some_and(|v| v.contains("/api/v1/notification-preferences/unsubscribe-one-click?token=")));
+            .is_some_and(
+                |v| v.contains("/api/v1/notification-preferences/unsubscribe-one-click?token=")
+            ));
         assert_eq!(
             with_event.extra_headers.list_unsubscribe_post.as_deref(),
             Some("List-Unsubscribe=One-Click")

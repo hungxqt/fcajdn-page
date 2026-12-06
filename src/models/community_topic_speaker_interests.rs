@@ -82,7 +82,7 @@ impl Model {
         db: &C,
         user_id: i64,
         topic_ids: &[i64],
-    ) -> ModelResult<std::collections::HashMap<i64, Option<String>>> {
+    ) -> Result<std::collections::HashMap<i64, Option<String>>, DbErr> {
         if topic_ids.is_empty() {
             return Ok(std::collections::HashMap::new());
         }
@@ -110,7 +110,7 @@ impl Model {
         user_id: i64,
         note: Option<String>,
     ) -> Result<Self, DbErr> {
-        Entity::find_by_statement(Statement::from_sql_and_values(
+        Self::find_by_statement(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             "INSERT INTO community_topic_speaker_interests (topic_request_id, user_id, note)
              VALUES ($1::bigint, $2::bigint, $3::text)

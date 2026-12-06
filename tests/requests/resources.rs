@@ -855,8 +855,7 @@ async fn resource_reports_coorganizer_rbac_rate_limits_and_hard_delete() {
         assert!(detached.event_id.is_none());
         let ctr = resource_access_counters::Entity::find()
             .filter(
-                resource_access_counters::Column::TargetPid
-                    .eq(Uuid::parse_str(&ev_a_pid).unwrap()),
+                resource_access_counters::Column::TargetPid.eq(Uuid::parse_str(&ev_a_pid).unwrap()),
             )
             .one(&ctx.db)
             .await

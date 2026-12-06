@@ -789,10 +789,11 @@ pub async fn admin_approve_with_confirmation(
             {
                 let from_status = topic.status.clone();
                 let mut topic_am = topic.into_active_model();
-                topic_am.status =
-                    Set(crate::models::community_topic_requests::TopicRequestStatus::Scheduled
+                topic_am.status = Set(
+                    crate::models::community_topic_requests::TopicRequestStatus::Scheduled
                         .as_str()
-                        .to_string());
+                        .to_string(),
+                );
                 topic_am.target_event_id = Set(Some(event.id));
                 topic_am.updated_at = Set(now);
                 let updated_topic = sea_orm::ActiveModelTrait::update(topic_am, &tx).await?;
@@ -1321,7 +1322,7 @@ pub async fn admin_update_schedule_and_sharing(
         AuditModel::record_in_tx(
             &tx,
             admin.id,
-            Some(updated_sub.pid),
+            updated_sub.pid,
             AuditPayload::SlidePublicAccessUpdated {
                 submission_pid: updated_sub.pid,
                 event_id: event.pid,

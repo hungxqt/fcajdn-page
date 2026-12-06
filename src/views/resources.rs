@@ -7,7 +7,7 @@ use validator::Validate;
 
 use crate::{
     extractors::valid_json::{
-        double_option, multi_line_opt, single_line_nonempty_opt, single_line_present,
+        double_option, multi_line_opt, single_line, single_line_nonempty_opt, single_line_present,
     },
     models::{
         community_resource_reports::{ResourceReportReason, ResourceReportStatus},
@@ -278,15 +278,15 @@ impl ResourceReportReceiptView {
 #[derive(Debug, Clone, Deserialize, Serialize, Validate, TS)]
 #[serde(deny_unknown_fields)]
 pub struct CreateCuratedResourceRequest {
-    #[serde(deserialize_with = "single_line_present")]
+    #[serde(deserialize_with = "single_line")]
     pub title: String,
     #[ts(optional)]
     #[serde(default, deserialize_with = "multi_line_opt")]
     pub description: Option<String>,
     pub resource_kind: CuratedResourceKind,
-    #[serde(deserialize_with = "single_line_present")]
+    #[serde(deserialize_with = "single_line")]
     pub url: String,
-    #[ts(optional)]
+    #[ts(optional, as = "Option<Vec<String>>")]
     #[serde(default)]
     pub tags: Vec<String>,
     #[ts(optional)]

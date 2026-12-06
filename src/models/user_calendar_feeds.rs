@@ -193,7 +193,7 @@ impl Model {
                AND (last_fetched_at IS NULL OR last_fetched_at < $3)",
             vec![id.into(), now.into(), cutoff.into()],
         );
-        db.execute(stmt).await?;
+        db.execute_raw(stmt).await?;
         Ok(())
     }
 

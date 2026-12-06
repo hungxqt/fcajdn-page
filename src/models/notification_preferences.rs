@@ -45,9 +45,9 @@ impl NotificationType {
     pub const fn default_email_enabled(self) -> bool {
         match self {
             Self::EventPublished => false,
-            Self::PostEventFollowup
-            | Self::VolunteerUpdates
-            | Self::TopicRequestStatusChanged => true,
+            Self::PostEventFollowup | Self::VolunteerUpdates | Self::TopicRequestStatusChanged => {
+                true
+            }
         }
     }
 }

@@ -628,20 +628,21 @@ pub async fn export_personal_data(
             })
             .collect();
 
-    let calendar_feed = crate::models::user_calendar_feeds::Model::find_by_user_id(&ctx.db, user.id)
-        .await?
-        .map(|row| {
-            let active = row.has_active_token();
-            ExportCalendarFeedView {
-                has_active_token: active,
-                rotated_at: active.then(|| rfc3339(row.rotated_at)),
-                revoked_at: row.revoked_at.map(rfc3339),
-                last_fetched_at: row.last_fetched_at.map(rfc3339),
-                include_volunteer_shifts: row.include_volunteer_shifts,
-                reminder_minutes: row.reminder_minutes,
-                created_at: rfc3339(row.created_at),
-            }
-        });
+    let calendar_feed =
+        crate::models::user_calendar_feeds::Model::find_by_user_id(&ctx.db, user.id)
+            .await?
+            .map(|row| {
+                let active = row.has_active_token();
+                ExportCalendarFeedView {
+                    has_active_token: active,
+                    rotated_at: active.then(|| rfc3339(row.rotated_at)),
+                    revoked_at: row.revoked_at.map(rfc3339),
+                    last_fetched_at: row.last_fetched_at.map(rfc3339),
+                    include_volunteer_shifts: row.include_volunteer_shifts,
+                    reminder_minutes: row.reminder_minutes,
+                    created_at: rfc3339(row.created_at),
+                }
+            });
 
     Ok(PersonalDataExportView {
         exported_at: rfc3339(Utc::now().fixed_offset()),

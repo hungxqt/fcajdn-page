@@ -3,8 +3,9 @@
 use std::{fmt, str::FromStr};
 
 use sea_orm::{
-    prelude::DateTimeWithTimeZone, ActiveModelTrait, ActiveValue::Set, ColumnTrait,
-    ConnectionTrait, DbBackend, EntityTrait, LockType, QueryFilter, QueryOrder, Statement,
+    prelude::DateTimeWithTimeZone, ActiveModelBehavior, ActiveModelTrait, ActiveValue::Set,
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    Statement,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -15,6 +16,8 @@ use super::{sponsors::normalize_public_https_url_with_limit, tags};
 use crate::errors::AppError;
 
 pub type CommunityResources = Entity;
+
+impl ActiveModelBehavior for ActiveModel {}
 
 pub const MAX_RESOURCE_TITLE_CHARS: usize = 180;
 pub const MIN_RESOURCE_TITLE_CHARS: usize = 3;
@@ -420,17 +423,14 @@ pub struct UpdateCuratedResourceParams {
 }
 
 impl Model {
-    #[must_use]
     pub fn resource_kind_enum(&self) -> Result<CuratedResourceKind, AppError> {
         self.resource_kind.parse()
     }
 
-    #[must_use]
     pub fn status_enum(&self) -> Result<ResourceStatus, AppError> {
         self.status.parse()
     }
 
-    #[must_use]
     pub fn health_status_enum(&self) -> Result<ResourceHealthStatus, AppError> {
         self.health_status.parse()
     }
@@ -453,7 +453,7 @@ impl Model {
     pub async fn lock_by_pid<C: ConnectionTrait>(db: &C, pid: Uuid) -> Result<Self, AppError> {
         Entity::find()
             .filter(Column::Pid.eq(pid))
-            .lock(LockType::Update)
+            .lock_exclusive()
             .one(db)
             .await?
             .ok_or(AppError::ResourceNotFound)

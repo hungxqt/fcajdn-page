@@ -62,7 +62,13 @@ async fn renew_topic_lease(
 fn sanitize_inline_title(title: &str) -> String {
     let compact: String = title
         .chars()
-        .map(|c| if matches!(c, '\r' | '\n' | '\t') { ' ' } else { c })
+        .map(|c| {
+            if matches!(c, '\r' | '\n' | '\t') {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect();
     let trimmed = compact.trim();
     if trimmed.is_empty() {

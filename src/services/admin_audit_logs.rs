@@ -349,7 +349,8 @@ pub async fn list_with_cursor(
                 | AuditTargetType::EventPoll
                 | AuditTargetType::ReferralCode
                 | AuditTargetType::PrepTemplate
-                | AuditTargetType::ChatopsEndpoint,
+                | AuditTargetType::ChatopsEndpoint
+                | AuditTargetType::CommunityResource,
             )
             | Err(_) => {}
         }
@@ -410,12 +411,8 @@ pub async fn list_with_cursor(
         };
 
         for a in assigns {
-            let user_name = v_users
-                .get(&a.user_id)
-                .map_or("Volunteer", String::as_str);
-            let role_title = v_roles
-                .get(&a.role_id)
-                .map_or("Role", String::as_str);
+            let user_name = v_users.get(&a.user_id).map_or("Volunteer", String::as_str);
+            let role_title = v_roles.get(&a.role_id).map_or("Role", String::as_str);
             vol_assign_display_by_pid.insert(a.pid, format!("{user_name} — {role_title}"));
         }
     }
@@ -690,7 +687,8 @@ pub async fn list_with_cursor(
                         ),
                     true,
                 ),
-                Ok(AuditTargetType::VolunteerRole) => match vol_roles_by_pid.get(&audit.target_pid) {
+                Ok(AuditTargetType::VolunteerRole) => match vol_roles_by_pid.get(&audit.target_pid)
+                {
                     Some(r) => (r.title.clone(), true),
                     None => (
                         audit
@@ -708,6 +706,18 @@ pub async fn list_with_cursor(
                         None => ("Volunteer assignment no longer exists".to_string(), false),
                     }
                 }
+                Ok(AuditTargetType::CommunityResource) => (
+                    audit
+                        .metadata
+                        .get("title")
+                        .or_else(|| audit.metadata.get("outcome_status"))
+                        .and_then(Value::as_str)
+                        .map_or_else(
+                            || "Community resource".to_string(),
+                            |s| format!("Community resource ({s})"),
+                        ),
+                    true,
+                ),
                 Err(_) => (audit.target_pid.to_string(), false),
             };
 

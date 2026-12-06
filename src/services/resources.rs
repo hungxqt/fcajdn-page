@@ -35,7 +35,7 @@ use crate::{
     errors::AppError,
     extractors::listing::parse_vn_search_patterns,
     models::{
-        _entities::{event_participations, event_series, events, users},
+        _entities::{event_series, events, users},
         admin_audit_logs::{AuditPayload, Model as AuditModel},
         community_resource_reports::{
             self, normalize_optional_report_text, ResourceReportReason, ResourceReportStatus,
@@ -830,7 +830,9 @@ pub async fn list_public_resources(
         format!(" WHERE {}", conditions.join(" AND "))
     };
 
-    let count_sql = format!("{FEDERATED_CATALOG_CTE} SELECT COUNT(*)::bigint AS total FROM catalog c{where_clause}");
+    let count_sql = format!(
+        "{FEDERATED_CATALOG_CTE} SELECT COUNT(*)::bigint AS total FROM catalog c{where_clause}"
+    );
     let total_items = CountRow::find_by_statement(Statement::from_sql_and_values(
         DbBackend::Postgres,
         count_sql,
@@ -849,8 +851,13 @@ pub async fn list_public_resources(
     let limit_idx = values.len() + 1;
     let offset_idx = values.len() + 2;
     let limit_i64 = i64::try_from(filter.per_page).unwrap_or(24);
-    let offset_i64 = i64::try_from(filter.page.saturating_sub(1).saturating_mul(filter.per_page))
-        .unwrap_or(i64::MAX);
+    let offset_i64 = i64::try_from(
+        filter
+            .page
+            .saturating_sub(1)
+            .saturating_mul(filter.per_page),
+    )
+    .unwrap_or(i64::MAX);
     values.push(limit_i64.into());
     values.push(offset_i64.into());
 
@@ -918,37 +925,38 @@ pub async fn list_public_resources(
         let health_status = ResourceHealthStatus::from_str(&row.health_status)?;
         let raw_tags: Vec<String> = serde_json::from_value(row.tags_json).unwrap_or_default();
 
-        let (slide_access_tier, can_download, slide_download_path) =
-            if source_kind == ResourceSourceKind::SpeakerSlide {
-                let ev_status = row
-                    .event_status
-                    .as_deref()
-                    .and_then(|s| s.parse::<EventStatus>().ok())
-                    .unwrap_or(EventStatus::Published);
-                let is_public = policies::can_download_public_library_slide(
-                    ev_status,
-                    "approved",
-                    row.speaker_share_slides,
-                    row.admin_share_slides_approved,
-                    row.speaker_allow_public_slides,
-                    row.admin_public_slides_approved,
-                    Some("active"),
-                );
-                let tier = if is_public {
-                    SlideAccessTier::PublicAfterEvent
-                } else {
-                    SlideAccessTier::ParticipantOnly
-                };
-                let allowed = is_public
-                    || viewer_is_admin
-                    || row
-                        .event_internal_id
-                        .is_some_and(|eid| admitted_events.contains(&eid));
-                let path = allowed.then(|| format!("/api/v1/resources/slides/{}/download", row.pid));
-                (Some(tier), allowed, path)
+        let (slide_access_tier, can_download, slide_download_path) = if source_kind
+            == ResourceSourceKind::SpeakerSlide
+        {
+            let ev_status = row
+                .event_status
+                .as_deref()
+                .and_then(|s| s.parse::<EventStatus>().ok())
+                .unwrap_or(EventStatus::Published);
+            let is_public = policies::can_download_public_library_slide(
+                ev_status,
+                "approved",
+                row.speaker_share_slides,
+                row.admin_share_slides_approved,
+                row.speaker_allow_public_slides,
+                row.admin_public_slides_approved,
+                Some("active"),
+            );
+            let tier = if is_public {
+                SlideAccessTier::PublicAfterEvent
             } else {
-                (None, false, None)
+                SlideAccessTier::ParticipantOnly
             };
+            let allowed = is_public
+                || viewer_is_admin
+                || row
+                    .event_internal_id
+                    .is_some_and(|eid| admitted_events.contains(&eid));
+            let path = allowed.then(|| format!("/api/v1/resources/slides/{}/download", row.pid));
+            (Some(tier), allowed, path)
+        } else {
+            (None, false, None)
+        };
 
         let event = match (row.event_pid, row.event_title, row.event_starts_at) {
             (Some(id), Some(title), Some(starts_at)) => Some(ResourceEventRef {
@@ -1177,7 +1185,8 @@ pub async fn submit_resource_report(
 
     let mut locked_curated: Option<community_resources::Model> = None;
     if input.source_kind == ResourceSourceKind::CommunityResource {
-        locked_curated = Some(community_resources::Model::lock_by_pid(&tx, input.target_pid).await?);
+        locked_curated =
+            Some(community_resources::Model::lock_by_pid(&tx, input.target_pid).await?);
     }
 
     let now = Utc::now().fixed_offset();
@@ -1195,12 +1204,8 @@ pub async fn submit_resource_report(
     if input.reason == ResourceReportReason::BrokenLink {
         if let Some(curated) = locked_curated {
             if curated.health_status == ResourceHealthStatus::Healthy.as_str() {
-                community_resources::Model::flag_needs_review_if_healthy(
-                    &tx,
-                    curated.pid,
-                    now,
-                )
-                .await?;
+                community_resources::Model::flag_needs_review_if_healthy(&tx, curated.pid, now)
+                    .await?;
             }
         }
     }
@@ -1242,8 +1247,10 @@ async fn hydrate_curated_items<C: ConnectionTrait>(
     let mut series_ids: Vec<i64> = rows
         .iter()
         .filter_map(|r| {
-            r.series_id
-                .or_else(|| r.event_id.and_then(|eid| events_map.get(&eid).and_then(|e| e.series_id)))
+            r.series_id.or_else(|| {
+                r.event_id
+                    .and_then(|eid| events_map.get(&eid).and_then(|e| e.series_id))
+            })
         })
         .collect();
     series_ids.sort_unstable();
@@ -1288,6 +1295,7 @@ async fn hydrate_curated_items<C: ConnectionTrait>(
 }
 
 /// Organizer/Admin listing of curated `community_resources` (includes archived & broken items).
+#[allow(clippy::too_many_arguments)]
 pub async fn list_admin_curated_resources(
     ctx: &AppContext,
     actor: &Actor,
@@ -1309,8 +1317,14 @@ pub async fn list_admin_curated_resources(
             .ok_or(AppError::NotFound)?;
         let ev_status = ev.status_enum()?;
         if actor.role != Role::Admin {
-            event_staff::require_event_access(&ctx.db, ev.id, ev_status, actor, EventStaffRole::CoOrganizer)
-                .await?;
+            event_staff::require_event_access(
+                &ctx.db,
+                ev.id,
+                ev_status,
+                actor,
+                EventStaffRole::CoOrganizer,
+            )
+            .await?;
         }
         scoped_event_ids = Some(vec![ev.id]);
     } else if actor.role != Role::Admin {
@@ -1376,7 +1390,9 @@ pub async fn list_admin_curated_resources(
         format!(" WHERE {}", conditions.join(" AND "))
     };
 
-    let count_sql = format!("SELECT COUNT(*)::bigint AS total FROM public.community_resources cr{where_clause}");
+    let count_sql = format!(
+        "SELECT COUNT(*)::bigint AS total FROM public.community_resources cr{where_clause}"
+    );
     let total_items = CountRow::find_by_statement(Statement::from_sql_and_values(
         DbBackend::Postgres,
         count_sql,
@@ -1438,13 +1454,9 @@ pub async fn create_curated_resource(
                 .await?
                 .ok_or(AppError::NotFound)?;
             if actor.role != Role::Admin {
-                let role = event_staff::lock_event_staff_role_in_tx(
-                    &tx,
-                    ev.id,
-                    ev.status_enum()?,
-                    actor,
-                )
-                .await?;
+                let role =
+                    event_staff::lock_event_staff_role_in_tx(&tx, ev.id, ev.status_enum()?, actor)
+                        .await?;
                 if !policies::can_manage_community_resource(actor, Some(ev.id), role) {
                     return Err(AppError::Forbidden);
                 }
@@ -1493,7 +1505,7 @@ pub async fn create_curated_resource(
     AuditModel::record_in_tx(
         &tx,
         actor.id,
-        Some(created.pid),
+        created.pid,
         AuditPayload::CommunityResourceCreated {
             resource_pid: created.pid,
             resource_kind: created.resource_kind.clone(),
@@ -1526,7 +1538,11 @@ pub async fn update_curated_resource(
 
     let title = input.title.as_deref().map(normalize_title).transpose()?;
     let description = normalize_description_patch(input.description)?;
-    let url = input.url.as_deref().map(normalize_resource_url).transpose()?;
+    let url = input
+        .url
+        .as_deref()
+        .map(normalize_resource_url)
+        .transpose()?;
     let cleaned_tags = input.tags.map(normalize_resource_tags).transpose()?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
@@ -1570,13 +1586,9 @@ pub async fn update_curated_resource(
                 .await?
                 .ok_or(AppError::NotFound)?;
             if actor.role != Role::Admin {
-                let role = event_staff::lock_event_staff_role_in_tx(
-                    &tx,
-                    ev.id,
-                    ev.status_enum()?,
-                    actor,
-                )
-                .await?;
+                let role =
+                    event_staff::lock_event_staff_role_in_tx(&tx, ev.id, ev.status_enum()?, actor)
+                        .await?;
                 if !policies::can_manage_community_resource(actor, Some(ev.id), role) {
                     return Err(AppError::Forbidden);
                 }
@@ -1623,7 +1635,10 @@ pub async fn update_curated_resource(
         .await?;
 
     let audit_event_pid = match updated.event_id {
-        Some(eid) => events::Entity::find_by_id(eid).one(&tx).await?.map(|e| e.pid),
+        Some(eid) => events::Entity::find_by_id(eid)
+            .one(&tx)
+            .await?
+            .map(|e| e.pid),
         None => None,
     };
 
@@ -1644,7 +1659,7 @@ pub async fn update_curated_resource(
         }
     };
 
-    AuditModel::record_in_tx(&tx, actor.id, Some(updated.pid), payload).await?;
+    AuditModel::record_in_tx(&tx, actor.id, updated.pid, payload).await?;
     tx.commit().await?;
     invalidate_facets_cache(ctx).await;
 
@@ -1900,7 +1915,7 @@ pub async fn resolve_resource_report(
     AuditModel::record_in_tx(
         &tx,
         admin.id,
-        Some(updated_report.pid),
+        updated_report.pid,
         AuditPayload::CommunityResourceReportResolved {
             report_pid: updated_report.pid,
             source_kind: updated_report.source_kind.clone(),
@@ -1914,9 +1929,13 @@ pub async fn resolve_resource_report(
     tx.commit().await?;
     invalidate_facets_cache(ctx).await;
 
-    query_hydrated_reports(&ctx.db, " WHERE r.pid = $1 LIMIT 1", vec![updated_report.pid.into()])
-        .await?
-        .into_iter()
-        .next()
-        .ok_or(AppError::ResourceNotFound)
+    query_hydrated_reports(
+        &ctx.db,
+        " WHERE r.pid = $1 LIMIT 1",
+        vec![updated_report.pid.into()],
+    )
+    .await?
+    .into_iter()
+    .next()
+    .ok_or(AppError::ResourceNotFound)
 }

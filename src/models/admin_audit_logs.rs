@@ -441,14 +441,12 @@ impl AuditAction {
             | Self::AttendeeRejected
             | Self::AttendeeRevoked
             | Self::AttendeeRsvpAutoReleased => AuditTargetType::Registration,
-            Self::SpeakerRejected
-            | Self::SpeakerRevoked
-            | Self::SlidePublicAccessUpdated => AuditTargetType::SpeakerSubmission,
+            Self::SpeakerRejected | Self::SpeakerRevoked | Self::SlidePublicAccessUpdated => {
+                AuditTargetType::SpeakerSubmission
+            }
             Self::PolicyEmailOwnershipUpdated => AuditTargetType::Policy,
             Self::EventSeriesCreated | Self::EventSeriesUpdated => AuditTargetType::EventSeries,
-            Self::TopicRequestModerated | Self::TopicRequestMerged => {
-                AuditTargetType::TopicRequest
-            }
+            Self::TopicRequestModerated | Self::TopicRequestMerged => AuditTargetType::TopicRequest,
             Self::LuckyDrawPrizeCreated
             | Self::LuckyDrawPrizeUpdated
             | Self::LuckyDrawPrizeArchived
@@ -2881,13 +2879,34 @@ mod tests {
             ("volunteer_role.created", AuditTargetType::VolunteerRole),
             ("volunteer_role.updated", AuditTargetType::VolunteerRole),
             ("volunteer_role.archived", AuditTargetType::VolunteerRole),
-            ("volunteer_assignment.reviewed", AuditTargetType::VolunteerAssignment),
-            ("volunteer_assignment.completed", AuditTargetType::VolunteerAssignment),
-            ("slide.public_access_updated", AuditTargetType::SpeakerSubmission),
-            ("community_resource.created", AuditTargetType::CommunityResource),
-            ("community_resource.updated", AuditTargetType::CommunityResource),
-            ("community_resource.archived", AuditTargetType::CommunityResource),
-            ("community_resource.report_resolved", AuditTargetType::CommunityResource),
+            (
+                "volunteer_assignment.reviewed",
+                AuditTargetType::VolunteerAssignment,
+            ),
+            (
+                "volunteer_assignment.completed",
+                AuditTargetType::VolunteerAssignment,
+            ),
+            (
+                "slide.public_access_updated",
+                AuditTargetType::SpeakerSubmission,
+            ),
+            (
+                "community_resource.created",
+                AuditTargetType::CommunityResource,
+            ),
+            (
+                "community_resource.updated",
+                AuditTargetType::CommunityResource,
+            ),
+            (
+                "community_resource.archived",
+                AuditTargetType::CommunityResource,
+            ),
+            (
+                "community_resource.report_resolved",
+                AuditTargetType::CommunityResource,
+            ),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

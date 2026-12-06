@@ -466,7 +466,9 @@ pub async fn edit_pending_proposal(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    let effective_share_slides = patch.speaker_share_slides.unwrap_or(sub.speaker_share_slides);
+    let effective_share_slides = patch
+        .speaker_share_slides
+        .unwrap_or(sub.speaker_share_slides);
     if patch.speaker_allow_public_slides == Some(true) && !effective_share_slides {
         return Err(AppError::validation(
             "speaker_allow_public_slides",

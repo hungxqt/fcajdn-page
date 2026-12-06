@@ -844,8 +844,8 @@ pub async fn admin_merge(
         .await?
         .ok_or(AppError::TopicRequestNotFound)?;
 
-    let locked = topic_model::Model::find_pair_for_update(&tx, source_lookup.id, target_lookup.id)
-        .await?;
+    let locked =
+        topic_model::Model::find_pair_for_update(&tx, source_lookup.id, target_lookup.id).await?;
     let source = locked
         .iter()
         .find(|t| t.id == source_lookup.id)

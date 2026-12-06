@@ -319,7 +319,11 @@ fn format_categories_line(tags: &[String]) -> Option<String> {
     }
 }
 
-fn authorized_online_url(event: &EventModel, include_online_url: bool, status: EventStatus) -> Option<&str> {
+fn authorized_online_url(
+    event: &EventModel,
+    include_online_url: bool,
+    status: EventStatus,
+) -> Option<&str> {
     if include_online_url && status != EventStatus::Cancelled {
         event
             .online_url
@@ -375,7 +379,8 @@ fn resolve_session_location(
 ) -> String {
     match location_type {
         LocationType::InPerson | LocationType::Hybrid => {
-            let venue = join_physical_venue(event.venue_name.as_deref(), event.venue_address.as_deref());
+            let venue =
+                join_physical_venue(event.venue_name.as_deref(), event.venue_address.as_deref());
             match room {
                 Some(r) if venue != "TBA" => format!("{r} — {venue}"),
                 Some(r) => r.to_string(),
@@ -528,7 +533,10 @@ fn append_volunteer_vevent_lines(
         _ => "Online".to_string(),
     };
     let event_url = format!("{}/events/{}", ctx.frontend, shift.event_pid);
-    let mut description_raw = format!("Volunteer role: {}\nEvent: {}", shift.role_title, shift.event_title);
+    let mut description_raw = format!(
+        "Volunteer role: {}\nEvent: {}",
+        shift.role_title, shift.event_title
+    );
     if let Some(note) = shift
         .review_note
         .as_deref()
@@ -602,7 +610,12 @@ pub fn build_event_ics_with_options(
         "X-WR-TIMEZONE:Asia/Ho_Chi_Minh".to_string(),
     ];
     append_vtimezone_asia_hcm(&mut logical_lines);
-    append_vevent_lines(&mut logical_lines, input.event, &ctx, input.include_online_url)?;
+    append_vevent_lines(
+        &mut logical_lines,
+        input.event,
+        &ctx,
+        input.include_online_url,
+    )?;
     logical_lines.push("END:VCALENDAR".to_string());
 
     Ok(fold_logical_lines(&logical_lines, 1024))
@@ -651,7 +664,8 @@ pub fn build_session_ics(input: &SessionIcsInput<'_>) -> Result<String, AppError
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let location_raw = resolve_session_location(input.event, location_type, status, room, online_url);
+    let location_raw =
+        resolve_session_location(input.event, location_type, status, room, online_url);
 
     let ics_status = match status {
         EventStatus::Cancelled => "CANCELLED",
@@ -749,7 +763,12 @@ pub fn build_events_feed_ics_with_options(
         if entry.event.status == EventStatus::Draft.as_str() {
             continue;
         }
-        append_vevent_lines(&mut logical_lines, entry.event, &ctx, entry.include_online_url)?;
+        append_vevent_lines(
+            &mut logical_lines,
+            entry.event,
+            &ctx,
+            entry.include_online_url,
+        )?;
     }
     for shift in volunteer_shifts {
         append_volunteer_vevent_lines(&mut logical_lines, shift, &ctx);
@@ -1056,7 +1075,10 @@ mod tests {
         assert_eq!(ics_a, ics_b, "feed output must be deterministic");
         let etag = compute_ics_etag(&ics_a);
         assert!(if_none_match_matches(&etag, &etag));
-        assert!(if_none_match_matches(&format!("W/{etag}, \"other\""), &etag));
+        assert!(if_none_match_matches(
+            &format!("W/{etag}, \"other\""),
+            &etag
+        ));
         assert!(!if_none_match_matches("\"different\"", &etag));
 
         let lines = unfold_ics(&ics_a);
@@ -1065,7 +1087,9 @@ mod tests {
         assert!(lines.contains(&"REFRESH-INTERVAL;VALUE=DURATION:PT1H".to_string()));
         assert!(lines.contains(&"X-PUBLISHED-TTL:PT1H".to_string()));
         assert!(lines.contains(&"CATEGORIES:Rust,AI\\, Systems".to_string()));
-        assert!(lines.contains(&"ORGANIZER;CN=\"FCAJ Da Nang\":mailto:team@example.test".to_string()));
+        assert!(
+            lines.contains(&"ORGANIZER;CN=\"FCAJ Da Nang\":mailto:team@example.test".to_string())
+        );
         assert!(lines.contains(&"BEGIN:VALARM".to_string()));
         assert!(lines.contains(&"TRIGGER:-PT30M".to_string()));
 
@@ -1118,6 +1142,8 @@ mod tests {
             display_order: 1,
             speaker_share_slides: false,
             admin_share_slides_approved: false,
+            speaker_allow_public_slides: false,
+            admin_public_slides_approved: false,
             revision_count: 1,
             private_notes: None,
             recording_url: None,
@@ -1142,7 +1168,9 @@ mod tests {
         })
         .unwrap();
         let session_lines = unfold_ics(&session_ics);
-        assert!(session_lines.contains(&"UID:session-11111111-2222-4333-8444-555555555555@example.test".to_string()));
+        assert!(session_lines.contains(
+            &"UID:session-11111111-2222-4333-8444-555555555555@example.test".to_string()
+        ));
         assert!(session_lines.contains(&"SUMMARY:Async Rust in Production".to_string()));
         assert!(session_lines.contains(&"CATEGORIES:Rust,Tokio".to_string()));
         assert!(session_lines.contains(&"TRIGGER:-PT15M".to_string()));
@@ -1178,7 +1206,9 @@ mod tests {
         )
         .unwrap();
         let feed_lines = unfold_ics(&feed_ics);
-        assert!(feed_lines.contains(&"UID:volunteer-22222222-3333-4444-8555-666666666666@example.test".to_string()));
+        assert!(feed_lines.contains(
+            &"UID:volunteer-22222222-3333-4444-8555-666666666666@example.test".to_string()
+        ));
         assert!(feed_lines.contains(&"CATEGORIES:Volunteer".to_string()));
     }
 }
