@@ -556,6 +556,11 @@ describe('After this event & Post-event engagement UI', () => {
               email_enabled: true,
               consented_at: null,
             },
+            {
+              type: 'topic_request_status_changed',
+              email_enabled: true,
+              consented_at: null,
+            },
           ],
         });
       }
@@ -573,6 +578,7 @@ describe('After this event & Post-event engagement UI', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText('Post-event follow-up emails')).toBeInTheDocument();
+    expect(screen.getByText('Topic bank status updates')).toBeInTheDocument();
     settingsView.unmount();
 
     render(

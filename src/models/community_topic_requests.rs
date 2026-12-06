@@ -7,19 +7,25 @@ use loco_rs::{model::query::PageResponse, prelude::*};
 use sea_orm::{
     sea_query::{Expr, Func},
     ActiveValue::Set,
-    ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, ExprTrait, IntoActiveModel,
-    QueryFilter, QueryOrder, Statement, Value,
+    Condition, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, ExprTrait,
+    FromQueryResult, IntoActiveModel, QueryFilter, QueryOrder, Statement, Value,
 };
 use uuid::Uuid;
 
 pub use super::_entities::community_topic_requests::{
     self, ActiveModel, Column, Entity, Model, Relation,
 };
-use crate::{errors::AppError, extractors::listing::PageParams, services::fetch_page};
+use crate::{
+    errors::AppError,
+    extractors::listing::PageParams,
+    models::tags::{normalize_tag_list_for_field, normalize_topic_tag_for_field},
+    services::fetch_page,
+};
 
 pub const TITLE_MIN_LEN: usize = 5;
 pub const TITLE_MAX_LEN: usize = 160;
 pub const DESCRIPTION_MAX_LEN: usize = 2_000;
+pub const MODERATION_NOTE_MAX_LEN: usize = 500;
 pub const MAX_TOPIC_TAGS: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,14 +34,16 @@ pub enum TopicRequestStatus {
     AcceptedForCfp,
     Scheduled,
     Archived,
+    Withdrawn,
 }
 
 impl TopicRequestStatus {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Open,
         Self::AcceptedForCfp,
         Self::Scheduled,
         Self::Archived,
+        Self::Withdrawn,
     ];
 
     #[must_use]
@@ -45,6 +53,7 @@ impl TopicRequestStatus {
             Self::AcceptedForCfp => "accepted_for_cfp",
             Self::Scheduled => "scheduled",
             Self::Archived => "archived",
+            Self::Withdrawn => "withdrawn",
         }
     }
 }
@@ -58,6 +67,7 @@ impl FromStr for TopicRequestStatus {
             "accepted_for_cfp" => Ok(Self::AcceptedForCfp),
             "scheduled" => Ok(Self::Scheduled),
             "archived" => Ok(Self::Archived),
+            "withdrawn" => Ok(Self::Withdrawn),
             _ => Err(AppError::validation(
                 "status",
                 "invalid_status",
@@ -83,41 +93,28 @@ impl ActiveModelBehavior for ActiveModel {
     }
 }
 
-/// Normalize and validate up to 5 topic tags (`lowercase`, 2..=50 chars, deduplicated).
+/// Normalize and validate up to 5 topic tags via the canonical [`crate::models::tags`] rules.
 pub fn sanitize_topic_tags(raw: Vec<String>) -> Result<Vec<String>, AppError> {
-    let mut cleaned: Vec<String> = Vec::with_capacity(raw.len());
-    for entry in raw {
-        let trimmed = entry.trim().to_ascii_lowercase();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if trimmed.contains(['\r', '\n']) {
-            return Err(AppError::validation(
-                "tags",
-                "invalid_tag",
-                "Tags must not contain line breaks.",
-            ));
-        }
-        let len = trimmed.chars().count();
-        if !(2..=50).contains(&len) {
-            return Err(AppError::validation(
-                "tags",
-                "invalid_tag_length",
-                "Each tag must be between 2 and 50 characters.",
-            ));
-        }
-        if !cleaned.iter().any(|existing| existing == &trimmed) {
-            cleaned.push(trimmed);
-        }
+    normalize_tag_list_for_field(raw, MAX_TOPIC_TAGS, "tags")
+}
+
+/// Normalize optional organizer moderation note (empty -> `None`, max 500 chars).
+pub fn sanitize_moderation_note(raw: Option<String>) -> Result<Option<String>, AppError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
     }
-    if cleaned.len() > MAX_TOPIC_TAGS {
+    if trimmed.chars().count() > MODERATION_NOTE_MAX_LEN {
         return Err(AppError::validation(
-            "tags",
-            "too_many_tags",
-            "You can specify up to 5 tags.",
+            "moderation_note",
+            "too_long",
+            "Moderation note must be 500 characters or fewer.",
         ));
     }
-    Ok(cleaned)
+    Ok(Some(trimmed.to_string()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -145,9 +142,27 @@ pub struct TopicRequestListFilter<'a> {
     pub topic_id: Option<Uuid>,
     pub status: Option<TopicRequestStatus>,
     pub include_archived: bool,
+    pub include_withdrawn: bool,
+    pub viewer_user_id: Option<i64>,
     pub tag: Option<&'a str>,
     pub q_folded_pattern: Option<&'a str>,
     pub sort: TopicRequestSort,
+}
+
+#[derive(Debug, Clone, FromQueryResult)]
+pub struct SimilarTopicMatch {
+    pub id: i64,
+    pub pid: Uuid,
+    pub title: String,
+    pub status: String,
+    pub vote_count: i32,
+    pub speaker_interest_count: i32,
+}
+
+#[derive(Debug, FromQueryResult)]
+struct TopicCountsRow {
+    vote_count: i32,
+    speaker_interest_count: i32,
 }
 
 impl Model {
@@ -158,6 +173,24 @@ impl Model {
                 self.status
             ))
         })
+    }
+
+    pub async fn find_by_id<C: ConnectionTrait>(db: &C, id: i64) -> ModelResult<Option<Self>> {
+        Ok(Entity::find_by_id(id).one(db).await?)
+    }
+
+    pub async fn find_by_ids_map<C: ConnectionTrait>(
+        db: &C,
+        ids: &[i64],
+    ) -> ModelResult<std::collections::HashMap<i64, Self>> {
+        if ids.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        let rows = Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .all(db)
+            .await?;
+        Ok(rows.into_iter().map(|r| (r.id, r)).collect())
     }
 
     pub async fn find_by_pid<C: ConnectionTrait>(db: &C, pid: Uuid) -> ModelResult<Option<Self>> {
@@ -175,6 +208,32 @@ impl Model {
             .await?)
     }
 
+    pub async fn lock_by_id_for_update(
+        tx: &DatabaseTransaction,
+        id: i64,
+    ) -> ModelResult<Option<Self>> {
+        Ok(Entity::find_by_id(id).lock_exclusive().one(tx).await?)
+    }
+
+    /// Lock two topic rows in ascending `id` order to prevent AB-BA deadlocks during merge.
+    pub async fn find_pair_for_update(
+        tx: &DatabaseTransaction,
+        id_a: i64,
+        id_b: i64,
+    ) -> ModelResult<Vec<Self>> {
+        let ids = if id_a == id_b {
+            vec![id_a]
+        } else {
+            vec![id_a, id_b]
+        };
+        Ok(Entity::find()
+            .filter(Column::Id.is_in(ids))
+            .order_by_asc(Column::Id)
+            .lock_exclusive()
+            .all(tx)
+            .await?)
+    }
+
     /// Paginated listing with optional ID, status, tag, and title filters.
     pub async fn list_page<C: ConnectionTrait>(
         db: &C,
@@ -185,18 +244,41 @@ impl Model {
         if let Some(topic_id) = filter.topic_id {
             select = select.filter(Column::Pid.eq(topic_id));
         }
+
         if let Some(status) = filter.status {
             select = select.filter(Column::Status.eq(status.as_str()));
-        } else if !filter.include_archived {
-            select = select.filter(Column::Status.ne(TopicRequestStatus::Archived.as_str()));
+            if status == TopicRequestStatus::Withdrawn && !filter.include_withdrawn {
+                if let Some(viewer_id) = filter.viewer_user_id {
+                    select = select.filter(Column::AuthorUserId.eq(viewer_id));
+                } else {
+                    select = select.filter(Column::Id.lt(0));
+                }
+            }
+        } else if filter.topic_id.is_some() {
+            if !filter.include_withdrawn {
+                let mut cond = Condition::any()
+                    .add(Column::Status.ne(TopicRequestStatus::Withdrawn.as_str()));
+                if let Some(viewer_id) = filter.viewer_user_id {
+                    cond = cond.add(Column::AuthorUserId.eq(viewer_id));
+                }
+                select = select.filter(cond);
+            }
+        } else {
+            if !filter.include_withdrawn {
+                select = select.filter(Column::Status.ne(TopicRequestStatus::Withdrawn.as_str()));
+            }
+            if !filter.include_archived {
+                select = select.filter(Column::Status.ne(TopicRequestStatus::Archived.as_str()));
+            }
         }
 
         if let Some(tag) = filter.tag.map(str::trim).filter(|s| !s.is_empty()) {
-            let clean = tag.to_ascii_lowercase();
-            select = select.filter(Expr::cust_with_values(
-                "tags @> array_append('{}'::text[], $1::text)",
-                [Value::from(clean)],
-            ));
+            if let Some(clean) = normalize_topic_tag_for_field(tag, "tag")? {
+                select = select.filter(Expr::cust_with_values(
+                    "tags @> array_append('{}'::text[], $1::text)",
+                    [Value::from(clean)],
+                ));
+            }
         }
 
         if let Some(pattern) = filter.q_folded_pattern {
@@ -217,6 +299,78 @@ impl Model {
         fetch_page(db, ordered, page).await
     }
 
+    /// Find active topics similar in title via `pg_trgm` on `public.f_vn_fold(title)`.
+    pub async fn find_similar_by_title<C: ConnectionTrait>(
+        db: &C,
+        raw_query: &str,
+        folded_like_substr: &str,
+        limit: i64,
+    ) -> Result<Vec<SimilarTopicMatch>, DbErr> {
+        SimilarTopicMatch::find_by_statement(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT id, pid, title, status, vote_count, speaker_interest_count
+               FROM community_topic_requests
+              WHERE status IN ('open', 'accepted_for_cfp', 'scheduled')
+                AND (
+                  public.f_vn_fold(title) % public.f_vn_fold($1::text)
+                  OR public.f_vn_fold(title) LIKE '%' || $2::text || '%'
+                )
+              ORDER BY GREATEST(
+                similarity(public.f_vn_fold(title), public.f_vn_fold($1::text)),
+                CASE WHEN public.f_vn_fold(title) LIKE '%' || $2::text || '%' THEN 0.5 ELSE 0.0 END
+              ) DESC,
+              vote_count DESC,
+              id DESC
+              LIMIT $3::bigint",
+            vec![raw_query.into(), folded_like_substr.into(), limit.into()],
+        ))
+        .all(db)
+        .await
+    }
+
+    /// Recompute exact `vote_count` and `speaker_interest_count` from child tables in `tx`.
+    pub async fn recompute_counts_in_tx(
+        tx: &DatabaseTransaction,
+        topic_id: i64,
+    ) -> Result<(i32, i32), DbErr> {
+        let row = TopicCountsRow::find_by_statement(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE community_topic_requests ctr
+                SET vote_count = (
+                      SELECT count(*)::integer FROM community_topic_votes v WHERE v.topic_request_id = ctr.id
+                    ),
+                    speaker_interest_count = (
+                      SELECT count(*)::integer FROM community_topic_speaker_interests si WHERE si.topic_request_id = ctr.id
+                    ),
+                    updated_at = now()
+              WHERE ctr.id = $1::bigint
+              RETURNING vote_count, speaker_interest_count",
+            vec![topic_id.into()],
+        ))
+        .one(tx)
+        .await?
+        .ok_or_else(|| DbErr::Custom("community_topic_requests:recompute_counts_no_row".into()))?;
+        Ok((row.vote_count, row.speaker_interest_count))
+    }
+
+    /// Count speaker submissions referencing `topic_id`.
+    pub async fn count_linked_submissions<C: ConnectionTrait>(
+        db: &C,
+        topic_id: i64,
+    ) -> Result<i64, DbErr> {
+        let row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "SELECT count(*)::bigint AS cnt
+                   FROM speaker_submissions
+                  WHERE topic_request_id = $1::bigint",
+                vec![topic_id.into()],
+            ))
+            .await?
+            .ok_or_else(|| DbErr::Custom("community_topic_requests:count_linked_no_row".into()))?;
+        row.try_get("", "cnt")
+    }
+
     /// Increment `vote_count` by `delta` (+1 or -1) safely within a transaction.
     pub async fn adjust_vote_count_in_tx(
         tx: &DatabaseTransaction,
@@ -231,8 +385,9 @@ impl Model {
         Ok(sea_orm::ActiveModelTrait::update(am, tx).await?)
     }
 
-    /// Archive all non-archived topic requests linked to any of `completed_event_ids` either directly
-    /// via `target_event_id` or through an approved `speaker_submissions.topic_request_id`.
+    /// Archive all non-archived, non-withdrawn, unmerged topic requests linked to any of
+    /// `completed_event_ids` either directly via `target_event_id` or through an approved
+    /// `speaker_submissions.topic_request_id`.
     pub async fn archive_for_completed_events<C: ConnectionTrait>(
         db: &C,
         completed_event_ids: &[i64],
@@ -246,7 +401,8 @@ impl Model {
                 "UPDATE community_topic_requests ctr
                     SET status = 'archived',
                         updated_at = now()
-                  WHERE ctr.status <> 'archived'
+                  WHERE ctr.status NOT IN ('archived', 'withdrawn')
+                    AND ctr.merged_into_topic_id IS NULL
                     AND (
                       ctr.target_event_id = ANY($1::bigint[])
                       OR EXISTS (

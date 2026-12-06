@@ -32,6 +32,7 @@ use crate::{
             RenderedApprovalQr, RsvpReconfirmationAutoReleasedMail, RsvpReconfirmationRequestMail,
             SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
             SpeakerSubmissionRevisionRequestedMail, SpeakerSubmissionRevokedMail,
+            TopicRequestStatusChangedMail,
         },
     },
     models::{
@@ -757,6 +758,30 @@ fn build_preview_email(
                         feedback_closes_at,
                         feedback_window_open,
                         sponsors: Vec::new(),
+                    },
+                )
+                .map(|o| o.email)
+            }
+            EmailNotificationType::TopicRequestStatusChanged => {
+                let status_variant = variant_obj
+                    .and_then(|v| v.get("status"))
+                    .and_then(|v| v.as_str())
+                    .filter(|s| matches!(*s, "accepted_for_cfp" | "scheduled"))
+                    .unwrap_or("accepted_for_cfp");
+                let sample_topic_pid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_009c);
+                EventNotificationMailer::build_topic_request_status_changed_outbound(
+                    settings,
+                    &TopicRequestStatusChangedMail {
+                        to: to_address,
+                        recipient_name: &recipient_name,
+                        user_pid: sample_user_pid,
+                        email_pid: sample_email_pid,
+                        topic_pid: sample_topic_pid,
+                        topic_title: "Zero-Downtime Postgres Schema Migrations",
+                        status: status_variant,
+                        event_pid: Some(event_pid),
+                        event_title: Some(event_title),
+                        moderation_note: Some("High community demand — ready for CFP proposals!"),
                     },
                 )
                 .map(|o| o.email)
@@ -1683,7 +1708,8 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
         }
         EmailNotificationType::AdminFinalizeReminder
         | EmailNotificationType::EventAnnouncement
-        | EmailNotificationType::CoSpeakerInvited => Err(AppError::validation(
+        | EmailNotificationType::CoSpeakerInvited
+        | EmailNotificationType::TopicRequestStatusChanged => Err(AppError::validation(
             "email_type",
             "invalid_email_type",
             "This email type is managed automatically by the system.",

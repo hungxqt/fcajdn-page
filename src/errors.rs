@@ -333,6 +333,10 @@ pub enum AppError {
     QuestionLimitReached { limit: usize },
     /// 409 `topic_request_not_editable` (`Finding 37`).
     TopicRequestNotEditable,
+    /// 409 `topic_has_linked_submissions` (`P4-F03`).
+    TopicHasLinkedSubmissions,
+    /// 409 `topic_merge_conflict` (`P4-F03`).
+    TopicMergeConflict,
     /// 404 `oauth_provider_disabled`: Google OAuth is disabled via configuration feature flag.
     OAuthProviderDisabled,
     /// 400 `oauth_state_invalid`: Missing, expired, malformed, or already-used OAuth transaction.
@@ -627,6 +631,8 @@ impl AppError {
             | Self::CannotRevokeCurrentSession
             | Self::QuestionLimitReached { .. }
             | Self::TopicRequestNotEditable
+            | Self::TopicHasLinkedSubmissions
+            | Self::TopicMergeConflict
             | Self::OAuthIdentityAlreadyLinked
             | Self::OAuthAccountLinkRequired
             | Self::LastCredentialProtected
@@ -822,6 +828,8 @@ impl AppError {
             Self::CannotRevokeCurrentSession => "cannot_revoke_current_session",
             Self::QuestionLimitReached { .. } => "question_limit_reached",
             Self::TopicRequestNotEditable => "topic_request_not_editable",
+            Self::TopicHasLinkedSubmissions => "topic_has_linked_submissions",
+            Self::TopicMergeConflict => "topic_merge_conflict",
             Self::OAuthProviderDisabled => "oauth_provider_disabled",
             Self::OAuthStateInvalid => "oauth_state_invalid",
             Self::OAuthBrowserBindingMismatch => "oauth_binding_mismatch",
@@ -1745,6 +1753,26 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "description",
             "length",
             "Topic description must not exceed 2,000 characters.",
+        )
+    }),
+    ("23514", "ck_community_topic_requests_moderation_note", || {
+        AppError::validation(
+            "moderation_note",
+            "length",
+            "Moderation note must be between 1 and 500 characters.",
+        )
+    }),
+    ("23514", "ck_community_topic_requests_not_self_merged", || {
+        AppError::TopicMergeConflict
+    }),
+    ("23514", "ck_community_topic_requests_merged_archived", || {
+        AppError::TopicMergeConflict
+    }),
+    ("23514", "ck_community_topic_speaker_interests_note", || {
+        AppError::validation(
+            "note",
+            "length",
+            "Speaker pitch note must be between 1 and 300 characters.",
         )
     }),
     ("23514", "ck_event_reactions_kind", || {
@@ -3361,6 +3389,8 @@ mod tests {
                 | "ck_user_passkeys_nickname"
                 | "ck_community_topic_requests_title"
                 | "ck_community_topic_requests_description"
+                | "ck_community_topic_requests_moderation_note"
+                | "ck_community_topic_speaker_interests_note"
                 | "ck_event_reactions_kind"
                 | "ck_event_venue_maps_title"
                 | "ck_event_venue_maps_dims"

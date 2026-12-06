@@ -11,6 +11,7 @@ pub mod badges;
 pub mod chatops_deliveries;
 pub mod chatops_endpoints;
 pub mod community_topic_requests;
+pub mod community_topic_speaker_interests;
 pub mod community_topic_votes;
 pub mod email_delivery_events;
 pub mod email_notifications;

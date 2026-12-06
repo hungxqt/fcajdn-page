@@ -49,6 +49,7 @@ pub async fn reconcile_user_badges<C: ConnectionTrait>(
                SELECT 1
                  FROM community_topic_requests tr
                 WHERE tr.author_user_id = $1::bigint
+                  AND tr.status <> 'withdrawn'
              ) AS has_topic_request
          ),
          eligible AS (

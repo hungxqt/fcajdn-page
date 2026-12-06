@@ -247,6 +247,9 @@ const ERROR_MESSAGES: Record<string, string> = {
   event_series_not_found: 'The requested event series could not be found.',
   topic_request_not_found: 'The topic request could not be found.',
   topic_request_not_editable: 'This topic request can no longer be edited.',
+  topic_has_linked_submissions:
+    'This topic cannot be withdrawn because a speaker proposal is already linked to it.',
+  topic_merge_conflict: 'These topics cannot be merged in their current state.',
   co_speaker_already_invited: 'This person has already been invited as a co-speaker.',
   co_speaker_limit_reached: 'This submission has reached the maximum number of co-speakers.',
   co_speaker_conflict: 'That user already participates in this event under a conflicting role.',

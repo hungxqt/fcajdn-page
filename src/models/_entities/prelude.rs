@@ -9,6 +9,7 @@ pub use super::badges::Entity as Badges;
 pub use super::chatops_deliveries::Entity as ChatopsDeliveries;
 pub use super::chatops_endpoints::Entity as ChatopsEndpoints;
 pub use super::community_topic_requests::Entity as CommunityTopicRequests;
+pub use super::community_topic_speaker_interests::Entity as CommunityTopicSpeakerInterests;
 pub use super::community_topic_votes::Entity as CommunityTopicVotes;
 pub use super::email_delivery_events::Entity as EmailDeliveryEvents;
 pub use super::email_notifications::Entity as EmailNotifications;

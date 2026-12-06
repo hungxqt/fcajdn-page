@@ -71,6 +71,7 @@ const ADMIN_AUDIT_ACTIONS: ReadonlyArray<{
   { value: "event_series.created", label: "Event series created" },
   { value: "event_series.updated", label: "Event series updated" },
   { value: "topic_request.moderated", label: "Topic request moderated" },
+  { value: "topic_request.merged", label: "Topic request merged" },
   { value: "qa.moderated", label: "Q&A moderated" },
   { value: "venue_map.updated", label: "Venue map updated" },
   { value: "check_in.recorded", label: "Check-in recorded" },

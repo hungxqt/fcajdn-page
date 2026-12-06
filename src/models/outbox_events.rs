@@ -43,6 +43,8 @@ pub const SPEAKER_SUBMISSION_REVISION_REQUESTED: &str = "speaker_submission.revi
 pub const CO_SPEAKER_INVITED: &str = "co_speaker.invited";
 pub const EVENT_ANNOUNCEMENT: &str = "event.announcement";
 pub const EVENT_POST_EVENT_FOLLOWUP: &str = "event.post_event_followup";
+/// Event type for community topic request status transitions (`P4-F03`).
+pub const TOPIC_REQUEST_STATUS_CHANGED: &str = "topic_request.status_changed";
 pub const AGGREGATE_EVENT_ANNOUNCEMENT: &str = "event_announcement";
 
 /// Deduplication key for `event.announcement` outbox rows (`event_announcement:<announcement_id>`).
@@ -65,6 +67,8 @@ pub const AGGREGATE_ATTENDEE_APPLICATION: &str = "attendee_application";
 pub const AGGREGATE_SPEAKER_SUBMISSION: &str = "speaker_submission";
 /// `aggregate_type` of a co-speaker invitation row (Wave 5 Finding 31).
 pub const AGGREGATE_CO_SPEAKER: &str = "co_speaker";
+/// `aggregate_type` of a community topic request row (`P4-F03`).
+pub const AGGREGATE_TOPIC_REQUEST: &str = "topic_request";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutboxStatus {
     Pending,
@@ -736,6 +740,58 @@ RETURNING id",
     .transpose()
 }
 
+/// Deduplication key for `topic_request.status_changed` outbox rows.
+#[must_use]
+pub fn topic_request_status_changed_dedupe_key(
+    topic_id: i64,
+    to_status: &str,
+    transition_nonce: Uuid,
+) -> String {
+    format!("{TOPIC_REQUEST_STATUS_CHANGED}:{topic_id}:{to_status}:{transition_nonce}")
+}
+
+/// Insert a `topic_request.status_changed` outbox row inside the caller's transaction (`P4-F03`).
+pub async fn insert_topic_request_status_changed<C: ConnectionTrait>(
+    db: &C,
+    topic_id: i64,
+    topic_pid: Uuid,
+    from_status: &str,
+    to_status: &str,
+    target_event_id: Option<i64>,
+    moderation_note: Option<&str>,
+) -> Result<Option<i64>, DbErr> {
+    let dedupe_key = topic_request_status_changed_dedupe_key(topic_id, to_status, Uuid::new_v4());
+    db.query_one_raw(stmt(
+        r"INSERT INTO outbox_events
+       (event_type, aggregate_type, aggregate_id, dedupe_key, fanout_upper_bound, payload)
+VALUES ($1::text, $2::text, $3::bigint, $4::text,
+        (SELECT COALESCE(max(id), 0) FROM users),
+        jsonb_build_object(
+          'topic_pid', $5::text,
+          'from_status', $6::text,
+          'to_status', $7::text,
+          'target_event_id', $8::bigint,
+          'moderation_note', $9::text
+        ))
+ON CONFLICT (dedupe_key) DO NOTHING
+RETURNING id",
+        vec![
+            TOPIC_REQUEST_STATUS_CHANGED.into(),
+            AGGREGATE_TOPIC_REQUEST.into(),
+            topic_id.into(),
+            dedupe_key.into(),
+            topic_pid.to_string().into(),
+            from_status.into(),
+            to_status.into(),
+            target_event_id.into(),
+            moderation_note.into(),
+        ],
+    ))
+    .await?
+    .map(|row| row.try_get::<i64>("", "id"))
+    .transpose()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -804,6 +860,11 @@ mod tests {
         assert_eq!(
             event_post_event_followup_dedupe_key(7),
             "event.post_event_followup:7"
+        );
+        let nonce = Uuid::nil();
+        assert_eq!(
+            topic_request_status_changed_dedupe_key(15, "scheduled", nonce),
+            format!("topic_request.status_changed:15:scheduled:{nonce}")
         );
     }
 }

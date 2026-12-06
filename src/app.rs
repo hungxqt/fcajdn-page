@@ -330,6 +330,12 @@ impl Hooks for App {
         .await?;
         truncate_if_exists(
             &ctx.db,
+            "community_topic_speaker_interests",
+            crate::models::_entities::community_topic_speaker_interests::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
             "community_topic_votes",
             crate::models::_entities::community_topic_votes::Entity,
         )
@@ -527,6 +533,21 @@ impl Hooks for App {
         truncate_if_exists(&ctx.db, "user_sessions", user_sessions::Entity).await?;
         truncate_table(&ctx.db, event_banners::Entity).await?;
         truncate_table(&ctx.db, events::Entity).await?;
+        if ctx
+            .db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'community_topic_requests' AND column_name = 'merged_into_topic_id'",
+            ))
+            .await?
+            .is_some()
+        {
+            ctx.db
+                .execute_unprepared(
+                    "UPDATE community_topic_requests SET merged_into_topic_id = NULL, merged_at = NULL WHERE merged_into_topic_id IS NOT NULL",
+                )
+                .await?;
+        }
         truncate_if_exists(
             &ctx.db,
             "community_topic_requests",

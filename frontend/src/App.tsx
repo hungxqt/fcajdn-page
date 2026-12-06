@@ -290,6 +290,7 @@ const pageRoutes: RouteObject[] = [
       { path: '/series', element: <SeriesDirectoryPage /> },
       { path: '/series/:seriesId', element: <SeriesDetailPage /> },
       { path: '/topic-bank', element: <TopicBankPage /> },
+      { path: '/topic-bank/:topicId', element: <TopicBankPage /> },
       { path: '/speakers/:speakerId', element: <SpeakerPortfolioPage /> },
       { path: '/certificates/:certificateCode', element: <CertificateVerifyPage /> },
       { path: '/unsubscribe', element: <UnsubscribePage /> },

@@ -445,6 +445,18 @@ settings:
     chatops_test_ping:
       per_minute: 5
       burst: 2
+    topic_bank_create:
+      per_minute: 10
+      burst: 5
+    topic_bank_mutate:
+      per_minute: 20
+      burst: 10
+    topic_bank_vote:
+      per_minute: 30
+      burst: 15
+    topic_bank_similar:
+      per_minute: 60
+      burst: 20
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:
