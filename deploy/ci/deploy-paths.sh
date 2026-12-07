@@ -8,7 +8,7 @@
 # (Rust sources, migrations, Cargo manifests, production config, Dockerfile, SPA sources and build
 # config). Docs, tests, CI files and deploy/ scripts never trigger a deploy on their own.
 #
-# An empty or unknown base (first run, history rewritten, parameter missing) means "deploy".
+# An empty or unknown base (first run, history rewritten, state missing) means "deploy".
 set -euo pipefail
 
 base="${1:-}"

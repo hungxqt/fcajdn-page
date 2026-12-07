@@ -25,28 +25,31 @@ Use for application deploys and strictly additive migrations (for example, addin
 5. Run `doctor --environment production`.
 6. Force-recreate `worker` (1 replica), then `api` (wait `/_readiness`), then `proxy`, and run `deploy/smoke.sh`.
 
-### 1.0 Automated Release (GitHub Actions → ECR → SSM)
+### 1.0 Automated Release (GitHub Actions → Docker Hub → Self-Hosted Runner)
 
-Pushes to `main` that change backend/frontend source deploy automatically after CI passes
-(`.github/workflows/deploy.yml`). The pipeline runs the same `release.sh --no-build` on the host.
+Pushes to `main` that change backend/frontend source deploy automatically after Pull Request CI passes
+(`.github/workflows/deploy.yml`). The workflow builds and pushes `tqhung0105/fcajdn-page:<sha12>`
+on a GitHub-hosted runner, then pulls by exact `sha256` digest on the production self-hosted runner
+and runs inline Compose migration, grant hardening, `doctor`, rolling restart, readiness, and smoke
+steps directly against the existing `event-platform-prod` stack.
 For `--maintenance`, rollback (`ref = <older SHA>`) or a forced deploy, use **Actions → Deploy → Run
 workflow**. Full design: [`docs/CI_CD_PIPELINE.md`](../CI_CD_PIPELINE.md).
 
-> **Curated-registration warning.** Merging the curated-registration work into `main` starts `ci.yaml` and then, automatically, `deploy.yml`. The automatic run never passes `--maintenance`, so `deploy/release.sh` **fails closed** on a production database that already has `events` and still lacks `m20261120_123145_curated_registration_phase1` or `m20261122_141653_curated_registration_phase2_contract` (it prints `release FAILED CLOSED: non-backward-compatible migration(s) pending` before anything is stopped or migrated; the old release keeps serving traffic, only an unused image is left in ECR). The production cutover is therefore **manual**: follow section 4 below and `docs/improvements/curated-registration/release-checklist.md`.
+> **Curated-registration warning.** Merging the curated-registration work into `main` starts `ci.yaml` on the PR and then, automatically, `deploy.yml` on `main`. The automatic run sets `maintenance = false`, so `deploy.yml` **fails closed** on a production database that already has `events` and still lacks `m20261120_123145_curated_registration_phase1` or `m20261122_141653_curated_registration_phase2_contract` (it exits with `FAILED CLOSED: non-backward-compatible migration(s) pending` before anything is stopped or migrated; the old release keeps serving traffic, and only an unused image remains in Docker Hub). The production cutover is therefore **manual**: follow section 4 below and `docs/improvements/curated-registration/release-checklist.md`.
 
-### 1.1 Pre-Built Image Deploy Without Server Source (`deploy/remote-deploy.sh`)
+### 1.1 Manual Workstation Pre-Built Image Deploy (`deploy/remote-deploy.sh`)
 
-To deploy to a remote VM **without** pulling GitHub source code or compiling Rust/Node on the server:
+To deploy manually from a workstation over SSH **without** pulling GitHub source code or compiling Rust/Node on the server:
 
 ```bash
 # Option A: pass target flags directly
 ./deploy/remote-deploy.sh \
-  --host 54.255.227.0 --user ec2-user --key ./fcaj-dn.pem \
+  --host <server-host-or-ip> --user deploy --key ./your-key.pem \
   --remote-dir fcajdn-page --env-file deploy/.env.prod \
   --minio [--maintenance]
 
 # Interactive operator shell for env updates (`~/fcajdn-page/deploy/.env.prod`, mode 0600) or debugging:
-ssh -i fcaj-dn.pem ec2-user@54.255.227.0
+ssh -i your-key.pem deploy@<server-host-or-ip>
 
 # Option B: store non-secret host defaults in gitignored deploy/.env.remote.local
 cp deploy/.env.remote.example deploy/.env.remote.local
@@ -154,10 +157,10 @@ SeaORM migrations in this application are **forward-only**. Never run `db down` 
 
 ### 3.1 Code-Only Rollback or v1.5 Flag Toggle (No Incompatible Schema Change)
 For v1.5 post-cutover incidents, **first disable the affected mutation toggle (`settings.avatars.enabled: false` and/or `settings.account_verification.manual_enabled: false`) per section 2.4** rather than rolling back binaries past `m20261501`. For patch-level rollbacks **within** the same schema generation (for example v1.5.1 -> v1.5.0):
-1. Identify the previous working `event-platform:<prev_sha>` image tag.
-2. Check out the matching commit or override the image tag, then recreate `worker`, `api`, and `proxy`:
+1. Prefer **Actions → Deploy → Run workflow** with `ref = <previous good SHA>` (reuses the Docker Hub digest without overwriting `:latest`).
+2. Or manually on the host: identify the previous working `tqhung0105/fcajdn-page:<prev_sha12>` (or `event-platform:<prev_sha>`) image tag, override `IMAGE_TAG` / `APP_IMAGE`, and recreate `worker`, `scheduler`, `api`, and `proxy`:
    ```bash
-   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.local up -d --no-deps --force-recreate worker api proxy
+   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.local up -d --no-deps --force-recreate worker scheduler api proxy
    ./deploy/smoke.sh "<BASE_URL>"
    ```
 
@@ -222,7 +225,7 @@ After a successful Phase 1 wipe all three are zero. They are non-zero only when 
 Production deployment is **manual with `maintenance = true`**, after a verified backup. Do not rely on the automatic pipeline.
 
 1. **Announce** the maintenance window to users (text template in section 4.5) at least one working day in advance.
-2. **Pre-flight on the host:** confirm the image `event-platform:<sha>` for the integration merge commit exists (ECR pull or `remote-deploy.sh` transfer), confirm `deploy/.env.prod` is correct, and decide where release output will be captured (`... 2>&1 | tee deploy/backups/release-<sha>.log`; note this does not capture the `event_data_wipe` key log, see the caveat in step 4).
+2. **Pre-flight on the host:** confirm the target image (`tqhung0105/fcajdn-page:<sha12>` or `event-platform:<sha>`) for the integration merge commit is available, confirm the server Compose configuration / `deploy/.env.prod` is correct, and decide where release output will be captured (`... 2>&1 | tee deploy/backups/release-<sha>.log`; note this does not capture the `event_data_wipe` key log, see the caveat in step 4).
 3. **Maintenance on:** put the proxy in maintenance mode (or announce read-only) and stop `api` and `worker`:
    ```bash
    docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod stop -t 45 api worker
@@ -341,7 +344,7 @@ Replace the bracketed values before sending. Recipient-facing system e-mails rem
 Rollback is **restore from backup**, never a down migration.
 1. Keep `api` and `worker` stopped.
 2. Restore the verified `pre-migrate-<UTC>-<sha>.dump` (check `.sha256`) per `db-restore.md` sections 3 and 8.
-3. Redeploy the **previous** application image (`event-platform:<previous sha>`) with `ref = <previous sha>`; the curated image cannot run against the restored legacy schema.
+3. Redeploy the **previous** application image (`tqhung0105/fcajdn-page:<previous sha12>` or `event-platform:<previous sha>`) via **Actions → Deploy → Run workflow** with `ref = <previous sha>`; the curated image cannot run against the restored legacy schema.
 4. Run `db-grants` and `doctor --environment production`, start `worker`, `api`, `proxy`, run `smoke.sh` and `deploy/monitoring/queries.sql`.
 5. Do not delete the orphaned storage keys; the restored rows reference them.
 6. Fix forward on a branch, rehearse again on staging, and repeat the procedure.

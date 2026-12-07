@@ -2,7 +2,7 @@
 .SYNOPSIS
 Windows PowerShell launcher for deploy/backup-app.sh via Git Bash (avoids WSL bash Docker mismatch).
 .EXAMPLE
-.\deploy\backup-app.ps1 --remote ec2-user@54.255.227.0 --ssh-key fcaj-dn.pem --env-file deploy/.env.prod --with-sql
+.\deploy\backup-app.ps1 --remote deploy@your-server.example --ssh-key your-key.pem --env-file deploy/.env.prod --with-sql
 .\deploy\backup-app.ps1 --dev --with-sql
 #>
 $ErrorActionPreference = 'Stop'
