@@ -61,19 +61,19 @@ INSERT INTO events (
     capacity, registered_count, speaker_id, created_by, status,
     published_at, cancelled_at, cancellation_reason, completed_at, created_at, updated_at
 ) VALUES
-    (1, '20000000-0000-4000-8000-000000000001', 'Published Event E1', 'E1 description', '2026-12-10T09:00:00Z', '2026-12-10T11:00:00Z', 'UTC',
+    (1, '20000000-0000-4000-8000-000000000001', 'Published Event E1', 'E1 description', '2099-12-10T09:00:00Z', '2099-12-10T11:00:00Z', 'UTC',
      'in_person', 'Hall A', '100 Main St', NULL, 50, 1, 2, 1, 'published',
      '2026-10-01T08:00:00Z', NULL, NULL, NULL, '2026-09-20T00:00:00Z', '2026-10-01T08:00:00Z'),
     (2, '20000000-0000-4000-8000-000000000002', 'Completed Event E2', 'E2 description', '2026-09-10T09:00:00Z', '2026-09-10T11:00:00Z', 'UTC',
      'online', NULL, NULL, 'https://meet.example.test/e2', 40, 1, 3, 1, 'completed',
      '2026-09-01T08:00:00Z', NULL, NULL, '2026-09-11T08:00:00Z', '2026-08-25T00:00:00Z', '2026-09-11T08:00:00Z'),
-    (3, '20000000-0000-4000-8000-000000000003', 'Collision Event E3', 'E3 description', '2026-12-15T09:00:00Z', '2026-12-15T11:00:00Z', 'UTC',
+    (3, '20000000-0000-4000-8000-000000000003', 'Collision Event E3', 'E3 description', '2099-12-15T09:00:00Z', '2099-12-15T11:00:00Z', 'UTC',
      'hybrid', 'Room B', '200 Oak Ave', 'https://meet.example.test/e3', 30, 2, 5, 1, 'published',
      '2026-10-05T08:00:00Z', NULL, NULL, NULL, '2026-09-25T00:00:00Z', '2026-10-05T08:00:00Z'),
-    (4, '20000000-0000-4000-8000-000000000004', 'Draft Assigned E4', 'E4 description', '2026-12-20T09:00:00Z', '2026-12-20T11:00:00Z', 'UTC',
+    (4, '20000000-0000-4000-8000-000000000004', 'Draft Assigned E4', 'E4 description', '2099-12-20T09:00:00Z', '2099-12-20T11:00:00Z', 'UTC',
      'in_person', 'Hall C', '300 Pine Rd', NULL, 20, 0, 2, 1, 'draft',
      NULL, NULL, NULL, NULL, '2026-10-06T00:00:00Z', '2026-10-06T00:00:00Z'),
-    (5, '20000000-0000-4000-8000-000000000005', 'Draft Unassigned E5', 'E5 description', '2026-12-25T09:00:00Z', '2026-12-25T11:00:00Z', 'UTC',
+    (5, '20000000-0000-4000-8000-000000000005', 'Draft Unassigned E5', 'E5 description', '2099-12-25T09:00:00Z', '2099-12-25T11:00:00Z', 'UTC',
      'online', NULL, NULL, 'https://meet.example.test/e5', 25, 0, NULL, 1, 'draft',
      NULL, NULL, NULL, NULL, '2026-10-07T00:00:00Z', '2026-10-07T00:00:00Z');
 SELECT setval('events_id_seq', 5, true);
