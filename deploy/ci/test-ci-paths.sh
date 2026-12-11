@@ -26,7 +26,7 @@ all="rust=true frontend=true image=true"
 
 check "docs only"                    "$none"                                    docs/SYSTEM_DESIGN.md README.md
 check "agent notes only"             "$none"                                    .agents/HANDOFF.md
-check "deploy tooling only"          "$none"                                    deploy/ci/ec2-apply.sh deploy/release.sh
+check "deploy tooling only"          "$none"                                    deploy/ci/deploy-paths.sh deploy/release.sh
 check "deploy.yml only"              "$none"                                    .github/workflows/deploy.yml
 check "backend source"               "rust=true frontend=false image=true"      src/app.rs
 check "backend test only"            "rust=true frontend=false image=false"     tests/requests/auth.rs

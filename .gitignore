@@ -35,3 +35,5 @@ config/*.local.yaml
 *.sql.gz
 backups/
 deploy/backups/
+docker-compose.local.yml
+fcajdn-page-deploy.zip
