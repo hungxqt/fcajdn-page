@@ -4,45 +4,19 @@ import {
   useEffect,
   useRef,
   useState,
-  type MutableRefObject,
   type ReactNode,
 } from 'react';
 import {
   UNSAFE_DataRouterContext,
-  useBlocker,
   type Blocker,
-  type BlockerFunction,
 } from 'react-router-dom';
 import { Button } from '../components/ui/Button';
 import { Modal } from '../components/ui/Modal';
+import { DataRouterBlockerBridge } from './DataRouterBlockerBridge';
 
 export interface UnsavedChangesGuardOptions {
   title?: string;
   description?: string;
-}
-
-function DataRouterBlockerBridge({
-  whenRef,
-  bypassRef,
-  onBlockerChange,
-}: {
-  whenRef: MutableRefObject<boolean>;
-  bypassRef: MutableRefObject<boolean>;
-  onBlockerChange: (blocker: Blocker | null) => void;
-}) {
-  const shouldBlock = useCallback<BlockerFunction>(
-    () => !bypassRef.current && whenRef.current,
-    [bypassRef, whenRef],
-  );
-  const blocker = useBlocker(shouldBlock);
-
-  useEffect(() => {
-    onBlockerChange(blocker);
-  }, [blocker, onBlockerChange]);
-
-  useEffect(() => () => onBlockerChange(null), [onBlockerChange]);
-
-  return null;
 }
 
 /**
