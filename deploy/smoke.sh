@@ -331,10 +331,23 @@ fi
 # 12. Optional storage probe via submission_file_cleanup (when SMOKE_RUN_STORAGE_PROBE=1)
 if [ "${SMOKE_RUN_STORAGE_PROBE:-0}" = "1" ]; then
   step "storage probe (submission_file_cleanup)"
-  env_file="${SMOKE_ENV_FILE:-deploy/.env.prod.local}"
+  if [ "${SMOKE_ENV_FILE+set}" = "set" ]; then
+    env_file="$SMOKE_ENV_FILE"
+  else
+    env_file="deploy/.env.prod.local"
+  fi
   compose_file="${SMOKE_COMPOSE_FILE:-deploy/docker-compose.prod.yml}"
-  if command -v docker >/dev/null 2>&1 && [ -f "$compose_file" ] && [ -f "$env_file" ]; then
-    if probe_out="$(docker compose --profile tools -f "$compose_file" --env-file "$env_file" run --rm --no-deps api task submission_file_cleanup 2>&1)"; then
+  probe_compose_args=(--profile tools -f "$compose_file")
+  env_ok=1
+  if [ -n "$env_file" ]; then
+    if [ -f "$env_file" ]; then
+      probe_compose_args+=(--env-file "$env_file")
+    else
+      env_ok=0
+    fi
+  fi
+  if command -v docker >/dev/null 2>&1 && [ -f "$compose_file" ] && [ "$env_ok" = 1 ]; then
+    if probe_out="$(docker compose "${probe_compose_args[@]}" run --rm --no-deps api task submission_file_cleanup 2>&1)"; then
       if printf '%s\n' "$probe_out" | grep -q 'storage_probe_failed'; then
         bad "storage_probe_failed reported by submission_file_cleanup"
       elif printf '%s\n' "$probe_out" | grep -q 'storage_probe_unavailable'; then
@@ -345,7 +358,7 @@ if [ "${SMOKE_RUN_STORAGE_PROBE:-0}" = "1" ]; then
     else
       bad "submission_file_cleanup failed to execute"
     fi
-    if logo_out="$(docker compose --profile tools -f "$compose_file" --env-file "$env_file" run --rm --no-deps api task sponsor_logo_cleanup 2>&1)"; then
+    if logo_out="$(docker compose "${probe_compose_args[@]}" run --rm --no-deps api task sponsor_logo_cleanup 2>&1)"; then
       if printf '%s\n' "$logo_out" | grep -q 'storage_permission_denied'; then
         bad "storage_permission_denied reported by sponsor_logo_cleanup"
       else

@@ -7,7 +7,7 @@ Ordered, manual steps for the production cutover of the curated-registration rel
 ## Read this first: merging to `main` triggers a deploy attempt
 
 - Merging the integration PR into `main` starts `.github/workflows/deploy.yml` **automatically** (CI no longer runs again on `main`; it runs on the pull request), which builds the image and tries `deploy/release.sh --no-build` on the host **without** `--maintenance`.
-- `deploy/release.sh` keeps both `m20261120_123145_curated_registration_phase1` and `m20261122_141653_curated_registration_phase2_contract` in its `pending_non_compat` list. On a database that already has `events`, it exits with `release FAILED CLOSED` before stopping anything or migrating. The old release keeps serving; only an unused image remains in ECR. So the automatic deploy **cannot** apply the curated migrations.
+- `deploy/release.sh` (and `.github/workflows/deploy.yml`) keeps both `m20261120_123145_curated_registration_phase1` and `m20261122_141653_curated_registration_phase2_contract` in its `pending_non_compat` list. On a database that already has `events`, it fails closed before stopping anything or migrating. The old release keeps serving; only an unused image remains in Docker Hub. So the automatic deploy **cannot** apply the curated migrations.
 - The real cutover is therefore **manual**, with `maintenance = true` (Actions -> Deploy -> Run workflow, or `deploy/remote-deploy.sh --maintenance`, or `deploy/release.sh --maintenance` on the host), only after a verified backup.
 - Expect one red automatic deploy run after the merge; that is the safety net working, not an incident. Do not "fix" it by removing the ids from `release.sh`.
 
