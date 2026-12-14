@@ -545,6 +545,7 @@ async fn login_returns_csrf_cookie_and_public_user_view() {
                 "mfa_enabled_at",
                 "name",
                 "pending_email_change",
+                "personalization_enabled",
                 "profile",
                 "role",
                 "status",

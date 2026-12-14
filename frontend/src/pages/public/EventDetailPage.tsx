@@ -12,6 +12,7 @@ import { EventLiveInteractionSection } from '../../components/events/EventLiveIn
 import { EventLabPrerequisitesPreview } from '../../components/lab/EventLabPrerequisitesPreview';
 import { EventVenueMapSection } from '../../components/events/EventVenueMapSection';
 import { EventSponsorsSection } from '../../components/sponsors/EventSponsorsSection';
+import { EventVolunteerSection } from '../../components/volunteers/EventVolunteerSection';
 import { EventParticipationSidebar } from '../../components/events/EventParticipationSidebar';
 import { ProgramTab } from '../../components/events/ProgramTab';
 import { RegistrationApplicationModal } from '../../components/events/RegistrationApplicationModal';
@@ -566,6 +567,13 @@ function EventDetail({ eventId }: { eventId?: string }) {
           <section aria-labelledby="event-agenda"><h2 id="event-agenda" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Agenda</h2><ProgramTab eventId={event.id} eventStartsAt={event.starts_at} eventEndsAt={event.ends_at} program={program} agendaItems={agendaItems} loading={programLoading} error={programError} onRetry={() => void loadProgram()} onPageChange={setProgramPage} /></section>
           <section aria-labelledby="event-speakers"><h2 id="event-speakers" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Speakers</h2>{programLoading && !program ? <div className="h-24 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" /> : uniqueSpeakers.length ? <div className="grid ui-gap-4 sm:grid-cols-2">{uniqueSpeakers.map((speaker) => <SpeakerCard key={speaker.id} speaker={speaker} />)}</div> : <p className="ui-m-0 text-text-muted">The speakers will be announced soon.</p>}</section>
           <EventSponsorsSection eventId={event.id} variant="full" />
+          <EventVolunteerSection
+            eventId={event.id}
+            eventStatus={event.status}
+            eventStartsAt={event.starts_at}
+            locationPathWithSearch={eventPath}
+            isAuthenticated={Boolean(user)}
+          />
           {showKnowledgeHub ? (
             <section aria-labelledby="event-knowledge-hub" data-slot="event-knowledge-hub">
               <h2 id="event-knowledge-hub" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">

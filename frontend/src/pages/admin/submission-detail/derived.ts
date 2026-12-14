@@ -73,8 +73,15 @@ export function getSubmissionDetailDerived(
   const hasActiveFile = Boolean(submission.file && submission.file.status === 'active');
   const speakerOptIn = Boolean(submission.speaker_share_slides);
   const adminSlideApproved = Boolean(submission.admin_share_slides_approved);
+  const speakerAllowPublicSlides = Boolean(submission.speaker_allow_public_slides);
+  const adminPublicSlidesApproved = Boolean(submission.admin_public_slides_approved);
   const canApproveSlides =
     isEventPublished && hasActiveFile && !isSelfSubmission && !savingSlideApproval;
+  const canTogglePublicSlides =
+    isEventPublishedOrCompleted &&
+    !isSelfSubmission &&
+    !savingSlideApproval &&
+    (adminPublicSlidesApproved || (hasActiveFile && adminSlideApproved));
   const canClearSlot =
     isEventPublished &&
     !savingSchedule &&
@@ -91,7 +98,8 @@ export function getSubmissionDetailDerived(
     canReview, canApprove, canRequestChanges, canReject, canRevoke, canShowRevoke,
     blockedApproveLabel, blockedRequestChangesLabel, blockedRejectLabel, blockedRevokeLabel,
     hasPriorApproval, isGlobalAdmin: user?.role === 'admin',
-    hasActiveFile, speakerOptIn, adminSlideApproved, canApproveSlides, canClearSlot,
+    hasActiveFile, speakerOptIn, adminSlideApproved, speakerAllowPublicSlides,
+    adminPublicSlidesApproved, canApproveSlides, canTogglePublicSlides, canClearSlot,
   };
 }
 export type SubmissionDetailDerived = ReturnType<typeof getSubmissionDetailDerived>;

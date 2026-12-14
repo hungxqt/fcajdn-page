@@ -3,12 +3,10 @@
 //! Event management (create, update, delete, publish, cancel) is restricted to Admins
 //! and lives under `/api/v1/admin/events` (`admin_events` controller).
 
-use axum::{
-    http::{header, StatusCode},
-    response::IntoResponse,
-};
-use loco_rs::prelude::{
-    debug_handler, format, get, AppContext, Path, Response, Result, Routes, State,
+use axum::{extract::Query, http::HeaderMap};
+use loco_rs::{
+    controller::middleware::remote_ip::RemoteIP,
+    prelude::{debug_handler, format, get, AppContext, Path, Response, Result, Routes, State},
 };
 use serde::Deserialize;
 use sha2::Digest;
@@ -24,7 +22,9 @@ use crate::{
     models::{event_banners, events::Model},
     services::{
         events::{self, EventFilter, ListScope, RawEventFilter},
-        submission_files,
+        http_rate_limit::{self, RateLimitScope},
+        icalendar::compute_ics_etag,
+        recommendations, submission_files,
     },
     views::{
         common::{rfc3339, ListResponse},
@@ -170,6 +170,53 @@ async fn index(
     let (filter, page) = query.into_filter(ListScope::Public)?;
     let rows = events::list_public(&ctx, filter, &page).await?;
     format::json(summary_list(&ctx, rows).await?)
+}
+
+#[derive(Debug, Default, Deserialize, Validate)]
+#[serde(default)]
+struct EventRecommendationsQuery {
+    #[validate(range(min = 1, max = 12, message = "limit must be between 1 and 12."))]
+    limit: Option<u64>,
+    exclude_full: Option<bool>,
+}
+
+/// `GET /api/v1/events/recommendations` (`P4-F06`): deterministic personalized upcoming
+/// event recommendations (or `popular_fallback` for guests/cold-start, `opted_out` when disabled).
+#[debug_handler]
+async fn recommendations(
+    State(ctx): State<AppContext>,
+    ip: RemoteIP,
+    OptionalUser(viewer): OptionalUser,
+    ValidQuery(query): ValidQuery<EventRecommendationsQuery>,
+) -> Result<Response> {
+    if viewer.is_none() {
+        if let Some(resp) =
+            http_rate_limit::check_ip_scope(&ctx, ip, RateLimitScope::EventRecommendationsIp)
+                .await?
+        {
+            return Ok(resp);
+        }
+    }
+
+    let limit = query
+        .limit
+        .map_or(recommendations::DEFAULT_RECOMMENDATIONS_LIMIT, |n| {
+            usize::try_from(n).unwrap_or(recommendations::MAX_RECOMMENDATIONS_LIMIT)
+        });
+    let exclude_full = query.exclude_full.unwrap_or(true);
+    let payload = recommendations::list_recommended_events(
+        &ctx,
+        viewer.as_ref().map(|c| &c.user),
+        limit,
+        exclude_full,
+    )
+    .await?;
+
+    format::render()
+        .header("Cache-Control", "private, no-store")
+        .header("Vary", "Cookie")
+        .header("X-Content-Type-Options", "nosniff")
+        .json(payload)
 }
 
 /// `GET /api/v1/events/{event_id}` (API-15): event details.
@@ -334,39 +381,80 @@ async fn program_slide_download_url(
     }
 }
 
-/// `GET /api/v1/events/{event_id}/calendar.ics` (API-76): RFC 5545 iCalendar export.
+#[derive(Debug, Default, Deserialize)]
+pub struct CalendarIcsQuery {
+    pub alarm: Option<i16>,
+}
+
+/// `GET /api/v1/events/{event_id}/calendar.ics` (`API-76` + `P4-F07`): RFC 5545 iCalendar export.
 #[debug_handler]
 async fn calendar_ics(
     State(ctx): State<AppContext>,
     OptionalUser(viewer): OptionalUser,
+    headers: HeaderMap,
     Path(event_id): Path<String>,
+    Query(query): Query<CalendarIcsQuery>,
 ) -> Result<Response> {
-    let (pid, ics) =
-        events::export_calendar_ics(&ctx, viewer.as_ref().map(|c| &c.actor), &event_id).await?;
-    Ok((
-        StatusCode::OK,
-        [
-            (
-                header::CONTENT_TYPE,
-                "text/calendar; charset=utf-8".to_string(),
-            ),
-            (
-                header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"event-{pid}.ics\""),
-            ),
-            (header::CACHE_CONTROL, "private, no-store".to_string()),
-            (header::VARY, "Cookie".to_string()),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-        ],
+    let (pid, last_modified, ics) = events::export_calendar_ics_with_options(
+        &ctx,
+        viewer.as_ref().map(|c| &c.actor),
+        &event_id,
+        query.alarm,
+    )
+    .await?;
+    let etag = compute_ics_etag(&ics);
+    let disposition = format!("attachment; filename=\"event-{pid}.ics\"");
+    crate::controllers::calendar_feeds::render_ics_response(
+        &headers,
+        &crate::controllers::calendar_feeds::IcsHttpSpec {
+            etag: &etag,
+            last_modified,
+            content_disposition: &disposition,
+            cache_control: "private, no-store",
+            vary: Some("Cookie"),
+        },
         ics,
     )
-        .into_response())
+}
+
+/// `GET /api/v1/events/{event_id}/sessions/{submission_id}/calendar.ics` (`P4-F07-T05`):
+/// single scheduled talk `.ics` download.
+#[debug_handler]
+async fn session_calendar_ics(
+    State(ctx): State<AppContext>,
+    OptionalUser(viewer): OptionalUser,
+    headers: HeaderMap,
+    Path((event_id, submission_id)): Path<(String, String)>,
+    Query(query): Query<CalendarIcsQuery>,
+) -> Result<Response> {
+    let (sub_pid, last_modified, ics) = events::export_session_calendar_ics(
+        &ctx,
+        viewer.as_ref().map(|c| &c.actor),
+        &event_id,
+        &submission_id,
+        query.alarm,
+    )
+    .await?;
+    let etag = compute_ics_etag(&ics);
+    let disposition = format!("attachment; filename=\"session-{sub_pid}.ics\"");
+    crate::controllers::calendar_feeds::render_ics_response(
+        &headers,
+        &crate::controllers::calendar_feeds::IcsHttpSpec {
+            etag: &etag,
+            last_modified,
+            content_disposition: &disposition,
+            cache_control: "private, no-store",
+            vary: Some("Cookie"),
+        },
+        ics,
+    )
 }
 
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/events")
         .add("", get(index))
+        .add("/recommendations", get(recommendations))
         .add("/{event_id}", get(show))
         .add("/{event_id}/program", get(program))
         .add("/{event_id}/agenda", get(agenda))
@@ -375,4 +463,8 @@ pub fn routes() -> Routes {
             get(program_slide_download_url),
         )
         .add("/{event_id}/calendar.ics", get(calendar_ics))
+        .add(
+            "/{event_id}/sessions/{submission_id}/calendar.ics",
+            get(session_calendar_ics),
+        )
 }

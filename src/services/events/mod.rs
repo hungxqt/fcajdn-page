@@ -28,10 +28,10 @@ pub use lifecycle::{
     put_intake_questions, update, update_recap, EventRecapPatch, Guarded,
 };
 pub use queries::{
-    compute_admin_event_counts, export_calendar_ics, get_for_viewer, list_admin,
-    list_admin_with_pending_counts, list_public, load_admin_event_counts,
-    pending_application_count_for_admin, public_program, AdminEventCounts, AdminEventRow,
-    EventWithContext, PublicProgramRow, PublicProgramSharedSlide,
+    compute_admin_event_counts, export_calendar_ics, export_calendar_ics_with_options,
+    export_session_calendar_ics, get_for_viewer, list_admin, list_admin_with_pending_counts,
+    list_public, load_admin_event_counts, pending_application_count_for_admin, public_program,
+    AdminEventCounts, AdminEventRow, EventWithContext, PublicProgramRow, PublicProgramSharedSlide,
 };
 pub use validation::{EventPatch, LocationInput, NewEvent};
 

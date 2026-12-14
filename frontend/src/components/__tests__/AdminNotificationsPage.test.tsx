@@ -19,6 +19,10 @@ const ALL_NOTIFICATION_TYPES = [
   'event_reminder_24h',
   'event_announcement',
   'admin_finalize_reminder',
+  'volunteer_application_received',
+  'volunteer_assignment_reviewed',
+  'volunteer_assignment_completed',
+  'volunteer_reminder',
 ] as const;
 
 function LocationProbe() {
@@ -36,7 +40,7 @@ describe('AdminNotificationsPage (Features 1 & 3)', () => {
     clearCsrfToken();
   });
 
-  it('sends explicit status=all by default and renders readable labels for all 14 notification types', async () => {
+  it('sends explicit status=all by default and renders readable labels for all 18 admin notification types', async () => {
     const requestedUrls: string[] = [];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -58,7 +62,7 @@ describe('AdminNotificationsPage (Features 1 & 3)', () => {
               created_at: '2026-11-17T10:00:00Z',
               sent_at: index % 2 === 0 ? '2026-11-17T10:01:00Z' : null,
             })),
-            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 14 },
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: ALL_NOTIFICATION_TYPES.length },
           }),
           { status: 200 },
         );

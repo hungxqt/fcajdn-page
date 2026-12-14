@@ -1,0 +1,165 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
+import type { MemberProfileSettingsView, UserView } from '../../types/api';
+import { MemberProfileSettingsSection } from './MemberProfileSettingsSection';
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+const TEST_USER: UserView = {
+  id: '11111111-1111-4111-8111-111111111111',
+  email: 'member@example.test',
+  name: 'Alice Builder',
+  role: 'user',
+  status: 'active',
+  email_verified: true,
+  created_at: '2026-01-01T00:00:00Z',
+  email_ownership: {
+    status: 'proven',
+    verified_at: '2026-01-01T00:00:00Z',
+  },
+  verification: {
+    status: 'verified',
+    method: 'email_link',
+    verified_at: '2026-01-01T00:00:00Z',
+  },
+  pending_email_change: null,
+  avatar_version: '0',
+  avatar: null,
+  has_password: true,
+  mfa_enabled: false,
+  mfa_enabled_at: null,
+  headline: 'Serverless Architect',
+  default_speaker_bio: 'Speaker default bio',
+  github_url: 'https://github.com/alice',
+  linkedin_url: 'https://www.linkedin.com/in/alice',
+  website_url: 'https://alice.example.com',
+  technical_interests: ['aws-lambda'],
+  personalization_enabled: true,
+  profile: {
+    occupation_status: 'working',
+    school_name: null,
+    cloud_experience_band: '1_3',
+    job_title: 'Cloud Engineer',
+    company_name: 'FCAJ Labs',
+    linkedin_url: 'https://www.linkedin.com/in/alice',
+    facebook_url: null,
+    complete: true,
+    missing_fields: [],
+  },
+};
+
+const INITIAL_SETTINGS: MemberProfileSettingsView = {
+  public_profile_enabled: false,
+  public_url: `/members/${TEST_USER.id}`,
+  member_bio: null,
+  interest_tags: [],
+  expertise_tags: [],
+  visibility: {
+    show_bio_and_tags: true,
+    show_professional_info: true,
+    show_links: true,
+    show_attendance_history: true,
+    show_speaking_history: true,
+    show_certificates: true,
+    show_badges: true,
+    show_volunteering: true,
+  },
+  technical_interests: ['aws-lambda'],
+  legacy_import_suggestion: {
+    headline: 'Serverless Architect',
+    bio: 'Speaker default bio',
+    expertise: ['aws-cdk'],
+    technical_interests: ['aws-lambda'],
+  },
+};
+
+describe('MemberProfileSettingsSection', () => {
+  beforeEach(() => {
+    setCsrfToken('test-csrf-token');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    clearCsrfToken();
+    cleanup();
+  });
+
+  it('offers one-click legacy import, updates public switch + visibility toggles, and persists via PATCH', async () => {
+    let savedPayload: Record<string, unknown> | null = null;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = (init?.method || 'GET').toUpperCase();
+      if (url.endsWith('/api/v1/me/member-profile') && method === 'GET') {
+        return jsonResponse(INITIAL_SETTINGS);
+      }
+      if (url.endsWith('/api/v1/me/member-profile') && method === 'PATCH') {
+        savedPayload = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        return jsonResponse({
+          ...INITIAL_SETTINGS,
+          public_profile_enabled: true,
+          member_bio: 'Speaker default bio',
+          interest_tags: ['aws-lambda'],
+          expertise_tags: ['aws-cdk'],
+          visibility: {
+            ...INITIAL_SETTINGS.visibility,
+            show_links: false,
+          },
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    render(
+      <MemoryRouter>
+        <MemberProfileSettingsSection
+          user={TEST_USER}
+          tagSuggestions={[{ slug: 'aws-lambda', label: 'aws-lambda' }]}
+        />
+      </MemoryRouter>,
+    );
+
+    const importBtn = await screen.findByRole('button', {
+      name: /Import from Speaker Profile & Account/i,
+    });
+    fireEvent.click(importBtn);
+
+    const bioInput = screen.getByLabelText(/Member bio/i) as HTMLTextAreaElement;
+    expect(bioInput.value).toBe('Speaker default bio');
+
+    const publicSwitch = screen.getByRole('switch', {
+      name: /Make my community profile public/i,
+    });
+    fireEvent.click(publicSwitch);
+
+    const linksSwitch = screen.getByRole('switch', {
+      name: /Public developer links/i,
+    });
+    fireEvent.click(linksSwitch);
+
+    fireEvent.click(screen.getByRole('button', { name: /Save community profile/i }));
+
+    await waitFor(() => {
+      expect(savedPayload).not.toBeNull();
+    });
+    expect(savedPayload).toMatchObject({
+      public_profile_enabled: true,
+      member_bio: 'Speaker default bio',
+      interest_tags: ['aws-lambda'],
+      expertise_tags: ['aws-cdk'],
+      visibility: {
+        show_links: false,
+      },
+    });
+    expect(
+      await screen.findByText(/Community profile settings saved and published/i),
+    ).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalled();
+  });
+});

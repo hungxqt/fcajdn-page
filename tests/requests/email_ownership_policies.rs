@@ -235,6 +235,7 @@ async fn api62_api63_api64_defaults_authz_and_cache_control() {
                 "mfa_enabled_at",
                 "name",
                 "pending_email_change",
+                "personalization_enabled",
                 "profile",
                 "role",
                 "status",

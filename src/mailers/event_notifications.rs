@@ -104,6 +104,21 @@ static admin_finalize_reminder: EmbeddedTemplates = EmbeddedTemplates::new(inclu
 static post_event_followup: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
     "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/post_event_followup"
 ));
+static volunteer_application_received: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/volunteer_application_received"
+));
+static volunteer_assignment_reviewed: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/volunteer_assignment_reviewed"
+));
+static volunteer_assignment_completed: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/volunteer_assignment_completed"
+));
+static volunteer_reminder: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/volunteer_reminder"
+));
+static topic_request_status_changed: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/topic_request_status_changed"
+));
 
 pub struct EventNotificationMailer {}
 
@@ -528,6 +543,89 @@ pub struct PostEventFollowupMail<'a> {
     pub feedback_closes_at: DateTimeWithTimeZone,
     pub feedback_window_open: bool,
     pub sponsors: Vec<PostEventFollowupSponsor<'a>>,
+}
+
+/// Volunteer application receipt email (`volunteer_application_received`, `P4-F04`).
+#[derive(Debug)]
+pub struct VolunteerApplicationReceivedMail<'a> {
+    pub to: &'a str,
+    pub recipient_name: &'a str,
+    pub email_pid: Uuid,
+    pub event_pid: Uuid,
+    pub event_title: &'a str,
+    pub starts_at: DateTimeWithTimeZone,
+    pub ends_at: DateTimeWithTimeZone,
+    pub timezone: &'a str,
+    pub location_type: &'a str,
+    pub venue_name: Option<&'a str>,
+    pub venue_address: Option<&'a str>,
+    pub role_title: &'a str,
+}
+
+/// Volunteer assignment reviewed email (`volunteer_assignment_reviewed`, `P4-F04`).
+#[derive(Debug)]
+pub struct VolunteerAssignmentReviewedMail<'a> {
+    pub to: &'a str,
+    pub recipient_name: &'a str,
+    pub email_pid: Uuid,
+    pub event_pid: Uuid,
+    pub event_title: &'a str,
+    pub starts_at: DateTimeWithTimeZone,
+    pub ends_at: DateTimeWithTimeZone,
+    pub timezone: &'a str,
+    pub location_type: &'a str,
+    pub venue_name: Option<&'a str>,
+    pub venue_address: Option<&'a str>,
+    pub role_title: &'a str,
+    pub decision: crate::models::event_volunteer_assignments::VolunteerReviewDecision,
+    pub briefing_note: Option<&'a str>,
+}
+
+/// Volunteer shift completion thank-you email (`volunteer_assignment_completed`, `P4-F04`).
+#[derive(Debug)]
+pub struct VolunteerAssignmentCompletedMail<'a> {
+    pub to: &'a str,
+    pub recipient_name: &'a str,
+    pub user_pid: Uuid,
+    pub email_pid: Uuid,
+    pub event_title: &'a str,
+    pub role_title: &'a str,
+}
+
+/// Volunteer 24h pre-event reminder email (`volunteer_reminder`, `P4-F04`).
+#[derive(Debug)]
+pub struct VolunteerReminderMail<'a> {
+    pub to: &'a str,
+    pub recipient_name: &'a str,
+    pub user_pid: Uuid,
+    pub email_pid: Uuid,
+    pub event_pid: Uuid,
+    pub event_title: &'a str,
+    pub starts_at: DateTimeWithTimeZone,
+    pub ends_at: DateTimeWithTimeZone,
+    pub timezone: &'a str,
+    pub location_type: &'a str,
+    pub venue_name: Option<&'a str>,
+    pub venue_address: Option<&'a str>,
+    pub role_title: &'a str,
+    pub briefing_note: Option<&'a str>,
+}
+
+/// Community topic status-change notification (`topic_request_status_changed`, `P4-F03`), sent
+/// when a topic moves to `accepted_for_cfp` or `scheduled`. Never includes unpublished draft event
+/// titles or `online_url`.
+#[derive(Debug)]
+pub struct TopicRequestStatusChangedMail<'a> {
+    pub to: &'a str,
+    pub recipient_name: &'a str,
+    pub user_pid: Uuid,
+    pub email_pid: Uuid,
+    pub topic_pid: Uuid,
+    pub topic_title: &'a str,
+    pub status: &'a str,
+    pub event_pid: Option<Uuid>,
+    pub event_title: Option<&'a str>,
+    pub moderation_note: Option<&'a str>,
 }
 
 /// Transactional organizer announcement broadcast (`event_announcement`, Wave 3 Finding 15).
@@ -1586,6 +1684,262 @@ impl EventNotificationMailer {
             inline_resources: Vec::new(),
         })
     }
+
+    /// Render the transactional `volunteer_application_received` email (`P4-F04`).
+    pub fn build_volunteer_application_received(
+        settings: &AppSettings,
+        input: &VolunteerApplicationReceivedMail<'_>,
+    ) -> Result<Email, AppError> {
+        let frontend = settings.frontend_url.trim_end_matches('/');
+        let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
+        context.insert("recipient_name", input.recipient_name);
+        context.insert("role_title", input.role_title);
+        context.insert(
+            "event",
+            &event_context(&EventDetails {
+                title: input.event_title,
+                starts_at: input.starts_at,
+                ends_at: input.ends_at,
+                timezone: input.timezone,
+                location_type: input.location_type,
+                venue_name: input.venue_name,
+                venue_address: input.venue_address,
+            })?,
+        );
+        context.insert(
+            "volunteer_url",
+            &format!("{frontend}/me/events/{}", input.event_pid),
+        );
+        render_from_dir(
+            settings,
+            &volunteer_application_received,
+            &context,
+            input.to,
+            input.email_pid,
+        )
+    }
+
+    /// Render the transactional `volunteer_assignment_reviewed` email (`P4-F04`).
+    pub fn build_volunteer_assignment_reviewed(
+        settings: &AppSettings,
+        input: &VolunteerAssignmentReviewedMail<'_>,
+    ) -> Result<Email, AppError> {
+        let frontend = settings.frontend_url.trim_end_matches('/');
+        let approved = matches!(
+            input.decision,
+            crate::models::event_volunteer_assignments::VolunteerReviewDecision::Approve
+        );
+        let note = input.briefing_note.filter(|s| !s.trim().is_empty());
+        let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
+        context.insert("recipient_name", input.recipient_name);
+        context.insert("role_title", input.role_title);
+        context.insert("approved", &approved);
+        context.insert("briefing_note", &note);
+        context.insert(
+            "event",
+            &event_context(&EventDetails {
+                title: input.event_title,
+                starts_at: input.starts_at,
+                ends_at: input.ends_at,
+                timezone: input.timezone,
+                location_type: input.location_type,
+                venue_name: input.venue_name,
+                venue_address: input.venue_address,
+            })?,
+        );
+        context.insert(
+            "volunteer_url",
+            &format!("{frontend}/me/events/{}", input.event_pid),
+        );
+        render_from_dir(
+            settings,
+            &volunteer_assignment_reviewed,
+            &context,
+            input.to,
+            input.email_pid,
+        )
+    }
+
+    /// Render `volunteer_assignment_completed` email + RFC 8058 unsubscribe headers (`P4-F04`).
+    pub fn build_volunteer_assignment_completed_outbound(
+        settings: &AppSettings,
+        input: &VolunteerAssignmentCompletedMail<'_>,
+    ) -> Result<OutboundEmail, AppError> {
+        let frontend = settings.frontend_url.trim_end_matches('/');
+        let token = unsubscribe_tokens::issue(
+            settings.notifications.unsubscribe_token_secret.expose(),
+            input.user_pid,
+            crate::models::notification_preferences::NotificationType::VolunteerUpdates.as_str(),
+        );
+        let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
+        context.insert("recipient_name", input.recipient_name);
+        context.insert("role_title", input.role_title);
+        context.insert("event", &json!({ "title": input.event_title }));
+        context.insert("badges_url", &format!("{frontend}/me/engagement"));
+        context.insert(
+            "unsubscribe_url",
+            &format!("{frontend}/unsubscribe?token={token}"),
+        );
+        let email = render_from_dir(
+            settings,
+            &volunteer_assignment_completed,
+            &context,
+            input.to,
+            input.email_pid,
+        )?;
+        Ok(OutboundEmail {
+            email,
+            extra_headers: ExtraMailHeaders {
+                list_unsubscribe: Some(format!(
+                    "<{frontend}/api/v1/notification-preferences/unsubscribe-one-click?token={token}>"
+                )),
+                list_unsubscribe_post: Some("List-Unsubscribe=One-Click".to_string()),
+            },
+            inline_resources: Vec::new(),
+        })
+    }
+
+    /// Render `volunteer_reminder` email + RFC 8058 unsubscribe headers (`P4-F04`).
+    pub fn build_volunteer_reminder_outbound(
+        settings: &AppSettings,
+        input: &VolunteerReminderMail<'_>,
+    ) -> Result<OutboundEmail, AppError> {
+        let frontend = settings.frontend_url.trim_end_matches('/');
+        let token = unsubscribe_tokens::issue(
+            settings.notifications.unsubscribe_token_secret.expose(),
+            input.user_pid,
+            crate::models::notification_preferences::NotificationType::VolunteerUpdates.as_str(),
+        );
+        let note = input.briefing_note.filter(|s| !s.trim().is_empty());
+        let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
+        context.insert("recipient_name", input.recipient_name);
+        context.insert("role_title", input.role_title);
+        context.insert("briefing_note", &note);
+        context.insert(
+            "event",
+            &event_context(&EventDetails {
+                title: input.event_title,
+                starts_at: input.starts_at,
+                ends_at: input.ends_at,
+                timezone: input.timezone,
+                location_type: input.location_type,
+                venue_name: input.venue_name,
+                venue_address: input.venue_address,
+            })?,
+        );
+        context.insert(
+            "volunteer_url",
+            &format!("{frontend}/me/events/{}", input.event_pid),
+        );
+        context.insert(
+            "unsubscribe_url",
+            &format!("{frontend}/unsubscribe?token={token}"),
+        );
+        let email = render_from_dir(
+            settings,
+            &volunteer_reminder,
+            &context,
+            input.to,
+            input.email_pid,
+        )?;
+        Ok(OutboundEmail {
+            email,
+            extra_headers: ExtraMailHeaders {
+                list_unsubscribe: Some(format!(
+                    "<{frontend}/api/v1/notification-preferences/unsubscribe-one-click?token={token}>"
+                )),
+                list_unsubscribe_post: Some("List-Unsubscribe=One-Click".to_string()),
+            },
+            inline_resources: Vec::new(),
+        })
+    }
+
+    /// Render the `topic_request_status_changed` email along with RFC 8058 one-click unsubscribe headers.
+    ///
+    /// # Errors
+    /// `AppError::Internal` when template rendering fails.
+    pub fn build_topic_request_status_changed_outbound(
+        settings: &AppSettings,
+        input: &TopicRequestStatusChangedMail<'_>,
+    ) -> Result<OutboundEmail, AppError> {
+        let frontend = settings.frontend_url.trim_end_matches('/');
+        let token = unsubscribe_tokens::issue(
+            settings.notifications.unsubscribe_token_secret.expose(),
+            input.user_pid,
+            crate::models::email_notifications::TYPE_TOPIC_REQUEST_STATUS_CHANGED,
+        );
+        let status_label = match input.status {
+            "accepted_for_cfp" => "Accepted for CFP",
+            "scheduled" => "Scheduled for an Event",
+            other => other,
+        };
+        let topic_url = format!("{frontend}/topic-bank/{}", input.topic_pid);
+        let event_url = input
+            .event_pid
+            .map(|pid| format!("{frontend}/events/{pid}"));
+        let (primary_cta_label, primary_cta_url) = match (input.status, input.event_pid) {
+            ("accepted_for_cfp", Some(pid)) => (
+                "Propose a talk for this topic",
+                format!(
+                    "{frontend}/events/{pid}/apply?topic_request_id={}",
+                    input.topic_pid
+                ),
+            ),
+            (_, Some(_)) => (
+                "View linked event",
+                event_url.clone().unwrap_or_else(|| topic_url.clone()),
+            ),
+            _ => ("View topic in Topic Bank", topic_url.clone()),
+        };
+
+        let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
+        context.insert("recipient_name", input.recipient_name);
+        context.insert("topic_title", input.topic_title);
+        context.insert("status_label", status_label);
+        context.insert("event_title", &input.event_title);
+        context.insert("event_url", &event_url);
+        context.insert(
+            "moderation_note",
+            &input
+                .moderation_note
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+        );
+        context.insert("topic_url", &topic_url);
+        context.insert("primary_cta_label", primary_cta_label);
+        context.insert("primary_cta_url", &primary_cta_url);
+        context.insert(
+            "preferences_url",
+            &format!("{frontend}/settings/notifications"),
+        );
+        context.insert(
+            "unsubscribe_url",
+            &format!("{frontend}/unsubscribe?token={token}"),
+        );
+
+        let email = render_from_dir(
+            settings,
+            &topic_request_status_changed,
+            &context,
+            input.to,
+            input.email_pid,
+        )?;
+        Ok(OutboundEmail {
+            email,
+            extra_headers: ExtraMailHeaders {
+                list_unsubscribe: Some(format!(
+                    "<{frontend}/api/v1/notification-preferences/unsubscribe-one-click?token={token}>"
+                )),
+                list_unsubscribe_post: Some("List-Unsubscribe=One-Click".to_string()),
+            },
+            inline_resources: Vec::new(),
+        })
+    }
 }
 
 fn render_from_dir(
@@ -1971,6 +2325,7 @@ mod tests {
             google_oauth: Default::default(),
             step_up: Default::default(),
             chatops: Default::default(),
+            community_impact: Default::default(),
         }
     }
 
@@ -3711,5 +4066,211 @@ mod tests {
             .email
             .text
             .contains("Thank you to our event sponsors"));
+    }
+
+    #[test]
+    fn volunteer_mails_escape_html_and_respect_unsubscribe_headers() {
+        let s = settings();
+        let email_pid = Uuid::new_v4();
+        let event_pid = Uuid::new_v4();
+        let user_pid = Uuid::new_v4();
+
+        let received = EventNotificationMailer::build_volunteer_application_received(
+            &s,
+            &VolunteerApplicationReceivedMail {
+                to: "vol@example.test",
+                recipient_name: "An <Volunteer>",
+                email_pid,
+                event_pid,
+                event_title: "AWS Community Day <2026> & Summit",
+                starts_at: starts(),
+                ends_at: ends(),
+                timezone: "Asia/Ho_Chi_Minh",
+                location_type: "in_person",
+                venue_name: Some("Main Hall"),
+                venue_address: Some("100 Le Loi"),
+                role_title: "Registration <Lead> & Check-In",
+            },
+        )
+        .expect("build volunteer_application_received");
+        assert!(received.html.contains("An &lt;Volunteer&gt;"));
+        assert!(received
+            .html
+            .contains("Registration &lt;Lead&gt; &amp; Check-In"));
+        assert!(!received.html.contains("<Volunteer>"));
+        assert!(received.text.contains(&format!("/me/events/{event_pid}")));
+
+        let reviewed = EventNotificationMailer::build_volunteer_assignment_reviewed(
+            &s,
+            &VolunteerAssignmentReviewedMail {
+                to: "vol@example.test",
+                recipient_name: "An",
+                email_pid,
+                event_pid,
+                event_title: "AWS Community Day",
+                starts_at: starts(),
+                ends_at: ends(),
+                timezone: "Asia/Ho_Chi_Minh",
+                location_type: "in_person",
+                venue_name: Some("Main Hall"),
+                venue_address: Some("100 Le Loi"),
+                role_title: "Stage Coordinator",
+                decision:
+                    crate::models::event_volunteer_assignments::VolunteerReviewDecision::Approve,
+                briefing_note: Some("Arrive 30m early & check <script>alert(1)</script>"),
+            },
+        )
+        .expect("build volunteer_assignment_reviewed");
+        assert!(reviewed
+            .html
+            .contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(!reviewed.html.contains("<script>alert(1)</script>"));
+        assert!(reviewed.text.contains("Stage Coordinator"));
+
+        let completed = EventNotificationMailer::build_volunteer_assignment_completed_outbound(
+            &s,
+            &VolunteerAssignmentCompletedMail {
+                to: "vol@example.test",
+                recipient_name: "An",
+                user_pid,
+                email_pid,
+                event_title: "AWS Community Day",
+                role_title: "Stage & <Mic> Runner",
+            },
+        )
+        .expect("build volunteer_assignment_completed");
+        assert!(completed
+            .email
+            .html
+            .contains("Stage &amp; &lt;Mic&gt; Runner"));
+        let unsub_completed = completed
+            .extra_headers
+            .list_unsubscribe
+            .as_deref()
+            .expect("completed email List-Unsubscribe");
+        assert_eq!(
+            completed.extra_headers.list_unsubscribe_post.as_deref(),
+            Some("List-Unsubscribe=One-Click")
+        );
+        let tok_c = unsub_completed
+            .split("token=")
+            .nth(1)
+            .and_then(|r| r.strip_suffix('>'))
+            .expect("token param");
+        let (uid_c, type_c) = crate::services::unsubscribe_tokens::verify(
+            s.notifications.unsubscribe_token_secret.expose(),
+            tok_c,
+        )
+        .expect("verify completed unsubscribe token");
+        assert_eq!(uid_c, user_pid);
+        assert_eq!(type_c, "volunteer_updates");
+
+        let reminder = EventNotificationMailer::build_volunteer_reminder_outbound(
+            &s,
+            &VolunteerReminderMail {
+                to: "vol@example.test",
+                recipient_name: "An",
+                user_pid,
+                email_pid,
+                event_pid,
+                event_title: "AWS Community Day",
+                starts_at: starts(),
+                ends_at: ends(),
+                timezone: "Asia/Ho_Chi_Minh",
+                location_type: "in_person",
+                venue_name: Some("Main Hall"),
+                venue_address: Some("100 Le Loi"),
+                role_title: "Stage Coordinator",
+                briefing_note: Some("Gate <B> check-in"),
+            },
+        )
+        .expect("build volunteer_reminder");
+        assert!(reminder.email.html.contains("Gate &lt;B&gt; check-in"));
+        let unsub_rem = reminder
+            .extra_headers
+            .list_unsubscribe
+            .as_deref()
+            .expect("reminder List-Unsubscribe");
+        assert!(unsub_rem.contains("token="));
+    }
+
+    #[test]
+    fn topic_request_status_changed_renders_escaped_and_sets_unsubscribe_headers() {
+        let s = settings();
+        let user_pid = Uuid::new_v4();
+        let email_pid = Uuid::new_v4();
+        let topic_pid = Uuid::new_v4();
+        let event_pid = Uuid::new_v4();
+
+        let with_event = EventNotificationMailer::build_topic_request_status_changed_outbound(
+            &s,
+            &TopicRequestStatusChangedMail {
+                to: "topic@example.test",
+                recipient_name: "Linh <script>",
+                user_pid,
+                email_pid,
+                topic_pid,
+                topic_title: "Bedrock Agents & Eval",
+                status: "accepted_for_cfp",
+                event_pid: Some(event_pid),
+                event_title: Some("GenAI Meetup <Q4>"),
+                moderation_note: Some("Great fit for <track 2>"),
+            },
+        )
+        .expect("build topic update mail with linked event");
+
+        assert!(with_event
+            .email
+            .subject
+            .contains("Bedrock Agents & Eval (Accepted for CFP)"));
+        assert!(with_event.email.html.contains("Linh &lt;script&gt;"));
+        assert!(with_event.email.html.contains("GenAI Meetup &lt;Q4&gt;"));
+        assert!(with_event
+            .email
+            .html
+            .contains("Great fit for &lt;track 2&gt;"));
+        assert!(!with_event.email.html.contains("<script>"));
+        assert!(with_event.email.text.contains(&format!(
+            "/events/{event_pid}/apply?topic_request_id={topic_pid}"
+        )));
+        assert!(with_event
+            .extra_headers
+            .list_unsubscribe
+            .as_deref()
+            .is_some_and(
+                |v| v.contains("/api/v1/notification-preferences/unsubscribe-one-click?token=")
+            ));
+        assert_eq!(
+            with_event.extra_headers.list_unsubscribe_post.as_deref(),
+            Some("List-Unsubscribe=One-Click")
+        );
+
+        let without_event = EventNotificationMailer::build_topic_request_status_changed_outbound(
+            &s,
+            &TopicRequestStatusChangedMail {
+                to: "topic@example.test",
+                recipient_name: "Linh",
+                user_pid,
+                email_pid,
+                topic_pid,
+                topic_title: "Bedrock Agents & Eval",
+                status: "scheduled",
+                event_pid: None,
+                event_title: None,
+                moderation_note: None,
+            },
+        )
+        .expect("build topic update mail without linked event");
+
+        assert!(without_event
+            .email
+            .subject
+            .contains("(Scheduled for an Event)"));
+        assert!(without_event
+            .email
+            .text
+            .contains(&format!("/topic-bank/{topic_pid}")));
+        assert!(!without_event.email.html.contains("Linked event:"));
+        assert!(!without_event.email.html.contains("Organizer note:"));
     }
 }

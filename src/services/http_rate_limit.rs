@@ -51,6 +51,8 @@ pub enum RateLimitScope {
     CheckInInvalid,
     LiveReaction,
     CalendarFeedIp,
+    PublicCalendarFeedIp,
+    PublicMemberProfileIp,
     CalendarFeedRotate,
     OauthStartIp,
     OauthCallbackIp,
@@ -74,6 +76,16 @@ pub enum RateLimitScope {
     BadgeExport,
     ChatopsMutation,
     ChatopsTestPing,
+    VolunteerApply,
+    TopicBankCreate,
+    TopicBankMutate,
+    TopicBankVote,
+    TopicBankSimilar,
+    PublicSlideDownloadIp,
+    ResourceTrackIp,
+    ResourceReport,
+    PublicImpactIp,
+    EventRecommendationsIp,
 }
 
 impl RateLimitScope {
@@ -121,6 +133,18 @@ impl RateLimitScope {
             Self::BadgeExport => "badge_export",
             Self::ChatopsMutation => "chatops_mutation",
             Self::ChatopsTestPing => "chatops_test_ping",
+            Self::VolunteerApply => "volunteer_apply",
+            Self::TopicBankCreate => "topic_bank_create",
+            Self::TopicBankMutate => "topic_bank_mutate",
+            Self::TopicBankVote => "topic_bank_vote",
+            Self::TopicBankSimilar => "topic_bank_similar",
+            Self::PublicSlideDownloadIp => "public_slide_download_ip",
+            Self::ResourceTrackIp => "resource_track_ip",
+            Self::ResourceReport => "resource_report",
+            Self::PublicCalendarFeedIp => "public_calendar_feed_ip",
+            Self::PublicMemberProfileIp => "public_member_profile_ip",
+            Self::PublicImpactIp => "public_impact_ip",
+            Self::EventRecommendationsIp => "event_recommendations_ip",
         }
     }
 
@@ -167,6 +191,18 @@ impl RateLimitScope {
             Self::BadgeExport => settings.badge_export,
             Self::ChatopsMutation => settings.chatops_mutation,
             Self::ChatopsTestPing => settings.chatops_test_ping,
+            Self::VolunteerApply => settings.volunteer_apply,
+            Self::TopicBankCreate => settings.topic_bank_create,
+            Self::TopicBankMutate => settings.topic_bank_mutate,
+            Self::TopicBankVote => settings.topic_bank_vote,
+            Self::TopicBankSimilar => settings.topic_bank_similar,
+            Self::PublicSlideDownloadIp => settings.public_slide_download_ip,
+            Self::ResourceTrackIp => settings.resource_track_ip,
+            Self::ResourceReport => settings.resource_report,
+            Self::PublicCalendarFeedIp => settings.public_calendar_feed_ip,
+            Self::PublicMemberProfileIp => settings.public_member_profile_ip,
+            Self::PublicImpactIp => settings.public_impact_ip,
+            Self::EventRecommendationsIp => settings.event_recommendations_ip,
         }
     }
 }

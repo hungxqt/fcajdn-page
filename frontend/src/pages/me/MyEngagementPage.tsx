@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   Award,
+  Ban,
   Calendar,
+  CalendarPlus,
+  ExternalLink,
   Check,
   Copy,
   Mic,
@@ -12,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { CalendarSubscribeDialog } from '../../components/calendar/CalendarSubscribeDialog';
 import { AccountFrame } from '../../components/me/AccountFrame';
 import {
   MyCertificatesPanel,
@@ -24,6 +28,7 @@ import { Button } from '../../components/ui/Button';
 import { Badge, Card } from '../../components/ui/Card';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { LoadingState } from '../../components/ui/Feedback';
+import { SelectField } from '../../components/ui/FormFields';
 import { useAuth } from '../../context/AuthContext';
 import {
   acceptCoSpeakerInvitation,
@@ -33,15 +38,24 @@ import {
   listMyCertificates,
   listMyCoSpeakerInvitations,
   listMyRecaps,
+  revokeMyCalendarFeed,
   rotateMyCalendarFeed,
+  updateMyCalendarFeedPreferences,
 } from '../../lib/api';
+import {
+  CALENDAR_REMINDER_OPTIONS,
+  parseReminderMinutes,
+  type CalendarReminderMinutes,
+} from '../../lib/calendarSubscribe';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
+import { getMyMemberProfile } from '../../lib/membersApi';
 import type { ShareCardPayload } from '../../lib/shareCards';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { analyzeUploadedRehearsalAudio, type RehearsalAnalysisResult } from '../../lib/wasmAudio';
 import type {
   CertificateOwnerView,
+  MemberProfileSettingsView,
   MyCalendarFeedView,
   MyCoSpeakerInvitationView,
   MyEventRecapSummaryView,
@@ -73,7 +87,13 @@ export function MyEngagementPage() {
   const [busyInviteId, setBusyInviteId] = useState<string | null>(null);
   const [rotateConfirmOpen, setRotateConfirmOpen] = useState(false);
   const [rotatingFeed, setRotatingFeed] = useState(false);
-  const [copiedFeed, setCopiedFeed] = useState(false);
+  const [revokeConfirmOpen, setRevokeConfirmOpen] = useState(false);
+  const [revokingFeed, setRevokingFeed] = useState(false);
+  const [savingPrefs, setSavingPrefs] = useState(false);
+  const [subscribeDialogOpen, setSubscribeDialogOpen] = useState(false);
+  const [copyStatus, setCopyStatus] = useState('');
+  const copyTimerRef = useRef<number | null>(null);
+  const copyRepeatRef = useRef(0);
 
   const [certificates, setCertificates] = useState<CertificateOwnerView[]>([]);
   const [certMeta, setCertMeta] = useState<PageMeta | null>(null);
@@ -89,6 +109,7 @@ export function MyEngagementPage() {
   const [recapsError, setRecapsError] = useState<string | null>(null);
 
   const [sharePayload, setSharePayload] = useState<ShareCardPayload | null>(null);
+  const [memberProfile, setMemberProfile] = useState<MemberProfileSettingsView | null>(null);
 
   const [audioBusy, setAudioBusy] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
@@ -198,6 +219,20 @@ export function MyEngagementPage() {
     return () => controller.abort();
   }, [loadRecaps]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    void getMyMemberProfile({ signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted && typeof res?.public_profile_enabled === 'boolean') {
+          setMemberProfile(res);
+        }
+      })
+      .catch(() => {
+        // Optional community profile summary card degrades cleanly if unavailable.
+      });
+    return () => controller.abort();
+  }, []);
+
   const milestones = useMemo<DerivedMilestone[]>(() => {
     const badgeMap = new Map(badges.map((b) => [b.slug, b]));
     const firstCheckIn = badgeMap.get('first-check-in');
@@ -295,13 +330,65 @@ export function MyEngagementPage() {
     }
   };
 
+  const handleRevokeFeed = async () => {
+    if (revokingFeed) return;
+    setRevokingFeed(true);
+    setError(null);
+    try {
+      const next = await revokeMyCalendarFeed();
+      setFeed(next);
+      setRevokeConfirmOpen(false);
+      setSubscribeDialogOpen(false);
+      setActionMsg('Personal calendar feed URL revoked. Generate a new URL anytime to re-subscribe.');
+    } catch (err) {
+      setError(getFriendlyErrorMessage(err));
+    } finally {
+      setRevokingFeed(false);
+    }
+  };
+
+  const handleUpdateFeedPrefs = async (patch: {
+    include_volunteer_shifts?: boolean;
+    reminder_minutes?: CalendarReminderMinutes;
+  }) => {
+    if (savingPrefs) return;
+    setSavingPrefs(true);
+    setError(null);
+    try {
+      const next = await updateMyCalendarFeedPreferences(patch);
+      setFeed(next);
+      setActionMsg('Calendar feed preferences updated.');
+    } catch (err) {
+      setError(getFriendlyErrorMessage(err));
+    } finally {
+      setSavingPrefs(false);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleCopyUrl = async (raw: string) => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
     try {
       await navigator.clipboard.writeText(raw);
-      setCopiedFeed(true);
-      window.setTimeout(() => setCopiedFeed(false), 2000);
+      copyRepeatRef.current += 1;
+      const suffix = copyRepeatRef.current % 2 === 1 ? '\u00A0' : '';
+      setCopyStatus(`Copied feed URL.${suffix}`);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopyStatus('');
+        copyTimerRef.current = null;
+      }, 2500);
     } catch {
-      setError('Copy failed. Select and copy the URL manually.');
+      setCopyStatus('Copy failed. Select and copy the URL manually.');
     }
   };
 
@@ -422,6 +509,42 @@ export function MyEngagementPage() {
               onRetry={() => void loadRecaps()}
             />
 
+            {/* Community Membership Profile Summary (`P4-F01`) */}
+            {user ? (
+              <Card data-slot="my-member-profile-summary">
+                <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
+                  <div>
+                    <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2 mb-1">
+                      <h2 className="section-title ui-m-0">Community member profile</h2>
+                      <Badge tone={memberProfile?.public_profile_enabled ? 'ink' : 'neutral'}>
+                        {memberProfile?.public_profile_enabled ? 'Public' : 'Private'}
+                      </Badge>
+                    </div>
+                    <p className="ui-m-0 text-sm text-text-muted">
+                      {memberProfile?.public_profile_enabled
+                        ? 'Your opt-in community profile showcases your chosen talks, badges, and certificates.'
+                        : 'Your profile is private by default. Preview it safely or enable public sharing in Account settings.'}
+                    </p>
+                  </div>
+                  <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+                    <Button asChild variant="secondary" size="sm">
+                      <Link to={memberProfile?.public_url || `/members/${user.id}`}>
+                        <ExternalLink size={14} aria-hidden="true" />
+                        <span>
+                          {memberProfile?.public_profile_enabled
+                            ? 'View public profile'
+                            : 'Preview profile'}
+                        </span>
+                      </Link>
+                    </Button>
+                    <Button asChild variant="outline" size="sm">
+                      <Link to="/me/account/profile#member-profile">Configure settings</Link>
+                    </Button>
+                  </div>
+                </div>
+              </Card>
+            ) : null}
+
             {/* Derived Community Milestones */}
             <Card data-slot="my-milestones-panel">
               <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 mb-4">
@@ -472,7 +595,10 @@ export function MyEngagementPage() {
                               recipientName: user?.name ?? null,
                               achievedAt: ms.achievedAt,
                               subtitle: ms.subtitle,
-                              profileUrl: '/me/engagement',
+                              profileUrl:
+                                memberProfile?.public_profile_enabled && user
+                                  ? `/members/${user.id}`
+                                  : '/me/engagement',
                             })
                           }
                         >
@@ -527,7 +653,10 @@ export function MyEngagementPage() {
                               iconKey: badge.icon_key,
                               recipientName: user?.name ?? null,
                               awardedAt: badge.awarded_at,
-                              profileUrl: '/me/engagement',
+                              profileUrl:
+                                memberProfile?.public_profile_enabled && user
+                                  ? `/members/${user.id}`
+                                  : '/me/engagement',
                             })
                           }
                         >
@@ -608,45 +737,122 @@ export function MyEngagementPage() {
               )}
             </Card>
 
-            {/* Personal subscribable .ics calendar feed (F36) */}
+            {/* Personal subscribable .ics calendar feed (F36 + P4-F07) */}
             <Card>
               <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-3">
                 <div>
-                  <h2 className="section-title mb-1 flex items-center gap-2">
-                    <Calendar className="size-5" aria-hidden="true" />
-                    Personal .ics calendar subscription
-                  </h2>
+                  <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2 mb-1">
+                    <h2 className="section-title ui-m-0 flex items-center gap-2">
+                      <Calendar className="size-5" aria-hidden="true" />
+                      Personal .ics calendar subscription
+                    </h2>
+                    <Badge tone={feed?.has_token ? 'ink' : 'neutral'}>
+                      {feed?.has_token ? 'Active' : feed?.revoked_at ? 'Revoked' : 'Not generated'}
+                    </Badge>
+                  </div>
                   <p className="text-sm text-text-muted ui-m-0">
-                    Subscribe in Apple Calendar, Google Calendar, or Outlook to keep your confirmed events synced automatically.
+                    Subscribe in Apple Calendar, Google Calendar, or Outlook to keep your confirmed events and volunteer shifts synced automatically.
                   </p>
                 </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  loading={rotatingFeed}
-                  onClick={() => (feed?.has_token ? setRotateConfirmOpen(true) : void handleRotateFeed())}
-                >
-                  <RefreshCw className="size-ext-16" aria-hidden="true" />
-                  {feed?.has_token ? 'Rotate private URL' : 'Generate private URL'}
-                </Button>
-              </div>
-              {feed?.feed_url ? (
-                <div className="mt-4 ui-flex ui-flex-wrap ui-items-center ui-gap-2 rounded-md border border-border-hairline bg-surface-muted p-3">
-                  <code className="min-w-0 flex-1 break-all text-xs font-mono">{feed.feed_url}</code>
-                  <Button type="button" size="sm" variant="secondary" onClick={() => void handleCopyUrl(feed.feed_url!)}>
-                    <Copy className="size-ext-16" aria-hidden="true" />
-                    {copiedFeed ? 'Copied' : 'Copy URL'}
+                <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    loading={rotatingFeed}
+                    onClick={() => (feed?.has_token ? setRotateConfirmOpen(true) : void handleRotateFeed())}
+                  >
+                    <RefreshCw className="size-ext-16" aria-hidden="true" />
+                    {feed?.has_token ? 'Rotate private URL' : 'Generate private URL'}
                   </Button>
+                  {feed?.has_token ? (
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      loading={revokingFeed}
+                      onClick={() => setRevokeConfirmOpen(true)}
+                    >
+                      <Ban className="size-ext-16" aria-hidden="true" />
+                      Revoke URL
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setSubscribeDialogOpen(true)}
+                  >
+                    <CalendarPlus className="size-ext-16" aria-hidden="true" />
+                    {feed?.feed_url ? 'Subscribe in calendar app' : 'Subscribe options'}
+                  </Button>
+                </div>
+              </div>
+
+              {feed?.feed_url ? (
+                <div className="mt-4 ui-flex ui-flex-col ui-gap-2 rounded-md border border-border-hairline bg-surface-muted p-3">
+                  <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+                    <code className="min-w-0 flex-1 break-all text-xs font-mono">{feed.feed_url}</code>
+                    <Button type="button" size="sm" variant="secondary" onClick={() => void handleCopyUrl(feed.feed_url!)}>
+                      <Copy className="size-ext-16" aria-hidden="true" />
+                      Copy URL
+                    </Button>
+                  </div>
+                  <p role="status" aria-live="polite" className="ui-m-0 min-h-4 text-xs text-text-muted">
+                    {copyStatus}
+                  </p>
                 </div>
               ) : feed?.has_token ? (
                 <p className="ui-m-0 mt-3 text-sm text-text-subtle">
-                  A private feed URL is active (last rotated {feed.rotated_at ? formatEventDateTime(feed.rotated_at) : 'earlier'}). For security, secret URLs are only displayed immediately after rotation.
+                  A private feed URL is active (last rotated {feed.rotated_at ? formatEventDateTime(feed.rotated_at) : 'earlier'}
+                  {feed.last_fetched_at ? `, last synced ${formatEventDateTime(feed.last_fetched_at)}` : ''}). For security, secret URLs are only displayed immediately after rotation.
                 </p>
               ) : (
                 <p className="ui-m-0 mt-3 text-sm text-text-subtle">
+                  {feed?.revoked_at ? `Previous private URL revoked ${formatEventDateTime(feed.revoked_at)}. ` : ''}
                   Public feed: <code className="font-mono text-xs">{feed?.public_feed_url}</code>
                 </p>
               )}
+
+              <div className="mt-4 grid ui-gap-4 border-0 border-t border-solid border-border-hairline pt-4 sm:grid-cols-2">
+                <div className="ui-flex ui-items-start ui-gap-3">
+                  <input
+                    id="cal-include-volunteer-shifts"
+                    type="checkbox"
+                    checked={feed?.include_volunteer_shifts ?? true}
+                    disabled={savingPrefs}
+                    aria-describedby="cal-include-volunteer-shifts-hint"
+                    className="mt-0.5 size-4 shrink-0 cursor-pointer rounded-sm border border-solid border-border-strong bg-surface-base accent-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-50"
+                    onChange={(e) =>
+                      void handleUpdateFeedPrefs({ include_volunteer_shifts: e.target.checked })
+                    }
+                  />
+                  <div className="ui-flex min-w-0 ui-flex-col gap-1">
+                    <label
+                      htmlFor="cal-include-volunteer-shifts"
+                      className="cursor-pointer text-sm font-medium text-text-strong"
+                    >
+                      Include approved volunteer shifts
+                    </label>
+                    <p id="cal-include-volunteer-shifts-hint" className="ui-m-0 text-xs text-text-muted">
+                      Sync confirmed volunteer role assignments alongside your event registrations.
+                    </p>
+                  </div>
+                </div>
+                <SelectField
+                  id="cal-reminder-minutes"
+                  label="Default event reminder"
+                  hint="Applied as a VALARM alert in your private calendar feed."
+                  disabled={savingPrefs}
+                  value={feed?.reminder_minutes ? String(feed.reminder_minutes) : ''}
+                  onChange={(e) =>
+                    void handleUpdateFeedPrefs({ reminder_minutes: parseReminderMinutes(e.target.value) })
+                  }
+                >
+                  {CALENDAR_REMINDER_OPTIONS.map((opt) => (
+                    <option key={opt.value || 'none'} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </SelectField>
+              </div>
             </Card>
 
             {/* Offline Speaker Rehearsal Monitor */}
@@ -680,6 +886,27 @@ export function MyEngagementPage() {
           busy={rotatingFeed}
           onConfirm={() => void handleRotateFeed()}
           onCancel={() => setRotateConfirmOpen(false)}
+        />
+
+        <ConfirmDialog
+          open={revokeConfirmOpen}
+          title="Revoke personal calendar URL"
+          description="Revoking immediately invalidates your current secret calendar URL across all subscribed apps. Your reminder and volunteer preferences are preserved if you generate a new URL later."
+          confirmLabel="Revoke URL"
+          destructive
+          busy={revokingFeed}
+          onConfirm={() => void handleRevokeFeed()}
+          onCancel={() => setRevokeConfirmOpen(false)}
+        />
+
+        <CalendarSubscribeDialog
+          open={subscribeDialogOpen}
+          onClose={() => setSubscribeDialogOpen(false)}
+          title={feed?.feed_url ? 'Subscribe to your personal calendar' : 'Subscribe to community calendar'}
+          calendarName={feed?.feed_url ? 'My FCAJ Events' : 'FCAJ Da Nang Community Events'}
+          feedUrl={feed?.feed_url || feed?.public_feed_url || '/api/v1/events/feed.ics'}
+          isPrivateFeed={Boolean(feed?.feed_url)}
+          allowAlarmQuery={!feed?.feed_url}
         />
 
         <ShareCardDialog

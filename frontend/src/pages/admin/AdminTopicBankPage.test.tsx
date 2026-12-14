@@ -12,10 +12,18 @@ const topic: TopicRequestView = {
   tags: [],
   status: 'open',
   vote_count: 14,
+  speaker_interest_count: 0,
   viewer_has_voted: false,
+  viewer_has_speaker_interest: false,
+  viewer_speaker_interest_note: null,
+  can_withdraw: false,
   is_author: false,
   author: { id: 'u-1', name: 'Khoa' },
   target_event: { id: 'ev-next', title: 'Databases Conf' },
+  moderation_note: null,
+  merged_into_topic: null,
+  merged_at: null,
+  withdrawn_at: null,
   created_at: '2026-11-18T00:00:00Z',
   updated_at: '2026-11-18T00:00:00Z',
 };
@@ -123,5 +131,141 @@ describe('Admin Topic bank', () => {
     const { list } = renderTopicBank('user');
     await screen.findByText('Access denied');
     expect(list).not.toHaveBeenCalled();
+  });
+
+  it('supports moderation details, interested speakers inspection, and duplicate merging', async () => {
+    setCsrfToken('csrf-test');
+    const secondTopic: TopicRequestView = {
+      ...topic,
+      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      title: 'Canonical Databases Topic',
+      vote_count: 25,
+      speaker_interest_count: 1,
+    };
+    const rows: TopicRequestView[] = [{ ...topic, speaker_interest_count: 1 }, secondTopic];
+    const patchCalls: Array<Record<string, unknown>> = [];
+    const mergeCalls: Array<{ sourceId: string; body: Record<string, unknown> }> = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'http://localhost');
+      const method = init?.method ?? 'GET';
+      if (url.pathname === '/api/v1/me') {
+        return response({ id: 'admin', name: 'Admin', role: 'admin', status: 'active', email_verified: true });
+      }
+      if (url.pathname === '/api/v1/admin/topic-bank') {
+        return response({
+          data: rows,
+          meta: { page: 1, page_size: 25, total_items: rows.length, total_pages: 1 },
+        });
+      }
+      if (url.pathname === '/api/v1/admin/events') {
+        return response({
+          data: [
+            {
+              id: 'ev-draft-1',
+              title: 'Draft Cloud Day',
+              status: 'draft',
+              starts_at: '2026-12-20T02:00:00Z',
+              ends_at: '2026-12-20T05:00:00Z',
+              timezone: 'Asia/Ho_Chi_Minh',
+              location_type: 'in_person',
+              capacity: 50,
+              registered_count: 0,
+              approved_speaker_count: 0,
+              max_speakers: 5,
+              pending_applications_count: 0,
+              stale_pending_count: 0,
+              venue_capacity_limit: 50,
+              is_archived: false,
+            },
+          ],
+          meta: { page: 1, page_size: 50, total_items: 1, total_pages: 1 },
+        });
+      }
+      if (url.pathname === `/api/v1/admin/topic-bank/${topic.id}/speaker-interests`) {
+        return response({
+          items: [
+            {
+              user_id: 'u-spk',
+              name: 'Minh Speaker',
+              note: 'Can run a live Patroni demo.',
+              created_at: '2026-12-01T00:00:00Z',
+              updated_at: '2026-12-01T00:00:00Z',
+            },
+          ],
+        });
+      }
+      if (url.pathname === `/api/v1/admin/topic-bank/${topic.id}` && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        patchCalls.push(body);
+        return response({ ...rows[0], ...body });
+      }
+      if (url.pathname === `/api/v1/admin/topic-bank/${topic.id}/merge` && method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        mergeCalls.push({ sourceId: topic.id, body });
+        return response({
+          source: {
+            ...rows[0],
+            status: 'archived',
+            vote_count: 0,
+            speaker_interest_count: 0,
+            merged_into_topic: { id: secondTopic.id, title: secondTopic.title },
+          },
+          target: { ...secondTopic, vote_count: 35, speaker_interest_count: 2 },
+          merged_votes: 10,
+          merged_speaker_interests: 1,
+          repointed_submissions: 0,
+        });
+      }
+      return response({}, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/topic-bank']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    const firstTitleLink = await screen.findByRole('link', { name: topic.title });
+    const firstRow = within(firstTitleLink.closest('tr')!);
+
+    // 1. Inspect interested speakers (zero email PII).
+    fireEvent.click(firstRow.getByRole('button', { name: /Speakers \(1\)/ }));
+    expect(await screen.findByText('Minh Speaker')).toBeInTheDocument();
+    expect(screen.getByText('Can run a live Patroni demo.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    // 2. Edit moderation note & target draft event.
+    fireEvent.click(firstRow.getByRole('button', { name: 'Details' }));
+    await screen.findByRole('option', { name: /Draft Cloud Day \(draft\)/ });
+    fireEvent.change(screen.getByLabelText(/Target event/), { target: { value: 'ev-draft-1' } });
+    fireEvent.change(screen.getByLabelText(/Moderation note/), {
+      target: { value: 'Targeted for Q1 meetup' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save moderation' }));
+    await waitFor(() =>
+      expect(patchCalls).toContainEqual({
+        status: 'open',
+        target_event_id: 'ev-draft-1',
+        moderation_note: 'Targeted for Q1 meetup',
+      }),
+    );
+
+    // 3. Merge duplicate into canonical topic.
+    fireEvent.click(firstRow.getByRole('button', { name: 'Merge' }));
+    fireEvent.change(screen.getByLabelText(/Canonical target topic/), {
+      target: { value: secondTopic.id },
+    });
+    fireEvent.change(screen.getByLabelText(/Moderation note/), {
+      target: { value: 'Merged duplicate' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Merge duplicate' }));
+    await waitFor(() =>
+      expect(mergeCalls).toContainEqual({
+        sourceId: topic.id,
+        body: { target_topic_id: secondTopic.id, moderation_note: 'Merged duplicate' },
+      }),
+    );
+    expect(await screen.findByText(/Merged "PostgreSQL failover" into "Canonical Databases Topic"/)).toBeInTheDocument();
   });
 });

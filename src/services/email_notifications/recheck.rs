@@ -7,6 +7,7 @@ use crate::{
         RenderedApprovalQr, RsvpReconfirmationAutoReleasedMail, RsvpReconfirmationRequestMail,
         SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
         SpeakerSubmissionRevisionRequestedMail, SpeakerSubmissionRevokedMail,
+        TopicRequestStatusChangedMail,
     },
     models::{
         email_notifications::{
@@ -99,7 +100,12 @@ fn resolve_application_target(
         | EmailNotificationType::RsvpReconfirmationAutoReleased
         | EmailNotificationType::AdminFinalizeReminder
         | EmailNotificationType::EventAnnouncement
-        | EmailNotificationType::CoSpeakerInvited => None,
+        | EmailNotificationType::CoSpeakerInvited
+        | EmailNotificationType::VolunteerApplicationReceived
+        | EmailNotificationType::VolunteerAssignmentReviewed
+        | EmailNotificationType::VolunteerAssignmentCompleted
+        | EmailNotificationType::VolunteerReminder
+        | EmailNotificationType::TopicRequestStatusChanged => None,
     };
     Some((app_id, decision))
 }
@@ -443,6 +449,8 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
        o.payload ->> 'decision' AS outbox_decision,
        COALESCE((o.payload ->> 'attendee_application_cancelled')::boolean, false) AS attendee_application_cancelled,
        (o.payload ->> 'schedule_revision')::integer AS outbox_schedule_revision,
+       o.payload ->> 'to_status' AS outbox_to_status,
+       o.payload ->> 'moderation_note' AS outbox_moderation_note,
        e.pid AS event_pid, e.title AS event_title, e.starts_at AS event_starts_at,
        e.ends_at AS event_ends_at, e.timezone AS event_timezone,
        e.location_type AS event_location_type, e.venue_name AS event_venue_name,
@@ -453,8 +461,12 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
        e.schedule_revision AS event_schedule_revision,
        e.rsvp_reconfirmation_auto_release_enabled AS event_rsvp_auto_release_enabled,
        e.rsvp_reconfirmation_deadline_hours AS event_rsvp_deadline_hours,
-       (e.starts_at <= now()) AS event_already_started,
+       COALESCE(e.starts_at <= now(), false) AS event_already_started,
        e.status AS event_status,
+       ctr.pid AS topic_pid,
+       ctr.title AS topic_title,
+       ctr.status AS topic_status,
+       ctr.moderation_note AS topic_moderation_note,
        u.pid AS user_pid, u.name AS user_name, u.email AS user_email, u.role AS user_role,
        u.status AS user_status, (u.email_verified_at IS NOT NULL) AS user_verified,
        (u.email_ownership_verified_at IS NOT NULL) AS user_ownership_verified,
@@ -471,6 +483,15 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
            SELECT 1
              FROM notification_preferences p
             WHERE p.user_id = n.user_id
+              AND p.notification_type = 'volunteer_updates'
+              AND p.series_id IS NULL
+              AND p.topic_tag IS NULL
+              AND p.email_enabled = false
+       ) AS volunteer_updates_opted_out,
+       EXISTS (
+           SELECT 1
+             FROM notification_preferences p
+            WHERE p.user_id = n.user_id
               AND p.notification_type = n.notification_type
               AND p.email_enabled = true
               AND (
@@ -479,11 +500,24 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                   OR (e.series_id IS NOT NULL AND p.series_id = e.series_id)
                   OR (p.topic_tag IS NOT NULL AND p.topic_tag = ANY(COALESCE(e.topic_tags, '{}'::text[])))
               )
-       ) AS pref_enabled
+       ) AS pref_enabled,
+       EXISTS (
+           SELECT 1
+             FROM notification_preferences p
+            WHERE p.user_id = n.user_id
+              AND p.notification_type = 'topic_request_status_changed'
+              AND p.series_id IS NULL
+              AND p.topic_tag IS NULL
+              AND p.email_enabled = false
+       ) AS topic_opted_out
   FROM email_notifications n
   JOIN users u ON u.id = n.user_id
   LEFT JOIN events e ON e.id = n.event_id
   LEFT JOIN outbox_events o ON o.id = n.outbox_event_id
+  LEFT JOIN community_topic_requests ctr
+         ON n.notification_type = 'topic_request_status_changed'
+        AND o.aggregate_type = 'topic_request'
+        AND ctr.id = o.aggregate_id
  WHERE n.id = $1::bigint",
             vec![claimed.id.into()],
         ))
@@ -528,6 +562,21 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                 return Ok(Prepared::Skip(SKIP_EVENT_STATUS_CHANGED));
             }
         }
+        EmailNotificationType::VolunteerAssignmentReviewed
+        | EmailNotificationType::VolunteerAssignmentCompleted => {
+            if !matches!(event_status.as_deref(), Some("published" | "completed")) {
+                return Ok(Prepared::Skip(SKIP_EVENT_STATUS_CHANGED));
+            }
+        }
+        EmailNotificationType::TopicRequestStatusChanged => {
+            let topic_status: Option<String> = r.try_get("", "topic_status")?;
+            if !matches!(
+                topic_status.as_deref(),
+                Some("accepted_for_cfp" | "scheduled")
+            ) {
+                return Ok(Prepared::Skip(SKIP_EVENT_STATUS_CHANGED));
+            }
+        }
         _ => {
             if event_status.as_deref() != Some("published") {
                 return Ok(Prepared::Skip(SKIP_EVENT_NOT_PUBLISHED));
@@ -554,135 +603,388 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
     let row_user_id: i64 = r.try_get("", "user_id")?;
     let row_event_id: Option<i64> = r.try_get("", "event_id")?;
     let event_already_started: bool = r.try_get("", "event_already_started")?;
-    let Some(event_title) = r.try_get::<Option<String>>("", "event_title")? else {
-        return Ok(Prepared::Permanent("render_error"));
-    };
 
-    let built = if notif_type == EmailNotificationType::EventPublished {
-        if !r.try_get::<bool>("", "pref_enabled")? {
+    let built = if notif_type == EmailNotificationType::TopicRequestStatusChanged {
+        if r.try_get::<bool>("", "topic_opted_out")? {
             return Ok(Prepared::Skip(SKIP_OPTED_OUT));
         }
-        let (Some(event_pid), Some(starts_at), Some(timezone), Some(location)) = (
-            r.try_get::<Option<Uuid>>("", "event_pid")?,
-            r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_starts_at")?,
-            r.try_get::<Option<String>>("", "event_timezone")?,
-            r.try_get::<Option<String>>("", "event_location_type")?,
+        let (Some(topic_pid), Some(topic_title), Some(topic_status)) = (
+            r.try_get::<Option<Uuid>>("", "topic_pid")?,
+            r.try_get::<Option<String>>("", "topic_title")?,
+            r.try_get::<Option<String>>("", "topic_status")?,
         ) else {
             return Ok(Prepared::Permanent("render_error"));
         };
-        let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
-        let venue_address: Option<String> = r.try_get("", "event_venue_address")?;
-        notification_type_str
-            .parse::<crate::models::notification_preferences::NotificationType>()
-            .and_then(|t| {
-                EventNotificationMailer::build_event_published_outbound(
+        let to_status = r
+            .try_get::<Option<String>>("", "outbox_to_status")?
+            .unwrap_or(topic_status);
+        let moderation_note = r
+            .try_get::<Option<String>>("", "topic_moderation_note")?
+            .or(r.try_get::<Option<String>>("", "outbox_moderation_note")?);
+        let event_visible = matches!(event_status.as_deref(), Some("published" | "completed"));
+        let linked_event_pid = if event_visible {
+            r.try_get::<Option<Uuid>>("", "event_pid")?
+        } else {
+            None
+        };
+        let linked_event_title = if event_visible {
+            r.try_get::<Option<String>>("", "event_title")?
+        } else {
+            None
+        };
+        EventNotificationMailer::build_topic_request_status_changed_outbound(
+            settings,
+            &TopicRequestStatusChangedMail {
+                to: &user_email,
+                recipient_name: &user_name,
+                user_pid,
+                email_pid: claimed.pid,
+                topic_pid,
+                topic_title: &topic_title,
+                status: &to_status,
+                event_pid: linked_event_pid,
+                event_title: linked_event_title.as_deref(),
+                moderation_note: moderation_note.as_deref(),
+            },
+        )
+    } else {
+        let Some(event_title) = r.try_get::<Option<String>>("", "event_title")? else {
+            return Ok(Prepared::Permanent("render_error"));
+        };
+
+        if notif_type == EmailNotificationType::EventPublished {
+            if !r.try_get::<bool>("", "pref_enabled")? {
+                return Ok(Prepared::Skip(SKIP_OPTED_OUT));
+            }
+            let (Some(event_pid), Some(starts_at), Some(timezone), Some(location)) = (
+                r.try_get::<Option<Uuid>>("", "event_pid")?,
+                r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_starts_at")?,
+                r.try_get::<Option<String>>("", "event_timezone")?,
+                r.try_get::<Option<String>>("", "event_location_type")?,
+            ) else {
+                return Ok(Prepared::Permanent("render_error"));
+            };
+            let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
+            let venue_address: Option<String> = r.try_get("", "event_venue_address")?;
+            notification_type_str
+                .parse::<crate::models::notification_preferences::NotificationType>()
+                .and_then(|t| {
+                    EventNotificationMailer::build_event_published_outbound(
+                        settings,
+                        &EventPublishedMail {
+                            to: &user_email,
+                            recipient_name: &user_name,
+                            notification_type: t.as_str(),
+                            user_pid,
+                            email_pid: claimed.pid,
+                            event_pid,
+                            event_title: &event_title,
+                            starts_at,
+                            timezone: &timezone,
+                            location_type: &location,
+                            venue_name: venue_name.as_deref(),
+                            venue_address: venue_address.as_deref(),
+                        },
+                    )
+                })
+        } else if notif_type == EmailNotificationType::PostEventFollowup {
+            if r.try_get::<bool>("", "post_event_opted_out")? {
+                return Ok(Prepared::Skip(SKIP_OPTED_OUT));
+            }
+            let (
+                Some(event_id),
+                Some(event_pid),
+                Some(starts_at),
+                Some(ends_at),
+                Some(timezone),
+                Some(location_type),
+            ) = (
+                row_event_id,
+                r.try_get::<Option<Uuid>>("", "event_pid")?,
+                r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_starts_at")?,
+                r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_ends_at")?,
+                r.try_get::<Option<String>>("", "event_timezone")?,
+                r.try_get::<Option<String>>("", "event_location_type")?,
+            )
+            else {
+                return Ok(Prepared::Permanent("render_error"));
+            };
+            let Some(role_info) =
+                resolve_post_event_followup_role(db, event_id, row_user_id).await?
+            else {
+                return Ok(Prepared::Skip(SKIP_PARTICIPATION_STATUS_CHANGED));
+            };
+            let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
+            let venue_address: Option<String> = r.try_get("", "event_venue_address")?;
+            let recap_markdown: Option<String> = r.try_get("", "event_recap_markdown")?;
+            let recording_url: Option<String> = r.try_get("", "event_recording_url")?;
+            let stats = load_post_event_followup_stats(db, event_id, row_user_id).await?;
+            let visible_sponsors =
+                crate::models::event_sponsors::load_for_event(db, event_id, true)
+                    .await
+                    .map_err(|err| DbErr::Custom(err.to_string()))?;
+            let followup_sponsors: Vec<PostEventFollowupSponsor<'_>> = visible_sponsors
+                .iter()
+                .map(|row| {
+                    let tier_label = match row.attachment.tier.parse::<EventSponsorTier>() {
+                        Ok(tier) => tier.display_label(),
+                        Err(_) => row.attachment.tier.as_str(),
+                    };
+                    PostEventFollowupSponsor {
+                        name: row.sponsor.name.as_str(),
+                        tier_label,
+                        custom_note: row.attachment.custom_note.as_deref(),
+                        website_url: row.sponsor.website_url.as_deref(),
+                        promo_url: row.effective_promo_url.as_deref(),
+                        promo_label: row.effective_promo_label.as_deref(),
+                    }
+                })
+                .collect();
+            let feedback_closes_at =
+                ends_at + chrono::Duration::days(settings.feedback.window_days);
+            let feedback_window_open = chrono::Utc::now() < feedback_closes_at.to_utc();
+            let built_followup = EventNotificationMailer::build_post_event_followup_outbound(
+                settings,
+                &PostEventFollowupMail {
+                    to: &user_email,
+                    recipient_name: &user_name,
+                    user_pid,
+                    email_pid: claimed.pid,
+                    event_pid,
+                    event_title: &event_title,
+                    starts_at,
+                    ends_at,
+                    timezone: &timezone,
+                    location_type: &location_type,
+                    venue_name: venue_name.as_deref(),
+                    venue_address: venue_address.as_deref(),
+                    attendee_checked_in: role_info.attendee_participation_pid.is_some(),
+                    attendee_participation_pid: role_info.attendee_participation_pid,
+                    speaker_participation_pid: role_info.speaker_participation_pid,
+                    primary_submission_pid: role_info.primary_submission_pid,
+                    has_event_recap: recap_markdown
+                        .as_deref()
+                        .is_some_and(|s| !s.trim().is_empty()),
+                    has_event_recording: recording_url
+                        .as_deref()
+                        .is_some_and(|s| !s.trim().is_empty()),
+                    shared_slides_count: stats.shared_slides_count,
+                    session_recordings_count: stats.session_recordings_count,
+                    session_repos_count: stats.session_repos_count,
+                    has_personal_recap: stats.has_personal_recap,
+                    feedback_closes_at,
+                    feedback_window_open,
+                    sponsors: followup_sponsors,
+                },
+            );
+            built_followup
+        } else if matches!(
+            notif_type,
+            EmailNotificationType::VolunteerApplicationReceived
+                | EmailNotificationType::VolunteerAssignmentReviewed
+                | EmailNotificationType::VolunteerAssignmentCompleted
+                | EmailNotificationType::VolunteerReminder
+        ) {
+            if matches!(
+                notif_type,
+                EmailNotificationType::VolunteerAssignmentCompleted
+                    | EmailNotificationType::VolunteerReminder
+            ) && r.try_get::<bool>("", "volunteer_updates_opted_out")?
+            {
+                return Ok(Prepared::Skip(SKIP_OPTED_OUT));
+            }
+
+            let (
+                Some(event_id),
+                Some(event_pid),
+                Some(starts_at),
+                Some(ends_at),
+                Some(timezone),
+                Some(location_type),
+            ) = (
+                row_event_id,
+                r.try_get::<Option<Uuid>>("", "event_pid")?,
+                r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_starts_at")?,
+                r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_ends_at")?,
+                r.try_get::<Option<String>>("", "event_timezone")?,
+                r.try_get::<Option<String>>("", "event_location_type")?,
+            )
+            else {
+                return Ok(Prepared::Permanent("render_error"));
+            };
+            let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
+            let venue_address: Option<String> = r.try_get("", "event_venue_address")?;
+            let dedupe_key: String = r.try_get("", "dedupe_key")?;
+
+            if notif_type == EmailNotificationType::VolunteerReminder {
+                if event_already_started {
+                    return Ok(Prepared::Skip(SKIP_EVENT_ALREADY_STARTED));
+                }
+                if let Some((dk_ev, dk_user)) =
+                    crate::models::email_notifications::parse_volunteer_reminder_dedupe_key(
+                        &dedupe_key,
+                    )
+                {
+                    if dk_ev != event_id || dk_user != row_user_id {
+                        return Ok(Prepared::Permanent("render_error"));
+                    }
+                }
+                let rem_row = db
+                    .query_one_raw(stmt(
+                        r"SELECT eva.briefing_note, evr.title AS role_title
+                        FROM event_volunteer_assignments eva
+                        JOIN event_volunteer_roles evr ON evr.id = eva.role_id
+                       WHERE eva.event_id = $1::bigint
+                         AND eva.user_id = $2::bigint
+                         AND eva.status = 'approved'
+                       ORDER BY eva.id DESC
+                       LIMIT 1",
+                        vec![event_id.into(), row_user_id.into()],
+                    ))
+                    .await?;
+                let Some(rem_row) = rem_row else {
+                    return Ok(Prepared::Skip(SKIP_PARTICIPATION_STATUS_CHANGED));
+                };
+                let role_title: String = rem_row.try_get("", "role_title")?;
+                let briefing_note: Option<String> = rem_row.try_get("", "briefing_note")?;
+                EventNotificationMailer::build_volunteer_reminder_outbound(
                     settings,
-                    &EventPublishedMail {
+                    &crate::mailers::event_notifications::VolunteerReminderMail {
                         to: &user_email,
                         recipient_name: &user_name,
-                        notification_type: t.as_str(),
                         user_pid,
                         email_pid: claimed.pid,
                         event_pid,
                         event_title: &event_title,
                         starts_at,
+                        ends_at,
                         timezone: &timezone,
-                        location_type: &location,
+                        location_type: &location_type,
                         venue_name: venue_name.as_deref(),
                         venue_address: venue_address.as_deref(),
+                        role_title: &role_title,
+                        briefing_note: briefing_note.as_deref(),
                     },
                 )
-            })
-    } else if notif_type == EmailNotificationType::PostEventFollowup {
-        if r.try_get::<bool>("", "post_event_opted_out")? {
-            return Ok(Prepared::Skip(SKIP_OPTED_OUT));
-        }
-        let (
-            Some(event_id),
-            Some(event_pid),
-            Some(starts_at),
-            Some(ends_at),
-            Some(timezone),
-            Some(location_type),
-        ) = (
-            row_event_id,
-            r.try_get::<Option<Uuid>>("", "event_pid")?,
-            r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_starts_at")?,
-            r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_ends_at")?,
-            r.try_get::<Option<String>>("", "event_timezone")?,
-            r.try_get::<Option<String>>("", "event_location_type")?,
-        )
-        else {
-            return Ok(Prepared::Permanent("render_error"));
-        };
-        let Some(role_info) = resolve_post_event_followup_role(db, event_id, row_user_id).await?
-        else {
-            return Ok(Prepared::Skip(SKIP_PARTICIPATION_STATUS_CHANGED));
-        };
-        let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
-        let venue_address: Option<String> = r.try_get("", "event_venue_address")?;
-        let recap_markdown: Option<String> = r.try_get("", "event_recap_markdown")?;
-        let recording_url: Option<String> = r.try_get("", "event_recording_url")?;
-        let stats = load_post_event_followup_stats(db, event_id, row_user_id).await?;
-        let visible_sponsors = crate::models::event_sponsors::load_for_event(db, event_id, true)
-            .await
-            .map_err(|err| DbErr::Custom(err.to_string()))?;
-        let followup_sponsors: Vec<PostEventFollowupSponsor<'_>> = visible_sponsors
-            .iter()
-            .map(|row| {
-                let tier_label = match row.attachment.tier.parse::<EventSponsorTier>() {
-                    Ok(tier) => tier.display_label(),
-                    Err(_) => row.attachment.tier.as_str(),
+            } else {
+                let outbox_aggregate_id: Option<i64> = r.try_get("", "outbox_aggregate_id")?;
+                let outbox_decision: Option<String> = r.try_get("", "outbox_decision")?;
+                let parsed =
+                    crate::models::email_notifications::parse_volunteer_assignment_dedupe_key(
+                        &notification_type_str,
+                        &dedupe_key,
+                    );
+                let assignment_id = parsed.map(|(id, _)| id).or(outbox_aggregate_id);
+                let decision_opt = parsed.and_then(|(_, d)| d).or_else(|| {
+                outbox_decision
+                    .as_deref()
+                    .and_then(crate::models::event_volunteer_assignments::VolunteerReviewDecision::parse_token)
+            });
+
+                let Some(assignment_id) = assignment_id else {
+                    return Ok(Prepared::Permanent("render_error"));
                 };
-                PostEventFollowupSponsor {
-                    name: row.sponsor.name.as_str(),
-                    tier_label,
-                    custom_note: row.attachment.custom_note.as_deref(),
-                    website_url: row.sponsor.website_url.as_deref(),
-                    promo_url: row.effective_promo_url.as_deref(),
-                    promo_label: row.effective_promo_label.as_deref(),
+                if notif_type == EmailNotificationType::VolunteerAssignmentReviewed
+                    && decision_opt.is_none()
+                {
+                    return Ok(Prepared::Permanent("render_error"));
                 }
-            })
-            .collect();
-        let feedback_closes_at = ends_at + chrono::Duration::days(settings.feedback.window_days);
-        let feedback_window_open = chrono::Utc::now() < feedback_closes_at.to_utc();
-        let built_followup = EventNotificationMailer::build_post_event_followup_outbound(
-            settings,
-            &PostEventFollowupMail {
-                to: &user_email,
-                recipient_name: &user_name,
-                user_pid,
-                email_pid: claimed.pid,
-                event_pid,
-                event_title: &event_title,
-                starts_at,
-                ends_at,
-                timezone: &timezone,
-                location_type: &location_type,
-                venue_name: venue_name.as_deref(),
-                venue_address: venue_address.as_deref(),
-                attendee_checked_in: role_info.attendee_participation_pid.is_some(),
-                attendee_participation_pid: role_info.attendee_participation_pid,
-                speaker_participation_pid: role_info.speaker_participation_pid,
-                primary_submission_pid: role_info.primary_submission_pid,
-                has_event_recap: recap_markdown
-                    .as_deref()
-                    .is_some_and(|s| !s.trim().is_empty()),
-                has_event_recording: recording_url
-                    .as_deref()
-                    .is_some_and(|s| !s.trim().is_empty()),
-                shared_slides_count: stats.shared_slides_count,
-                session_recordings_count: stats.session_recordings_count,
-                session_repos_count: stats.session_repos_count,
-                has_personal_recap: stats.has_personal_recap,
-                feedback_closes_at,
-                feedback_window_open,
-                sponsors: followup_sponsors,
-            },
-        );
-        built_followup
-    } else {
-        match notif_type {
+
+                let eva_row = db
+                    .query_one_raw(stmt(
+                        r"SELECT eva.user_id, eva.event_id, eva.status, eva.briefing_note,
+                             evr.title AS role_title
+                        FROM event_volunteer_assignments eva
+                        JOIN event_volunteer_roles evr ON evr.id = eva.role_id
+                       WHERE eva.id = $1::bigint",
+                        vec![assignment_id.into()],
+                    ))
+                    .await?;
+                let Some(eva_row) = eva_row else {
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+                let eva_user_id: i64 = eva_row.try_get("", "user_id")?;
+                let eva_event_id: i64 = eva_row.try_get("", "event_id")?;
+                if eva_user_id != row_user_id || eva_event_id != event_id {
+                    return Ok(Prepared::Permanent("render_error"));
+                }
+                let eva_status: String = eva_row.try_get("", "status")?;
+                let role_title: String = eva_row.try_get("", "role_title")?;
+                let briefing_note: Option<String> = eva_row.try_get("", "briefing_note")?;
+
+                match notif_type {
+                    EmailNotificationType::VolunteerApplicationReceived => {
+                        if eva_status != "pending" {
+                            return Ok(Prepared::Skip(SKIP_APPLICATION_STATUS_CHANGED));
+                        }
+                        EventNotificationMailer::build_volunteer_application_received(
+                        settings,
+                        &crate::mailers::event_notifications::VolunteerApplicationReceivedMail {
+                            to: &user_email,
+                            recipient_name: &user_name,
+                            email_pid: claimed.pid,
+                            event_pid,
+                            event_title: &event_title,
+                            starts_at,
+                            ends_at,
+                            timezone: &timezone,
+                            location_type: &location_type,
+                            venue_name: venue_name.as_deref(),
+                            venue_address: venue_address.as_deref(),
+                            role_title: &role_title,
+                        },
+                    )
+                    .map(OutboundEmail::plain)
+                    }
+                    EmailNotificationType::VolunteerAssignmentReviewed => {
+                        let Some(decision) = decision_opt else {
+                            return Ok(Prepared::Permanent("render_error"));
+                        };
+                        if eva_status != decision.target_status().as_str() {
+                            return Ok(Prepared::Skip(SKIP_APPLICATION_STATUS_CHANGED));
+                        }
+                        EventNotificationMailer::build_volunteer_assignment_reviewed(
+                            settings,
+                            &crate::mailers::event_notifications::VolunteerAssignmentReviewedMail {
+                                to: &user_email,
+                                recipient_name: &user_name,
+                                email_pid: claimed.pid,
+                                event_pid,
+                                event_title: &event_title,
+                                starts_at,
+                                ends_at,
+                                timezone: &timezone,
+                                location_type: &location_type,
+                                venue_name: venue_name.as_deref(),
+                                venue_address: venue_address.as_deref(),
+                                role_title: &role_title,
+                                decision,
+                                briefing_note: briefing_note.as_deref(),
+                            },
+                        )
+                        .map(OutboundEmail::plain)
+                    }
+                    EmailNotificationType::VolunteerAssignmentCompleted => {
+                        if eva_status != "completed" {
+                            return Ok(Prepared::Skip(SKIP_PARTICIPATION_STATUS_CHANGED));
+                        }
+                        EventNotificationMailer::build_volunteer_assignment_completed_outbound(
+                        settings,
+                        &crate::mailers::event_notifications::VolunteerAssignmentCompletedMail {
+                            to: &user_email,
+                            recipient_name: &user_name,
+                            user_pid,
+                            email_pid: claimed.pid,
+                            event_title: &event_title,
+                            role_title: &role_title,
+                        },
+                    )
+                    }
+                    _ => Err(crate::errors::AppError::Internal("unreachable".into())),
+                }
+            }
+        } else {
+            match notif_type {
             EmailNotificationType::EventPublished => {
                 Err(crate::errors::AppError::Internal("unreachable".into()))
             }
@@ -845,7 +1147,11 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
             EmailNotificationType::SpeakerSubmissionReceived
             | EmailNotificationType::SpeakerSubmissionReviewed
             | EmailNotificationType::SpeakerSubmissionRevoked
-            | EmailNotificationType::SpeakerSubmissionRevisionRequested => {
+            | EmailNotificationType::SpeakerSubmissionRevisionRequested
+            | EmailNotificationType::VolunteerApplicationReceived
+            | EmailNotificationType::VolunteerAssignmentReviewed
+            | EmailNotificationType::VolunteerAssignmentCompleted
+            | EmailNotificationType::VolunteerReminder => {
                 let dedupe_key: String = r.try_get("", "dedupe_key")?;
                 let outbox_aggregate_id: Option<i64> = r.try_get("", "outbox_aggregate_id")?;
                 let outbox_decision: Option<String> = r.try_get("", "outbox_decision")?;
@@ -1531,17 +1837,23 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
             }
             EmailNotificationType::EventPublished
             | EmailNotificationType::PostEventFollowup
+            | EmailNotificationType::TopicRequestStatusChanged
             | EmailNotificationType::AttendeeApplicationReceived
             | EmailNotificationType::AttendeeApplicationReviewed
             | EmailNotificationType::AttendeeRegistrationRevoked
             | EmailNotificationType::SpeakerSubmissionReceived
             | EmailNotificationType::SpeakerSubmissionReviewed
             | EmailNotificationType::SpeakerSubmissionRevoked
-            | EmailNotificationType::SpeakerSubmissionRevisionRequested => {
+            | EmailNotificationType::SpeakerSubmissionRevisionRequested
+            | EmailNotificationType::VolunteerApplicationReceived
+            | EmailNotificationType::VolunteerAssignmentReviewed
+            | EmailNotificationType::VolunteerAssignmentCompleted
+            | EmailNotificationType::VolunteerReminder => {
                 Err(crate::errors::AppError::Internal("unreachable".into()))
             }
         }
         .map(OutboundEmail::plain)
+        }
         }
     };
     match built {

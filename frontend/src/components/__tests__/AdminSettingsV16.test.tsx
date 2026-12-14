@@ -43,6 +43,7 @@ function makeAdminUser(): UserView {
     linkedin_url: null,
     website_url: null,
     technical_interests: [],
+    personalization_enabled: true,
     profile: {
       occupation_status: null,
       school_name: null,
@@ -84,6 +85,7 @@ function makeUnprovenMember(overrides: Partial<UserView> = {}): UserView {
     linkedin_url: null,
     website_url: null,
     technical_interests: [],
+    personalization_enabled: true,
     profile: {
       occupation_status: null,
       school_name: null,
@@ -475,6 +477,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
       linkedin_url: null,
       website_url: null,
       technical_interests: [],
+      personalization_enabled: true,
       profile: {
         occupation_status: null,
         school_name: null,

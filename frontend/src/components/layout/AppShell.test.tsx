@@ -247,6 +247,7 @@ describe('Phase 3 application shell', () => {
     const topicBank = within(primary).getByRole('link', { name: 'Topic bank' });
     expect(topicBank).toHaveAttribute('href', `${prefix}/topic-bank`);
     expect(within(primary).getByRole('link', { name: 'Series' })).toHaveAttribute('href', `${prefix}/series`);
+    expect(within(primary).getByRole('link', { name: 'Resources' })).toHaveAttribute('href', `${prefix}/resources`);
     if (pathname === `${prefix}/topic-bank`) {
       expect(topicBank).toHaveAttribute('aria-current', 'page');
     }
@@ -255,6 +256,7 @@ describe('Phase 3 application shell', () => {
     const mobile = screen.getByRole('navigation', { name: 'Mobile navigation' });
     expect(within(mobile).getByRole('link', { name: 'Topic bank' })).toHaveAttribute('href', `${prefix}/topic-bank`);
     expect(within(mobile).getByRole('link', { name: 'Series' })).toHaveAttribute('href', `${prefix}/series`);
+    expect(within(mobile).getByRole('link', { name: 'Resources' })).toHaveAttribute('href', `${prefix}/resources`);
   });
 
   it('marks the active desktop primary navigation link with aria-current="page" and opts out of legacy inline reverts', () => {

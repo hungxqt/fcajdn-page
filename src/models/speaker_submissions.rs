@@ -166,6 +166,9 @@ impl Model {
             reviewed_at: sea_orm::ActiveValue::Set(None),
             review_note: sea_orm::ActiveValue::Set(None),
             speaker_share_slides: sea_orm::ActiveValue::Set(row.speaker_share_slides),
+            speaker_allow_public_slides: sea_orm::ActiveValue::Set(
+                row.speaker_share_slides && row.speaker_allow_public_slides,
+            ),
             topic_request_id: sea_orm::ActiveValue::Set(row.topic_request_id),
             ..Default::default()
         };
@@ -219,6 +222,7 @@ pub struct NewSubmissionRow {
     pub estimated_duration_minutes: Option<i32>,
     pub notes_to_admin: Option<String>,
     pub speaker_share_slides: bool,
+    pub speaker_allow_public_slides: bool,
     pub topic_request_id: Option<i64>,
     pub submitted_at: DateTimeWithTimeZone,
 }
@@ -233,6 +237,7 @@ pub struct ProposalContentPatch {
     pub estimated_duration_minutes: Option<Option<i32>>,
     pub notes_to_admin: Option<Option<String>>,
     pub speaker_share_slides: Option<bool>,
+    pub speaker_allow_public_slides: Option<bool>,
 }
 
 /// Admin schedule slot, two-party slide-sharing, and post-event resource moderation (`API-73`).
@@ -243,6 +248,7 @@ pub struct ScheduleAndSharingUpdate {
     pub session_room: Option<Option<String>>,
     pub display_order: Option<i32>,
     pub admin_share_slides_approved: Option<bool>,
+    pub admin_public_slides_approved: Option<bool>,
     pub recording_url: Option<Option<String>>,
     pub repo_url: Option<Option<String>>,
     pub resources_locked_by_admin: Option<bool>,
@@ -262,7 +268,8 @@ impl ActiveModel {
         Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
     }
 
-    /// Clear `admin_share_slides_approved` when an active slide deck is replaced or deleted (`ADR-022`).
+    /// Clear `admin_share_slides_approved` and `admin_public_slides_approved` when an active slide
+    /// deck is replaced or deleted (`ADR-022`).
     ///
     /// # Errors
     /// A database error.
@@ -272,6 +279,7 @@ impl ActiveModel {
         now: DateTimeWithTimeZone,
     ) -> ModelResult<Model> {
         self.admin_share_slides_approved = sea_orm::ActiveValue::Set(false);
+        self.admin_public_slides_approved = sea_orm::ActiveValue::Set(false);
         self.touch_updated_at(db, now).await
     }
 
@@ -306,6 +314,12 @@ impl ActiveModel {
         }
         if let Some(share) = patch.speaker_share_slides {
             self.speaker_share_slides = sea_orm::ActiveValue::Set(share);
+            if !share {
+                self.speaker_allow_public_slides = sea_orm::ActiveValue::Set(false);
+            }
+        }
+        if let Some(allow_public) = patch.speaker_allow_public_slides {
+            self.speaker_allow_public_slides = sea_orm::ActiveValue::Set(allow_public);
         }
         self.touch_updated_at(db, now).await.map_err(Into::into)
     }
@@ -385,7 +399,11 @@ impl ActiveModel {
         self.touch_updated_at(db, now).await
     }
 
-    /// Update owner `speaker_share_slides` preference (`API-74`).
+    /// Update owner `speaker_share_slides` and optional `speaker_allow_public_slides`
+    /// preferences (`API-74`, `P4-F02`).
+    ///
+    /// Turning `speaker_share_slides` off automatically clears `speaker_allow_public_slides` so the
+    /// DB invariant `NOT (speaker_allow_public_slides AND NOT speaker_share_slides)` holds.
     ///
     /// # Errors
     /// A database error.
@@ -393,9 +411,15 @@ impl ActiveModel {
         mut self,
         db: &C,
         speaker_share_slides: bool,
+        speaker_allow_public_slides: Option<bool>,
         now: DateTimeWithTimeZone,
     ) -> ModelResult<Model> {
         self.speaker_share_slides = sea_orm::ActiveValue::Set(speaker_share_slides);
+        if !speaker_share_slides {
+            self.speaker_allow_public_slides = sea_orm::ActiveValue::Set(false);
+        } else if let Some(allow_public) = speaker_allow_public_slides {
+            self.speaker_allow_public_slides = sea_orm::ActiveValue::Set(allow_public);
+        }
         self.touch_updated_at(db, now).await
     }
 
@@ -439,6 +463,12 @@ impl ActiveModel {
         }
         if let Some(approved) = update.admin_share_slides_approved {
             self.admin_share_slides_approved = sea_orm::ActiveValue::Set(approved);
+            if !approved {
+                self.admin_public_slides_approved = sea_orm::ActiveValue::Set(false);
+            }
+        }
+        if let Some(public_approved) = update.admin_public_slides_approved {
+            self.admin_public_slides_approved = sea_orm::ActiveValue::Set(public_approved);
         }
         if let Some(recording_url) = update.recording_url {
             self.recording_url = sea_orm::ActiveValue::Set(recording_url);

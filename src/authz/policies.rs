@@ -205,6 +205,31 @@ pub fn can_view_public_speaker_avatar(
     user_status == AccountStatus::Active && avatar_status == "active" && has_approved_non_draft_talk
 }
 
+/// Public member community profile (`P4-F01`): active account with opt-in
+/// `public_profile_enabled`, or authenticated owner preview. Suspended/deactivated accounts
+/// and non-owner callers when opted out are always denied (`404 not_found` at HTTP boundary).
+#[must_use]
+pub fn can_view_public_member_profile(
+    target_status: AccountStatus,
+    public_profile_enabled: bool,
+    is_owner: bool,
+) -> bool {
+    target_status == AccountStatus::Active && (public_profile_enabled || is_owner)
+}
+
+/// Public member avatar (`P4-F01`): active account, active avatar row, and opt-in
+/// `public_profile_enabled` (or authenticated owner preview).
+#[must_use]
+pub fn can_fetch_public_member_avatar(
+    target_status: AccountStatus,
+    avatar_status: &str,
+    public_profile_enabled: bool,
+    is_owner: bool,
+) -> bool {
+    can_view_public_member_profile(target_status, public_profile_enabled, is_owner)
+        && avatar_status == "active"
+}
+
 /// Managing presentation files (init, complete, delete): active owner while submission is
 /// `pending`, `revision_requested`, or `approved`, event is `published`, and `now < materials_deadline` (design 11.18.2).
 #[must_use]
@@ -349,6 +374,48 @@ pub fn can_download_shared_program_slide(
                     | Some(("speaker", "approved"))
                     | Some(("co_speaker", "approved"))
             ))
+}
+
+/// Public post-event library slide download gate (`P4-F02`): requires a `completed` event, an
+/// `approved` submission with an `active` slide file, two-party participant slide sharing
+/// (`speaker_share_slides` AND `admin_share_slides_approved`), AND explicit four-flag public
+/// library consent (`speaker_allow_public_slides` AND `admin_public_slides_approved`).
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn can_download_public_library_slide(
+    event_status: EventStatus,
+    submission_status: &str,
+    speaker_share_slides: bool,
+    admin_share_slides_approved: bool,
+    speaker_allow_public_slides: bool,
+    admin_public_slides_approved: bool,
+    file_status: Option<&str>,
+) -> bool {
+    event_status == EventStatus::Completed
+        && submission_status == "approved"
+        && speaker_share_slides
+        && admin_share_slides_approved
+        && speaker_allow_public_slides
+        && admin_public_slides_approved
+        && file_status == Some("active")
+}
+
+/// Curating community resources or moderating event-scoped resources (`P4-F02`): active `Admin`
+/// manages global and event-linked resources; active `CoOrganizer` (`event_staff`) manages only
+/// resources linked to their assigned event (`resource_has_event_id && staff_role == CoOrganizer`).
+#[must_use]
+pub fn can_manage_community_resource(
+    actor: &Actor,
+    resource_event_id: Option<i64>,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    if actor.status != AccountStatus::Active {
+        return false;
+    }
+    if actor.role == Role::Admin {
+        return true;
+    }
+    resource_event_id.is_some() && matches!(staff_role, Some(EventStaffRole::CoOrganizer))
 }
 
 /// Submitting or editing overall event feedback (`API-79`, `API-78` `can_submit`): requires an
@@ -1016,6 +1083,43 @@ pub fn can_manage_event_sponsors(
     )
 }
 
+/// Applying or withdrawing as an event volunteer (`P4-F04`): active account with verified email.
+/// Intentionally independent of `event_participations` (attendees/speakers may volunteer).
+#[must_use]
+pub fn can_apply_as_volunteer(actor: &Actor, actor_email_verified: bool) -> bool {
+    actor.status == AccountStatus::Active && actor_email_verified
+}
+
+/// Managing volunteer roles, reviewing applications, and confirming volunteer completion (`P4-F04`):
+/// active global `Admin` or active email-verified `co_organizer` assigned to the event
+/// (`check_in_staff` and regular members denied).
+#[must_use]
+pub fn can_manage_event_volunteers(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
+/// Reviewing or confirming completion of a specific volunteer assignment (`P4-F04`):
+/// requires volunteer management authorization AND prohibits self-review (`actor.id != applicant_user_id`).
+#[must_use]
+pub fn can_review_volunteer_application(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+    applicant_user_id: i64,
+) -> bool {
+    can_manage_event_volunteers(actor, actor_email_verified, staff_role)
+        && actor.id != applicant_user_id
+}
+
 /// Configuring Kiosk settings or exit PIN for an event (`P3-F02-T02`): active global `Admin`
 /// or active email-verified `co_organizer`.
 #[must_use]
@@ -1357,6 +1461,41 @@ mod tests {
                         expected,
                         "avatar {user_status:?} {avatar_status} {has_non_draft_talk}"
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn public_member_profile_visibility_truth_tables() {
+        for user_status in STATUSES {
+            for public_profile_enabled in [false, true] {
+                for is_owner in [false, true] {
+                    let expected_profile = user_status == AccountStatus::Active
+                        && (public_profile_enabled || is_owner);
+                    assert_eq!(
+                        can_view_public_member_profile(
+                            user_status,
+                            public_profile_enabled,
+                            is_owner
+                        ),
+                        expected_profile,
+                        "member profile {user_status:?} enabled={public_profile_enabled} owner={is_owner}"
+                    );
+
+                    for avatar_status in ["pending", "active", "retired"] {
+                        let expected_avatar = expected_profile && avatar_status == "active";
+                        assert_eq!(
+                            can_fetch_public_member_avatar(
+                                user_status,
+                                avatar_status,
+                                public_profile_enabled,
+                                is_owner
+                            ),
+                            expected_avatar,
+                            "member avatar {user_status:?} {avatar_status} enabled={public_profile_enabled} owner={is_owner}"
+                        );
+                    }
                 }
             }
         }
@@ -2615,5 +2754,152 @@ mod tests {
             true,
             true
         ));
+    }
+
+    #[test]
+    fn volunteer_policies_isolate_co_organizers_and_forbid_self_review() {
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+        let co_org = actor(2, Role::User, AccountStatus::Active);
+        let checkin = actor(3, Role::User, AccountStatus::Active);
+        let member = actor(4, Role::User, AccountStatus::Active);
+        let suspended = actor(5, Role::Admin, AccountStatus::Suspended);
+
+        assert!(can_apply_as_volunteer(&member, true));
+        assert!(!can_apply_as_volunteer(&member, false));
+        assert!(!can_apply_as_volunteer(&suspended, true));
+
+        assert!(can_manage_event_volunteers(&admin, false, None));
+        assert!(can_manage_event_volunteers(
+            &co_org,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_event_volunteers(
+            &co_org,
+            false,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_event_volunteers(
+            &checkin,
+            true,
+            Some(EventStaffRole::CheckInStaff)
+        ));
+        assert!(!can_manage_event_volunteers(&member, true, None));
+        assert!(!can_manage_event_volunteers(
+            &suspended,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+
+        // Self-review blocked even for active Admin or CoOrganizer.
+        assert!(!can_review_volunteer_application(
+            &admin, true, None, admin.id
+        ));
+        assert!(can_review_volunteer_application(
+            &admin, true, None, member.id
+        ));
+        assert!(!can_review_volunteer_application(
+            &co_org,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            co_org.id
+        ));
+        assert!(can_review_volunteer_application(
+            &co_org,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            member.id
+        ));
+    }
+
+    #[test]
+    fn public_library_slide_gate_checks_all_16_flag_combinations_and_event_status() {
+        let all_statuses = [
+            EventStatus::Draft,
+            EventStatus::Published,
+            EventStatus::Completed,
+            EventStatus::Cancelled,
+        ];
+        for event_status in all_statuses {
+            for mask in 0_u8..16 {
+                let speaker_share = (mask & 1) != 0;
+                let admin_share = (mask & 2) != 0;
+                let speaker_public = (mask & 4) != 0;
+                let admin_public = (mask & 8) != 0;
+                let expected = event_status == EventStatus::Completed && mask == 15;
+                assert_eq!(
+                    can_download_public_library_slide(
+                        event_status,
+                        "approved",
+                        speaker_share,
+                        admin_share,
+                        speaker_public,
+                        admin_public,
+                        Some("active"),
+                    ),
+                    expected,
+                    "status={event_status:?}, mask={mask:04b}"
+                );
+            }
+        }
+
+        // Reject non-approved submissions or non-active files even with all 4 flags enabled.
+        assert!(!can_download_public_library_slide(
+            EventStatus::Completed,
+            "revoked",
+            true,
+            true,
+            true,
+            true,
+            Some("active"),
+        ));
+        assert!(!can_download_public_library_slide(
+            EventStatus::Completed,
+            "approved",
+            true,
+            true,
+            true,
+            true,
+            Some("deleted"),
+        ));
+        assert!(!can_download_public_library_slide(
+            EventStatus::Completed,
+            "approved",
+            true,
+            true,
+            true,
+            true,
+            None,
+        ));
+    }
+
+    #[test]
+    fn manage_community_resource_scopes_co_organizers_and_blocks_inactive_users() {
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+        let co_org = actor(2, Role::User, AccountStatus::Active);
+        let suspended_admin = actor(3, Role::Admin, AccountStatus::Suspended);
+
+        assert!(can_manage_community_resource(&admin, None, None));
+        assert!(can_manage_community_resource(&admin, Some(42), None));
+
+        // CoOrganizer requires a concrete assigned event_id (`Some(...)` + CoOrganizer role).
+        assert!(!can_manage_community_resource(
+            &co_org,
+            None,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(can_manage_community_resource(
+            &co_org,
+            Some(42),
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_community_resource(
+            &co_org,
+            Some(42),
+            Some(EventStaffRole::CheckInStaff)
+        ));
+        assert!(!can_manage_community_resource(&co_org, Some(42), None));
+
+        assert!(!can_manage_community_resource(&suspended_admin, None, None));
     }
 }

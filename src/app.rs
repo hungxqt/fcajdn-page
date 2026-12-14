@@ -89,6 +89,12 @@ impl Hooks for App {
         ctx.shared_store.insert(std::sync::Arc::new(
             crate::services::metrics::MetricsSnapshotCache::default(),
         ));
+        ctx.shared_store.insert(std::sync::Arc::new(
+            crate::services::resources::ResourceFacetsCache::default(),
+        ));
+        ctx.shared_store.insert(std::sync::Arc::new(
+            crate::services::analytics::CommunityImpactCache::default(),
+        ));
         let spa_shell = crate::services::seo::SpaShellTemplate::load_for_boot(&ctx)?;
         ctx.shared_store.insert(std::sync::Arc::new(spa_shell));
         Ok(ctx)
@@ -105,11 +111,15 @@ impl Hooks for App {
             .add_route(controllers::announcements::admin_routes())
             .add_route(controllers::announcements::event_routes())
             .add_route(controllers::speakers::routes())
+            .add_route(controllers::members::routes())
             .add_route(controllers::user_notifications::routes())
             .add_route(controllers::event_staff::routes())
             .add_route(controllers::webhooks::routes())
             .add_route(controllers::admin_audit_logs::routes())
             .add_route(controllers::admin_chatops::routes())
+            .add_route(controllers::volunteers::event_routes())
+            .add_route(controllers::volunteers::me_routes())
+            .add_route(controllers::volunteers::admin_routes())
             .add_route(controllers::admin_ops::routes())
             .add_route(controllers::admin_participation_tracking::routes())
             .add_route(controllers::event_banners::routes(ctx))
@@ -151,6 +161,7 @@ impl Hooks for App {
             .add_route(controllers::event_polls::public_routes())
             .add_route(controllers::event_polls::admin_routes())
             .add_route(controllers::admin_analytics::routes())
+            .add_route(controllers::community_impact::routes())
             .add_route(controllers::attribution::routes())
             .add_route(controllers::badges::routes())
             .add_route(controllers::live_interaction::routes())
@@ -158,6 +169,8 @@ impl Hooks for App {
             .add_route(controllers::venue_maps::admin_routes())
             .add_route(controllers::recaps::routes())
             .add_route(controllers::recaps::me_routes())
+            .add_route(controllers::resources::public_routes())
+            .add_route(controllers::resources::admin_routes())
             .add_route(controllers::ui_hints::routes())
             .add_route(controllers::speaker_submissions::alias_routes())
             .add_route(controllers::admin_speaker_submissions::routes())
@@ -168,6 +181,7 @@ impl Hooks for App {
             .add_route(controllers::step_up::routes())
             .add_route(controllers::passkeys::auth_routes())
             .add_route(controllers::me::routes())
+            .add_route(controllers::members::me_routes())
             .add_route(controllers::passkeys::me_routes())
             .add_route(controllers::avatars::routes(ctx))
             .add_route(controllers::brand::routes())
@@ -276,6 +290,24 @@ impl Hooks for App {
 
         truncate_if_exists(
             &ctx.db,
+            "resource_access_counters",
+            crate::models::_entities::resource_access_counters::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "community_resource_reports",
+            crate::models::_entities::community_resource_reports::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "community_resources",
+            crate::models::_entities::community_resources::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
             "user_ui_hint_dismissals",
             crate::models::_entities::user_ui_hint_dismissals::Entity,
         )
@@ -326,6 +358,12 @@ impl Hooks for App {
             &ctx.db,
             "speaker_submission_co_speakers",
             crate::models::_entities::speaker_submission_co_speakers::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "community_topic_speaker_interests",
+            crate::models::_entities::community_topic_speaker_interests::Entity,
         )
         .await?;
         truncate_if_exists(
@@ -398,6 +436,18 @@ impl Hooks for App {
             &ctx.db,
             "chatops_endpoints",
             crate::models::_entities::chatops_endpoints::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_volunteer_assignments",
+            crate::models::_entities::event_volunteer_assignments::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_volunteer_roles",
+            crate::models::_entities::event_volunteer_roles::Entity,
         )
         .await?;
         truncate_table(&ctx.db, event_check_ins::Entity).await?;
@@ -527,6 +577,21 @@ impl Hooks for App {
         truncate_if_exists(&ctx.db, "user_sessions", user_sessions::Entity).await?;
         truncate_table(&ctx.db, event_banners::Entity).await?;
         truncate_table(&ctx.db, events::Entity).await?;
+        if ctx
+            .db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'community_topic_requests' AND column_name = 'merged_into_topic_id'",
+            ))
+            .await?
+            .is_some()
+        {
+            ctx.db
+                .execute_unprepared(
+                    "UPDATE community_topic_requests SET merged_into_topic_id = NULL, merged_at = NULL WHERE merged_into_topic_id IS NOT NULL",
+                )
+                .await?;
+        }
         truncate_if_exists(
             &ctx.db,
             "community_topic_requests",

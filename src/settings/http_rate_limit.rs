@@ -202,8 +202,56 @@ const fn default_chatops_mutation() -> BucketRule {
     BucketRule::new(20, 10)
 }
 
+const fn default_public_calendar_feed_ip() -> BucketRule {
+    BucketRule::new(120, 40)
+}
+
+const fn default_public_member_profile_ip() -> BucketRule {
+    BucketRule::new(120, 40)
+}
+
+const fn default_public_impact_ip() -> BucketRule {
+    BucketRule::new(60, 20)
+}
+
 const fn default_chatops_test_ping() -> BucketRule {
     BucketRule::new(5, 2)
+}
+
+const fn default_volunteer_apply() -> BucketRule {
+    BucketRule::new(1, 10)
+}
+
+const fn default_topic_bank_create() -> BucketRule {
+    BucketRule::new(10, 5)
+}
+
+const fn default_topic_bank_mutate() -> BucketRule {
+    BucketRule::new(20, 10)
+}
+
+const fn default_topic_bank_vote() -> BucketRule {
+    BucketRule::new(30, 15)
+}
+
+const fn default_topic_bank_similar() -> BucketRule {
+    BucketRule::new(60, 20)
+}
+
+const fn default_public_slide_download_ip() -> BucketRule {
+    BucketRule::new(30, 15)
+}
+
+const fn default_resource_track_ip() -> BucketRule {
+    BucketRule::new(60, 20)
+}
+
+const fn default_resource_report() -> BucketRule {
+    BucketRule::new(1, 10)
+}
+
+const fn default_event_recommendations_ip() -> BucketRule {
+    BucketRule::new(60, 20)
 }
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
@@ -289,6 +337,30 @@ pub struct HttpRateLimitSettings {
     pub chatops_mutation: BucketRule,
     #[serde(default = "default_chatops_test_ping")]
     pub chatops_test_ping: BucketRule,
+    #[serde(default = "default_volunteer_apply")]
+    pub volunteer_apply: BucketRule,
+    #[serde(default = "default_topic_bank_create")]
+    pub topic_bank_create: BucketRule,
+    #[serde(default = "default_topic_bank_mutate")]
+    pub topic_bank_mutate: BucketRule,
+    #[serde(default = "default_topic_bank_vote")]
+    pub topic_bank_vote: BucketRule,
+    #[serde(default = "default_topic_bank_similar")]
+    pub topic_bank_similar: BucketRule,
+    #[serde(default = "default_public_slide_download_ip")]
+    pub public_slide_download_ip: BucketRule,
+    #[serde(default = "default_resource_track_ip")]
+    pub resource_track_ip: BucketRule,
+    #[serde(default = "default_resource_report")]
+    pub resource_report: BucketRule,
+    #[serde(default = "default_public_calendar_feed_ip")]
+    pub public_calendar_feed_ip: BucketRule,
+    #[serde(default = "default_public_member_profile_ip")]
+    pub public_member_profile_ip: BucketRule,
+    #[serde(default = "default_public_impact_ip")]
+    pub public_impact_ip: BucketRule,
+    #[serde(default = "default_event_recommendations_ip")]
+    pub event_recommendations_ip: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -334,6 +406,18 @@ impl Default for HttpRateLimitSettings {
             badge_export: default_badge_export(),
             chatops_mutation: default_chatops_mutation(),
             chatops_test_ping: default_chatops_test_ping(),
+            volunteer_apply: default_volunteer_apply(),
+            topic_bank_create: default_topic_bank_create(),
+            topic_bank_mutate: default_topic_bank_mutate(),
+            topic_bank_vote: default_topic_bank_vote(),
+            topic_bank_similar: default_topic_bank_similar(),
+            public_slide_download_ip: default_public_slide_download_ip(),
+            resource_track_ip: default_resource_track_ip(),
+            resource_report: default_resource_report(),
+            public_calendar_feed_ip: default_public_calendar_feed_ip(),
+            public_member_profile_ip: default_public_member_profile_ip(),
+            public_impact_ip: default_public_impact_ip(),
+            event_recommendations_ip: default_event_recommendations_ip(),
         }
     }
 }
@@ -394,6 +478,22 @@ impl HttpRateLimitSettings {
         self.badge_export.validate("badge_export")?;
         self.chatops_mutation.validate("chatops_mutation")?;
         self.chatops_test_ping.validate("chatops_test_ping")?;
+        self.volunteer_apply.validate("volunteer_apply")?;
+        self.topic_bank_create.validate("topic_bank_create")?;
+        self.topic_bank_mutate.validate("topic_bank_mutate")?;
+        self.topic_bank_vote.validate("topic_bank_vote")?;
+        self.topic_bank_similar.validate("topic_bank_similar")?;
+        self.public_slide_download_ip
+            .validate("public_slide_download_ip")?;
+        self.resource_track_ip.validate("resource_track_ip")?;
+        self.resource_report.validate("resource_report")?;
+        self.public_calendar_feed_ip
+            .validate("public_calendar_feed_ip")?;
+        self.public_member_profile_ip
+            .validate("public_member_profile_ip")?;
+        self.public_impact_ip.validate("public_impact_ip")?;
+        self.event_recommendations_ip
+            .validate("event_recommendations_ip")?;
         Ok(())
     }
 }
@@ -418,6 +518,10 @@ mod tests {
         assert_eq!(s.live_poll_vote, BucketRule::new(20, 10));
         assert_eq!(s.live_poll_read, BucketRule::new(1_200, 240));
         assert_eq!(s.admin_prep_mutation, BucketRule::new(60, 20));
+        assert_eq!(s.public_slide_download_ip, BucketRule::new(30, 15));
+        assert_eq!(s.resource_track_ip, BucketRule::new(60, 20));
+        assert_eq!(s.resource_report, BucketRule::new(1, 10));
+        assert_eq!(s.event_recommendations_ip, BucketRule::new(60, 20));
         assert!(s.validate().is_ok());
 
         s.purge_batch_size = 0;

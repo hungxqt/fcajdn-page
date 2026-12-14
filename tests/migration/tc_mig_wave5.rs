@@ -103,9 +103,13 @@ async fn tc_mig_wave5_schema_checks_hard_delete_and_round_trip() {
         .await;
         assert_eq!(presence_persistence, "u", "event_presence must be UNLOGGED");
 
-        // 2. Seeded badges count == 6.
+        // 2. Seeded Wave 5 badges count == 6.
         assert_eq!(
-            query_scalar_i64(&db, "SELECT count(*)::bigint FROM badges").await,
+            query_scalar_i64(
+                &db,
+                "SELECT count(*)::bigint FROM badges WHERE criteria_kind IN ('first_check_in', 'regular_attendee', 'first_talk', 'co_speaker_collab', 'qa_contributor', 'topic_creator')",
+            )
+            .await,
             6
         );
 

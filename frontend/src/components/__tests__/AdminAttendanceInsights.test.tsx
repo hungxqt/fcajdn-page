@@ -42,6 +42,7 @@ function makeAdminMe(): AdminUserView {
     linkedin_url: null,
     website_url: null,
     technical_interests: [],
+    personalization_enabled: true,
     profile: {
       occupation_status: null,
       school_name: null,
@@ -102,6 +103,7 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
       linkedin_url: null,
       website_url: null,
       technical_interests: [],
+      personalization_enabled: true,
       profile: {
         occupation_status: null,
         school_name: null,

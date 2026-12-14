@@ -1457,6 +1457,7 @@ pub async fn update_profile(
     profile: &ProfilePatch,
     speaker: &SpeakerProfilePatch,
     technical_interests: Option<Vec<String>>,
+    personalization_enabled: Option<bool>,
 ) -> Result<Model, AppError> {
     let normalized_interests = technical_interests
         .map(|tags| {
@@ -1468,7 +1469,12 @@ pub async fn update_profile(
         })
         .transpose()?;
 
-    if name.is_none() && profile.is_empty() && speaker.is_noop() && normalized_interests.is_none() {
+    if name.is_none()
+        && profile.is_empty()
+        && speaker.is_noop()
+        && normalized_interests.is_none()
+        && personalization_enabled.is_none()
+    {
         let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
             return Err(AppError::Unauthorized);
         };
@@ -1506,6 +1512,9 @@ pub async fn update_profile(
     }
     if let Some(tags) = normalized_interests {
         am.technical_interests = Set(tags);
+    }
+    if let Some(enabled) = personalization_enabled {
+        am.personalization_enabled = Set(enabled);
     }
 
     let updated = am.update(&tx).await?;
@@ -2411,6 +2420,7 @@ pub async fn deactivate_account(
         am.reset_requested_at = Set(None);
         am.password_reset_generation = Set(next_reset_gen);
         am.mfa_enabled_at = Set(None);
+        am.public_profile_enabled = Set(false);
         Model::clear_email_change_challenge(&mut am, next_ec_gen);
         Model::clear_mfa_challenge(&mut am);
         am.update(&tx).await?;
@@ -2426,10 +2436,7 @@ pub async fn deactivate_account(
             .filter(user_step_up_proofs::Column::UserId.eq(actor.id))
             .exec(&tx)
             .await?;
-        crate::models::_entities::user_calendar_feeds::Entity::delete_many()
-            .filter(crate::models::_entities::user_calendar_feeds::Column::UserId.eq(actor.id))
-            .exec(&tx)
-            .await?;
+        crate::models::user_calendar_feeds::Model::delete_for_user(&tx, actor.id).await?;
 
         tx.commit().await?;
         return Ok(());

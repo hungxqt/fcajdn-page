@@ -20,12 +20,20 @@ pub struct Model {
     pub target_event_id: Option<i64>,
     pub moderated_by: Option<i64>,
     pub moderated_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub moderation_note: Option<String>,
+    pub merged_into_topic_id: Option<i64>,
+    pub merged_at: Option<DateTimeWithTimeZone>,
+    pub withdrawn_at: Option<DateTimeWithTimeZone>,
+    pub speaker_interest_count: i32,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::community_topic_speaker_interests::Entity")]
+    CommunityTopicSpeakerInterests,
     #[sea_orm(has_many = "super::community_topic_votes::Entity")]
     CommunityTopicVotes,
     #[sea_orm(
@@ -54,6 +62,12 @@ pub enum Relation {
         on_delete = "Restrict"
     )]
     Users1,
+}
+
+impl Related<super::community_topic_speaker_interests::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::CommunityTopicSpeakerInterests.def()
+    }
 }
 
 impl Related<super::community_topic_votes::Entity> for Entity {

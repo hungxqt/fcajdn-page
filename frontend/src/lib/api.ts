@@ -29,11 +29,13 @@ import type {
   AdminEmailView,
   AdminEventStaffListResponse,
   AdminEventStaffView,
+  AdminEventSummaryView,
   AdminEventView,
   AdminIntakeQuestionsResponse,
   AdminOpsHealthView,
   AdminRegistrationView,
   AdminSpeakerSubmissionView,
+  AdminTopicSpeakerInterestsResponse,
   AssignEventStaffPayload,
   AvatarUploadErrorPayload,
   AvatarUploadStatusView,
@@ -84,6 +86,7 @@ import type {
   UpdateEventRecapPayload,
   UpdateMeProfilePayload,
   UpdateSpeakerResourcesPayload,
+  EventRecommendationsResponse,
   DirectoryConsentView,
   DirectoryListResponse,
   DirectoryQueryParams,
@@ -95,6 +98,7 @@ import type {
   ActiveSessionsListResponse,
   AdminAnalyticsOverviewView,
   AdminLiveEventAnalyticsView,
+  PublicCommunityImpactView,
   CoSpeakerInviteView,
   CreateQuestionPayload,
   CreateSeriesPayload,
@@ -110,6 +114,8 @@ import type {
   FinishPasskeyAuthenticationPayload,
   FinishPasskeyRegistrationPayload,
   InviteCoSpeakerPayload,
+  MergeTopicRequestPayload,
+  MergeTopicResponseView,
   ModerateQuestionPayload,
   ModerateTopicRequestPayload,
   MyBadgesResponse,
@@ -127,12 +133,15 @@ import type {
   ReferralCodeListResponse,
   ReferralCodeView,
   SessionRenewResponse,
+  SimilarTopicsResponse,
+  SpeakerInterestPayload,
   SpeakerOwnFeedbackSummaryView,
   UpdateReferralCodePayload,
   SubscriptionPreferenceView,
   SubscriptionsResponse,
   TopicRequestStatus,
   TopicRequestView,
+  TopicSpeakerInterestMutationView,
   TopicVoteResponseView,
   UiHintsResponse,
   UpdateSeriesPayload,
@@ -2071,11 +2080,38 @@ export function rotateMyCalendarFeed(): Promise<MyCalendarFeedView> {
   });
 }
 
-export function buildPublicCalendarFeedUrl(filters?: { series?: string; tag?: string }): string {
+export function revokeMyCalendarFeed(): Promise<MyCalendarFeedView> {
+  return apiFetch<MyCalendarFeedView>('/api/v1/me/calendar-feed', {
+    method: 'DELETE',
+    retryOnTransient: false,
+  });
+}
+
+export interface UpdateMyCalendarFeedPreferencesPayload {
+  include_volunteer_shifts?: boolean;
+  reminder_minutes?: 15 | 30 | 60 | 1440 | null;
+}
+
+export function updateMyCalendarFeedPreferences(
+  payload: UpdateMyCalendarFeedPreferencesPayload,
+): Promise<MyCalendarFeedView> {
+  return apiFetch<MyCalendarFeedView>('/api/v1/me/calendar-feed', {
+    method: 'PATCH',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function buildPublicCalendarFeedUrl(filters?: {
+  series?: string;
+  tag?: string;
+  alarm?: number | null;
+}): string {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const url = buildUrl('/api/v1/events/feed.ics', {
     series: filters?.series,
     tag: filters?.tag,
+    alarm: filters?.alarm ?? undefined,
   });
   return origin ? `${origin}${url}` : url;
 }
@@ -2107,6 +2143,27 @@ export function listTopicRequests(
   });
 }
 
+export function getTopicRequest(
+  topicId: string,
+  signal?: AbortSignal,
+): Promise<TopicRequestView> {
+  return apiFetch<TopicRequestView>(`/api/v1/topic-bank/${encodeURIComponent(topicId)}`, {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function listSimilarTopics(
+  q: string,
+  signal?: AbortSignal,
+): Promise<SimilarTopicsResponse> {
+  return apiFetch<SimilarTopicsResponse>('/api/v1/topic-bank/similar', {
+    method: 'GET',
+    query: { q },
+    signal,
+  });
+}
+
 export function createTopicRequest(payload: CreateTopicRequestPayload): Promise<TopicRequestView> {
   return apiFetch<TopicRequestView>('/api/v1/topic-bank', {
     method: 'POST',
@@ -2125,10 +2182,36 @@ export function updateTopicRequest(
   });
 }
 
+export function withdrawTopicRequest(topicId: string): Promise<TopicRequestView> {
+  return apiFetch<TopicRequestView>(
+    `/api/v1/topic-bank/${encodeURIComponent(topicId)}/withdraw`,
+    { method: 'POST', retryOnTransient: false },
+  );
+}
+
 export function toggleTopicRequestVote(topicId: string): Promise<TopicVoteResponseView> {
   return apiFetch<TopicVoteResponseView>(
     `/api/v1/topic-bank/${encodeURIComponent(topicId)}/vote`,
     { method: 'POST', retryOnTransient: false },
+  );
+}
+
+export function upsertTopicSpeakerInterest(
+  topicId: string,
+  payload?: SpeakerInterestPayload,
+): Promise<TopicSpeakerInterestMutationView> {
+  return apiFetch<TopicSpeakerInterestMutationView>(
+    `/api/v1/topic-bank/${encodeURIComponent(topicId)}/speaker-interest`,
+    { method: 'POST', body: payload ?? {}, retryOnTransient: false },
+  );
+}
+
+export function removeTopicSpeakerInterest(
+  topicId: string,
+): Promise<TopicSpeakerInterestMutationView> {
+  return apiFetch<TopicSpeakerInterestMutationView>(
+    `/api/v1/topic-bank/${encodeURIComponent(topicId)}/speaker-interest`,
+    { method: 'DELETE', retryOnTransient: false },
   );
 }
 
@@ -2157,6 +2240,36 @@ export function moderateAdminTopicRequest(
   return apiFetch<TopicRequestView>(`/api/v1/admin/topic-bank/${encodeURIComponent(topicId)}`, {
     method: 'PATCH',
     body: payload,
+  });
+}
+
+export function mergeAdminTopicRequest(
+  sourceTopicId: string,
+  payload: MergeTopicRequestPayload,
+): Promise<MergeTopicResponseView> {
+  return apiFetch<MergeTopicResponseView>(
+    `/api/v1/admin/topic-bank/${encodeURIComponent(sourceTopicId)}/merge`,
+    { method: 'POST', body: payload, retryOnTransient: false },
+  );
+}
+
+export function listAdminTopicSpeakerInterests(
+  topicId: string,
+  signal?: AbortSignal,
+): Promise<AdminTopicSpeakerInterestsResponse> {
+  return apiFetch<AdminTopicSpeakerInterestsResponse>(
+    `/api/v1/admin/topic-bank/${encodeURIComponent(topicId)}/speaker-interests`,
+    { method: 'GET', signal },
+  );
+}
+
+export function listAdminEventsSummary(
+  signal?: AbortSignal,
+): Promise<ListResponse<AdminEventSummaryView>> {
+  return apiFetch<ListResponse<AdminEventSummaryView>>('/api/v1/admin/events', {
+    method: 'GET',
+    query: { page: 1, page_size: 50, sort: '-starts_at' },
+    signal,
   });
 }
 
@@ -2212,13 +2325,41 @@ export function moderateAdminEventQuestion(
   );
 }
 
+export type ReportingGranularity = 'monthly' | 'quarterly' | 'yearly';
+export type PublicImpactWindow = '6m' | '12m' | 'all';
+
+export function getPublicCommunityImpact(
+  params?: {
+    window?: PublicImpactWindow;
+    granularity?: ReportingGranularity;
+    signal?: AbortSignal;
+  },
+): Promise<PublicCommunityImpactView> {
+  return apiFetch<PublicCommunityImpactView>('/api/v1/community/impact', {
+    method: 'GET',
+    query: {
+      window: params?.window,
+      granularity: params?.granularity,
+    },
+    signal: params?.signal,
+  });
+}
+
 export function getAdminAnalyticsOverview(
-  params?: { months?: number; series_id?: string; signal?: AbortSignal },
+  params?: {
+    months?: number;
+    all_time?: boolean;
+    granularity?: ReportingGranularity;
+    series_id?: string;
+    signal?: AbortSignal;
+  },
 ): Promise<AdminAnalyticsOverviewView> {
   return apiFetch<AdminAnalyticsOverviewView>('/api/v1/admin/analytics/overview', {
     method: 'GET',
     query: {
       months: params?.months,
+      all_time: params?.all_time,
+      granularity: params?.granularity,
       series_id: params?.series_id,
     },
     signal: params?.signal,
@@ -2226,7 +2367,13 @@ export function getAdminAnalyticsOverview(
 }
 
 export function downloadAdminAnalyticsCsv(
-  params?: { months?: number; series_id?: string; signal?: AbortSignal },
+  params?: {
+    months?: number;
+    all_time?: boolean;
+    granularity?: ReportingGranularity;
+    series_id?: string;
+    signal?: AbortSignal;
+  },
 ): Promise<void> {
   return downloadApiFile(
     '/api/v1/admin/analytics/overview.csv',
@@ -2234,6 +2381,8 @@ export function downloadAdminAnalyticsCsv(
     {
       query: {
         months: params?.months,
+        all_time: params?.all_time,
+        granularity: params?.granularity,
         series_id: params?.series_id,
       },
       accept: 'text/csv, application/json',
@@ -2900,5 +3049,27 @@ export function getAdminEventAttribution(
   return apiFetch<EventAttributionOverviewView>(
     `/api/v1/admin/events/${encodeURIComponent(eventId)}/attribution`,
     { signal },
+  );
+}
+
+export function getEventRecommendations(
+  params?: {
+    limit?: number;
+    exclude_full?: boolean;
+  },
+  signal?: AbortSignal,
+): Promise<EventRecommendationsResponse> {
+  const qs = new URLSearchParams();
+  if (typeof params?.limit === 'number') qs.set('limit', String(params.limit));
+  if (typeof params?.exclude_full === 'boolean') {
+    qs.set('exclude_full', String(params.exclude_full));
+  }
+  const query = qs.toString();
+  return apiFetch<EventRecommendationsResponse>(
+    query ? `/api/v1/events/recommendations?${query}` : '/api/v1/events/recommendations',
+    {
+      method: 'GET',
+      signal,
+    },
   );
 }

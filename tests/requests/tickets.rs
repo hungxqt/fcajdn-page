@@ -145,6 +145,7 @@ async fn owner_attendee_and_speaker_ticket_contract_and_submission_participation
         assert_eq!(
             sorted_keys(&sub_body),
             [
+                "admin_public_slides_approved",
                 "admin_share_slides_approved",
                 "attendee_application_result",
                 "can_edit",
@@ -166,6 +167,7 @@ async fn owner_attendee_and_speaker_ticket_contract_and_submission_participation
                 "session_room",
                 "session_starts_at",
                 "slides_shared_publicly",
+                "speaker_allow_public_slides",
                 "speaker_bio",
                 "speaker_share_slides",
                 "status",

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use loco_rs::{app::AppContext, model::query::PageResponse};
 use sea_orm::{
     sea_query::NullOrdering, ColumnTrait, ConnectionTrait, EntityTrait, JoinType, Order,
@@ -19,10 +19,13 @@ use crate::{
         events::{EventFilter, EventStatus, ListScope, Model},
         speaker_submission_files::Model as SubmissionFileModel,
         speaker_submissions as speaker_submissions_model, user_avatars,
+        user_calendar_feeds::validate_reminder_minutes,
     },
     services::{
         fetch_page,
-        icalendar::{build_event_ics, EventIcsInput},
+        icalendar::{
+            build_event_ics_with_options, build_session_ics, EventIcsInput, SessionIcsInput,
+        },
     },
     settings::AppSettings,
     views::events::{ViewerParticipationView, ViewerParticipations},
@@ -712,12 +715,42 @@ pub async fn public_program(
 }
 
 /// Export an RFC 5545 `.ics` document for a non-draft event (`API-76`), gating `online_url` via
-/// `policies::can_view_online_url` on the optional authenticated viewer.
-pub async fn export_calendar_ics(
+async fn resolve_viewer_online_url_access(
+    ctx: &AppContext,
+    viewer: Option<&Actor>,
+    event: &Model,
+) -> Result<bool, AppError> {
+    let Some(actor) = viewer else {
+        return Ok(false);
+    };
+    if actor.status != AccountStatus::Active {
+        return Ok(false);
+    }
+    let is_admin = policies::can_manage_events(actor.role, actor.status);
+    let viewer_part = if is_admin {
+        None
+    } else {
+        ParticipationModel::find_viewer_admission_pair(&ctx.db, event.id, actor.id).await?
+    };
+    Ok(policies::can_view_online_url(
+        is_admin,
+        viewer_part
+            .as_ref()
+            .map(|(kind, status)| (kind.as_str(), status.as_str())),
+    ))
+}
+
+/// Export a non-draft event as an RFC 5545 iCalendar document (`API-76`, `P4-F07`).
+///
+/// Online meeting URL visibility strictly follows `policies::can_view_online_url` on the optional
+/// authenticated viewer.
+pub async fn export_calendar_ics_with_options(
     ctx: &AppContext,
     viewer: Option<&Actor>,
     event_pid: &str,
-) -> Result<(Uuid, String), AppError> {
+    alarm: Option<i16>,
+) -> Result<(Uuid, DateTime<Utc>, String), AppError> {
+    validate_reminder_minutes(alarm)?;
     let pid = parse_pid(event_pid)?;
     let event = Model::find_by_pid(&ctx.db, pid)
         .await?
@@ -728,34 +761,106 @@ pub async fn export_calendar_ics(
         return Err(AppError::NotFound);
     }
 
-    let include_online_url = if let Some(actor) = viewer {
-        if actor.status != AccountStatus::Active {
-            false
-        } else {
-            let is_admin = policies::can_manage_events(actor.role, actor.status);
-            let viewer_part = if is_admin {
-                None
-            } else {
-                ParticipationModel::find_viewer_admission_pair(&ctx.db, event.id, actor.id).await?
-            };
-            policies::can_view_online_url(
-                is_admin,
-                viewer_part
-                    .as_ref()
-                    .map(|(kind, status)| (kind.as_str(), status.as_str())),
-            )
-        }
-    } else {
-        false
-    };
-
+    let include_online_url = resolve_viewer_online_url_access(ctx, viewer, &event).await?;
     let settings = AppSettings::get(ctx)?;
-    let ics = build_event_ics(&EventIcsInput {
+    let ics = build_event_ics_with_options(
+        &EventIcsInput {
+            event: &event,
+            frontend_url: &settings.frontend_url,
+            mail_domain: &settings.mail.domain,
+            now: Utc::now(),
+            include_online_url,
+        },
+        alarm,
+        Some(&settings.mail.from),
+    )?;
+    Ok((event.pid, event.updated_at.with_timezone(&Utc), ics))
+}
+
+/// Export a non-draft event as an RFC 5545 iCalendar document (`API-76`).
+pub async fn export_calendar_ics(
+    ctx: &AppContext,
+    viewer: Option<&Actor>,
+    event_pid: &str,
+) -> Result<(Uuid, String), AppError> {
+    let (pid, _, ics) = export_calendar_ics_with_options(ctx, viewer, event_pid, None).await?;
+    Ok((pid, ics))
+}
+
+/// Export a scheduled approved talk session as a single-session RFC 5545 `.ics` file (`P4-F07-T05`).
+pub async fn export_session_calendar_ics(
+    ctx: &AppContext,
+    viewer: Option<&Actor>,
+    event_pid: &str,
+    submission_pid: &str,
+    alarm: Option<i16>,
+) -> Result<(Uuid, DateTime<Utc>, String), AppError> {
+    use crate::models::_entities::{event_participations, speaker_submissions, users};
+
+    validate_reminder_minutes(alarm)?;
+    let ev_pid = parse_pid(event_pid)?;
+    let sub_pid = parse_pid(submission_pid)?;
+
+    let event = Model::find_by_pid(&ctx.db, ev_pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if event.status_enum()? == EventStatus::Draft {
+        return Err(AppError::NotFound);
+    }
+
+    let submission = speaker_submissions::Entity::find()
+        .inner_join(event_participations::Entity)
+        .join(
+            JoinType::InnerJoin,
+            event_participations::Relation::Users.def(),
+        )
+        .filter(speaker_submissions::Column::Pid.eq(sub_pid))
+        .filter(event_participations::Column::EventId.eq(event.id))
+        .filter(event_participations::Column::ParticipationType.eq("speaker"))
+        .filter(event_participations::Column::Status.eq("approved"))
+        .filter(users::Column::Status.eq(AccountStatus::Active.as_str()))
+        .filter(speaker_submissions::Column::SessionStartsAt.is_not_null())
+        .filter(speaker_submissions::Column::SessionEndsAt.is_not_null())
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    let part = event_participations::Entity::find_by_id(submission.participation_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let primary_speaker = users::Entity::find_by_id(part.user_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let co_speakers_map =
+        crate::models::speaker_submission_co_speakers::Model::find_public_program_entries(
+            &ctx.db,
+            &[submission.id],
+        )
+        .await?;
+
+    let mut speaker_names = vec![primary_speaker.name.clone()];
+    if let Some(entries) = co_speakers_map.get(&submission.id) {
+        for cs in entries {
+            if cs.user_id != primary_speaker.id && !cs.user_name.trim().is_empty() {
+                speaker_names.push(cs.user_name.clone());
+            }
+        }
+    }
+
+    let include_online_url = resolve_viewer_online_url_access(ctx, viewer, &event).await?;
+    let settings = AppSettings::get(ctx)?;
+    let ics = build_session_ics(&SessionIcsInput {
         event: &event,
+        submission: &submission,
+        speaker_names: &speaker_names,
         frontend_url: &settings.frontend_url,
         mail_domain: &settings.mail.domain,
-        now: Utc::now(),
         include_online_url,
+        reminder_minutes: alarm,
+        organizer_email: Some(&settings.mail.from),
     })?;
-    Ok((event.pid, ics))
+    let last_modified = std::cmp::max(event.updated_at, submission.updated_at).with_timezone(&Utc);
+    Ok((submission.pid, last_modified, ics))
 }

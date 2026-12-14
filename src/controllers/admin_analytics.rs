@@ -13,12 +13,18 @@ use validator::Validate;
 
 use crate::{
     extractors::{current_user::RequireAdmin, valid_json::ValidQuery},
-    services::admin_analytics,
+    services::{
+        admin_analytics,
+        analytics::{AdminAnalyticsQueryOptions, ReportingGranularity},
+    },
 };
 
 #[derive(Debug, Default, Deserialize, Validate)]
 pub struct AnalyticsOverviewQuery {
     pub months: Option<i32>,
+    pub all_time: Option<bool>,
+    #[validate(length(max = 16))]
+    pub granularity: Option<String>,
     pub series_id: Option<Uuid>,
 }
 
@@ -29,8 +35,18 @@ async fn overview(
     RequireAdmin(admin): RequireAdmin,
     ValidQuery(query): ValidQuery<AnalyticsOverviewQuery>,
 ) -> Result<Response> {
-    let report =
-        admin_analytics::overview(&ctx, &admin.actor, query.months, query.series_id).await?;
+    let granularity = ReportingGranularity::parse(query.granularity.as_deref())?;
+    let report = admin_analytics::overview_with_options(
+        &ctx,
+        &admin.actor,
+        AdminAnalyticsQueryOptions {
+            months: query.months,
+            all_time: query.all_time.unwrap_or(false),
+            granularity,
+            series_id: query.series_id,
+        },
+    )
+    .await?;
     format::render()
         .header("Cache-Control", "no-store")
         .json(report)
@@ -43,8 +59,18 @@ async fn overview_csv(
     RequireAdmin(admin): RequireAdmin,
     ValidQuery(query): ValidQuery<AnalyticsOverviewQuery>,
 ) -> Result<Response> {
-    let csv =
-        admin_analytics::overview_csv(&ctx, &admin.actor, query.months, query.series_id).await?;
+    let granularity = ReportingGranularity::parse(query.granularity.as_deref())?;
+    let csv = admin_analytics::overview_csv_with_options(
+        &ctx,
+        &admin.actor,
+        AdminAnalyticsQueryOptions {
+            months: query.months,
+            all_time: query.all_time.unwrap_or(false),
+            granularity,
+            series_id: query.series_id,
+        },
+    )
+    .await?;
     Ok((
         StatusCode::OK,
         [

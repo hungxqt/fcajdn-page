@@ -136,6 +136,13 @@ export function PrivacyPolicyPage() {
                 links or withdraw visibility immediately at any time.
               </li>
               <li>
+                <strong>Opt-In Community Membership Profile:</strong> Public member profiles (
+                <code className="font-mono">/members/:memberId</code>) are disabled by default (
+                <code className="font-mono">public_profile_enabled = false</code>) and allow granular
+                per-section visibility controls. Profiles never expose email addresses, Facebook links, school
+                names, or personal event recaps.
+              </li>
+              <li>
                 <strong>Self-Service Export &amp; Unlinking:</strong> Signed-in members can export a complete
                 machine-readable JSON copy of their personal data, unlink Google Sign-In, manage passkeys,
                 configure a password, or change email preferences from{' '}
@@ -161,6 +168,16 @@ export function PrivacyPolicyPage() {
                 <strong>Unsubscribe:</strong> Every event announcement email includes a one-click{' '}
                 <Link to="/unsubscribe" className="text-primary underline">
                   unsubscribe link
+                </Link>
+                .
+              </li>
+              <li>
+                <strong>Personalized Event Recommendations:</strong> Recommendation shelves are
+                computed strictly from your first-party interests, series or topic follows, Topic
+                Bank votes, attendance history, and speaker profile with zero third-party tracking or
+                clickstream sharing. You may disable personalization at any time in{' '}
+                <Link to="/me/profile#personalization" className="text-primary underline">
+                  Profile settings
                 </Link>
                 .
               </li>

@@ -70,6 +70,7 @@ fn proposal(title: &str, with_attendee: bool) -> NewProposalInput {
         apply_as_attendee: with_attendee.then_some(true),
         attendee_reason: with_attendee.then(|| VALID_REASON.to_string()),
         speaker_share_slides: None,
+        speaker_allow_public_slides: None,
         save_as_default_bio: None,
         topic_request_id: None,
     }

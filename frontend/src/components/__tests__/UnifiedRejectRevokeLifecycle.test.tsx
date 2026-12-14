@@ -44,6 +44,7 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
     linkedin_url: null,
     website_url: null,
     technical_interests: [],
+    personalization_enabled: true,
     profile: {
       occupation_status: null,
       school_name: null,
@@ -230,6 +231,8 @@ function makeAdminSub(overrides: Partial<AdminSpeakerSubmissionView> = {}): Admi
     display_order: 0,
     speaker_share_slides: false,
     admin_share_slides_approved: false,
+    speaker_allow_public_slides: false,
+    admin_public_slides_approved: false,
     slides_shared_publicly: false,
     recording_url: null,
     repo_url: null,

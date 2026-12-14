@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AccountFrame } from '../../components/me/AccountFrame';
 import { EventParticipationCard } from '../../components/me/EventParticipationCard';
+import { MyVolunteerAssignmentsSection } from '../../components/volunteers/MyVolunteerAssignmentsSection';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/Feedback';
@@ -127,6 +128,7 @@ export function MyEventsPage() {
                 )}
               </TabsContent>
             </Tabs>
+            <MyVolunteerAssignmentsSection nowMs={loadedAt} />
           </>
         )}
       </div>

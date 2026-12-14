@@ -200,6 +200,8 @@ pub struct AdminUpdateScheduleParams {
     pub display_order: Option<i32>,
     #[serde(default, deserialize_with = "present")]
     pub admin_share_slides_approved: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    pub admin_public_slides_approved: Option<bool>,
     #[serde(
         default,
         deserialize_with = "crate::extractors::valid_json::single_line_nonempty_double_option"
@@ -467,6 +469,7 @@ async fn update_schedule(
                 session_room: params.session_room,
                 display_order: params.display_order,
                 admin_share_slides_approved: params.admin_share_slides_approved,
+                admin_public_slides_approved: params.admin_public_slides_approved,
                 recording_url: params.recording_url,
                 repo_url: params.repo_url,
                 resources_locked_by_admin: params.resources_locked_by_admin,
@@ -494,7 +497,7 @@ pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/admin/speaker-submissions")
         .add("", get(index))
-        .add("/{id}", get(show))
+        .add("/{id}", get(show).patch(update_schedule))
         .add("/{id}/approve", post(approve))
         .add("/{id}/private-notes", patch(update_private_notes))
         .add("/{id}/reject", post(reject))

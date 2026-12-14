@@ -37,6 +37,33 @@ use crate::{
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ExportMemberProfileView {
+    pub member_bio: Option<String>,
+    pub interest_tags: Vec<String>,
+    pub expertise_tags: Vec<String>,
+    pub public_profile_enabled: bool,
+    pub profile_show_bio_and_tags: bool,
+    pub profile_show_professional_info: bool,
+    pub profile_show_links: bool,
+    pub profile_show_attendance_history: bool,
+    pub profile_show_speaking_history: bool,
+    pub profile_show_certificates: bool,
+    pub profile_show_badges: bool,
+    pub profile_show_volunteering: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ExportCalendarFeedView {
+    pub has_active_token: bool,
+    pub rotated_at: Option<String>,
+    pub revoked_at: Option<String>,
+    pub last_fetched_at: Option<String>,
+    pub include_volunteer_shifts: bool,
+    pub reminder_minutes: Option<i16>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ExportNotificationPreferenceView {
     pub notification_type: String,
     pub email_enabled: bool,
@@ -70,6 +97,8 @@ pub struct PersonalDataExportView {
     #[ts(type = "Array<Record<string, unknown>>")]
     pub topic_votes: Vec<Value>,
     #[ts(type = "Array<Record<string, unknown>>")]
+    pub topic_speaker_interests: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
     pub badges: Vec<Value>,
     #[ts(type = "Array<Record<string, unknown>>")]
     pub event_recaps: Vec<Value>,
@@ -85,10 +114,15 @@ pub struct PersonalDataExportView {
     pub poll_votes: Vec<Value>,
     #[ts(type = "Array<Record<string, unknown>>")]
     pub attributions: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub volunteer_assignments: Vec<Value>,
     pub notification_preferences: Vec<ExportNotificationPreferenceView>,
+    pub calendar_feed: Option<ExportCalendarFeedView>,
+    pub member_profile: ExportMemberProfileView,
     pub active_sessions: Vec<ActiveSessionView>,
     pub passkeys: Vec<PasskeyView>,
     pub linked_oauth_identities: Vec<LinkedOAuthIdentityView>,
+    pub personalization_enabled: bool,
 }
 
 async fn query_json_rows(
@@ -316,6 +350,9 @@ pub async fn export_personal_data(
            'tags', ctr.tags,
            'status', ctr.status,
            'vote_count', ctr.vote_count,
+           'speaker_interest_count', ctr.speaker_interest_count,
+           'moderation_note', ctr.moderation_note,
+           'withdrawn_at', ctr.withdrawn_at,
            'created_at', ctr.created_at
          ) AS item
          FROM community_topic_requests ctr
@@ -336,6 +373,23 @@ pub async fn export_personal_data(
          JOIN community_topic_requests ctr ON ctr.id = v.topic_request_id
          WHERE v.user_id = $1
          ORDER BY v.created_at DESC",
+        user.id,
+    )
+    .await?;
+
+    let topic_speaker_interests = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'topic_request_id', ctr.pid,
+           'title', ctr.title,
+           'note', si.note,
+           'created_at', si.created_at,
+           'updated_at', si.updated_at
+         ) AS item
+         FROM community_topic_speaker_interests si
+         JOIN community_topic_requests ctr ON ctr.id = si.topic_request_id
+         WHERE si.user_id = $1
+         ORDER BY si.created_at DESC",
         user.id,
     )
     .await?;
@@ -574,6 +628,9 @@ pub async fn export_personal_data(
         .collect();
     let _ = user_passkeys::Entity;
 
+    let volunteer_assignments =
+        crate::services::volunteers::list_for_data_export(&ctx.db, user.id).await?;
+
     let linked_oauth_identities: Vec<LinkedOAuthIdentityView> =
         user_oauth_identities::Model::list_active_for_user(&ctx.db, user.id)
             .await?
@@ -588,6 +645,37 @@ pub async fn export_personal_data(
                 last_authenticated_at: id.last_authenticated_at.map(rfc3339),
             })
             .collect();
+
+    let calendar_feed =
+        crate::models::user_calendar_feeds::Model::find_by_user_id(&ctx.db, user.id)
+            .await?
+            .map(|row| {
+                let active = row.has_active_token();
+                ExportCalendarFeedView {
+                    has_active_token: active,
+                    rotated_at: active.then(|| rfc3339(row.rotated_at)),
+                    revoked_at: row.revoked_at.map(rfc3339),
+                    last_fetched_at: row.last_fetched_at.map(rfc3339),
+                    include_volunteer_shifts: row.include_volunteer_shifts,
+                    reminder_minutes: row.reminder_minutes,
+                    created_at: rfc3339(row.created_at),
+                }
+            });
+
+    let member_profile = ExportMemberProfileView {
+        member_bio: user.member_bio.clone(),
+        interest_tags: user.interest_tags.clone(),
+        expertise_tags: user.expertise_tags.clone(),
+        public_profile_enabled: user.public_profile_enabled,
+        profile_show_bio_and_tags: user.profile_show_bio_and_tags,
+        profile_show_professional_info: user.profile_show_professional_info,
+        profile_show_links: user.profile_show_links,
+        profile_show_attendance_history: user.profile_show_attendance_history,
+        profile_show_speaking_history: user.profile_show_speaking_history,
+        profile_show_certificates: user.profile_show_certificates,
+        profile_show_badges: user.profile_show_badges,
+        profile_show_volunteering: user.profile_show_volunteering,
+    };
 
     Ok(PersonalDataExportView {
         exported_at: rfc3339(Utc::now().fixed_offset()),
@@ -606,6 +694,7 @@ pub async fn export_personal_data(
         qa_questions,
         topic_requests,
         topic_votes,
+        topic_speaker_interests,
         badges,
         event_recaps,
         lucky_draw_wins,
@@ -614,9 +703,13 @@ pub async fn export_personal_data(
         directory_opt_ins,
         poll_votes,
         attributions,
+        volunteer_assignments,
         notification_preferences: pref_views,
+        calendar_feed,
+        member_profile,
         active_sessions,
         passkeys,
         linked_oauth_identities,
+        personalization_enabled: user.personalization_enabled,
     })
 }

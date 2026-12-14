@@ -470,6 +470,55 @@ function installFetchMock(role: 'guest' | 'user' | 'admin') {
       });
     }
 
+    if (url.startsWith('/api/v1/community/impact')) {
+      return jsonResp({
+        generated_at: '2026-12-06T09:00:00Z',
+        window: '12m',
+        granularity: 'monthly',
+        timezone: 'Asia/Ho_Chi_Minh',
+        headline: {
+          total_community_members: 100,
+          active_community_members: 90,
+          unique_participants: 60,
+          completed_events: 5,
+          upcoming_events: 1,
+          events_per_month: 0.5,
+          knowledge_sharing_hours: 10,
+          participant_learning_hours: 120,
+          retention_rate_pct: 40,
+          total_qa_questions: 12,
+          total_reactions: 50,
+          total_poll_votes: 20,
+          avg_feedback_rating: null,
+          feedback_response_count: 2,
+        },
+        timeline: [],
+        speakers: {
+          unique_speakers: 5,
+          first_time_speakers: 3,
+          returning_speakers: 2,
+          total_talks_delivered: 6,
+        },
+        volunteers: { unique_volunteers: 4, completed_shifts: 8, volunteer_hours: 16 },
+        resources: {
+          published_resources_total: 10,
+          published_slides: 4,
+          published_recordings: 3,
+          published_repositories: 2,
+          supplemental_guides: 1,
+          total_resource_accesses: null,
+        },
+        topics: {
+          topics_suggested: 5,
+          topics_delivered: 2,
+          total_votes: 18,
+          fulfillment_rate_pct: 40,
+        },
+        series_highlights: [],
+        top_tags: [],
+      });
+    }
+
     return jsonResp(paginatedEmpty());
   });
 }
@@ -505,6 +554,8 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     ['/events/ev-pub-1', 'Workshop Rust Cơ Bản — FCAJ Da Nang'],
     ['/events/ev-canc-1', '[Canceled] Hội thảo Tạm Hoãn — FCAJ Da Nang'],
     ['/events/ev-missing', 'Event not found — FCAJ Da Nang'],
+    ['/resources', 'Community Resource Library — FCAJ Da Nang'],
+    ['/impact', 'Community impact — FCAJ Da Nang'],
     ['/speakers/spk-1', 'Speaker: Lê Minh Khôi — FCAJ Da Nang'],
     ['/speakers/spk-missing', 'Speaker not found — FCAJ Da Nang'],
     ['/login', 'Sign in — FCAJ Da Nang'],
@@ -581,6 +632,7 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     ['/admin/users/user-target-1', 'User: Nguyễn Minh Quân — FCAJ Da Nang'],
     ['/admin/notifications', 'Email notifications — FCAJ Da Nang'],
     ['/admin/sponsors', 'Sponsors & partners — FCAJ Da Nang'],
+    ['/admin/resources', 'Resource library management — FCAJ Da Nang'],
     ['/admin/chatops', 'ChatOps webhooks — FCAJ Da Nang'],
     ['/admin/settings', 'Settings — FCAJ Da Nang'],
     ['/admin/health', 'System health — FCAJ Da Nang'],

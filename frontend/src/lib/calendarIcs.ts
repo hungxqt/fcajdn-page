@@ -22,13 +22,11 @@ function parseRetryAfterSeconds(header: string | null): number | null {
   return null;
 }
 
-/**
- * Downloads an RFC 5545 `.ics` file from `GET /api/v1/events/{event_id}/calendar.ics` (`API-76`).
- * Uses HttpOnly cookie credentials (`credentials: 'include'`) so confirmed attendees/speakers
- * receive authorized details (`online_url`) without storing or passing bearer tokens in JS.
- */
-export async function downloadEventIcs(eventId: string, signal?: AbortSignal): Promise<void> {
-  const url = `/api/v1/events/${encodeURIComponent(eventId)}/calendar.ics`;
+async function downloadIcsFromUrl(
+  url: string,
+  fallbackFilename: string,
+  signal?: AbortSignal,
+): Promise<void> {
   const headers: Record<string, string> = {
     Accept: 'text/calendar, application/json',
   };
@@ -87,7 +85,7 @@ export async function downloadEventIcs(eventId: string, signal?: AbortSignal): P
   try {
     const anchor = document.createElement('a');
     anchor.href = blobUrl;
-    anchor.download = `event-${eventId}.ics`;
+    anchor.download = fallbackFilename;
     anchor.className = 'sr-only';
     document.body.appendChild(anchor);
     anchor.click();
@@ -95,4 +93,33 @@ export async function downloadEventIcs(eventId: string, signal?: AbortSignal): P
   } finally {
     URL.revokeObjectURL(blobUrl);
   }
+}
+
+/**
+ * Downloads an RFC 5545 `.ics` file from `GET /api/v1/events/{event_id}/calendar.ics` (`API-76`).
+ * Uses HttpOnly cookie credentials (`credentials: 'include'`) so confirmed attendees/speakers
+ * receive authorized details (`online_url`) without storing or passing bearer tokens in JS.
+ */
+export async function downloadEventIcs(
+  eventId: string,
+  signal?: AbortSignal,
+  options?: { alarm?: number | null },
+): Promise<void> {
+  const qs = options?.alarm ? `?alarm=${encodeURIComponent(String(options.alarm))}` : '';
+  const url = `/api/v1/events/${encodeURIComponent(eventId)}/calendar.ics${qs}`;
+  await downloadIcsFromUrl(url, `event-${eventId}.ics`, signal);
+}
+
+/**
+ * Downloads an RFC 5545 `.ics` file for a single scheduled approved talk session (`P4-F07-T05`).
+ */
+export async function downloadSessionIcs(
+  eventId: string,
+  submissionId: string,
+  signal?: AbortSignal,
+  options?: { alarm?: number | null },
+): Promise<void> {
+  const qs = options?.alarm ? `?alarm=${encodeURIComponent(String(options.alarm))}` : '';
+  const url = `/api/v1/events/${encodeURIComponent(eventId)}/sessions/${encodeURIComponent(submissionId)}/calendar.ics${qs}`;
+  await downloadIcsFromUrl(url, `session-${submissionId}.ics`, signal);
 }

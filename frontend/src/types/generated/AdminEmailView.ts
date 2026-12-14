@@ -4,7 +4,7 @@ import type { EmailEventView } from "./EmailEventView";
 /**
  * One row of #44 and the body of #45.
  */
-export type AdminEmailView = { id: string, notification_type: 'event_published' | 'attendee_application_received' | 'attendee_application_reviewed' | 'attendee_registration_revoked' | 'speaker_submission_received' | 'speaker_submission_reviewed' | 'speaker_submission_revoked' | 'speaker_submission_revision_requested' | 'event_cancelled' | 'event_schedule_changed' | 'event_reminder_24h' | 'event_announcement' | 'admin_finalize_reminder' | 'co_speaker_invited' | 'post_event_followup', status: string, 
+export type AdminEmailView = { id: string, notification_type: 'event_published' | 'attendee_application_received' | 'attendee_application_reviewed' | 'attendee_registration_revoked' | 'speaker_submission_received' | 'speaker_submission_reviewed' | 'speaker_submission_revoked' | 'speaker_submission_revision_requested' | 'event_cancelled' | 'event_schedule_changed' | 'event_reminder_24h' | 'event_announcement' | 'admin_finalize_reminder' | 'co_speaker_invited' | 'post_event_followup' | 'volunteer_application_received' | 'volunteer_assignment_reviewed' | 'volunteer_assignment_completed' | 'volunteer_reminder', status: string, 
 /**
  * Masked with `mask_email` (`l***@example.com`).
  */

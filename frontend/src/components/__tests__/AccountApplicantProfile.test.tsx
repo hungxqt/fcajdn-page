@@ -30,6 +30,7 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
     linkedin_url: null,
     website_url: null,
     technical_interests: [],
+    personalization_enabled: true,
     profile: {
       occupation_status: null,
       school_name: null,
@@ -243,6 +244,7 @@ describe('applicant profile lives in the account settings page', () => {
       'Technical interests',
       'Applicant profile',
       'Default speaker profile',
+      'Community membership profile',
     ]);
     const shortcuts = within(screen.getByRole('navigation', { name: 'On this page' }));
     fireEvent.click(shortcuts.getByRole('link', { name: 'Speaker profile' }));

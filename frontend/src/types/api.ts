@@ -379,6 +379,7 @@ export type AdminAuditAction =
   | 'event_series.created'
   | 'event_series.updated'
   | 'topic_request.moderated'
+  | 'topic_request.merged'
   | 'qa.moderated'
   | 'venue_map.updated'
   | 'check_in.recorded'
@@ -434,6 +435,7 @@ export interface UpdateMeProfilePayload {
   linkedin_url?: string | null;
   website_url?: string | null;
   technical_interests?: string[];
+  personalization_enabled?: boolean;
 }
 
 export interface CloneEventPayload {
@@ -442,6 +444,7 @@ export interface CloneEventPayload {
   ends_at?: string | null;
   include_prep_checklist?: boolean;
   include_sponsors?: boolean;
+  include_volunteer_roles?: boolean;
 }
 
 export interface IntakeAnswerInput {
@@ -488,6 +491,7 @@ export interface AdminSubmissionSchedulePatchPayload {
   session_room?: string | null;
   display_order?: number;
   admin_share_slides_approved?: boolean;
+  admin_public_slides_approved?: boolean;
   recording_url?: string | null;
   repo_url?: string | null;
   resources_locked_by_admin?: boolean;
@@ -538,6 +542,7 @@ export interface SubmissionPayload {
   estimated_duration_minutes?: number | null;
   notes_to_admin?: string | null;
   speaker_share_slides?: boolean;
+  speaker_allow_public_slides?: boolean;
   apply_as_attendee?: boolean;
   attendee_reason?: string | null;
   save_as_default_bio?: boolean;
@@ -782,8 +787,17 @@ import type {
   ActiveSessionView,
   ActiveSessionsListResponse,
   AdminAnalyticsOverviewView,
+  AdminAttributionChannelView,
+  AdminDistributionBucketView,
+  AdminEngagementAnalyticsView,
   AdminLiveEventAnalyticsView,
+  AdminOpsFrictionView,
   AdminOpsChatopsHealthView,
+  AdminResourceAnalyticsView,
+  AdminSpeakerAnalyticsView,
+  AdminTopicAnalyticsView,
+  AdminTopicHighlightView,
+  AdminVolunteerAnalyticsView,
   AttributionCampaignRowView,
   AttributionFunnelRowView,
   AttributionSummaryView,
@@ -810,6 +824,7 @@ import type {
   EventLabChecklistItemView,
   EventLabChecklistView,
   EventVenueMapView,
+  ExportCalendarFeedView,
   AdminEventLabChecklistView,
   AdminEventLabReadinessView,
   AdminLabChecklistItemStatView,
@@ -825,6 +840,24 @@ import type {
   ToggleLabChecklistProgressRequest,
   UpdateLabChecklistTemplateRequest,
   UpdateChatopsEndpointRequest,
+  ExportMemberProfileView,
+  LegacySpeakerImportSuggestionView,
+  MemberActivityTab,
+  MemberAttendanceItemView,
+  MemberBadgeItemView,
+  MemberCertificateItemView,
+  MemberLinksView,
+  MemberProfessionalInfoView,
+  MemberProfileActivityPageView,
+  MemberProfileSectionsView,
+  MemberProfileSettingsView,
+  MemberProfileSummaryView,
+  MemberProfileView,
+  MemberProfileVisibilityView,
+  MemberTalkItemView,
+  MemberVisibilityPatchParams,
+  MemberVolunteerItemView,
+  UpdateMemberProfileParams,
   MyBadgesResponse,
   MyCalendarFeedView,
   MyCoSpeakerInvitationView,
@@ -834,6 +867,11 @@ import type {
   PasskeysListResponse,
   PersonalDataExportView,
   QuestionUpvoteResponseView,
+  EventRecommendationsResponse,
+  RecommendationMode,
+  RecommendationReasonKind,
+  RecommendationReasonView,
+  RecommendedEventItemView,
   ReferralCodeListResponse,
   ReferralCodeView,
   SessionRenewResponse,
@@ -856,6 +894,15 @@ import type {
   PrepTemplateListResponse,
   PrepTaskView,
   PrepChecklistSummaryView,
+  PublicCommunityImpactView,
+  PublicImpactHeadlineView,
+  PublicImpactPeriodPointView,
+  PublicResourceImpactView,
+  PublicSeriesHighlightView,
+  PublicSpeakerImpactView,
+  PublicTagImpactView,
+  PublicTopicImpactView,
+  PublicVolunteerImpactView,
   EventPrepChecklistResponse,
   PrepTemplateItemInput,
   CreatePrepTemplateRequest,
@@ -871,8 +918,17 @@ export type {
   ActiveSessionView,
   ActiveSessionsListResponse,
   AdminAnalyticsOverviewView,
+  AdminAttributionChannelView,
+  AdminDistributionBucketView,
+  AdminEngagementAnalyticsView,
   AdminLiveEventAnalyticsView,
+  AdminOpsFrictionView,
   AdminOpsChatopsHealthView,
+  AdminResourceAnalyticsView,
+  AdminSpeakerAnalyticsView,
+  AdminTopicAnalyticsView,
+  AdminTopicHighlightView,
+  AdminVolunteerAnalyticsView,
   AttributionCampaignRowView,
   AttributionFunnelRowView,
   AttributionSummaryView,
@@ -899,6 +955,7 @@ export type {
   EventLabChecklistItemView,
   EventLabChecklistView,
   EventVenueMapView,
+  ExportCalendarFeedView,
   AdminEventLabChecklistView,
   AdminEventLabReadinessView,
   AdminLabChecklistItemStatView,
@@ -914,6 +971,24 @@ export type {
   ToggleLabChecklistProgressRequest,
   UpdateLabChecklistTemplateRequest,
   UpdateChatopsEndpointRequest,
+  ExportMemberProfileView,
+  LegacySpeakerImportSuggestionView,
+  MemberActivityTab,
+  MemberAttendanceItemView,
+  MemberBadgeItemView,
+  MemberCertificateItemView,
+  MemberLinksView,
+  MemberProfessionalInfoView,
+  MemberProfileActivityPageView,
+  MemberProfileSectionsView,
+  MemberProfileSettingsView,
+  MemberProfileSummaryView,
+  MemberProfileView,
+  MemberProfileVisibilityView,
+  MemberTalkItemView,
+  MemberVisibilityPatchParams,
+  MemberVolunteerItemView,
+  UpdateMemberProfileParams,
   MyBadgesResponse,
   MyCalendarFeedView,
   MyCoSpeakerInvitationView,
@@ -923,6 +998,11 @@ export type {
   PasskeysListResponse,
   PersonalDataExportView,
   QuestionUpvoteResponseView,
+  EventRecommendationsResponse,
+  RecommendationMode,
+  RecommendationReasonKind,
+  RecommendationReasonView,
+  RecommendedEventItemView,
   ReferralCodeListResponse,
   ReferralCodeView,
   SessionRenewResponse,
@@ -945,6 +1025,15 @@ export type {
   PrepTemplateListResponse,
   PrepTaskView,
   PrepChecklistSummaryView,
+  PublicCommunityImpactView,
+  PublicImpactHeadlineView,
+  PublicImpactPeriodPointView,
+  PublicResourceImpactView,
+  PublicSeriesHighlightView,
+  PublicSpeakerImpactView,
+  PublicTagImpactView,
+  PublicTopicImpactView,
+  PublicVolunteerImpactView,
   EventPrepChecklistResponse,
   PrepTemplateItemInput,
   CreatePrepTemplateRequest,
@@ -1015,8 +1104,18 @@ export interface UpdateTopicRequestPayload {
 }
 
 export interface ModerateTopicRequestPayload {
-  status: TopicRequestStatus;
+  status?: TopicRequestStatus;
   target_event_id?: string | null;
+  moderation_note?: string | null;
+}
+
+export interface SpeakerInterestPayload {
+  note?: string | null;
+}
+
+export interface MergeTopicRequestPayload {
+  target_topic_id: string;
+  moderation_note?: string | null;
 }
 
 export interface CreateQuestionPayload {

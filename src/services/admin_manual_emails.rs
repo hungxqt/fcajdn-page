@@ -32,6 +32,7 @@ use crate::{
             RenderedApprovalQr, RsvpReconfirmationAutoReleasedMail, RsvpReconfirmationRequestMail,
             SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
             SpeakerSubmissionRevisionRequestedMail, SpeakerSubmissionRevokedMail,
+            TopicRequestStatusChangedMail,
         },
     },
     models::{
@@ -757,6 +758,115 @@ fn build_preview_email(
                         feedback_closes_at,
                         feedback_window_open,
                         sponsors: Vec::new(),
+                    },
+                )
+                .map(|o| o.email)
+            }
+            EmailNotificationType::VolunteerApplicationReceived => {
+                EventNotificationMailer::build_volunteer_application_received(
+                    settings,
+                    &crate::mailers::event_notifications::VolunteerApplicationReceivedMail {
+                        to: to_address,
+                        recipient_name: &recipient_name,
+                        email_pid: sample_email_pid,
+                        event_pid,
+                        event_title,
+                        starts_at,
+                        ends_at,
+                        timezone,
+                        location_type,
+                        venue_name,
+                        venue_address,
+                        role_title: "Check-in Desk",
+                    },
+                )
+            }
+            EmailNotificationType::VolunteerAssignmentReviewed => {
+                let decision = if variant_obj
+                    .and_then(|v| v.get("decision"))
+                    .and_then(|v| v.as_str())
+                    == Some("decline")
+                {
+                    crate::models::event_volunteer_assignments::VolunteerReviewDecision::Decline
+                } else {
+                    crate::models::event_volunteer_assignments::VolunteerReviewDecision::Approve
+                };
+                EventNotificationMailer::build_volunteer_assignment_reviewed(
+                    settings,
+                    &crate::mailers::event_notifications::VolunteerAssignmentReviewedMail {
+                        to: to_address,
+                        recipient_name: &recipient_name,
+                        email_pid: sample_email_pid,
+                        event_pid,
+                        event_title,
+                        starts_at,
+                        ends_at,
+                        timezone,
+                        location_type,
+                        venue_name,
+                        venue_address,
+                        role_title: "Check-in Desk",
+                        decision,
+                        briefing_note: Some("Please arrive 30 minutes early for desk setup."),
+                    },
+                )
+            }
+            EmailNotificationType::VolunteerAssignmentCompleted => {
+                EventNotificationMailer::build_volunteer_assignment_completed_outbound(
+                    settings,
+                    &crate::mailers::event_notifications::VolunteerAssignmentCompletedMail {
+                        to: to_address,
+                        recipient_name: &recipient_name,
+                        user_pid: sample_user_pid,
+                        email_pid: sample_email_pid,
+                        event_title,
+                        role_title: "Check-in Desk",
+                    },
+                )
+                .map(|o| o.email)
+            }
+            EmailNotificationType::VolunteerReminder => {
+                EventNotificationMailer::build_volunteer_reminder_outbound(
+                    settings,
+                    &crate::mailers::event_notifications::VolunteerReminderMail {
+                        to: to_address,
+                        recipient_name: &recipient_name,
+                        user_pid: sample_user_pid,
+                        email_pid: sample_email_pid,
+                        event_pid,
+                        event_title,
+                        starts_at,
+                        ends_at,
+                        timezone,
+                        location_type,
+                        venue_name,
+                        venue_address,
+                        role_title: "Check-in Desk",
+                        briefing_note: Some("Bring your volunteer lanyard to the main lobby."),
+                    },
+                )
+                .map(|o| o.email)
+            }
+            EmailNotificationType::TopicRequestStatusChanged => {
+                let status_variant = variant_obj
+                    .and_then(|v| v.get("status"))
+                    .and_then(|v| v.as_str())
+                    .filter(|s| matches!(*s, "accepted_for_cfp" | "scheduled"))
+                    .unwrap_or("accepted_for_cfp");
+                let sample_topic_pid = Uuid::from_u128(0x018f_0000_0000_7000_8000_0000_0000_009c);
+                EventNotificationMailer::build_topic_request_status_changed_outbound(
+                    settings,
+                    &TopicRequestStatusChangedMail {
+                        to: to_address,
+                        recipient_name: &recipient_name,
+                        user_pid: sample_user_pid,
+                        email_pid: sample_email_pid,
+                        topic_pid: sample_topic_pid,
+                        topic_title: "Zero-Downtime Postgres Schema Migrations",
+                        status: status_variant,
+                        event_pid: Some(event_pid),
+                        event_title: Some(event_title),
+                        moderation_note: Some("High community demand — ready for CFP proposals!"),
                     },
                 )
                 .map(|o| o.email)
@@ -1683,7 +1793,12 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
         }
         EmailNotificationType::AdminFinalizeReminder
         | EmailNotificationType::EventAnnouncement
-        | EmailNotificationType::CoSpeakerInvited => Err(AppError::validation(
+        | EmailNotificationType::CoSpeakerInvited
+        | EmailNotificationType::VolunteerApplicationReceived
+        | EmailNotificationType::VolunteerAssignmentReviewed
+        | EmailNotificationType::VolunteerAssignmentCompleted
+        | EmailNotificationType::VolunteerReminder
+        | EmailNotificationType::TopicRequestStatusChanged => Err(AppError::validation(
             "email_type",
             "invalid_email_type",
             "This email type is managed automatically by the system.",
@@ -2015,6 +2130,16 @@ async fn validate_existing_row_eligibility(
                 return Err(AppError::EventStatusMismatch);
             }
         }
+        EmailNotificationType::VolunteerAssignmentReviewed
+        | EmailNotificationType::VolunteerAssignmentCompleted => {
+            let Some(ev) = event_opt else {
+                return Err(AppError::EventStatusMismatch);
+            };
+            if !matches!(ev.status.as_str(), "published" | "completed") {
+                return Err(AppError::EventStatusMismatch);
+            }
+        }
+        EmailNotificationType::TopicRequestStatusChanged => {}
         _ => {
             let Some(ev) = event_opt else {
                 return Err(AppError::EventStatusMismatch);
@@ -2320,6 +2445,66 @@ async fn validate_existing_row_eligibility(
                 return Err(AppError::ParticipationStatusMismatch);
             }
         }
+        EmailNotificationType::VolunteerReminder => {
+            let ev = event_opt.ok_or(AppError::EventStatusMismatch)?;
+            let exists = tx
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT 1 FROM event_volunteer_assignments WHERE event_id = $1::bigint AND user_id = $2::bigint AND status = 'approved' LIMIT 1",
+                    vec![ev.id.into(), user.id.into()],
+                ))
+                .await?;
+            if exists.is_none() {
+                return Err(AppError::ParticipationStatusMismatch);
+            }
+        }
+        EmailNotificationType::VolunteerApplicationReceived
+        | EmailNotificationType::VolunteerAssignmentReviewed
+        | EmailNotificationType::VolunteerAssignmentCompleted => {
+            let ev = event_opt.ok_or(AppError::EventStatusMismatch)?;
+            let Some((assignment_id, dec_opt)) =
+                crate::models::email_notifications::parse_volunteer_assignment_dedupe_key(
+                    &row.notification_type,
+                    &row.dedupe_key,
+                )
+            else {
+                return Err(AppError::ParticipationNotFound);
+            };
+            let eva = tx
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT status FROM event_volunteer_assignments WHERE id = $1::bigint AND event_id = $2::bigint AND user_id = $3::bigint",
+                    vec![assignment_id.into(), ev.id.into(), user.id.into()],
+                ))
+                .await?
+                .ok_or(AppError::ParticipationNotFound)?;
+            let status: String = eva.try_get("", "status")?;
+            let ok = match (notif_type, dec_opt) {
+                (EmailNotificationType::VolunteerApplicationReceived, _) => status == "pending",
+                (EmailNotificationType::VolunteerAssignmentReviewed, Some(dec)) => {
+                    status == dec.target_status().as_str()
+                }
+                (EmailNotificationType::VolunteerAssignmentCompleted, _) => status == "completed",
+                _ => false,
+            };
+            if !ok {
+                return Err(AppError::ParticipationStatusMismatch);
+            }
+        }
+        EmailNotificationType::TopicRequestStatusChanged => {
+            if let Some(outbox_id) = row.outbox_event_id {
+                let eligible = tx
+                    .query_one_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "SELECT 1 FROM outbox_events o JOIN community_topic_requests ctr ON ctr.id = o.aggregate_id WHERE o.id = $1::bigint AND ctr.status IN ('accepted_for_cfp', 'scheduled') LIMIT 1",
+                        vec![outbox_id.into()],
+                    ))
+                    .await?;
+                if eligible.is_none() {
+                    return Err(AppError::ParticipationStatusMismatch);
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -2407,7 +2592,7 @@ mod tests {
     #[test]
     fn preview_renders_every_notification_type_including_revoked_and_revision_requested() {
         let settings = test_settings();
-        assert_eq!(EmailNotificationType::ALL.len(), 17);
+        assert_eq!(EmailNotificationType::ALL.len(), 22);
         for retired in [
             "waitlist_joined",
             "waitlist_promoted",

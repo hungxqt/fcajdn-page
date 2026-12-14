@@ -52,10 +52,13 @@ pub enum AuditTargetType {
     PrepTemplate,
     Sponsor,
     ChatopsEndpoint,
+    VolunteerRole,
+    VolunteerAssignment,
+    CommunityResource,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 15] = [
+    pub const ALL: [&'static str; 18] = [
         "user",
         "event",
         "registration",
@@ -71,6 +74,9 @@ impl AuditTargetType {
         "prep_template",
         "sponsor",
         "chatops_endpoint",
+        "volunteer_role",
+        "volunteer_assignment",
+        "community_resource",
     ];
 
     #[must_use]
@@ -91,6 +97,9 @@ impl AuditTargetType {
             Self::PrepTemplate => "prep_template",
             Self::Sponsor => "sponsor",
             Self::ChatopsEndpoint => "chatops_endpoint",
+            Self::VolunteerRole => "volunteer_role",
+            Self::VolunteerAssignment => "volunteer_assignment",
+            Self::CommunityResource => "community_resource",
         }
     }
 }
@@ -115,6 +124,9 @@ impl FromStr for AuditTargetType {
             "prep_template" => Ok(Self::PrepTemplate),
             "sponsor" => Ok(Self::Sponsor),
             "chatops_endpoint" => Ok(Self::ChatopsEndpoint),
+            "volunteer_role" => Ok(Self::VolunteerRole),
+            "volunteer_assignment" => Ok(Self::VolunteerAssignment),
+            "community_resource" => Ok(Self::CommunityResource),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -146,6 +158,7 @@ pub enum AuditAction {
     EventSeriesCreated,
     EventSeriesUpdated,
     TopicRequestModerated,
+    TopicRequestMerged,
     QaModerated,
     VenueMapUpdated,
     CheckInRecorded,
@@ -197,10 +210,20 @@ pub enum AuditAction {
     ChatopsEndpointUpdated,
     ChatopsEndpointDeleted,
     ChatopsTestSent,
+    VolunteerRoleCreated,
+    VolunteerRoleUpdated,
+    VolunteerRoleArchived,
+    VolunteerAssignmentReviewed,
+    VolunteerAssignmentCompleted,
+    SlidePublicAccessUpdated,
+    CommunityResourceCreated,
+    CommunityResourceUpdated,
+    CommunityResourceArchived,
+    CommunityResourceReportResolved,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 75] = [
+    pub const ALL: [&'static str; 86] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -221,10 +244,12 @@ impl AuditAction {
         "attendee.rsvp_auto_released",
         "speaker.rejected",
         "speaker.revoked",
+        "slide.public_access_updated",
         "participation_restriction.lifted",
         "event_series.created",
         "event_series.updated",
         "topic_request.moderated",
+        "topic_request.merged",
         "qa.moderated",
         "venue_map.updated",
         "check_in.recorded",
@@ -276,6 +301,15 @@ impl AuditAction {
         "chatops.endpoint_updated",
         "chatops.endpoint_deleted",
         "chatops.test_sent",
+        "volunteer_role.created",
+        "volunteer_role.updated",
+        "volunteer_role.archived",
+        "volunteer_assignment.reviewed",
+        "volunteer_assignment.completed",
+        "community_resource.created",
+        "community_resource.updated",
+        "community_resource.archived",
+        "community_resource.report_resolved",
     ];
 
     #[must_use]
@@ -307,6 +341,7 @@ impl AuditAction {
             Self::EventSeriesCreated => "event_series.created",
             Self::EventSeriesUpdated => "event_series.updated",
             Self::TopicRequestModerated => "topic_request.moderated",
+            Self::TopicRequestMerged => "topic_request.merged",
             Self::QaModerated => "qa.moderated",
             Self::VenueMapUpdated => "venue_map.updated",
             Self::CheckInRecorded => "check_in.recorded",
@@ -358,6 +393,16 @@ impl AuditAction {
             Self::ChatopsEndpointUpdated => "chatops.endpoint_updated",
             Self::ChatopsEndpointDeleted => "chatops.endpoint_deleted",
             Self::ChatopsTestSent => "chatops.test_sent",
+            Self::VolunteerRoleCreated => "volunteer_role.created",
+            Self::VolunteerRoleUpdated => "volunteer_role.updated",
+            Self::VolunteerRoleArchived => "volunteer_role.archived",
+            Self::VolunteerAssignmentReviewed => "volunteer_assignment.reviewed",
+            Self::VolunteerAssignmentCompleted => "volunteer_assignment.completed",
+            Self::SlidePublicAccessUpdated => "slide.public_access_updated",
+            Self::CommunityResourceCreated => "community_resource.created",
+            Self::CommunityResourceUpdated => "community_resource.updated",
+            Self::CommunityResourceArchived => "community_resource.archived",
+            Self::CommunityResourceReportResolved => "community_resource.report_resolved",
         }
     }
 
@@ -396,10 +441,12 @@ impl AuditAction {
             | Self::AttendeeRejected
             | Self::AttendeeRevoked
             | Self::AttendeeRsvpAutoReleased => AuditTargetType::Registration,
-            Self::SpeakerRejected | Self::SpeakerRevoked => AuditTargetType::SpeakerSubmission,
+            Self::SpeakerRejected | Self::SpeakerRevoked | Self::SlidePublicAccessUpdated => {
+                AuditTargetType::SpeakerSubmission
+            }
             Self::PolicyEmailOwnershipUpdated => AuditTargetType::Policy,
             Self::EventSeriesCreated | Self::EventSeriesUpdated => AuditTargetType::EventSeries,
-            Self::TopicRequestModerated => AuditTargetType::TopicRequest,
+            Self::TopicRequestModerated | Self::TopicRequestMerged => AuditTargetType::TopicRequest,
             Self::LuckyDrawPrizeCreated
             | Self::LuckyDrawPrizeUpdated
             | Self::LuckyDrawPrizeArchived
@@ -437,6 +484,16 @@ impl AuditAction {
             | Self::ChatopsEndpointUpdated
             | Self::ChatopsEndpointDeleted
             | Self::ChatopsTestSent => AuditTargetType::ChatopsEndpoint,
+            Self::VolunteerRoleCreated
+            | Self::VolunteerRoleUpdated
+            | Self::VolunteerRoleArchived => AuditTargetType::VolunteerRole,
+            Self::VolunteerAssignmentReviewed | Self::VolunteerAssignmentCompleted => {
+                AuditTargetType::VolunteerAssignment
+            }
+            Self::CommunityResourceCreated
+            | Self::CommunityResourceUpdated
+            | Self::CommunityResourceArchived
+            | Self::CommunityResourceReportResolved => AuditTargetType::CommunityResource,
         }
     }
 }
@@ -482,6 +539,7 @@ impl FromStr for AuditAction {
             "event_series.created" => Ok(Self::EventSeriesCreated),
             "event_series.updated" => Ok(Self::EventSeriesUpdated),
             "topic_request.moderated" => Ok(Self::TopicRequestModerated),
+            "topic_request.merged" => Ok(Self::TopicRequestMerged),
             "qa.moderated" => Ok(Self::QaModerated),
             "venue_map.updated" => Ok(Self::VenueMapUpdated),
             "check_in.recorded" => Ok(Self::CheckInRecorded),
@@ -533,6 +591,16 @@ impl FromStr for AuditAction {
             "chatops.endpoint_updated" => Ok(Self::ChatopsEndpointUpdated),
             "chatops.endpoint_deleted" => Ok(Self::ChatopsEndpointDeleted),
             "chatops.test_sent" => Ok(Self::ChatopsTestSent),
+            "volunteer_role.created" => Ok(Self::VolunteerRoleCreated),
+            "volunteer_role.updated" => Ok(Self::VolunteerRoleUpdated),
+            "volunteer_role.archived" => Ok(Self::VolunteerRoleArchived),
+            "volunteer_assignment.reviewed" => Ok(Self::VolunteerAssignmentReviewed),
+            "volunteer_assignment.completed" => Ok(Self::VolunteerAssignmentCompleted),
+            "slide.public_access_updated" => Ok(Self::SlidePublicAccessUpdated),
+            "community_resource.created" => Ok(Self::CommunityResourceCreated),
+            "community_resource.updated" => Ok(Self::CommunityResourceUpdated),
+            "community_resource.archived" => Ok(Self::CommunityResourceArchived),
+            "community_resource.report_resolved" => Ok(Self::CommunityResourceReportResolved),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -658,6 +726,12 @@ pub enum AuditPayload {
         from_status: String,
         to_status: String,
         target_event_pid: Option<Uuid>,
+    },
+    TopicRequestMerged {
+        target_topic_pid: Uuid,
+        merged_votes: i64,
+        merged_speaker_interests: i64,
+        repointed_submissions: i64,
     },
     QaModerated {
         question_pid: Uuid,
@@ -942,6 +1016,70 @@ pub enum AuditPayload {
         provider: String,
         delivery_pid: Uuid,
     },
+    VolunteerRoleCreated {
+        event_id: Uuid,
+        role_id: Uuid,
+        title: String,
+        capacity: i32,
+    },
+    VolunteerRoleUpdated {
+        event_id: Uuid,
+        role_id: Uuid,
+        title: String,
+        capacity: i32,
+        status: String,
+    },
+    VolunteerRoleArchived {
+        event_id: Uuid,
+        role_id: Uuid,
+        title: String,
+    },
+    VolunteerAssignmentReviewed {
+        event_id: Uuid,
+        role_id: Uuid,
+        assignment_id: Uuid,
+        volunteer_user_id: Uuid,
+        decision: String,
+        previous_status: String,
+    },
+    VolunteerAssignmentCompleted {
+        event_id: Uuid,
+        role_id: Uuid,
+        assignment_id: Uuid,
+        volunteer_user_id: Uuid,
+        outcome: String,
+    },
+    SlidePublicAccessUpdated {
+        submission_pid: Uuid,
+        event_id: Uuid,
+        admin_share_slides_approved: bool,
+        admin_public_slides_approved: bool,
+    },
+    CommunityResourceCreated {
+        resource_pid: Uuid,
+        resource_kind: String,
+        event_id: Option<Uuid>,
+        series_id: Option<Uuid>,
+        is_featured: bool,
+    },
+    CommunityResourceUpdated {
+        resource_pid: Uuid,
+        status: String,
+        health_status: String,
+        is_featured: bool,
+        event_id: Option<Uuid>,
+    },
+    CommunityResourceArchived {
+        resource_pid: Uuid,
+        event_id: Option<Uuid>,
+    },
+    CommunityResourceReportResolved {
+        report_pid: Uuid,
+        source_kind: String,
+        target_pid: Uuid,
+        outcome_status: String,
+        resolution_note: Option<String>,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1020,6 +1158,7 @@ impl AuditPayload {
             Self::EventSeriesCreated { .. } => AuditAction::EventSeriesCreated,
             Self::EventSeriesUpdated { .. } => AuditAction::EventSeriesUpdated,
             Self::TopicRequestModerated { .. } => AuditAction::TopicRequestModerated,
+            Self::TopicRequestMerged { .. } => AuditAction::TopicRequestMerged,
             Self::QaModerated { .. } => AuditAction::QaModerated,
             Self::VenueMapUpdated { .. } => AuditAction::VenueMapUpdated,
             Self::CheckInRecorded { .. } => AuditAction::CheckInRecorded,
@@ -1075,6 +1214,18 @@ impl AuditPayload {
             Self::ChatopsEndpointUpdated { .. } => AuditAction::ChatopsEndpointUpdated,
             Self::ChatopsEndpointDeleted { .. } => AuditAction::ChatopsEndpointDeleted,
             Self::ChatopsTestSent { .. } => AuditAction::ChatopsTestSent,
+            Self::VolunteerRoleCreated { .. } => AuditAction::VolunteerRoleCreated,
+            Self::VolunteerRoleUpdated { .. } => AuditAction::VolunteerRoleUpdated,
+            Self::VolunteerRoleArchived { .. } => AuditAction::VolunteerRoleArchived,
+            Self::VolunteerAssignmentReviewed { .. } => AuditAction::VolunteerAssignmentReviewed,
+            Self::VolunteerAssignmentCompleted { .. } => AuditAction::VolunteerAssignmentCompleted,
+            Self::SlidePublicAccessUpdated { .. } => AuditAction::SlidePublicAccessUpdated,
+            Self::CommunityResourceCreated { .. } => AuditAction::CommunityResourceCreated,
+            Self::CommunityResourceUpdated { .. } => AuditAction::CommunityResourceUpdated,
+            Self::CommunityResourceArchived { .. } => AuditAction::CommunityResourceArchived,
+            Self::CommunityResourceReportResolved { .. } => {
+                AuditAction::CommunityResourceReportResolved
+            }
         }
     }
 
@@ -1361,6 +1512,17 @@ impl AuditPayload {
                 }
                 Value::Object(map)
             }
+            Self::TopicRequestMerged {
+                target_topic_pid,
+                merged_votes,
+                merged_speaker_interests,
+                repointed_submissions,
+            } => json!({
+                "target_topic_pid": target_topic_pid.to_string(),
+                "merged_votes": merged_votes,
+                "merged_speaker_interests": merged_speaker_interests,
+                "repointed_submissions": repointed_submissions,
+            }),
             Self::QaModerated {
                 question_pid,
                 operation,
@@ -1877,6 +2039,124 @@ impl AuditPayload {
                 "provider": provider,
                 "delivery_pid": delivery_pid.to_string(),
             }),
+            Self::VolunteerRoleCreated {
+                event_id,
+                role_id,
+                title,
+                capacity,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "role_id": role_id.to_string(),
+                "title": title,
+                "capacity": capacity,
+            }),
+            Self::VolunteerRoleUpdated {
+                event_id,
+                role_id,
+                title,
+                capacity,
+                status,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "role_id": role_id.to_string(),
+                "title": title,
+                "capacity": capacity,
+                "status": status,
+            }),
+            Self::VolunteerRoleArchived {
+                event_id,
+                role_id,
+                title,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "role_id": role_id.to_string(),
+                "title": title,
+            }),
+            Self::VolunteerAssignmentReviewed {
+                event_id,
+                role_id,
+                assignment_id,
+                volunteer_user_id,
+                decision,
+                previous_status,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "role_id": role_id.to_string(),
+                "assignment_id": assignment_id.to_string(),
+                "volunteer_user_id": volunteer_user_id.to_string(),
+                "decision": decision,
+                "previous_status": previous_status,
+            }),
+            Self::VolunteerAssignmentCompleted {
+                event_id,
+                role_id,
+                assignment_id,
+                volunteer_user_id,
+                outcome,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "role_id": role_id.to_string(),
+                "assignment_id": assignment_id.to_string(),
+                "volunteer_user_id": volunteer_user_id.to_string(),
+                "outcome": outcome,
+            }),
+            Self::SlidePublicAccessUpdated {
+                submission_pid,
+                event_id,
+                admin_share_slides_approved,
+                admin_public_slides_approved,
+            } => json!({
+                "submission_pid": submission_pid.to_string(),
+                "event_id": event_id.to_string(),
+                "admin_share_slides_approved": admin_share_slides_approved,
+                "admin_public_slides_approved": admin_public_slides_approved,
+            }),
+            Self::CommunityResourceCreated {
+                resource_pid,
+                resource_kind,
+                event_id,
+                series_id,
+                is_featured,
+            } => json!({
+                "resource_pid": resource_pid.to_string(),
+                "resource_kind": resource_kind,
+                "event_id": event_id.map(|id| id.to_string()),
+                "series_id": series_id.map(|id| id.to_string()),
+                "is_featured": is_featured,
+            }),
+            Self::CommunityResourceUpdated {
+                resource_pid,
+                status,
+                health_status,
+                is_featured,
+                event_id,
+            } => json!({
+                "resource_pid": resource_pid.to_string(),
+                "status": status,
+                "health_status": health_status,
+                "is_featured": is_featured,
+                "event_id": event_id.map(|id| id.to_string()),
+            }),
+            Self::CommunityResourceArchived {
+                resource_pid,
+                event_id,
+            } => json!({
+                "resource_pid": resource_pid.to_string(),
+                "event_id": event_id.map(|id| id.to_string()),
+            }),
+            Self::CommunityResourceReportResolved {
+                report_pid,
+                source_kind,
+                target_pid,
+                outcome_status,
+                resolution_note,
+            } => json!({
+                "report_pid": report_pid.to_string(),
+                "source_kind": source_kind,
+                "target_pid": target_pid.to_string(),
+                "outcome_status": outcome_status,
+                "resolution_note": resolution_note,
+            }),
         }
     }
 }
@@ -2125,6 +2405,12 @@ mod tests {
                 from_status: "open".to_string(),
                 to_status: "accepted_for_cfp".to_string(),
                 target_event_pid: Some(event_pid),
+            },
+            AuditPayload::TopicRequestMerged {
+                target_topic_pid: audit_pid,
+                merged_votes: 3,
+                merged_speaker_interests: 1,
+                repointed_submissions: 2,
             },
             AuditPayload::QaModerated {
                 question_pid: audit_pid,
@@ -2409,6 +2695,70 @@ mod tests {
                 provider: "telegram".to_string(),
                 delivery_pid: audit_pid,
             },
+            AuditPayload::VolunteerRoleCreated {
+                event_id: event_pid,
+                role_id: audit_pid,
+                title: "Check-in Desk".to_string(),
+                capacity: 4,
+            },
+            AuditPayload::VolunteerRoleUpdated {
+                event_id: event_pid,
+                role_id: audit_pid,
+                title: "Check-in Desk".to_string(),
+                capacity: 6,
+                status: "open".to_string(),
+            },
+            AuditPayload::VolunteerRoleArchived {
+                event_id: event_pid,
+                role_id: audit_pid,
+                title: "Check-in Desk".to_string(),
+            },
+            AuditPayload::VolunteerAssignmentReviewed {
+                event_id: event_pid,
+                role_id: audit_pid,
+                assignment_id: audit_pid,
+                volunteer_user_id: audit_pid,
+                decision: "approve".to_string(),
+                previous_status: "pending".to_string(),
+            },
+            AuditPayload::VolunteerAssignmentCompleted {
+                event_id: event_pid,
+                role_id: audit_pid,
+                assignment_id: audit_pid,
+                volunteer_user_id: audit_pid,
+                outcome: "completed".to_string(),
+            },
+            AuditPayload::SlidePublicAccessUpdated {
+                submission_pid: audit_pid,
+                event_id: audit_pid,
+                admin_share_slides_approved: true,
+                admin_public_slides_approved: true,
+            },
+            AuditPayload::CommunityResourceCreated {
+                resource_pid: audit_pid,
+                resource_kind: "guide".to_string(),
+                event_id: Some(audit_pid),
+                series_id: None,
+                is_featured: true,
+            },
+            AuditPayload::CommunityResourceUpdated {
+                resource_pid: audit_pid,
+                status: "published".to_string(),
+                health_status: "healthy".to_string(),
+                is_featured: false,
+                event_id: None,
+            },
+            AuditPayload::CommunityResourceArchived {
+                resource_pid: audit_pid,
+                event_id: None,
+            },
+            AuditPayload::CommunityResourceReportResolved {
+                report_pid: audit_pid,
+                source_kind: "community_resource".to_string(),
+                target_pid: audit_pid,
+                outcome_status: "resolved".to_string(),
+                resolution_note: Some("Updated URL".to_string()),
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -2460,6 +2810,7 @@ mod tests {
             ("event_series.created", AuditTargetType::EventSeries),
             ("event_series.updated", AuditTargetType::EventSeries),
             ("topic_request.moderated", AuditTargetType::TopicRequest),
+            ("topic_request.merged", AuditTargetType::TopicRequest),
             ("qa.moderated", AuditTargetType::Event),
             ("venue_map.updated", AuditTargetType::Event),
             ("check_in.recorded", AuditTargetType::Event),
@@ -2525,6 +2876,37 @@ mod tests {
             ("chatops.endpoint_updated", AuditTargetType::ChatopsEndpoint),
             ("chatops.endpoint_deleted", AuditTargetType::ChatopsEndpoint),
             ("chatops.test_sent", AuditTargetType::ChatopsEndpoint),
+            ("volunteer_role.created", AuditTargetType::VolunteerRole),
+            ("volunteer_role.updated", AuditTargetType::VolunteerRole),
+            ("volunteer_role.archived", AuditTargetType::VolunteerRole),
+            (
+                "volunteer_assignment.reviewed",
+                AuditTargetType::VolunteerAssignment,
+            ),
+            (
+                "volunteer_assignment.completed",
+                AuditTargetType::VolunteerAssignment,
+            ),
+            (
+                "slide.public_access_updated",
+                AuditTargetType::SpeakerSubmission,
+            ),
+            (
+                "community_resource.created",
+                AuditTargetType::CommunityResource,
+            ),
+            (
+                "community_resource.updated",
+                AuditTargetType::CommunityResource,
+            ),
+            (
+                "community_resource.archived",
+                AuditTargetType::CommunityResource,
+            ),
+            (
+                "community_resource.report_resolved",
+                AuditTargetType::CommunityResource,
+            ),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -2545,7 +2927,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 75);
+        assert_eq!(AuditAction::ALL.len(), 86);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

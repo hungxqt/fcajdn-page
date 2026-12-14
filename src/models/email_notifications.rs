@@ -29,6 +29,11 @@ pub const TYPE_CO_SPEAKER_INVITED: &str = "co_speaker_invited";
 pub const TYPE_POST_EVENT_FOLLOWUP: &str = "post_event_followup";
 pub const TYPE_RSVP_RECONFIRMATION_REQUEST: &str = "rsvp_reconfirmation_request";
 pub const TYPE_RSVP_RECONFIRMATION_AUTO_RELEASED: &str = "rsvp_reconfirmation_auto_released";
+pub const TYPE_VOLUNTEER_APPLICATION_RECEIVED: &str = "volunteer_application_received";
+pub const TYPE_VOLUNTEER_ASSIGNMENT_REVIEWED: &str = "volunteer_assignment_reviewed";
+pub const TYPE_VOLUNTEER_ASSIGNMENT_COMPLETED: &str = "volunteer_assignment_completed";
+pub const TYPE_VOLUNTEER_REMINDER: &str = "volunteer_reminder";
+pub const TYPE_TOPIC_REQUEST_STATUS_CHANGED: &str = "topic_request_status_changed";
 
 /// Catalogue of `email_notifications.notification_type` (`ck_email_notifications_type`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,10 +55,15 @@ pub enum EmailNotificationType {
     PostEventFollowup,
     RsvpReconfirmationRequest,
     RsvpReconfirmationAutoReleased,
+    VolunteerApplicationReceived,
+    VolunteerAssignmentReviewed,
+    VolunteerAssignmentCompleted,
+    VolunteerReminder,
+    TopicRequestStatusChanged,
 }
 
 impl EmailNotificationType {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 22] = [
         Self::EventPublished,
         Self::AttendeeApplicationReceived,
         Self::AttendeeApplicationReviewed,
@@ -71,6 +81,11 @@ impl EmailNotificationType {
         Self::PostEventFollowup,
         Self::RsvpReconfirmationRequest,
         Self::RsvpReconfirmationAutoReleased,
+        Self::VolunteerApplicationReceived,
+        Self::VolunteerAssignmentReviewed,
+        Self::VolunteerAssignmentCompleted,
+        Self::VolunteerReminder,
+        Self::TopicRequestStatusChanged,
     ];
 
     #[must_use]
@@ -93,6 +108,11 @@ impl EmailNotificationType {
             Self::PostEventFollowup => TYPE_POST_EVENT_FOLLOWUP,
             Self::RsvpReconfirmationRequest => TYPE_RSVP_RECONFIRMATION_REQUEST,
             Self::RsvpReconfirmationAutoReleased => TYPE_RSVP_RECONFIRMATION_AUTO_RELEASED,
+            Self::VolunteerApplicationReceived => TYPE_VOLUNTEER_APPLICATION_RECEIVED,
+            Self::VolunteerAssignmentReviewed => TYPE_VOLUNTEER_ASSIGNMENT_REVIEWED,
+            Self::VolunteerAssignmentCompleted => TYPE_VOLUNTEER_ASSIGNMENT_COMPLETED,
+            Self::VolunteerReminder => TYPE_VOLUNTEER_REMINDER,
+            Self::TopicRequestStatusChanged => TYPE_TOPIC_REQUEST_STATUS_CHANGED,
         }
     }
 }
@@ -121,6 +141,11 @@ impl FromStr for EmailNotificationType {
             TYPE_POST_EVENT_FOLLOWUP => Ok(Self::PostEventFollowup),
             TYPE_RSVP_RECONFIRMATION_REQUEST => Ok(Self::RsvpReconfirmationRequest),
             TYPE_RSVP_RECONFIRMATION_AUTO_RELEASED => Ok(Self::RsvpReconfirmationAutoReleased),
+            TYPE_VOLUNTEER_APPLICATION_RECEIVED => Ok(Self::VolunteerApplicationReceived),
+            TYPE_VOLUNTEER_ASSIGNMENT_REVIEWED => Ok(Self::VolunteerAssignmentReviewed),
+            TYPE_VOLUNTEER_ASSIGNMENT_COMPLETED => Ok(Self::VolunteerAssignmentCompleted),
+            TYPE_VOLUNTEER_REMINDER => Ok(Self::VolunteerReminder),
+            TYPE_TOPIC_REQUEST_STATUS_CHANGED => Ok(Self::TopicRequestStatusChanged),
             other => Err(AppError::Internal(format!(
                 "unknown email notification type in database: {other}"
             ))),
@@ -404,6 +429,29 @@ pub fn parse_rsvp_reconfirmation_dedupe_key(dedupe_key: &str) -> Option<(i64, i3
     Some((event_id, rev, user_id))
 }
 
+/// `dedupe_key` for a recipient's topic request status-change email:
+/// `topic_request_status_changed:<outbox_event_id>:<user_id>`.
+#[must_use]
+pub fn topic_request_status_changed_recipient_dedupe_key(
+    outbox_event_id: i64,
+    user_id: i64,
+) -> String {
+    format!("{TYPE_TOPIC_REQUEST_STATUS_CHANGED}:{outbox_event_id}:{user_id}")
+}
+
+/// Parse `(outbox_event_id, user_id)` from `topic_request_status_changed:<outbox_event_id>:<user_id>`.
+#[must_use]
+pub fn parse_topic_request_status_changed_dedupe_key(dedupe_key: &str) -> Option<(i64, i64)> {
+    let rest = dedupe_key.strip_prefix("topic_request_status_changed:")?;
+    let (outbox_id_str, user_id_str) = rest.split_once(':')?;
+    let outbox_id = outbox_id_str.parse::<i64>().ok()?;
+    let user_id = user_id_str.parse::<i64>().ok()?;
+    if outbox_id <= 0 || user_id <= 0 {
+        return None;
+    }
+    Some((outbox_id, user_id))
+}
+
 /// `dedupe_key` for a recipient's opt-in RSVP auto-release notification:
 /// `rsvp_reconfirmation_auto_released:<event id>:<schedule_revision>:<user id>`.
 #[must_use]
@@ -413,6 +461,91 @@ pub fn rsvp_reconfirmation_auto_released_recipient_dedupe_key(
     user_id: i64,
 ) -> String {
     format!("{TYPE_RSVP_RECONFIRMATION_AUTO_RELEASED}:{event_id}:{schedule_revision}:{user_id}")
+}
+
+/// `dedupe_key` for a volunteer application receipt email:
+/// `volunteer_application_received:<assignment id>`.
+#[must_use]
+pub fn volunteer_application_received_dedupe_key(assignment_id: i64) -> String {
+    format!("{TYPE_VOLUNTEER_APPLICATION_RECEIVED}:{assignment_id}")
+}
+
+/// `dedupe_key` for a volunteer assignment reviewed email:
+/// `volunteer_assignment_reviewed:<assignment id>:<approve|decline>`.
+#[must_use]
+pub fn volunteer_assignment_reviewed_dedupe_key(
+    assignment_id: i64,
+    decision: crate::models::event_volunteer_assignments::VolunteerReviewDecision,
+) -> String {
+    format!(
+        "{TYPE_VOLUNTEER_ASSIGNMENT_REVIEWED}:{assignment_id}:{}",
+        decision.as_str()
+    )
+}
+
+/// `dedupe_key` for a volunteer assignment completion thank-you email:
+/// `volunteer_assignment_completed:<assignment id>`.
+#[must_use]
+pub fn volunteer_assignment_completed_dedupe_key(assignment_id: i64) -> String {
+    format!("{TYPE_VOLUNTEER_ASSIGNMENT_COMPLETED}:{assignment_id}")
+}
+
+/// `dedupe_key` for a volunteer event reminder email:
+/// `volunteer_reminder:<event id>:<user id>`.
+#[must_use]
+pub fn volunteer_reminder_dedupe_key(event_id: i64, user_id: i64) -> String {
+    format!("{TYPE_VOLUNTEER_REMINDER}:{event_id}:{user_id}")
+}
+
+/// Inverse of volunteer single-recipient dedupe keys.
+#[must_use]
+pub fn parse_volunteer_assignment_dedupe_key(
+    notification_type: &str,
+    dedupe_key: &str,
+) -> Option<(
+    i64,
+    Option<crate::models::event_volunteer_assignments::VolunteerReviewDecision>,
+)> {
+    match notification_type {
+        TYPE_VOLUNTEER_APPLICATION_RECEIVED => {
+            let id = dedupe_key
+                .strip_prefix("volunteer_application_received:")?
+                .parse::<i64>()
+                .ok()?;
+            Some((id, None))
+        }
+        TYPE_VOLUNTEER_ASSIGNMENT_REVIEWED => {
+            let rest = dedupe_key.strip_prefix("volunteer_assignment_reviewed:")?;
+            let (id_str, dec_str) = rest.split_once(':')?;
+            let id = id_str.parse::<i64>().ok()?;
+            let decision =
+                crate::models::event_volunteer_assignments::VolunteerReviewDecision::parse_token(
+                    dec_str,
+                )?;
+            Some((id, Some(decision)))
+        }
+        TYPE_VOLUNTEER_ASSIGNMENT_COMPLETED => {
+            let id = dedupe_key
+                .strip_prefix("volunteer_assignment_completed:")?
+                .parse::<i64>()
+                .ok()?;
+            Some((id, None))
+        }
+        _ => None,
+    }
+}
+
+/// Parse `(event_id, user_id)` from `volunteer_reminder:<event id>:<user id>`.
+#[must_use]
+pub fn parse_volunteer_reminder_dedupe_key(dedupe_key: &str) -> Option<(i64, i64)> {
+    let rest = dedupe_key.strip_prefix("volunteer_reminder:")?;
+    let (ev_str, user_str) = rest.split_once(':')?;
+    let event_id = ev_str.parse::<i64>().ok()?;
+    let user_id = user_str.parse::<i64>().ok()?;
+    if event_id <= 0 || user_id <= 0 {
+        return None;
+    }
+    Some((event_id, user_id))
 }
 
 /// Parse `(event_id, schedule_revision, user_id)` from `rsvp_reconfirmation_auto_released:<event id>:<schedule_revision>:<user id>`.
@@ -686,7 +819,7 @@ mod tests {
         for t in EmailNotificationType::ALL {
             assert_eq!(t.as_str().parse::<EmailNotificationType>().unwrap(), t);
         }
-        assert_eq!(EmailNotificationType::ALL.len(), 17);
+        assert_eq!(EmailNotificationType::ALL.len(), 22);
         for retired in [
             "waitlist_joined",
             "waitlist_promoted",
@@ -854,6 +987,38 @@ mod tests {
         );
         assert_eq!(
             parse_event_recipient_dedupe_key(TYPE_EVENT_REMINDER_24H, "event_reminder_24h:7:42"),
+            Some((7, 42))
+        );
+        assert_eq!(
+            volunteer_application_received_dedupe_key(12),
+            "volunteer_application_received:12"
+        );
+        assert_eq!(
+            parse_volunteer_assignment_dedupe_key(
+                TYPE_VOLUNTEER_APPLICATION_RECEIVED,
+                "volunteer_application_received:12"
+            ),
+            Some((12, None))
+        );
+        assert_eq!(
+            parse_volunteer_assignment_dedupe_key(
+                TYPE_VOLUNTEER_ASSIGNMENT_REVIEWED,
+                "volunteer_assignment_reviewed:12:approve"
+            ),
+            Some((
+                12,
+                Some(crate::models::event_volunteer_assignments::VolunteerReviewDecision::Approve)
+            ))
+        );
+        assert_eq!(
+            parse_volunteer_assignment_dedupe_key(
+                TYPE_VOLUNTEER_ASSIGNMENT_COMPLETED,
+                "volunteer_assignment_completed:12"
+            ),
+            Some((12, None))
+        );
+        assert_eq!(
+            parse_volunteer_reminder_dedupe_key("volunteer_reminder:7:42"),
             Some((7, 42))
         );
     }

@@ -44,6 +44,7 @@ pub struct AdminScheduleAndSharingPatch {
     pub session_room: Option<Option<String>>,
     pub display_order: Option<i32>,
     pub admin_share_slides_approved: Option<bool>,
+    pub admin_public_slides_approved: Option<bool>,
     pub recording_url: Option<Option<String>>,
     pub repo_url: Option<Option<String>>,
     pub resources_locked_by_admin: Option<bool>,
@@ -57,6 +58,7 @@ impl AdminScheduleAndSharingPatch {
             && self.session_room.is_none()
             && self.display_order.is_none()
             && self.admin_share_slides_approved.is_none()
+            && self.admin_public_slides_approved.is_none()
             && self.recording_url.is_none()
             && self.repo_url.is_none()
             && self.resources_locked_by_admin.is_none()
@@ -777,8 +779,49 @@ pub async fn admin_approve_with_confirmation(
     )
     .await?;
 
+    let topic_outbox_id = if let Some(topic_id) = updated_sub.topic_request_id {
+        if let Some(topic) =
+            crate::models::community_topic_requests::Model::lock_by_id_for_update(&tx, topic_id)
+                .await?
+        {
+            if matches!(topic.status.as_str(), "open" | "accepted_for_cfp")
+                && topic.merged_into_topic_id.is_none()
+            {
+                let from_status = topic.status.clone();
+                let mut topic_am = topic.into_active_model();
+                topic_am.status = Set(
+                    crate::models::community_topic_requests::TopicRequestStatus::Scheduled
+                        .as_str()
+                        .to_string(),
+                );
+                topic_am.target_event_id = Set(Some(event.id));
+                topic_am.updated_at = Set(now);
+                let updated_topic = sea_orm::ActiveModelTrait::update(topic_am, &tx).await?;
+                crate::models::outbox_events::insert_topic_request_status_changed(
+                    &tx,
+                    updated_topic.id,
+                    updated_topic.pid,
+                    &from_status,
+                    updated_topic.status.as_str(),
+                    updated_topic.target_event_id,
+                    updated_topic.moderation_note.as_deref(),
+                )
+                .await?
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     tx.commit().await?;
     if let Some(id) = outbox_id {
+        outbox::enqueue_after_commit(ctx, id).await;
+    }
+    if let Some(id) = topic_outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
 
@@ -1131,7 +1174,8 @@ pub async fn admin_update_schedule_and_sharing(
     };
 
     // Two-party slide-sharing self-approval block BEFORE status/idempotency checks!
-    if patch.admin_share_slides_approved == Some(true)
+    if (patch.admin_share_slides_approved == Some(true)
+        || patch.admin_public_slides_approved == Some(true))
         && !policies::can_approve_slide_sharing_for_event(
             &fresh_admin,
             admin_row.email_verified_at.is_some(),
@@ -1161,8 +1205,22 @@ pub async fn admin_update_schedule_and_sharing(
         return Err(AppError::SubmissionNotApproved);
     }
 
-    if patch.admin_share_slides_approved == Some(true) && active_file.is_none() {
+    if (patch.admin_share_slides_approved == Some(true)
+        || patch.admin_public_slides_approved == Some(true))
+        && active_file.is_none()
+    {
         return Err(AppError::SlideFileRequired);
+    }
+
+    let effective_admin_share = patch
+        .admin_share_slides_approved
+        .unwrap_or(sub.admin_share_slides_approved);
+    if patch.admin_public_slides_approved == Some(true) && !effective_admin_share {
+        return Err(AppError::validation(
+            "admin_public_slides_approved",
+            "requires_admin_share_approval",
+            "Approve attendee slide sharing before allowing public post-event downloads.",
+        ));
     }
 
     let merged_starts = match patch.session_starts_at {
@@ -1238,6 +1296,9 @@ pub async fn admin_update_schedule_and_sharing(
         patch.repo_url,
     )?;
 
+    let prev_public_approved = sub.admin_public_slides_approved;
+    let public_flag_requested = patch.admin_public_slides_approved.is_some();
+
     let updated_sub = sub
         .into_active_model()
         .apply_schedule_and_sharing(
@@ -1248,6 +1309,7 @@ pub async fn admin_update_schedule_and_sharing(
                 session_room: patch.session_room,
                 display_order: patch.display_order,
                 admin_share_slides_approved: patch.admin_share_slides_approved,
+                admin_public_slides_approved: patch.admin_public_slides_approved,
                 recording_url,
                 repo_url,
                 resources_locked_by_admin: patch.resources_locked_by_admin,
@@ -1256,12 +1318,29 @@ pub async fn admin_update_schedule_and_sharing(
         )
         .await?;
 
+    if public_flag_requested || updated_sub.admin_public_slides_approved != prev_public_approved {
+        AuditModel::record_in_tx(
+            &tx,
+            admin.id,
+            updated_sub.pid,
+            AuditPayload::SlidePublicAccessUpdated {
+                submission_pid: updated_sub.pid,
+                event_id: event.pid,
+                admin_share_slides_approved: updated_sub.admin_share_slides_approved,
+                admin_public_slides_approved: updated_sub.admin_public_slides_approved,
+            },
+        )
+        .await?;
+    }
+
     let reviewer = if let Some(r_id) = updated_sub.reviewed_by {
         users::Entity::find_by_id(r_id).one(&tx).await?
     } else {
         None
     };
     tx.commit().await?;
+
+    crate::services::resources::invalidate_facets_cache(ctx).await;
 
     tracing::info!(
         submission_pid = %updated_sub.pid,

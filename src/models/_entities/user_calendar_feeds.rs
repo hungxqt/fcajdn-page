@@ -12,10 +12,12 @@ pub struct Model {
     pub pid: Uuid,
     #[sea_orm(unique)]
     pub user_id: i64,
-    #[sea_orm(unique)]
-    pub token_hash: String,
+    pub token_hash: Option<String>,
     pub rotated_at: DateTimeWithTimeZone,
     pub last_fetched_at: Option<DateTimeWithTimeZone>,
+    pub revoked_at: Option<DateTimeWithTimeZone>,
+    pub include_volunteer_shifts: bool,
+    pub reminder_minutes: Option<i16>,
     pub created_at: DateTimeWithTimeZone,
 }
 

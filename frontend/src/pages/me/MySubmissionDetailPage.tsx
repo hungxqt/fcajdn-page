@@ -10,6 +10,8 @@ import { Modal } from '../../components/ui/Modal';
 import { SafeMarkdown } from '../../components/ui/SafeMarkdown';
 import { LoadingState } from '../../components/ui/Feedback';
 import { TextInput } from '../../components/ui/FormFields';
+import { Input } from '../../components/ui/Input';
+import { Label } from '../../components/ui/Label';
 import { SubmissionForm } from '../../components/submissions/SubmissionForm';
 import { SlideUploader } from '../../components/submissions/SlideUploader';
 import { SpeakerFeedbackSummaryCard } from '../../components/feedback/SpeakerFeedbackSummaryCard';
@@ -200,6 +202,32 @@ export function MySubmissionDetailPage() {
     }
   };
 
+  const handleTogglePublicSlideSharing = async (allowPublic: boolean) => {
+    if (!submission || togglingShareRef.current) return;
+    togglingShareRef.current = true;
+    setTogglingShare(true);
+    setShareError(null);
+    setActionMsg(null);
+    try {
+      const updated = await updateMySubmissionSlideSharing(
+        submission.id,
+        submission.speaker_share_slides,
+        allowPublic,
+      );
+      setSubmission(updated);
+      setActionMsg(
+        allowPublic
+          ? 'Public Resource Library slide sharing enabled (pending organizer approval).'
+          : 'Public Resource Library slide sharing disabled.',
+      );
+    } catch (err) {
+      setShareError(getFriendlyErrorMessage(err));
+    } finally {
+      togglingShareRef.current = false;
+      setTogglingShare(false);
+    }
+  };
+
   const handleSaveResources = async (e: FormEvent) => {
     e.preventDefault();
     if (!submission || submission.resources_locked_by_admin || savingResources) return;
@@ -369,6 +397,8 @@ export function MySubmissionDetailPage() {
 
   const speakerOptIn = Boolean(submission.speaker_share_slides);
   const adminSlideApproved = Boolean(submission.admin_share_slides_approved);
+  const speakerAllowPublicSlides = Boolean(submission.speaker_allow_public_slides);
+  const adminPublicSlidesApproved = Boolean(submission.admin_public_slides_approved);
   const slidesSharedPublicly =
     submission.slides_shared_publicly ??
     (submission.status === 'approved' &&
@@ -587,6 +617,7 @@ export function MySubmissionDetailPage() {
                     : '',
                 notes_to_admin: submission.notes_to_admin ?? '',
                 speaker_share_slides: speakerOptIn,
+                speaker_allow_public_slides: speakerAllowPublicSlides,
               }}
               submitLabel="Save changes"
               submitting={savingEdit}
@@ -705,16 +736,42 @@ export function MySubmissionDetailPage() {
         </p>
 
         {canToggleSlideSharing ? (
-          <div className="mt-4">
-            <Button
-              variant={speakerOptIn ? 'outline' : 'primary'}
-              size="sm"
-              loading={togglingShare}
-              onClick={handleToggleSlideSharing}
-            >
-              <Share2 size={14} aria-hidden="true" />
-              {speakerOptIn ? 'Turn off slide sharing' : 'Turn on slide sharing'}
-            </Button>
+          <div className="mt-4 ui-flex-col ui-gap-3">
+            <div>
+              <Button
+                variant={speakerOptIn ? 'outline' : 'primary'}
+                size="sm"
+                loading={togglingShare}
+                onClick={handleToggleSlideSharing}
+              >
+                <Share2 size={14} aria-hidden="true" />
+                {speakerOptIn ? 'Turn off slide sharing' : 'Turn on slide sharing'}
+              </Button>
+            </div>
+            <div className="flex items-start gap-2 pt-2 border-t border-border">
+              <Input
+                type="checkbox"
+                id="speaker-allow-public-slides"
+                className="size-7 min-w-7 shrink-0 p-0"
+                checked={speakerAllowPublicSlides}
+                disabled={!speakerOptIn || togglingShare}
+                onChange={(event) => handleTogglePublicSlideSharing(event.target.checked)}
+              />
+              <div>
+                <Label htmlFor="speaker-allow-public-slides" className="text-sm leading-snug">
+                  Also allow public post-event download in the Community Resource Library
+                </Label>
+                <p className="text-xs text-subtle mt-1 mb-0">
+                  {!speakerOptIn
+                    ? 'Enable attendee slide sharing above before opting into the public Resource Library.'
+                    : speakerAllowPublicSlides && adminPublicSlidesApproved
+                      ? 'Approved by organizers for the public Resource Library after the event completes.'
+                      : speakerAllowPublicSlides
+                        ? 'Your public-library consent is recorded. Organizer approval and event completion are required before public download opens.'
+                        : 'Optional: keep slides limited to confirmed attendees, or allow public post-event access once organizers approve.'}
+                </p>
+              </div>
+            </div>
           </div>
         ) : null}
       </Card>

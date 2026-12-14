@@ -15,28 +15,39 @@ use crate::errors::AppError;
 pub enum NotificationType {
     EventPublished,
     PostEventFollowup,
+    VolunteerUpdates,
+    TopicRequestStatusChanged,
 }
 
 impl NotificationType {
     /// Every type in the catalogue, in a stable order.
-    pub const ALL: [Self; 2] = [Self::EventPublished, Self::PostEventFollowup];
+    pub const ALL: [Self; 4] = [
+        Self::EventPublished,
+        Self::PostEventFollowup,
+        Self::VolunteerUpdates,
+        Self::TopicRequestStatusChanged,
+    ];
 
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::EventPublished => "event_published",
             Self::PostEventFollowup => "post_event_followup",
+            Self::VolunteerUpdates => "volunteer_updates",
+            Self::TopicRequestStatusChanged => "topic_request_status_changed",
         }
     }
 
     /// Whether users receive this notification type by default when no explicit preference row
     /// exists in `notification_preferences` (`event_published` is strict opt-in;
-    /// `post_event_followup` is enabled for eligible attendees/speakers until unsubscribed).
+    /// `post_event_followup`, `volunteer_updates`, and `topic_request_status_changed` are enabled until unsubscribed).
     #[must_use]
     pub const fn default_email_enabled(self) -> bool {
         match self {
             Self::EventPublished => false,
-            Self::PostEventFollowup => true,
+            Self::PostEventFollowup | Self::VolunteerUpdates | Self::TopicRequestStatusChanged => {
+                true
+            }
         }
     }
 }
@@ -48,6 +59,8 @@ impl FromStr for NotificationType {
         match s {
             "event_published" => Ok(Self::EventPublished),
             "post_event_followup" => Ok(Self::PostEventFollowup),
+            "volunteer_updates" => Ok(Self::VolunteerUpdates),
+            "topic_request_status_changed" => Ok(Self::TopicRequestStatusChanged),
             _ => Err(AppError::validation(
                 "type",
                 "unknown_type",

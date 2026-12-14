@@ -28,7 +28,8 @@ const submission: AdminSpeakerSubmissionView = {
   },
   active_restriction: null, private_notes: null, file: null, session_starts_at: null,
   session_ends_at: null, session_room: null, display_order: 0, speaker_share_slides: false,
-  admin_share_slides_approved: false, slides_shared_publicly: false, recording_url: null, repo_url: null,
+  admin_share_slides_approved: false, speaker_allow_public_slides: false,
+  admin_public_slides_approved: false, slides_shared_publicly: false, recording_url: null, repo_url: null,
   resources_locked_by_admin: false, submitted_at: submittedAt, updated_at: submittedAt,
 };
 
@@ -102,6 +103,8 @@ it('puts editable resources near the title and shows the saved schedule and slid
     session_room: 'Hall A',
     speaker_share_slides: true,
     admin_share_slides_approved: true,
+    speaker_allow_public_slides: false,
+    admin_public_slides_approved: false,
     slides_shared_publicly: true,
     recording_url: 'https://example.test/recording',
     repo_url: 'https://example.test/repo',
@@ -163,4 +166,41 @@ it('keeps the schedule and slide sharing controls for published events', async (
   expect(await screen.findByLabelText('Session start time')).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Save session schedule' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Approve slide sharing' })).toBeDisabled();
+});
+
+it('allows toggling Community Resource Library public slide approval when attendee sharing is approved', async () => {
+  setCsrfToken('a.public.slides');
+  const fetchMock = renderSubmission({
+    ...submission,
+    event: { ...submission.event, status: 'completed' },
+    speaker_share_slides: true,
+    admin_share_slides_approved: true,
+    speaker_allow_public_slides: true,
+    admin_public_slides_approved: false,
+    slides_shared_publicly: true,
+    file: {
+      id: 'file-1',
+      original_filename: 'slides.pdf',
+      status: 'active',
+      file_kind: 'pdf',
+      content_type: 'application/pdf',
+      size_bytes: 1024,
+      completed_at: null,
+    },
+  });
+
+  const checkbox = await screen.findByRole('checkbox', {
+    name: /Also allow public post-event download in Community Resource Library/i,
+  });
+  expect(checkbox).toBeEnabled();
+  expect(checkbox).not.toBeChecked();
+
+  fireEvent.click(checkbox);
+  expect(
+    await screen.findByText(/Public Resource Library slide sharing approved/i),
+  ).toBeInTheDocument();
+  const patch = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/sub-1/schedule'));
+  expect(JSON.parse(String(patch?.[1]?.body))).toEqual({
+    admin_public_slides_approved: true,
+  });
 });

@@ -119,6 +119,22 @@ pub enum AppError {
     ChatopsEndpointDisabled,
     /// 503 `chatops_encryption_not_configured` (`P3-F03`).
     ChatopsEncryptionNotConfigured,
+    /// 404 `volunteer_role_not_found` (`P4-F04`).
+    VolunteerRoleNotFound,
+    /// 404 `volunteer_assignment_not_found` (`P4-F04`).
+    VolunteerAssignmentNotFound,
+    /// 409 `volunteer_role_closed` (`P4-F04`).
+    VolunteerRoleClosed,
+    /// 409 `volunteer_role_full` (`P4-F04`).
+    VolunteerRoleFull,
+    /// 409 `volunteer_already_applied` (`P4-F04`).
+    VolunteerAlreadyApplied,
+    /// 409 `capacity_below_approved_volunteers` (`P4-F04`).
+    CapacityBelowApprovedVolunteers,
+    /// 409 `volunteer_role_limit_reached` (`P4-F04`). Carries `errors.limit`.
+    VolunteerRoleLimitReached { limit: usize },
+    /// 403 `self_review_forbidden` (`P4-F04`).
+    SelfReviewForbidden,
     /// 412 `avatar_version_conflict`.
     AvatarVersionConflict,
     /// 413 `payload_too_large`.
@@ -333,6 +349,10 @@ pub enum AppError {
     QuestionLimitReached { limit: usize },
     /// 409 `topic_request_not_editable` (`Finding 37`).
     TopicRequestNotEditable,
+    /// 409 `topic_has_linked_submissions` (`P4-F03`).
+    TopicHasLinkedSubmissions,
+    /// 409 `topic_merge_conflict` (`P4-F03`).
+    TopicMergeConflict,
     /// 404 `oauth_provider_disabled`: Google OAuth is disabled via configuration feature flag.
     OAuthProviderDisabled,
     /// 400 `oauth_state_invalid`: Missing, expired, malformed, or already-used OAuth transaction.
@@ -423,6 +443,10 @@ pub enum AppError {
     SponsorArchived,
     /// 409 `sponsor_already_attached`: Sponsor is already attached to this event.
     SponsorAlreadyAttached,
+    /// 404 `resource_not_found`: Community resource, target resource, or report does not exist (`P4-F02`).
+    ResourceNotFound,
+    /// 409 `duplicate_open_report`: Caller already has an open report on this resource (`P4-F02`).
+    DuplicateOpenReport,
     /// 409 `concurrent_upload_in_progress`: Another sponsor logo upload is currently in flight.
     ConcurrentUploadInProgress,
     /// 412 `precondition_failed`: Optimistic concurrency `If-Match` version did not match.
@@ -505,7 +529,8 @@ impl AppError {
             | Self::DirectoryIneligible
             | Self::DirectoryDisabled
             | Self::PollIneligible { .. }
-            | Self::PollAnonymous => StatusCode::FORBIDDEN,
+            | Self::PollAnonymous
+            | Self::SelfReviewForbidden => StatusCode::FORBIDDEN,
             Self::NotFound
             | Self::AvatarUnavailable
             | Self::TicketNotFound
@@ -528,7 +553,10 @@ impl AppError {
             | Self::SponsorNotFound
             | Self::SponsorLogoUnavailable
             | Self::EventSponsorNotFound
-            | Self::ChatopsEndpointNotFound => StatusCode::NOT_FOUND,
+            | Self::ChatopsEndpointNotFound
+            | Self::VolunteerRoleNotFound
+            | Self::VolunteerAssignmentNotFound
+            | Self::ResourceNotFound => StatusCode::NOT_FOUND,
             Self::AvatarVersionConflict | Self::PreconditionFailed => {
                 StatusCode::PRECONDITION_FAILED
             }
@@ -627,6 +655,8 @@ impl AppError {
             | Self::CannotRevokeCurrentSession
             | Self::QuestionLimitReached { .. }
             | Self::TopicRequestNotEditable
+            | Self::TopicHasLinkedSubmissions
+            | Self::TopicMergeConflict
             | Self::OAuthIdentityAlreadyLinked
             | Self::OAuthAccountLinkRequired
             | Self::LastCredentialProtected
@@ -655,9 +685,15 @@ impl AppError {
             | Self::SponsorNameTaken
             | Self::SponsorArchived
             | Self::SponsorAlreadyAttached
+            | Self::DuplicateOpenReport
             | Self::ConcurrentUploadInProgress
             | Self::ChatopsEndpointLimitReached { .. }
-            | Self::ChatopsEndpointDisabled => StatusCode::CONFLICT,
+            | Self::ChatopsEndpointDisabled
+            | Self::VolunteerRoleClosed
+            | Self::VolunteerRoleFull
+            | Self::VolunteerAlreadyApplied
+            | Self::CapacityBelowApprovedVolunteers
+            | Self::VolunteerRoleLimitReached { .. } => StatusCode::CONFLICT,
             Self::RateLimited { .. }
             | Self::TooManyRequests { .. }
             | Self::AnnouncementRateLimited { .. }
@@ -724,6 +760,14 @@ impl AppError {
             Self::ChatopsEndpointLimitReached { .. } => "chatops_endpoint_limit_reached",
             Self::ChatopsEndpointDisabled => "chatops_endpoint_disabled",
             Self::ChatopsEncryptionNotConfigured => "chatops_encryption_not_configured",
+            Self::VolunteerRoleNotFound => "volunteer_role_not_found",
+            Self::VolunteerAssignmentNotFound => "volunteer_assignment_not_found",
+            Self::VolunteerRoleClosed => "volunteer_role_closed",
+            Self::VolunteerRoleFull => "volunteer_role_full",
+            Self::VolunteerAlreadyApplied => "volunteer_already_applied",
+            Self::CapacityBelowApprovedVolunteers => "capacity_below_approved_volunteers",
+            Self::VolunteerRoleLimitReached { .. } => "volunteer_role_limit_reached",
+            Self::SelfReviewForbidden => "self_review_forbidden",
             Self::AvatarVersionConflict => "avatar_version_conflict",
             Self::PayloadTooLarge => "payload_too_large",
             Self::UnsupportedMediaType => "unsupported_media_type",
@@ -822,6 +866,8 @@ impl AppError {
             Self::CannotRevokeCurrentSession => "cannot_revoke_current_session",
             Self::QuestionLimitReached { .. } => "question_limit_reached",
             Self::TopicRequestNotEditable => "topic_request_not_editable",
+            Self::TopicHasLinkedSubmissions => "topic_has_linked_submissions",
+            Self::TopicMergeConflict => "topic_merge_conflict",
             Self::OAuthProviderDisabled => "oauth_provider_disabled",
             Self::OAuthStateInvalid => "oauth_state_invalid",
             Self::OAuthBrowserBindingMismatch => "oauth_binding_mismatch",
@@ -867,6 +913,8 @@ impl AppError {
             Self::SponsorNameTaken => "sponsor_name_taken",
             Self::SponsorArchived => "sponsor_archived",
             Self::SponsorAlreadyAttached => "sponsor_already_attached",
+            Self::ResourceNotFound => "resource_not_found",
+            Self::DuplicateOpenReport => "duplicate_open_report",
             Self::ConcurrentUploadInProgress => "concurrent_upload_in_progress",
             Self::PreconditionFailed => "precondition_failed",
             Self::StepUpRequired { .. } => "step_up_required",
@@ -1207,7 +1255,8 @@ impl From<AppError> for loco_rs::Error {
                     AppError::PollLimitReached { limit }
                     | AppError::PrepTaskLimitReached { limit } => Some(json!({ "limit": limit })),
                     AppError::ChatopsEgressBlocked(reason) => Some(json!({ "reason": reason })),
-                    AppError::ChatopsEndpointLimitReached { limit } => {
+                    AppError::ChatopsEndpointLimitReached { limit }
+                    | AppError::VolunteerRoleLimitReached { limit } => {
                         Some(json!({ "limit": limit }))
                     }
                     _ => None,
@@ -1745,6 +1794,34 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "description",
             "length",
             "Topic description must not exceed 2,000 characters.",
+        )
+    }),
+    (
+        "23514",
+        "ck_community_topic_requests_moderation_note",
+        || {
+            AppError::validation(
+                "moderation_note",
+                "length",
+                "Moderation note must be between 1 and 500 characters.",
+            )
+        },
+    ),
+    (
+        "23514",
+        "ck_community_topic_requests_not_self_merged",
+        || AppError::TopicMergeConflict,
+    ),
+    (
+        "23514",
+        "ck_community_topic_requests_merged_archived",
+        || AppError::TopicMergeConflict,
+    ),
+    ("23514", "ck_community_topic_speaker_interests_note", || {
+        AppError::validation(
+            "note",
+            "length",
+            "Speaker pitch note must be between 1 and 300 characters.",
         )
     }),
     ("23514", "ck_event_reactions_kind", || {
@@ -2493,6 +2570,166 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "override_promo_label",
             "promo_url_required",
             "Promo label override requires an override promo URL.",
+        )
+    }),
+    ("23505", "uq_event_volunteer_roles_pid", || {
+        AppError::Internal("duplicate event_volunteer_roles pid".into())
+    }),
+    ("23505", "uq_event_volunteer_roles_id_event", || {
+        AppError::Internal("duplicate event_volunteer_roles (id, event_id)".into())
+    }),
+    ("23514", "ck_event_volunteer_roles_title", || {
+        AppError::validation(
+            "title",
+            "length",
+            "Role title must be between 1 and 120 characters.",
+        )
+    }),
+    ("23514", "ck_event_volunteer_roles_description", || {
+        AppError::validation(
+            "description",
+            "length",
+            "Role description must not exceed 2000 characters.",
+        )
+    }),
+    ("23514", "ck_event_volunteer_roles_capacity", || {
+        AppError::validation(
+            "capacity",
+            "range",
+            "Volunteer role capacity must be between 1 and 500.",
+        )
+    }),
+    ("23514", "ck_event_volunteer_roles_approved_bounds", || {
+        AppError::CapacityBelowApprovedVolunteers
+    }),
+    ("23514", "ck_event_volunteer_roles_status", || {
+        AppError::validation(
+            "status",
+            "invalid_status",
+            "Volunteer role status must be 'open', 'closed', or 'archived'.",
+        )
+    }),
+    ("23514", "ck_event_volunteer_roles_display_order", || {
+        AppError::validation(
+            "display_order",
+            "range",
+            "Display order must be between 0 and 10000.",
+        )
+    }),
+    ("23505", "uq_event_volunteer_assignments_pid", || {
+        AppError::Internal("duplicate event_volunteer_assignments pid".into())
+    }),
+    ("23503", "fk_event_volunteer_assignments_role_event", || {
+        AppError::VolunteerRoleNotFound
+    }),
+    ("23514", "ck_event_volunteer_assignments_status", || {
+        AppError::Internal("event_volunteer_assignments status invariant violated".into())
+    }),
+    ("23514", "ck_event_volunteer_assignments_motivation", || {
+        AppError::validation(
+            "motivation",
+            "length",
+            "Motivation note must not exceed 2000 characters.",
+        )
+    }),
+    (
+        "23514",
+        "ck_event_volunteer_assignments_briefing_note",
+        || {
+            AppError::validation(
+                "briefing_note",
+                "length",
+                "Briefing note must not exceed 2000 characters.",
+            )
+        },
+    ),
+    (
+        "23514",
+        "ck_event_volunteer_assignments_reviewer_not_self",
+        || AppError::SelfReviewForbidden,
+    ),
+    ("23505", "uq_event_volunteer_active_per_user", || {
+        AppError::VolunteerAlreadyApplied
+    }),
+    ("23505", "uq_community_resources_pid", || {
+        AppError::Internal("duplicate community_resources pid".into())
+    }),
+    ("23505", "uq_resource_reports_pid", || {
+        AppError::Internal("duplicate community_resource_reports pid".into())
+    }),
+    ("23505", "uq_resource_reports_open_per_user", || {
+        AppError::DuplicateOpenReport
+    }),
+    ("23514", "ck_community_resources_title", || {
+        AppError::validation(
+            "title",
+            "length",
+            "Title must be between 3 and 180 characters.",
+        )
+    }),
+    ("23514", "ck_community_resources_description", || {
+        AppError::validation(
+            "description",
+            "length",
+            "Description must not exceed 2000 characters.",
+        )
+    }),
+    ("23514", "ck_community_resources_kind", || {
+        AppError::validation(
+            "resource_kind",
+            "invalid_value",
+            "Resource kind must be guide or external_link.",
+        )
+    }),
+    ("23514", "ck_community_resources_url", || {
+        AppError::validation(
+            "url",
+            "https_required",
+            "Resource URL must use https:// and be at most 1024 characters.",
+        )
+    }),
+    ("23514", "ck_community_resources_tags", || {
+        AppError::validation("tags", "too_many_items", "A maximum of 8 tags is allowed.")
+    }),
+    ("23514", "ck_community_resources_status", || {
+        AppError::validation(
+            "status",
+            "invalid_value",
+            "Status must be published or archived.",
+        )
+    }),
+    ("23514", "ck_community_resources_health_status", || {
+        AppError::validation(
+            "health_status",
+            "invalid_value",
+            "Health status must be healthy, needs_review, outdated, or broken.",
+        )
+    }),
+    ("23514", "ck_resource_reports_source_kind", || {
+        AppError::validation(
+            "source_kind",
+            "invalid_value",
+            "Unsupported resource source kind.",
+        )
+    }),
+    ("23514", "ck_resource_reports_reason", || {
+        AppError::validation("reason", "invalid_value", "Invalid report reason.")
+    }),
+    ("23514", "ck_resource_reports_details", || {
+        AppError::validation(
+            "details",
+            "length",
+            "Report details must not exceed 500 characters.",
+        )
+    }),
+    ("23514", "ck_resource_reports_status", || {
+        AppError::validation("status", "invalid_value", "Invalid report status.")
+    }),
+    ("23514", "ck_resource_reports_resolution_note", || {
+        AppError::validation(
+            "resolution_note",
+            "length",
+            "Resolution note must not exceed 500 characters.",
         )
     }),
 ];
@@ -3310,7 +3547,15 @@ mod tests {
                 | "ck_sponsors_archived_consistency"
                 | "uq_sponsor_logos_pid"
                 | "uq_sponsor_logos_object_key"
-                | "uq_event_sponsors_pid" => StatusCode::INTERNAL_SERVER_ERROR,
+                | "uq_event_sponsors_pid"
+                | "uq_event_volunteer_roles_pid"
+                | "uq_event_volunteer_roles_id_event"
+                | "uq_event_volunteer_assignments_pid"
+                | "ck_event_volunteer_assignments_status"
+                | "uq_community_resources_pid"
+                | "uq_resource_reports_pid" => StatusCode::INTERNAL_SERVER_ERROR,
+                "fk_event_volunteer_assignments_role_event" => StatusCode::NOT_FOUND,
+                "ck_event_volunteer_assignments_reviewer_not_self" => StatusCode::FORBIDDEN,
                 "ck_attendee_applications_reason"
                 | "ck_attendee_applications_note"
                 | "ck_account_verification_audits_reason"
@@ -3361,6 +3606,8 @@ mod tests {
                 | "ck_user_passkeys_nickname"
                 | "ck_community_topic_requests_title"
                 | "ck_community_topic_requests_description"
+                | "ck_community_topic_requests_moderation_note"
+                | "ck_community_topic_speaker_interests_note"
                 | "ck_event_reactions_kind"
                 | "ck_event_venue_maps_title"
                 | "ck_event_venue_maps_dims"
@@ -3435,7 +3682,26 @@ mod tests {
                 | "ck_event_sponsors_custom_note"
                 | "ck_event_sponsors_override_promo_url"
                 | "ck_event_sponsors_override_promo_label"
-                | "ck_event_sponsors_override_promo_pair" => StatusCode::BAD_REQUEST,
+                | "ck_event_sponsors_override_promo_pair"
+                | "ck_event_volunteer_roles_title"
+                | "ck_event_volunteer_roles_description"
+                | "ck_event_volunteer_roles_capacity"
+                | "ck_event_volunteer_roles_status"
+                | "ck_event_volunteer_roles_display_order"
+                | "ck_event_volunteer_assignments_motivation"
+                | "ck_event_volunteer_assignments_briefing_note"
+                | "ck_community_resources_title"
+                | "ck_community_resources_description"
+                | "ck_community_resources_kind"
+                | "ck_community_resources_url"
+                | "ck_community_resources_tags"
+                | "ck_community_resources_status"
+                | "ck_community_resources_health_status"
+                | "ck_resource_reports_source_kind"
+                | "ck_resource_reports_reason"
+                | "ck_resource_reports_details"
+                | "ck_resource_reports_status"
+                | "ck_resource_reports_resolution_note" => StatusCode::BAD_REQUEST,
                 "uq_user_step_up_proofs_token_hash" => StatusCode::UNAUTHORIZED,
                 _ => StatusCode::CONFLICT,
             };
@@ -4352,5 +4618,53 @@ mod tests {
         let limit = detail(AppError::PrepTaskLimitReached { limit: 150 });
         assert_eq!(limit.error.as_deref(), Some("prep_task_limit_reached"));
         assert_eq!(limit.errors, Some(json!({ "limit": 150 })));
+
+        for (err, expected_status, expected_code) in [
+            (
+                AppError::VolunteerRoleNotFound,
+                StatusCode::NOT_FOUND,
+                "volunteer_role_not_found",
+            ),
+            (
+                AppError::VolunteerAssignmentNotFound,
+                StatusCode::NOT_FOUND,
+                "volunteer_assignment_not_found",
+            ),
+            (
+                AppError::VolunteerRoleClosed,
+                StatusCode::CONFLICT,
+                "volunteer_role_closed",
+            ),
+            (
+                AppError::VolunteerRoleFull,
+                StatusCode::CONFLICT,
+                "volunteer_role_full",
+            ),
+            (
+                AppError::VolunteerAlreadyApplied,
+                StatusCode::CONFLICT,
+                "volunteer_already_applied",
+            ),
+            (
+                AppError::CapacityBelowApprovedVolunteers,
+                StatusCode::CONFLICT,
+                "capacity_below_approved_volunteers",
+            ),
+            (
+                AppError::SelfReviewForbidden,
+                StatusCode::FORBIDDEN,
+                "self_review_forbidden",
+            ),
+        ] {
+            assert_eq!(err.status(), expected_status);
+            assert_eq!(err.code(), expected_code);
+        }
+
+        let role_limit = detail(AppError::VolunteerRoleLimitReached { limit: 30 });
+        assert_eq!(
+            role_limit.error.as_deref(),
+            Some("volunteer_role_limit_reached")
+        );
+        assert_eq!(role_limit.errors, Some(json!({ "limit": 30 })));
     }
 }

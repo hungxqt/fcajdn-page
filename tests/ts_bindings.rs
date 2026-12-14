@@ -9,6 +9,11 @@ use event_platform::{
     errors::BatchStateConflict,
     models::chatops_deliveries::ChatopsDeliveryStatus,
     models::chatops_endpoints::{ChatopsProvider, ChatopsThresholdConfig, ChatopsTriggerType},
+    models::community_resource_reports::{ResourceReportReason, ResourceReportStatus},
+    models::community_resources::{
+        CuratedResourceKind, ResourceHealthStatus, ResourceKind, ResourceSourceKind,
+        ResourceStatus, SlideAccessTier,
+    },
     models::event_announcements::AnnouncementAudience,
     models::event_kiosk_configs::BadgeLayout,
     models::event_polls::{
@@ -16,6 +21,10 @@ use event_platform::{
     },
     models::event_prep_tasks::PrepTaskStatus,
     models::event_prep_templates::PrepCategory,
+    models::event_volunteer_assignments::{
+        VolunteerAssignmentStatus, VolunteerCompletionOutcome, VolunteerReviewDecision,
+    },
+    models::event_volunteer_roles::VolunteerRoleStatus,
     models::sponsors::{CommunityPartnerTier, EventSponsorTier, SponsorStatus},
     services::name_badges::BadgeRoleKind,
     views::{
@@ -109,6 +118,14 @@ use event_platform::{
             ReplaceEventLabChecklistRequest, ToggleLabChecklistProgressRequest,
             UpdateLabChecklistTemplateRequest,
         },
+        members::{
+            LegacySpeakerImportSuggestionView, MemberActivityTab, MemberAttendanceItemView,
+            MemberBadgeItemView, MemberCertificateItemView, MemberLinksView,
+            MemberProfessionalInfoView, MemberProfileActivityPageView, MemberProfileSectionsView,
+            MemberProfileSettingsView, MemberProfileSummaryView, MemberProfileView,
+            MemberProfileVisibilityView, MemberTalkItemView, MemberVisibilityPatchParams,
+            MemberVolunteerItemView, UpdateMemberProfileParams,
+        },
         networking_directory::{
             DirectoryConsentView, DirectoryFacetsView, DirectoryListResponse, DirectoryMemberView,
             DirectoryProfilePreviewView, DirectoryTagCountView, TagSuggestionView,
@@ -125,6 +142,14 @@ use event_platform::{
             BatchReviewItemResultView, BatchReviewRegistrationsView, LiftRestrictionResponse,
             MyRegistrationApplicationView, ParticipationRestrictionView, RegistrationEventBrief,
             RegistrationView,
+        },
+        resources::{
+            AdminCuratedResourceView, AdminResourceReportView, CreateCuratedResourceRequest,
+            CreateResourceReportRequest, ResolveResourceReportRequest, ResourceEventFacetView,
+            ResourceEventRefView, ResourceFacetsView, ResourceKindFacetView,
+            ResourceLibraryItemView, ResourceReportReceiptView, ResourceSeriesFacetView,
+            ResourceSeriesRefView, ResourceSpeakerRefView, ResourceTagFacetView,
+            ResourceTrackResponseView, UpdateCuratedResourceRequest,
         },
         speaker_submissions::{
             AdminSpeakerSubmissionSummaryView, AdminSpeakerSubmissionView, ApplicantView,
@@ -153,6 +178,15 @@ use event_platform::{
             AvatarUploadStatusView, AvatarView, EmailChangeRequestResponse,
             EmailOwnershipConfirmResponse, EmailOwnershipPolicyView, EmailOwnershipView,
             PasskeyView, PasskeysListResponse, PendingEmailChangeView, ProfileView, UserView,
+        },
+        volunteers::{
+            AdminVolunteerAssignmentView, AdminVolunteerRoleView, AdminVolunteerRolesListResponse,
+            ApplyVolunteerRequest, BatchCompleteVolunteerAssignmentsRequest,
+            BatchVolunteerCompletionResponse, CompleteVolunteerAssignmentRequest,
+            CreateVolunteerRoleRequest, MyVolunteerAssignmentView, PublicVolunteerRolesResponse,
+            ReviewVolunteerAssignmentRequest, UpdateVolunteerRoleRequest,
+            VolunteerApplicantBriefView, VolunteerAssignmentEventBriefView,
+            VolunteerAssignmentView, VolunteerRoleView,
         },
     },
 };
@@ -233,6 +267,14 @@ fn export_bindings() {
     export_type::<ActiveSessionsListResponse>(&cfg, &mut expected_files);
     export_type::<PasskeyView>(&cfg, &mut expected_files);
     export_type::<PasskeysListResponse>(&cfg, &mut expected_files);
+    export_type::<event_platform::services::data_export::ExportCalendarFeedView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::services::data_export::ExportMemberProfileView>(
+        &cfg,
+        &mut expected_files,
+    );
     export_type::<event_platform::services::data_export::ExportNotificationPreferenceView>(
         &cfg,
         &mut expected_files,
@@ -444,6 +486,10 @@ fn export_bindings() {
         &cfg,
         &mut expected_files,
     );
+    export_type::<event_platform::views::topic_bank::TopicRequestMergedTargetView>(
+        &cfg,
+        &mut expected_files,
+    );
     export_type::<event_platform::views::topic_bank::TopicRequestTargetEventView>(
         &cfg,
         &mut expected_files,
@@ -453,7 +499,50 @@ fn export_bindings() {
         &cfg,
         &mut expected_files,
     );
-    export_type::<event_platform::controllers::calendar_feeds::MyCalendarFeedView>(
+    export_type::<event_platform::views::topic_bank::SimilarTopicView>(&cfg, &mut expected_files);
+    export_type::<event_platform::views::topic_bank::SimilarTopicsResponse>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::topic_bank::TopicSpeakerInterestMutationView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::topic_bank::AdminTopicSpeakerInterestView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::topic_bank::AdminTopicSpeakerInterestsResponse>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::topic_bank::MergeTopicResponseView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::calendar_feeds::MyCalendarFeedView>(
+        &cfg,
+        &mut expected_files,
+    );
+
+    // P4-F06 Personalized Event Recommendations
+    export_type::<event_platform::views::recommendations::RecommendationMode>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::recommendations::RecommendationReasonKind>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::recommendations::RecommendationReasonView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::recommendations::RecommendedEventItemView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::recommendations::EventRecommendationsResponse>(
         &cfg,
         &mut expected_files,
     );
@@ -493,7 +582,79 @@ fn export_bindings() {
         &cfg,
         &mut expected_files,
     );
+    export_type::<event_platform::views::admin_analytics::AdminDistributionBucketView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminTopicHighlightView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminSpeakerAnalyticsView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminVolunteerAnalyticsView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminResourceAnalyticsView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminTopicAnalyticsView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminEngagementAnalyticsView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminAttributionChannelView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::AdminOpsFrictionView>(
+        &cfg,
+        &mut expected_files,
+    );
     export_type::<event_platform::views::admin_analytics::AdminAnalyticsOverviewView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicImpactHeadlineView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicImpactPeriodPointView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicSpeakerImpactView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicVolunteerImpactView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicResourceImpactView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicTopicImpactView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicSeriesHighlightView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicTagImpactView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::community_impact::PublicCommunityImpactView>(
         &cfg,
         &mut expected_files,
     );
@@ -750,6 +911,74 @@ fn export_bindings() {
     export_type::<ChatopsDeliveryListResponse>(&cfg, &mut expected_files);
     export_type::<ChatopsTestPingResponse>(&cfg, &mut expected_files);
 
+    // Phase 4 Feature P4-F04: Volunteer Management DTOs
+    export_type::<VolunteerRoleStatus>(&cfg, &mut expected_files);
+    export_type::<VolunteerAssignmentStatus>(&cfg, &mut expected_files);
+    export_type::<VolunteerReviewDecision>(&cfg, &mut expected_files);
+    export_type::<VolunteerCompletionOutcome>(&cfg, &mut expected_files);
+    export_type::<VolunteerRoleView>(&cfg, &mut expected_files);
+    export_type::<AdminVolunteerRoleView>(&cfg, &mut expected_files);
+    export_type::<VolunteerApplicantBriefView>(&cfg, &mut expected_files);
+    export_type::<VolunteerAssignmentEventBriefView>(&cfg, &mut expected_files);
+    export_type::<VolunteerAssignmentView>(&cfg, &mut expected_files);
+    export_type::<MyVolunteerAssignmentView>(&cfg, &mut expected_files);
+    export_type::<AdminVolunteerAssignmentView>(&cfg, &mut expected_files);
+    export_type::<PublicVolunteerRolesResponse>(&cfg, &mut expected_files);
+    export_type::<AdminVolunteerRolesListResponse>(&cfg, &mut expected_files);
+    export_type::<BatchVolunteerCompletionResponse>(&cfg, &mut expected_files);
+    export_type::<CreateVolunteerRoleRequest>(&cfg, &mut expected_files);
+    export_type::<UpdateVolunteerRoleRequest>(&cfg, &mut expected_files);
+    export_type::<ApplyVolunteerRequest>(&cfg, &mut expected_files);
+    export_type::<ReviewVolunteerAssignmentRequest>(&cfg, &mut expected_files);
+    export_type::<CompleteVolunteerAssignmentRequest>(&cfg, &mut expected_files);
+    export_type::<BatchCompleteVolunteerAssignmentsRequest>(&cfg, &mut expected_files);
+
+    // Phase 4 Feature P4-F02: Community Resource Library DTOs
+    export_type::<ResourceSourceKind>(&cfg, &mut expected_files);
+    export_type::<ResourceKind>(&cfg, &mut expected_files);
+    export_type::<CuratedResourceKind>(&cfg, &mut expected_files);
+    export_type::<ResourceStatus>(&cfg, &mut expected_files);
+    export_type::<ResourceHealthStatus>(&cfg, &mut expected_files);
+    export_type::<SlideAccessTier>(&cfg, &mut expected_files);
+    export_type::<ResourceReportReason>(&cfg, &mut expected_files);
+    export_type::<ResourceReportStatus>(&cfg, &mut expected_files);
+    export_type::<ResourceEventRefView>(&cfg, &mut expected_files);
+    export_type::<ResourceSeriesRefView>(&cfg, &mut expected_files);
+    export_type::<ResourceSpeakerRefView>(&cfg, &mut expected_files);
+    export_type::<ResourceLibraryItemView>(&cfg, &mut expected_files);
+    export_type::<ResourceKindFacetView>(&cfg, &mut expected_files);
+    export_type::<ResourceTagFacetView>(&cfg, &mut expected_files);
+    export_type::<ResourceSeriesFacetView>(&cfg, &mut expected_files);
+    export_type::<ResourceEventFacetView>(&cfg, &mut expected_files);
+    export_type::<ResourceFacetsView>(&cfg, &mut expected_files);
+    export_type::<ResourceTrackResponseView>(&cfg, &mut expected_files);
+    export_type::<CreateResourceReportRequest>(&cfg, &mut expected_files);
+    export_type::<ResourceReportReceiptView>(&cfg, &mut expected_files);
+    export_type::<CreateCuratedResourceRequest>(&cfg, &mut expected_files);
+    export_type::<UpdateCuratedResourceRequest>(&cfg, &mut expected_files);
+    export_type::<AdminCuratedResourceView>(&cfg, &mut expected_files);
+    export_type::<AdminResourceReportView>(&cfg, &mut expected_files);
+    export_type::<ResolveResourceReportRequest>(&cfg, &mut expected_files);
+
+    // Phase 4 Feature P4-F01: Community Membership Profile DTOs
+    export_type::<MemberProfileVisibilityView>(&cfg, &mut expected_files);
+    export_type::<LegacySpeakerImportSuggestionView>(&cfg, &mut expected_files);
+    export_type::<MemberProfileSettingsView>(&cfg, &mut expected_files);
+    export_type::<MemberVisibilityPatchParams>(&cfg, &mut expected_files);
+    export_type::<UpdateMemberProfileParams>(&cfg, &mut expected_files);
+    export_type::<MemberProfessionalInfoView>(&cfg, &mut expected_files);
+    export_type::<MemberLinksView>(&cfg, &mut expected_files);
+    export_type::<MemberProfileSummaryView>(&cfg, &mut expected_files);
+    export_type::<MemberAttendanceItemView>(&cfg, &mut expected_files);
+    export_type::<MemberTalkItemView>(&cfg, &mut expected_files);
+    export_type::<MemberVolunteerItemView>(&cfg, &mut expected_files);
+    export_type::<MemberCertificateItemView>(&cfg, &mut expected_files);
+    export_type::<MemberBadgeItemView>(&cfg, &mut expected_files);
+    export_type::<MemberProfileSectionsView>(&cfg, &mut expected_files);
+    export_type::<MemberProfileView>(&cfg, &mut expected_files);
+    export_type::<MemberActivityTab>(&cfg, &mut expected_files);
+    export_type::<MemberProfileActivityPageView>(&cfg, &mut expected_files);
+
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();
     for entry in fs::read_dir(&out_dir).expect("read generated dir") {
@@ -845,6 +1074,7 @@ fn export_bindings() {
 
     let user_view = read_gen("UserView.ts");
     assert!(user_view.contains("profile: ProfileView"));
+    assert!(user_view.contains("personalization_enabled: boolean"));
 
     let download_url = read_gen("DownloadUrlView.ts");
     assert!(download_url.contains("url: string"));
@@ -884,9 +1114,58 @@ fn export_bindings() {
 
     let overview_view = read_gen("AdminAnalyticsOverviewView.ts");
     assert!(overview_view.contains("attribution_summary: AttributionSummaryView"));
+    assert!(overview_view.contains("granularity: string"));
+    assert!(overview_view.contains("ops_friction: AdminOpsFrictionView"));
+    assert!(overview_view.contains("speakers: AdminSpeakerAnalyticsView"));
+    assert!(overview_view.contains("volunteers: AdminVolunteerAnalyticsView"));
+
+    let public_impact_view = read_gen("PublicCommunityImpactView.ts");
+    assert!(public_impact_view.contains("headline: PublicImpactHeadlineView"));
+    assert!(public_impact_view.contains("timeline: Array<PublicImpactPeriodPointView>"));
+    assert!(!public_impact_view.contains("no_show"));
+    assert!(!public_impact_view.contains("attribution"));
+    assert!(!public_impact_view.contains("pending_applications"));
+    assert!(!public_impact_view.contains("draft_events"));
+
+    let public_headline = read_gen("PublicImpactHeadlineView.ts");
+    assert!(!public_headline.contains("no_show"));
+    assert!(!public_headline.contains("email"));
+    assert!(!public_headline.contains("tracked_conversion"));
 
     let export_view = read_gen("PersonalDataExportView.ts");
     assert!(export_view.contains("attributions: Array<Record<string, unknown>>"));
+    assert!(export_view.contains("volunteer_assignments: Array<Record<string, unknown>>"));
+    assert!(export_view.contains("calendar_feed: ExportCalendarFeedView | null"));
+    assert!(export_view.contains("personalization_enabled: boolean"));
+
+    let rec_response = read_gen("EventRecommendationsResponse.ts");
+    assert!(rec_response.contains("mode: RecommendationMode"));
+    assert!(rec_response.contains("personalization_enabled: boolean"));
+    assert!(rec_response.contains("has_profile_interests: boolean"));
+    let rec_item = read_gen("RecommendedEventItemView.ts");
+    assert!(rec_item.contains("reasons: Array<RecommendationReasonView>"));
+    assert!(!rec_item.contains("score:"));
+
+    let vol_applicant = read_gen("VolunteerApplicantBriefView.ts");
+    let vol_applicant_def = vol_applicant
+        .lines()
+        .find(|line| line.starts_with("export type "))
+        .expect("VolunteerApplicantBriefView export");
+    assert!(!vol_applicant_def.contains("email"));
+    assert!(!vol_applicant_def.contains("user_id"));
+
+    let admin_vol_assignment = read_gen("AdminVolunteerAssignmentView.ts");
+    assert!(!admin_vol_assignment.contains("email"));
+    assert!(!admin_vol_assignment.contains("reviewer_user_id"));
+
+    let export_cal = read_gen("ExportCalendarFeedView.ts");
+    assert!(!export_cal.contains("token_hash"));
+    assert!(!export_cal.contains("feed_url"));
+
+    let my_cal = read_gen("MyCalendarFeedView.ts");
+    assert!(my_cal.contains("revoked_at: string | null"));
+    assert!(my_cal.contains("include_volunteer_shifts: boolean"));
+    assert!(my_cal.contains("reminder_minutes: number | null"));
 
     let auth_boot = read_gen("AuthBootstrapResponse.ts");
     assert!(auth_boot.contains("kiosk_locked_event_id: string | null"));
@@ -902,6 +1181,26 @@ fn export_bindings() {
     let kiosk_lookup = read_gen("KioskLookupItemView.ts");
     assert!(!kiosk_lookup.contains("user_id"));
     assert!(!kiosk_lookup.contains("ticket_code"));
+
+    let member_view = read_gen("MemberProfileView.ts");
+    assert!(member_view.contains("summary: MemberProfileSummaryView"));
+    assert!(member_view.contains("sections: MemberProfileSectionsView"));
+    assert!(!member_view.contains("email"));
+    assert!(!member_view.contains("facebook_url"));
+    assert!(!member_view.contains("school_name"));
+    assert!(!member_view.contains("pending_email"));
+    assert!(!member_view.contains("api_key"));
+
+    let member_summary = read_gen("MemberProfileSummaryView.ts");
+    assert!(member_summary.contains("events_attended_count: number | null"));
+    assert!(member_summary.contains("badges_earned_count: number | null"));
+
+    let export_member = read_gen("ExportMemberProfileView.ts");
+    assert!(export_member.contains("public_profile_enabled: boolean"));
+    assert!(export_view.contains("member_profile: ExportMemberProfileView"));
+
+    let speaker_portfolio = read_gen("SpeakerPortfolioView.ts");
+    assert!(speaker_portfolio.contains("public_member_profile_url: string | null"));
 
     let _ = out_dir;
 }

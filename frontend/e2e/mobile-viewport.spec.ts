@@ -45,7 +45,7 @@ test.describe('Mobile 375x812 viewport zero horizontal overflow', () => {
     const publicPage = await publicCtx.newPage();
     await attachCspAndErrorGuards(publicPage);
 
-    for (const route of ['/events', '/events?view=calendar', `/events/${eventId}`, '/login', '/register']) {
+    for (const route of ['/events', '/events?view=calendar', '/impact', `/events/${eventId}`, '/login', '/register']) {
       await publicPage.goto(route);
       await expect(publicPage.locator('main')).toBeVisible();
       if (route === '/events?view=calendar') {

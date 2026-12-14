@@ -225,16 +225,28 @@ export function EmailNotificationSettings() {
                         ? 'New event notifications'
                         : pref.type === 'post_event_followup'
                           ? 'Post-event follow-up emails'
-                          : pref.type}
+                          : pref.type === 'volunteer_updates'
+                            ? 'Volunteer role updates & reminders'
+                            : pref.type === 'topic_request_status_changed'
+                              ? 'Topic bank status updates'
+                              : pref.type}
                     </div>
                     <div className="text-xs text-subtle mt-1">
                       {pref.type === 'post_event_followup'
                         ? pref.email_enabled
                           ? 'On: email me slides, recordings, feedback links, certificates, and recap after completed events'
                           : 'Off'
-                        : pref.email_enabled
-                          ? 'On: email me when a new event is published'
-                          : 'Off'}
+                        : pref.type === 'volunteer_updates'
+                          ? pref.email_enabled
+                            ? 'On: email me 24-hour volunteer shift reminders and thank-you confirmations'
+                            : 'Off'
+                          : pref.type === 'topic_request_status_changed'
+                            ? pref.email_enabled
+                              ? 'On: email me when a topic I suggested, voted for, or offered to speak on opens for CFP or is scheduled'
+                              : 'Off'
+                          : pref.email_enabled
+                            ? 'On: email me when a new event is published'
+                            : 'Off'}
                     </div>
                   </div>
                   <Button

@@ -40,6 +40,7 @@ const BASE_USER: UserView = {
   linkedin_url: 'https://www.linkedin.com/in/minh-rust',
   website_url: 'https://minh.dev',
   technical_interests: [],
+  personalization_enabled: true,
   profile: {
     occupation_status: null,
     school_name: null,
@@ -166,7 +167,7 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
       ).toBeInTheDocument();
     });
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(githubInput).toHaveFocus();
+    await waitFor(() => expect(githubInput).toHaveFocus());
 
     // Server-side 422 field error surface
     fireEvent.change(githubInput, { target: { value: 'https://github.com/minh-rust' } });
@@ -174,9 +175,8 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
     fireEvent.click(screen.getByRole('button', { name: /Save speaker profile/i }));
     await waitFor(() => {
       expect(screen.getByText('Links must use https://.')).toBeInTheDocument();
+      expect(websiteInput).toHaveFocus();
     });
-
-    expect(websiteInput).toHaveFocus();
 
     // Save updated values and clear the website.
     fireEvent.change(headlineInput, { target: { value: 'Staff Rust Engineer' } });
@@ -474,6 +474,7 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
         website_url: 'http://unsafe.example',
       },
       total_talks: 1,
+      public_member_profile_url: null,
       talks: [
         {
           submission_id: 'sub-slide-1',
