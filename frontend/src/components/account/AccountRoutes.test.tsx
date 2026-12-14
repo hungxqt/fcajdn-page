@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import { appRoutes } from '../../App';
+import { appRoutes } from '../../routes';
 import { resolveAccountLocation, safeReturnPath } from '../../lib/redirect';
 
 const profile = '/me/profile';
