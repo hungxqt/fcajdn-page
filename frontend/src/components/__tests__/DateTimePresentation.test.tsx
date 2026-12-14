@@ -76,7 +76,7 @@ describe('shared date/time rendering', () => {
       detail.unmount();
 
       const admin = render(<MemoryRouter><AdminEventsPage /></MemoryRouter>);
-      await screen.findByText('Manage events');
+      await screen.findByText(event.title);
       expect(admin.container.textContent).toContain('09:00 AM');
       expect(admin.container.textContent).toContain('11:00 AM');
       expect(admin.container.textContent).not.toMatch(TECHNICAL_ZONE_LABEL);
