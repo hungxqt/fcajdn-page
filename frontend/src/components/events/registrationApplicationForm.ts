@@ -7,7 +7,9 @@ export function orderRegistrationQuestions(questions: readonly IntakeQuestionVie
 }
 
 export function registrationFieldId(prefix: string, field: string) {
-  return field === 'reason' ? `${prefix}-reason` : `${prefix}-answer-${field.slice('answers.'.length)}`;
+  if (field === 'reason') return `${prefix}-reason`;
+  if (field === 'self_reported_source') return `${prefix}-self-reported-source`;
+  return `${prefix}-answer-${field.slice('answers.'.length)}`;
 }
 
 export function confirmationError(label: string) {

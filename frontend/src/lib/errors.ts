@@ -145,11 +145,22 @@ const ERROR_MESSAGES: Record<string, string> = {
   quantity_below_won_count: 'Prize quantity cannot be lowered below the number of active winners.',
   prize_has_winners: 'This prize already has winner records and cannot be archived.',
   winner_already_forfeited: 'This winner has already been marked absent and forfeited.',
+  poll_not_found: 'This live poll could not be found.',
+  poll_ineligible: 'You are not eligible to vote in this poll right now.',
+  poll_anonymous: 'Individual voter identities are not available for anonymous polls.',
+  poll_not_open: 'This poll is no longer accepting votes.',
+  poll_already_voted: 'Your vote has already been recorded for this poll.',
+  poll_already_opened_immutable: 'Questions, options, and anonymity cannot be changed after a poll has opened.',
+  poll_not_quiz: 'Answer keys can only be revealed on quiz polls.',
+  poll_limit_reached: 'This event has reached the maximum of 50 polls.',
+  referral_code_not_found: 'That referral code could not be found.',
+  referral_code_already_exists: 'Another referral code in this scope already uses that code.',
   invalid_field_type: 'Select a valid question type.',
   question_type_immutable: 'Question type cannot be changed after answers have been submitted.',
 
   feedback_unavailable: 'Feedback is not available for this event.',
   feedback_window_closed: 'The deadline to submit or edit feedback has passed.',
+  feedback_digest_unavailable: 'Your feedback digest will be available once this talk is approved and the event ends.',
   feedback_ineligible: 'Only approved attendees can submit feedback for this event.',
   cannot_rate_own_session: 'You cannot rate your own session.',
   attendance_required_for_feedback: 'You must be checked in at the event before submitting feedback.',
@@ -208,6 +219,15 @@ const ERROR_MESSAGES: Record<string, string> = {
 
   qa_disabled: 'Live Q&A is currently disabled for this event.',
   qa_check_in_required: 'Check in at the event or have an approved speaker session to post a question.',
+  directory_ineligible: 'Only confirmed attendees, approved speakers, and event organizers can access the networking directory.',
+  directory_disabled: 'The attendee networking directory is currently turned off for this event.',
+  invalid_tag: 'Tags may only contain ASCII letters, numbers, spaces, underscores, or hyphens, starting and ending with a letter or number.',
+  invalid_tag_length: 'Each tag must be between 2 and 50 characters.',
+  too_many_tags: 'You have reached the maximum number of tags allowed.',
+  invalid_networking_note: 'Networking notes must be single-line without line breaks or control characters.',
+  invalid_experience: 'Select a valid cloud experience filter.',
+  invalid_occupation: 'Select a valid role/occupation filter.',
+  invalid_search: 'The search query contains unsupported characters.',
   question_limit_reached: 'You have reached the maximum number of questions for this event.',
   question_not_found: 'This question could not be found.',
   venue_map_not_found: 'No venue map has been configured for this event yet.',
@@ -235,6 +255,10 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_reconfirmation_status: 'That RSVP reconfirmation filter is not recognized.',
   deadline_too_close:
     'The auto-release cutoff must leave time after the confirmation request is sent before the event starts.',
+  lab_checklist_item_not_found: 'This checklist item is no longer available.',
+  lab_checklist_template_not_found: 'This checklist template could not be found or was archived.',
+  lab_checklist_ineligible: 'Only confirmed event attendees and approved speakers can update lab checklist progress.',
+  lab_checklist_locked: 'Lab checklist progress cannot be modified after an event has completed or been cancelled.',
 
   http_408: 'The request timed out before confirmation was received.',
   http_413: 'The image exceeds the 2 MiB size limit.',
@@ -282,6 +306,28 @@ export function formatRetryAfterSeconds(secs: number): string {
 
 function getContextualErrorMessage(err: ApiError): string | null {
   const reason = err.errors && typeof err.errors.reason === 'string' ? err.errors.reason : null;
+
+  if (err.code === 'poll_ineligible' && reason) {
+    switch (reason) {
+      case 'sign_in_required':
+        return 'Sign in to vote in this poll.';
+      case 'email_not_verified':
+        return 'Verify your email address before voting.';
+      case 'registration_required':
+        return 'An approved event registration is required to vote on this poll.';
+      case 'check_in_required':
+        return 'Check in at the event before voting on this poll.';
+      default:
+        break;
+    }
+  }
+
+  if (err.code === 'poll_limit_reached' && err.errors) {
+    const limit = Number(err.errors.limit);
+    if (Number.isFinite(limit) && limit > 0) {
+      return `This event has reached the maximum limit of ${limit} polls.`;
+    }
+  }
 
   if (err.code === 'event_not_open_for_registration' && reason) {
     switch (reason) {
@@ -363,6 +409,17 @@ function getContextualErrorMessage(err: ApiError): string | null {
       case 'cancelled': return 'Feedback is unavailable because the event was canceled.';
       case 'event_not_ended':
       case 'not_ended': return 'Feedback opens after the event ends.';
+      default: break;
+    }
+  }
+
+  if (err.code === 'feedback_digest_unavailable' && reason) {
+    switch (reason) {
+      case 'event_cancelled':
+      case 'cancelled': return 'Feedback digest is unavailable because the event was canceled.';
+      case 'event_not_ended':
+      case 'not_ended': return 'Feedback digest opens after the event ends.';
+      case 'submission_not_approved': return 'Feedback digest is available only for approved talks.';
       default: break;
     }
   }
@@ -464,7 +521,29 @@ export function getCheckInErrorMessage(err: unknown): string {
   return base;
 }
 
+const POLL_VALIDATION_FIELDS = new Set([
+  'question',
+  'options',
+  'max_selections',
+  'explanation',
+  'display_order',
+  'option_ids',
+  'poll_kind',
+  'eligibility_mode',
+  'results_visibility',
+  'allow_multiple',
+]);
+
 function mappedFieldMessage(field: string, first: Partial<FieldValidationError> | string): string {
+  if (
+    typeof first === 'object' &&
+    first &&
+    POLL_VALIDATION_FIELDS.has(field) &&
+    typeof first.message === 'string' &&
+    first.message.trim().length > 0
+  ) {
+    return first.message;
+  }
   if (typeof first === 'object' && first) {
     if (field === 'new_password' && first.code === 'same_as_current') {
       return 'The new password must differ from your current password.';

@@ -309,7 +309,7 @@ settings:
     window_days: 30                         # 1..=365
     event_comment_max_length: 2000          # 1..=2000
     session_comment_max_length: 1000        # 1..=1000
-    min_responses_for_speaker_comments: 1   # 1..=20
+    min_responses_for_speaker_comments: 3   # 3..=20 required in production
     require_check_in_when_tracked: false
   admin_manual_email:
     enabled: true
@@ -399,6 +399,24 @@ settings:
     photo_takedown_create:
       per_minute: 1
       burst: 5
+    feedback_digest_export:
+      per_minute: 15
+      burst: 5
+    lab_checklist_toggle:
+      per_minute: 60
+      burst: 20
+    directory_browse:
+      per_minute: 30
+      burst: 15
+    directory_consent:
+      per_minute: 20
+      burst: 10
+    live_poll_vote:
+      per_minute: 20
+      burst: 10
+    live_poll_read:
+      per_minute: 1200
+      burst: 240
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:

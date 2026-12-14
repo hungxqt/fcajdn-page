@@ -41,6 +41,9 @@ import type {
   RegistrationEventBrief,
   ReviewerView,
   SharedSlideProgramView,
+  SpeakerDigestEventMetricsView,
+  SpeakerDigestSessionMetricsView,
+  SpeakerDigestTalkContextView,
   SubmissionEventView,
   SubmissionFileView,
   TicketEventView,
@@ -318,9 +321,13 @@ export type UserAttendanceListResponse = ListResponse<UserAttendanceHistoryItemV
 
 export type FeedbackStarRating = 1 | 2 | 3 | 4 | 5;
 export type FeedbackDistribution = FeedbackDistributionView;
+export type SpeakerDigestTalkContext = SpeakerDigestTalkContextView;
+export type SpeakerDigestSessionMetrics = SpeakerDigestSessionMetricsView;
+export type SpeakerDigestEventMetrics = SpeakerDigestEventMetricsView;
 export type FeedbackUnavailableReason =
   | 'event_cancelled'
   | 'event_not_ended'
+  | 'submission_not_approved'
   | 'window_closed'
   | 'feedback_window_closed'
   | 'feedback_ineligible'
@@ -410,6 +417,7 @@ export interface UpdateMeProfilePayload {
   github_url?: string | null;
   linkedin_url?: string | null;
   website_url?: string | null;
+  technical_interests?: string[];
 }
 
 export interface CloneEventPayload {
@@ -497,6 +505,7 @@ export interface EventMutationPayload {
   topic_tags?: string[];
   qa_enabled?: boolean;
   qa_require_check_in?: boolean;
+  networking_directory_enabled?: boolean;
   rsvp_reconfirmation_enabled?: boolean;
   rsvp_reconfirmation_lead_hours?: number | null;
   rsvp_reconfirmation_auto_release_enabled?: boolean;
@@ -745,7 +754,11 @@ import type {
   ActiveSessionsListResponse,
   AdminAnalyticsOverviewView,
   AdminLiveEventAnalyticsView,
+  AttributionCampaignRowView,
+  AttributionFunnelRowView,
+  AttributionSummaryView,
   CoSpeakerInviteView,
+  EventAttributionOverviewView,
   EventPresenceSummaryView,
   EventQuestionListResponse,
   EventQuestionView,
@@ -754,7 +767,23 @@ import type {
   EventSeriesListResponse,
   EventSeriesSummaryView,
   EventSeriesView,
+  EventLabChecklistItemView,
+  EventLabChecklistView,
   EventVenueMapView,
+  AdminEventLabChecklistView,
+  AdminEventLabReadinessView,
+  AdminLabChecklistItemStatView,
+  ApplyLabChecklistTemplateRequest,
+  ApplyLabTemplateMode,
+  CreateLabChecklistTemplateRequest,
+  LabChecklistCategoryDto,
+  LabChecklistItemInput,
+  LabChecklistTemplateItemView,
+  LabChecklistTemplateListResponse,
+  LabChecklistTemplateView,
+  ReplaceEventLabChecklistRequest,
+  ToggleLabChecklistProgressRequest,
+  UpdateLabChecklistTemplateRequest,
   MyBadgesResponse,
   MyCalendarFeedView,
   MyCoSpeakerInvitationView,
@@ -764,6 +793,8 @@ import type {
   PasskeysListResponse,
   PersonalDataExportView,
   QuestionUpvoteResponseView,
+  ReferralCodeListResponse,
+  ReferralCodeView,
   SessionRenewResponse,
   SubscriptionPreferenceView,
   SubscriptionsResponse,
@@ -781,7 +812,11 @@ export type {
   ActiveSessionsListResponse,
   AdminAnalyticsOverviewView,
   AdminLiveEventAnalyticsView,
+  AttributionCampaignRowView,
+  AttributionFunnelRowView,
+  AttributionSummaryView,
   CoSpeakerInviteView,
+  EventAttributionOverviewView,
   EventPresenceSummaryView,
   EventQuestionListResponse,
   EventQuestionView,
@@ -790,7 +825,23 @@ export type {
   EventSeriesListResponse,
   EventSeriesSummaryView,
   EventSeriesView,
+  EventLabChecklistItemView,
+  EventLabChecklistView,
   EventVenueMapView,
+  AdminEventLabChecklistView,
+  AdminEventLabReadinessView,
+  AdminLabChecklistItemStatView,
+  ApplyLabChecklistTemplateRequest,
+  ApplyLabTemplateMode,
+  CreateLabChecklistTemplateRequest,
+  LabChecklistCategoryDto,
+  LabChecklistItemInput,
+  LabChecklistTemplateItemView,
+  LabChecklistTemplateListResponse,
+  LabChecklistTemplateView,
+  ReplaceEventLabChecklistRequest,
+  ToggleLabChecklistProgressRequest,
+  UpdateLabChecklistTemplateRequest,
   MyBadgesResponse,
   MyCalendarFeedView,
   MyCoSpeakerInvitationView,
@@ -800,6 +851,8 @@ export type {
   PasskeysListResponse,
   PersonalDataExportView,
   QuestionUpvoteResponseView,
+  ReferralCodeListResponse,
+  ReferralCodeView,
   SessionRenewResponse,
   SubscriptionPreferenceView,
   SubscriptionsResponse,
@@ -813,6 +866,7 @@ export type {
 };
 
 export type ReactionKind = 'applause' | 'insightful' | 'question' | 'fire' | 'heart';
+export type LabChecklistCategory = LabChecklistCategoryDto;
 export type PresenceSurface = 'event' | 'qa' | 'program';
 export type TopicRequestStatus = TopicRequestView['status'];
 export type QuestionModerationStatus = 'open' | 'answered' | 'hidden';
@@ -890,4 +944,37 @@ export interface UpsertVenueMapPayload {
   width: number;
   height: number;
   zones: VenueMapZone[];
+}
+
+export interface UpsertDirectoryConsentPayload {
+  opted_in: boolean;
+  show_linkedin: boolean;
+  show_github: boolean;
+  focus_tags: string[];
+  networking_note?: string | null;
+  save_tags_to_profile?: boolean;
+}
+
+export interface DirectoryQueryParams {
+  q?: string;
+  role?: string;
+  experience?: string;
+  occupation?: string;
+  tag?: string;
+  page?: number;
+  per_page?: number;
+}
+
+export interface CreateReferralCodePayload {
+  code: string;
+  label: string;
+  partner_category?: string;
+  event_id?: string | null;
+  is_active?: boolean;
+}
+
+export interface UpdateReferralCodePayload {
+  label?: string;
+  partner_category?: string;
+  is_active?: boolean;
 }

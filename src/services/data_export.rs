@@ -15,7 +15,10 @@ use crate::{
     authz::{AccountStatus, Actor},
     errors::AppError,
     models::{
-        _entities::{notification_preferences, user_avatars, user_passkeys, user_sessions},
+        _entities::{
+            event_directory_opt_ins, notification_preferences, user_avatars, user_passkeys,
+            user_sessions,
+        },
         user_oauth_identities,
         user_passkeys::Model as PasskeyModel,
         users::Model as UserModel,
@@ -74,6 +77,14 @@ pub struct PersonalDataExportView {
     pub lucky_draw_wins: Vec<Value>,
     #[ts(type = "Array<Record<string, unknown>>")]
     pub photo_takedown_requests: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub lab_checklist_progress: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub directory_opt_ins: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub poll_votes: Vec<Value>,
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub attributions: Vec<Value>,
     pub notification_preferences: Vec<ExportNotificationPreferenceView>,
     pub active_sessions: Vec<ActiveSessionView>,
     pub passkeys: Vec<PasskeyView>,
@@ -410,6 +421,109 @@ pub async fn export_personal_data(
     )
     .await?;
 
+    let lab_checklist_progress = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'event_id', e.pid,
+           'event_title', e.title,
+           'item_id', i.pid,
+           'item_title', i.title,
+           'category', i.category,
+           'is_required', i.is_required,
+           'item_status', i.status,
+           'completed_at', p.completed_at
+         ) AS item
+         FROM event_lab_checklist_progress p
+         JOIN event_lab_checklist_items i ON i.id = p.item_id
+         JOIN events e ON e.id = p.event_id
+         WHERE p.user_id = $1
+         ORDER BY p.completed_at DESC, p.item_id DESC",
+        user.id,
+    )
+    .await?;
+
+    let directory_opt_ins = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'id', o.pid,
+           'event_id', e.pid,
+           'event_title', e.title,
+           'opted_in', o.opted_in,
+           'show_linkedin', o.show_linkedin,
+           'show_github', o.show_github,
+           'focus_tags', to_jsonb(o.focus_tags),
+           'networking_note', o.networking_note,
+           'opted_in_at', o.opted_in_at,
+           'withdrawn_at', o.withdrawn_at,
+           'created_at', o.created_at,
+           'updated_at', o.updated_at
+         ) AS item
+         FROM event_directory_opt_ins o
+         JOIN events e ON e.id = o.event_id
+         WHERE o.user_id = $1
+         ORDER BY o.updated_at DESC, o.id DESC",
+        user.id,
+    )
+    .await?;
+    let _ = event_directory_opt_ins::Entity;
+
+    let poll_votes = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'poll_id', p.pid,
+           'event_id', e.pid,
+           'event_title', e.title,
+           'question', p.question,
+           'poll_kind', p.poll_kind,
+           'selected_option_labels', COALESCE(
+             (
+               SELECT jsonb_agg(o.label ORDER BY o.display_order ASC, o.id ASC)
+                 FROM event_poll_vote_selections vs
+                 JOIN event_poll_options o ON o.id = vs.option_id
+                WHERE vs.submission_id = s.id
+             ),
+             '[]'::jsonb
+           ),
+           'vote_version', s.vote_version,
+           'is_correct', CASE WHEN p.answer_revealed_at IS NOT NULL THEN s.is_correct ELSE NULL END,
+           'voted_at', s.created_at,
+           'updated_at', s.updated_at
+         ) AS item
+         FROM event_poll_vote_submissions s
+         JOIN event_polls p ON p.id = s.poll_id
+         JOIN events e ON e.id = s.event_id
+         WHERE s.user_id = $1
+           AND p.is_anonymous = FALSE
+         ORDER BY s.created_at DESC, s.id DESC",
+        user.id,
+    )
+    .await?;
+
+    let attributions = query_json_rows(
+        ctx,
+        "SELECT jsonb_build_object(
+           'id', ea.pid,
+           'event_id', e.pid,
+           'event_title', e.title,
+           'source_channel', ea.source_channel,
+           'source_key', ea.source_key,
+           'referral_code', rc.code,
+           'utm_source', ea.utm_source,
+           'utm_medium', ea.utm_medium,
+           'utm_campaign', ea.utm_campaign,
+           'utm_content', ea.utm_content,
+           'self_reported_source', ea.self_reported_source,
+           'captured_at', ea.captured_at,
+           'created_at', ea.created_at
+         ) AS item
+         FROM event_attributions ea
+         JOIN events e ON e.id = ea.event_id
+         LEFT JOIN referral_codes rc ON rc.id = ea.referral_code_id
+         WHERE ea.user_id = $1
+         ORDER BY ea.created_at DESC, ea.id DESC",
+        user.id,
+    )
+    .await?;
     let pref_rows = ctx
         .db
         .query_all_raw(Statement::from_sql_and_values(
@@ -496,6 +610,10 @@ pub async fn export_personal_data(
         event_recaps,
         lucky_draw_wins,
         photo_takedown_requests,
+        lab_checklist_progress,
+        directory_opt_ins,
+        poll_votes,
+        attributions,
         notification_preferences: pref_views,
         active_sessions,
         passkeys,

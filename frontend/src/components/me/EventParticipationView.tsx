@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Award, Calendar, Clock, ExternalLink, Info, MapPin, MessageSquare, RefreshCw, WifiOff } from 'lucide-react';
+import { ArrowLeft, Award, Calendar, Clock, ExternalLink, Info, MapPin, MessageSquare, RefreshCw, Users, WifiOff } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { CancelRegistrationModal } from '../participations/CancelRegistrationModal';
+import { DirectoryConsentModal } from '../directory/DirectoryConsentModal';
 import { IntakeAnswersList } from '../events/IntakeAnswersList';
 import { EventPersonalRecapCard } from './EventPersonalRecapCard';
+import { AttendeeLabChecklistCard } from '../lab/AttendeeLabChecklistCard';
 import { ActiveTicketHero } from '../tickets/ActiveTicketHero';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
@@ -17,7 +19,12 @@ import {
 import { useMyEvents } from '../../hooks/useMyEvents';
 import { useParticipationTicket } from '../../hooks/useParticipationTicket';
 import { useScreenWakeLock } from '../../hooks/useScreenWakeLock';
-import { apiFetch, respondMyRsvpReconfirmation } from '../../lib/api';
+import {
+  apiFetch,
+  getMyDirectoryConsent,
+  getTagSuggestions,
+  respondMyRsvpReconfirmation,
+} from '../../lib/api';
 import { downloadEventIcs } from '../../lib/calendarIcs';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventCardDate, formatEventLocation, formatEventTime, formatEventTimeRange } from '../../lib/eventFormat';
@@ -25,7 +32,13 @@ import { ATTENDEE_TONE_KEY, attendeeDescription, attendeeKind, attendeeLabel, fi
 import { registrationTone, submissionTone } from '../../lib/statusTone';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { useEventStarted } from '../../lib/useEventStarted';
-import type { EventView, RegistrationView, RsvpReconfirmationAction } from '../../types/api';
+import type {
+  DirectoryConsentView,
+  EventView,
+  RegistrationView,
+  RsvpReconfirmationAction,
+  TagSuggestionView,
+} from '../../types/api';
 import { AccountFrame } from './AccountFrame';
 
 const FEEDBACK_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
@@ -109,6 +122,43 @@ export function EventParticipationView() {
 
   const [reconfirmBusy, setReconfirmBusy] = useState<RsvpReconfirmationAction | null>(null);
   const [releaseTarget, setReleaseTarget] = useState<RegistrationView | null>(null);
+  const [directoryConsent, setDirectoryConsent] = useState<DirectoryConsentView | null>(null);
+  const [directorySuggestions, setDirectorySuggestions] = useState<TagSuggestionView[]>([]);
+  const [directoryModalOpen, setDirectoryModalOpen] = useState(false);
+
+  const isConfirmedDirectoryParticipant = Boolean(
+    entry &&
+    (attendeeStatus === 'registered' ||
+      entry.speaker?.submission.status === 'approved' ||
+      detail?.viewer?.co_speaker_participation?.status === 'approved' ||
+      (detail?.viewer?.participation?.type === 'co_speaker' &&
+        detail?.viewer?.participation?.status === 'approved')),
+  );
+  const directoryAvailable = Boolean(
+    entry &&
+    eventId &&
+    isConfirmedDirectoryParticipant &&
+    entry.event.status !== 'draft' &&
+    entry.event.status !== 'cancelled' &&
+    detail?.networking_directory_enabled !== false,
+  );
+
+  useEffect(() => {
+    if (!eventId || !isConfirmedDirectoryParticipant) return undefined;
+    const controller = new AbortController();
+    Promise.all([
+      getMyDirectoryConsent(eventId, controller.signal),
+      getTagSuggestions(controller.signal).catch(() => ({ tags: [] as TagSuggestionView[] })),
+    ])
+      .then(([consent, tagRes]) => {
+        if (!controller.signal.aborted) {
+          setDirectoryConsent(consent);
+          setDirectorySuggestions(tagRes.tags);
+        }
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [eventId, isConfirmedDirectoryParticipant]);
 
   const handleReconfirm = async (target: RegistrationView, action: RsvpReconfirmationAction) => {
     if (reconfirmBusy) return;
@@ -253,6 +303,10 @@ export function EventParticipationView() {
   const canCancel =
     attendeeStatus === 'registered' && registration?.status === 'registered' && published && cancelWindowOpen && ticketKnown && !checkedIn;
   const isRestricted = Boolean(detail?.viewer?.self_service_restricted);
+  const isConfirmedParticipant =
+    attendeeStatus === 'registered' ||
+    speaker?.submission.status === 'approved' ||
+    detail?.viewer?.co_speaker_participation?.status === 'approved';
   const canReapply =
     !isRestricted &&
     (attendeeStatus === 'canceled' || attendeeStatus === 'not_selected') &&
@@ -503,6 +557,14 @@ export function EventParticipationView() {
         </section>
       ) : null}
 
+      {isConfirmedParticipant ? (
+        <AttendeeLabChecklistCard
+          eventId={event.id}
+          eventStatus={event.status}
+          scrollOnHash={location.hash === '#lab-checklist'}
+        />
+      ) : null}
+
       {canExportIcs || canGiveFeedback ? (
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
           {canExportIcs ? (
@@ -523,6 +585,70 @@ export function EventParticipationView() {
       ) : null}
 
       <EventPersonalRecapCard eventId={event.id} eventStatus={event.status} />
+
+      {directoryAvailable || directoryConsent?.opted_in ? (
+        <section
+          aria-labelledby="participation-directory-title"
+          className="ui-flex ui-flex-col ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-base p-5 shadow-card"
+        >
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
+            <h2
+              id="participation-directory-title"
+              className="ui-m-0 inline-flex items-center gap-2 text-lg font-semibold tracking-heading text-text-strong"
+            >
+              <Users className="size-ext-16 shrink-0" aria-hidden="true" />
+              Attendee directory
+            </h2>
+            {directoryConsent ? (
+              <StatusPill tone={directoryConsent.opted_in ? 'success' : 'done'}>
+                {directoryConsent.opted_in ? 'Visible in directory' : 'Not listed'}
+              </StatusPill>
+            ) : null}
+          </div>
+          <p className="ui-m-0 text-sm text-text-muted">
+            {directoryConsent?.opted_in
+              ? 'Other confirmed participants can see your networking card, focus tags, and note.'
+              : 'Opt in to share your AWS focus areas and networking note with other confirmed attendees.'}
+          </p>
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+            {directoryAvailable ? (
+              <Button asChild variant="outline" className="min-h-ext-48 w-full sm:w-auto">
+                <Link to={`/events/${encodeURIComponent(event.id)}/directory`}>
+                  Open directory
+                </Link>
+              </Button>
+            ) : null}
+            {directoryConsent ? (
+              <Button
+                variant="secondary"
+                className="min-h-ext-48 w-full sm:w-auto"
+                onClick={() => setDirectoryModalOpen(true)}
+              >
+                Manage visibility
+              </Button>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+
+      {directoryConsent ? (
+        <DirectoryConsentModal
+          open={directoryModalOpen}
+          onClose={() => setDirectoryModalOpen(false)}
+          eventId={event.id}
+          eventTitle={event.title}
+          consent={directoryConsent}
+          suggestions={directorySuggestions}
+          onUpdated={(next) => {
+            setDirectoryConsent(next);
+            setSuccess(
+              next.opted_in
+                ? 'Your attendee directory visibility settings were updated.'
+                : 'Your card was removed from the attendee directory.',
+            );
+          }}
+        />
+      ) : null}
 
       <CancelRegistrationModal
         open={Boolean(cancelTarget) && (!eventStarted || cancelling)}

@@ -387,6 +387,77 @@ impl Model {
             .map_err(Into::into)
     }
 
+    /// Return true if `user_id` holds an active `accepted` (non-revoked) co-speaker link
+    /// on `submission_id`.
+    pub async fn is_accepted_active_for_submission<C: ConnectionTrait>(
+        db: &C,
+        submission_id: i64,
+        user_id: i64,
+    ) -> ModelResult<bool> {
+        let count = Entity::find()
+            .filter(Column::SubmissionId.eq(submission_id))
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::Status.eq(STATUS_ACCEPTED))
+            .filter(Column::RevokedAt.is_null())
+            .count(db)
+            .await?;
+        Ok(count > 0)
+    }
+
+    /// Return the public UUID (`speaker_submissions.pid`) of the approved primary submission for
+    /// which `user_id` is an accepted active co-speaker at `event_id`.
+    pub async fn find_approved_submission_pid_for_co_speaker<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        user_id: i64,
+    ) -> ModelResult<Option<Uuid>> {
+        let row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT ss.pid
+                   FROM speaker_submission_co_speakers cs
+                   JOIN speaker_submissions ss ON ss.id = cs.submission_id
+                   JOIN event_participations ep ON ep.id = ss.participation_id
+                  WHERE cs.event_id = $1
+                    AND cs.user_id = $2
+                    AND cs.status = 'accepted'
+                    AND cs.revoked_at IS NULL
+                    AND ep.participation_type = 'speaker'
+                    AND ep.status = 'approved'
+                  ORDER BY ss.id ASC
+                  LIMIT 1",
+                vec![event_id.into(), user_id.into()],
+            ))
+            .await?;
+        row.map(|r| r.try_get::<Uuid>("", "pid"))
+            .transpose()
+            .map_err(Into::into)
+    }
+
+    /// Return accepted active co-speaker display names for `submission_id` in stable order.
+    pub async fn accepted_display_names_for_submission<C: ConnectionTrait>(
+        db: &C,
+        submission_id: i64,
+    ) -> ModelResult<Vec<String>> {
+        let rows = db
+            .query_all_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT u.name
+                   FROM speaker_submission_co_speakers cs
+                   JOIN users u ON u.id = cs.user_id
+                  WHERE cs.submission_id = $1
+                    AND cs.status = 'accepted'
+                    AND cs.revoked_at IS NULL
+                  ORDER BY cs.responded_at ASC NULLS LAST, cs.id ASC",
+                vec![submission_id.into()],
+            ))
+            .await?;
+        rows.into_iter()
+            .map(|r| r.try_get::<String>("", "name"))
+            .collect::<Result<Vec<String>, DbErr>>()
+            .map_err(Into::into)
+    }
+
     /// Mark all `pending` or `accepted` rows for `submission_id` as `revoked` inside a transaction
     /// and return all user IDs whose active `accepted` invite was revoked.
     pub async fn revoke_all_for_submission_in_tx(

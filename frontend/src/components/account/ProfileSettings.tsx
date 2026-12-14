@@ -9,13 +9,14 @@ import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { TextInput } from '../ui/FormFields';
+import { TagMultiSelect } from '../ui/TagMultiSelect';
 import { useAuth } from '../../context/AuthContext';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, getTagSuggestions } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import { validateName } from '../../lib/validation';
-import type { ProfileUpdatePayload, UpdateMeProfilePayload, UserView } from '../../types/api';
+import type { ProfileUpdatePayload, TagSuggestionView, UpdateMeProfilePayload, UserView } from '../../types/api';
 
 const speakerFieldFragments = new Set([
   '#speaker-headline',
@@ -35,15 +36,34 @@ export function ProfileSettings() {
   const [nameRequestError, setNameRequestError] = useState<string | null>(null);
   const [applicantDirty, setApplicantDirty] = useState(false);
   const [speakerDirty, setSpeakerDirty] = useState(false);
+  const [draftInterests, setDraftInterests] = useState<string[] | null>(null);
+  const [tagSuggestions, setTagSuggestions] = useState<TagSuggestionView[]>([]);
+  const [interestsMsg, setInterestsMsg] = useState<string | null>(null);
+  const [interestsError, setInterestsError] = useState<string | null>(null);
   const [returnTo, setReturnTo] = useState<{ path: string } | null>(null);
   const attemptedReturn = useRef(returnTo);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const { formRef, focusFirstError } = useProfileErrorFocus();
   const name = draftName ?? user?.name ?? '';
+  const baselineInterests = user?.technical_interests ?? [];
+  const interests = draftInterests ?? baselineInterests;
+  const interestsDirty = JSON.stringify(interests) !== JSON.stringify(baselineInterests);
   const { dialog } = useUnsavedChangesGuard(
-    name.trim() !== (user?.name ?? '') || applicantDirty || speakerDirty,
+    name.trim() !== (user?.name ?? '') || applicantDirty || speakerDirty || interestsDirty,
   );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getTagSuggestions(controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) setTagSuggestions(res.tags);
+      })
+      .catch(() => {
+        // Suggestions are optional helpers.
+      });
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     if (!returnTo || applicantDirty || attemptedReturn.current === returnTo) return;
@@ -96,10 +116,27 @@ export function ProfileSettings() {
     }
   };
 
+  const handleSaveInterests = async (event: FormEvent) => {
+    event.preventDefault();
+    if (saving) return;
+    setInterestsMsg(null);
+    setInterestsError(null);
+    try {
+      const updated = await saveProfile({ technical_interests: interests });
+      setDraftInterests(null);
+      setUserDirectly(updated);
+      setInterestsMsg('Technical interests updated.');
+    } catch (apiError) {
+      const fieldError = extractFieldErrors(apiError).technical_interests;
+      setInterestsError(fieldError ?? getFriendlyErrorMessage(apiError));
+    }
+  };
+
   return (
     <section id="profile-details" className="account-group" aria-label="Profile details">
       <AvatarEditor />
       <nav className="account-section-links" aria-label="On this page">
+        <a href="#technical-interests" onClick={handleAccountSectionLink}>Technical interests</a>
         <a href="#applicant-profile" onClick={handleAccountSectionLink}>Applicant profile</a>
         <a href="#speaker-profile" onClick={handleAccountSectionLink}>Speaker profile</a>
       </nav>
@@ -136,6 +173,37 @@ export function ProfileSettings() {
           </div>
         ) : null}
       </Card>
+      <section id="technical-interests" aria-labelledby="technical-interests-title">
+        <Card>
+          <h2 id="technical-interests-title" className="section-title">Technical interests</h2>
+          <p className="mt-1 mb-4 text-sm text-text-muted">
+            Select up to 8 AWS &amp; cloud topics to prefill your event networking directory preferences.
+          </p>
+          <form className="ui-flex-col ui-gap-4" onSubmit={handleSaveInterests} noValidate>
+            <TagMultiSelect
+              id="profile-technical-interests"
+              label="Topics & cloud domains"
+              value={interests}
+              onChange={(next) => {
+                setDraftInterests(next);
+                setInterestsMsg(null);
+                setInterestsError(null);
+              }}
+              suggestions={tagSuggestions}
+              maxTags={8}
+              disabled={saving}
+              error={interestsError ?? undefined}
+              hint="Press Enter or comma to add custom tags, or pick suggested AWS domains."
+            />
+            {interestsMsg ? <Alert tone="success">{interestsMsg}</Alert> : null}
+            <div className="ui-flex ui-justify-end">
+              <Button type="submit" disabled={saving || !interestsDirty}>
+                Save technical interests
+              </Button>
+            </div>
+          </form>
+        </Card>
+      </section>
       <ApplicantProfileSection
         incomplete={searchParams.get('incomplete') === '1'}
         next={searchParams.get('next')}

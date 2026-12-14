@@ -9,6 +9,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { CancelRegistrationModal } from '../../components/participations/CancelRegistrationModal';
 import { EventBannerImage } from '../../components/events/EventBannerImage';
 import { EventLiveInteractionSection } from '../../components/events/EventLiveInteractionSection';
+import { EventLabPrerequisitesPreview } from '../../components/lab/EventLabPrerequisitesPreview';
 import { EventVenueMapSection } from '../../components/events/EventVenueMapSection';
 import { EventParticipationSidebar } from '../../components/events/EventParticipationSidebar';
 import { ProgramTab } from '../../components/events/ProgramTab';
@@ -19,6 +20,7 @@ import { EventAnnouncementsTab } from '../../components/announcements/EventAnnou
 import { EventFeedbackPanel } from '../../components/feedback/EventFeedbackPanel';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError, apiFetch, listEventAnnouncements, respondMyRsvpReconfirmation } from '../../lib/api';
+import { buildRegistrationAttributionPayload, clearStoredAttribution } from '../../lib/attribution';
 import { downloadEventIcs } from '../../lib/calendarIcs';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { isProfileIncompleteError, missingProfileItems, missingProfileLabels, profileRedirectPath } from '../../lib/profile';
@@ -95,6 +97,22 @@ function EventDetail({ eventId }: { eventId?: string }) {
   const speakerForAnnouncements = event?.viewer?.speaker_participation ?? (event?.viewer?.participation?.type === 'speaker' ? event.viewer.participation : null);
   const hasConfirmedAttendee = attendeeParticipation?.status === 'registered';
   const isApprovedSpeakerForAnnouncements = speakerForAnnouncements?.status === 'approved';
+  const isApprovedCoSpeaker =
+    event?.viewer?.co_speaker_participation?.status === 'approved' ||
+    (event?.viewer?.participation?.type === 'co_speaker' &&
+      event?.viewer?.participation?.status === 'approved');
+  const canAccessDirectory = Boolean(
+    user &&
+      event &&
+      event.status !== 'draft' &&
+      event.status !== 'cancelled' &&
+      event.networking_directory_enabled &&
+      (event.viewer?.can_manage ||
+        Boolean(event.viewer?.staff_role) ||
+        hasConfirmedAttendee ||
+        isApprovedSpeakerForAnnouncements ||
+        isApprovedCoSpeaker),
+  );
   const canAccessAnnouncements = Boolean(
     user &&
       event &&
@@ -276,18 +294,26 @@ function EventDetail({ eventId }: { eventId?: string }) {
   const handleApplyAttendee = async ({
     reason,
     answers,
+    selfReportedSource,
   }: {
     reason: string;
     answers: IntakeAnswerInput[];
+    selfReportedSource?: string;
   }) => {
     if (!event || !user || actionBusy || awaitingApplicationRefresh) return;
     setApplyFormError(null); setApplyMissingProfile(null); setApplyFieldErrors({}); setActionError(null); setActionSuccess(null); setActionBusy(true);
     try {
+      const attribution = buildRegistrationAttributionPayload(selfReportedSource);
       const registration = await apiFetch<RegistrationView>(`/api/v1/events/${encodeURIComponent(event.id)}/registrations`, {
         method: 'POST',
-        body: answers.length > 0 ? { reason, answers } : { reason },
+        body: {
+          reason,
+          ...(answers.length > 0 ? { answers } : {}),
+          ...(attribution ? { attribution } : {}),
+        },
       });
       clearRegistrationDraft(user.id, event.id);
+      clearStoredAttribution();
       setApplyModalOpen(false);
       setSubmittedApplication({ registration, userId: user.id });
       await loadEvent();
@@ -612,7 +638,32 @@ function EventDetail({ eventId }: { eventId?: string }) {
               </div>
             </section>
           ) : null}
+          <EventLabPrerequisitesPreview eventId={event.id} />
           <EventVenueMapSection eventId={event.id} />
+          {canAccessDirectory ? (
+            <section aria-labelledby="event-directory-callout">
+              <Card>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex flex-col gap-1">
+                    <h2
+                      id="event-directory-callout"
+                      className="ui-m-0 text-base font-semibold text-text-strong"
+                    >
+                      Attendee Networking Directory
+                    </h2>
+                    <p className="ui-m-0 text-sm text-text-muted">
+                      Connect with fellow confirmed participants and speakers who opted in for this event.
+                    </p>
+                  </div>
+                  <Button asChild variant="outline" size="md">
+                    <Link to={`/events/${encodeURIComponent(event.id)}/directory`}>
+                      Open networking directory
+                    </Link>
+                  </Button>
+                </div>
+              </Card>
+            </section>
+          ) : null}
           <EventLiveInteractionSection
             eventId={event.id}
             eventStatus={event.status}

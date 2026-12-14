@@ -278,6 +278,24 @@ settings:
     photo_takedown_create:
       per_minute: 10000
       burst: 10000
+    feedback_digest_export:
+      per_minute: 10000
+      burst: 10000
+    lab_checklist_toggle:
+      per_minute: 10000
+      burst: 10000
+    directory_browse:
+      per_minute: 10000
+      burst: 10000
+    directory_consent:
+      per_minute: 10000
+      burst: 10000
+    live_poll_vote:
+      per_minute: 10000
+      burst: 10000
+    live_poll_read:
+      per_minute: 10000
+      burst: 10000
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:

@@ -67,6 +67,7 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     topic_tags: [],
     qa_enabled: true,
     qa_require_check_in: false,
+    networking_directory_enabled: true,
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-17T08:00:00Z',
     viewer: {

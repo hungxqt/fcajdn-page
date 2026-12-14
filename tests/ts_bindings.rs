@@ -8,6 +8,9 @@ use event_platform::{
     authz::EventStaffRole,
     errors::BatchStateConflict,
     models::event_announcements::AnnouncementAudience,
+    models::event_polls::{
+        PollEligibilityMode, PollKind, PollOptionInput, PollResultsVisibility, PollStatus,
+    },
     views::{
         admin::{
             AdminAuditActorView, AdminAuditLogView, AdminAuditTargetView,
@@ -20,6 +23,10 @@ use event_platform::{
         },
         announcements::{
             AdminAnnouncementView, AnnouncementDeliveryView, ParticipantAnnouncementView,
+        },
+        attribution::{
+            AttributionCampaignRowView, AttributionFunnelRowView, AttributionSummaryView,
+            EventAttributionOverviewView, ReferralCodeListResponse, ReferralCodeView,
         },
         auth::{
             AuthBootstrapResponse, CsrfTokenResponse, LinkedOAuthIdentityView,
@@ -40,6 +47,12 @@ use event_platform::{
             EmailSuppressionListResponse, EmailSuppressionSummaryView, EmailSuppressionView,
             SuppressionActorView, WebhookIngestResultView,
         },
+        event_polls::{
+            AdminEventPollOptionView, AdminEventPollView, AdminEventPollsAnalyticsSummaryView,
+            AdminEventPollsOverviewView, CastPollVoteParams, CastPollVoteResponseView,
+            CreateEventPollParams, EventPollsListView, PollIdentifiedVoterView, PollVotersListView,
+            PublicEventPollOptionView, PublicEventPollView, UpdateEventPollParams,
+        },
         event_staff::{
             AdminEventStaffListResponse, AdminEventStaffSummaryView, AdminEventStaffUserView,
             AdminEventStaffView, StaffActorBriefView, StaffEventSummaryView, StaffLocationView,
@@ -54,11 +67,26 @@ use event_platform::{
             AdminFeedbackSubmissionBriefView, AdminOverallFeedbackStatsView,
             AdminSessionFeedbackStatsView, AnonymizedSpeakerCommentView, FeedbackDistributionView,
             MyEventFeedbackStateView, OwnEventFeedbackView, OwnSessionFeedbackView,
-            SpeakerOwnFeedbackSummaryView,
+            SpeakerDigestEventMetricsView, SpeakerDigestSessionMetricsView,
+            SpeakerDigestTalkContextView, SpeakerOwnFeedbackSummaryView,
         },
         intake_questions::{
             AdminIntakeQuestionView, AdminIntakeQuestionsResponse, ApplicationAnswerView,
             IntakeQuestionView,
+        },
+        lab_checklists::{
+            AdminEventLabChecklistView, AdminEventLabReadinessView, AdminLabChecklistItemStatView,
+            ApplyLabChecklistTemplateRequest, ApplyLabTemplateMode,
+            CreateLabChecklistTemplateRequest, EventLabChecklistItemView, EventLabChecklistView,
+            LabChecklistCategoryDto, LabChecklistItemInput, LabChecklistTemplateItemView,
+            LabChecklistTemplateListResponse, LabChecklistTemplateView,
+            ReplaceEventLabChecklistRequest, ToggleLabChecklistProgressRequest,
+            UpdateLabChecklistTemplateRequest,
+        },
+        networking_directory::{
+            DirectoryConsentView, DirectoryFacetsView, DirectoryListResponse, DirectoryMemberView,
+            DirectoryProfilePreviewView, DirectoryTagCountView, TagSuggestionView,
+            TagSuggestionsResponse,
         },
         notifications::{
             AdminEmailView, EmailEventView, NotificationSummaryView, PreferenceView,
@@ -334,6 +362,9 @@ fn export_bindings() {
     export_type::<OwnSessionFeedbackView>(&cfg, &mut expected_files);
     export_type::<MyEventFeedbackStateView>(&cfg, &mut expected_files);
     export_type::<AnonymizedSpeakerCommentView>(&cfg, &mut expected_files);
+    export_type::<SpeakerDigestTalkContextView>(&cfg, &mut expected_files);
+    export_type::<SpeakerDigestSessionMetricsView>(&cfg, &mut expected_files);
+    export_type::<SpeakerDigestEventMetricsView>(&cfg, &mut expected_files);
     export_type::<SpeakerOwnFeedbackSummaryView>(&cfg, &mut expected_files);
     export_type::<AdminOverallFeedbackStatsView>(&cfg, &mut expected_files);
     export_type::<AdminSessionFeedbackStatsView>(&cfg, &mut expected_files);
@@ -564,6 +595,60 @@ fn export_bindings() {
         &cfg,
         &mut expected_files,
     );
+    export_type::<DirectoryTagCountView>(&cfg, &mut expected_files);
+    export_type::<DirectoryFacetsView>(&cfg, &mut expected_files);
+    export_type::<DirectoryMemberView>(&cfg, &mut expected_files);
+    export_type::<DirectoryProfilePreviewView>(&cfg, &mut expected_files);
+    export_type::<DirectoryConsentView>(&cfg, &mut expected_files);
+    export_type::<DirectoryListResponse>(&cfg, &mut expected_files);
+    export_type::<TagSuggestionView>(&cfg, &mut expected_files);
+    export_type::<TagSuggestionsResponse>(&cfg, &mut expected_files);
+
+    // views::lab_checklists (P2-F03)
+    export_type::<LabChecklistCategoryDto>(&cfg, &mut expected_files);
+    export_type::<LabChecklistItemInput>(&cfg, &mut expected_files);
+    export_type::<ReplaceEventLabChecklistRequest>(&cfg, &mut expected_files);
+    export_type::<ApplyLabTemplateMode>(&cfg, &mut expected_files);
+    export_type::<ApplyLabChecklistTemplateRequest>(&cfg, &mut expected_files);
+    export_type::<ToggleLabChecklistProgressRequest>(&cfg, &mut expected_files);
+    export_type::<CreateLabChecklistTemplateRequest>(&cfg, &mut expected_files);
+    export_type::<UpdateLabChecklistTemplateRequest>(&cfg, &mut expected_files);
+    export_type::<EventLabChecklistItemView>(&cfg, &mut expected_files);
+    export_type::<EventLabChecklistView>(&cfg, &mut expected_files);
+    export_type::<AdminLabChecklistItemStatView>(&cfg, &mut expected_files);
+    export_type::<AdminEventLabReadinessView>(&cfg, &mut expected_files);
+    export_type::<AdminEventLabChecklistView>(&cfg, &mut expected_files);
+    export_type::<LabChecklistTemplateItemView>(&cfg, &mut expected_files);
+    export_type::<LabChecklistTemplateView>(&cfg, &mut expected_files);
+    export_type::<LabChecklistTemplateListResponse>(&cfg, &mut expected_files);
+
+    // views::event_polls (P2-F01)
+    export_type::<PollKind>(&cfg, &mut expected_files);
+    export_type::<PollEligibilityMode>(&cfg, &mut expected_files);
+    export_type::<PollResultsVisibility>(&cfg, &mut expected_files);
+    export_type::<PollStatus>(&cfg, &mut expected_files);
+    export_type::<PollOptionInput>(&cfg, &mut expected_files);
+    export_type::<CreateEventPollParams>(&cfg, &mut expected_files);
+    export_type::<UpdateEventPollParams>(&cfg, &mut expected_files);
+    export_type::<CastPollVoteParams>(&cfg, &mut expected_files);
+    export_type::<PublicEventPollOptionView>(&cfg, &mut expected_files);
+    export_type::<PublicEventPollView>(&cfg, &mut expected_files);
+    export_type::<EventPollsListView>(&cfg, &mut expected_files);
+    export_type::<CastPollVoteResponseView>(&cfg, &mut expected_files);
+    export_type::<AdminEventPollOptionView>(&cfg, &mut expected_files);
+    export_type::<AdminEventPollView>(&cfg, &mut expected_files);
+    export_type::<AdminEventPollsAnalyticsSummaryView>(&cfg, &mut expected_files);
+    export_type::<AdminEventPollsOverviewView>(&cfg, &mut expected_files);
+    export_type::<PollIdentifiedVoterView>(&cfg, &mut expected_files);
+    export_type::<PollVotersListView>(&cfg, &mut expected_files);
+
+    // Phase 2 Feature P2-F05: Discovery / Referral Attribution DTOs
+    export_type::<AttributionFunnelRowView>(&cfg, &mut expected_files);
+    export_type::<AttributionCampaignRowView>(&cfg, &mut expected_files);
+    export_type::<AttributionSummaryView>(&cfg, &mut expected_files);
+    export_type::<EventAttributionOverviewView>(&cfg, &mut expected_files);
+    export_type::<ReferralCodeView>(&cfg, &mut expected_files);
+    export_type::<ReferralCodeListResponse>(&cfg, &mut expected_files);
 
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();
@@ -668,6 +753,40 @@ fn export_bindings() {
 
     let attendee_brief = read_gen("AttendeeBrief.ts");
     assert!(attendee_brief.contains("email: string | null"));
+
+    let spk_digest = read_gen("SpeakerOwnFeedbackSummaryView.ts");
+    assert!(spk_digest.contains("viewer_role: 'speaker' | 'co_speaker'"));
+    assert!(spk_digest.contains("talk_context: SpeakerDigestTalkContextView"));
+    assert!(spk_digest.contains("session_metrics: SpeakerDigestSessionMetricsView"));
+    assert!(spk_digest.contains("event_metrics: SpeakerDigestEventMetricsView"));
+    assert!(!spk_digest.contains("created_at"));
+    assert!(!spk_digest.contains("user_id"));
+
+    let dir_member = read_gen("DirectoryMemberView.ts");
+    assert!(!dir_member.contains("email"));
+    assert!(!dir_member.contains("facebook_url"));
+    assert!(!dir_member.contains("website_url"));
+    assert!(!dir_member.contains("school_name"));
+    assert!(!dir_member.contains("checked_in_at"));
+    assert!(!dir_member.contains("registration_id"));
+
+    let poll_voter = read_gen("PollIdentifiedVoterView.ts");
+    assert!(!poll_voter.contains("email"));
+
+    let public_poll_opt = read_gen("PublicEventPollOptionView.ts");
+    assert!(public_poll_opt.contains("is_correct: boolean | null"));
+    assert!(public_poll_opt.contains("vote_count: number | null"));
+
+    let live_analytics = read_gen("AdminLiveEventAnalyticsView.ts");
+    assert!(live_analytics.contains("open_polls_count: number"));
+    assert!(live_analytics.contains("total_polls_count: number"));
+    assert!(live_analytics.contains("unique_poll_voters_count: number"));
+
+    let overview_view = read_gen("AdminAnalyticsOverviewView.ts");
+    assert!(overview_view.contains("attribution_summary: AttributionSummaryView"));
+
+    let export_view = read_gen("PersonalDataExportView.ts");
+    assert!(export_view.contains("attributions: Array<Record<string, unknown>>"));
 
     let _ = out_dir;
 }

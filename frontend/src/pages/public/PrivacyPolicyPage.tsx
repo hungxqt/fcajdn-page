@@ -111,6 +111,14 @@ export function PrivacyPolicyPage() {
               proofs. Authentication credentials and session tokens are never stored in{' '}
               <code className="font-mono">localStorage</code> or <code className="font-mono">sessionStorage</code>.
             </p>
+            <p className="m-0 text-text-muted">
+              When you arrive at an event link containing first-party campaign or referral query parameters (such as{' '}
+              <code className="font-mono">?ref=</code> or <code className="font-mono">?utm_*</code>), we temporarily
+              keep those sanitized campaign labels in <code className="font-mono">sessionStorage</code> and a compact
+              first-party <code className="font-mono">SameSite=Lax</code> cookie (<code className="font-mono">fcaj_attr</code>,
+              7-day maximum age, containing zero personal identifiers) solely so referral attribution survives sign-in
+              redirects until you register for the event. No third-party tracking pixels or external analytics tags are used.
+            </p>
           </section>
 
           <section className="flex flex-col gap-2">
@@ -119,6 +127,13 @@ export function PrivacyPolicyPage() {
               <li>
                 <strong>No Sale of Personal Data:</strong> We never sell or rent personal data. Public pages display
                 only public event schedules and explicitly opted-in/approved speaker profiles.
+              </li>
+              <li>
+                <strong>Opt-In Attendee Networking Directory:</strong> Event networking directory visibility is
+                disabled by default for each event (<code className="font-mono">opted_in = false</code>). Only
+                confirmed participants who explicitly opt in appear in an event’s directory, which never exposes
+                email addresses, Facebook links, or personal notes outside that event. Members can adjust shared
+                links or withdraw visibility immediately at any time.
               </li>
               <li>
                 <strong>Self-Service Export &amp; Unlinking:</strong> Signed-in members can export a complete

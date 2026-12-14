@@ -1456,8 +1456,19 @@ pub async fn update_profile(
     name: Option<String>,
     profile: &ProfilePatch,
     speaker: &SpeakerProfilePatch,
+    technical_interests: Option<Vec<String>>,
 ) -> Result<Model, AppError> {
-    if name.is_none() && profile.is_empty() && speaker.is_noop() {
+    let normalized_interests = technical_interests
+        .map(|tags| {
+            crate::models::tags::normalize_tag_list_for_field(
+                tags,
+                crate::models::tags::MAX_PROFILE_TECHNICAL_INTERESTS,
+                "technical_interests",
+            )
+        })
+        .transpose()?;
+
+    if name.is_none() && profile.is_empty() && speaker.is_noop() && normalized_interests.is_none() {
         let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
             return Err(AppError::Unauthorized);
         };
@@ -1492,6 +1503,9 @@ pub async fn update_profile(
     }
     if let Some(website_url) = speaker.website_url.clone() {
         am.website_url = Set(canonicalize_optional_https_url(website_url));
+    }
+    if let Some(tags) = normalized_interests {
+        am.technical_interests = Set(tags);
     }
 
     let updated = am.update(&tx).await?;

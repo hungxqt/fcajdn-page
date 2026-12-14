@@ -71,6 +71,10 @@ pub enum AppError {
     QaDisabled,
     /// 403 `qa_check_in_required` (`Finding 32`).
     QaCheckInRequired,
+    /// 403 `directory_ineligible` (`P2-F02`).
+    DirectoryIneligible,
+    /// 403 `directory_disabled` (`P2-F02`).
+    DirectoryDisabled,
     /// 404 `not_found`.
     NotFound,
     /// 404 `avatar_unavailable`. Active avatar row exists, but object is missing in storage.
@@ -93,6 +97,10 @@ pub enum AppError {
     VenueMapNotFound,
     /// 404 `recap_not_found` (`Finding 46`).
     RecapNotFound,
+    /// 404 `referral_code_not_found` (`P2-F05`).
+    ReferralCodeNotFound,
+    /// 409 `referral_code_already_exists` (`P2-F05`).
+    ReferralCodeAlreadyExists,
     /// 412 `avatar_version_conflict`.
     AvatarVersionConflict,
     /// 413 `payload_too_large`.
@@ -227,6 +235,8 @@ pub enum AppError {
     FeedbackUnavailable { reason: &'static str },
     /// 409 `feedback_window_closed`. Feedback window `[ends_at, ends_at + window_days)` has closed.
     FeedbackWindowClosed,
+    /// 409 `feedback_digest_unavailable`. `reason` becomes `errors.reason` (`event_cancelled`, `event_not_ended`, `submission_not_approved`).
+    FeedbackDigestUnavailable { reason: &'static str },
     /// 409 `announcement_unavailable`. `reason` becomes `errors.reason` (`feature_disabled`, `event_cancelled`, `event_not_published`).
     AnnouncementUnavailable { reason: &'static str },
     /// 409 `capacity_exceeds_venue_limit` (`API-31`, `API-32`, `API-84`, `API-86`, v1.10 `FR-CAP-02`, `8.24.2`).
@@ -345,6 +355,30 @@ pub enum AppError {
     TakedownAlreadyPending,
     /// 409 `takedown_already_resolved`: Takedown request has already been resolved.
     TakedownAlreadyResolved,
+    /// 404 `lab_checklist_item_not_found`: Lab checklist item does not exist for this event.
+    LabChecklistItemNotFound,
+    /// 404 `lab_checklist_template_not_found`: Lab checklist template does not exist or is archived.
+    LabChecklistTemplateNotFound,
+    /// 403 `lab_checklist_ineligible`: Caller is not a confirmed participant of this event.
+    LabChecklistIneligible,
+    /// 409 `lab_checklist_locked`: Checklist progress is read-only for completed or cancelled events.
+    LabChecklistLocked,
+    /// 404 `poll_not_found`: Poll does not exist on this event.
+    PollNotFound,
+    /// 403 `poll_ineligible`: Caller does not satisfy the poll's voter eligibility gate.
+    PollIneligible { reason: &'static str },
+    /// 403 `poll_anonymous`: Voter breakdown is strictly unavailable on anonymous polls.
+    PollAnonymous,
+    /// 409 `poll_not_open`: Poll is not currently open for voting.
+    PollNotOpen,
+    /// 409 `poll_already_voted`: User has already submitted a different vote and vote changes are disabled.
+    PollAlreadyVoted,
+    /// 409 `poll_already_opened_immutable`: Options, kind, or anonymity cannot be edited after open/votes.
+    PollAlreadyOpenedImmutable,
+    /// 409 `poll_not_quiz`: Only quiz polls support answer reveal.
+    PollNotQuiz,
+    /// 409 `poll_limit_reached`: Event reached `MAX_POLLS_PER_EVENT` (`50`).
+    PollLimitReached { limit: u64 },
     /// 403 `step_up_required`: Caller must complete a step-up verification challenge first.
     StepUpRequired {
         action: &'static str,
@@ -411,7 +445,12 @@ impl AppError {
             | Self::AttendanceRequiredForFeedback
             | Self::AnnouncementIneligible
             | Self::QaDisabled
-            | Self::QaCheckInRequired => StatusCode::FORBIDDEN,
+            | Self::QaCheckInRequired
+            | Self::LabChecklistIneligible
+            | Self::DirectoryIneligible
+            | Self::DirectoryDisabled
+            | Self::PollIneligible { .. }
+            | Self::PollAnonymous => StatusCode::FORBIDDEN,
             Self::NotFound
             | Self::AvatarUnavailable
             | Self::TicketNotFound
@@ -423,8 +462,12 @@ impl AppError {
             | Self::SessionNotFound
             | Self::VenueMapNotFound
             | Self::RecapNotFound
+            | Self::PollNotFound
+            | Self::ReferralCodeNotFound
             | Self::OAuthProviderDisabled
-            | Self::OAuthIdentityNotLinked => StatusCode::NOT_FOUND,
+            | Self::OAuthIdentityNotLinked
+            | Self::LabChecklistItemNotFound
+            | Self::LabChecklistTemplateNotFound => StatusCode::NOT_FOUND,
             Self::AvatarVersionConflict => StatusCode::PRECONDITION_FAILED,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -481,6 +524,7 @@ impl AppError {
             | Self::SlidesNotAvailable { .. }
             | Self::FeedbackUnavailable { .. }
             | Self::FeedbackWindowClosed
+            | Self::FeedbackDigestUnavailable { .. }
             | Self::AnnouncementUnavailable { .. }
             | Self::CapacityExceedsVenueLimit { .. }
             | Self::FileIntegrityMismatch
@@ -531,7 +575,14 @@ impl AppError {
             | Self::WinnerAlreadyForfeited
             | Self::PhotoQuotaExceeded { .. }
             | Self::TakedownAlreadyPending
-            | Self::TakedownAlreadyResolved => StatusCode::CONFLICT,
+            | Self::TakedownAlreadyResolved
+            | Self::LabChecklistLocked
+            | Self::PollNotOpen
+            | Self::PollAlreadyVoted
+            | Self::PollAlreadyOpenedImmutable
+            | Self::PollNotQuiz
+            | Self::PollLimitReached { .. }
+            | Self::ReferralCodeAlreadyExists => StatusCode::CONFLICT,
             Self::RateLimited { .. }
             | Self::TooManyRequests { .. }
             | Self::AnnouncementRateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
@@ -572,6 +623,8 @@ impl AppError {
             Self::AnnouncementIneligible => "announcement_ineligible",
             Self::QaDisabled => "qa_disabled",
             Self::QaCheckInRequired => "qa_check_in_required",
+            Self::DirectoryIneligible => "directory_ineligible",
+            Self::DirectoryDisabled => "directory_disabled",
             Self::NotFound => "not_found",
             Self::AvatarUnavailable => "avatar_unavailable",
             Self::TicketNotFound => "ticket_not_found",
@@ -583,6 +636,8 @@ impl AppError {
             Self::SessionNotFound => "session_not_found",
             Self::VenueMapNotFound => "venue_map_not_found",
             Self::RecapNotFound => "recap_not_found",
+            Self::ReferralCodeNotFound => "referral_code_not_found",
+            Self::ReferralCodeAlreadyExists => "referral_code_already_exists",
             Self::AvatarVersionConflict => "avatar_version_conflict",
             Self::PayloadTooLarge => "payload_too_large",
             Self::UnsupportedMediaType => "unsupported_media_type",
@@ -643,6 +698,7 @@ impl AppError {
             Self::SlidesNotAvailable { .. } => "slides_not_available",
             Self::FeedbackUnavailable { .. } => "feedback_unavailable",
             Self::FeedbackWindowClosed => "feedback_window_closed",
+            Self::FeedbackDigestUnavailable { .. } => "feedback_digest_unavailable",
             Self::AnnouncementUnavailable { .. } => "announcement_unavailable",
             Self::CapacityExceedsVenueLimit { .. } => "capacity_exceeds_venue_limit",
             Self::FileIntegrityMismatch => "file_integrity_mismatch",
@@ -700,6 +756,18 @@ impl AppError {
             Self::PhotoQuotaExceeded { .. } => "photo_quota_exceeded",
             Self::TakedownAlreadyPending => "takedown_already_pending",
             Self::TakedownAlreadyResolved => "takedown_already_resolved",
+            Self::LabChecklistItemNotFound => "lab_checklist_item_not_found",
+            Self::LabChecklistTemplateNotFound => "lab_checklist_template_not_found",
+            Self::LabChecklistIneligible => "lab_checklist_ineligible",
+            Self::LabChecklistLocked => "lab_checklist_locked",
+            Self::PollNotFound => "poll_not_found",
+            Self::PollIneligible { .. } => "poll_ineligible",
+            Self::PollAnonymous => "poll_anonymous",
+            Self::PollNotOpen => "poll_not_open",
+            Self::PollAlreadyVoted => "poll_already_voted",
+            Self::PollAlreadyOpenedImmutable => "poll_already_opened_immutable",
+            Self::PollNotQuiz => "poll_not_quiz",
+            Self::PollLimitReached { .. } => "poll_limit_reached",
             Self::StepUpRequired { .. } => "step_up_required",
             Self::StepUpInvalid => "step_up_invalid",
             Self::RateLimited { .. } => "rate_limited",
@@ -905,6 +973,9 @@ impl From<AppError> for loco_rs::Error {
                     } => Some(json!({ "out_of_bounds_count": out_of_bounds_count })),
                     AppError::SlidesNotAvailable { reason } => Some(json!({ "reason": reason })),
                     AppError::FeedbackUnavailable { reason } => Some(json!({ "reason": reason })),
+                    AppError::FeedbackDigestUnavailable { reason } => {
+                        Some(json!({ "reason": reason }))
+                    }
                     AppError::AnnouncementUnavailable { reason } => {
                         Some(json!({ "reason": reason }))
                     }
@@ -1027,6 +1098,8 @@ impl From<AppError> for loco_rs::Error {
                     } => Some(json!({
                         "active_winner_count": active_winner_count,
                     })),
+                    AppError::PollIneligible { reason } => Some(json!({ "reason": reason })),
+                    AppError::PollLimitReached { limit } => Some(json!({ "limit": limit })),
                     _ => None,
                 };
                 Self::CustomError(
@@ -1733,6 +1806,365 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "Forfeit reason must not exceed 200 characters.",
         )
     }),
+    ("23505", "uq_lab_checklist_templates_pid", || {
+        AppError::Internal("duplicate lab_checklist_templates pid".into())
+    }),
+    ("23514", "ck_lab_checklist_templates_status", || {
+        AppError::Internal("lab_checklist_templates status invariant violated".into())
+    }),
+    ("23514", "ck_lab_checklist_templates_name", || {
+        AppError::validation(
+            "name",
+            "length",
+            "Template name must be between 2 and 120 characters.",
+        )
+    }),
+    ("23514", "ck_lab_checklist_templates_description", || {
+        AppError::validation(
+            "description",
+            "length",
+            "Template description must not exceed 500 characters.",
+        )
+    }),
+    ("23505", "uq_lab_checklist_template_items_pid", || {
+        AppError::Internal("duplicate lab_checklist_template_items pid".into())
+    }),
+    ("23505", "uq_lab_checklist_template_items_order", || {
+        AppError::Internal("duplicate lab_checklist_template_items display_order".into())
+    }),
+    ("23514", "ck_lab_checklist_template_items_title", || {
+        AppError::validation(
+            "title",
+            "length",
+            "Checklist item title must be between 3 and 160 characters.",
+        )
+    }),
+    (
+        "23514",
+        "ck_lab_checklist_template_items_description",
+        || {
+            AppError::validation(
+                "description",
+                "length",
+                "Checklist item description must not exceed 1,000 characters.",
+            )
+        },
+    ),
+    ("23514", "ck_lab_checklist_template_items_category", || {
+        AppError::validation(
+            "category",
+            "invalid",
+            "Invalid lab checklist item category.",
+        )
+    }),
+    (
+        "23514",
+        "ck_lab_checklist_template_items_resource_url",
+        || {
+            AppError::validation(
+                "resource_url",
+                "url",
+                "Resource URL must be a valid https:// URL.",
+            )
+        },
+    ),
+    (
+        "23514",
+        "ck_lab_checklist_template_items_resource_label",
+        || {
+            AppError::validation(
+                "resource_label",
+                "length",
+                "Resource label must not exceed 80 characters.",
+            )
+        },
+    ),
+    (
+        "23514",
+        "ck_lab_checklist_template_items_estimated_minutes",
+        || {
+            AppError::validation(
+                "estimated_minutes",
+                "range",
+                "Estimated minutes must be between 1 and 240.",
+            )
+        },
+    ),
+    (
+        "23514",
+        "ck_lab_checklist_template_items_display_order",
+        || {
+            AppError::Internal(
+                "lab_checklist_template_items display_order invariant violated".into(),
+            )
+        },
+    ),
+    ("23505", "uq_event_lab_checklist_items_pid", || {
+        AppError::Internal("duplicate event_lab_checklist_items pid".into())
+    }),
+    ("23514", "ck_event_lab_checklist_items_status", || {
+        AppError::Internal("event_lab_checklist_items status invariant violated".into())
+    }),
+    ("23514", "ck_event_lab_checklist_items_title", || {
+        AppError::validation(
+            "title",
+            "length",
+            "Checklist item title must be between 3 and 160 characters.",
+        )
+    }),
+    ("23514", "ck_event_lab_checklist_items_description", || {
+        AppError::validation(
+            "description",
+            "length",
+            "Checklist item description must not exceed 1,000 characters.",
+        )
+    }),
+    ("23514", "ck_event_lab_checklist_items_category", || {
+        AppError::validation(
+            "category",
+            "invalid",
+            "Invalid lab checklist item category.",
+        )
+    }),
+    ("23514", "ck_event_lab_checklist_items_resource_url", || {
+        AppError::validation(
+            "resource_url",
+            "url",
+            "Resource URL must be a valid https:// URL.",
+        )
+    }),
+    (
+        "23514",
+        "ck_event_lab_checklist_items_resource_label",
+        || {
+            AppError::validation(
+                "resource_label",
+                "length",
+                "Resource label must not exceed 80 characters.",
+            )
+        },
+    ),
+    (
+        "23514",
+        "ck_event_lab_checklist_items_estimated_minutes",
+        || {
+            AppError::validation(
+                "estimated_minutes",
+                "range",
+                "Estimated minutes must be between 1 and 240.",
+            )
+        },
+    ),
+    (
+        "23514",
+        "ck_event_lab_checklist_items_display_order",
+        || AppError::Internal("event_lab_checklist_items display_order invariant violated".into()),
+    ),
+    ("23505", "uq_event_directory_opt_ins_pid", || {
+        AppError::Internal("duplicate event_directory_opt_ins pid".into())
+    }),
+    ("23505", "uq_event_directory_opt_ins_event_user", || {
+        AppError::Internal("duplicate event_directory_opt_ins event_user".into())
+    }),
+    ("23514", "ck_users_technical_interests_len", || {
+        AppError::validation(
+            "technical_interests",
+            "too_many_tags",
+            "You can specify at most 8 tags.",
+        )
+    }),
+    ("23514", "ck_event_directory_opt_ins_tags_len", || {
+        AppError::validation(
+            "focus_tags",
+            "too_many_tags",
+            "You can specify at most 8 tags.",
+        )
+    }),
+    ("23514", "ck_event_directory_opt_ins_note", || {
+        AppError::validation(
+            "networking_note",
+            "length",
+            "Networking note must be between 1 and 140 characters.",
+        )
+    }),
+    ("23505", "uq_event_polls_pid", || {
+        AppError::Internal("duplicate event_polls pid".into())
+    }),
+    ("23505", "uq_event_polls_id_event", || {
+        AppError::Internal("duplicate event_polls id_event".into())
+    }),
+    ("23514", "ck_event_polls_question", || {
+        AppError::validation(
+            "question",
+            "length",
+            "Poll question must be between 3 and 300 characters.",
+        )
+    }),
+    ("23514", "ck_event_polls_description", || {
+        AppError::validation(
+            "description",
+            "length",
+            "Poll description must not exceed 600 characters.",
+        )
+    }),
+    ("23514", "ck_event_polls_kind", || {
+        AppError::validation("poll_kind", "invalid", "Invalid poll kind.")
+    }),
+    ("23514", "ck_event_polls_max_selections", || {
+        AppError::validation(
+            "max_selections",
+            "range",
+            "Maximum selections must be between 1 and 10.",
+        )
+    }),
+    ("23514", "ck_event_polls_selection_bounds", || {
+        AppError::validation(
+            "max_selections",
+            "range",
+            "Multi-choice polls must allow 2 to 10 selections; single-choice polls allow 1.",
+        )
+    }),
+    ("23514", "ck_event_polls_single_choice_flag", || {
+        AppError::validation(
+            "allow_multiple",
+            "invalid",
+            "Single-choice polls cannot allow multiple selections.",
+        )
+    }),
+    ("23514", "ck_event_polls_multi_choice_flag", || {
+        AppError::validation(
+            "allow_multiple",
+            "invalid",
+            "Multi-choice polls must allow multiple selections.",
+        )
+    }),
+    ("23514", "ck_event_polls_eligibility", || {
+        AppError::validation("eligibility_mode", "invalid", "Invalid eligibility mode.")
+    }),
+    ("23514", "ck_event_polls_results_visibility", || {
+        AppError::validation(
+            "results_visibility",
+            "invalid",
+            "Invalid results visibility mode.",
+        )
+    }),
+    ("23514", "ck_event_polls_explanation", || {
+        AppError::validation(
+            "explanation",
+            "length",
+            "Quiz explanation must not exceed 500 characters.",
+        )
+    }),
+    ("23514", "ck_event_polls_quiz_explanation", || {
+        AppError::validation(
+            "explanation",
+            "invalid",
+            "Explanations are only supported on quiz polls.",
+        )
+    }),
+    ("23514", "ck_event_polls_status", || {
+        AppError::Internal("event_polls status invariant violated".into())
+    }),
+    ("23514", "ck_event_polls_display_order", || {
+        AppError::validation(
+            "display_order",
+            "range",
+            "Display order must be zero or greater.",
+        )
+    }),
+    ("23514", "ck_event_polls_state_version", || {
+        AppError::Internal("event_polls state_version invariant violated".into())
+    }),
+    ("23514", "ck_event_polls_quiz_reveal", || {
+        AppError::PollNotQuiz
+    }),
+    ("23505", "uq_event_poll_options_pid", || {
+        AppError::Internal("duplicate event_poll_options pid".into())
+    }),
+    ("23505", "uq_event_poll_options_poll_order", || {
+        AppError::Internal("duplicate event_poll_options display_order".into())
+    }),
+    ("23505", "uq_event_poll_options_id_poll", || {
+        AppError::Internal("duplicate event_poll_options id_poll".into())
+    }),
+    ("23514", "ck_event_poll_options_label", || {
+        AppError::validation(
+            "options",
+            "length",
+            "Poll option labels must be between 1 and 160 characters.",
+        )
+    }),
+    ("23514", "ck_event_poll_options_display_order", || {
+        AppError::validation(
+            "options",
+            "range",
+            "Poll must have between 2 and 10 options.",
+        )
+    }),
+    ("23505", "uq_event_poll_vote_submissions_poll_user", || {
+        AppError::PollAlreadyVoted
+    }),
+    ("23505", "uq_event_poll_vote_submissions_id_poll", || {
+        AppError::Internal("duplicate event_poll_vote_submissions id_poll".into())
+    }),
+    ("23514", "ck_poll_vote_submissions_version", || {
+        AppError::Internal("event_poll_vote_submissions version invariant violated".into())
+    }),
+    ("23505", "pk_event_poll_vote_selections", || {
+        AppError::validation("option_ids", "duplicate", "Duplicate option selected.")
+    }),
+    ("23505", "uq_referral_codes_pid", || {
+        AppError::Internal("duplicate referral_codes pid".into())
+    }),
+    ("23505", "uq_referral_codes_global_code", || {
+        AppError::ReferralCodeAlreadyExists
+    }),
+    ("23505", "uq_referral_codes_event_code", || {
+        AppError::ReferralCodeAlreadyExists
+    }),
+    ("23514", "ck_referral_codes_code", || {
+        AppError::validation(
+            "code",
+            "invalid_format",
+            "Referral code must be 2-40 chars using lowercase letters, digits, '-' or '_', starting with a letter or digit.",
+        )
+    }),
+    ("23514", "ck_referral_codes_label", || {
+        AppError::validation(
+            "label",
+            "length",
+            "Label must be between 2 and 120 characters.",
+        )
+    }),
+    ("23514", "ck_referral_codes_partner_category", || {
+        AppError::validation(
+            "partner_category",
+            "invalid_value",
+            "Partner category is invalid.",
+        )
+    }),
+    ("23505", "uq_event_attributions_pid", || {
+        AppError::Internal("duplicate event_attributions pid".into())
+    }),
+    ("23505", "uq_event_attributions_event_user", || {
+        AppError::Internal("duplicate event attribution for user".into())
+    }),
+    ("23514", "ck_event_attributions_source_channel", || {
+        AppError::Internal("event_attributions source_channel invariant violated".into())
+    }),
+    ("23514", "ck_event_attributions_source_key", || {
+        AppError::Internal("event_attributions source_key invariant violated".into())
+    }),
+    ("23514", "ck_event_attributions_self_reported", || {
+        AppError::validation(
+            "self_reported_source",
+            "invalid_value",
+            "Self-reported discovery source is invalid.",
+        )
+    }),
+    ("23514", "ck_event_attributions_ref_consistency", || {
+        AppError::Internal("event_attributions referral_code consistency invariant violated".into())
+    }),
 ];
 
 /// Pool exhaustion, closed or unreachable database: temporary from the client's point of view.
@@ -2218,6 +2650,13 @@ mod tests {
                 "feedback_window_closed",
             ),
             (
+                AppError::FeedbackDigestUnavailable {
+                    reason: "event_not_ended",
+                },
+                StatusCode::CONFLICT,
+                "feedback_digest_unavailable",
+            ),
+            (
                 AppError::AnnouncementIneligible,
                 StatusCode::FORBIDDEN,
                 "announcement_ineligible",
@@ -2474,7 +2913,32 @@ mod tests {
                 | "ck_lucky_draw_winners_pool_size"
                 | "ck_lucky_draw_winners_status"
                 | "ck_lucky_draw_winners_claimed_pair"
-                | "ck_lucky_draw_winners_forfeited_pair" => StatusCode::INTERNAL_SERVER_ERROR,
+                | "ck_lucky_draw_winners_forfeited_pair"
+                | "uq_lab_checklist_templates_pid"
+                | "ck_lab_checklist_templates_status"
+                | "uq_lab_checklist_template_items_pid"
+                | "uq_lab_checklist_template_items_order"
+                | "ck_lab_checklist_template_items_display_order"
+                | "uq_event_lab_checklist_items_pid"
+                | "ck_event_lab_checklist_items_status"
+                | "ck_event_lab_checklist_items_display_order"
+                | "uq_event_directory_opt_ins_pid"
+                | "uq_event_directory_opt_ins_event_user"
+                | "uq_event_polls_pid"
+                | "uq_event_polls_id_event"
+                | "ck_event_polls_status"
+                | "ck_event_polls_state_version"
+                | "uq_event_poll_options_pid"
+                | "uq_event_poll_options_poll_order"
+                | "uq_event_poll_options_id_poll"
+                | "uq_event_poll_vote_submissions_id_poll"
+                | "ck_poll_vote_submissions_version"
+                | "uq_referral_codes_pid"
+                | "uq_event_attributions_pid"
+                | "uq_event_attributions_event_user"
+                | "ck_event_attributions_source_channel"
+                | "ck_event_attributions_source_key"
+                | "ck_event_attributions_ref_consistency" => StatusCode::INTERNAL_SERVER_ERROR,
                 "ck_attendee_applications_reason"
                 | "ck_attendee_applications_note"
                 | "ck_account_verification_audits_reason"
@@ -2537,7 +3001,43 @@ mod tests {
                 | "ck_lucky_draw_prizes_description"
                 | "ck_lucky_draw_prizes_quantity"
                 | "ck_lucky_draw_prizes_display_order"
-                | "ck_lucky_draw_winners_forfeit_reason" => StatusCode::BAD_REQUEST,
+                | "ck_lucky_draw_winners_forfeit_reason"
+                | "ck_lab_checklist_templates_name"
+                | "ck_lab_checklist_templates_description"
+                | "ck_lab_checklist_template_items_title"
+                | "ck_lab_checklist_template_items_description"
+                | "ck_lab_checklist_template_items_category"
+                | "ck_lab_checklist_template_items_resource_url"
+                | "ck_lab_checklist_template_items_resource_label"
+                | "ck_lab_checklist_template_items_estimated_minutes"
+                | "ck_event_lab_checklist_items_title"
+                | "ck_event_lab_checklist_items_description"
+                | "ck_event_lab_checklist_items_category"
+                | "ck_event_lab_checklist_items_resource_url"
+                | "ck_event_lab_checklist_items_resource_label"
+                | "ck_event_lab_checklist_items_estimated_minutes"
+                | "ck_users_technical_interests_len"
+                | "ck_event_directory_opt_ins_tags_len"
+                | "ck_event_directory_opt_ins_note"
+                | "ck_event_polls_question"
+                | "ck_event_polls_description"
+                | "ck_event_polls_kind"
+                | "ck_event_polls_max_selections"
+                | "ck_event_polls_selection_bounds"
+                | "ck_event_polls_single_choice_flag"
+                | "ck_event_polls_multi_choice_flag"
+                | "ck_event_polls_eligibility"
+                | "ck_event_polls_results_visibility"
+                | "ck_event_polls_explanation"
+                | "ck_event_polls_quiz_explanation"
+                | "ck_event_polls_display_order"
+                | "ck_event_poll_options_label"
+                | "ck_event_poll_options_display_order"
+                | "pk_event_poll_vote_selections"
+                | "ck_referral_codes_code"
+                | "ck_referral_codes_label"
+                | "ck_referral_codes_partner_category"
+                | "ck_event_attributions_self_reported" => StatusCode::BAD_REQUEST,
                 "uq_user_step_up_proofs_token_hash" => StatusCode::UNAUTHORIZED,
                 _ => StatusCode::CONFLICT,
             };
@@ -3177,6 +3677,50 @@ mod tests {
         assert_eq!(d.error.as_deref(), Some("photo_quota_exceeded"));
         assert_eq!(d.errors, Some(json!({ "limit": 100 })));
 
+        for (err, expected_status, expected_code) in [
+            (
+                AppError::PollNotFound,
+                StatusCode::NOT_FOUND,
+                "poll_not_found",
+            ),
+            (
+                AppError::PollAnonymous,
+                StatusCode::FORBIDDEN,
+                "poll_anonymous",
+            ),
+            (AppError::PollNotOpen, StatusCode::CONFLICT, "poll_not_open"),
+            (
+                AppError::PollAlreadyVoted,
+                StatusCode::CONFLICT,
+                "poll_already_voted",
+            ),
+            (
+                AppError::PollAlreadyOpenedImmutable,
+                StatusCode::CONFLICT,
+                "poll_already_opened_immutable",
+            ),
+            (AppError::PollNotQuiz, StatusCode::CONFLICT, "poll_not_quiz"),
+        ] {
+            assert_eq!(err.status(), expected_status);
+            assert_eq!(err.code(), expected_code);
+            let d = detail(err);
+            assert_eq!(d.error.as_deref(), Some(expected_code));
+            assert!(d.errors.is_none());
+        }
+
+        let ineligible = detail(AppError::PollIneligible {
+            reason: "check_in_required",
+        });
+        assert_eq!(ineligible.error.as_deref(), Some("poll_ineligible"));
+        assert_eq!(
+            ineligible.errors,
+            Some(json!({ "reason": "check_in_required" }))
+        );
+
+        let limit = detail(AppError::PollLimitReached { limit: 50 });
+        assert_eq!(limit.error.as_deref(), Some("poll_limit_reached"));
+        assert_eq!(limit.errors, Some(json!({ "limit": 50 })));
+
         let rl = AppError::RateLimited {
             retry_after_seconds: 42,
         };
@@ -3346,5 +3890,25 @@ mod tests {
         });
         assert_eq!(below_won.error.as_deref(), Some("quantity_below_won_count"));
         assert_eq!(below_won.errors, Some(json!({ "active_winner_count": 3 })));
+    }
+
+    #[test]
+    fn attribution_errors_map_to_expected_statuses_and_codes() {
+        assert_eq!(
+            AppError::ReferralCodeNotFound.status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            AppError::ReferralCodeNotFound.code(),
+            "referral_code_not_found"
+        );
+        assert_eq!(
+            AppError::ReferralCodeAlreadyExists.status(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            AppError::ReferralCodeAlreadyExists.code(),
+            "referral_code_already_exists"
+        );
     }
 }

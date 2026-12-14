@@ -45,6 +45,7 @@ import type {
   CheckInPackResponse,
   CloneEventPayload,
   CreateAnnouncementPayload,
+  CreateReferralCodePayload,
   EmailChangeRequestResponse,
   EmailOwnershipConfirmResponse,
   EmailOwnershipPolicyView,
@@ -53,6 +54,7 @@ import type {
   EmailSuppressionListResponse,
   EmailSuppressionView,
   ErrorDetailBody,
+  EventAttributionOverviewView,
   LiftEmailSuppressionPayload,
   LiftRestrictionResponse,
   ListEmailSuppressionsParams,
@@ -82,6 +84,11 @@ import type {
   UpdateEventRecapPayload,
   UpdateMeProfilePayload,
   UpdateSpeakerResourcesPayload,
+  DirectoryConsentView,
+  DirectoryListResponse,
+  DirectoryQueryParams,
+  TagSuggestionsResponse,
+  UpsertDirectoryConsentPayload,
   UserNotificationListResponse,
   UserView,
   AcceptCoSpeakerPayload,
@@ -117,7 +124,11 @@ import type {
   PresenceSurface,
   QuestionUpvoteResponseView,
   ReactionKind,
+  ReferralCodeListResponse,
+  ReferralCodeView,
   SessionRenewResponse,
+  SpeakerOwnFeedbackSummaryView,
+  UpdateReferralCodePayload,
   SubscriptionPreferenceView,
   SubscriptionsResponse,
   TopicRequestStatus,
@@ -129,6 +140,14 @@ import type {
   UpsertNotificationSubscriptionPayload,
   UpsertVenueMapPayload,
   UserEventRecapView,
+  AdminEventLabChecklistView,
+  ApplyLabChecklistTemplateRequest,
+  CreateLabChecklistTemplateRequest,
+  EventLabChecklistView,
+  LabChecklistTemplateListResponse,
+  LabChecklistTemplateView,
+  ReplaceEventLabChecklistRequest,
+  UpdateLabChecklistTemplateRequest,
 } from '../types/api';
 
 type UnauthorizedHandler = () => void;
@@ -2523,5 +2542,354 @@ export function respondMyRsvpReconfirmation(
       body: { action },
       retryOnTransient: false,
     },
+  );
+}
+
+export function getMySpeakerFeedbackSummary(
+  submissionId: string,
+  signal?: AbortSignal,
+): Promise<SpeakerOwnFeedbackSummaryView> {
+  return apiFetch<SpeakerOwnFeedbackSummaryView>(
+    `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/feedback-summary`,
+    { method: 'GET', signal },
+  );
+}
+
+export function downloadSpeakerFeedbackDigestMarkdown(
+  submissionId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const safeShort = submissionId.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 8) || 'talk';
+  return downloadApiFile(
+    `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/feedback-digest.md`,
+    `feedback-digest-${safeShort}.md`,
+    { accept: 'text/markdown, text/plain, */*', signal },
+  );
+}
+
+export function downloadSpeakerFeedbackDigestPdf(
+  submissionId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const safeShort = submissionId.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 8) || 'talk';
+  return downloadApiFile(
+    `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/feedback-digest.pdf`,
+    `feedback-digest-${safeShort}.pdf`,
+    { accept: 'application/pdf, */*', signal },
+  );
+}
+
+// ============================================================================
+// Phase 2 P2-F03: Pre-Event Lab / Setup Checklists
+// ============================================================================
+
+export function getEventLabChecklist(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<EventLabChecklistView> {
+  return apiFetch<EventLabChecklistView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/lab-checklist`,
+    { method: 'GET', signal },
+  );
+}
+
+export function toggleEventLabChecklistProgress(
+  eventId: string,
+  itemId: string,
+  completed: boolean,
+): Promise<EventLabChecklistView> {
+  return apiFetch<EventLabChecklistView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/lab-checklist/items/${encodeURIComponent(itemId)}/progress`,
+    {
+      method: 'PUT',
+      body: { completed },
+      retryOnTransient: false,
+    },
+  );
+}
+
+export function getAdminEventLabChecklist(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<AdminEventLabChecklistView> {
+  return apiFetch<AdminEventLabChecklistView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/lab-checklist`,
+    { method: 'GET', signal },
+  );
+}
+
+export function replaceAdminEventLabChecklist(
+  eventId: string,
+  payload: ReplaceEventLabChecklistRequest,
+): Promise<AdminEventLabChecklistView> {
+  return apiFetch<AdminEventLabChecklistView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/lab-checklist`,
+    {
+      method: 'PUT',
+      body: payload,
+      retryOnTransient: false,
+    },
+  );
+}
+
+export function applyAdminLabChecklistTemplate(
+  eventId: string,
+  payload: ApplyLabChecklistTemplateRequest,
+): Promise<AdminEventLabChecklistView> {
+  return apiFetch<AdminEventLabChecklistView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/lab-checklist/apply-template`,
+    {
+      method: 'POST',
+      body: payload,
+      retryOnTransient: false,
+    },
+  );
+}
+
+export function listAdminLabChecklistTemplates(
+  signal?: AbortSignal,
+): Promise<LabChecklistTemplateListResponse> {
+  return apiFetch<LabChecklistTemplateListResponse>('/api/v1/admin/lab-checklist-templates', {
+    method: 'GET',
+    signal,
+  });
+}
+
+export function createAdminLabChecklistTemplate(
+  payload: CreateLabChecklistTemplateRequest,
+): Promise<LabChecklistTemplateView> {
+  return apiFetch<LabChecklistTemplateView>('/api/v1/admin/lab-checklist-templates', {
+    method: 'POST',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function updateAdminLabChecklistTemplate(
+  templateId: string,
+  payload: UpdateLabChecklistTemplateRequest,
+): Promise<LabChecklistTemplateView> {
+  return apiFetch<LabChecklistTemplateView>(
+    `/api/v1/admin/lab-checklist-templates/${encodeURIComponent(templateId)}`,
+    {
+      method: 'PUT',
+      body: payload,
+      retryOnTransient: false,
+    },
+  );
+}
+
+export function archiveAdminLabChecklistTemplate(
+  templateId: string,
+): Promise<LabChecklistTemplateView> {
+  return apiFetch<LabChecklistTemplateView>(
+    `/api/v1/admin/lab-checklist-templates/${encodeURIComponent(templateId)}/archive`,
+    {
+      method: 'POST',
+      body: {},
+      retryOnTransient: false,
+    },
+  );
+}
+
+// ============================================================================
+// Phase 2 P2-F02: Attendee Networking Directory
+// ============================================================================
+
+export function getEventDirectory(
+  eventId: string,
+  params?: DirectoryQueryParams,
+  signal?: AbortSignal,
+): Promise<DirectoryListResponse> {
+  const query: Record<string, string | number | undefined> = {
+    q: params?.q?.trim() || undefined,
+    role: params?.role && params.role !== 'all' ? params.role : undefined,
+    experience: params?.experience && params.experience !== 'all' ? params.experience : undefined,
+    occupation: params?.occupation && params.occupation !== 'all' ? params.occupation : undefined,
+    tag: params?.tag?.trim() || undefined,
+    page: params?.page,
+    per_page: params?.per_page,
+  };
+  return apiFetch<DirectoryListResponse>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/directory`,
+    { query, signal },
+  );
+}
+
+export function getMyDirectoryConsent(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<DirectoryConsentView> {
+  return apiFetch<DirectoryConsentView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/directory/me`,
+    { signal },
+  );
+}
+
+export function upsertMyDirectoryConsent(
+  eventId: string,
+  payload: UpsertDirectoryConsentPayload,
+): Promise<DirectoryConsentView> {
+  return apiFetch<DirectoryConsentView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/directory/me`,
+    {
+      method: 'PUT',
+      body: payload,
+      retryOnTransient: false,
+    },
+  );
+}
+
+export function withdrawMyDirectoryConsent(
+  eventId: string,
+): Promise<DirectoryConsentView> {
+  return apiFetch<DirectoryConsentView>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/directory/me`,
+    {
+      method: 'DELETE',
+      retryOnTransient: false,
+    },
+  );
+}
+
+export function getTagSuggestions(signal?: AbortSignal): Promise<TagSuggestionsResponse> {
+  return apiFetch<TagSuggestionsResponse>('/api/v1/tags/suggestions', { signal });
+}
+
+export type ConditionalFetchResult<T> =
+  | { notModified: true; etag: string | null }
+  | { notModified: false; etag: string | null; data: T };
+
+export async function conditionalApiFetch<T>(
+  path: string,
+  options: {
+    etag?: string | null;
+    query?: ApiRequestOptions['query'];
+    signal?: AbortSignal;
+    skipAuthRedirect?: boolean;
+  } = {},
+): Promise<ConditionalFetchResult<T>> {
+  const url = buildUrl(path, options.query);
+  if (!isSafeSameOriginApiUrl(url)) {
+    throw new ApiError({
+      status: 400,
+      code: 'invalid_request',
+      description: 'The API request path is invalid.',
+    });
+  }
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (options.etag) {
+    headers['If-None-Match'] = options.etag;
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      headers,
+      signal: options.signal,
+    });
+  } catch (err) {
+    if (options.signal?.aborted || isAbortError(err)) {
+      throw err;
+    }
+    throw new ApiError({
+      status: 0,
+      code: 'network_error',
+      description: 'Network connection interrupted. Check your internet connection and try again.',
+    });
+  }
+
+  const responseEtag = res.headers.get('etag');
+  if (res.status === 304) {
+    return {
+      notModified: true,
+      etag: responseEtag ?? options.etag ?? null,
+    };
+  }
+
+  if (res.ok) {
+    const text = await res.text();
+    const data = (text ? JSON.parse(text) : undefined) as T;
+    return {
+      notModified: false,
+      etag: responseEtag,
+      data,
+    };
+  }
+
+  const requestId = res.headers.get('x-request-id');
+  const retryAfterHeader = parseRetryAfterSeconds(res.headers.get('retry-after'));
+  const body = await parseErrorBody(res);
+  const retryAfterSeconds = retryAfterHeader ?? extractBodyRetryAfterSeconds(body);
+  const code = body?.error || `http_${res.status}`;
+  const description = body?.description || `Request failed (${res.status})`;
+  if (res.status === 401 && !options.skipAuthRedirect) {
+    notifyUnauthorized();
+  }
+  throw new ApiError({
+    status: res.status,
+    code,
+    description,
+    errors: body?.errors,
+    requestId,
+    retryAfterSeconds,
+  });
+}
+
+// ============================================================================
+// Phase 2 P2-F05: Discovery & Referral Attribution
+// ============================================================================
+
+export function listAdminReferralCodes(params?: {
+  event_id?: string;
+  is_active?: boolean;
+  partner_category?: string;
+  signal?: AbortSignal;
+}): Promise<ReferralCodeListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.event_id) qs.set('event_id', params.event_id);
+  if (typeof params?.is_active === 'boolean') qs.set('is_active', String(params.is_active));
+  if (params?.partner_category) qs.set('partner_category', params.partner_category);
+  const query = qs.toString();
+  return apiFetch<ReferralCodeListResponse>(
+    query ? `/api/v1/admin/referral-codes?${query}` : '/api/v1/admin/referral-codes',
+    { signal: params?.signal },
+  );
+}
+
+export function createAdminReferralCode(
+  payload: CreateReferralCodePayload,
+): Promise<ReferralCodeView> {
+  return apiFetch<ReferralCodeView>('/api/v1/admin/referral-codes', {
+    method: 'POST',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function updateAdminReferralCode(
+  codeId: string,
+  payload: UpdateReferralCodePayload,
+): Promise<ReferralCodeView> {
+  return apiFetch<ReferralCodeView>(`/api/v1/admin/referral-codes/${encodeURIComponent(codeId)}`, {
+    method: 'PATCH',
+    body: payload,
+    retryOnTransient: false,
+  });
+}
+
+export function getAdminEventAttribution(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<EventAttributionOverviewView> {
+  return apiFetch<EventAttributionOverviewView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/attribution`,
+    { signal },
   );
 }

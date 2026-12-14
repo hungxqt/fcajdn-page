@@ -166,6 +166,7 @@ async fn admin_creates_a_draft() {
                 "intake_questions",
                 "location",
                 "max_speakers",
+                "networking_directory_enabled",
                 "pending_application_count",
                 "published_at",
                 "qa_enabled",

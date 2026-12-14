@@ -123,9 +123,11 @@ impl Hooks for App {
             .add_route(controllers::notification_preferences::routes())
             .add_route(controllers::admin_events::routes())
             .add_route(controllers::admin_lucky_draw::routes())
+            .add_route(controllers::lab_checklists::admin_routes())
             .add_route(controllers::admin_registrations::routes())
             .add_route(controllers::admin_registrations::people_lookup_routes())
             .add_route(controllers::events::routes())
+            .add_route(controllers::lab_checklists::event_routes())
             .add_route(controllers::registrations::event_routes())
             .add_route(controllers::registrations::me_routes())
             .add_route(controllers::rsvp_reconfirmation::public_routes())
@@ -140,7 +142,10 @@ impl Hooks for App {
             .add_route(controllers::calendar_feeds::routes())
             .add_route(controllers::event_qa::public_routes())
             .add_route(controllers::event_qa::admin_routes())
+            .add_route(controllers::event_polls::public_routes())
+            .add_route(controllers::event_polls::admin_routes())
             .add_route(controllers::admin_analytics::routes())
+            .add_route(controllers::attribution::routes())
             .add_route(controllers::badges::routes())
             .add_route(controllers::live_interaction::routes())
             .add_route(controllers::venue_maps::public_routes())
@@ -160,6 +165,7 @@ impl Hooks for App {
             .add_route(controllers::passkeys::me_routes())
             .add_route(controllers::avatars::routes(ctx))
             .add_route(controllers::brand::routes())
+            .add_route(controllers::networking_directory::routes())
             .add_route(api_fallback_routes())
     }
 
@@ -326,6 +332,30 @@ impl Hooks for App {
         truncate_table(&ctx.db, event_feedbacks::Entity).await?;
         truncate_if_exists(
             &ctx.db,
+            "event_poll_vote_selections",
+            crate::models::_entities::event_poll_vote_selections::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_poll_vote_submissions",
+            crate::models::_entities::event_poll_vote_submissions::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_poll_options",
+            crate::models::_entities::event_poll_options::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_polls",
+            crate::models::_entities::event_polls::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
             "event_lucky_draw_winners",
             crate::models::_entities::event_lucky_draw_winners::Entity,
         )
@@ -334,6 +364,18 @@ impl Hooks for App {
             &ctx.db,
             "event_lucky_draw_prizes",
             crate::models::_entities::event_lucky_draw_prizes::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_attributions",
+            crate::models::_entities::event_attributions::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "referral_codes",
+            crate::models::_entities::referral_codes::Entity,
         )
         .await?;
         truncate_table(&ctx.db, event_check_ins::Entity).await?;
@@ -357,6 +399,12 @@ impl Hooks for App {
             event_participation_restrictions::Entity,
         )
         .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_directory_opt_ins",
+            crate::models::_entities::event_directory_opt_ins::Entity,
+        )
+        .await?;
         truncate_table(&ctx.db, event_participations::Entity).await?;
         truncate_if_exists(
             &ctx.db,
@@ -374,6 +422,30 @@ impl Hooks for App {
             &ctx.db,
             "event_photos",
             crate::models::_entities::event_photos::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_lab_checklist_progress",
+            crate::models::_entities::event_lab_checklist_progress::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_lab_checklist_items",
+            crate::models::_entities::event_lab_checklist_items::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "lab_checklist_template_items",
+            crate::models::_entities::lab_checklist_template_items::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "lab_checklist_templates",
+            crate::models::_entities::lab_checklist_templates::Entity,
         )
         .await?;
         truncate_table(&ctx.db, event_banners::Entity).await?;

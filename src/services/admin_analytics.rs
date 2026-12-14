@@ -368,6 +368,14 @@ pub async fn overview(
         })
         .collect();
 
+    let attribution_summary = crate::services::attribution::load_attribution_summary_scoped(
+        &ctx.db,
+        Some(months),
+        series_id_filter,
+        None,
+    )
+    .await?;
+
     Ok(AdminAnalyticsOverviewView {
         kpis: AnalyticsKpiSummaryView {
             total_events: kpi.total_events,
@@ -394,6 +402,7 @@ pub async fn overview(
         },
         series_breakdown,
         topic_tags_breakdown,
+        attribution_summary,
     })
 }
 
@@ -521,6 +530,51 @@ pub async fn overview_csv(
         );
     }
 
+    for row in &report.attribution_summary.by_channel {
+        push_row(
+            &mut csv,
+            &[
+                "attribution_channel".into(),
+                row.source_channel.clone(),
+                row.applied_count.to_string(),
+                row.confirmed_count.to_string(),
+                row.checked_in_count.to_string(),
+                format!(
+                    "{:.1}% / {:.1}%",
+                    row.confirm_rate_pct, row.show_up_rate_pct
+                ),
+            ],
+        );
+    }
+
+    for row in &report.attribution_summary.top_sources {
+        push_row(
+            &mut csv,
+            &[
+                "attribution_source".into(),
+                row.source_key.clone(),
+                row.applied_count.to_string(),
+                row.confirmed_count.to_string(),
+                row.checked_in_count.to_string(),
+                row.source_channel.clone(),
+            ],
+        );
+    }
+
+    for row in &report.attribution_summary.top_campaigns {
+        push_row(
+            &mut csv,
+            &[
+                "attribution_campaign".into(),
+                format!("{}:{}", row.utm_source, row.utm_campaign),
+                row.applied_count.to_string(),
+                row.confirmed_count.to_string(),
+                row.checked_in_count.to_string(),
+                "".into(),
+            ],
+        );
+    }
+
     Ok(csv)
 }
 
@@ -552,6 +606,9 @@ pub async fn live_event_analytics(
         qa_total_count: i64,
         qa_open_count: i64,
         qa_answered_count: i64,
+        open_polls_count: i64,
+        total_polls_count: i64,
+        unique_poll_voters_count: i64,
     }
 
     let counts = LiveCounts::find_by_statement(Statement::from_sql_and_values(
@@ -560,7 +617,10 @@ pub async fn live_event_analytics(
            (SELECT COUNT(*) FROM event_check_ins WHERE event_id = $1::bigint) AS checked_in_count,
            (SELECT COUNT(*) FROM event_questions WHERE event_id = $1::bigint) AS qa_total_count,
            (SELECT COUNT(*) FROM event_questions WHERE event_id = $1::bigint AND status = 'open') AS qa_open_count,
-           (SELECT COUNT(*) FROM event_questions WHERE event_id = $1::bigint AND status = 'answered') AS qa_answered_count",
+           (SELECT COUNT(*) FROM event_questions WHERE event_id = $1::bigint AND status = 'answered') AS qa_answered_count,
+           (SELECT COUNT(*) FROM event_polls WHERE event_id = $1::bigint AND status = 'open') AS open_polls_count,
+           (SELECT COUNT(*) FROM event_polls WHERE event_id = $1::bigint AND status <> 'archived') AS total_polls_count,
+           (SELECT COUNT(DISTINCT user_id) FROM event_poll_vote_submissions WHERE event_id = $1::bigint) AS unique_poll_voters_count",
         vec![event.id.into()],
     ))
     .one(&ctx.db)
@@ -570,6 +630,9 @@ pub async fn live_event_analytics(
         qa_total_count: 0,
         qa_open_count: 0,
         qa_answered_count: 0,
+        open_polls_count: 0,
+        total_polls_count: 0,
+        unique_poll_voters_count: 0,
     });
 
     let reaction_rows = event_reactions::Model::counts_for_event(&ctx.db, event.id, 3_600).await?;
@@ -604,5 +667,8 @@ pub async fn live_event_analytics(
         qa_answered_count: counts.qa_answered_count,
         reactions_total,
         reactions_by_kind,
+        open_polls_count: counts.open_polls_count,
+        total_polls_count: counts.total_polls_count,
+        unique_poll_voters_count: counts.unique_poll_voters_count,
     })
 }

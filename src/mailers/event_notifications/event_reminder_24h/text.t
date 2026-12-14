@@ -8,7 +8,13 @@ Still coming? Please confirm or release your seat:
 - Confirm my seat: {{ reconfirmation_confirm_url }}
 - Release my seat: {{ reconfirmation_release_url }}
 {% if auto_release_deadline_local %}Cutoff deadline: {{ auto_release_deadline_local }} (unconfirmed seats after this cutoff are automatically released).
-{% endif %}{% endif %}
+{% endif %}{% endif %}{% if lab_checklist and lab_checklist.total_items > 0 %}
+Pre-event lab preparation:
+{% if lab_checklist.required_items > 0 %}{% if lab_checklist.all_required_done %}- All {{ lab_checklist.required_items }} required setup steps are complete.
+{% else %}- You have completed {{ lab_checklist.completed_required_items }} of {{ lab_checklist.required_items }} required setup steps.
+{% endif %}{% else %}- Optional setup checklist: {{ lab_checklist.completed_items }} of {{ lab_checklist.total_items }} steps completed.
+{% endif %}- Open lab checklist: {{ lab_checklist.checklist_url }}
+{% endif %}
 When
 Starts: {{ event.starts_at_local }}
 Ends: {{ event.ends_at_local }}

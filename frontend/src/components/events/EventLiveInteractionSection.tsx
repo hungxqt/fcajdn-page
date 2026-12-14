@@ -30,6 +30,7 @@ import {
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import { loginPath } from '../../lib/redirect';
+import { LivePollsPanel } from './LivePollsPanel';
 import type {
   EventPresenceSummaryView,
   EventQuestionView,
@@ -245,6 +246,14 @@ export function EventLiveInteractionSection({
 
   return (
     <div ref={containerRef} className="ui-flex ui-flex-col ui-gap-6 wave5-deferred-card" data-slot="event-live-interaction">
+      {/* Live Polls & Mini-Quizzes */}
+      <LivePollsPanel
+        eventId={eventId}
+        eventStatus={eventStatus}
+        loginHref={loginPath(locationPathWithSearch)}
+        externalVisible={isRenderedOnScreen}
+      />
+
       {/* Live Reactions & Ephemeral Presence */}
       {eventStatus !== 'cancelled' && eventStatus !== 'draft' ? (
         <Card compact>

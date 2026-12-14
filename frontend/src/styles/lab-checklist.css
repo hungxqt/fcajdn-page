@@ -1,0 +1,83 @@
+/* Pre-Event Lab / Setup Checklist (`P2-F03`) styling.
+   Strict CSP safe: static CSS only, zero inline style attributes, native <progress> styling
+   via `appearance: none` and separate browser pseudo-element rules. */
+
+.lab-progress-bar {
+  appearance: none;
+  border: 0 solid;
+  overflow: clip;
+  display: block;
+  inline-size: 100%;
+  block-size: 0.625rem;
+  border-radius: var(--radius-pill, 9999px);
+  background: var(--color-surface-muted);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+.lab-progress-bar--compact {
+  block-size: 0.45rem;
+}
+
+.lab-progress-bar::-webkit-progress-bar {
+  background: transparent;
+}
+
+.lab-progress-bar::-webkit-progress-value {
+  background: var(--color-action-primary);
+  border-radius: var(--radius-pill, 9999px);
+  transition: inline-size 220ms ease;
+}
+
+.lab-progress-bar::-moz-progress-bar {
+  background: var(--color-action-primary);
+  border-radius: var(--radius-pill, 9999px);
+  transition: inline-size 220ms ease;
+}
+
+.lab-progress-bar[data-complete='true']::-webkit-progress-value {
+  background: var(--color-status-success-text);
+}
+
+.lab-progress-bar[data-complete='true']::-moz-progress-bar {
+  background: var(--color-status-success-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lab-progress-bar::-webkit-progress-value {
+    transition: none;
+  }
+
+  .lab-progress-bar::-moz-progress-bar {
+    transition: none;
+  }
+}
+
+.lab-checklist-toggle-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  min-block-size: 44px;
+  cursor: pointer;
+}
+
+.lab-checklist-toggle-label[data-disabled='true'] {
+  cursor: not-allowed;
+}
+
+.lab-readiness-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@media (min-width: 640px) {
+  .lab-readiness-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1024px) {
+  .lab-readiness-kpi-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

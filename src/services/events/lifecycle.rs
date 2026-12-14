@@ -118,6 +118,7 @@ pub async fn clone_event(
         cloned.pid,
     )
     .await?;
+    crate::models::lab_checklists::clone_active_for_event(&tx, guarded.event.id, cloned.id).await?;
     tx.commit().await?;
     tracing::info!(
         source_event_pid = %guarded.event.pid,
@@ -546,6 +547,9 @@ pub async fn update(
     }
     if let Some(qa_require_check_in) = patch.qa_require_check_in {
         am.qa_require_check_in = Set(qa_require_check_in);
+    }
+    if let Some(networking_directory_enabled) = patch.networking_directory_enabled {
+        am.networking_directory_enabled = Set(networking_directory_enabled);
     }
     am.rsvp_reconfirmation_enabled = Set(new_reconf_enabled);
     am.rsvp_reconfirmation_lead_hours = Set(new_reconf_lead_hours);

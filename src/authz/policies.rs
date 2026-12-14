@@ -644,6 +644,89 @@ pub fn can_manage_lucky_draw(
     )
 }
 
+/// Managing pre-event lab checklists (`P2-F03`): active global `Admin` on any event, or
+/// active email-verified `co_organizer` assigned to the event (`check_in_staff` and members
+/// are denied).
+#[must_use]
+pub fn can_manage_lab_checklists(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
+/// Managing Live Polls & Mini-Quizzes (`P2-F01`): active global Admin or active email-verified
+/// `co_organizer` assigned to the event (`check_in_staff` and regular members are denied).
+#[must_use]
+pub fn can_manage_event_polls(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
+/// Tracking personal pre-event lab checklist progress (`P2-F03`): active confirmed participant
+/// (`attendee/registered`, `speaker/approved`, or `co_speaker/approved`) on a `published` event.
+#[must_use]
+pub fn can_track_lab_checklist(
+    viewer: &Actor,
+    is_confirmed_participant: bool,
+    event_status: EventStatus,
+) -> bool {
+    viewer.status == AccountStatus::Active
+        && is_confirmed_participant
+        && event_status == EventStatus::Published
+}
+
+/// Managing community-wide (global) referral codes (`P2-F05`): active global Admin only.
+#[must_use]
+pub fn can_manage_global_referral_codes(actor: &Actor) -> bool {
+    can_manage_events(actor.role, actor.status)
+}
+
+/// Managing event-scoped referral codes or viewing event-level attribution (`P2-F05`):
+/// active global Admin or active email-verified `co_organizer` assigned to the event
+/// (`check_in_staff` and regular members are denied).
+#[must_use]
+pub fn can_manage_event_referral_codes(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
+/// Viewing event-level discovery/referral attribution breakdown (`P2-F05`).
+#[must_use]
+pub fn can_view_event_attribution(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
 /// Editing own speaker session `recording_url` / `repo_url` (`API-129`): strictly active owner
 /// (`BL-06`), `speaker/approved`, non-draft non-cancelled event (`published | completed`), and
 /// not locked by Admin moderation (`!resources_locked_by_admin`).
@@ -796,6 +879,60 @@ pub fn can_request_photo_takedown(
         return true;
     }
     actor_email_verified && (is_eligible_participant || staff_role.is_some())
+}
+
+/// Viewing a speaker submission's own feedback summary & digest
+/// (`GET /api/v1/me/speaker-submissions/{id}/feedback-*`).
+///
+/// Strictly preserves BL-06: only the primary speaker or an accepted (non-revoked) co-speaker
+/// may access the submission's feedback; unrelated users, including global Admins, receive `false`
+/// (mapped by the service to `404 NotFound`).
+#[must_use]
+pub const fn can_view_speaker_submission_feedback(
+    actor_id: i64,
+    primary_speaker_user_id: i64,
+    is_accepted_co_speaker: bool,
+) -> bool {
+    actor_id == primary_speaker_user_id || is_accepted_co_speaker
+}
+
+/// Accessing an event's Attendee Networking Directory (browse, view member details, scoped avatars):
+/// caller must be `Active`, the event must be published/completed (never `Draft` or `Cancelled`) with
+/// `directory_enabled == true`, and the caller must be a confirmed participant (`attendee/registered`,
+/// `speaker/approved`, or `co_speaker/approved`), active global `Admin`, or active verified event staff
+/// (`check_in_staff` / `co_organizer`).
+#[must_use]
+pub fn can_access_event_directory(
+    actor: &Actor,
+    actor_email_verified: bool,
+    event_status: EventStatus,
+    directory_enabled: bool,
+    is_confirmed_participant: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    if actor.status != AccountStatus::Active
+        || matches!(event_status, EventStatus::Draft | EventStatus::Cancelled)
+        || !directory_enabled
+    {
+        return false;
+    }
+    if actor.role == Role::Admin {
+        return true;
+    }
+    is_confirmed_participant
+        || can_access_event_as_staff(
+            actor,
+            actor_email_verified,
+            staff_role,
+            EventStaffRole::CheckInStaff,
+        )
+}
+
+/// Opting into or appearing inside an event's Attendee Networking Directory requires an `Active`
+/// account and confirmed participant status on the event.
+#[must_use]
+pub fn can_participate_in_event_directory(actor: &Actor, is_confirmed_participant: bool) -> bool {
+    actor.status == AccountStatus::Active && is_confirmed_participant
 }
 
 #[cfg(test)]
@@ -1903,6 +2040,38 @@ mod tests {
     }
 
     #[test]
+    fn event_poll_manage_matrix() {
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+        let suspended_admin = actor(1, Role::Admin, AccountStatus::Suspended);
+        let member = actor(2, Role::User, AccountStatus::Active);
+        let suspended_member = actor(2, Role::User, AccountStatus::Suspended);
+
+        assert!(can_manage_event_polls(&admin, false, None));
+        assert!(!can_manage_event_polls(&suspended_admin, true, None));
+        assert!(can_manage_event_polls(
+            &member,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_event_polls(
+            &member,
+            false,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_event_polls(
+            &member,
+            true,
+            Some(EventStaffRole::CheckInStaff)
+        ));
+        assert!(!can_manage_event_polls(&member, true, None));
+        assert!(!can_manage_event_polls(
+            &suspended_member,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+    }
+
+    #[test]
     fn event_photo_manage_and_view_matrix() {
         let admin = actor(1, Role::Admin, AccountStatus::Active);
         let user = actor(2, Role::User, AccountStatus::Active);
@@ -2068,5 +2237,94 @@ mod tests {
             PhotoStatus::Active,
             false
         ));
+    }
+
+    #[test]
+    fn speaker_submission_feedback_allows_primary_and_accepted_co_speaker_only() {
+        assert!(can_view_speaker_submission_feedback(10, 10, false));
+        assert!(can_view_speaker_submission_feedback(10, 10, true));
+        assert!(can_view_speaker_submission_feedback(20, 10, true));
+        assert!(!can_view_speaker_submission_feedback(20, 10, false));
+    }
+
+    #[test]
+    fn directory_access_truth_table() {
+        let user = actor(10, Role::User, AccountStatus::Active);
+        let suspended = actor(11, Role::User, AccountStatus::Suspended);
+        let deactivated = actor(12, Role::User, AccountStatus::Deactivated);
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+
+        for status in [EventStatus::Published, EventStatus::Completed] {
+            assert!(can_access_event_directory(
+                &user, false, status, true, true, None
+            ));
+            assert!(!can_access_event_directory(
+                &user, true, status, true, false, None
+            ));
+            assert!(can_access_event_directory(
+                &user,
+                true,
+                status,
+                true,
+                false,
+                Some(EventStaffRole::CheckInStaff)
+            ));
+            assert!(!can_access_event_directory(
+                &user,
+                false,
+                status,
+                true,
+                false,
+                Some(EventStaffRole::CoOrganizer)
+            ));
+            assert!(can_access_event_directory(
+                &admin, false, status, true, false, None
+            ));
+            assert!(!can_access_event_directory(
+                &user, true, status, false, true, None
+            ));
+            assert!(!can_access_event_directory(
+                &admin, true, status, false, true, None
+            ));
+        }
+
+        for blocked_status in [EventStatus::Draft, EventStatus::Cancelled] {
+            assert!(!can_access_event_directory(
+                &user,
+                true,
+                blocked_status,
+                true,
+                true,
+                None
+            ));
+            assert!(!can_access_event_directory(
+                &admin,
+                true,
+                blocked_status,
+                true,
+                true,
+                None
+            ));
+        }
+
+        assert!(!can_access_event_directory(
+            &suspended,
+            true,
+            EventStatus::Published,
+            true,
+            true,
+            None
+        ));
+        assert!(!can_access_event_directory(
+            &deactivated,
+            true,
+            EventStatus::Published,
+            true,
+            true,
+            None
+        ));
+        assert!(can_participate_in_event_directory(&user, true));
+        assert!(!can_participate_in_event_directory(&user, false));
+        assert!(!can_participate_in_event_directory(&suspended, true));
     }
 }

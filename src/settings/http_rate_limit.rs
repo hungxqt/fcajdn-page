@@ -134,6 +134,10 @@ const fn default_lucky_draw_mutate() -> BucketRule {
     BucketRule::new(30, 10)
 }
 
+const fn default_referral_code_mutate() -> BucketRule {
+    BucketRule::new(30, 10)
+}
+
 const fn default_rsvp_reconfirm_ip() -> BucketRule {
     BucketRule::new(30, 10)
 }
@@ -146,6 +150,29 @@ const fn default_photo_takedown_create() -> BucketRule {
     BucketRule::new(1, 5)
 }
 
+const fn default_feedback_digest_export() -> BucketRule {
+    BucketRule::new(15, 5)
+}
+
+const fn default_lab_checklist_toggle() -> BucketRule {
+    BucketRule::new(60, 20)
+}
+
+const fn default_directory_browse() -> BucketRule {
+    BucketRule::new(30, 15)
+}
+
+const fn default_directory_consent() -> BucketRule {
+    BucketRule::new(20, 10)
+}
+
+const fn default_live_poll_vote() -> BucketRule {
+    BucketRule::new(20, 10)
+}
+
+const fn default_live_poll_read() -> BucketRule {
+    BucketRule::new(1_200, 240)
+}
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -194,12 +221,26 @@ pub struct HttpRateLimitSettings {
     pub step_up_ip: BucketRule,
     #[serde(default = "default_lucky_draw_mutate")]
     pub lucky_draw_mutate: BucketRule,
+    #[serde(default = "default_referral_code_mutate")]
+    pub referral_code_mutate: BucketRule,
     #[serde(default = "default_rsvp_reconfirm_ip")]
     pub rsvp_reconfirm_ip: BucketRule,
     #[serde(default = "default_event_photo_upload")]
     pub event_photo_upload: BucketRule,
     #[serde(default = "default_photo_takedown_create")]
     pub photo_takedown_create: BucketRule,
+    #[serde(default = "default_feedback_digest_export")]
+    pub feedback_digest_export: BucketRule,
+    #[serde(default = "default_lab_checklist_toggle")]
+    pub lab_checklist_toggle: BucketRule,
+    #[serde(default = "default_directory_browse")]
+    pub directory_browse: BucketRule,
+    #[serde(default = "default_directory_consent")]
+    pub directory_consent: BucketRule,
+    #[serde(default = "default_live_poll_vote")]
+    pub live_poll_vote: BucketRule,
+    #[serde(default = "default_live_poll_read")]
+    pub live_poll_read: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -227,9 +268,16 @@ impl Default for HttpRateLimitSettings {
             oauth_callback_ip: default_oauth_callback_ip(),
             step_up_ip: default_step_up_ip(),
             lucky_draw_mutate: default_lucky_draw_mutate(),
+            referral_code_mutate: default_referral_code_mutate(),
             rsvp_reconfirm_ip: default_rsvp_reconfirm_ip(),
             event_photo_upload: default_event_photo_upload(),
             photo_takedown_create: default_photo_takedown_create(),
+            feedback_digest_export: default_feedback_digest_export(),
+            lab_checklist_toggle: default_lab_checklist_toggle(),
+            directory_browse: default_directory_browse(),
+            directory_consent: default_directory_consent(),
+            live_poll_vote: default_live_poll_vote(),
+            live_poll_read: default_live_poll_read(),
         }
     }
 }
@@ -269,10 +317,18 @@ impl HttpRateLimitSettings {
         self.oauth_callback_ip.validate("oauth_callback_ip")?;
         self.step_up_ip.validate("step_up_ip")?;
         self.lucky_draw_mutate.validate("lucky_draw_mutate")?;
+        self.referral_code_mutate.validate("referral_code_mutate")?;
         self.rsvp_reconfirm_ip.validate("rsvp_reconfirm_ip")?;
         self.event_photo_upload.validate("event_photo_upload")?;
         self.photo_takedown_create
             .validate("photo_takedown_create")?;
+        self.feedback_digest_export
+            .validate("feedback_digest_export")?;
+        self.lab_checklist_toggle.validate("lab_checklist_toggle")?;
+        self.directory_browse.validate("directory_browse")?;
+        self.directory_consent.validate("directory_consent")?;
+        self.live_poll_vote.validate("live_poll_vote")?;
+        self.live_poll_read.validate("live_poll_read")?;
         Ok(())
     }
 }
@@ -294,6 +350,8 @@ mod tests {
         assert_eq!(s.auth_email, BucketRule::new(5, 3));
         assert_eq!(s.sensitive_account, BucketRule::new(5, 3));
         assert_eq!(s.lucky_draw_mutate, BucketRule::new(30, 10));
+        assert_eq!(s.live_poll_vote, BucketRule::new(20, 10));
+        assert_eq!(s.live_poll_read, BucketRule::new(1_200, 240));
         assert!(s.validate().is_ok());
 
         s.purge_batch_size = 0;

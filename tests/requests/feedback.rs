@@ -445,11 +445,31 @@ async fn speaker_anonymization_bl06_admin_analytics_checkin_gate_and_public_non_
     request::<App, _, _>(|request, ctx| async move {
         let admin = create_admin(&ctx, "fba-admin@example.test").await;
         let admin_token = login(&request, "fba-admin@example.test", TEST_PASSWORD).await;
-        let att1 = create_user(&ctx, "fba-att1@example.test", TEST_PASSWORD, true).await;
+        let mut att1 = create_user(&ctx, "fba-att1@example.test", TEST_PASSWORD, true).await;
+        att1.name = "Attendee Reviewer One".to_string();
+        execute(
+            &ctx,
+            "UPDATE users SET name = $1 WHERE id = $2",
+            vec![att1.name.clone().into(), att1.id.into()],
+        )
+        .await;
         let att1_token = login(&request, "fba-att1@example.test", TEST_PASSWORD).await;
-        let att2 = create_user(&ctx, "fba-att2@example.test", TEST_PASSWORD, true).await;
+        let mut att2 = create_user(&ctx, "fba-att2@example.test", TEST_PASSWORD, true).await;
+        att2.name = "Attendee Reviewer Two".to_string();
+        execute(
+            &ctx,
+            "UPDATE users SET name = $1 WHERE id = $2",
+            vec![att2.name.clone().into(), att2.id.into()],
+        )
+        .await;
         let att2_token = login(&request, "fba-att2@example.test", TEST_PASSWORD).await;
         let spk1 = create_user(&ctx, "fba-spk1@example.test", TEST_PASSWORD, true).await;
+        execute(
+            &ctx,
+            "UPDATE users SET name = $1 WHERE id = $2",
+            vec!["Primary Feedback Speaker".into(), spk1.id.into()],
+        )
+        .await;
         let spk1_token = login(&request, "fba-spk1@example.test", TEST_PASSWORD).await;
         let spk2 = create_user(&ctx, "fba-spk2@example.test", TEST_PASSWORD, true).await;
         let spk2_token = login(&request, "fba-spk2@example.test", TEST_PASSWORD).await;

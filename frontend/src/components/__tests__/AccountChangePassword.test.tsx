@@ -28,6 +28,7 @@ function makeUser(): UserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    technical_interests: [],
     profile: {
       occupation_status: null,
       school_name: null,

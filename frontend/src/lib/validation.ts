@@ -234,3 +234,49 @@ export function validateLiftSuppressionReason(value: string): string | null {
   }
   return null;
 }
+
+export const TOPIC_TAG_MIN_LEN = 2;
+export const TOPIC_TAG_MAX_LEN = 50;
+
+export function normalizeTopicTagClient(
+  raw: string,
+): { ok: true; value: string | null } | { ok: false; error: string } {
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return { ok: false, error: 'Tags must not contain line breaks or control characters.' };
+    }
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: null };
+
+  let slug = '';
+  let prevHyphen = false;
+  for (const ch of trimmed) {
+    if (ch === ' ' || ch === '_' || ch === '-') {
+      if (slug.length === 0) {
+        return { ok: false, error: 'Tags must start and end with a letter or number.' };
+      }
+      if (!prevHyphen) {
+        slug += '-';
+        prevHyphen = true;
+      }
+    } else if (/^[a-zA-Z0-9]$/.test(ch)) {
+      slug += ch.toLowerCase();
+      prevHyphen = false;
+    } else {
+      return {
+        ok: false,
+        error: 'Tags may only contain ASCII letters, numbers, spaces, underscores, or hyphens.',
+      };
+    }
+  }
+
+  if (prevHyphen || slug.length === 0) {
+    return { ok: false, error: 'Tags must start and end with a letter or number.' };
+  }
+  if (slug.length < TOPIC_TAG_MIN_LEN || slug.length > TOPIC_TAG_MAX_LEN) {
+    return { ok: false, error: 'Each tag must be between 2 and 50 characters.' };
+  }
+  return { ok: true, value: slug };
+}

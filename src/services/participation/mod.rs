@@ -21,6 +21,7 @@ pub use admin_actions::{
 };
 pub use apply::{
     apply, apply_in_tx, apply_in_tx_with_outbox, apply_with_answers,
+    apply_with_answers_and_attribution, apply_with_answers_and_attribution_in_tx_with_outbox,
     apply_with_answers_in_tx_with_outbox,
 };
 pub(crate) use cancel::deactivate_attendee_participation_in_tx;

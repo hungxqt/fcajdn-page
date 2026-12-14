@@ -56,9 +56,16 @@ pub enum RateLimitScope {
     OauthCallbackIp,
     StepUpIp,
     LuckyDrawMutate,
+    ReferralCodeMutate,
     RsvpReconfirmIp,
     EventPhotoUpload,
     PhotoTakedownCreate,
+    FeedbackDigestExport,
+    LabChecklistToggle,
+    DirectoryBrowse,
+    DirectoryConsent,
+    LivePollVote,
+    LivePollRead,
 }
 
 impl RateLimitScope {
@@ -88,9 +95,16 @@ impl RateLimitScope {
             Self::OauthCallbackIp => "oauth_callback_ip",
             Self::StepUpIp => "step_up_ip",
             Self::LuckyDrawMutate => "lucky_draw_mutate",
+            Self::ReferralCodeMutate => "referral_code_mutate",
             Self::RsvpReconfirmIp => "rsvp_reconfirm_ip",
             Self::EventPhotoUpload => "event_photo_upload",
             Self::PhotoTakedownCreate => "photo_takedown_create",
+            Self::FeedbackDigestExport => "feedback_digest_export",
+            Self::LabChecklistToggle => "lab_checklist_toggle",
+            Self::DirectoryBrowse => "directory_browse",
+            Self::DirectoryConsent => "directory_consent",
+            Self::LivePollVote => "live_poll_vote",
+            Self::LivePollRead => "live_poll_read",
         }
     }
 
@@ -119,9 +133,16 @@ impl RateLimitScope {
             Self::OauthCallbackIp => settings.oauth_callback_ip,
             Self::StepUpIp => settings.step_up_ip,
             Self::LuckyDrawMutate => settings.lucky_draw_mutate,
+            Self::ReferralCodeMutate => settings.referral_code_mutate,
             Self::RsvpReconfirmIp => settings.rsvp_reconfirm_ip,
             Self::EventPhotoUpload => settings.event_photo_upload,
             Self::PhotoTakedownCreate => settings.photo_takedown_create,
+            Self::FeedbackDigestExport => settings.feedback_digest_export,
+            Self::LabChecklistToggle => settings.lab_checklist_toggle,
+            Self::DirectoryBrowse => settings.directory_browse,
+            Self::DirectoryConsent => settings.directory_consent,
+            Self::LivePollVote => settings.live_poll_vote,
+            Self::LivePollRead => settings.live_poll_read,
         }
     }
 }

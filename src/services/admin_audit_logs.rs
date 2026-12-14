@@ -335,7 +335,10 @@ pub async fn list_with_cursor(
                 | AuditTargetType::EventSeries
                 | AuditTargetType::TopicRequest
                 | AuditTargetType::LuckyDraw
-                | AuditTargetType::EventPhoto,
+                | AuditTargetType::EventPhoto
+                | AuditTargetType::LabChecklistTemplate
+                | AuditTargetType::EventPoll
+                | AuditTargetType::ReferralCode,
             )
             | Err(_) => {}
         }
@@ -544,6 +547,32 @@ pub async fn list_with_cursor(
                 Ok(AuditTargetType::EventPhoto) => {
                     (format!("Event photo ({})", audit.target_pid), false)
                 }
+                Ok(AuditTargetType::LabChecklistTemplate) => (
+                    format!("Lab checklist template ({})", audit.target_pid),
+                    true,
+                ),
+                Ok(AuditTargetType::EventPoll) => (
+                    audit
+                        .metadata
+                        .get("poll_kind")
+                        .and_then(Value::as_str)
+                        .map_or_else(
+                            || "Event poll".to_string(),
+                            |kind| format!("Event poll ({kind})"),
+                        ),
+                    true,
+                ),
+                Ok(AuditTargetType::ReferralCode) => (
+                    audit
+                        .metadata
+                        .get("code")
+                        .and_then(Value::as_str)
+                        .map_or_else(
+                            || "Referral code".to_string(),
+                            |code| format!("Referral code ({code})"),
+                        ),
+                    true,
+                ),
                 Err(_) => (audit.target_pid.to_string(), false),
             };
 

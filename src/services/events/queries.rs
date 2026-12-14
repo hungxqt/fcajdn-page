@@ -286,29 +286,37 @@ async fn viewer_participations_of<C: ConnectionTrait>(
         None => None,
     };
     let co_speaker = match co_speaker_row {
-        Some(p) => Some(ViewerParticipationView {
-            kind: "co_speaker".to_string(),
-            effective_status:
-                crate::models::event_participations::effective_status_for_participation_at(
-                    "speaker",
-                    &p.status,
-                    event_status,
-                    event.starts_at,
-                    now,
-                )
-                .to_string(),
-            status: p.status,
-            participation_id: p.pid,
-            checked_in,
-            registration_id: None,
-            submission_id: None,
-            reconfirmation_status: None,
-            reconfirmation_requested_at: None,
-            reconfirmation_responded_at: None,
-            reconfirmation_open_at: None,
-            reconfirmation_auto_release_deadline_at: None,
-            can_reconfirm: false,
-        }),
+        Some(p) => {
+            let co_submission_id = crate::models::speaker_submission_co_speakers::Model::find_approved_submission_pid_for_co_speaker(
+                db,
+                event.id,
+                user_id,
+            )
+            .await?;
+            Some(ViewerParticipationView {
+                kind: "co_speaker".to_string(),
+                effective_status:
+                    crate::models::event_participations::effective_status_for_participation_at(
+                        "speaker",
+                        &p.status,
+                        event_status,
+                        event.starts_at,
+                        now,
+                    )
+                    .to_string(),
+                status: p.status,
+                participation_id: p.pid,
+                checked_in,
+                registration_id: None,
+                submission_id: co_submission_id,
+                reconfirmation_status: None,
+                reconfirmation_requested_at: None,
+                reconfirmation_responded_at: None,
+                reconfirmation_open_at: None,
+                reconfirmation_auto_release_deadline_at: None,
+                can_reconfirm: false,
+            })
+        }
         None => None,
     };
     let restriction =

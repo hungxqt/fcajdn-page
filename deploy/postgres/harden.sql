@@ -160,6 +160,39 @@ REVOKE DELETE ON event_lucky_draw_prizes, event_lucky_draw_winners FROM app_runt
 GRANT USAGE, SELECT ON SEQUENCE event_lucky_draw_prizes_id_seq TO app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE event_lucky_draw_winners_id_seq TO app_runtime;
 
+GRANT SELECT, INSERT, UPDATE ON lab_checklist_templates TO app_runtime;
+REVOKE DELETE ON lab_checklist_templates FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE lab_checklist_templates_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON lab_checklist_template_items TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE lab_checklist_template_items_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, UPDATE ON event_lab_checklist_items TO app_runtime;
+REVOKE DELETE ON event_lab_checklist_items FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_lab_checklist_items_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, DELETE ON event_lab_checklist_progress TO app_runtime;
+
+-- Phase 2 (P2-F02): event directory opt-ins toggle in place (`opted_in = false`), never deleted by runtime.
+GRANT SELECT, INSERT, UPDATE ON event_directory_opt_ins TO app_runtime;
+REVOKE DELETE ON event_directory_opt_ins FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_directory_opt_ins_id_seq TO app_runtime;
+
+-- Live Polls & Mini-Quizzes: archive polls and lock submissions (selections replaceable via allow_vote_change; draft options editable).
+GRANT SELECT, INSERT, UPDATE ON event_polls, event_poll_vote_submissions TO app_runtime;
+REVOKE DELETE ON event_polls, event_poll_vote_submissions FROM app_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON event_poll_options, event_poll_vote_selections TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_polls_id_seq TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_poll_options_id_seq TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_poll_vote_submissions_id_seq TO app_runtime;
+
+GRANT SELECT, INSERT, UPDATE ON referral_codes TO app_runtime;
+REVOKE DELETE ON referral_codes FROM app_runtime;
+GRANT SELECT, INSERT ON event_attributions TO app_runtime;
+REVOKE UPDATE, DELETE ON event_attributions FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE referral_codes_id_seq TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_attributions_id_seq TO app_runtime;
+
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;
 

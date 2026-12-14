@@ -135,6 +135,36 @@ pub async fn apply_with_answers_in_tx_with_outbox(
     ),
     AppError,
 > {
+    apply_with_answers_and_attribution_in_tx_with_outbox(
+        tx,
+        actor,
+        settings,
+        event_pid,
+        reason,
+        intake_answers,
+        None,
+    )
+    .await
+}
+
+/// [`apply_with_answers_in_tx_with_outbox`] with optional first-party discovery/referral attribution (`P2-F05`).
+pub async fn apply_with_answers_and_attribution_in_tx_with_outbox(
+    tx: &DatabaseTransaction,
+    actor: &Actor,
+    settings: &RegistrationSettings,
+    event_pid: &str,
+    reason: &str,
+    intake_answers: &[crate::models::attendee_application_answers::IntakeAnswerInput],
+    attribution: Option<&crate::views::attribution::RegistrationAttributionInput>,
+) -> Result<
+    (
+        event_participations::Model,
+        AttendeeAppModel,
+        events::Model,
+        Option<i64>,
+    ),
+    AppError,
+> {
     match actor.status {
         AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
         status if !policies::can_register_as_attendee(status) => {
@@ -243,6 +273,16 @@ pub async fn apply_with_answers_in_tx_with_outbox(
     )
     .await?;
 
+    crate::services::attribution::record_registration_attribution_in_tx(
+        tx,
+        event.id,
+        actor.id,
+        participation.id,
+        attribution,
+        now,
+    )
+    .await?;
+
     let outbox_id = outbox::insert_attendee_application_received(tx, application.id).await?;
 
     Ok((participation, application, event, outbox_id))
@@ -266,6 +306,18 @@ pub async fn apply_with_answers(
     reason: &str,
     intake_answers: &[crate::models::attendee_application_answers::IntakeAnswerInput],
 ) -> Result<(event_participations::Model, AttendeeAppModel, events::Model), AppError> {
+    apply_with_answers_and_attribution(ctx, actor, event_pid, reason, intake_answers, None).await
+}
+
+/// Submit a new attendee registration application with intake answers and optional attribution (`P2-F05`).
+pub async fn apply_with_answers_and_attribution(
+    ctx: &AppContext,
+    actor: &Actor,
+    event_pid: &str,
+    reason: &str,
+    intake_answers: &[crate::models::attendee_application_answers::IntakeAnswerInput],
+    attribution: Option<&crate::views::attribution::RegistrationAttributionInput>,
+) -> Result<(event_participations::Model, AttendeeAppModel, events::Model), AppError> {
     match actor.status {
         AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
         status if !policies::can_register_as_attendee(status) => {
@@ -278,15 +330,17 @@ pub async fn apply_with_answers(
     let _ = parse_pid(event_pid)?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
-    let (participation, application, event, outbox_id) = apply_with_answers_in_tx_with_outbox(
-        &tx,
-        actor,
-        &settings.registration,
-        event_pid,
-        &cleaned_reason,
-        intake_answers,
-    )
-    .await?;
+    let (participation, application, event, outbox_id) =
+        apply_with_answers_and_attribution_in_tx_with_outbox(
+            &tx,
+            actor,
+            &settings.registration,
+            event_pid,
+            &cleaned_reason,
+            intake_answers,
+            attribution,
+        )
+        .await?;
     tx.commit().await?;
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;

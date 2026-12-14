@@ -28,6 +28,7 @@ function makeAdminActor(): UserView {
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    technical_interests: [],
     profile: {
       occupation_status: null,
       school_name: null,
@@ -75,6 +76,7 @@ function makeTargetUser(overrides: Partial<AdminUserDetailView> = {}): AdminUser
     github_url: null,
     linkedin_url: null,
     website_url: null,
+    technical_interests: [],
     profile: {
       occupation_status: null,
       school_name: null,

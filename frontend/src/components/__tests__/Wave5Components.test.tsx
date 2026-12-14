@@ -430,6 +430,12 @@ describe('Wave 5 components & accessibility workflows', () => {
       topic_tags_breakdown: [
         { tag: 'rust', events_count: 4, total_registered: 200, total_checked_in: 170 },
       ],
+      attribution_summary: {
+        total_attributed_applicants: 0,
+        by_channel: [],
+        top_sources: [],
+        top_campaigns: [],
+      },
     };
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {

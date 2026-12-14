@@ -18,6 +18,10 @@ const EventDetailPage = lazyNamed(
   () => import('./pages/public/EventDetailPage'),
   'EventDetailPage',
 );
+const EventDirectoryPage = lazyNamed(
+  () => import('./pages/events/EventDirectoryPage'),
+  'EventDirectoryPage',
+);
 const SpeakerPortfolioPage = lazyNamed(
   () => import('./pages/public/SpeakerPortfolioPage'),
   'SpeakerPortfolioPage',
@@ -101,6 +105,10 @@ const MySubmissionDetailPage = lazyNamed(
   () => import('./pages/me/MySubmissionDetailPage'),
   'MySubmissionDetailPage',
 );
+const MySpeakerFeedbackDigestPrintPage = lazyNamed(
+  () => import('./pages/me/MySpeakerFeedbackDigestPrintPage'),
+  'MySpeakerFeedbackDigestPrintPage',
+);
 const MyStaffEventsPage = lazyNamed(
   () => import('./pages/me/MyStaffEventsPage'),
   'MyStaffEventsPage',
@@ -149,6 +157,10 @@ const AdminCheckInPage = lazyNamed(
 const AdminLuckyDrawPresentPage = lazyNamed(
   () => import('./pages/admin/AdminLuckyDrawPresentPage'),
   'AdminLuckyDrawPresentPage',
+);
+const AdminEventPollPresenterPage = lazyNamed(
+  () => import('./pages/admin/AdminEventPollPresenterPage'),
+  'AdminEventPollPresenterPage',
 );
 const AdminRegistrationDetailPage = lazyNamed(
   () => import('./pages/admin/AdminRegistrationDetailPage'),
@@ -231,12 +243,14 @@ export const pageRoutes: RouteObject[] = [
       { path: '/me/email-change', element: <RequireAuth><EmailChangeConfirmPage /></RequireAuth> },
       { path: LEGACY_ACCOUNT_PATH, element: <AccountRoute><AccountPage /></AccountRoute> },
       { path: '/events/:eventId/apply', element: <RequireAuth><ApplyToSpeakPage /></RequireAuth> },
+      { path: '/events/:eventId/directory', element: <RequireAuth><EventDirectoryPage /></RequireAuth> },
       { path: '/me/events/:eventId', element: <RequireAuth><EventParticipationView /></RequireAuth> },
       { path: '/me/participations', element: <RequireAuth><LegacyParticipationsRedirect /></RequireAuth> },
       { path: '/me/registrations', element: <RequireAuth><LegacyParticipationsRedirect /></RequireAuth> },
       { path: '/me/participations/:participationId/ticket', element: <RequireAuth><LegacyTicketRedirect /></RequireAuth> },
       { path: '/me/participations/:participationId/certificate', element: <RequireAuth><MyCertificatePage /></RequireAuth> },
       { path: '/me/submissions/:submissionId', element: <RequireAuth><MySubmissionDetailPage /></RequireAuth> },
+      { path: '/me/speaker-submissions/:submissionId/feedback-digest/print', element: <RequireAuth><MySpeakerFeedbackDigestPrintPage /></RequireAuth> },
       { path: '/me/staff-events', element: <RequireAuth><MyStaffEventsPage /></RequireAuth> },
       { path: '/me/notifications', element: <RequireAuth><NotificationsPage /></RequireAuth> },
 
@@ -252,6 +266,14 @@ export const pageRoutes: RouteObject[] = [
         element: (
           <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}>
             <AdminLuckyDrawPresentPage />
+          </RequireEventStaffOrAdmin>
+        ),
+      },
+      {
+        path: '/admin/events/:eventId/live-polls/present',
+        element: (
+          <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}>
+            <AdminEventPollPresenterPage />
           </RequireEventStaffOrAdmin>
         ),
       },
