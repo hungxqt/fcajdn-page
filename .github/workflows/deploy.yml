@@ -103,10 +103,10 @@ jobs:
             target="$INPUT_REF"
           fi
 
-          sha="$(git rev-parse --verify -- "${target}^{commit}")"
+          sha="$(git rev-parse --verify "${target}^{commit}")"
           git merge-base --is-ancestor "$sha" origin/main \
             || { echo "::error::$sha is not reachable from origin/main"; exit 1; }
-          main_head="$(git rev-parse --verify -- "origin/main^{commit}")"
+          main_head="$(git rev-parse --verify "origin/main^{commit}")"
 
           {
             echo "sha=$sha"
